@@ -15,8 +15,8 @@ average    printed only                            printed only
 
 A KPI published twice a year (Netflix's hours viewed) has no quarters. Its
 six-month figures are ``half_yearly_kpis``: the first half closes the second
-fiscal quarter and the second half the fourth. A flow's second half may be
-the year less the first half, and its year the sum of the two halves. A
+fiscal quarter and the second half the fourth. A flow's missing half may be
+the year less the other half, and its year the sum of the two halves. A
 series with any three-month figure is quarterly and has no half-year rows,
 so a release's six-month year-to-date column does not make one.
 
@@ -193,18 +193,25 @@ def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
         for year in sorted({y for y, _, _ in printed}):
             first = printed.get((year, 2, 6))
             second = printed.get((year, 4, 6))
+            full = printed.get((year, 4, 12)) if aggregation == "flow" else None
             halves: list[tuple[int, Decimal, str, dict, Optional[str]]] = []
+            # A flow's missing half is its year less the half printed: the
+            # second half from the first, or the first from the second (Netflix
+            # printed 2023's total beside its second half only).
             if first:
                 halves.append((1, first["value"], "reported", first, None))
+            elif second and full:
+                quote = f"= {_describe(full)} - {_describe(second)}"
+                halves.append(
+                    (1, full["value"] - second["value"], "calculated", full, quote)
+                )
             if second:
                 halves.append((2, second["value"], "reported", second, None))
-            elif first and aggregation == "flow":
-                full = printed.get((year, 4, 12))
-                if full:
-                    quote = f"= {_describe(full)} - {_describe(first)}"
-                    halves.append(
-                        (2, full["value"] - first["value"], "calculated", full, quote)
-                    )
+            elif first and full:
+                quote = f"= {_describe(full)} - {_describe(first)}"
+                halves.append(
+                    (2, full["value"] - first["value"], "calculated", full, quote)
+                )
             for half, value, source_type, origin, quote in halves:
                 row = _output(base, value, year, None, source_type, origin, quote)
                 row["fiscal_half"] = half

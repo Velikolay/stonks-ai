@@ -1,14 +1,21 @@
-company_id,kind,url,note
-1,q4,https://investor.apple.com,Listings link to Apple Newsroom; no transcripts
-3,q4,https://ir.aboutamazon.com,Webslides 2020-2025; transcripts intermittent
-6,q4,https://investor.uber.com,Transcripts and prepared remarks; supplemental data
-7,q4,https://ir.netflix.net,Transcripts from 2010; financial statements workbook
-8,q4,https://investor.nvidia.com,CFO commentary; revenue trend; transcripts from FY26
-9,q4,https://investor.atmeta.com,Transcripts and slides from Q2 2018
-11,q4,https://investor.visa.com,Transcripts; slides; operational performance data
-12,q4,https://investor.mastercard.com,Slides; supplemental operational performance data
-13,q4,https://investor.spglobal.com,Slides; prepared remarks 2011-2017; monthly metrics workbook
-16,q4,https://ir.moodys.com,Prepared remarks from 2020; revenue workbooks
-17,q4,https://investor.costco.com,Behind Cloudflare; may refuse a plain client
-18,q4,https://investors.palantir.com,Business update decks
-21,q4,https://investors.sofi.com,Transcripts from Q2 2021; investor presentations
+company_id,kind,url,document_type,note
+1,q4,https://investor.apple.com,,Listings link to Apple Newsroom; no transcripts
+3,q4,https://ir.aboutamazon.com,,Webslides 2020-2025; transcripts intermittent
+6,q4,https://investor.uber.com,,Transcripts and prepared remarks; supplemental data
+7,q4,https://ir.netflix.net,,Transcripts from 2010; financial statements workbook
+8,q4,https://investor.nvidia.com,,CFO commentary; revenue trend; transcripts from FY26
+9,q4,https://investor.atmeta.com,,Transcripts and slides from Q2 2018
+11,q4,https://investor.visa.com,,Transcripts; slides; operational performance data
+12,q4,https://investor.mastercard.com,,Slides; supplemental operational performance data
+13,q4,https://investor.spglobal.com,,Slides; prepared remarks 2011-2017; monthly metrics workbook
+16,q4,https://ir.moodys.com,,Prepared remarks from 2020; revenue workbooks
+17,q4,https://investor.costco.com,,Behind Cloudflare; may refuse a plain client
+18,q4,https://investors.palantir.com,,Business update decks
+21,q4,https://investors.sofi.com,,Transcripts from Q2 2021; investor presentations
+7,page,https://about.netflix.com/en/news/what-we-watched-a-netflix-engagement-report,report,"Engagement report, H1 2023: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2023,report,"Engagement report, H2 2023, with the 2023 total: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2024,report,"Engagement report, H1 2024: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2024,report,"Engagement report, H2 2024: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2025,report,"Engagement report, H1 2025: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2025,report,"Engagement report, H2 2025: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2026,report,"Engagement report, H1 2026: total hours viewed"

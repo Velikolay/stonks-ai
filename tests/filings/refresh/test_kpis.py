@@ -601,3 +601,16 @@ def test_a_quarterly_series_with_a_six_month_column_has_no_halves():
     )
     data.put("kpi_facts_normalized", normalized.run(data))
     assert periods.run_half_yearly(data).is_empty()
+
+
+def test_a_missing_first_half_is_the_year_less_the_second():
+    full = {**_half(3, 2023, 4, 183), "period_months": 12}
+    data = _data([], extracted=[_half(2, 2023, 4, 90), full])
+    data.put("kpi_definitions", frame("kpi_definitions", HOURS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    halves = periods.run_half_yearly(data).sort("fiscal_half")
+    assert halves.select("fiscal_half", "value", "source_type").rows() == [
+        (1, Decimal(93), "calculated"),
+        (2, Decimal(90), "reported"),
+    ]
+    assert halves["source_quote"][0].startswith("= FY 2023 = 183")

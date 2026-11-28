@@ -10,12 +10,17 @@ The fetcher sends an identifying User-Agent (``IR_USER_AGENT``) and one
 request at a time. A site that refuses it (several sit behind bot walls) is
 logged and skipped: its results are on EDGAR, and nothing here tries to look
 like a browser.
+
+A ``page`` source is one document at a fixed URL, for what a company
+publishes outside its IR listing: Netflix's half-yearly engagement reports
+on its newsroom. Its date is the first date the page's text prints.
 """
 
 from __future__ import annotations
 
 import csv
 import logging
+import re
 import time
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -55,6 +60,8 @@ class IrSource:
     company_id: int
     kind: str
     base_url: str
+    #: For a ``page`` source: what the document is (``report`` by default).
+    document_type: str = ""
 
 
 @dataclass(frozen=True)
@@ -69,12 +76,19 @@ class IrDocument:
     fiscal_year: Optional[int]
     fiscal_quarter: Optional[int]
     report_date: Optional[date]
+    #: Date the document by the first date its text prints, not the feed.
+    dated_by_text: bool = False
 
 
 def read_sources(path: Path = SOURCES_CSV) -> list[IrSource]:
     with open(path, encoding="utf-8") as handle:
         return [
-            IrSource(int(row["company_id"]), row["kind"].strip(), row["url"].strip())
+            IrSource(
+                int(row["company_id"]),
+                row["kind"].strip(),
+                row["url"].strip(),
+                (row.get("document_type") or "").strip(),
+            )
             for row in csv.DictReader(handle)
             if (row.get("company_id") or "").strip()
             and not row["company_id"].lstrip().startswith("#")
@@ -134,6 +148,34 @@ def feed_documents(company_id: int, feed: dict[str, Any]) -> list[IrDocument]:
     return documents
 
 
+_MONTHS = (
+    "january february march april may june july august september october "
+    "november december"
+).split()
+_DAY_MONTH_YEAR = re.compile(
+    r"\b(\d{1,2}) (" + "|".join(_MONTHS) + r") (\d{4})\b", re.I
+)
+_MONTH_DAY_YEAR = re.compile(
+    r"\b(" + "|".join(_MONTHS) + r") (\d{1,2}), (\d{4})\b", re.I
+)
+
+
+def page_date(text: str, within: int = 2000) -> Optional[date]:
+    """The first date the start of a page prints ("26 February 2025")."""
+    head = text[:within]
+    found = []
+    for m in _DAY_MONTH_YEAR.finditer(head):
+        found.append((m.start(), int(m.group(3)), m.group(2), int(m.group(1))))
+    for m in _MONTH_DAY_YEAR.finditer(head):
+        found.append((m.start(), int(m.group(3)), m.group(1), int(m.group(2))))
+    for _, year, month, day in sorted(found):
+        try:
+            return date(year, _MONTHS.index(month.lower()) + 1, day)
+        except ValueError:
+            continue
+    return None
+
+
 class Fetcher:
     """Plain HTTP GETs with an identifying User-Agent, spaced per host."""
 
@@ -176,6 +218,21 @@ def discover(sources: Iterable[IrSource], fetcher: Fetcher) -> list[IrDocument]:
 
     documents = []
     for source in sources:
+        if source.kind == "page":
+            documents.append(
+                IrDocument(
+                    company_id=source.company_id,
+                    url=source.base_url,
+                    title="",
+                    document_type=source.document_type or "report",
+                    content_type=content_type(source.base_url) or "html",
+                    fiscal_year=None,
+                    fiscal_quarter=None,
+                    report_date=None,
+                    dated_by_text=True,
+                )
+            )
+            continue
         if source.kind != "q4":
             logger.info("IR source kind %r is not supported yet", source.kind)
             continue

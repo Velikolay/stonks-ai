@@ -144,3 +144,19 @@ def test_slides_as_images_are_flagged():
     )
     assert is_image_only(slides, "html")
     assert not is_image_only(release, "html")
+
+
+def test_a_page_source_is_one_document_dated_by_its_text():
+    source = ir.IrSource(7, "page", "https://about.netflix.com/en/news/x", "report")
+    (doc,) = ir.discover([source], fetcher=None)  # type: ignore[arg-type]
+    assert (doc.document_type, doc.content_type, doc.dated_by_text) == (
+        "report",
+        "html",
+        True,
+    )
+    text = (
+        "What We Watched the Second Half of 2024 Entertainment 26 February 2025 Global"
+    )
+    assert ir.page_date(text) == date(2025, 2, 26)
+    assert ir.page_date("Published October 21, 2026 by IR") == date(2026, 10, 21)
+    assert ir.page_date("no date here") is None

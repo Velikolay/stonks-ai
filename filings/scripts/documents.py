@@ -28,7 +28,7 @@ from dotenv import load_dotenv
 from filings.documents import edgar, ir
 from filings.documents.extract import document_facts
 from filings.documents.store import BlobStore
-from filings.documents.text import is_image_only
+from filings.documents.text import document_text, is_image_only
 from filings.parsers.doc_tables import PARSER_VERSION
 from filings.refresh.io import db
 from filings.refresh.io.schemas import DOCUMENT_FACTS
@@ -151,6 +151,11 @@ async def ingest_ir(
         if data is None:
             continue
         sha = store.put(data)
+        published = published_date(doc.report_date, earnings)
+        if doc.dated_by_text:
+            published = ir.page_date(document_text(data, doc.content_type)) or (
+                date.today()
+            )
         await conn.execute(
             _INSERT,
             company_id,
@@ -162,7 +167,7 @@ async def ingest_ir(
             None,
             doc.document_type,
             doc.title or None,
-            published_date(doc.report_date, earnings),
+            published,
             doc.fiscal_year,
             doc.fiscal_quarter,
             doc.content_type,

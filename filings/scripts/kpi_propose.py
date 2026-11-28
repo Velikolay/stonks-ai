@@ -44,7 +44,15 @@ from filings.scripts.seed_overrides import KPI_FACTS_CSV
 
 logger = logging.getLogger(__name__)
 
-PROSE_TYPES = ("transcript", "remarks", "letter", "commentary", "release", "deck")
+PROSE_TYPES = (
+    "transcript",
+    "remarks",
+    "letter",
+    "commentary",
+    "release",
+    "deck",
+    "report",
+)
 COLUMNS = [
     "id",
     "company_id",
