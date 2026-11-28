@@ -288,12 +288,44 @@ def read_period(header: str) -> Period:
     return Period(period_end=end, months=months, fiscal_label=label)
 
 
+_YEAR_OVER_YEAR = re.compile(r"\byoy\b|\by/y\b|\byear[\s-]+over[\s-]+year\b", re.I)
+_FROM_TO = re.compile(r"\bfrom\s+(?P<a>.+?)\s+to\s+(?P<b>.+?)\s*(?:\(|\||$)", re.I)
+
+
+def yoy_period(header: str) -> Optional[Period]:
+    """The period a year-over-year change column ends on, or None.
+
+    "Change from Q4 2014 to Q4 2015 (YoY)" is the change over the year to Q4
+    2015. The two ends must be the same quarter a year apart, or dates a
+    year apart, so a sequential change never passes for one.
+    """
+    if not _YEAR_OVER_YEAR.search(header):
+        return None
+    match = _FROM_TO.search(header)
+    if not match:
+        return None
+    start, end = read_period(match.group("a")), read_period(match.group("b"))
+    if start.fiscal_label and end.fiscal_label:
+        a, b = start.fiscal_label.split(), end.fiscal_label.split()
+        if a[0] == b[0] and int(b[1]) - int(a[1]) == 1:
+            return end
+        return None
+    if start.period_end and end.period_end:
+        days = (end.period_end - start.period_end).days
+        return end if 360 <= days <= 371 else None
+    return None
+
+
 def column_kind(header: str, period: Period) -> str:
-    """``change``, ``other`` or ``period``; ``other`` whenever unsure."""
+    """``yoy``, ``change``, ``other`` or ``period``; ``other`` whenever unsure.
+
+    ``yoy`` is a change over the year to the period ``yoy_period`` reads;
+    its cells carry that period.
+    """
     if not header.strip():
         return "other"
     if _CHANGE.search(header):
-        return "change"
+        return "yoy" if yoy_period(header) else "change"
     if _OTHER.search(header):
         return "other"
     if period.found:

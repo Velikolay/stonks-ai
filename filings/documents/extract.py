@@ -14,8 +14,11 @@ from typing import Any, Optional
 from filings.parsers.doc_tables import TableCell, document_cells
 from filings.refresh.rules.ids import positive_hash
 
-#: Content types whose tables the parser reads.
-TABULAR = ("html", "xlsx", "text")
+from . import xbrl_facts
+
+#: Content types whose tables the parser reads; ``json`` is a filing's
+#: tagged facts (xbrl_facts.py).
+TABULAR = ("html", "xlsx", "text", "json")
 
 #: The largest value ``numeric`` holds as the refresh reads it (Decimal(38, 10)).
 _MAX_VALUE = Decimal(10) ** 27
@@ -37,9 +40,12 @@ def document_facts(
     if content_type == "text" and b"<table" not in data.lower():
         # A pre-2001 plain-text exhibit with ASCII tables: not parsed.
         return []
-    kind = "xlsx" if content_type == "xlsx" else "html"
+    if content_type == "json":
+        found = xbrl_facts.cells(data)
+    else:
+        found = document_cells(data, "xlsx" if content_type == "xlsx" else "html")
     rows = []
-    for cell in document_cells(data, kind):
+    for cell in found:
         value: Optional[Decimal] = cell.value
         if value is not None and abs(value) >= _MAX_VALUE:
             value = None

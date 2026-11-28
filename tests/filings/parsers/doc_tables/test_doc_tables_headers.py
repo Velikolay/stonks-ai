@@ -4,7 +4,7 @@ from datetime import date
 
 import pytest
 
-from filings.parsers.doc_tables.headers import column_kind, read_period
+from filings.parsers.doc_tables.headers import column_kind, read_period, yoy_period
 
 
 @pytest.mark.parametrize(
@@ -123,3 +123,34 @@ def test_change_columns(header):
 )
 def test_other_columns(header):
     assert column_kind(header, read_period(header)) == "other"
+
+
+@pytest.mark.parametrize(
+    "header, label, end",
+    [
+        ("Change from Q4 2014 to Q4 2015 (YoY)", "Q4 2015", None),
+        (
+            "% change from September 30, 2024 to September 30, 2025 (Y/Y)",
+            None,
+            date(2025, 9, 30),
+        ),
+    ],
+)
+def test_year_over_year_columns(header, label, end):
+    period = yoy_period(header)
+    assert period is not None
+    assert (period.fiscal_label, period.period_end) == (label, end)
+    assert column_kind(header, period) == "yoy"
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Change from Q3 2015 to Q4 2015 (QoQ)",
+        "Change from Q3 2015 to Q4 2015 (YoY)",
+        "Y/Y change",
+    ],
+)
+def test_other_changes_are_not_year_over_year(header):
+    assert yoy_period(header) is None
+    assert column_kind(header, read_period(header)) == "change"

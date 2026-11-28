@@ -29,6 +29,8 @@ The first pass is on the `feature/kpi-pipeline` branch. [AGENTS.md](../AGENTS.md
 | Piece | State |
 | --- | --- |
 | Document store, EDGAR discovery and fetch | Built. 8-K earnings exhibits (Item 2.02, legacy Item 12, Regulation FD filings beside them) and results 6-Ks |
+| MD&A sections | Built for 10-Qs and 10-Ks (not 20-F): the section of each filing the XBRL ingest attached, stored as HTML and read by the same table parser. Ingested for Alphabet only so far: 72 filings from 2009 |
+| Tagged facts outside the statements | Built: EDGAR's company-facts API, one document per filing, matched by concept. Gives revenue backlog (remaining performance obligations) for every filer that tags it. Ingested for Alphabet only so far |
 | IR fetch | Built for Q4 Inc sites through their public feed, with an honest User-Agent. Tried on Netflix only: 209 documents, including 67 transcripts and 44 workbooks |
 | Table parser (HTML and XLSX) | Built. 1,129 of 1,143 period columns resolved on 36 sampled exhibits from 15 companies |
 | KPI catalog, mappings, refresh stages | Built: `kpi_facts_normalized`, `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis`, `kpi_guidance` |
@@ -37,7 +39,7 @@ The first pass is on the `feature/kpi-pipeline` branch. [AGENTS.md](../AGENTS.md
 | Diagnostics `17`, `/kpis` API | Built |
 | Local model tier (`make kpi-propose`) | Built. Tried with Qwen3 14B on `llama-server` on one Netflix shareholder letter: 35 proposals, 28 dropped by grounding, 7 written for review, of which 4 were right, 1 needed its range corrected and 2 were the wrong KPI. About 8 minutes per document on the Mac, so full history is a job for the GPU server |
 | Guidance | Stage built. Ten NVIDIA revenue-outlook rows entered by hand with verified quotes, and five Netflix rows from the model, reviewed |
-| Company mappings | Netflix, NVIDIA and Uber tuned. The other companies run on the global mappings, plus one row for Walmart |
+| Company mappings | Netflix, NVIDIA, Uber and Alphabet tuned. The other companies run on the global mappings, plus one row for Walmart. Alphabet: TAC from 2008 with its split to 2019, TAC rate to 2019, paid clicks and cost-per-click growth from 2015, impressions and cost-per-impression growth from 2017, employees from 2014, capital expenditures from 2003, revenue backlog from 2019 |
 | UI | Built in `stonks-ui` on `feature/kpi-view`: `/<ticker>/kpis` draws each KPI with its source quote and link, and guidance beside its result |
 | Playwright, Wayback lookup, Whisper, PDF tables, slide images | Not built |
 

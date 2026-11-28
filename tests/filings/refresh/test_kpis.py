@@ -614,3 +614,47 @@ def test_a_missing_first_half_is_the_year_less_the_second():
         (2, Decimal(90), "reported"),
     ]
     assert halves["source_quote"][0].startswith("= FY 2023 = 183")
+
+
+GROWTH = [
+    *DEFINITIONS,
+    {
+        "company_id": 1,
+        "kpi": "paid_clicks_growth",
+        "label": "Paid Clicks Growth",
+        "category": "operating",
+        "unit": "percent",
+        "aggregation": "rate",
+    },
+]
+
+
+def test_a_yoy_mapping_reads_change_columns_and_no_other_mapping_does():
+    clicks = _cell(1, 10, "Aggregate paid clicks", "Change (YoY)", 31, fiscal="Q3 2025")
+    clicks.update(column_kind="yoy", unit="percent", period_months=3)
+    # The same row's period column is not the growth, and a period mapping
+    # never reads a change column.
+    level = _cell(2, 10, "Aggregate paid clicks", "Q3'25", 9, fiscal="Q3 2025")
+    level["unit"] = "percent"
+    fcf = _cell(3, 10, "Free cash flow", "Change (YoY)", 12, fiscal="Q3 2025")
+    fcf.update(column_kind="yoy")
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_facts=[clicks, level, fcf],
+        kpi_definitions=GROWTH,
+        kpi_mappings=[
+            *MAPPINGS,
+            {
+                "id": 4,
+                "company_id": 1,
+                "kpi": "paid_clicks_growth",
+                "row_pattern": "aggregate paid clicks",
+                "column_kind": "yoy",
+                "weight": 1,
+            },
+        ],
+        kpi_extracted_facts=[],
+    )
+    out = normalized.run(data)
+    assert out.select("kpi", "value").rows() == [("paid_clicks_growth", Decimal(31))]

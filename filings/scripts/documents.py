@@ -1,11 +1,13 @@
 """Fetch untagged source documents and extract their tables.
 
 Usage:
-    python -m filings.scripts.documents ingest --companies 6,7,8 [--sources edgar,ir]
+    python -m filings.scripts.documents ingest --companies 6,7,8 [--sources edgar,mdna,xbrl,ir]
     python -m filings.scripts.documents extract --companies 6,7,8 [--force]
 
-``ingest`` stores each earnings exhibit (EDGAR) and IR document once: bytes in
-the blob store, a row in ``source_documents``. A document already stored is
+``ingest`` stores each earnings exhibit (``edgar``), each 10-Q and 10-K's MD&A
+section (``mdna``), each filing's tagged facts outside the statements
+(``xbrl``) and each IR document (``ir``) once: bytes in the blob store, a row
+in ``source_documents``. A document already stored is
 skipped before anything is downloaded, so re-running is cheap and picks up
 only what is new. ``extract`` parses the tables of every stored HTML or XLSX
 document whose extraction is missing or older than the parser, replacing its
@@ -25,7 +27,7 @@ from typing import Any, Optional, Sequence
 import asyncpg
 from dotenv import load_dotenv
 
-from filings.documents import edgar, ir
+from filings.documents import edgar, ir, mdna, xbrl_facts
 from filings.documents.extract import document_facts
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
@@ -64,7 +66,8 @@ async def ingest_edgar(
         r["accession"]
         for r in await conn.fetch(
             "SELECT DISTINCT accession FROM source_documents "
-            "WHERE company_id = $1 AND accession IS NOT NULL",
+            "WHERE company_id = $1 AND accession IS NOT NULL "
+            "AND document_type NOT IN ('mdna', 'xbrl')",
             company_id,
         )
     }
@@ -95,6 +98,115 @@ async def ingest_edgar(
             sha,
             len(data),
             is_image_only(data, ref.content_type),
+        )
+        stored += 1
+    return stored
+
+
+async def _periodic_filings(
+    conn: asyncpg.Connection, company_id: int
+) -> dict[str, asyncpg.Record]:
+    """The company's own 10-Qs and 10-Ks by accession, as the XBRL ingest
+    attached them (an earlier CIK only up to this company's first period)."""
+    rows = await conn.fetch(
+        "SELECT number, fiscal_year, fiscal_quarter FROM filings "
+        "WHERE company_id = $1 AND registry = 'SEC' AND NOT is_shell",
+        company_id,
+    )
+    return {r["number"]: r for r in rows}
+
+
+async def _stored_accessions(
+    conn: asyncpg.Connection, company_id: int, document_type: str
+) -> set[str]:
+    rows = await conn.fetch(
+        "SELECT accession FROM source_documents WHERE company_id = $1 "
+        "AND document_type = $2 AND accession IS NOT NULL",
+        company_id,
+        document_type,
+    )
+    return {r["accession"] for r in rows}
+
+
+async def ingest_mdna(
+    conn: asyncpg.Connection, company_id: int, store: BlobStore
+) -> int:
+    """The MD&A section of each 10-Q and 10-K not stored yet."""
+    own = await _periodic_filings(conn, company_id)
+    known = await _stored_accessions(conn, company_id, "mdna")
+    ciks = await _company_ciks(conn, company_id)
+    listed = await asyncio.to_thread(lambda: list(mdna.discover(ciks, known)))
+    stored = 0
+    for doc in listed:
+        filing = own.get(doc.accession)
+        if filing is None:
+            continue
+        try:
+            data = await asyncio.to_thread(edgar.download, doc.url)
+        except Exception:  # noqa: BLE001 - one document failing must not stop the run
+            logger.warning("Download of %s failed", doc.url, exc_info=True)
+            continue
+        section = await asyncio.to_thread(mdna.section_html, data, doc.form)
+        if section is None:
+            logger.warning("No MD&A section found in %s", doc.url)
+            continue
+        sha = store.put(section)
+        await conn.execute(
+            _INSERT,
+            company_id,
+            "edgar",
+            doc.accession,
+            doc.url,
+            doc.form,
+            None,
+            None,
+            "mdna",
+            "Management's discussion and analysis",
+            doc.filing_date,
+            filing["fiscal_year"],
+            filing["fiscal_quarter"],
+            "html",
+            sha,
+            len(section),
+            False,
+        )
+        stored += 1
+    return stored
+
+
+async def ingest_xbrl(
+    conn: asyncpg.Connection, company_id: int, store: BlobStore
+) -> int:
+    """Each 10-Q and 10-K's tagged facts, from EDGAR's company facts."""
+    own = await _periodic_filings(conn, company_id)
+    known = await _stored_accessions(conn, company_id, "xbrl")
+    ciks = await _company_ciks(conn, company_id)
+    listed = await asyncio.to_thread(lambda: list(xbrl_facts.discover(ciks, known)))
+    stored = 0
+    for filing_facts in listed:
+        filing = own.get(filing_facts.accession)
+        if filing is None:
+            continue
+        data = filing_facts.to_bytes()
+        sha = store.put(data)
+        await conn.execute(
+            _INSERT,
+            company_id,
+            "edgar",
+            filing_facts.accession,
+            filing_facts.url,
+            filing_facts.form,
+            None,
+            None,
+            "xbrl",
+            "Tagged facts",
+            filing_facts.filed,
+            filing["fiscal_year"],
+            filing["fiscal_quarter"],
+            "json",
+            sha,
+            len(data),
+            False,
         )
         stored += 1
     return stored
@@ -185,7 +297,7 @@ async def extract(
     """Re-extract a company's documents; returns (documents, cells) written."""
     documents = await conn.fetch(
         "SELECT id, url, sha256, content_type FROM source_documents "
-        "WHERE company_id = $1 AND content_type IN ('html', 'xlsx', 'text') "
+        "WHERE company_id = $1 AND content_type IN ('html', 'xlsx', 'text', 'json') "
         "AND NOT is_image_only "
         "AND ($2 OR extracted_version IS DISTINCT FROM $3) ORDER BY id",
         company_id,
@@ -253,6 +365,10 @@ async def _run(args: argparse.Namespace) -> int:
                 summary: dict[str, Any] = {}
                 if "edgar" in sources:
                     summary["edgar"] = await ingest_edgar(conn, company_id, store)
+                if "mdna" in sources:
+                    summary["mdna"] = await ingest_mdna(conn, company_id, store)
+                if "xbrl" in sources:
+                    summary["xbrl"] = await ingest_xbrl(conn, company_id, store)
                 if fetcher is not None:
                     summary["ir"] = await ingest_ir(
                         conn, company_id, store, fetcher, ir_sources
@@ -276,7 +392,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ingest_p = sub.add_parser("ingest", help="Fetch and store new documents")
     ingest_p.add_argument("--companies", help="Comma-separated company ids")
     ingest_p.add_argument(
-        "--sources", default="edgar,ir", help="edgar, ir or both (default both)"
+        "--sources",
+        default="edgar,mdna,xbrl,ir",
+        help="Any of edgar (8-K exhibits), mdna, xbrl and ir (default all)",
     )
     extract_p = sub.add_parser("extract", help="Extract stored documents' tables")
     extract_p.add_argument("--companies", help="Comma-separated company ids")
@@ -290,7 +408,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     load_dotenv()
-    if args.command == "ingest" and "edgar" in args.sources:
+    if args.command == "ingest" and set(args.sources.split(",")) & {
+        "edgar",
+        "mdna",
+        "xbrl",
+    }:
         identity = os.getenv("EDGAR_IDENTITY")
         if not identity:
             print("EDGAR_IDENTITY is not set (see AGENTS.md)", file=sys.stderr)

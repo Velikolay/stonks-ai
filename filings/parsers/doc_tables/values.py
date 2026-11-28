@@ -27,9 +27,6 @@ _DASHES = {
     "−",
     "--",
     "---",
-    "—%",
-    "-%",
-    "–%",
     "n/a",
     "na",
     "n.a.",
@@ -136,6 +133,9 @@ def is_year(text: str) -> bool:
     return bool(_YEAR.match(normalize(text)))
 
 
+_ZERO_PERCENT = {"—%", "-%", "–%", "−%", "— %", "- %", "– %"}
+
+
 def is_dash(text: str) -> bool:
     return normalize(text).lower() in _DASHES
 
@@ -145,7 +145,11 @@ def parse_value(text: str) -> Optional[Parsed]:
     raw = normalize(text)
     if not raw:
         return None
-    if raw.lower() in _DASHES:
+    if raw in _ZERO_PERCENT:
+        # "—%" in a percentage column is a change that rounds to nothing
+        # (Alphabet's cost-per-click change for Q2 2022), not a missing value.
+        raw = "0%"
+    elif raw.lower() in _DASHES:
         return Parsed(value=None)
     bare = re.sub(rf"^(?:{_CUR})\s*", "", raw)
     if bare != raw and bare.lower() in _DASHES:

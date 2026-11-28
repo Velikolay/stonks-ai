@@ -65,7 +65,8 @@ def test_netflix_regional_sections():
         row_path="UCAN Streaming",
     )
     assert (arm.value, arm.unit, arm.scale) == (Decimal("17.06"), "currency", 1)
-    # "—%" is a value-less cell, not zero.
+    # "—%" is a change that rounds to zero: UCAN ARM went from $16.23 in
+    # Q3'22 to $16.29 in Q3'23.
     growth = [
         c
         for c in cells
@@ -73,7 +74,7 @@ def test_netflix_regional_sections():
         and c.fiscal_label == "Q3 2023"
         and c.row_path == "UCAN Streaming"
     ]
-    assert growth and growth[0].value is None
+    assert growth and (growth[0].value, growth[0].unit) == (Decimal("0"), "percent")
 
 
 def test_nvidia_income_statement_quarter():

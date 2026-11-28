@@ -402,6 +402,9 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
             except re.error as e:
                 raise SeedError(f"Row {row_num}: bad {column} {pattern!r}: {e}") from e
         weight = _parse_decimal(row.get("weight"), row_num, "weight")
+        column_kind = _optional(row.get("column_kind")) or "period"
+        if column_kind not in ("period", "yoy"):
+            raise SeedError(f"Row {row_num}: column_kind must be period or yoy")
         parsed.append(
             {
                 "id": _parse_int(row["id"], row_num, "id"),
@@ -418,6 +421,7 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
                     row.get("from_period"), row_num, "from_period"
                 ),
                 "to_period": _parse_date(row.get("to_period"), row_num, "to_period"),
+                "column_kind": column_kind,
                 "description": _optional(row.get("description")),
             }
         )

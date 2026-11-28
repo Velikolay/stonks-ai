@@ -469,3 +469,53 @@ def test_continued_table_keeps_the_title():
     """
     grids = html_grids(html)
     assert [g.title for g in grids] == ["STATEMENTS OF CASH FLOWS"] * 2
+
+
+# Year-over-year change columns and headerless tables --------------------------
+
+
+def test_a_yoy_change_column_carries_the_period_it_ends_on():
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>Change from Q4 2014 to Q4 2015 (YoY)</td>
+            <td>Change from Q3 2015 to Q4 2015 (QoQ)</td></tr>
+        <tr><td>Aggregate paid clicks</td><td>31%</td><td>17%</td></tr>
+        </table>"""
+    )
+    yoy = _cell(cells, "Aggregate paid clicks", header="YoY")
+    assert (yoy.column_kind, yoy.fiscal_label, yoy.period_months) == (
+        "yoy",
+        "Q4 2015",
+        3,
+    )
+    assert yoy.value == Decimal("31")
+    qoq = _cell(cells, "Aggregate paid clicks", header="QoQ")
+    assert (qoq.column_kind, qoq.fiscal_label) == ("change", None)
+
+
+def test_a_table_without_header_takes_its_period_from_the_lead_in():
+    html = """<p>The following table presents changes in paid clicks and
+    cost-per-click (expressed as a percentage) from the three months ended
+    March 31, 2022 to the three months ended March 31, 2023:</p>
+    <table>
+    <tr><td>Paid clicks change</td><td>8%</td></tr>
+    <tr><td>Cost-per-click change</td><td>(7)%</td></tr>
+    </table>"""
+    cells = _cells(html)
+    clicks = _cell(cells, "Paid clicks change")
+    assert (clicks.column_kind, clicks.period_end, clicks.period_months) == (
+        "period",
+        date(2023, 3, 31),
+        3,
+    )
+    assert _cell(cells, "Cost-per-click change").value == Decimal("-7")
+
+
+def test_a_lead_in_may_leave_out_the_article():
+    html = """<p>... expressed as a percentage, from three months ended March 31,
+    2024 to three months ended March 31, 2025:</p>
+    <table><tr><td>Google Search &amp; other</td><td></td></tr>
+    <tr><td>Paid clicks change</td><td>2%</td></tr></table>"""
+    clicks = _cell(_cells(html), "Paid clicks change")
+    assert (clicks.period_end, clicks.period_months) == (date(2025, 3, 31), 3)
+    assert clicks.row_path == "Google Search & other"

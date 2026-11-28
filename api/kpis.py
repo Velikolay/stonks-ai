@@ -51,6 +51,10 @@ def source_link(url: str, source_quote: str) -> str:
     if not source_quote or source_quote.startswith("=") or "#" in url:
         return url
     text = source_quote.split(" | ")[0].strip()
+    if re.fullmatch(r"[a-z][\w-]*:\w+", text):
+        # A tagged fact ("us-gaap:RevenueRemainingPerformanceObligation"):
+        # the link is the filing's index, which prints no such text.
+        return url
     words = re.findall(r"\S+", text)[:_FRAGMENT_WORDS]
     if not words:
         return url

@@ -160,3 +160,93 @@ def test_a_page_source_is_one_document_dated_by_its_text():
     assert ir.page_date(text) == date(2025, 2, 26)
     assert ir.page_date("Published October 21, 2026 by IR") == date(2026, 10, 21)
     assert ir.page_date("no date here") is None
+
+
+def test_mdna_section_is_the_heading_followed_by_the_longest_section():
+    from filings.documents.mdna import section_html
+    from filings.documents.text import html_text
+
+    page = b"""<?xml version="1.0" encoding="utf-8"?><html><head>
+    <meta charset="windows-1252"></head><body>
+    <div><p>Item 2. Management\xe2\x80\x99s Discussion and Analysis 20</p>
+    <p>Item 3. Quantitative and Qualitative Disclosures 30</p></div>
+    <div><p>Item 1. Financial Statements</p><table><tr><td>Notes</td><td>1</td></tr></table></div>
+    <div><div>ITEM 2.</div><div>MANAGEMENT\xe2\x80\x99S DISCUSSION AND ANALYSIS</div>
+    <p>Revenues grew.</p><table><tr><td>TAC</td><td>$ 14,876</td></tr></table></div>
+    <div>ITEM 3. QUANTITATIVE AND QUALITATIVE DISCLOSURES</div><p>Rates.</p>
+    </body></html>"""
+    text = html_text(section_html(page, "10-Q"))
+    assert text.startswith("ITEM 2. MANAGEMENT’S DISCUSSION")
+    assert "TAC" in text and "Notes" not in text and "Rates" not in text
+
+
+def test_company_facts_are_grouped_by_the_filing_that_reported_them():
+    from filings.documents import xbrl_facts
+
+    payload = {
+        "facts": {
+            "dei": {"EntityPublicFloat": {"units": {"USD": [{"end": "2025-06-30"}]}}},
+            "us-gaap": {
+                "RevenueRemainingPerformanceObligation": {
+                    "label": "Revenue, Remaining Performance Obligation, Amount",
+                    "units": {
+                        "USD": [
+                            {
+                                "end": "2025-12-31",
+                                "val": 242800000000,
+                                "accn": "a",
+                                "form": "10-K",
+                                "filed": "2026-02-05",
+                            },
+                            {
+                                "end": "2026-03-31",
+                                "val": 467600000000,
+                                "accn": "b",
+                                "form": "10-Q",
+                                "filed": "2026-04-30",
+                            },
+                            {
+                                "end": "2026-03-31",
+                                "val": 1,
+                                "accn": "c",
+                                "form": "8-K",
+                                "filed": "2026-04-30",
+                            },
+                        ]
+                    },
+                },
+                "CostOfRevenue": {
+                    "label": "Cost of Revenue",
+                    "units": {
+                        "USD": [
+                            {
+                                "start": "2026-01-01",
+                                "end": "2026-03-31",
+                                "val": 5,
+                                "accn": "b",
+                                "form": "10-Q",
+                                "filed": "2026-04-30",
+                            },
+                        ]
+                    },
+                },
+            },
+        }
+    }
+    filings = xbrl_facts.by_filing(1652044, payload)
+    assert [(f.accession, len(f.facts)) for f in filings] == [("a", 1), ("b", 2)]
+    assert filings[1].url.endswith("/1652044/b-index.html")
+    cells = {c.row_label: c for c in xbrl_facts.cells(filings[1].to_bytes())}
+    backlog = cells["us-gaap:RevenueRemainingPerformanceObligation"]
+    assert (backlog.period_end, backlog.period_months, backlog.value) == (
+        date(2026, 3, 31),
+        0,
+        467600000000,
+    )
+    assert backlog.column_header == "As of March 31, 2026"
+    cost = cells["us-gaap:CostOfRevenue"]
+    assert (cost.period_months, cost.unit, cost.column_header) == (
+        3,
+        "currency",
+        "3 months ended March 31, 2026",
+    )

@@ -46,7 +46,7 @@ help:
 	@echo "  diagnose        - Run the data-quality queries in sql/diagnostics (COMPANY_IDS=, FILES=)"
 	@echo ""
 	@echo "KPI commands (see docs/kpi-pipeline.md):"
-	@echo "  documents-ingest  - Store earnings exhibits and IR documents (COMPANY_IDS=, SOURCES=edgar,ir)"
+	@echo "  documents-ingest  - Store earnings exhibits, MD&A sections, tagged facts and IR documents (COMPANY_IDS=, SOURCES=edgar,mdna,xbrl,ir)"
 	@echo "  documents-extract - Parse stored documents' tables into document_facts (COMPANY_IDS=, FORCE=1)"
 	@echo "  documents-backup  - Copy the document blob store to DEST= (rsync)"
 	@echo "  kpi-propose       - Propose KPI facts and guidance from prose with the local model (COMPANY_IDS=)"

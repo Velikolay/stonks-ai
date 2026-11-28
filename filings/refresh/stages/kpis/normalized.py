@@ -48,6 +48,8 @@ DOCUMENT_RANK = {
     "remarks": 4,
     "transcript": 5,
     "deck": 6,
+    "mdna": 7,
+    "xbrl": 8,
 }
 
 
@@ -157,7 +159,10 @@ def table_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
     )
     facts = (
         data.table("document_facts")
-        .filter((pl.col("column_kind") == "period") & pl.col("value").is_not_null())
+        .filter(
+            pl.col("column_kind").is_in(["period", "yoy"])
+            & pl.col("value").is_not_null()
+        )
         .join(docs, on="document_id", how="inner")
     )
     if facts.is_empty() or defs.is_empty():
@@ -196,6 +201,7 @@ def table_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "mapping_weight": m["weight"],
                 "from_period": m["from_period"],
                 "to_period": m["to_period"],
+                "_column_kind": m.get("column_kind") or "period",
             }
             for m in mappings
         ],
@@ -208,6 +214,7 @@ def table_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
             "mapping_weight": KPI_FACTS_NORMALIZED.schema["value"],
             "from_period": pl.Date,
             "to_period": pl.Date,
+            "_column_kind": pl.String,
         },
     )
     candidates = facts.join(
@@ -218,6 +225,9 @@ def table_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
     ).join(by_id, on="mapping_id", how="inner")
     # A bounded mapping applies only inside its bounds; outside them the cell
     # falls through to the next mapping that matches it.
+    # A mapping reads one kind of column: a growth KPI the year-over-year
+    # change columns, every other KPI the period columns beside them.
+    candidates = candidates.filter(pl.col("column_kind") == pl.col("_column_kind"))
     in_bounds = _bound_ends(data, candidates).filter(
         (pl.col("from_period").is_null() & pl.col("to_period").is_null())
         | (

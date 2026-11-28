@@ -1,42 +1,74 @@
-id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,description
-1,0,revenue,(total )?(net )?(revenues?|sales),^ >,,,,,,,,"Top-level rows only (path_pattern '^ >' is an empty section path): a segment's Revenue row sits under its segment"
-2,0,operating_income,(gaap )?(operating income|income from operations)( \(loss\))?|(operating )?income \(loss\)( from operations)?|loss from operations,^ >,,,,,,,,Top-level rows only
-3,0,net_income,(gaap )?net (income|loss|income \(loss\)),^ >,,,,,,,,"Top-level rows only; the cash flow statement repeats net income under operating activities"
-4,0,free_cash_flow,(non-gaap )?free cash flow( \(\d\))?,,,,,,,,,
-5,0,adjusted_ebitda,adjusted ebitda( \(\d\))?,,,,,,,,,
-6,0,non_gaap_operating_income,non-gaap (operating income|income from operations),,,,,,,,,
-7,0,non_gaap_net_income,non-gaap net income( \(loss\))?,,,,,,,,,
-8,0,non_gaap_gross_margin,non-gaap gross margin,,,,,,,,,
-9,0,non_gaap_eps_diluted,non-gaap (diluted )?(eps|earnings per share|net income per share)( - diluted)?,,,,,,,,,
-10,8,non_gaap_eps_diluted,non-gaap,diluted net income( \(loss\))? per share,,,,,,,,"NVIDIA's reconciliation prints GAAP and Non-GAAP rows under 'Diluted net income per share'"
-11,8,non_gaap_operating_expenses,non-gaap operating expenses,,,,,,,,,
-12,7,paid_memberships,global streaming paid memberships,,,,,,,,,Letter summary table from Q4 2018
-13,7,paid_memberships,paid memberships( at end of period)?,total streaming,,,,,,,,2015 to 2019 segment tables
-14,7,paid_net_additions,global streaming paid net additions,,,,,,,,,
-15,7,paid_memberships,paid memberships( at end of period)?,UCAN|United States and Canada,,Geographical,UCAN,,,,,
-16,7,paid_memberships,paid memberships( at end of period)?,EMEA|Europe,,Geographical,EMEA,,,,,
-17,7,paid_memberships,paid memberships( at end of period)?,LATAM|Latin America,,Geographical,LATAM,,,,,
-18,7,paid_memberships,paid memberships( at end of period)?,APAC|Asia-Pacific,,Geographical,APAC,,,,,
-19,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,UCAN|United States and Canada,,Geographical,UCAN,,,,,
-20,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,EMEA|Europe,,Geographical,EMEA,,,,,
-21,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,LATAM|Latin America,,Geographical,LATAM,,,,,
-22,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,APAC|Asia-Pacific,,Geographical,APAC,,,,,
-23,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,UCAN|United States and Canada,,Geographical,UCAN,,,,,
-24,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,EMEA|Europe,,Geographical,EMEA,,,,,
-25,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,LATAM|Latin America,,Geographical,LATAM,,,,,
-26,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,APAC|Asia-Pacific,,Geographical,APAC,,,,,
-27,7,subscribers,subscribers: end of period,,,,,,,,,"DVD-era total subscribers, 2003 to 2011; a different measure from paid memberships"
-28,6,monthly_active_platform_consumers,monthly active platform consumers.*,,,,,,,,,
-29,6,trips,trips,,,,,,,,,
-30,6,gross_bookings,gross bookings,^ >,,,,,,,,
-31,6,gross_bookings,mobility,^gross bookings,,Product,Mobility,,,,,
-32,6,gross_bookings,delivery,^gross bookings,,Product,Delivery,,,,,
-33,6,gross_bookings,freight,^gross bookings,,Product,Freight,,,,,
-34,6,operating_income,(gaap )?(income|loss|income \(loss\)) from operations,,,,,,,,,"Uber's statement of operations prints it under 'Costs and expenses', so not top-level"
-35,6,net_income,net (income|loss|income \(loss\)) including non-controlling interests,,,,,,,,,"XBRL Net Income for Uber includes non-controlling interests, so the anchor is this line, not the attributable one"
-36,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-03-31,"Letter summary tables for Q1 2012 to Q1 2014 print Domestic streaming revenue first with no section row; total revenue comes from the statements table (Revenues)"
-37,15,ignore,net sales,,,,,,,,,"Walmart prints each segment's net sales in its own table with no section row; the anchor is Total revenues"
-38,0,operating_margin,(gaap )?operating margin,^ >,,,,,,,,Top-level rows only
-39,7,churn_rate,(domestic )?churn,,,,,,,,,"Monthly churn as Netflix printed it from 2004 to 2012; Domestic churn in 2011 and 2012 is the same measure after international launched"
-40,21,members,members,^ >,,,,1,,,,"Printed in full; the table's '$ in thousands' is for its dollar rows"
-41,21,total_products,total products,^ >,,,,1,,,,"Printed in full, like members"
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description
+1,0,revenue,(total )?(net )?(revenues?|sales),^ >,,,,,,,,,Top-level rows only (path_pattern '^ >' is an empty section path): a segment's Revenue row sits under its segment
+2,0,operating_income,(gaap )?(operating income|income from operations)( \(loss\))?|(operating )?income \(loss\)( from operations)?|loss from operations,^ >,,,,,,,,,Top-level rows only
+3,0,net_income,(gaap )?net (income|loss|income \(loss\)),^ >,,,,,,,,,Top-level rows only; the cash flow statement repeats net income under operating activities
+4,0,free_cash_flow,(non-gaap )?free cash flow( \(\d\))?,,,,,,,,,,
+5,0,adjusted_ebitda,adjusted ebitda( \(\d\))?,,,,,,,,,,
+6,0,non_gaap_operating_income,non-gaap (operating income|income from operations),,,,,,,,,,
+7,0,non_gaap_net_income,non-gaap net income( \(loss\))?,,,,,,,,,,
+8,0,non_gaap_gross_margin,non-gaap gross margin,,,,,,,,,,
+9,0,non_gaap_eps_diluted,non-gaap (diluted )?(eps|earnings per share|net income per share)( - diluted)?,,,,,,,,,,
+10,8,non_gaap_eps_diluted,non-gaap,diluted net income( \(loss\))? per share,,,,,,,,,NVIDIA's reconciliation prints GAAP and Non-GAAP rows under 'Diluted net income per share'
+11,8,non_gaap_operating_expenses,non-gaap operating expenses,,,,,,,,,,
+12,7,paid_memberships,global streaming paid memberships,,,,,,,,,,Letter summary table from Q4 2018
+13,7,paid_memberships,paid memberships( at end of period)?,total streaming,,,,,,,,,2015 to 2019 segment tables
+14,7,paid_net_additions,global streaming paid net additions,,,,,,,,,,
+15,7,paid_memberships,paid memberships( at end of period)?,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+16,7,paid_memberships,paid memberships( at end of period)?,EMEA|Europe,,Geographical,EMEA,,,,,,
+17,7,paid_memberships,paid memberships( at end of period)?,LATAM|Latin America,,Geographical,LATAM,,,,,,
+18,7,paid_memberships,paid memberships( at end of period)?,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+19,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+20,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,EMEA|Europe,,Geographical,EMEA,,,,,,
+21,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,LATAM|Latin America,,Geographical,LATAM,,,,,,
+22,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+23,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+24,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,EMEA|Europe,,Geographical,EMEA,,,,,,
+25,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,LATAM|Latin America,,Geographical,LATAM,,,,,,
+26,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+27,7,subscribers,subscribers: end of period,,,,,,,,,,"DVD-era total subscribers, 2003 to 2011; a different measure from paid memberships"
+28,6,monthly_active_platform_consumers,monthly active platform consumers.*,,,,,,,,,,
+29,6,trips,trips,,,,,,,,,,
+30,6,gross_bookings,gross bookings,^ >,,,,,,,,,
+31,6,gross_bookings,mobility,^gross bookings,,Product,Mobility,,,,,,
+32,6,gross_bookings,delivery,^gross bookings,,Product,Delivery,,,,,,
+33,6,gross_bookings,freight,^gross bookings,,Product,Freight,,,,,,
+34,6,operating_income,(gaap )?(income|loss|income \(loss\)) from operations,,,,,,,,,,"Uber's statement of operations prints it under 'Costs and expenses', so not top-level"
+35,6,net_income,net (income|loss|income \(loss\)) including non-controlling interests,,,,,,,,,,"XBRL Net Income for Uber includes non-controlling interests, so the anchor is this line, not the attributable one"
+36,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-03-31,,Letter summary tables for Q1 2012 to Q1 2014 print Domestic streaming revenue first with no section row; total revenue comes from the statements table (Revenues)
+37,15,ignore,net sales,,,,,,,,,,Walmart prints each segment's net sales in its own table with no section row; the anchor is Total revenues
+38,0,operating_margin,(gaap )?operating margin,^ >,,,,,,,,,Top-level rows only
+39,7,churn_rate,(domestic )?churn,,,,,,,,,,Monthly churn as Netflix printed it from 2004 to 2012; Domestic churn in 2011 and 2012 is the same measure after international launched
+40,21,members,members,^ >,,,,1,,,,,Printed in full; the table's '$ in thousands' is for its dollar rows
+41,21,total_products,total products,^ >,,,,1,,,,,"Printed in full, like members"
+42,0,remaining_performance_obligations,us-gaap:RevenueRemainingPerformanceObligation,,xbrl,,,,,,,,The tagged amount from each 10-Q and 10-K's revenue note
+43,2,remaining_performance_obligations_all,us-gaap:RevenueRemainingPerformanceObligation,,xbrl,,,,,2026-01-01,,,"From Q1 2026 Alphabet counts contracts of a year or less too (10-Q for Q1 2026, Revenue Backlog), with no restated comparative: a new series"
+44,2,traffic_acquisition_costs,(total )?(tac|traffic acquisition costs)( \(tac\))?,^ >,,,,,,,,,Releases from 2015 ('Total TAC'); MD&A cost of revenues tables from 2009
+45,2,traffic_acquisition_costs,(tac|traffic acquisition costs) (to google network members|related to adsense arrangements),,,Partner,Google Network,,,,,,"AdSense arrangements until 2014, Google Network Members after"
+46,2,traffic_acquisition_costs,(tac|traffic acquisition costs) (to distribution partners|related to distribution arrangements),,,Partner,Distribution partners,,,,,,
+47,2,tac_rate,(total )?(tac|traffic acquisition costs) as (a )?(%|percentage) of (google )?(segment )?advertising revenues( in the google business)?( \(aggregate tac rate\))?,,,,,,,,,,Printed through 2019
+48,2,tac_rate,(tac|traffic acquisition costs) to google network members as (a )?(%|percentage) of google network members['’] (properties |websites )?revenues( \(network members tac rate\))?,,,Partner,Google Network,,,,,,TAC to Network partners over Network revenues
+49,2,tac_rate,(tac|traffic acquisition costs) to distribution partners as (a )?(%|percentage) of google (properties|websites?) revenues( \(google properties tac rate\))?,,,Partner,Distribution partners,,,,,,TAC to distribution partners over Google properties revenues
+50,2,paid_clicks_growth,paid clicks on google (websites|properties),,,,,,,,,yoy,"Release tables 2015-2019, the year-over-year column ('Change from Q4 2014 to Q4 2015 (YoY)'); Google websites was renamed Google properties in 2017"
+51,2,paid_clicks_growth,paid clicks on google (websites|properties),year-over-year change,,,,,,,,,"Monetization metrics tables of 2017-2018, the rows under Year-over-year change"
+52,2,paid_clicks_growth,paid clicks change,,mdna,,,,,2018-01-01,,,"MD&A from 2018 (Google Search & other is the 2020 name). Before 2018 the MD&A prints three tables with this label (aggregate, Google properties, Network) and nothing tells them apart, so those years come from the scoped rows"
+53,2,paid_clicks_growth,aggregate paid clicks,,,Property,Aggregate,,,,,yoy,"Google properties and Network together, 2015-2017"
+54,2,paid_clicks_growth,aggregate paid clicks,year-over-year change,,Property,Aggregate,,,,,,
+55,2,paid_clicks_growth,aggregate paid clicks change,,mdna,Property,Aggregate,,,,,,
+56,2,paid_clicks_growth,paid clicks on google network members['’] (websites|properties),,,Property,Google Network,,,,,yoy,"Clicks on Network properties, until impressions replaced them in 2018"
+57,2,paid_clicks_growth,paid clicks on google network members['’] (websites|properties),year-over-year change,,Property,Google Network,,,,,,
+58,2,cost_per_click_growth,cost-per-clicks? on google (websites|properties),,,,,,,,,yoy,"Release tables 2015-2019, the year-over-year column ('Change from Q4 2014 to Q4 2015 (YoY)'); Google websites was renamed Google properties in 2017"
+59,2,cost_per_click_growth,cost-per-clicks? on google (websites|properties),year-over-year change,,,,,,,,,"Monetization metrics tables of 2017-2018, the rows under Year-over-year change"
+60,2,cost_per_click_growth,cost-per-clicks? change,,mdna,,,,,2018-01-01,,,"MD&A from 2018 (Google Search & other is the 2020 name). Before 2018 the MD&A prints three tables with this label (aggregate, Google properties, Network) and nothing tells them apart, so those years come from the scoped rows"
+61,2,cost_per_click_growth,aggregate cost-per-clicks?,,,Property,Aggregate,,,,,yoy,"Google properties and Network together, 2015-2017"
+62,2,cost_per_click_growth,aggregate cost-per-clicks?,year-over-year change,,Property,Aggregate,,,,,,
+63,2,cost_per_click_growth,aggregate cost-per-clicks? change,,mdna,Property,Aggregate,,,,,,
+64,2,cost_per_click_growth,cost-per-clicks? on google network members['’] (websites|properties),,,Property,Google Network,,,,,yoy,"Clicks on Network properties, until impressions replaced them in 2018"
+65,2,cost_per_click_growth,cost-per-clicks? on google network members['’] (websites|properties),year-over-year change,,Property,Google Network,,,,,,
+66,2,impressions_growth,impressions on google network members['’] properties,,,,,,,,,yoy,"Release tables 2018-2019, the year-over-year column"
+67,2,impressions_growth,impressions on google network members['’] properties,year-over-year change,,,,,,,,,Monetization metrics tables of 2017-2018
+68,2,impressions_growth,impressions change,,mdna,,,,,,,,MD&A from 2018: Google Network
+69,2,cost_per_impression_growth,cost-per-impression on google network members['’] properties,,,,,,,,,yoy,"Release tables 2018-2019, the year-over-year column"
+70,2,cost_per_impression_growth,cost-per-impression on google network members['’] properties,year-over-year change,,,,,,,,,Monetization metrics tables of 2017-2018
+71,2,cost_per_impression_growth,cost-per-impression change,,mdna,,,,,,,,MD&A from 2018: Google Network
+72,2,employees,number of employees|headcount,,,,,1,,,,,Printed in full; the table's 'in millions' is for its dollar rows. Headcount until 2017
+73,2,capital_expenditures,(less:? )?purchases of property and equipment,,,,,,-1,,,,Printed as an outflow in the cash flow statement and the free cash flow reconciliation

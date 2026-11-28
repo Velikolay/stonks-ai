@@ -26,3 +26,16 @@ company_id,kpi,label,category,unit,aggregation,anchor_label,description
 7,hours_viewed,Hours Viewed,engagement,hours,flow,,"Total hours members watched, from the half-yearly What We Watched engagement report; quoted in the shareholder letter"
 21,members,Members,engagement,count,stock,,SoFi members at the end of the period
 21,total_products,Total Products,engagement,count,stock,,SoFi products held by members at the end of the period
+0,remaining_performance_obligations,Revenue Backlog,operating,usd,stock,,"Remaining performance obligations (us-gaap:RevenueRemainingPerformanceObligation): contracted revenue not yet recognized, as each 10-Q and 10-K tags it"
+2,remaining_performance_obligations_all,Revenue Backlog (incl. short contracts),operating,usd,stock,,"Remaining performance obligations including contracts of a year or less, which Alphabet counts from Q1 2026"
+2,traffic_acquisition_costs,Traffic Acquisition Costs,operating,usd,flow,,"TAC: what Alphabet pays distribution partners (browsers, device makers, carriers) and Google Network partners for traffic"
+2,tac_rate,TAC Rate,operating,percent,rate,,"TAC as a percentage of advertising revenues, as printed through 2019"
+2,paid_clicks_growth,Paid Clicks Growth,operating,percent,rate,,"Year-over-year change in paid clicks: Google websites, renamed Google properties in 2017 and Google Search & other in 2020. The 2020 10-Qs reprint the 2019 quarters at the values first printed (39%, 28%, 18%), so the renames are one series"
+2,cost_per_click_growth,Cost-per-click Growth,operating,percent,rate,,"Year-over-year change in cost-per-click, on the same properties as paid clicks"
+2,impressions_growth,Impressions Growth,operating,percent,rate,,"Year-over-year change in impressions on Google Network properties, printed from 2017"
+2,cost_per_impression_growth,Cost-per-impression Growth,operating,percent,rate,,"Year-over-year change in cost-per-impression on Google Network properties"
+2,employees,Employees,operating,count,stock,,"Employees at period end, as the release prints them (headcount until 2017)"
+2,capital_expenditures,Capital Expenditures,operating,usd,flow,,"Purchases of property and equipment, as the release's cash flow statement prints them"
+2,paid_subscriptions,Paid Subscriptions,engagement,count,stock,,"Paid subscriptions across Google's consumer services (YouTube, Google One), as a release states them; an 'over' figure is a floor"
+2,gemini_app_monthly_active_users,Gemini App Monthly Active Users,engagement,count,average,,"Monthly active users of the Gemini app, as a release states them; an 'over' figure is a floor"
+2,api_tokens_per_minute,API Tokens per Minute,engagement,count,average,,"Tokens Alphabet's first-party models process per minute through direct API use, as a release states them"

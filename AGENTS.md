@@ -1303,14 +1303,16 @@ Back up before bulk re-ingestion with `make docker-backup`. Re-ingesting with
 
 ## KPIs from untagged documents
 
-Operating KPIs, non-GAAP measures and guidance are not in XBRL. They come
-from the earnings exhibits of 8-Ks and 6-Ks and from IR documents, and land
-in `quarterly_kpis`, `yearly_kpis` and `kpi_guidance`. The design and the
+Operating KPIs, non-GAAP measures and guidance are not in XBRL's face
+statements. They come from the earnings exhibits of 8-Ks and 6-Ks, the MD&A
+section of each 10-Q and 10-K, the tagged facts the statement parser leaves
+out, and IR documents, and land in `quarterly_kpis`, `yearly_kpis` and
+`kpi_guidance`. The design and the
 per-company source audit are in [docs/kpi-pipeline.md](docs/kpi-pipeline.md)
 and [docs/kpi-source-audit.md](docs/kpi-source-audit.md).
 
 ```bash
-make documents-ingest COMPANY_IDS=7          # SOURCES=edgar or ir; both by default
+make documents-ingest COMPANY_IDS=7          # SOURCES=edgar,mdna,xbrl,ir; all by default
 make documents-extract COMPANY_IDS=7         # tables -> document_facts
 make overrides-load
 make refresh COMPANY_IDS=7 STAGES=kpi
@@ -1319,7 +1321,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 
 | Piece | Where | What it does |
 | --- | --- | --- |
-| `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
+| `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
 | `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell: row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale |
 | `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path or document type) to KPI, cut, scale, sign, period bounds |
@@ -1346,12 +1348,31 @@ the parser read it wrong, `weight` -1 flips a sign. A KPI whose definition
 changed gets a new key bounded by `from_period`/`to_period`, never one key
 across the change.
 
+**Sources on EDGAR.** `edgar` stores the earnings exhibits. `mdna` stores
+the MD&A section of each 10-Q and 10-K the XBRL ingest attached to the
+company ([mdna.py](filings/documents/mdna.py)): Item 2 or Item 7 up to the
+next item, the heading followed by the longest section, so the table of
+contents is skipped. Alphabet's paid clicks, impressions and TAC are only
+there after its releases stopped printing them in 2020. `xbrl` stores each
+such filing's undimensioned tagged facts from EDGAR's company-facts API
+([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
+whose URL is the filing's index; a cell's row label is the concept
+(`us-gaap:RevenueRemainingPerformanceObligation`), which a mapping with
+`document_type` `xbrl` matches exactly. Revenue backlog comes from there for
+every filer that tags it.
+
 **Columns and periods.** A column is placed by its printed date and span
 ("Three Months Ended September 30, 2026") or its fiscal label ("Q3'26",
 "FY2026"), against the company's fiscal calendar from `filings`. A stock KPI
 (memberships, backlog) is a balance at the period end whatever its column's
 span. A flow's missing quarter is its year to date less the quarters before;
-a rate or average is never derived.
+a rate or average is never derived. A year-over-year change column ("Change
+from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
+`yoy`; only a mapping with `column_kind` `yoy` reads it, so a growth KPI
+(Alphabet's paid clicks growth) takes it and a margin beside it never does.
+A table with no header row takes its period from a lead-in that ends in a
+colon ("... to the three months ended March 31, 2023:"). A percentage
+printed as "—%" is zero.
 
 **Half years and other spans.** A KPI published twice a year has no
 quarters. An extracted fact states its span in `period_months`: 6 with

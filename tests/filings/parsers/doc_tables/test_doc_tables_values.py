@@ -35,7 +35,7 @@ def test_numbers(text, value, unit, currency):
     assert parsed.currency == currency
 
 
-@pytest.mark.parametrize("text", ["—", "–", "-", "n/a", "NM", "N/M", "*", "$—", "—%"])
+@pytest.mark.parametrize("text", ["—", "–", "-", "n/a", "NM", "N/M", "*", "$—"])
 def test_dashes_are_values_without_a_number(text):
     parsed = parse_value(text)
     assert parsed is not None
@@ -82,3 +82,10 @@ def test_a_lone_paren_digit_is_flagged_not_decided():
 def test_split_footnote_keeps_a_parenthesised_number_whole():
     assert split_footnote("(12)") == ("(12)", None)
     assert split_footnote("Revenue (1)(2)") == ("Revenue", "1,2")
+
+
+@pytest.mark.parametrize("text", ["—%", "-%", "–%"])
+def test_a_dash_percentage_is_zero(text):
+    parsed = parse_value(text)
+    assert parsed is not None
+    assert (parsed.value, parsed.unit) == (Decimal("0"), "percent")

@@ -22,7 +22,14 @@ from decimal import Decimal
 from typing import Optional
 
 from . import Grid, TableCell
-from .headers import Period, column_kind, has_period_words, months_of, read_period
+from .headers import (
+    Period,
+    column_kind,
+    has_period_words,
+    months_of,
+    read_period,
+    yoy_period,
+)
 from .values import Parsed, currency_in, is_year, normalize, parse_value, split_footnote
 
 _SCALE_WORDS = (
@@ -187,7 +194,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
 
     out: list[TableCell] = []
     block: list[_Row] = []
-    columns: dict[int, _Column] = {}
+    columns: dict[int, _Column] = _lead_columns(grid.context, first, width)
     in_header = False
     sections: list[list] = []  # [label, level, saw_deeper_child]
     for row in rows:
@@ -374,7 +381,7 @@ def _columns(
             if text and (not segments or segments[-1] != text):
                 segments.append(text)
         header = " | ".join(segments)
-        period = read_period(header)
+        period = yoy_period(header) or read_period(header)
         out[j] = _Column(
             header=header,
             kind=column_kind(header, period),
@@ -384,6 +391,48 @@ def _columns(
             percent="%" in header,
         )
     return out
+
+
+_LEAD = re.compile(
+    r"\b(?:to|for)\s+(?:the\s+)?(?P<span>(?:three|six|nine|twelve)\s+months|years?)"
+    r"\s+ended\s+(?P<date>[A-Z][a-z]+\.?\s+\d{1,2},\s*(?:19|20)\d\d)"
+    r"\s*:\s*(?:\([^)]*\)\s*)?$"
+)
+
+
+def _lead_columns(context: str, first: int, width: int) -> dict[int, _Column]:
+    """The one value column of a table with no header row, from its lead-in.
+
+    Some tables print no header at all and say their period in the sentence
+    that introduces them: "The following table presents changes in paid
+    clicks ... to the three months ended March 31, 2023:" (Alphabet's
+    first-quarter 10-Qs). Only a sentence ending the context with a colon,
+    and only a table with a single value column, is read this way.
+    """
+    if width - first != 1:
+        return {}
+    match = _LEAD.search(context.strip())
+    if not match:
+        return {}
+    span = match.group("span").lower()
+    header = (
+        f"{span.title()} Ended {match.group('date')}"
+        if "month" in span
+        else f"Year Ended {match.group('date')}"
+    )
+    period = read_period(header)
+    if period.period_end is None:
+        return {}
+    return {
+        first: _Column(
+            header=header,
+            kind="period",
+            period=period,
+            scale=scale_in(context),
+            currency=currency_in(context),
+            percent=False,
+        )
+    }
 
 
 def _footnote_cells(rows: list[_Row]) -> set[tuple[int, int]]:

@@ -128,6 +128,9 @@ def test_source_links_scroll_to_the_quoted_row():
         source_link("https://sec.gov/x.htm", "= FY 2025 = 70 (u) - 9M")
         == "https://sec.gov/x.htm"
     )
+    index = "https://www.sec.gov/Archives/edgar/data/1/a-index.html"
+    quote = "us-gaap:RevenueRemainingPerformanceObligation | As of March 31, 2026 | 1"
+    assert source_link(index, quote) == index
 
 
 def test_a_fact_needs_a_number_and_an_equal_range_is_a_point():
