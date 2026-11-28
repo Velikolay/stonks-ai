@@ -43,6 +43,7 @@ First results, on a copy of the database:
 
 - **Anchors.** Release revenue, operating income and net income match the XBRL quarter within 0.5% in 2,681 of 2,765 comparisons (97.0%) across 18 companies. Of the 84 misses, 40 are Moody's net income and 15 are S&P Global; both need company mappings.
 - **Series.** 58 KPI series with 2,095 quarterly values outside the anchors. Netflix: paid memberships, net additions and ARM by region, free cash flow from 2002. NVIDIA: non-GAAP gross margin, operating expenses, operating income, net income and EPS, the earliest from 2007. Uber: MAPCs, trips, gross bookings by segment, adjusted EBITDA from 2018.
+- **SoFi, ASML and TSMC.** SoFi matches XBRL in all 50 comparisons. ASML has 291 documents back to 2002 but no quarterly XBRL to check against. TSMC has only 18 readable exhibits, from 2023 on, and its presentations are slide images: its older results sit inside the main 6-K document, which discovery does not read, so its IR management report is the source to add.
 - **Cross-checks it surfaced.** Uber's Q4 2020 revenue is $3,165 million in the release and $2,226 million in `quarterly_financials`; Netflix's Q4 2011 release and 10-K differ by $9 million of operating income. Both are open.
 
 Where the build differs from the design below:
