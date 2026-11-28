@@ -1395,14 +1395,42 @@ read at the wrong scale, and every KPI from the same table is suspect.
 
 **The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
-transcripts, remarks, letters, commentary and release outlook paragraphs.
-A proposal is dropped unless its quote is in the document and its numbers
-are in its quote; the value kept is the quote's own number and scale
-("97 billion"), since the model is unreliable about scale. `--kpis` narrows
-the prompt to some KPIs. A result a table already prints is skipped; everything else is written
-`proposed`. Review a proposed row by opening its
-`source_url` and finding its quote, then set `accepted` or `rejected`.
-Never accept a row whose quote you did not find.
+transcripts, remarks, letters, commentary, releases and report pages.
+`KPIS=` narrows it to some KPIs. The model never reads a whole document
+([llm.py](filings/kpis/llm.py)): code picks the sentences that name a KPI
+(`kpi_definitions.quote_pattern`, a regular expression for the words prose
+uses for it), print a number and read as prose, and the model is shown those,
+numbered, each with its candidate KPIs. It answers with a sentence number,
+the KPI, the period and the number; the quote is the sentence itself, so it
+cannot be misquoted. Where a table already prints a KPI for the quarter a
+document reports on, only its forward-looking sentences are shown: prose can
+add guidance there and nothing else.
+
+Every proposal then passes the checks in
+[proposals.py](filings/kpis/proposals.py), all deterministic: the number is
+printed in the sentence (the value kept is the sentence's own number and
+scale, "97 billion", since the model is unreliable about scale), the
+sentence matches the KPI's `quote_pattern`, a result's period had ended at
+publication and guidance's had not. What survives is written `proposed`.
+Review a proposed row by opening its `source_url` and finding its quote, then
+set `accepted` or `rejected`. Never accept a row whose quote you did not find.
+
+A KPI the model keeps missing or confusing usually needs its `quote_pattern`
+changed, not the prompt: too narrow and its sentences are never shown, too
+broad ("subscribers" for a KPI that is paid subscriptions) and look-alikes
+are. A sentence a company repeats every quarter in the same words (Alphabet's
+"Aggregate paid clicks ... increased approximately 26% over the fourth
+quarter of 2012") is better read by a regular expression than by the model:
+exact, instant, and checked by the same grounding (`method` `pattern` in
+`kpi-extracted-facts.csv`).
+
+**Measure before changing the model tier.** `make kpi-eval` runs the documents
+in [filings/kpis/golden/](filings/kpis/golden/), whose facts were checked by
+hand, through the same code as `kpi-propose` and prints precision, recall
+and model time per set (`V=1` lists every proposal with its fate). Run it
+before and after a change to the prompt, the checks, a `quote_pattern` or
+the model itself; a new model is chosen by this score, not by its name. Add
+a document to the golden set whenever review finds a new kind of mistake.
 
 **Stop when**, for the company, `17` lists no quarter without a release
 that the company published one for, no unmapped label that is a KPI, no

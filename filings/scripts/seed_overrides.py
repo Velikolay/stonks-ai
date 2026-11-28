@@ -380,10 +380,24 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
                 "unit": row["unit"].strip(),
                 "aggregation": aggregation,
                 "anchor_label": _optional(row.get("anchor_label")),
+                "quote_pattern": _pattern(row.get("quote_pattern"), row_num),
                 "description": _optional(row.get("description")),
             }
         )
     return parsed
+
+
+def _pattern(value: Optional[str], row_num: int) -> Optional[str]:
+    """An optional regular expression, checked to compile."""
+    import re
+
+    pattern = _optional(value)
+    if pattern is not None:
+        try:
+            re.compile(pattern)
+        except re.error as e:
+            raise SeedError(f"Row {row_num}: bad quote_pattern {pattern!r}: {e}") from e
+    return pattern
 
 
 def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:

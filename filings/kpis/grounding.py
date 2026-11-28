@@ -64,15 +64,55 @@ _SUFFIX = re.compile(
 )
 
 
+#: A number written as a word before its scale: "one billion users".
+_WORDS = {
+    "a": 1,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "eleven": 11,
+    "twelve": 12,
+}
+_WORD_NUMBER = re.compile(
+    rf"\b({'|'.join(_WORDS)})\s+(?:(billion)|(million)|(thousand))\b", re.I
+)
+
+
+#: A bare four-digit year, and the signs that make such a number an amount.
+_YEAR = re.compile(r"(?:19|20)\d\d")
+_MONEY = ("$", "€", "£", "¥")
+
+
 def scaled_numbers(text: str) -> list[tuple[Decimal, Optional[Decimal]]]:
     """Each number of ``text`` with the scale printed after it, if any."""
     out = []
+    for match in _WORD_NUMBER.finditer(text or ""):
+        scale = (
+            SCALES["billions"]
+            if match.group(2)
+            else SCALES["millions"] if match.group(3) else SCALES["thousands"]
+        )
+        out.append((Decimal(_WORDS[match.group(1).lower()]), scale))
     for match in _NUMBER.finditer(text or ""):
         try:
             number = Decimal(match.group().replace(",", ""))
         except InvalidOperation:
             continue
         suffix = _SUFFIX.match(text, match.end())
+        if (
+            suffix is None
+            and _YEAR.fullmatch(match.group())
+            and text[max(0, match.start() - 1) : match.start()] not in _MONEY
+        ):
+            # "above 2025 operating income": a year, not an amount.
+            continue
         scale = None
         if suffix:
             scale = (
@@ -131,18 +171,46 @@ def number_in_quote(
     return value_in_units(value, scale, quote, percent) is not None
 
 
+#: The small words every sentence has and a table's labels do not.
+_SMALL_WORDS = frozenset(
+    "the a an of to in on for at by from with and or we our us was were is are "
+    "has have had that which this these its their be been than over during "
+    "while will would expect it".split()
+)
+
+
+#: Numbers in a row, with no small word between them, that make a table.
+_TABLE_RUN = 4
+
+
 def is_prose(quote: str) -> bool:
-    """A sentence, not a row of numbers lifted from a table.
+    """A sentence, not rows lifted from a table.
 
     A transcript PDF can carry a page of consensus estimates, and a row of it
     ("Normalized 0.82 0.87 0.73 0.67 3.59") quotes exactly but says nothing
-    about which number is what. Prose has several words and more words than
-    numbers.
+    about which number is what; a statement flattened into text ("Revenue $
+    37,683,871 Operating Expenses 25,075,664 Operating Profit $ 12,608,207
+    Operating Margin 33.5 %") has a label for every number and still no
+    sentence, whatever footnote is stuck to its end. Prose has several
+    words, more words than numbers, the small words of a sentence (at least
+    one in eight), and never four numbers in a row without one between them.
     """
     tokens = (quote or "").split()
     words = [t for t in tokens if re.search(r"[A-Za-z]{2,}", t)]
     numbers = [t for t in tokens if _NUMBER.search(t) and t not in words]
-    return len(words) >= 5 and len(numbers) <= len(words) / 2
+    if len(words) < 5 or len(numbers) > len(words) / 2:
+        return False
+    small = run = 0
+    counted = set(numbers)
+    for token in tokens:
+        if token.strip(".,;:()\"'").lower() in _SMALL_WORDS:
+            small += 1
+            run = 0
+        elif token in counted:
+            run += 1
+            if run >= _TABLE_RUN:
+                return False
+    return small >= max(1, len(words) / 8)
 
 
 def grounded(

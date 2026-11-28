@@ -1,4 +1,22 @@
-"""Ask a local model for the KPI figures and guidance a passage states.
+"""Ask a local model which KPI figures a document's sentences state.
+
+A fact is only ever kept when its quote names the KPI and prints the number
+(:mod:`filings.kpis.proposals`), so only a sentence that does both can yield
+one. The model is therefore not given the document: it is given those
+sentences, numbered, each with the KPIs it may be about, and answers with a
+sentence number, never a copied quote. That is what makes a small local
+model usable here:
+
+- **Time.** A 14B model on a laptop reads about 100 tokens a second and
+  writes about 10. A whole 9,000-character passage costs half a minute
+  before the first word of the answer, and a copied quote another seven
+  seconds a fact. A dozen candidate sentences cost a few seconds.
+- **Care.** Choosing among two or three candidate KPIs for one sentence is
+  a far easier question than finding every KPI of a catalog in a page.
+
+The instructions and the KPI catalog open every prompt of a company
+unchanged, so ``llama-server`` reuses their evaluation from one request to
+the next and only the sentences are new.
 
 The model runs behind an OpenAI-compatible endpoint (llama.cpp's
 ``llama-server`` on the Mac and the GPU server alike; Ollama or vLLM also
@@ -6,10 +24,10 @@ serve one), reached with the ``openai`` client: ``KPI_LLM_BASE_URL`` and
 ``KPI_LLM_MODEL``. ``KPI_LLM_EXTRA_BODY`` is JSON merged into every request,
 for what a model needs said to it: Qwen3 answers four times faster with
 ``{"chat_template_kwargs": {"enable_thinking": false}}``. Output is
-constrained to a JSON schema, and every answer
-is cached on disk by document, chunk, prompt version and model, so a re-run
-asks nothing it has asked before. Nothing downstream depends on the cache:
-accepted results live in ``kpi-extracted-facts.csv``.
+constrained to a JSON schema, and every answer is cached on disk by prompt,
+prompt version and model, so a re-run asks nothing it has asked before.
+Nothing downstream depends on the cache: accepted results live in
+``kpi-extracted-facts.csv``.
 """
 
 from __future__ import annotations
@@ -18,36 +36,45 @@ import hashlib
 import json
 import logging
 import os
+import re
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence
 
+from .grounding import is_prose, scaled_numbers
+
 logger = logging.getLogger(__name__)
 
 #: Bump when the prompt or schema changes, so cached answers are not reused.
-PROMPT_VERSION = 3
-#: Characters per chunk; a chunk and the prompt fit an 8k-token context.
-CHUNK_CHARS = 9000
-CHUNK_OVERLAP = 600
+PROMPT_VERSION = 5
 
-#: Most facts one passage may yield, and the room an answer gets. Both stop a
-#: model that repeats itself from filling the server's context.
-MAX_FACTS = 12
-DEFAULT_MAX_TOKENS = 2000
+#: The longest sentence sent whole; a longer one is cut to windows around
+#: the words that name a KPI.
+SNIPPET_CHARS = 500
+#: Text shown before a sentence, where its period or section is often said.
+CONTEXT_CHARS = 160
+#: Sentences per request. The answer is at most two facts a sentence.
+SNIPPETS_PER_REQUEST = 12
+DEFAULT_MAX_TOKENS = 1500
 
 
 class ModelError(Exception):
-    """The model's answer to one passage cannot be used."""
+    """The model's answer to one request cannot be used."""
 
 
-#: Requests in flight at once. llama-server's slots share its context
-#: (``--ctx-size``), and a passage with its answer needs about 6,000 tokens,
-#: so the default 16,384 holds two.
-DEFAULT_PARALLEL = 2
+#: Requests in flight at once. One is the default: a second slot adds about
+#: a sixth to a laptop's throughput and loses the first slot's cached
+#: instructions. A server with GPU room to spare can take more.
+DEFAULT_PARALLEL = 1
 
 DEFAULT_CACHE = Path.home() / ".edgar" / "_kpi_llm"
+
+#: What a figure covers: a fiscal quarter, a half year or the full year. One
+#: field, so an answer cannot name a quarter and a half at once.
+PERIODS = ("Q1", "Q2", "Q3", "Q4", "H1", "H2", "FY")
 
 
 @dataclass(frozen=True)
@@ -57,6 +84,31 @@ class KpiSpec:
     unit: str
     aggregation: str
     description: str = ""
+    #: A regular expression for the words a document uses for this KPI
+    #: (``kpi_definitions.quote_pattern``). Only a sentence that matches is
+    #: shown to the model for the KPI, and a quote must match to be kept.
+    #: Empty matches every sentence.
+    pattern: str = ""
+
+    def matches(self, text: str) -> bool:
+        return not self.pattern or bool(re.search(self.pattern, text, re.I))
+
+    def spans(self, text: str) -> list[tuple[int, int]]:
+        """Where ``text`` names the KPI."""
+        if not self.pattern:
+            return [(0, len(text))]
+        return [m.span() for m in re.finditer(self.pattern, text, re.I)]
+
+
+@dataclass(frozen=True)
+class Snippet:
+    """A sentence that names a KPI and prints a number."""
+
+    text: str
+    #: The text just before it.
+    context: str
+    #: The KPIs whose pattern the sentence matches.
+    kpis: tuple[str, ...]
 
 
 @dataclass(frozen=True)
@@ -71,46 +123,139 @@ class Proposal:
     low: Optional[Decimal]
     high: Optional[Decimal]
     scale: str
+    #: The sentence the figure was read from, as the document prints it.
     quote: str
+    #: The words of the sentence the model says name the measure.
+    measure: str = ""
 
 
-def schema(kpis: Sequence[str]) -> dict[str, Any]:
-    number = {"type": ["number", "null"]}
+#: A sentence ends at ". ", "! " or "? " before a capital, a digit, a quote
+#: or a currency sign, and at a bullet.
+_SENTENCE_END = re.compile(
+    r"(?<=[.!?])[\"”’)\]]*\s+(?=[A-Z0-9\"“‘(\[$€£•●○▪■])|\s+(?=[•●○▪■]\s)"
+)
+#: Words whose full stop does not end a sentence.
+_ABBREVIATION = re.compile(
+    r"(?:\b(?:vs|sept?|inc|corp|co|ltd|mr|mrs|ms|dr|no|approx|est|jan|feb|mar|apr|"
+    r"jun|jul|aug|oct|nov|dec|u\.s|e\.g|i\.e|fig)|(?:^|\s)[A-Z])\.$",
+    re.I,
+)
+
+
+def sentences(text: str) -> list[tuple[int, int]]:
+    """The spans of the text's sentences."""
+    spans: list[tuple[int, int]] = []
+    start = 0
+    for match in _SENTENCE_END.finditer(text):
+        if _ABBREVIATION.search(text[start : match.start()]):
+            continue
+        if match.start() > start:
+            spans.append((start, match.start()))
+        start = match.end()
+    if start < len(text):
+        spans.append((start, len(text)))
+    return spans
+
+
+#: Words of a sentence that looks ahead.
+_FORWARD = re.compile(
+    r"expect|outlook|guidance|guide|forecast|anticipat|project|target|will be|"
+    r"plan to|intend",
+    re.I,
+)
+
+
+def _has_number(text: str) -> bool:
+    return any(number != 0 for number, _ in scaled_numbers(text))
+
+
+def snippets(
+    text: str, kpis: Sequence[KpiSpec], forward_only: frozenset[str] = frozenset()
+) -> list[Snippet]:
+    """The sentences of ``text`` that could state a figure for one of the KPIs.
+
+    A sentence qualifies when it names a KPI, prints a number and reads as
+    prose (a table row flattened into text does not). A sentence longer than
+    ``SNIPPET_CHARS`` is cut to windows around the KPI's words. A sentence
+    printed twice is listed once.
+
+    A KPI in ``forward_only`` is one whose result a table of the document
+    already prints: only a sentence that looks ahead ("we expect", "our
+    outlook") is a candidate for it, since prose can add its guidance and
+    nothing else.
+    """
+    out: list[Snippet] = []
+    seen: set[str] = set()
+    for start, end in sentences(text):
+        pieces = [(start, end)]
+        if end - start > SNIPPET_CHARS:
+            windows: list[tuple[int, int]] = []
+            sentence = text[start:end]
+            for spec in kpis:
+                if not spec.pattern:
+                    continue
+                for a, b in spec.spans(sentence):
+                    lo = start + max(0, a - SNIPPET_CHARS // 2)
+                    hi = start + min(len(sentence), b + SNIPPET_CHARS // 2)
+                    if windows and lo <= windows[-1][1]:
+                        windows[-1] = (windows[-1][0], max(windows[-1][1], hi))
+                    else:
+                        windows.append((lo, hi))
+            pieces = [w for w in sorted(windows) if w[1] - w[0] <= 2 * SNIPPET_CHARS]
+        for a, b in pieces:
+            body = text[a:b].strip()
+            if body in seen or not _has_number(body) or not is_prose(body):
+                continue
+            ahead = bool(_FORWARD.search(body))
+            named = tuple(
+                spec.kpi
+                for spec in kpis
+                if spec.matches(body) and (ahead or spec.kpi not in forward_only)
+            )
+            if not named:
+                continue
+            seen.add(body)
+            context = text[max(0, a - CONTEXT_CHARS) : a].strip()
+            out.append(Snippet(body, context, named))
+    return out
+
+
+def schema(count: int, kpis: Sequence[str]) -> dict[str, Any]:
+    """The answer's JSON schema for a request of ``count`` sentences.
+
+    The order of the properties is the order the model writes them in: the
+    sentence and the words that name its measure come before the KPI, so the
+    KPI is chosen for evidence already written down. ``amount`` is one
+    number or a low and a high, which leaves no room for a midpoint.
+    """
+    properties = {
+        "n": {"type": "integer", "minimum": 1, "maximum": count},
+        "measure": {"type": "string"},
+        "kpi": {"type": "string", "enum": list(kpis)},
+        "kind": {"type": "string", "enum": ["actual", "guidance"]},
+        "year": {"type": "integer"},
+        "period": {"type": "string", "enum": list(PERIODS)},
+        "amount": {
+            "type": "array",
+            "items": {"type": "number"},
+            "minItems": 1,
+            "maxItems": 2,
+        },
+        "scale": {
+            "type": "string",
+            "enum": ["units", "thousands", "millions", "billions"],
+        },
+    }
     return {
         "type": "object",
         "properties": {
             "facts": {
                 "type": "array",
-                "maxItems": MAX_FACTS,
+                "maxItems": 2 * count,
                 "items": {
                     "type": "object",
-                    "properties": {
-                        "kpi": {"type": "string", "enum": list(kpis)},
-                        "kind": {"type": "string", "enum": ["actual", "guidance"]},
-                        "fiscal_year": {"type": "integer"},
-                        "fiscal_quarter": {"type": ["integer", "null"]},
-                        "fiscal_half": {"type": ["integer", "null"]},
-                        "value": number,
-                        "low": number,
-                        "high": number,
-                        "scale": {
-                            "type": "string",
-                            "enum": ["units", "thousands", "millions", "billions"],
-                        },
-                        "quote": {"type": "string"},
-                    },
-                    "required": [
-                        "kpi",
-                        "kind",
-                        "fiscal_year",
-                        "fiscal_quarter",
-                        "fiscal_half",
-                        "value",
-                        "low",
-                        "high",
-                        "scale",
-                        "quote",
-                    ],
+                    "properties": properties,
+                    "required": list(properties),
                 },
             }
         },
@@ -118,72 +263,92 @@ def schema(kpis: Sequence[str]) -> dict[str, Any]:
     }
 
 
-def prompt(
-    company: str,
-    kpis: Sequence[KpiSpec],
-    document_period: str,
-    published: str,
-    passage: str,
-) -> str:
+def instructions(company: str, kpis: Sequence[KpiSpec]) -> str:
+    """The part of the prompt that is the same for every request of a company."""
     catalog = "\n".join(
         f"- {k.kpi}: {k.label} ({k.unit}, {k.aggregation})"
         + (f". {k.description}" if k.description else "")
         for k in kpis
     )
-    return f"""You extract reported figures and guidance from a {company} document.
+    return f"""You read sentences from {company} documents and report the figures they state for {company}'s KPIs.
 
-The document was published on {published} and reports on {document_period}.
-Fiscal periods are {company}'s own fiscal years and quarters.
-
-KPIs to look for:
+KPIs:
 {catalog}
 
-Rules:
-- Report only figures the passage states explicitly for one of the KPIs above.
-- The measure must be the KPI itself. A similar measure does not count: an
-  operating margin is not a gross margin, revenue growth is not revenue, an
-  audience size is not a membership count. When unsure, leave it out.
-- Every fact needs a number that the quote prints. No number, no fact.
-- Ignore tables of analyst estimates or consensus figures, and rows of
-  numbers without a sentence around them.
-- kind "actual" is a result for a past period; "guidance" is a forecast,
-  outlook, target or expected range for a future period.
-- fiscal_quarter is 1-4 for a quarter, null otherwise. fiscal_half is 1 or 2
-  for a figure covering the first or second half of a year ("in the first
-  half of 2026, members watched 97 billion hours"), null otherwise. Both null
-  means the full fiscal year.
-- For an actual put the number in value. For guidance put a range in low and
-  high, a single figure in value.
-- scale is how the number is printed: "$73-76 billion" is low 73, high 76,
-  scale billions. Do not multiply.
-- Percentages are numbers in percent (12.5 for 12.5%), scale units.
-- quote is the exact sentence or clause from the passage that states the
-  figure, copied character for character, at most 300 characters.
-- Do not report growth rates for a KPI measured in currency or counts, and do
-  not compute anything. If nothing qualifies return an empty list.
+Each sentence below is numbered and lists its candidate KPIs, the only KPIs
+it may be reported for. Most sentences state no figure for their candidates:
+skip those. For each figure a sentence does state, answer:
+- n: the sentence's number.
+- measure: the words in the sentence that name what the number measures
+  ("paid subscriptions", "aggregate paid clicks", "free cash flow").
+- kpi: the candidate that is exactly that measure. Skip the figure when the
+  measure is something else: a part of the KPI (one product's subscribers
+  are not the company's subscriptions, advertising revenue is not revenue),
+  a growth rate of it, another margin or profit line, an audience where the
+  KPI is a membership count. When unsure, skip it.
+- kind: "actual" for a result of a period that has ended; "guidance" for a
+  forecast, outlook, target or expected range for a period still to end.
+- year and period: the fiscal year, and "Q1" to "Q4" for a quarter, "H1" or
+  "H2" for a figure covering half a year ("in the first half of 2026,
+  members watched 97 billion hours"), "FY" for a full fiscal year. A figure
+  given as current ("now", "today", "as of quarter end") belongs to the
+  quarter the document reports on. A figure given for comparison belongs to
+  its own period: in "270 million, up from 250 million a year ago" the 250
+  million is the year-ago quarter's.
+- amount: [number] for a single figure, [low, high] for a range, as printed:
+  "$73-76 billion" is [73, 76] with scale billions. Do not multiply and
+  never compute. A percentage is the number in percent ([12.5] for 12.5%),
+  scale units.
+- scale: how the number is printed.
 
-Passage:
-\"\"\"
-{passage}
-\"\"\"
+Rules:
+- A sentence may state several figures (a quarter's and the full year's):
+  answer each. The text under "before" is context only, never a source.
+- A KPI measured in percent whose name says growth has one figure in a
+  sentence: the change from the same period a year earlier. The change from
+  the previous quarter, which such a sentence usually states next, is not a
+  second figure and belongs to no period: leave it out. In "increased 26%
+  over the fourth quarter of 2012 and 9% over the third quarter of 2013",
+  said of the fourth quarter of 2013, the only figure is 26 for that
+  quarter; a decrease is negative. For every other KPI do not report growth
+  rates at all.
+- A number given as what a figure "would have been", or as a prior forecast
+  that was replaced, is not the figure.
+- If no sentence qualifies return an empty list.
+
+Answer with compact JSON on a single line, no spaces or line breaks between
+its parts, like this answer for a sentence [4] "We ended the year with 1.25
+million stores, and expect about 1.4 million by the end of 2027.":
+{{"facts":[{{"n":4,"measure":"stores","kpi":"store_count","kind":"actual","year":2026,"period":"Q4","amount":[1.25],"scale":"millions"}},{{"n":4,"measure":"stores","kpi":"store_count","kind":"guidance","year":2027,"period":"Q4","amount":[1.4],"scale":"millions"}}]}}
 """
 
 
-def chunks(text: str) -> list[str]:
-    """Overlapping chunks that break at sentence ends where possible."""
-    out = []
-    start = 0
-    while start < len(text):
-        end = min(len(text), start + CHUNK_CHARS)
-        if end < len(text):
-            cut = text.rfind(". ", start + CHUNK_CHARS // 2, end)
-            if cut > 0:
-                end = cut + 1
-        out.append(text[start:end])
-        if end >= len(text):
-            break
-        start = max(end - CHUNK_OVERLAP, start + 1)
-    return out
+def prompt(
+    company: str,
+    kpis: Sequence[KpiSpec],
+    document_period: str,
+    published: str,
+    batch: Sequence[Snippet],
+) -> str:
+    """The request for one batch of a document's sentences.
+
+    Everything before the document's own lines is the company's
+    instructions, word for word the same in every request.
+    """
+    lines = []
+    for number, snippet in enumerate(batch, start=1):
+        lines.append(
+            f"[{number}] candidates: {', '.join(snippet.kpis)}\n"
+            f'before: "...{snippet.context}"\n'
+            f'sentence: "{snippet.text}"'
+        )
+    return (
+        instructions(company, kpis)
+        + f"\nThis document was published on {published} and reports on "
+        f"{document_period}. Fiscal periods are {company}'s own.\n\nSentences:\n"
+        + "\n\n".join(lines)
+        + "\n"
+    )
 
 
 def _decimal(value: Any) -> Optional[Decimal]:
@@ -195,43 +360,57 @@ def _decimal(value: Any) -> Optional[Decimal]:
         return None
 
 
-def parse_answer(answer: dict[str, Any], kpis: set[str]) -> list[Proposal]:
+def parse_answer(
+    answer: dict[str, Any],
+    batch: Sequence[Snippet],
+    kpis: set[str],
+    unusable: Optional[list[str]] = None,
+) -> list[Proposal]:
+    """The answer's facts as proposals, each quoting its sentence.
+
+    A fact that cannot be used (a sentence number out of range, an unknown
+    KPI or period, no number) is left out and its reason appended to
+    ``unusable``, so a run can say how many there were.
+    """
     proposals = []
+    skipped = unusable if unusable is not None else []
     for f in answer.get("facts") or []:
         try:
+            number = int(f["n"])
+            if not 1 <= number <= len(batch):
+                skipped.append(f"no sentence {number}")
+                continue
             if f["kpi"] not in kpis or f["kind"] not in ("actual", "guidance"):
+                skipped.append(f"unknown kpi or kind: {f.get('kpi')}")
                 continue
-            quarter = f.get("fiscal_quarter")
-            if quarter is not None and not 1 <= int(quarter) <= 4:
+            period = str(f.get("period") or "")
+            if period not in PERIODS:
+                skipped.append(f"unknown period: {period}")
                 continue
-            half = f.get("fiscal_half")
-            if half is not None and (int(half) not in (1, 2) or quarter is not None):
+            amounts = [_decimal(a) for a in (f.get("amount") or [])]
+            if not amounts or any(a is None for a in amounts) or len(amounts) > 2:
+                skipped.append("no number")
                 continue
-            low, high = _decimal(f.get("low")), _decimal(f.get("high"))
-            # A range has no point: a model asked not to compute still
-            # offers the midpoint, which no document prints.
-            value = _decimal(f.get("value"))
-            if low is not None and high is not None:
-                value = None
-                if low == high:
-                    value, low, high = low, None, None
-            if value is None and low is None and high is None:
-                continue
+            value, low, high = amounts[0], None, None
+            if len(amounts) == 2 and amounts[0] != amounts[1]:
+                value, low, high = None, min(amounts), max(amounts)  # type: ignore
             proposals.append(
                 Proposal(
                     kpi=f["kpi"],
                     kind=f["kind"],
-                    fiscal_year=int(f["fiscal_year"]),
-                    fiscal_quarter=int(quarter) if quarter is not None else None,
-                    fiscal_half=int(half) if half is not None else None,
+                    fiscal_year=int(f["year"]),
+                    fiscal_quarter=int(period[1]) if period.startswith("Q") else None,
+                    fiscal_half=int(period[1]) if period.startswith("H") else None,
                     value=value,
                     low=low,
                     high=high,
                     scale=str(f.get("scale") or "units"),
-                    quote=str(f.get("quote") or "").strip(),
+                    quote=batch[number - 1].text,
+                    measure=str(f.get("measure") or "").strip(),
                 )
             )
-        except (KeyError, TypeError, ValueError):
+        except (KeyError, TypeError, ValueError) as e:
+            skipped.append(f"malformed fact: {e}")
             continue
     return proposals
 
@@ -289,6 +468,11 @@ class CachedAsk:
         self.model = model
         configured = os.getenv("KPI_LLM_CACHE")
         self.root = root or (Path(configured) if configured else DEFAULT_CACHE)
+        #: Answers read from disk, answers asked for, and the seconds those
+        #: took (summed over requests, so parallel ones count each).
+        self.hits = 0
+        self.misses = 0
+        self.seconds = 0.0
 
     def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
         key = hashlib.sha256(
@@ -299,8 +483,12 @@ class CachedAsk:
         path = self.root / key[:2] / f"{key}.json"
         if path.exists():
             cached: dict[str, Any] = json.loads(path.read_text())
+            self.hits += 1
             return cached
+        started = time.monotonic()
         answer = self.ask(text, json_schema)
+        self.seconds += time.monotonic() - started
+        self.misses += 1
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(answer))
         return answer
@@ -313,36 +501,58 @@ def propose(
     document_period: str,
     published: str,
     text: str,
+    stats: Optional[dict[str, int]] = None,
+    forward_only: frozenset[str] = frozenset(),
 ) -> Iterable[Proposal]:
-    """Every proposal the model makes over a document's chunks."""
-    json_schema = schema([k.kpi for k in kpis])
+    """Every proposal the model makes over a document's candidate sentences.
+
+    ``stats`` counts ``sentences`` found, ``requests`` made, ``unusable``
+    facts and ``failed`` requests. A document with no candidate sentence
+    costs nothing.
+    """
+    counts = stats if stats is not None else {}
+    for key in ("sentences", "requests", "unusable", "failed"):
+        counts.setdefault(key, 0)
+    found = snippets(text, kpis, forward_only)
+    counts["sentences"] += len(found)
     names = {k.kpi for k in kpis}
-    prompts = [
-        prompt(company, kpis, document_period, published, passage)
-        for passage in chunks(text)
+    batches = [
+        found[i : i + SNIPPETS_PER_REQUEST]
+        for i in range(0, len(found), SNIPPETS_PER_REQUEST)
     ]
-    # llama-server answers several requests at once (its slots); the answers
-    # come back in chunk order whatever order they finish in.
+    asked = [
+        (
+            batch,
+            prompt(company, kpis, document_period, published, batch),
+            schema(len(batch), sorted({k for s in batch for k in s.kpis})),
+        )
+        for batch in batches
+    ]
+    counts["requests"] += len(asked)
     workers = max(1, int(os.getenv("KPI_LLM_PARALLEL") or DEFAULT_PARALLEL))
 
-    def answer_of(text_: str) -> Optional[dict[str, Any]]:
+    def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Optional[dict]:
         try:
-            return ask(text_, json_schema)
+            return ask(item[1], item[2])
         except Exception as e:  # noqa: BLE001
-            logger.info("Passage failed, to be retried alone: %s", e)
+            logger.info("Request failed, to be retried: %s", e)
             return None
 
+    # The answers come back in sentence order whatever order they finish in.
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        answers = list(pool.map(answer_of, prompts))
-    for index, answer in enumerate(answers):
+        answers = list(pool.map(answer_of, asked))
+    for (batch, text_, json_schema), answer in zip(asked, answers):
         if answer is None:
-            # llama-server's slots share one context, so passages sent
-            # together can overflow it where each alone fits. A passage
-            # that still fails alone costs that passage, not the document;
-            # failures are not cached, so a re-run tries them again.
+            # A request that fails again costs its sentences, not the
+            # document; failures are not cached, so a re-run tries again.
             try:
-                answer = ask(prompts[index], json_schema)
+                answer = ask(text_, json_schema)
             except Exception as e:  # noqa: BLE001
-                logger.warning("Passage %s skipped: %s", index + 1, e)
+                counts["failed"] += 1
+                logger.warning("Request skipped: %s", e)
                 continue
-        yield from parse_answer(answer, names)
+        unusable: list[str] = []
+        yield from parse_answer(answer, batch, names, unusable)
+        counts["unusable"] += len(unusable)
+        for reason in unusable:
+            logger.info("Unusable fact: %s", reason)

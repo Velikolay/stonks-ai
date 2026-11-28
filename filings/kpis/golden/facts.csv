@@ -1,0 +1,81 @@
+source_url,kpi,kind,fiscal_year,period,value,low,high,optional,quote
+https://www.sec.gov/Archives/edgar/data/1652044/000165204425000040/googexhibit991q12025.htm,paid_subscriptions,actual,2025,Q1,270000000,,,,we surpassed 270 million paid subscriptions
+https://www.sec.gov/Archives/edgar/data/1652044/000165204425000087/googexhibit991q32025.htm,api_tokens_per_minute,actual,2025,Q3,7000000000,,,,now process 7 billion tokens per minute
+https://www.sec.gov/Archives/edgar/data/1652044/000165204425000087/googexhibit991q32025.htm,gemini_app_monthly_active_users,actual,2025,Q3,650000000,,,,The Gemini App now has over 650 million monthly active users
+https://www.sec.gov/Archives/edgar/data/1652044/000165204425000087/googexhibit991q32025.htm,paid_subscriptions,actual,2025,Q3,300000000,,,,we have over 300 million paid subscriptions
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000012/googexhibit991q42025.htm,api_tokens_per_minute,actual,2025,Q4,10000000000,,,,now process over 10 billion tokens per minute
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000012/googexhibit991q42025.htm,gemini_app_monthly_active_users,actual,2025,Q4,750000000,,,,the Gemini App has grown to over 750 million monthly active users
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000012/googexhibit991q42025.htm,paid_subscriptions,actual,2025,Q4,325000000,,,,we now have over 325 million paid subscriptions
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000043/googexhibit991q12026.htm,api_tokens_per_minute,actual,2026,Q1,16000000000,,,,processing more than 16 billion tokens per minute
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000043/googexhibit991q12026.htm,paid_subscriptions,actual,2026,Q1,350000000,,,,the number of paid subscriptions has now reached 350 million
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000066/googexhibit991q22026.htm,api_tokens_per_minute,actual,2026,Q2,22000000000,,,,now process 22 billion API tokens per minute
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000066/googexhibit991q22026.htm,gemini_app_monthly_active_users,actual,2026,Q2,950000000,,,,the Gemini App has 950 million monthly active users
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000080/googexhibit991q32026.htm,api_tokens_per_minute,actual,2026,Q3,32000000000,,,,processing nearly 32 billion tokens per minute
+https://www.sec.gov/Archives/edgar/data/1652044/000165204426000080/googexhibit991q32026.htm,gemini_app_monthly_active_users,actual,2026,Q3,1000000000,,,,the Gemini app has reached one billion users
+https://about.netflix.com/en/news/what-we-watched-a-netflix-engagement-report,hours_viewed,actual,2023,H1,100000000000,,,1,nearly 100 billion hours viewed
+https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2023,hours_viewed,actual,2023,H2,90000000000,,,,People watched 90 billion hours of Netflix in the second half of 2023
+https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2023,hours_viewed,actual,2023,FY,183000000000,,,,(and 183B in all of 2023)
+https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2024,hours_viewed,actual,2024,H1,94000000000,,,,"In the first half of 2024, people watched over 94 billion hours"
+https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2024,hours_viewed,actual,2024,H2,94000000000,,,,Members watched over 94B hours on Netflix in the second half of last year
+https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2025,hours_viewed,actual,2025,H1,95000000000,,,,over 95B hours
+https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2025,hours_viewed,actual,2025,H2,96000000000,,,,representing 96B hours watched on Netflix
+https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2026,hours_viewed,actual,2026,H1,97000000000,,,,our audiences watched more than 97B hours on Netflix
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,revenue,actual,2026,Q3,12900000000,,,,Q3 revenue grew 12% year over year ... to $12.9B
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,revenue,guidance,2026,Q4,13400000000,,,,"In Q4, we expect revenue of $13.4 billion"
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,revenue,guidance,2026,FY,51100000000,,,,"For 2026, we expect revenue of $51.1B"
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,actual,2026,Q3,34.6,,,,Operating margin was 34.6%
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,actual,2025,Q3,28.2,,,1,up from 28.2% in Q3'25
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,actual,2025,Q4,24.5,,,1,compares with 24.5% in the year ago quarter
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,actual,2025,FY,29.5,,,1,vs. 29.5% in 2025
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,guidance,2026,Q4,26.0,,,,We project a Q4 operating margin of 26.0%
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,guidance,2026,FY,31.5,,,,an operating margin of 31.5% for 2026
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_income,actual,2026,Q3,4500000000,,,,Q3'26 operating income totaled $4.5B
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,free_cash_flow,actual,2026,Q3,2900000000,,,,Free cash flow (FCF) in Q3'26 totaled $2.9B
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,free_cash_flow,actual,2025,Q3,2700000000,,,1,vs. $2.7B in Q3'25
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,free_cash_flow,guidance,2026,FY,12000000000,,,,expected 2026 FCF forecast to approximately $12.0B
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026066700/meta-09302026xexhibit991.htm,revenue,actual,2026,Q3,64600000000,,,,Revenue was $64.60 billion
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026066700/meta-09302026xexhibit991.htm,revenue,guidance,2026,Q4,,73000000000,76000000000,,fourth quarter 2026 total revenue to be in the range of $73-76 billion
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026066700/meta-09302026xexhibit991.htm,operating_income,actual,2026,Q3,12990000000,,,,Income from operations of $12.99 billion
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026066700/meta-09302026xexhibit991.htm,free_cash_flow,actual,2026,Q3,-2120000000,,,,free cash flow was negative $2.12 billion
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026066700/meta-09302026xexhibit991.htm,daily_active_users,actual,2026,Q3,3640000000,,,,DAP was 3.64 billion on average for September 2026
+https://www.sec.gov/Archives/edgar/data/1288776/000119312507085176/dex991.htm,paid_clicks_growth,actual,2007,Q1,52,,,,"lated to ads served on Google sites and our AdSense partners, increased approximately 52% over the first quarter of 2006"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312507158138/dex991.htm,paid_clicks_growth,actual,2007,Q2,47,,,,"erved on Google sites and the sites of our AdSense partners, increased approximately 47% over the second quarter of 2006"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312508152814/dex991.htm,paid_clicks_growth,actual,2008,Q2,19,,,,"erved on Google sites and the sites of our AdSense partners, increased approximately 19% over the second quarter of 2007"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312509150129/dex991.htm,paid_clicks_growth,actual,2009,Q2,15,,,,"erved on Google sites and the sites of our AdSense partners, increased approximately 15% over the second quarter of 2008"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312509150129/dex991.htm,cost_per_click_growth,actual,2009,Q2,-13,,,,"erved on Google sites and the sites of our AdSense partners, decreased approximately 13% over the second quarter of 2008"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312510084352/dex991.htm,paid_clicks_growth,actual,2010,Q1,15,,,,"served on Google sites and the sites of our AdSense partners, increased approximately 15% over the first quarter of 2009"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312510084352/dex991.htm,cost_per_click_growth,actual,2010,Q1,7,,,," served on Google sites and the sites of our AdSense partners, increased approximately 7% over the first quarter of 2009"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312511270520/d243180dex991.htm,paid_clicks_growth,actual,2011,Q3,28,,,,"served on Google sites and the sites of our AdSense partners, increased approximately 28% over the third quarter of 2010"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312511270520/d243180dex991.htm,cost_per_click_growth,actual,2011,Q3,5,,,," served on Google sites and the sites of our AdSense partners, increased approximately 5% over the third quarter of 2010"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312512307446/d384790dex991.htm,paid_clicks_growth,actual,2012,Q2,42,,,,"served on Google sites and the sites of our Network members, increased approximately 42% over the second quarter of 2011"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312512307446/d384790dex991.htm,cost_per_click_growth,actual,2012,Q2,-16,,,,"served on Google sites and the sites of our Network members, decreased approximately 16% over the second quarter of 2011"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877613000049/googq22013exhibit991.htm,paid_clicks_growth,actual,2013,Q2,23,,,,"served on Google sites and the sites of our Network members, increased approximately 23% over the second quarter of 2012"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877613000049/googq22013exhibit991.htm,cost_per_click_growth,actual,2013,Q2,-6,,,," served on Google sites and the sites of our Network members, decreased approximately 6% over the second quarter of 2012"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877614000013/googq42013exhibit991.htm,paid_clicks_growth,actual,2013,Q4,31,,,,"served on Google sites and the sites of our Network members, increased approximately 31% over the fourth quarter of 2012"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877614000013/googq42013exhibit991.htm,cost_per_click_growth,actual,2013,Q4,-11,,,,"served on Google sites and the sites of our Network members, decreased approximately 11% over the fourth quarter of 2012"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877614000034/googq12014exhibit991.htm,paid_clicks_growth,actual,2014,Q1,26,,,," served on Google sites and the sites of our Network members, increased approximately 26% over the first quarter of 2013"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877614000034/googq12014exhibit991.htm,cost_per_click_growth,actual,2014,Q1,-9,,,,"s served on Google sites and the sites of our Network members, decreased approximately 9% over the first quarter of 2013"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312504175503/dex991.htm,employees,actual,2004,Q3,2668,,,,"Google employed 2,668 full time employees as of Sept. 30, 2004, up from 2,292 as of June 30, 2004"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312504175503/dex991.htm,employees,actual,2004,Q2,2292,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312505146298/dex991.htm,employees,actual,2005,Q2,4183,,,,"Google employed 4,183 full time employees as of June 30, 2005, up from 3,482 as of March 31, 2005"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312505146298/dex991.htm,employees,actual,2005,Q1,3482,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312507085176/dex991.htm,employees,actual,2007,Q1,12238,,,,"Google employed 12,238 full-time employees as of March 31, 2007, up from 10,674 full time employees as of Dece"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312507085176/dex991.htm,employees,actual,2006,Q4,10674,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312507158138/dex991.htm,employees,actual,2007,Q2,13786,,,,"Google employed 13,786 full-time employees as of June 30, 2007, up from 12,238 full time employees as of March"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312507158138/dex991.htm,employees,actual,2007,Q1,12238,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312508152814/dex991.htm,employees,actual,2008,Q2,19604,,,,"Google employed 19,604 full-time employees as of June 30, 2008, up from 19,156 full-time employees as of March"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312508152814/dex991.htm,employees,actual,2008,Q1,19156,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312509150129/dex991.htm,employees,actual,2009,Q2,19786,,,,"Google employed 19,786 full-time employees as of June 30, 2009, down from 20,164 full-time employees as of Mar"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312509150129/dex991.htm,employees,actual,2009,Q1,20164,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312510084352/dex991.htm,employees,actual,2010,Q1,20621,,,,"Google employed 20,621 full-time employees as of March 31, 2010, up from 19,835 full-time employees as of Dece"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312510084352/dex991.htm,employees,actual,2009,Q4,19835,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312511270520/d243180dex991.htm,employees,actual,2011,Q3,31353,,,,"Google employed 31,353 full-time employees as of September 30, 2011, up from 28,768 full-time employees as of "
+https://www.sec.gov/Archives/edgar/data/1288776/000119312511270520/d243180dex991.htm,employees,actual,2011,Q2,28768,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000119312512307446/d384790dex991.htm,employees,actual,2012,Q2,54604,,,,"we employed 54,604 full-time employees (34,311 in our Google business and 20,293 in our Motorola business) as "
+https://www.sec.gov/Archives/edgar/data/1288776/000119312512307446/d384790dex991.htm,employees,actual,2012,Q1,33077,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877613000049/googq22013exhibit991.htm,employees,actual,2013,Q2,44777,,,,"we employed 44,777 full-time employees (40,178 in Google and 4,599 in Motorola Mobile) as of June 30, 2013, co"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877613000049/googq22013exhibit991.htm,employees,actual,2013,Q1,53891,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877614000013/googq42013exhibit991.htm,employees,actual,2013,Q4,47756,,,,"we employed 47,756 full-time employees (43,862 in Google and 3,894 in Motorola Mobile) as of December 31, 2013"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877614000013/googq42013exhibit991.htm,employees,actual,2013,Q3,46421,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877614000034/googq12014exhibit991.htm,employees,actual,2014,Q1,49829,,,,"we employed 49,829 full-time employees (46,170 in Google and 3,659 in Motorola Mobile) as of March 31, 2014, c"
+https://www.sec.gov/Archives/edgar/data/1288776/000128877614000034/googq12014exhibit991.htm,employees,actual,2013,Q4,47756,,,1,"the prior quarter's headcount, given for comparison"

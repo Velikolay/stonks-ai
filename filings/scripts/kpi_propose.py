@@ -5,10 +5,10 @@ Usage:
         [--since 2023-01-01] [--dry-run]
 
 For each stored transcript, set of prepared remarks, letter, CFO commentary
-and release (outlook paragraphs only), the model proposes figures for the
-company's KPIs. A proposal is kept only when its quote is in the document
-and its numbers are in its quote (:mod:`filings.kpis.grounding`). It is
-written to ``migrations/data/kpi-extracted-facts.csv``
+and release (its opening and outlook paragraphs), the model proposes figures
+for the company's KPIs. A proposal is kept only when it passes the checks of
+:mod:`filings.kpis.proposals`: its quote is in the document, prints its
+number and names the KPI, and its period is possible. It is written to ``migrations/data/kpi-extracted-facts.csv``
 as ``proposed``, to be checked at its ``source_url`` and set to ``accepted``
 or ``rejected`` by hand. A result that a table cell already prints is
 skipped: the table's figure is exact and wins anyway.
@@ -25,7 +25,6 @@ import asyncio
 import csv
 import logging
 import os
-import re
 import sys
 from datetime import date
 from decimal import Decimal
@@ -37,9 +36,11 @@ from dotenv import load_dotenv
 
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
+from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.kpis import llm
-from filings.kpis.grounding import grounded, value_in_units
+from filings.kpis.proposals import Series, candidates
 from filings.refresh.io import db
+from filings.refresh.stages.kpis.calendar import PERIODIC_FORMS
 from filings.scripts.seed_overrides import KPI_FACTS_CSV
 
 logger = logging.getLogger(__name__)
@@ -72,21 +73,6 @@ COLUMNS = [
     "method",
     "period_months",
 ]
-#: The opening of a release: headline, highlights and the CEO's remarks.
-RELEASE_LEAD_CHARS = 9000
-_OUTLOOK = re.compile(r"outlook|guidance|expect|anticipate|forecast", re.I)
-
-
-def outlook_passages(text: str, window: int = 3000) -> str:
-    """The parts of a release around outlook words; releases are mostly tables."""
-    spans: list[tuple[int, int]] = []
-    for m in _OUTLOOK.finditer(text):
-        start, end = max(0, m.start() - 500), min(len(text), m.start() + window)
-        if spans and start <= spans[-1][1]:
-            spans[-1] = (spans[-1][0], max(spans[-1][1], end))
-        else:
-            spans.append((start, end))
-    return "\n...\n".join(text[a:b] for a, b in spans)
 
 
 def read_rows(path: Path = KPI_FACTS_CSV) -> list[dict[str, str]]:
@@ -136,6 +122,62 @@ async def _corroborating(
     return out
 
 
+async def series_of(conn: asyncpg.Connection, company_id: int) -> Series:
+    """Each KPI's values by quarter order, undimensioned, for the plausibility check."""
+    rows = await conn.fetch(
+        "SELECT kpi, fiscal_year * 4 + fiscal_quarter - 1 AS at, value "
+        "FROM quarterly_kpis WHERE company_id = $1 AND axis = '' "
+        "UNION ALL SELECT kpi, fiscal_year * 4 + fiscal_half * 2 - 1, value "
+        "FROM half_yearly_kpis WHERE company_id = $1 AND axis = ''",
+        company_id,
+    )
+    out: Series = {}
+    for r in rows:
+        out.setdefault(r["kpi"], []).append((r["at"], r["value"]))
+    return out
+
+
+def table_results(known: dict[tuple, Decimal]) -> frozenset[tuple[str, int, int]]:
+    """The quarterly results tables already print, as ``candidates`` takes them."""
+    return frozenset(key for key in known if key[2] is not None)
+
+
+async def specs_of(
+    conn: asyncpg.Connection, company_id: int, wanted: Optional[set[str]] = None
+) -> list[llm.KpiSpec]:
+    """The company's KPIs as the model is asked about them."""
+    defs = await conn.fetch(
+        "SELECT DISTINCT ON (kpi) kpi, label, unit, aggregation, description, "
+        "quote_pattern FROM kpi_definitions WHERE company_id IN (0, $1) "
+        "ORDER BY kpi, company_id DESC",
+        company_id,
+    )
+    return [
+        llm.KpiSpec(
+            r["kpi"],
+            r["label"],
+            r["unit"],
+            r["aggregation"],
+            r["description"] or "",
+            r["quote_pattern"] or "",
+        )
+        for r in defs
+        if wanted is None or r["kpi"] in wanted
+    ]
+
+
+async def calendar_of(
+    conn: asyncpg.Connection, company_id: int
+) -> Optional[FiscalCalendar]:
+    rows = await conn.fetch(
+        "SELECT id, form_type, fiscal_period_end, fiscal_year, fiscal_quarter "
+        "FROM filings WHERE company_id = $1 AND form_type = ANY($2::text[])",
+        company_id,
+        list(PERIODIC_FORMS),
+    )
+    return FiscalCalendar.of(FilingPeriod(*r.values()) for r in rows)
+
+
 async def run(args: argparse.Namespace) -> int:
     conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     store = BlobStore()
@@ -146,6 +188,7 @@ async def run(args: argparse.Namespace) -> int:
     next_id = max((int(r["id"]) for r in existing if r.get("id")), default=0) + 1
     added: list[dict[str, Any]] = []
     dropped = covered = 0
+    stats: dict[str, int] = {}
     # Fewer KPIs make a shorter prompt and a faster, more careful answer.
     wanted = set(args.kpis.split(",")) if args.kpis else None
     try:
@@ -154,27 +197,12 @@ async def run(args: argparse.Namespace) -> int:
             name = await conn.fetchval(
                 "SELECT name FROM companies WHERE id = $1", company_id
             )
-            defs = await conn.fetch(
-                "SELECT DISTINCT ON (kpi) kpi, label, unit, aggregation, description "
-                "FROM kpi_definitions WHERE company_id IN (0, $1) "
-                "ORDER BY kpi, company_id DESC",
-                company_id,
-            )
-            specs = [
-                llm.KpiSpec(
-                    r["kpi"],
-                    r["label"],
-                    r["unit"],
-                    r["aggregation"],
-                    r["description"] or "",
-                )
-                for r in defs
-                if wanted is None or r["kpi"] in wanted
-            ]
+            specs = await specs_of(conn, company_id, wanted)
             if not specs:
                 continue
-            units = {spec.kpi: spec.unit for spec in specs}
+            calendar = await calendar_of(conn, company_id)
             known = await _corroborating(conn, company_id)
+            series = await series_of(conn, company_id)
             documents = await conn.fetch(
                 "SELECT id, url, sha256, content_type, document_type, published_date, "
                 "fiscal_year, fiscal_quarter FROM source_documents "
@@ -191,61 +219,26 @@ async def run(args: argparse.Namespace) -> int:
                 data = store.get(doc["sha256"])
                 if data is None:
                     continue
-                text = document_text(data, doc["content_type"])
-                if doc["document_type"] in ("release", "deck"):
-                    # A release is mostly tables, which the parser reads. Its
-                    # prose is the highlights it opens with and its outlook.
-                    text = (
-                        text[:RELEASE_LEAD_CHARS]
-                        + "\n...\n"
-                        + outlook_passages(text[RELEASE_LEAD_CHARS:])
-                    )
-                if len(text) < 200:
-                    continue
-                period = (
-                    f"fiscal {doc['fiscal_year']} Q{doc['fiscal_quarter']}"
-                    if doc["fiscal_year"] and doc["fiscal_quarter"]
-                    else "the latest fiscal quarter ended before publication"
-                )
                 full_text = document_text(data, doc["content_type"])
-                proposals = await asyncio.to_thread(
-                    lambda: list(
-                        llm.propose(
-                            ask,
-                            name,
-                            specs,
-                            period,
-                            doc["published_date"].isoformat(),
-                            text,
-                        )
-                    )
+                found = await asyncio.to_thread(
+                    candidates,
+                    ask,
+                    name,
+                    specs,
+                    doc["published_date"],
+                    full_text,
+                    calendar,
+                    stats,
+                    table_results(known),
+                    series,
                 )
-                for p in proposals:
-                    percent = units[p.kpi] == "percent"
-                    why = grounded(
-                        p.quote,
-                        full_text,
-                        (p.value, p.low, p.high),
-                        p.scale,
-                        percent,
-                    )
-                    if why:
+                for c in found:
+                    p = c.proposal
+                    if c.dropped:
                         dropped += 1
-                        logger.info("Dropped %s %s: %s", p.kpi, p.quote[:80], why)
+                        logger.info("Dropped %s %s: %s", p.kpi, p.quote[:80], c.dropped)
                         continue
-                    # The quote's own number and scale, not the model's.
-                    scaled = {
-                        k: (
-                            value_in_units(v, p.scale, p.quote, percent)
-                            if v is not None
-                            else None
-                        )
-                        for k, v in (
-                            ("value", p.value),
-                            ("low", p.low),
-                            ("high", p.high),
-                        )
-                    }
+                    scaled = {"value": c.value, "low": c.low, "high": c.high}
                     status = "proposed"
                     if (
                         p.kind == "actual"
@@ -283,8 +276,15 @@ async def run(args: argparse.Namespace) -> int:
     finally:
         await conn.close()
     print(
-        f"{len(added)} new rows to review, {dropped} ungrounded proposals "
-        f"dropped, {covered} results skipped that a table already prints"
+        f"{len(added)} new rows to review, {dropped} proposals dropped by the "
+        f"checks, {covered} results skipped that a table already prints"
+    )
+    print(
+        f"{stats.get('sentences', 0)} candidate sentences in "
+        f"{stats.get('requests', 0)} requests ({ask.misses} answered now in "
+        f"{ask.seconds:.0f}s of model time, {ask.hits} from the cache), "
+        f"{stats.get('unusable', 0)} unusable facts, "
+        f"{stats.get('failed', 0)} requests failed"
     )
     if args.dry_run:
         for r in added:

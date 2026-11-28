@@ -1,6 +1,6 @@
 .PHONY: help install format lint test clean db-init db-reset db-status \
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
-	documents-ingest documents-extract documents-backup kpi-propose doc-tables
+	documents-ingest documents-extract documents-backup kpi-propose kpi-eval doc-tables
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -49,7 +49,8 @@ help:
 	@echo "  documents-ingest  - Store earnings exhibits, MD&A sections, tagged facts and IR documents (COMPANY_IDS=, SOURCES=edgar,mdna,xbrl,ir)"
 	@echo "  documents-extract - Parse stored documents' tables into document_facts (COMPANY_IDS=, FORCE=1)"
 	@echo "  documents-backup  - Copy the document blob store to DEST= (rsync)"
-	@echo "  kpi-propose       - Propose KPI facts and guidance from prose with the local model (COMPANY_IDS=)"
+	@echo "  kpi-propose       - Propose KPI facts and guidance from prose with the local model (COMPANY_IDS=, TYPES=, SINCE=, KPIS=)"
+	@echo "  kpi-eval          - Score the local model against the hand-checked golden documents (ONLY=set, V=1)"
 	@echo "  doc-tables        - Print one document's parsed tables (DOC=url-or-path)"
 	@echo "  psql            - Open an interactive psql shell"
 	@echo ""
@@ -223,7 +224,11 @@ documents-backup:
 
 kpi-propose:
 	python -m filings.scripts.kpi_propose --companies $(COMPANY_IDS) \
-		$(if $(TYPES),--types $(TYPES)) $(if $(SINCE),--since $(SINCE))
+		$(if $(TYPES),--types $(TYPES)) $(if $(SINCE),--since $(SINCE)) \
+		$(if $(KPIS),--kpis $(KPIS))
+
+kpi-eval:
+	python -m filings.scripts.kpi_eval $(if $(ONLY),--only $(ONLY)) $(if $(V),-v)
 
 doc-tables:
 	python -m filings.scripts.doc_tables_preview $(DOC)
