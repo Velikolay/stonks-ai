@@ -8,12 +8,10 @@ For each stored transcript, set of prepared remarks, letter, CFO commentary
 and release (outlook paragraphs only), the model proposes figures for the
 company's KPIs. A proposal is kept only when its quote is in the document
 and its numbers are in its quote (:mod:`filings.kpis.grounding`). It is
-written to ``migrations/data/kpi-extracted-facts.csv``:
-
-- ``accepted`` when it is an actual that a table cell already prints within
-  0.5%, which only confirms the model;
-- ``proposed`` otherwise, to be checked at its ``source_url`` and set to
-  ``accepted`` or ``rejected`` by hand.
+written to ``migrations/data/kpi-extracted-facts.csv``
+as ``proposed``, to be checked at its ``source_url`` and set to ``accepted``
+or ``rejected`` by hand. A result that a table cell already prints is
+skipped: the table's figure is exact and wins anyway.
 
 Rows already in the CSV (same KPI, kind, period, issue date and source) are
 not written twice. Run ``make overrides-load`` and ``make refresh STAGES=kpi``
@@ -89,7 +87,8 @@ def read_rows(path: Path = KPI_FACTS_CSV) -> list[dict[str, str]]:
 
 def write_rows(rows: list[dict[str, Any]], path: Path = KPI_FACTS_CSV) -> None:
     with open(path, "w", encoding="utf-8", newline="") as handle:
-        writer = csv.DictWriter(handle, fieldnames=COLUMNS)
+        # "\n" as the other override CSVs end their lines, so a diff shows new rows only.
+        writer = csv.DictWriter(handle, fieldnames=COLUMNS, lineterminator="\n")
         writer.writeheader()
         for row in rows:
             writer.writerow(
@@ -134,7 +133,7 @@ async def run(args: argparse.Namespace) -> int:
     keys = {_key(r) for r in existing}
     next_id = max((int(r["id"]) for r in existing if r.get("id")), default=0) + 1
     added: list[dict[str, Any]] = []
-    dropped = 0
+    dropped = covered = 0
     try:
         companies = [int(c) for c in args.companies.split(",")]
         for company_id in companies:
@@ -213,12 +212,14 @@ async def run(args: argparse.Namespace) -> int:
                         )
                     }
                     status = "proposed"
-                    if p.kind == "actual" and scaled["value"] is not None:
-                        table = known.get((p.kpi, p.fiscal_year, p.fiscal_quarter))
-                        if table is not None and abs(
-                            table - scaled["value"]
-                        ) <= Decimal("0.005") * max(abs(table), Decimal(1)):
-                            status = "accepted"
+                    if (
+                        p.kind == "actual"
+                        and (p.kpi, p.fiscal_year, p.fiscal_quarter) in known
+                    ):
+                        # A table already prints this result, exactly;
+                        # prose only repeats it, usually rounded.
+                        covered += 1
+                        continue
                     row = {
                         "id": next_id,
                         "company_id": company_id,
@@ -243,10 +244,22 @@ async def run(args: argparse.Namespace) -> int:
     finally:
         await conn.close()
     print(
-        f"{len(added)} new rows ({sum(r['status'] == 'accepted' for r in added)} "
-        f"accepted), {dropped} ungrounded proposals dropped"
+        f"{len(added)} new rows to review, {dropped} ungrounded proposals "
+        f"dropped, {covered} results skipped that a table already prints"
     )
-    if added and not args.dry_run:
+    if args.dry_run:
+        for r in added:
+            period = f"FY{r['fiscal_year']}" + (
+                f" Q{r['fiscal_quarter']}" if r["fiscal_quarter"] else ""
+            )
+            amount = (
+                f"{r['low']}..{r['high']}" if r["low"] is not None else str(r["value"])
+            )
+            print(
+                f"  [{r['status']}] {r['kind']:8} {r['kpi']:28} {period:10} "
+                f"{amount}\n      \"{r['quote']}\"\n      {r['source_url']}"
+            )
+    elif added:
         write_rows([*existing, *added])
     return 0
 

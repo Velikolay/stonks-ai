@@ -34,8 +34,8 @@ The first pass is on the `feature/kpi-pipeline` branch. [AGENTS.md](../AGENTS.md
 | KPI catalog, mappings, refresh stages | Built: `kpi_facts_normalized`, `quarterly_kpis`, `yearly_kpis`, `kpi_guidance` |
 | Source of every value | Built: `source_url` and `source_quote` on every row; `source_link` with a text fragment in the API |
 | Diagnostics `17`, `/kpis` API | Built |
-| Local model tier (`make kpi-propose`) | Built and unit-tested with a fake model. Not run against a real model: none is installed on the Mac yet |
-| Guidance | Stage built. Ten NVIDIA revenue-outlook rows entered by hand with verified quotes; the rest waits for the model tier |
+| Local model tier (`make kpi-propose`) | Built. Tried with Qwen3 14B on `llama-server` on one Netflix shareholder letter: 35 proposals, 28 dropped by grounding, 7 written for review, of which 4 were right, 1 needed its range corrected and 2 were the wrong KPI. About 8 minutes per document on the Mac, so full history is a job for the GPU server |
+| Guidance | Stage built. Ten NVIDIA revenue-outlook rows entered by hand with verified quotes, and five Netflix rows from the model, reviewed |
 | Company mappings | Netflix, NVIDIA and Uber tuned. The other companies run on the global mappings, plus one row for Walmart |
 | Playwright, Wayback lookup, Whisper, PDF tables, slide images, UI | Not built |
 

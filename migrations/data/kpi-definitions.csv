@@ -2,6 +2,7 @@ company_id,kpi,label,category,unit,aggregation,anchor_label,description
 0,revenue,Revenue,anchor,usd,flow,Revenue,"Revenue as a release prints it; compared with XBRL revenue to check a column's period and scale (17)"
 0,operating_income,Operating Income,anchor,usd,flow,Operating Income,GAAP operating income as printed; an anchor like revenue
 0,net_income,Net Income,anchor,usd,flow,Net Income,GAAP net income as printed; an anchor like revenue
+0,operating_margin,Operating Margin,operating,percent,rate,,"GAAP operating income as a share of revenue, as the company prints it"
 0,free_cash_flow,Free Cash Flow,non_gaap,usd,flow,,"The company's own free cash flow measure, as printed; definitions differ by company"
 0,adjusted_ebitda,Adjusted EBITDA,non_gaap,usd,flow,,The company's own adjusted EBITDA measure as printed
 0,non_gaap_operating_income,Non-GAAP Operating Income,non_gaap,usd,flow,,

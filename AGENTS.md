@@ -1362,8 +1362,8 @@ read at the wrong scale, and every KPI from the same table is suspect.
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
 transcripts, remarks, letters, commentary and release outlook paragraphs.
 A proposal is dropped unless its quote is in the document and its numbers
-are in its quote. Actuals a table already prints are written `accepted`;
-everything else is `proposed`. Review a proposed row by opening its
+are in its quote. A result a table already prints is skipped; everything else is written
+`proposed`. Review a proposed row by opening its
 `source_url` and finding its quote, then set `accepted` or `rejected`.
 Never accept a row whose quote you did not find.
 

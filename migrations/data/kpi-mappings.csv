@@ -36,3 +36,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 35,6,net_income,net (income|loss|income \(loss\)) including non-controlling interests,,,,,,,,,"XBRL Net Income for Uber includes non-controlling interests, so the anchor is this line, not the attributable one"
 36,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-03-31,"Letter summary tables for Q1 2012 to Q1 2014 print Domestic streaming revenue first with no section row; total revenue comes from the statements table (Revenues)"
 37,15,ignore,net sales,,,,,,,,,"Walmart prints each segment's net sales in its own table with no section row; the anchor is Total revenues"
+38,0,operating_margin,(gaap )?operating margin,^ >,,,,,,,,Top-level rows only

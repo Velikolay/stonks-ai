@@ -3,7 +3,10 @@
 The model runs behind an OpenAI-compatible endpoint (llama.cpp's
 ``llama-server`` on the Mac and the GPU server alike; Ollama or vLLM also
 serve one), reached with the ``openai`` client: ``KPI_LLM_BASE_URL`` and
-``KPI_LLM_MODEL``. Output is constrained to a JSON schema, and every answer
+``KPI_LLM_MODEL``. ``KPI_LLM_EXTRA_BODY`` is JSON merged into every request,
+for what a model needs said to it: Qwen3 answers four times faster with
+``{"chat_template_kwargs": {"enable_thinking": false}}``. Output is
+constrained to a JSON schema, and every answer
 is cached on disk by document, chunk, prompt version and model, so a re-run
 asks nothing it has asked before. Nothing downstream depends on the cache:
 accepted results live in ``kpi-extracted-facts.csv``.
@@ -13,17 +16,36 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence
 
+logger = logging.getLogger(__name__)
+
 #: Bump when the prompt or schema changes, so cached answers are not reused.
-PROMPT_VERSION = 1
+PROMPT_VERSION = 2
 #: Characters per chunk; a chunk and the prompt fit an 8k-token context.
 CHUNK_CHARS = 9000
 CHUNK_OVERLAP = 600
+
+#: Most facts one passage may yield, and the room an answer gets. Both stop a
+#: model that repeats itself from filling the server's context.
+MAX_FACTS = 12
+DEFAULT_MAX_TOKENS = 2000
+
+
+class ModelError(Exception):
+    """The model's answer to one passage cannot be used."""
+
+
+#: Requests in flight at once. llama-server's slots share its context
+#: (``--ctx-size``), and a passage with its answer needs about 6,000 tokens,
+#: so the default 16,384 holds two.
+DEFAULT_PARALLEL = 2
 
 DEFAULT_CACHE = Path.home() / ".edgar" / "_kpi_llm"
 
@@ -57,6 +79,7 @@ def schema(kpis: Sequence[str]) -> dict[str, Any]:
         "properties": {
             "facts": {
                 "type": "array",
+                "maxItems": MAX_FACTS,
                 "items": {
                     "type": "object",
                     "properties": {
@@ -113,6 +136,12 @@ KPIs to look for:
 
 Rules:
 - Report only figures the passage states explicitly for one of the KPIs above.
+- The measure must be the KPI itself. A similar measure does not count: an
+  operating margin is not a gross margin, revenue growth is not revenue, an
+  audience size is not a membership count. When unsure, leave it out.
+- Every fact needs a number that the quote prints. No number, no fact.
+- Ignore tables of analyst estimates or consensus figures, and rows of
+  numbers without a sentence around them.
 - kind "actual" is a result for a past period; "guidance" is a forecast,
   outlook, target or expected range for a future period.
 - fiscal_quarter is 1-4 for a quarter, null for a full fiscal year.
@@ -168,15 +197,25 @@ def parse_answer(answer: dict[str, Any], kpis: set[str]) -> list[Proposal]:
             quarter = f.get("fiscal_quarter")
             if quarter is not None and not 1 <= int(quarter) <= 4:
                 continue
+            low, high = _decimal(f.get("low")), _decimal(f.get("high"))
+            # A range has no point: a model asked not to compute still
+            # offers the midpoint, which no document prints.
+            value = _decimal(f.get("value"))
+            if low is not None and high is not None:
+                value = None
+                if low == high:
+                    value, low, high = low, None, None
+            if value is None and low is None and high is None:
+                continue
             proposals.append(
                 Proposal(
                     kpi=f["kpi"],
                     kind=f["kind"],
                     fiscal_year=int(f["fiscal_year"]),
                     fiscal_quarter=int(quarter) if quarter is not None else None,
-                    value=_decimal(f.get("value")),
-                    low=_decimal(f.get("low")),
-                    high=_decimal(f.get("high")),
+                    value=value,
+                    low=low,
+                    high=high,
                     scale=str(f.get("scale") or "units"),
                     quote=str(f.get("quote") or "").strip(),
                 )
@@ -196,7 +235,14 @@ def openai_ask(base_url: Optional[str] = None, model: Optional[str] = None) -> A
 
     url = base_url or os.getenv("KPI_LLM_BASE_URL") or "http://localhost:8080/v1"
     name = model or os.getenv("KPI_LLM_MODEL") or "local"
-    client = OpenAI(base_url=url, api_key=os.getenv("KPI_LLM_API_KEY") or "none")
+    client = OpenAI(
+        base_url=url,
+        api_key=os.getenv("KPI_LLM_API_KEY") or "none",
+        # A local server's errors (context exceeded) do not pass on a retry.
+        max_retries=0,
+    )
+    extra_body = json.loads(os.getenv("KPI_LLM_EXTRA_BODY") or "null")
+    max_tokens = int(os.getenv("KPI_LLM_MAX_TOKENS") or DEFAULT_MAX_TOKENS)
 
     def ask(text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
         response = client.chat.completions.create(
@@ -207,9 +253,18 @@ def openai_ask(base_url: Optional[str] = None, model: Optional[str] = None) -> A
                 "type": "json_schema",
                 "json_schema": {"name": "kpi_facts", "schema": json_schema},
             },
+            max_tokens=max_tokens,
+            extra_body=extra_body,
         )
-        content = response.choices[0].message.content or "{}"
-        parsed: dict[str, Any] = json.loads(content)
+        choice = response.choices[0]
+        if choice.finish_reason == "length":
+            # A model can repeat one fact until it runs out of room; half an
+            # answer is not an answer.
+            raise ModelError(f"answer cut off at {max_tokens} tokens")
+        try:
+            parsed: dict[str, Any] = json.loads(choice.message.content or "{}")
+        except ValueError as e:
+            raise ModelError(f"answer is not JSON: {e}") from e
         return parsed
 
     return ask
@@ -226,7 +281,8 @@ class CachedAsk:
 
     def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
         key = hashlib.sha256(
-            f"{PROMPT_VERSION}|{self.model}|{json.dumps(json_schema, sort_keys=True)}|"
+            f"{PROMPT_VERSION}|{self.model}|{os.getenv('KPI_LLM_EXTRA_BODY') or ''}|"
+            f"{json.dumps(json_schema, sort_keys=True)}|"
             f"{text}".encode()
         ).hexdigest()
         path = self.root / key[:2] / f"{key}.json"
@@ -250,8 +306,32 @@ def propose(
     """Every proposal the model makes over a document's chunks."""
     json_schema = schema([k.kpi for k in kpis])
     names = {k.kpi for k in kpis}
-    for passage in chunks(text):
-        answer = ask(
-            prompt(company, kpis, document_period, published, passage), json_schema
-        )
+    prompts = [
+        prompt(company, kpis, document_period, published, passage)
+        for passage in chunks(text)
+    ]
+    # llama-server answers several requests at once (its slots); the answers
+    # come back in chunk order whatever order they finish in.
+    workers = max(1, int(os.getenv("KPI_LLM_PARALLEL") or DEFAULT_PARALLEL))
+
+    def answer_of(text_: str) -> Optional[dict[str, Any]]:
+        try:
+            return ask(text_, json_schema)
+        except Exception as e:  # noqa: BLE001
+            logger.info("Passage failed, to be retried alone: %s", e)
+            return None
+
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        answers = list(pool.map(answer_of, prompts))
+    for index, answer in enumerate(answers):
+        if answer is None:
+            # llama-server's slots share one context, so passages sent
+            # together can overflow it where each alone fits. A passage
+            # that still fails alone costs that passage, not the document;
+            # failures are not cached, so a re-run tries them again.
+            try:
+                answer = ask(prompts[index], json_schema)
+            except Exception as e:  # noqa: BLE001
+                logger.warning("Passage %s skipped: %s", index + 1, e)
+                continue
         yield from parse_answer(answer, names)
