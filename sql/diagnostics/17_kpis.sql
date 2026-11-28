@@ -145,6 +145,39 @@ WHERE NOT EXISTS (
 ORDER BY s.company_id, s.kpi, q.n
 LIMIT 200;
 
+\echo '--- Missing halves inside a half-yearly KPI series ---'
+-- A KPI published twice a year (Netflix hours viewed) with a half missing
+-- between its first and last: the letter for that half was not read, or its
+-- figure was dropped in review.
+WITH series AS (
+    SELECT
+        company_id, kpi, axis, member,
+        MIN(fiscal_year * 2 + fiscal_half - 1) AS first_h,
+        MAX(fiscal_year * 2 + fiscal_half - 1) AS last_h
+    FROM half_yearly_kpis
+    GROUP BY company_id, kpi, axis, member
+)
+SELECT
+    s.company_id,
+    s.kpi,
+    s.axis,
+    s.member,
+    h.n / 2 AS fiscal_year,
+    h.n % 2 + 1 AS fiscal_half
+FROM series s
+CROSS JOIN LATERAL generate_series(s.first_h, s.last_h) AS h(n)
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM half_yearly_kpis k
+    WHERE k.company_id = s.company_id
+      AND k.kpi = s.kpi
+      AND k.axis = s.axis
+      AND k.member = s.member
+      AND k.fiscal_year * 2 + k.fiscal_half - 1 = h.n
+)
+ORDER BY s.company_id, s.kpi, h.n
+LIMIT 200;
+
 \echo '--- Missing years inside a yearly KPI series ---'
 WITH series AS (
     SELECT company_id, kpi, axis, member,

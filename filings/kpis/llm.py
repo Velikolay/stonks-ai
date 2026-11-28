@@ -27,7 +27,7 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 logger = logging.getLogger(__name__)
 
 #: Bump when the prompt or schema changes, so cached answers are not reused.
-PROMPT_VERSION = 2
+PROMPT_VERSION = 3
 #: Characters per chunk; a chunk and the prompt fit an 8k-token context.
 CHUNK_CHARS = 9000
 CHUNK_OVERLAP = 600
@@ -65,6 +65,8 @@ class Proposal:
     kind: str
     fiscal_year: int
     fiscal_quarter: Optional[int]
+    #: 1 or 2 for a figure covering the first or second half of the year.
+    fiscal_half: Optional[int]
     value: Optional[Decimal]
     low: Optional[Decimal]
     high: Optional[Decimal]
@@ -87,6 +89,7 @@ def schema(kpis: Sequence[str]) -> dict[str, Any]:
                         "kind": {"type": "string", "enum": ["actual", "guidance"]},
                         "fiscal_year": {"type": "integer"},
                         "fiscal_quarter": {"type": ["integer", "null"]},
+                        "fiscal_half": {"type": ["integer", "null"]},
                         "value": number,
                         "low": number,
                         "high": number,
@@ -101,6 +104,7 @@ def schema(kpis: Sequence[str]) -> dict[str, Any]:
                         "kind",
                         "fiscal_year",
                         "fiscal_quarter",
+                        "fiscal_half",
                         "value",
                         "low",
                         "high",
@@ -144,7 +148,10 @@ Rules:
   numbers without a sentence around them.
 - kind "actual" is a result for a past period; "guidance" is a forecast,
   outlook, target or expected range for a future period.
-- fiscal_quarter is 1-4 for a quarter, null for a full fiscal year.
+- fiscal_quarter is 1-4 for a quarter, null otherwise. fiscal_half is 1 or 2
+  for a figure covering the first or second half of a year ("in the first
+  half of 2026, members watched 97 billion hours"), null otherwise. Both null
+  means the full fiscal year.
 - For an actual put the number in value. For guidance put a range in low and
   high, a single figure in value.
 - scale is how the number is printed: "$73-76 billion" is low 73, high 76,
@@ -197,6 +204,9 @@ def parse_answer(answer: dict[str, Any], kpis: set[str]) -> list[Proposal]:
             quarter = f.get("fiscal_quarter")
             if quarter is not None and not 1 <= int(quarter) <= 4:
                 continue
+            half = f.get("fiscal_half")
+            if half is not None and (int(half) not in (1, 2) or quarter is not None):
+                continue
             low, high = _decimal(f.get("low")), _decimal(f.get("high"))
             # A range has no point: a model asked not to compute still
             # offers the midpoint, which no document prints.
@@ -213,6 +223,7 @@ def parse_answer(answer: dict[str, Any], kpis: set[str]) -> list[Proposal]:
                     kind=f["kind"],
                     fiscal_year=int(f["fiscal_year"]),
                     fiscal_quarter=int(quarter) if quarter is not None else None,
+                    fiscal_half=int(half) if half is not None else None,
                     value=value,
                     low=low,
                     high=high,

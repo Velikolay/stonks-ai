@@ -34,8 +34,11 @@ class KpisOperationsAsync:
         fiscal_year_end: Optional[int] = None,
         include_anchors: bool = False,
     ) -> list[dict[str, Any]]:
-        table = "quarterly_kpis" if granularity == "quarterly" else "yearly_kpis"
-        quarter = "fiscal_quarter," if granularity == "quarterly" else ""
+        table = f"{granularity}_kpis"
+        period = {"quarterly": "fiscal_quarter", "half_yearly": "fiscal_half"}.get(
+            granularity
+        )
+        quarter = f"{period}," if period else ""
         clauses = ["company_id = :company_id"]
         params: dict[str, Any] = {"company_id": company_id}
         if kpi:
@@ -49,9 +52,7 @@ class KpisOperationsAsync:
         if fiscal_year_end is not None:
             clauses.append("fiscal_year <= :end")
             params["end"] = fiscal_year_end
-        order = "kpi, axis, member, fiscal_year" + (
-            ", fiscal_quarter" if granularity == "quarterly" else ""
-        )
+        order = "kpi, axis, member, fiscal_year" + (f", {period}" if period else "")
         sql = (
             f"SELECT {_PERIOD_COLUMNS.format(quarter=quarter)} FROM {table} k "
             f"WHERE {' AND '.join(clauses)} ORDER BY {order}"

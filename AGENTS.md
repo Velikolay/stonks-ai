@@ -1321,11 +1321,11 @@ make diagnose COMPANY_IDS=7 FILES=17
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
 | `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell: row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale |
-| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
+| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path or document type) to KPI, cut, scale, sign, period bounds |
 | `kpi-extracted-facts.csv` | `migrations/data/` | Figures and guidance read from prose, each with its source URL and verbatim quote. Only `accepted` rows reach the refresh |
 | `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
-| `quarterly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters and years by aggregation |
+| `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters, halves and years by aggregation |
 | `kpi_guidance` | [stages/kpis/guidance.py](filings/refresh/stages/kpis/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
 
 **Every value names its source.** Each row of the KPI tables carries
@@ -1353,6 +1353,20 @@ across the change.
 span. A flow's missing quarter is its year to date less the quarters before;
 a rate or average is never derived.
 
+**Half years and other spans.** A KPI published twice a year has no
+quarters. An extracted fact states its span in `period_months`: 6 with
+`fiscal_quarter` 2 is the first half and with 4 the second (Netflix's hours
+viewed, quoted in its letters from its engagement report). Such a series
+lands in `half_yearly_kpis`, and a flow's year is the sum of its halves. A
+series with any three-month figure is quarterly and gets no half rows.
+
+**Churn and engagement.** `churn_rate`, `net_revenue_retention`,
+`renewal_rate`, `daily_active_users`, `monthly_active_users` and
+`customer_count` are global, so the model looks for them in every company's
+prose; each company's own definition applies, so the series are not
+comparable across companies. Where a table prints one (Netflix's churn to
+2012, SoFi's members), map the row.
+
 **Anchors.** `revenue`, `operating_income` and `net_income` are mapped like
 any KPI but compared with `quarterly_financials` in `17`. An anchor that
 misses means a column in that document was placed in the wrong period or
@@ -1362,7 +1376,9 @@ read at the wrong scale, and every KPI from the same table is suspect.
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
 transcripts, remarks, letters, commentary and release outlook paragraphs.
 A proposal is dropped unless its quote is in the document and its numbers
-are in its quote. A result a table already prints is skipped; everything else is written
+are in its quote; the value kept is the quote's own number and scale
+("97 billion"), since the model is unreliable about scale. `--kpis` narrows
+the prompt to some KPIs. A result a table already prints is skipped; everything else is written
 `proposed`. Review a proposed row by opening its
 `source_url` and finding its quote, then set `accepted` or `rejected`.
 Never accept a row whose quote you did not find.

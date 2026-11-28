@@ -325,6 +325,7 @@ KPI_EXTRACTED_FACTS = _table(
     quote=STR,
     status=STR,
     method=STR,
+    period_months=INT,
 )
 
 # --- Derived tables, in pipeline order --------------------------------------
@@ -541,6 +542,26 @@ YEARLY_KPIS = _table(
     source_quote=STR,
 )
 
+HALF_YEARLY_KPIS = _table(
+    "half_yearly_kpis",
+    id=BIGINT,
+    company_id=INT,
+    kpi=STR,
+    label=STR,
+    category=STR,
+    unit=STR,
+    axis=STR,
+    member=STR,
+    value=DECIMAL,
+    period_end=DATE,
+    fiscal_year=INT,
+    fiscal_half=INT,
+    source_type=STR,
+    document_id=INT,
+    source_url=STR,
+    source_quote=STR,
+)
+
 KPI_GUIDANCE = _table(
     "kpi_guidance",
     id=BIGINT,
@@ -586,6 +607,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     YEARLY_FINANCIALS,
     KPI_FACTS_NORMALIZED,
     QUARTERLY_KPIS,
+    HALF_YEARLY_KPIS,
     YEARLY_KPIS,
     KPI_GUIDANCE,
 )
@@ -616,6 +638,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "yearly_financials": ("id",),
     "kpi_facts_normalized": ("id",),
     "quarterly_kpis": ("id",),
+    "half_yearly_kpis": ("id",),
     "yearly_kpis": ("id",),
     "kpi_guidance": ("id",),
 }

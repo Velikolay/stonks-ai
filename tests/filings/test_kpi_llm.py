@@ -4,7 +4,7 @@ from decimal import Decimal
 
 from api.kpis import source_link
 from filings.kpis import llm
-from filings.kpis.grounding import grounded, number_in_quote
+from filings.kpis.grounding import grounded, number_in_quote, value_in_units
 
 DOCUMENT = (
     "Thank you. For the fourth quarter, we expect total revenue to be in the range "
@@ -23,10 +23,24 @@ def test_a_quote_must_be_in_the_document_and_hold_its_numbers():
 
 def test_a_suffix_in_the_quote_fixes_the_scale_whatever_the_model_called_it():
     quote = "for the full year 2026 we expect revenue of $51.1B, or growth of 13%"
-    assert number_in_quote(Decimal(51_100), "millions", quote)
-    assert number_in_quote(Decimal("51.1"), "billions", quote)
-    assert not number_in_quote(Decimal("51.1"), "millions", quote)
-    assert not number_in_quote(Decimal(13), "billions", quote)
+    for value, scale in (
+        (51_100, "millions"),
+        ("51.1", "billions"),
+        (51_100_000_000, "billions"),
+        ("51.1", "units"),
+    ):
+        assert value_in_units(Decimal(value), scale, quote) == Decimal("51.1e9")
+    # A percentage in the quote is never an amount, and the other way round.
+    assert value_in_units(Decimal(13), "billions", quote) is None
+    assert value_in_units(Decimal(13), "units", quote, percent=True) == 13
+    assert value_in_units(Decimal("51.1"), "units", quote, percent=True) is None
+
+
+def test_a_bare_number_is_the_value_at_the_scale_the_model_stated():
+    assert value_in_units(Decimal(2884), "millions", "Free cash flow was 2,884") == (
+        Decimal(2_884_000_000)
+    )
+    assert value_in_units(Decimal(95), "billions", "watched 96 billion hours") is None
 
 
 def test_a_row_of_numbers_is_not_a_quote():
@@ -37,7 +51,7 @@ def test_a_row_of_numbers_is_not_a_quote():
 def test_numbers_match_at_their_printed_scale():
     assert number_in_quote(Decimal("301.6"), "millions", "reached 301.6 million")
     assert number_in_quote(Decimal(301_600), "thousands", "reached 301.6 million")
-    assert not number_in_quote(Decimal("301.6"), "thousands", "reached 301.6 million")
+    assert not number_in_quote(Decimal("301.7"), "millions", "reached 310 million")
 
 
 def test_answers_outside_the_schema_are_dropped():
@@ -149,3 +163,25 @@ def test_a_passage_the_model_fails_on_is_skipped_not_fatal(tmp_path):
     spec = [llm.KpiSpec("revenue", "Revenue", "usd", "flow")]
     assert list(llm.propose(ask, "Meta", spec, "Q3 2026", "2026-10-21", DOCUMENT)) == []
     assert not list(tmp_path.rglob("*.json"))
+
+
+def test_a_half_year_figure_keeps_its_half_and_cannot_also_be_a_quarter():
+    base = {
+        "kpi": "revenue",
+        "kind": "actual",
+        "fiscal_year": 2026,
+        "value": 97,
+        "low": None,
+        "high": None,
+        "scale": "billions",
+        "quote": "q",
+    }
+    answer = {
+        "facts": [
+            {**base, "fiscal_quarter": None, "fiscal_half": 1},
+            {**base, "fiscal_quarter": 2, "fiscal_half": 1},
+            {**base, "fiscal_quarter": None, "fiscal_half": 3},
+        ]
+    }
+    proposals = llm.parse_answer(answer, {"revenue"})
+    assert [(p.fiscal_quarter, p.fiscal_half) for p in proposals] == [(None, 1)]

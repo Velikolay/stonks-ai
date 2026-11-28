@@ -38,7 +38,7 @@ from dotenv import load_dotenv
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.kpis import llm
-from filings.kpis.grounding import SCALES, grounded
+from filings.kpis.grounding import grounded, value_in_units
 from filings.refresh.io import db
 from filings.scripts.seed_overrides import KPI_FACTS_CSV
 
@@ -62,7 +62,10 @@ COLUMNS = [
     "quote",
     "status",
     "method",
+    "period_months",
 ]
+#: The opening of a release: headline, highlights and the CEO's remarks.
+RELEASE_LEAD_CHARS = 9000
 _OUTLOOK = re.compile(r"outlook|guidance|expect|anticipate|forecast", re.I)
 
 
@@ -103,6 +106,7 @@ def _key(row: dict[str, Any]) -> tuple:
         row["kind"],
         str(row["fiscal_year"]),
         str(row.get("fiscal_quarter") or ""),
+        str(row.get("period_months") or ""),
         str(row["issued_date"]),
         row["source_url"],
     )
@@ -134,6 +138,8 @@ async def run(args: argparse.Namespace) -> int:
     next_id = max((int(r["id"]) for r in existing if r.get("id")), default=0) + 1
     added: list[dict[str, Any]] = []
     dropped = covered = 0
+    # Fewer KPIs make a shorter prompt and a faster, more careful answer.
+    wanted = set(args.kpis.split(",")) if args.kpis else None
     try:
         companies = [int(c) for c in args.companies.split(",")]
         for company_id in companies:
@@ -155,17 +161,23 @@ async def run(args: argparse.Namespace) -> int:
                     r["description"] or "",
                 )
                 for r in defs
+                if wanted is None or r["kpi"] in wanted
             ]
+            if not specs:
+                continue
+            units = {spec.kpi: spec.unit for spec in specs}
             known = await _corroborating(conn, company_id)
             documents = await conn.fetch(
                 "SELECT id, url, sha256, content_type, document_type, published_date, "
                 "fiscal_year, fiscal_quarter FROM source_documents "
                 "WHERE company_id = $1 AND document_type = ANY($2::text[]) "
                 "AND NOT is_image_only AND content_type IN ('html', 'pdf', 'text') "
-                "AND published_date >= $3 ORDER BY published_date",
+                "AND published_date >= $3 AND published_date <= $4 "
+                "ORDER BY published_date",
                 company_id,
                 args.types.split(","),
                 args.since,
+                args.until,
             )
             for doc in documents:
                 data = store.get(doc["sha256"])
@@ -173,7 +185,13 @@ async def run(args: argparse.Namespace) -> int:
                     continue
                 text = document_text(data, doc["content_type"])
                 if doc["document_type"] in ("release", "deck"):
-                    text = outlook_passages(text)
+                    # A release is mostly tables, which the parser reads. Its
+                    # prose is the highlights it opens with and its outlook.
+                    text = (
+                        text[:RELEASE_LEAD_CHARS]
+                        + "\n...\n"
+                        + outlook_passages(text[RELEASE_LEAD_CHARS:])
+                    )
                 if len(text) < 200:
                     continue
                 period = (
@@ -195,16 +213,25 @@ async def run(args: argparse.Namespace) -> int:
                     )
                 )
                 for p in proposals:
-                    multiplier = SCALES.get(p.scale, Decimal(1))
+                    percent = units[p.kpi] == "percent"
                     why = grounded(
-                        p.quote, full_text, (p.value, p.low, p.high), p.scale
+                        p.quote,
+                        full_text,
+                        (p.value, p.low, p.high),
+                        p.scale,
+                        percent,
                     )
                     if why:
                         dropped += 1
                         logger.info("Dropped %s %s: %s", p.kpi, p.quote[:80], why)
                         continue
+                    # The quote's own number and scale, not the model's.
                     scaled = {
-                        k: (v * multiplier if v is not None else None)
+                        k: (
+                            value_in_units(v, p.scale, p.quote, percent)
+                            if v is not None
+                            else None
+                        )
                         for k, v in (
                             ("value", p.value),
                             ("low", p.low),
@@ -228,7 +255,11 @@ async def run(args: argparse.Namespace) -> int:
                         "member": "",
                         "kind": p.kind,
                         "fiscal_year": p.fiscal_year,
-                        "fiscal_quarter": p.fiscal_quarter,
+                        # A half is the six months closing Q2 or Q4.
+                        "fiscal_quarter": (
+                            2 * p.fiscal_half if p.fiscal_half else p.fiscal_quarter
+                        ),
+                        "period_months": 6 if p.fiscal_half else None,
                         **scaled,
                         "issued_date": doc["published_date"].isoformat(),
                         "source_url": doc["url"],
@@ -250,7 +281,9 @@ async def run(args: argparse.Namespace) -> int:
     if args.dry_run:
         for r in added:
             period = f"FY{r['fiscal_year']}" + (
-                f" Q{r['fiscal_quarter']}" if r["fiscal_quarter"] else ""
+                f" H{r['fiscal_quarter'] // 2}"
+                if r["period_months"] == 6
+                else f" Q{r['fiscal_quarter']}" if r["fiscal_quarter"] else ""
             )
             amount = (
                 f"{r['low']}..{r['high']}" if r["low"] is not None else str(r["value"])
@@ -269,6 +302,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--companies", required=True)
     parser.add_argument("--types", default=",".join(PROSE_TYPES))
     parser.add_argument("--since", type=date.fromisoformat, default=date(2000, 1, 1))
+    parser.add_argument("--until", type=date.fromisoformat, default=date(2100, 1, 1))
+    parser.add_argument(
+        "--kpis", help="Comma-separated KPI keys to look for (default: all)"
+    )
     parser.add_argument("--base-url", help="Default KPI_LLM_BASE_URL")
     parser.add_argument("--model", help="Default KPI_LLM_MODEL")
     parser.add_argument("--dry-run", action="store_true")

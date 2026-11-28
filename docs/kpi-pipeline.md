@@ -31,7 +31,8 @@ The first pass is on the `feature/kpi-pipeline` branch. [AGENTS.md](../AGENTS.md
 | Document store, EDGAR discovery and fetch | Built. 8-K earnings exhibits (Item 2.02, legacy Item 12, Regulation FD filings beside them) and results 6-Ks |
 | IR fetch | Built for Q4 Inc sites through their public feed, with an honest User-Agent. Tried on Netflix only: 209 documents, including 67 transcripts and 44 workbooks |
 | Table parser (HTML and XLSX) | Built. 1,129 of 1,143 period columns resolved on 36 sampled exhibits from 15 companies |
-| KPI catalog, mappings, refresh stages | Built: `kpi_facts_normalized`, `quarterly_kpis`, `yearly_kpis`, `kpi_guidance` |
+| KPI catalog, mappings, refresh stages | Built: `kpi_facts_normalized`, `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis`, `kpi_guidance` |
+| Churn and engagement | Built as their own categories, global for every company. From tables: Netflix churn 2003 to 2011, SoFi members and products. From prose through the model: Netflix hours viewed (half-yearly, three halves), Meta daily active people (one quarter). Palantir's customer count and retention were not found in its release text |
 | Source of every value | Built: `source_url` and `source_quote` on every row; `source_link` with a text fragment in the API |
 | Diagnostics `17`, `/kpis` API | Built |
 | Local model tier (`make kpi-propose`) | Built. Tried with Qwen3 14B on `llama-server` on one Netflix shareholder letter: 35 proposals, 28 dropped by grounding, 7 written for review, of which 4 were right, 1 needed its range corrected and 2 were the wrong KPI. About 8 minutes per document on the Mac, so full history is a job for the GPU server |

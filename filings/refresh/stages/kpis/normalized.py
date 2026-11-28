@@ -441,7 +441,7 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         label = (
             f"Q{quarter} {r['fiscal_year']}" if quarter else f"FY {r['fiscal_year']}"
         )
-        found = resolve(calendar, None, None, label, stock)
+        found = resolve(calendar, None, r.get("period_months"), label, stock)
         if found is None:
             continue
         year, q, months, end = found

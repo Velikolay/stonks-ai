@@ -55,6 +55,9 @@ def numbers_in(text: str) -> list[Decimal]:
     return out
 
 
+#: The scale of a number printed with a percent sign; told apart by identity.
+_PERCENT = Decimal(1)
+
 #: A scale printed right after a number: "$51.1B", "301.6 million", "$2,884M".
 _SUFFIX = re.compile(
     r"\s?(?:(billion|bn|b)\b|(million|mm|m)\b|(thousand|k)\b|(%|percent\b))", re.I
@@ -78,32 +81,54 @@ def scaled_numbers(text: str) -> list[tuple[Decimal, Optional[Decimal]]]:
                 else (
                     SCALES["millions"]
                     if suffix.group(2)
-                    else SCALES["thousands"] if suffix.group(3) else SCALES["units"]
+                    else SCALES["thousands"] if suffix.group(3) else _PERCENT
                 )
             )
         out.append((number, scale))
     return out
 
 
-def number_in_quote(value: Decimal, scale: str, quote: str) -> bool:
-    """``value`` at ``scale`` is a number the quote prints, to rounding.
+def _close(a: Decimal, b: Decimal) -> bool:
+    return abs(a - b) <= max(Decimal("0.005") * abs(b), Decimal("0.0001"))
 
-    A number the quote prints with its own scale ("$51.1B", "13%") is
-    compared in units, so 51,100 "millions" matches "$51.1B" and 13
-    "billions" does not match "13%"; a bare number must be the value as the
-    model gave it.
+
+def value_in_units(
+    value: Decimal, scale: str, quote: str, percent: bool = False
+) -> Optional[Decimal]:
+    """``value`` in units as the quote prints it, or None when it does not.
+
+    A model is unreliable about scale: for "97 billion hours" it may answer
+    97 "billions", 97,000 "millions" or 97,000,000,000 "billions". The quote
+    is not: a number printed with its own scale is that many units. So a
+    scaled number matches when the model's digits equal it at *any* scale,
+    and the value returned is the quote's. A bare number must be the value
+    as the model gave it, at the scale the model stated. A percentage in the
+    quote is only ever a percent KPI's value, and a percent KPI's value is
+    never an amount ("revenue of $51.1B, or growth of 13%").
     """
-    units = abs(value) * SCALES.get(scale, Decimal(1))
+    sign = -1 if value < 0 else 1
     for number, printed_scale in scaled_numbers(quote):
         if number == 0:
             continue
-        if printed_scale is not None:
-            target, printed = units, number * printed_scale
-        else:
-            target, printed = abs(value), number
-        if abs(printed - target) <= max(Decimal("0.005") * printed, Decimal("0.0001")):
-            return True
-    return False
+        is_percent = printed_scale is _PERCENT
+        if is_percent != percent and printed_scale is not None:
+            continue
+        if printed_scale is None or is_percent:
+            if _close(abs(value), number):
+                multiplier = Decimal(1) if percent else SCALES.get(scale, Decimal(1))
+                return value * multiplier
+            continue
+        printed = number * printed_scale
+        if any(_close(abs(value) * m, printed) for m in SCALES.values()):
+            return sign * printed
+    return None
+
+
+def number_in_quote(
+    value: Decimal, scale: str, quote: str, percent: bool = False
+) -> bool:
+    """:func:`value_in_units` finds ``value`` in the quote."""
+    return value_in_units(value, scale, quote, percent) is not None
 
 
 def is_prose(quote: str) -> bool:
@@ -121,7 +146,11 @@ def is_prose(quote: str) -> bool:
 
 
 def grounded(
-    quote: str, document: str, values: Iterable[Optional[Decimal]], scale: str
+    quote: str,
+    document: str,
+    values: Iterable[Optional[Decimal]],
+    scale: str,
+    percent: bool = False,
 ) -> Optional[str]:
     """None when grounded, else why not."""
     if not is_prose(quote):
@@ -129,6 +158,6 @@ def grounded(
     if not quote_in_document(quote, document):
         return "quote not found in the document"
     for value in values:
-        if value is not None and not number_in_quote(value, scale, quote):
+        if value is not None and not number_in_quote(value, scale, quote, percent):
             return f"{value} not printed in the quote"
     return None

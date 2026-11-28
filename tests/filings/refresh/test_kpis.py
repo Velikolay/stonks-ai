@@ -540,3 +540,64 @@ def test_a_percent_cell_never_feeds_a_currency_kpi():
     cell = _cell(1, 10, "Revenues", "Q3'25", 100, fiscal="Q3 2025")
     cell["unit"] = "percent"
     assert _anchored([cell]).is_empty()
+
+
+HOURS = [
+    *DEFINITIONS,
+    {
+        "company_id": 1,
+        "kpi": "hours_viewed",
+        "label": "Hours Viewed",
+        "category": "engagement",
+        "unit": "hours",
+        "aggregation": "flow",
+    },
+]
+
+
+def _half(id, year, quarter, value):
+    return {
+        "id": id,
+        "company_id": 1,
+        "kpi": "hours_viewed",
+        "axis": "",
+        "member": "",
+        "kind": "actual",
+        "fiscal_year": year,
+        "fiscal_quarter": quarter,
+        "period_months": 6,
+        "value": Decimal(value),
+        "issued_date": "2026-01-20",
+        "source_url": f"https://ir.example.com/h{id}.pdf",
+        "quote": "members watched 96 billion hours",
+        "status": "accepted",
+        "method": "manual",
+    }
+
+
+def test_six_month_figures_are_halves_and_sum_to_the_year():
+    data = _data([], extracted=[_half(1, 2025, 2, 95), _half(2, 2025, 4, 96)])
+    data.put("kpi_definitions", frame("kpi_definitions", HOURS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    assert periods.run_quarterly(data).is_empty()
+    halves = periods.run_half_yearly(data)
+    assert halves.select("fiscal_half", "value", "period_end").rows() == [
+        (1, Decimal(95), date(2025, 6, 30)),
+        (2, Decimal(96), date(2025, 12, 31)),
+    ]
+    assert halves["source_url"].to_list()[1] == "https://ir.example.com/h2.pdf"
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    year = periods.run_yearly(data).row(0, named=True)
+    assert (year["value"], year["source_type"]) == (191, "calculated")
+    assert "H2 2025 = 96" in year["source_quote"]
+
+
+def test_a_quarterly_series_with_a_six_month_column_has_no_halves():
+    data = _data(
+        [
+            _flow(1, 10, "Q1", 10, "Q1 2025", 3),
+            _flow(2, 10, "6M", 25, "Q2 2025", 6),
+        ]
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    assert periods.run_half_yearly(data).is_empty()

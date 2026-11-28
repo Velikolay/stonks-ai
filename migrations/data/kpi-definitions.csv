@@ -14,6 +14,15 @@ company_id,kpi,label,category,unit,aggregation,anchor_label,description
 7,average_revenue_per_membership,Average Monthly Revenue per Paying Membership,operating,usd,average,,"ARM; stopped from Q1 2025"
 7,subscribers,Subscribers,operating,count,stock,,"Total subscribers at end of period, as reported until 2011; paid memberships replaced it"
 8,non_gaap_operating_expenses,Non-GAAP Operating Expenses,non_gaap,usd,flow,,
-6,monthly_active_platform_consumers,Monthly Active Platform Consumers,operating,count,average,,"MAPCs: average monthly consumers over the quarter, so never summed"
+6,monthly_active_platform_consumers,Monthly Active Platform Consumers,engagement,count,average,,"MAPCs: average monthly consumers over the quarter, so never summed"
 6,trips,Trips,operating,count,flow,,
 6,gross_bookings,Gross Bookings,operating,usd,flow,,
+0,churn_rate,Churn Rate,retention,percent,rate,,"Share of customers or subscribers lost in a period, as the company defines and prints it; definitions differ by company"
+0,net_revenue_retention,Net Revenue Retention,retention,percent,rate,,"Revenue from last year's customers as a share of what they paid then; also called net dollar retention"
+0,renewal_rate,Renewal Rate,retention,percent,rate,,"Share of memberships or contracts renewed, as the company prints it"
+0,daily_active_users,Daily Active Users,engagement,count,average,,"Average daily active users or people over the period, as the company defines them"
+0,monthly_active_users,Monthly Active Users,engagement,count,average,,"Monthly active users or people, as the company defines them"
+0,customer_count,Customers,engagement,count,stock,,Customers at the end of the period as the company counts them
+7,hours_viewed,Hours Viewed,engagement,hours,flow,,"Total hours members watched, from the half-yearly What We Watched engagement report; quoted in the shareholder letter"
+21,members,Members,engagement,count,stock,,SoFi members at the end of the period
+21,total_products,Total Products,engagement,count,stock,,SoFi products held by members at the end of the period

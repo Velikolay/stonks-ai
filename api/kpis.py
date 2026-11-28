@@ -27,6 +27,10 @@ router = APIRouter(prefix="/kpis", tags=["kpis"])
 
 filings_db: Optional[AsyncFilingsDatabase] = None
 
+#: ``half_yearly`` holds the KPIs a company publishes twice a year; they have
+#: no quarterly rows.
+GRANULARITIES = ("quarterly", "half_yearly", "yearly")
+
 #: Words of a quote put in a text fragment; enough to be unique on a page.
 _FRAGMENT_WORDS = 12
 
@@ -61,6 +65,8 @@ class KpiValue(BaseModel):
     period_end: Optional[str]
     fiscal_year: int
     fiscal_quarter: Optional[int] = None
+    #: 1 or 2 on a half-yearly value: the first or second half of the year.
+    fiscal_half: Optional[int] = None
     source_type: str
     source_url: str
     source_quote: str
@@ -118,7 +124,7 @@ async def _company_id(ticker: str) -> int:
 @router.get("/", response_model=List[KpiSeries])
 async def get_kpis(
     ticker: str = Query(..., description="Company ticker symbol"),
-    granularity: str = Query(..., description="quarterly or yearly"),
+    granularity: str = Query(..., description="quarterly, half_yearly or yearly"),
     kpi: Optional[str] = Query(None, description="One KPI key"),
     fiscal_year_start: Optional[int] = Query(None),
     fiscal_year_end: Optional[int] = Query(None),
@@ -126,9 +132,9 @@ async def get_kpis(
         False, description="Also return the GAAP anchors (revenue, net income)"
     ),
 ) -> List[KpiSeries]:
-    if granularity not in ("quarterly", "yearly"):
+    if granularity not in GRANULARITIES:
         raise HTTPException(
-            status_code=400, detail="granularity must be quarterly or yearly"
+            status_code=400, detail=f"granularity must be one of {GRANULARITIES}"
         )
     company_id = await _company_id(ticker)
     assert filings_db is not None
@@ -162,6 +168,7 @@ async def get_kpis(
                 period_end=_iso(r["period_end"]),
                 fiscal_year=r["fiscal_year"],
                 fiscal_quarter=r.get("fiscal_quarter"),
+                fiscal_half=r.get("fiscal_half"),
                 source_type=r["source_type"],
                 source_url=r["source_url"],
                 source_quote=r["source_quote"],

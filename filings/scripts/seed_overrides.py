@@ -62,7 +62,7 @@ TABLE_CHOICES = {
 }
 
 _KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
-_KPI_CATEGORIES = ("operating", "non_gaap", "anchor")
+_KPI_CATEGORIES = ("operating", "engagement", "retention", "non_gaap", "anchor")
 
 # CSV encoding (must match api/admin.py): empty -> None, __EMPTY__ -> ''
 _CSV_EMPTY = "__EMPTY__"
@@ -453,6 +453,7 @@ def parse_kpi_fact_rows(path: Path = KPI_FACTS_CSV) -> List[dict]:
                 f"Row {row_num}: status must be accepted, proposed or rejected"
             )
         quarter = _optional(row.get("fiscal_quarter"))
+        months = _optional(row.get("period_months"))
         record = {
             "id": _parse_int(row["id"], row_num, "id"),
             "company_id": _parse_int(row["company_id"], row_num, "company_id"),
@@ -472,6 +473,11 @@ def parse_kpi_fact_rows(path: Path = KPI_FACTS_CSV) -> List[dict]:
             "quote": row["quote"].strip(),
             "status": status,
             "method": row["method"].strip(),
+            # The span the figure covers when it is not the quarter or the
+            # year: 6 with fiscal_quarter 2 or 4 is the first or second half.
+            "period_months": (
+                _parse_int(months, row_num, "period_months") if months else None
+            ),
         }
         if kind == "actual" and record["value"] is None:
             raise SeedError(f"Row {row_num}: an actual needs a value")
