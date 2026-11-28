@@ -9,7 +9,12 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 _PERIOD_COLUMNS = (
     "kpi, label, category, unit, axis, member, value, period_end, fiscal_year, "
-    "{quarter} source_type, source_url, source_quote"
+    "{quarter} source_type, source_url, source_quote, "
+    # The company's definition, else the global one: how the KPI adds up
+    # decides how a reader should see it (a flow as bars, a balance as a line).
+    "(SELECT d.aggregation FROM kpi_definitions d WHERE d.kpi = k.kpi "
+    "AND d.company_id IN (0, k.company_id) ORDER BY d.company_id DESC LIMIT 1"
+    ") AS aggregation"
 )
 
 
@@ -48,7 +53,7 @@ class KpisOperationsAsync:
             ", fiscal_quarter" if granularity == "quarterly" else ""
         )
         sql = (
-            f"SELECT {_PERIOD_COLUMNS.format(quarter=quarter)} FROM {table} "
+            f"SELECT {_PERIOD_COLUMNS.format(quarter=quarter)} FROM {table} k "
             f"WHERE {' AND '.join(clauses)} ORDER BY {order}"
         )
         async with self.engine.connect() as conn:

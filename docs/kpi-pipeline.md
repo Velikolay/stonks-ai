@@ -37,7 +37,8 @@ The first pass is on the `feature/kpi-pipeline` branch. [AGENTS.md](../AGENTS.md
 | Local model tier (`make kpi-propose`) | Built. Tried with Qwen3 14B on `llama-server` on one Netflix shareholder letter: 35 proposals, 28 dropped by grounding, 7 written for review, of which 4 were right, 1 needed its range corrected and 2 were the wrong KPI. About 8 minutes per document on the Mac, so full history is a job for the GPU server |
 | Guidance | Stage built. Ten NVIDIA revenue-outlook rows entered by hand with verified quotes, and five Netflix rows from the model, reviewed |
 | Company mappings | Netflix, NVIDIA and Uber tuned. The other companies run on the global mappings, plus one row for Walmart |
-| Playwright, Wayback lookup, Whisper, PDF tables, slide images, UI | Not built |
+| UI | Built in `stonks-ui` on `feature/kpi-view`: `/<ticker>/kpis` draws each KPI with its source quote and link, and guidance beside its result |
+| Playwright, Wayback lookup, Whisper, PDF tables, slide images | Not built |
 
 First results, on a copy of the database:
 

@@ -72,6 +72,8 @@ class KpiSeries(BaseModel):
     label: str
     category: str
     unit: str
+    #: flow, stock, rate or average: a flow sums over periods, the rest do not.
+    aggregation: Optional[str] = None
     axis: str
     member: str
     values: List[KpiValue]
@@ -148,6 +150,7 @@ async def get_kpis(
                 "label": r["label"],
                 "category": r["category"],
                 "unit": r["unit"],
+                "aggregation": r.get("aggregation"),
                 "axis": r["axis"],
                 "member": r["member"],
                 "values": [],
