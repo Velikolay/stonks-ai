@@ -1,0 +1,199 @@
+"""KPI endpoints: operating KPIs, non-GAAP measures and guidance.
+
+``GET /kpis`` returns one series per KPI and cut in the shape ``/financials``
+uses, and every value carries its source: the document's URL, the text that
+prints the value, and ``source_link``, the URL with a text fragment that
+scrolls a browser to that text. A calculated value's quote spells out the
+arithmetic with each component's URL.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from datetime import date
+from decimal import Decimal
+from typing import Any, Dict, List, Optional
+from urllib.parse import quote
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+
+from filings.db import AsyncFilingsDatabase
+
+logger = logging.getLogger(__name__)
+
+router = APIRouter(prefix="/kpis", tags=["kpis"])
+
+filings_db: Optional[AsyncFilingsDatabase] = None
+
+#: Words of a quote put in a text fragment; enough to be unique on a page.
+_FRAGMENT_WORDS = 12
+
+
+def set_filings_db(db: AsyncFilingsDatabase) -> None:
+    global filings_db
+    filings_db = db
+
+
+def source_link(url: str, source_quote: str) -> str:
+    """``url`` with a text fragment for the start of the quoted text.
+
+    A table quote is "row label | column header | printed value": the row
+    label is the text to find. A calculated quote (it starts with "=") names
+    its components' URLs itself, so the link is the plain URL. Browsers
+    without text-fragment support, and PDFs, ignore the fragment.
+    """
+    if not source_quote or source_quote.startswith("=") or "#" in url:
+        return url
+    text = source_quote.split(" | ")[0].strip()
+    words = re.findall(r"\S+", text)[:_FRAGMENT_WORDS]
+    if not words:
+        return url
+    # A text fragment must percent-encode "-", "," and "&" as well.
+    encoded = quote(" ".join(words), safe="")
+    encoded = encoded.replace("-", "%2D").replace(",", "%2C")
+    return f"{url}#:~:text={encoded}"
+
+
+class KpiValue(BaseModel):
+    value: float
+    period_end: Optional[str]
+    fiscal_year: int
+    fiscal_quarter: Optional[int] = None
+    source_type: str
+    source_url: str
+    source_quote: str
+    source_link: str
+
+
+class KpiSeries(BaseModel):
+    kpi: str
+    label: str
+    category: str
+    unit: str
+    axis: str
+    member: str
+    values: List[KpiValue]
+
+
+class GuidanceIssue(BaseModel):
+    kpi: str
+    label: str
+    unit: str
+    axis: str
+    member: str
+    fiscal_year: int
+    fiscal_quarter: Optional[int]
+    issued_date: str
+    low: Optional[float]
+    high: Optional[float]
+    point: Optional[float]
+    actual: Optional[float]
+    is_latest: bool
+    source_url: str
+    source_quote: str
+    source_link: str
+
+
+def _float(value: Optional[Decimal]) -> Optional[float]:
+    return float(value) if value is not None else None
+
+
+def _iso(day: Optional[date]) -> Optional[str]:
+    return day.isoformat() if day else None
+
+
+async def _company_id(ticker: str) -> int:
+    if not filings_db:
+        raise HTTPException(status_code=500, detail="Database not available")
+    company = await filings_db.companies.get_company_by_ticker(ticker)
+    if not company:
+        raise HTTPException(status_code=404, detail=f"Company {ticker} not found")
+    return company.id
+
+
+@router.get("/", response_model=List[KpiSeries])
+async def get_kpis(
+    ticker: str = Query(..., description="Company ticker symbol"),
+    granularity: str = Query(..., description="quarterly or yearly"),
+    kpi: Optional[str] = Query(None, description="One KPI key"),
+    fiscal_year_start: Optional[int] = Query(None),
+    fiscal_year_end: Optional[int] = Query(None),
+    include_anchors: bool = Query(
+        False, description="Also return the GAAP anchors (revenue, net income)"
+    ),
+) -> List[KpiSeries]:
+    if granularity not in ("quarterly", "yearly"):
+        raise HTTPException(
+            status_code=400, detail="granularity must be quarterly or yearly"
+        )
+    company_id = await _company_id(ticker)
+    assert filings_db is not None
+    rows = await filings_db.kpis.get_kpis(
+        company_id,
+        granularity,
+        kpi=kpi,
+        fiscal_year_start=fiscal_year_start,
+        fiscal_year_end=fiscal_year_end,
+        include_anchors=include_anchors,
+    )
+    series: Dict[tuple, Dict[str, Any]] = {}
+    for r in rows:
+        key = (r["kpi"], r["axis"], r["member"])
+        group = series.setdefault(
+            key,
+            {
+                "kpi": r["kpi"],
+                "label": r["label"],
+                "category": r["category"],
+                "unit": r["unit"],
+                "axis": r["axis"],
+                "member": r["member"],
+                "values": [],
+            },
+        )
+        group["values"].append(
+            KpiValue(
+                value=float(r["value"]),
+                period_end=_iso(r["period_end"]),
+                fiscal_year=r["fiscal_year"],
+                fiscal_quarter=r.get("fiscal_quarter"),
+                source_type=r["source_type"],
+                source_url=r["source_url"],
+                source_quote=r["source_quote"],
+                source_link=source_link(r["source_url"], r["source_quote"]),
+            )
+        )
+    return [KpiSeries(**group) for group in series.values()]
+
+
+@router.get("/guidance", response_model=List[GuidanceIssue])
+async def get_guidance(
+    ticker: str = Query(..., description="Company ticker symbol"),
+    kpi: Optional[str] = Query(None, description="One KPI key"),
+) -> List[GuidanceIssue]:
+    company_id = await _company_id(ticker)
+    assert filings_db is not None
+    rows = await filings_db.kpis.get_guidance(company_id, kpi=kpi)
+    return [
+        GuidanceIssue(
+            kpi=r["kpi"],
+            label=r["label"],
+            unit=r["unit"],
+            axis=r["axis"],
+            member=r["member"],
+            fiscal_year=r["fiscal_year"],
+            fiscal_quarter=r["fiscal_quarter"],
+            issued_date=r["issued_date"].isoformat(),
+            low=_float(r["low"]),
+            high=_float(r["high"]),
+            point=_float(r["point"]),
+            actual=_float(r["actual"]),
+            is_latest=r["is_latest"],
+            source_url=r["source_url"],
+            source_quote=r["source_quote"],
+            source_link=source_link(r["source_url"], r["source_quote"]),
+        )
+        for r in rows
+    ]

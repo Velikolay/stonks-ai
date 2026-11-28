@@ -1,0 +1,299 @@
+-- KPI pipeline checks: source coverage, unmapped rows, gaps, prints that
+-- disagree, anchors that do not tie to XBRL, and model output awaiting review.
+-- A row here is fixed (a mapping, a document, a parser rule) or explained by
+-- naming the document. See docs/kpi-pipeline.md.
+
+\echo '--- KPI quarters with no stored earnings release ---'
+-- Every fiscal quarter a 10-Q or 10-K closes from the first stored release on,
+-- where no EDGAR release was filed within 100 days after its period end.
+WITH first_release AS (
+    SELECT company_id, MIN(published_date) AS first_published
+    FROM source_documents
+    WHERE source = 'edgar' AND document_type IN ('release', 'letter')
+    GROUP BY company_id
+)
+SELECT
+    f.company_id,
+    f.fiscal_year,
+    f.fiscal_quarter,
+    f.form_type,
+    f.fiscal_period_end
+FROM filings f
+JOIN first_release r ON r.company_id = f.company_id
+WHERE f.form_type IN ('10-K', '10-Q', '20-F')
+  AND NOT f.is_shell
+  AND f.fiscal_period_end >= r.first_published - INTERVAL '100 days'
+  AND NOT EXISTS (
+      SELECT 1
+      FROM source_documents d
+      WHERE d.company_id = f.company_id
+        AND d.source = 'edgar'
+        AND d.document_type IN ('release', 'letter')
+        AND d.published_date > f.fiscal_period_end
+        AND d.published_date <= f.fiscal_period_end + INTERVAL '100 days'
+  )
+ORDER BY f.company_id, f.fiscal_period_end
+LIMIT 100;
+
+\echo '--- Documents not extracted ---'
+-- Tabular documents the extractor has not read at the current parser version,
+-- and slide-image documents it never reads.
+SELECT
+    company_id,
+    document_type,
+    content_type,
+    is_image_only,
+    COUNT(*) AS documents,
+    MIN(published_date) AS first_published,
+    MAX(published_date) AS last_published
+FROM source_documents
+WHERE (content_type IN ('html', 'xlsx') AND extracted_version IS NULL)
+   OR is_image_only
+GROUP BY company_id, document_type, content_type, is_image_only
+ORDER BY company_id, documents DESC
+LIMIT 100;
+
+\echo '--- Unmapped row labels by frequency ---'
+-- Row labels of period columns that no mapping matches, printed in at least
+-- three documents. The candidates for new rows in kpi-mappings.csv.
+WITH labels AS (
+    SELECT
+        f.company_id,
+        f.row_label,
+        COUNT(DISTINCT f.document_id) AS documents,
+        MIN(d.published_date) AS first_published,
+        MAX(d.published_date) AS last_published,
+        MIN(f.row_path) AS sample_path,
+        MIN(f.unit) AS sample_unit
+    FROM document_facts f
+    JOIN source_documents d ON d.id = f.document_id
+    WHERE f.column_kind = 'period'
+      AND f.value IS NOT NULL
+      AND length(f.row_label) BETWEEN 3 AND 120
+    GROUP BY f.company_id, f.row_label
+)
+SELECT l.*
+FROM labels l
+WHERE l.documents >= 3
+  AND NOT EXISTS (
+      SELECT 1
+      FROM kpi_mappings m
+      WHERE m.company_id IN (0, l.company_id)
+        AND l.row_label ~* ('^(' || m.row_pattern || ')$')
+  )
+ORDER BY l.company_id, l.documents DESC, l.row_label
+LIMIT 100;
+
+\echo '--- Mapped rows whose columns were never placed in a period ---'
+-- Cells a mapping matched that produced no kpi_facts_normalized row: the
+-- column header carried neither a date with a span nor a fiscal label. The
+-- query repeats the mapping conditions but not their precedence, so a cell a
+-- bounded or ignore row took out is listed too.
+SELECT
+    f.company_id,
+    m.kpi,
+    f.column_header,
+    COUNT(*) AS cells,
+    MIN(d.url) AS sample_url
+FROM document_facts f
+JOIN source_documents d ON d.id = f.document_id
+JOIN kpi_mappings m
+  ON m.company_id IN (0, f.company_id)
+ AND m.kpi <> 'ignore'
+ AND f.row_label ~* ('^(' || m.row_pattern || ')$')
+ AND (m.path_pattern IS NULL
+      OR (f.row_path || ' > ' || f.table_title) ~* m.path_pattern)
+ AND (m.document_type IS NULL OR m.document_type = d.document_type)
+WHERE f.column_kind = 'period'
+  AND f.value IS NOT NULL
+  -- A period that had not ended at publication is dropped on purpose.
+  AND (f.period_end IS NULL OR f.period_end <= d.published_date)
+  AND NOT EXISTS (
+      SELECT 1 FROM kpi_facts_normalized k WHERE k.document_fact_id = f.id
+  )
+GROUP BY f.company_id, m.kpi, f.column_header
+ORDER BY f.company_id, cells DESC
+LIMIT 100;
+
+\echo '--- Missing quarters inside a KPI series ---'
+WITH series AS (
+    SELECT
+        company_id, kpi, axis, member,
+        MIN(fiscal_year * 4 + fiscal_quarter - 1) AS first_q,
+        MAX(fiscal_year * 4 + fiscal_quarter - 1) AS last_q
+    FROM quarterly_kpis
+    GROUP BY company_id, kpi, axis, member
+)
+SELECT
+    s.company_id,
+    s.kpi,
+    s.axis,
+    s.member,
+    q.n / 4 AS fiscal_year,
+    q.n % 4 + 1 AS fiscal_quarter
+FROM series s
+CROSS JOIN LATERAL generate_series(s.first_q, s.last_q) AS q(n)
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM quarterly_kpis k
+    WHERE k.company_id = s.company_id
+      AND k.kpi = s.kpi
+      AND k.axis = s.axis
+      AND k.member = s.member
+      AND k.fiscal_year * 4 + k.fiscal_quarter - 1 = q.n
+)
+ORDER BY s.company_id, s.kpi, q.n
+LIMIT 200;
+
+\echo '--- Missing years inside a yearly KPI series ---'
+WITH series AS (
+    SELECT company_id, kpi, axis, member,
+           MIN(fiscal_year) AS first_year, MAX(fiscal_year) AS last_year
+    FROM yearly_kpis
+    GROUP BY company_id, kpi, axis, member
+)
+SELECT s.company_id, s.kpi, s.axis, s.member, y.fiscal_year
+FROM series s
+CROSS JOIN LATERAL generate_series(s.first_year, s.last_year) AS y(fiscal_year)
+WHERE NOT EXISTS (
+    SELECT 1 FROM yearly_kpis k
+    WHERE k.company_id = s.company_id AND k.kpi = s.kpi AND k.axis = s.axis
+      AND k.member = s.member AND k.fiscal_year = y.fiscal_year
+)
+ORDER BY s.company_id, s.kpi, y.fiscal_year
+LIMIT 200;
+
+\echo '--- KPI prints that disagree ---'
+-- A later print of a period at another value, beyond 0.5 percent: a
+-- restatement, a redefinition, or a mapping or column misread. The kept row
+-- is the first print.
+SELECT
+    d.company_id,
+    d.kpi,
+    d.axis,
+    d.member,
+    d.fiscal_year,
+    d.fiscal_quarter,
+    d.period_months,
+    k.value AS kept_value,
+    d.value AS other_value,
+    k.published_date AS kept_published,
+    d.published_date AS other_published,
+    k.source_url AS kept_url,
+    d.source_url AS other_url,
+    d.source_quote AS other_quote
+FROM kpi_facts_normalized d
+JOIN kpi_facts_normalized k
+  ON k.company_id = d.company_id
+ AND k.kpi = d.kpi
+ AND k.axis = d.axis
+ AND k.member = d.member
+ AND k.fiscal_year = d.fiscal_year
+ AND k.fiscal_quarter = d.fiscal_quarter
+ AND k.period_months = d.period_months
+ AND NOT k.is_duplicate
+WHERE d.is_duplicate
+  AND abs(d.value - k.value) > 0.005 * greatest(abs(k.value), 1)
+ORDER BY d.company_id, d.kpi, d.fiscal_year, d.fiscal_quarter, d.published_date
+LIMIT 200;
+
+\echo '--- Anchor KPIs that do not tie to XBRL ---'
+-- A release figure (revenue, operating or net income) beside the same line in
+-- quarterly_financials. A miss beyond 0.5 percent means a column was placed
+-- in the wrong period or read at the wrong scale, or a mapping caught the
+-- wrong row.
+SELECT
+    k.company_id,
+    k.kpi,
+    k.fiscal_year,
+    k.fiscal_quarter,
+    k.value AS release_value,
+    q.value AS xbrl_value,
+    k.source_type,
+    k.source_url
+FROM quarterly_kpis k
+JOIN kpi_definitions def
+  ON def.kpi = k.kpi AND def.company_id IN (0, k.company_id)
+ AND def.anchor_label IS NOT NULL
+JOIN quarterly_financials q
+  ON q.company_id = k.company_id
+ AND q.statement = 'Income Statement'
+ AND q.normalized_label = def.anchor_label
+ AND q.axis = ''
+ AND NOT q.is_abstract
+ AND q.fiscal_year = k.fiscal_year
+ AND q.fiscal_quarter = k.fiscal_quarter
+WHERE k.axis = ''
+  AND abs(k.value - q.value) > 0.005 * greatest(abs(q.value), 1)
+ORDER BY k.company_id, k.kpi, k.fiscal_year, k.fiscal_quarter
+LIMIT 200;
+
+\echo '--- Flow KPIs whose four quarters do not sum to the year ---'
+SELECT
+    y.company_id,
+    y.kpi,
+    y.axis,
+    y.member,
+    y.fiscal_year,
+    y.value AS year_value,
+    SUM(q.value) AS quarters_sum,
+    COUNT(*) AS quarters
+FROM yearly_kpis y
+JOIN kpi_facts_normalized f
+  ON f.company_id = y.company_id AND f.kpi = y.kpi AND NOT f.is_duplicate
+ AND f.aggregation = 'flow' AND f.fiscal_year = y.fiscal_year
+ AND f.period_months = 12 AND f.axis = y.axis AND f.member = y.member
+JOIN quarterly_kpis q
+  ON q.company_id = y.company_id AND q.kpi = y.kpi AND q.axis = y.axis
+ AND q.member = y.member AND q.fiscal_year = y.fiscal_year
+WHERE y.source_type = 'reported'
+GROUP BY y.company_id, y.kpi, y.axis, y.member, y.fiscal_year, y.value
+HAVING COUNT(*) = 4
+   AND abs(SUM(q.value) - y.value) > 0.005 * greatest(abs(y.value), 1)
+ORDER BY y.company_id, y.kpi, y.fiscal_year
+LIMIT 200;
+
+\echo '--- One KPI quarter off beside its neighbours ---'
+-- A positive series whose quarter is more than three times, or less than a
+-- third of, both neighbours: usually a misread scale or a cell from another row.
+WITH ordered AS (
+    SELECT
+        company_id, kpi, axis, member, fiscal_year, fiscal_quarter, value,
+        source_url,
+        LAG(value) OVER w AS previous_value,
+        LEAD(value) OVER w AS next_value
+    FROM quarterly_kpis
+    WINDOW w AS (
+        PARTITION BY company_id, kpi, axis, member
+        ORDER BY fiscal_year, fiscal_quarter
+    )
+)
+SELECT *
+FROM ordered
+WHERE value > 0 AND previous_value > 0 AND next_value > 0
+  AND (
+      (value > 3 * previous_value AND value > 3 * next_value)
+      OR (3 * value < previous_value AND 3 * value < next_value)
+  )
+ORDER BY company_id, kpi, fiscal_year, fiscal_quarter
+LIMIT 200;
+
+\echo '--- Extracted facts awaiting review ---'
+-- Model or hand-entered facts in kpi-extracted-facts.csv still proposed: set
+-- status to accepted after checking the quote at its source_url, or rejected.
+SELECT company_id, kpi, kind, fiscal_year, fiscal_quarter, value, low, high,
+       issued_date, method, source_url, quote
+FROM kpi_extracted_facts
+WHERE status = 'proposed'
+ORDER BY company_id, kpi, fiscal_year, fiscal_quarter
+LIMIT 200;
+
+\echo '--- Guidance with no result ---'
+-- Accepted guidance for a period that has ended, with no actual to compare.
+SELECT company_id, kpi, fiscal_year, fiscal_quarter, issued_date, low, high,
+       point, source_url
+FROM kpi_guidance
+WHERE actual IS NULL
+  AND issued_date < CURRENT_DATE - INTERVAL '120 days'
+ORDER BY company_id, kpi, fiscal_year, fiscal_quarter
+LIMIT 200;

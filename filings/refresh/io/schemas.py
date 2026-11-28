@@ -139,6 +139,52 @@ FINANCIAL_FACT_DIMENSIONS = Table(
     scope=("fact_id IN (SELECT id FROM financial_facts WHERE " + NOT_SHELL_FACT + ")"),
 )
 
+SOURCE_DOCUMENTS = _table(
+    "source_documents",
+    id=INT,
+    company_id=INT,
+    source=STR,
+    accession=STR,
+    url=STR,
+    form_type=STR,
+    items=STR,
+    exhibit_type=STR,
+    document_type=STR,
+    title=STR,
+    published_date=DATE,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    content_type=STR,
+    sha256=STR,
+    size=INT,
+    is_image_only=BOOL,
+    extracted_version=INT,
+)
+
+DOCUMENT_FACTS = _table(
+    "document_facts",
+    id=BIGINT,
+    document_id=INT,
+    company_id=INT,
+    table_index=INT,
+    table_title=STR,
+    row_index=INT,
+    row_label=STR,
+    row_path=STR,
+    column_index=INT,
+    column_header=STR,
+    column_kind=STR,
+    period_end=DATE,
+    period_months=INT,
+    fiscal_label=STR,
+    raw_text=STR,
+    value=DECIMAL,
+    unit=STR,
+    currency=STR,
+    scale=DECIMAL,
+    footnote=STR,
+)
+
 # --- Overrides (global and company rows; loaded once per run) ---------------
 
 FINANCIAL_FACTS_OVERRIDES = _table(
@@ -227,6 +273,58 @@ FINANCIAL_REWRITES = _table(
     value=DECIMAL,
     created_at=TIMESTAMP,
     updated_at=TIMESTAMP,
+)
+
+KPI_DEFINITIONS = _table(
+    "kpi_definitions",
+    company_column=None,
+    company_id=INT,
+    kpi=STR,
+    label=STR,
+    category=STR,
+    unit=STR,
+    aggregation=STR,
+    anchor_label=STR,
+    description=STR,
+)
+
+KPI_MAPPINGS = _table(
+    "kpi_mappings",
+    company_column=None,
+    id=INT,
+    company_id=INT,
+    kpi=STR,
+    row_pattern=STR,
+    path_pattern=STR,
+    document_type=STR,
+    axis=STR,
+    member=STR,
+    scale=DECIMAL,
+    weight=DECIMAL,
+    from_period=DATE,
+    to_period=DATE,
+    description=STR,
+)
+
+KPI_EXTRACTED_FACTS = _table(
+    "kpi_extracted_facts",
+    company_column=None,
+    id=INT,
+    company_id=INT,
+    kpi=STR,
+    axis=STR,
+    member=STR,
+    kind=STR,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    value=DECIMAL,
+    low=DECIMAL,
+    high=DECIMAL,
+    issued_date=DATE,
+    source_url=STR,
+    quote=STR,
+    status=STR,
+    method=STR,
 )
 
 # --- Derived tables, in pipeline order --------------------------------------
@@ -377,6 +475,93 @@ YEARLY_FINANCIALS = _table(
     source_type=STR,
 )
 
+KPI_FACTS_NORMALIZED = _table(
+    "kpi_facts_normalized",
+    id=BIGINT,
+    company_id=INT,
+    kpi=STR,
+    label=STR,
+    category=STR,
+    aggregation=STR,
+    unit=STR,
+    axis=STR,
+    member=STR,
+    value=DECIMAL,
+    period_end=DATE,
+    period_months=INT,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    document_id=INT,
+    document_fact_id=BIGINT,
+    extracted_fact_id=INT,
+    mapping_id=INT,
+    published_date=DATE,
+    source=STR,
+    source_url=STR,
+    source_quote=STR,
+    is_duplicate=BOOL,
+)
+
+QUARTERLY_KPIS = _table(
+    "quarterly_kpis",
+    id=BIGINT,
+    company_id=INT,
+    kpi=STR,
+    label=STR,
+    category=STR,
+    unit=STR,
+    axis=STR,
+    member=STR,
+    value=DECIMAL,
+    period_end=DATE,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    source_type=STR,
+    document_id=INT,
+    source_url=STR,
+    source_quote=STR,
+)
+
+YEARLY_KPIS = _table(
+    "yearly_kpis",
+    id=BIGINT,
+    company_id=INT,
+    kpi=STR,
+    label=STR,
+    category=STR,
+    unit=STR,
+    axis=STR,
+    member=STR,
+    value=DECIMAL,
+    period_end=DATE,
+    fiscal_year=INT,
+    source_type=STR,
+    document_id=INT,
+    source_url=STR,
+    source_quote=STR,
+)
+
+KPI_GUIDANCE = _table(
+    "kpi_guidance",
+    id=BIGINT,
+    company_id=INT,
+    kpi=STR,
+    label=STR,
+    unit=STR,
+    axis=STR,
+    member=STR,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    issued_date=DATE,
+    low=DECIMAL,
+    high=DECIMAL,
+    point=DECIMAL,
+    actual=DECIMAL,
+    is_latest=BOOL,
+    source_url=STR,
+    source_quote=STR,
+)
+
 #: Override tables, loaded once per run and shared by every company.
 OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_FACTS_OVERRIDES,
@@ -384,6 +569,9 @@ OVERRIDE_TABLES: tuple[Table, ...] = (
     DIMENSION_NORMALIZATION_OVERRIDES,
     DIMENSION_BREAKDOWN_OVERRIDES,
     FINANCIAL_REWRITES,
+    KPI_DEFINITIONS,
+    KPI_MAPPINGS,
+    KPI_EXTRACTED_FACTS,
 )
 
 #: Tables the refresh writes, in pipeline order.
@@ -396,6 +584,10 @@ DERIVED_TABLES: tuple[Table, ...] = (
     DIMENSION_BREAKDOWNS,
     QUARTERLY_FINANCIALS,
     YEARLY_FINANCIALS,
+    KPI_FACTS_NORMALIZED,
+    QUARTERLY_KPIS,
+    YEARLY_KPIS,
+    KPI_GUIDANCE,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -422,6 +614,10 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     ),
     "quarterly_financials": ("id",),
     "yearly_financials": ("id",),
+    "kpi_facts_normalized": ("id",),
+    "quarterly_kpis": ("id",),
+    "yearly_kpis": ("id",),
+    "kpi_guidance": ("id",),
 }
 
 TABLES: dict[str, Table] = {
@@ -431,6 +627,8 @@ TABLES: dict[str, Table] = {
         FILINGS,
         FINANCIAL_FACTS,
         FINANCIAL_FACT_DIMENSIONS,
+        SOURCE_DOCUMENTS,
+        DOCUMENT_FACTS,
         *OVERRIDE_TABLES,
         *DERIVED_TABLES,
     )

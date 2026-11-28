@@ -1,0 +1,319 @@
+"""Column headers: the period they print and the kind of column.
+
+A header is read as printed and nothing is inferred from the company's
+calendar: a span ("Three Months Ended", "16 Weeks"), a date ("September 30,
+2026", with the year from another header row when it sits there), or a
+fiscal label without a date ("Q3'25", "FY2026"). Matching that to a fiscal
+period is the refresh's job.
+
+The column kind is decided before the period: a "% change" or "vs" column
+prints periods too, and must never be taken for one.
+"""
+
+from __future__ import annotations
+
+import calendar
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Optional
+
+_MONTHS = {
+    "jan": 1,
+    "feb": 2,
+    "mar": 3,
+    "apr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "aug": 8,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dec": 12,
+}
+_MONTH = (
+    r"(?P<month>jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|"
+    r"july?|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+)
+_MONTH_DAY = re.compile(
+    rf"\b{_MONTH}\.?\s+(?P<day>\d{{1,2}})(?:st|nd|rd|th)?\b,?\s*(?P<year>(?:19|20)\d\d)?",
+    re.I,
+)
+_MONTH_YEAR = re.compile(rf"\b{_MONTH}\.?,?\s+(?P<year>(?:19|20)\d\d)\b", re.I)
+_NUMERIC_DATE = re.compile(
+    r"\b(?P<m>\d{1,2})/(?P<d>\d{1,2})/(?P<y>(?:19|20)?\d\d)\b"
+    r"|\b(?P<iy>(?:19|20)\d\d)-(?P<im>\d\d)-(?P<id>\d\d)\b"
+)
+_YEAR = re.compile(r"(?<![\d$.,/])((?:19|20)\d\d)(?![\d,%])")
+
+_WORD_MONTHS = {"one": 1, "three": 3, "six": 6, "nine": 9, "twelve": 12}
+_MONTHS_SPAN = re.compile(
+    r"\b(?P<n>one|three|six|nine|twelve|1|3|6|9|12)[\s-]+months?\b", re.I
+)
+_WEEKS_SPAN = re.compile(r"\b(?P<n>\d{1,2})[\s-]+weeks?\b", re.I)
+#: Weeks to months for 4-4-5 and 12-12-12-16 calendars (Costco, Walmart).
+_WEEKS = {
+    4: 1,
+    5: 1,
+    12: 3,
+    13: 3,
+    14: 3,
+    16: 4,
+    17: 4,
+    24: 6,
+    25: 6,
+    26: 6,
+    27: 6,
+    36: 9,
+    37: 9,
+    39: 9,
+    40: 9,
+    52: 12,
+    53: 12,
+}
+_YEAR_SPAN = re.compile(
+    r"\b(?:fiscal\s+)?years?\s+(?:ended|ending)\b|\bfull[\s-]+year\b|\bfiscal\s+year\b"
+    r"|\btrailing\s+twelve\b|\bttm\b|\bltm\b|\bannual\b",
+    re.I,
+)
+_HALF_SPAN = re.compile(
+    r"\b(?:first|second)\s+half\b|\b[12]H\s*'?\d{2}\b|\bH[12]\b|\bhalf[\s-]+year\b",
+    re.I,
+)
+_QUARTER_SPAN = re.compile(r"\bquarters?\b|\bqtr\b", re.I)
+_AS_OF = re.compile(r"(?:^|\|)\s*(?:as\s+of|at|balance\s+at)\b", re.I)
+
+_Q_FIRST = re.compile(
+    r"\bQ(?P<q>[1-4])\s*(?:[-'’]|FY|F)?\s*(?:FY)?\s*['’]?(?P<y>\d{4}|\d{2})\b", re.I
+)
+_N_Q = re.compile(r"\b(?P<q>[1-4])Q\s*['’]?\s*(?:FY)?\s*(?P<y>\d{4}|\d{2})\b", re.I)
+_FY_Q = re.compile(
+    r"\b(?:FY|fiscal(?:\s+year)?)\s*['’]?(?P<y>\d{4}|\d{2})\s*[-,]?\s*Q(?P<q>[1-4])\b",
+    re.I,
+)
+_ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+_WORD_Q = re.compile(
+    r"\b(?P<w>first|second|third|fourth)\s+quarter(?:\s+of)?"
+    r"(?:\s+(?:fiscal(?:\s+year)?|FY))?\s*['’]?(?P<y>\d{4}|\d{2})?\b",
+    re.I,
+)
+_LONE_Q = re.compile(r"\bQ(?P<q>[1-4])\b|\b(?P<q2>[1-4])Q\b", re.I)
+_FY = re.compile(
+    r"\bFY\s*['’]?(?P<y>\d{4}|\d{2})\b|\bfiscal(?:\s+year)?\s+(?P<y2>(?:19|20)\d\d)\b"
+    r"|\bfull[\s-]+year\s+(?P<y3>(?:19|20)\d\d)\b",
+    re.I,
+)
+
+_YTD = re.compile(r"\bytd\b|\byear[\s-]+to[\s-]+date\b", re.I)
+_CHANGE = re.compile(
+    r"%\s*change|\bchange\b|\bchg\.?\b|\bgrowth\b|\by/y\b|\byoy\b|\bq/q\b|\bqoq\b"
+    r"|\bvs\.?(?=\s|$)|\bversus\b|\bvariance\b|\bvar\.?(?=\s|$)|\bincrease\b"
+    r"|\bdecrease\b|\bbps\b|\bbasis\s+points?\b|\bfavou?rable\b|\bunfavou?rable\b"
+    r"|\bdelta\b|\bsequential\b|\bover\s+prior\b|(?:^|\|)\s*%\s*(?:\||$)",
+    re.I,
+)
+_OTHER = re.compile(
+    r"constant\s+currency|\bcc\b|\bfxn?\b|\bf/x\b|currency\s+impact|foreign\s+exchange"
+    r"|exchange\s+rates?|\badjust|\bguidance\b|\boutlook\b|\bforecast\b|\bprojected\b"
+    r"|\bestimated?\b|\blow\b|\bhigh\b|\brange\b|\bmidpoint\b|\bpro\s*forma\b"
+    r"|%\s+of\b|\bimpact\b|\bexcluding\b",
+    re.I,
+)
+
+
+@dataclass(frozen=True)
+class Period:
+    """What a header prints about its period."""
+
+    period_end: Optional[date] = None
+    months: Optional[int] = None
+    fiscal_label: Optional[str] = None
+
+    @property
+    def found(self) -> bool:
+        return (
+            self.period_end is not None
+            or self.months is not None
+            or self.fiscal_label is not None
+        )
+
+
+def _year(text: str) -> int:
+    number = int(text)
+    return 2000 + number if number < 100 else number
+
+
+def _month_end(year: int, month: int) -> date:
+    return date(year, month, calendar.monthrange(year, month)[1])
+
+
+def _safe_date(year: int, month: int, day: int) -> Optional[date]:
+    try:
+        return date(year, month, day)
+    except ValueError:
+        return None
+
+
+def months_of(header: str) -> Optional[int]:
+    """The span a header prints: 3, 6, 9, 12; 0 for a balance "as of"."""
+    match = _MONTHS_SPAN.search(header)
+    if match:
+        n = match.group("n").lower()
+        return _WORD_MONTHS.get(n) or int(n)
+    match = _WEEKS_SPAN.search(header)
+    if match:
+        return _WEEKS.get(int(match.group("n")))
+    if _YEAR_SPAN.search(header):
+        return 12
+    if _HALF_SPAN.search(header):
+        return 6
+    if _AS_OF.search(header):
+        return 0
+    if re.search(r"\bquarters?\s+(?:ended|ending)\b", header, re.I):
+        return 3
+    return None
+
+
+def period_end_of(header: str) -> Optional[date]:
+    """The single date a header prints, the year possibly in another row.
+
+    Two different dates ("August 30, 2026 August 31, 2025") are ambiguous and
+    give None, unless they read as a range ("to", "through"), whose end wins.
+    """
+    found: list[date] = []
+    years = [int(y) for y in _YEAR.findall(header)]
+    for match in _MONTH_DAY.finditer(header):
+        month = _MONTHS[match.group("month")[:3].lower()]
+        day = int(match.group("day"))
+        if match.group("year"):
+            year = int(match.group("year"))
+        else:
+            distinct = sorted(set(years))
+            if len(distinct) != 1:
+                continue
+            year = distinct[0]
+        value = _safe_date(year, month, day)
+        if value:
+            found.append(value)
+    if not found:
+        for match in _NUMERIC_DATE.finditer(header):
+            if match.group("iy"):
+                value = _safe_date(
+                    int(match.group("iy")),
+                    int(match.group("im")),
+                    int(match.group("id")),
+                )
+            else:
+                value = _safe_date(
+                    _year(match.group("y")),
+                    int(match.group("m")),
+                    int(match.group("d")),
+                )
+            if value:
+                found.append(value)
+    if not found:
+        for match in _MONTH_YEAR.finditer(header):
+            month = _MONTHS[match.group("month")[:3].lower()]
+            found.append(_month_end(int(match.group("year")), month))
+    distinct = sorted(set(found))
+    if len(distinct) == 1:
+        return distinct[0]
+    if len(distinct) == 2 and re.search(r"\b(?:to|through|thru)\b|\s[-–]\s", header):
+        return found[-1]
+    return None
+
+
+def fiscal_label_of(header: str, months: Optional[int]) -> Optional[str]:
+    """A quarter or fiscal year the header names without a date."""
+    labels: set[str] = set()
+    for pattern in (_Q_FIRST, _N_Q, _FY_Q):
+        for match in pattern.finditer(header):
+            labels.add(f"Q{match.group('q')} {_year(match.group('y'))}")
+    for match in _WORD_Q.finditer(header):
+        year = match.group("y")
+        if year:
+            labels.add(f"Q{_ORDINAL[match.group('w').lower()]} {_year(year)}")
+    if not labels:
+        lone = [m.group("q") or m.group("q2") for m in _LONE_Q.finditer(header)]
+        words = [_ORDINAL[m.group("w").lower()] for m in _WORD_Q.finditer(header)]
+        quarters = {int(q) for q in lone} | set(words)
+        years = _years_named(header)
+        if len(quarters) == 1 and len(years) == 1:
+            labels.add(f"Q{quarters.pop()} {years.pop()}")
+    if not labels:
+        fiscal = set()
+        for match in _FY.finditer(header):
+            fiscal.add(
+                _year(match.group("y") or match.group("y2") or match.group("y3"))
+            )
+        if not fiscal and months in (None, 12) and not _YTD.search(header):
+            fiscal = {int(y) for y in _bare_years(header)}
+        if len(fiscal) == 1 and months in (None, 12):
+            labels.add(f"FY {fiscal.pop()}")
+    return labels.pop() if len(labels) == 1 else None
+
+
+def _years_named(header: str) -> set[int]:
+    years = {
+        _year(m.group("y") or m.group("y2") or m.group("y3"))
+        for m in _FY.finditer(header)
+    }
+    years |= {int(y) for y in _YEAR.findall(header)}
+    return years
+
+
+def _bare_years(header: str) -> list[str]:
+    """Years printed as a whole header segment ("2025", "Fiscal 2025")."""
+    out = []
+    for segment in header.split("|"):
+        segment = segment.strip().rstrip("*").strip()
+        match = re.fullmatch(
+            r"(?:fiscal\s+|year\s+)?((?:19|20)\d\d)(?:\s*\(\w+\))?", segment, re.I
+        )
+        if match:
+            out.append(match.group(1))
+    return out
+
+
+def read_period(header: str) -> Period:
+    """Period end, span and fiscal label a column header prints."""
+    months = months_of(header)
+    end = period_end_of(header)
+    label = None if end else fiscal_label_of(header, months)
+    if label and label.startswith("Q") and months is None:
+        months = 3
+    if label and label.startswith("FY") and months is None and _FY.search(header):
+        months = 12
+    return Period(period_end=end, months=months, fiscal_label=label)
+
+
+def column_kind(header: str, period: Period) -> str:
+    """``change``, ``other`` or ``period``; ``other`` whenever unsure."""
+    if not header.strip():
+        return "other"
+    if _CHANGE.search(header):
+        return "change"
+    if _OTHER.search(header):
+        return "other"
+    if period.found:
+        return "period"
+    return "other"
+
+
+def has_period_words(text: str) -> bool:
+    """A header segment that names a period (used to spot header rows)."""
+    return bool(
+        _MONTHS_SPAN.search(text)
+        or _WEEKS_SPAN.search(text)
+        or _YEAR_SPAN.search(text)
+        or _MONTH_DAY.search(text)
+        or _MONTH_YEAR.search(text)
+        or _NUMERIC_DATE.search(text)
+        or _Q_FIRST.search(text)
+        or _N_Q.search(text)
+        or _FY.search(text)
+        or _AS_OF.search(text)
+        or re.search(r"\bquarter\b", text, re.I)
+        or _bare_years(text)
+    )

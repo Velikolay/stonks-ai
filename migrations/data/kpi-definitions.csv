@@ -1,0 +1,18 @@
+company_id,kpi,label,category,unit,aggregation,anchor_label,description
+0,revenue,Revenue,anchor,usd,flow,Revenue,"Revenue as a release prints it; compared with XBRL revenue to check a column's period and scale (17)"
+0,operating_income,Operating Income,anchor,usd,flow,Operating Income,GAAP operating income as printed; an anchor like revenue
+0,net_income,Net Income,anchor,usd,flow,Net Income,GAAP net income as printed; an anchor like revenue
+0,free_cash_flow,Free Cash Flow,non_gaap,usd,flow,,"The company's own free cash flow measure, as printed; definitions differ by company"
+0,adjusted_ebitda,Adjusted EBITDA,non_gaap,usd,flow,,The company's own adjusted EBITDA measure as printed
+0,non_gaap_operating_income,Non-GAAP Operating Income,non_gaap,usd,flow,,
+0,non_gaap_net_income,Non-GAAP Net Income,non_gaap,usd,flow,,
+0,non_gaap_eps_diluted,Non-GAAP Diluted EPS,non_gaap,usd_per_share,rate,,"Per-share: never summed or derived from a year to date"
+0,non_gaap_gross_margin,Non-GAAP Gross Margin,non_gaap,percent,rate,,
+7,paid_memberships,Paid Memberships,operating,count,stock,,"Paid memberships at end of period; Netflix stopped reporting it quarterly from Q1 2025"
+7,paid_net_additions,Paid Net Membership Additions,operating,count,flow,,Stopped with the Q4 2024 letter
+7,average_revenue_per_membership,Average Monthly Revenue per Paying Membership,operating,usd,average,,"ARM; stopped from Q1 2025"
+7,subscribers,Subscribers,operating,count,stock,,"Total subscribers at end of period, as reported until 2011; paid memberships replaced it"
+8,non_gaap_operating_expenses,Non-GAAP Operating Expenses,non_gaap,usd,flow,,
+6,monthly_active_platform_consumers,Monthly Active Platform Consumers,operating,count,average,,"MAPCs: average monthly consumers over the quarter, so never summed"
+6,trips,Trips,operating,count,flow,,
+6,gross_bookings,Gross Bookings,operating,usd,flow,,

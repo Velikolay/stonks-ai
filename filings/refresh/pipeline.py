@@ -34,6 +34,9 @@ from .stages import (
     quarterly,
     yearly,
 )
+from .stages.kpis import guidance as kpi_guidance
+from .stages.kpis import normalized as kpi_normalized
+from .stages.kpis import periods as kpi_periods
 
 logger = logging.getLogger(__name__)
 
@@ -46,6 +49,10 @@ class Stage:
     output: Table
     reads: tuple[str, ...]
     run: Callable[[CompanyData], pl.DataFrame]
+    #: Stages of one group are written in one transaction. A failing ``kpi``
+    #: stage is logged and leaves the KPI tables as they were, so a KPI bug
+    #: never blocks the financial statements.
+    group: str = "financials"
 
 
 #: Every stage, in the order they must run.
@@ -111,9 +118,45 @@ STAGES: tuple[Stage, ...] = (
         ("financial_facts_normalized", "filings"),
         yearly.run,
     ),
+    Stage(
+        "kpi_facts_normalized",
+        s.KPI_FACTS_NORMALIZED,
+        ("document_facts", "source_documents", "filings", "quarterly_financials"),
+        kpi_normalized.run,
+        group="kpi",
+    ),
+    Stage(
+        "quarterly_kpis",
+        s.QUARTERLY_KPIS,
+        ("kpi_facts_normalized", "filings"),
+        kpi_periods.run_quarterly,
+        group="kpi",
+    ),
+    Stage(
+        "yearly_kpis",
+        s.YEARLY_KPIS,
+        ("kpi_facts_normalized", "quarterly_kpis", "filings"),
+        kpi_periods.run_yearly,
+        group="kpi",
+    ),
+    Stage(
+        "kpi_guidance",
+        s.KPI_GUIDANCE,
+        (
+            "kpi_facts_normalized",
+            "quarterly_kpis",
+            "yearly_kpis",
+            "quarterly_financials",
+            "yearly_financials",
+        ),
+        kpi_guidance.run,
+        group="kpi",
+    ),
 )
 
 STAGE_NAMES = tuple(stage.name for stage in STAGES)
+#: Group names select every stage of the group: ``--stages kpi``.
+STAGE_GROUPS = tuple(dict.fromkeys(stage.group for stage in STAGES))
 
 
 @dataclass(frozen=True)
@@ -125,13 +168,16 @@ class StageResult:
 
 
 def select_stages(names: Optional[Sequence[str]]) -> list[Stage]:
-    """The named stages in pipeline order, or all of them."""
+    """The named stages (or groups) in pipeline order, or all of them."""
     if not names:
         return list(STAGES)
-    unknown = set(names) - set(STAGE_NAMES)
+    unknown = set(names) - set(STAGE_NAMES) - set(STAGE_GROUPS)
     if unknown:
-        raise ValueError(f"Unknown stages {sorted(unknown)}; choose from {STAGE_NAMES}")
-    return [stage for stage in STAGES if stage.name in names]
+        raise ValueError(
+            f"Unknown stages {sorted(unknown)}; choose from "
+            f"{STAGE_NAMES} or a group of {STAGE_GROUPS}"
+        )
+    return [stage for stage in STAGES if stage.name in names or stage.group in names]
 
 
 async def load_overrides(conn: asyncpg.Connection) -> dict[str, pl.DataFrame]:
@@ -139,13 +185,38 @@ async def load_overrides(conn: asyncpg.Connection) -> dict[str, pl.DataFrame]:
     return {table.name: await db.load(conn, table) for table in OVERRIDE_TABLES}
 
 
-def run_stages(data: CompanyData, stages: Sequence[Stage]) -> list[StageResult]:
-    """Run ``stages`` on loaded data, storing each output back into ``data``."""
+#: Groups whose failure is logged instead of failing the company.
+ISOLATED_GROUPS = ("kpi",)
+
+
+def run_stages(
+    data: CompanyData, stages: Sequence[Stage], failed: Optional[set[str]] = None
+) -> list[StageResult]:
+    """Run ``stages`` on loaded data, storing each output back into ``data``.
+
+    A stage of an isolated group that raises is logged, its group's later
+    stages are skipped, and the group's name is added to ``failed``.
+    """
     results = []
+    failed = failed if failed is not None else set()
     for stage in stages:
+        if stage.group in failed:
+            continue
         data.stage = stage.name
         started = time.perf_counter()
-        output = stage.run(data).select(stage.output.columns)
+        try:
+            output = stage.run(data).select(stage.output.columns)
+        except Exception:
+            if stage.group not in ISOLATED_GROUPS:
+                raise
+            logger.exception(
+                "company %s: stage %s failed; %s tables left as they were",
+                data.company_id,
+                stage.name,
+                stage.group,
+            )
+            failed.add(stage.group)
+            continue
         data.put(stage.output, output)
         results.append(
             StageResult(
@@ -176,18 +247,38 @@ async def refresh_company(
                     data.put(name, await db.load(conn, TABLES[name], company_id))
             produced.discard(stage.output.name)
 
-        results = await asyncio.to_thread(run_stages, data, stages)
+        failed: set[str] = set()
+        results = await asyncio.to_thread(run_stages, data, stages, failed)
 
-        async with conn.transaction():
-            for stage in stages:
-                await db.replace_company_rows(
-                    conn, stage.output, company_id, data.table(stage.output.name)
+        for group in dict.fromkeys(stage.group for stage in stages):
+            if group in failed:
+                continue
+            try:
+                async with conn.transaction():
+                    for stage in stages:
+                        if stage.group == group:
+                            await db.replace_company_rows(
+                                conn,
+                                stage.output,
+                                company_id,
+                                data.table(stage.output.name),
+                            )
+            except Exception:
+                if group not in ISOLATED_GROUPS:
+                    raise
+                logger.exception(
+                    "company %s: writing the %s tables failed; left as they were",
+                    company_id,
+                    group,
                 )
+                failed.add(group)
 
     if dump_dir is not None:
         company_dir = dump_dir / str(company_id)
         data.trace.write(company_dir)
         for stage in stages:
+            if stage.group in failed:
+                continue
             data.table(stage.output.name).write_parquet(
                 company_dir / f"{stage.output.name}.parquet"
             )

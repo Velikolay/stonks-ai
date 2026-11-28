@@ -1,0 +1,542 @@
+"""KPI stages: mapping cells, placing periods, dedup, derived quarters, guidance."""
+
+from datetime import date
+from decimal import Decimal
+
+import polars as pl
+
+from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+from filings.refresh.stages.kpis import guidance, normalized, periods
+from filings.refresh.stages.kpis.calendar import resolve
+
+from .builders import company, frame
+
+#: NVIDIA's calendar: fiscal years end on the last Sunday of January and are
+#: named for the calendar year they end in.
+NVIDIA_FILINGS = [
+    {
+        "id": 1,
+        "form_type": "10-K",
+        "fiscal_period_end": "2025-01-26",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 4,
+    },
+    {
+        "id": 2,
+        "form_type": "10-Q",
+        "fiscal_period_end": "2025-04-27",
+        "fiscal_year": 2026,
+        "fiscal_quarter": 1,
+    },
+    {
+        "id": 3,
+        "form_type": "10-Q",
+        "fiscal_period_end": "2025-07-27",
+        "fiscal_year": 2026,
+        "fiscal_quarter": 2,
+    },
+    {
+        "id": 4,
+        "form_type": "10-Q",
+        "fiscal_period_end": "2025-10-26",
+        "fiscal_year": 2026,
+        "fiscal_quarter": 3,
+    },
+    {
+        "id": 5,
+        "form_type": "10-K",
+        "fiscal_period_end": "2026-01-25",
+        "fiscal_year": 2026,
+        "fiscal_quarter": 4,
+    },
+]
+
+CALENDAR_FILINGS = [
+    {
+        "id": 1,
+        "form_type": "10-K",
+        "fiscal_period_end": "2024-12-31",
+        "fiscal_year": 2024,
+        "fiscal_quarter": 4,
+    },
+    {
+        "id": 2,
+        "form_type": "10-Q",
+        "fiscal_period_end": "2025-03-31",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 1,
+    },
+    {
+        "id": 3,
+        "form_type": "10-Q",
+        "fiscal_period_end": "2025-06-30",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 2,
+    },
+    {
+        "id": 4,
+        "form_type": "10-Q",
+        "fiscal_period_end": "2025-09-30",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 3,
+    },
+    {
+        "id": 5,
+        "form_type": "10-K",
+        "fiscal_period_end": "2025-12-31",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 4,
+    },
+]
+
+
+def _calendar(rows):
+    return FiscalCalendar.of(
+        FilingPeriod(
+            r["id"],
+            r["form_type"],
+            date.fromisoformat(r["fiscal_period_end"]),
+            r["fiscal_year"],
+            r["fiscal_quarter"],
+        )
+        for r in rows
+    )
+
+
+def test_calendar_places_a_52_53_week_quarter_and_its_label():
+    cal = _calendar(NVIDIA_FILINGS)
+    assert cal.period_of(date(2025, 10, 26)) == (2026, 3)
+    assert cal.period_of(date(2026, 1, 25)) == (2026, 4)
+    # A quarter no filing covers, a year later: whole quarters before the
+    # extrapolated year end.
+    assert cal.period_of(date(2026, 10, 25)) == (2027, 3)
+    assert resolve(cal, None, None, "Q3 2026", stock=False) == (
+        2026,
+        3,
+        3,
+        date(2025, 10, 26),
+    )
+    assert resolve(cal, None, None, "FY 2026", stock=False) == (
+        2026,
+        4,
+        12,
+        date(2026, 1, 25),
+    )
+
+
+def test_resolve_needs_a_span_except_for_a_stock():
+    cal = _calendar(CALENDAR_FILINGS)
+    assert resolve(cal, date(2025, 9, 30), None, None, stock=False) is None
+    assert resolve(cal, date(2025, 9, 30), None, None, stock=True) == (
+        2025,
+        3,
+        0,
+        date(2025, 9, 30),
+    )
+    assert resolve(cal, date(2025, 9, 30), 9, None, stock=False) == (
+        2025,
+        3,
+        9,
+        date(2025, 9, 30),
+    )
+
+
+DEFINITIONS = [
+    {
+        "company_id": 0,
+        "kpi": "free_cash_flow",
+        "label": "Free Cash Flow",
+        "category": "non_gaap",
+        "unit": "usd",
+        "aggregation": "flow",
+    },
+    {
+        "company_id": 1,
+        "kpi": "paid_memberships",
+        "label": "Paid Memberships",
+        "category": "operating",
+        "unit": "count",
+        "aggregation": "stock",
+    },
+]
+MAPPINGS = [
+    {
+        "id": 1,
+        "company_id": 0,
+        "kpi": "free_cash_flow",
+        "row_pattern": "free cash flow.*",
+        "weight": 1,
+    },
+    {
+        "id": 2,
+        "company_id": 1,
+        "kpi": "paid_memberships",
+        "row_pattern": r"paid memberships at end of period.*",
+        "weight": 1,
+    },
+    # A narrower company row wins over the global one inside its section.
+    {
+        "id": 3,
+        "company_id": 1,
+        "kpi": "paid_memberships",
+        "row_pattern": "free cash flow",
+        "path_pattern": "memberships",
+        "weight": 1,
+    },
+]
+DOCUMENTS = [
+    {
+        "id": 10,
+        "document_type": "release",
+        "published_date": "2025-10-21",
+        "url": "https://sec.gov/q3.htm",
+        "source": "edgar",
+        "content_type": "html",
+        "sha256": "a",
+        "size": 1,
+        "is_image_only": False,
+    },
+    {
+        "id": 11,
+        "document_type": "release",
+        "published_date": "2026-01-20",
+        "url": "https://sec.gov/q4.htm",
+        "source": "edgar",
+        "content_type": "html",
+        "sha256": "b",
+        "size": 1,
+        "is_image_only": False,
+    },
+]
+
+
+def _cell(
+    id,
+    doc,
+    label,
+    header,
+    value,
+    *,
+    end=None,
+    months=None,
+    fiscal=None,
+    scale=1,
+    path="",
+    column=1,
+):
+    return {
+        "id": id,
+        "document_id": doc,
+        "table_index": 0,
+        "table_title": "",
+        "row_index": id,
+        "row_label": label,
+        "row_path": path,
+        "column_index": column,
+        "column_header": header,
+        "column_kind": "period",
+        "period_end": end,
+        "period_months": months,
+        "fiscal_label": fiscal,
+        "raw_text": str(value),
+        "value": value,
+        "unit": "currency",
+        "scale": scale,
+    }
+
+
+def _data(cells, extracted=()):
+    return company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_facts=cells,
+        kpi_definitions=DEFINITIONS,
+        kpi_mappings=MAPPINGS,
+        kpi_extracted_facts=list(extracted),
+    )
+
+
+def test_cells_map_scale_place_and_keep_the_first_print():
+    data = _data(
+        [
+            _cell(
+                1,
+                10,
+                "Free cash flow (1)",
+                "Three Months Ended | Sep 30, 2025",
+                120,
+                end="2025-09-30",
+                months=3,
+                scale=1_000_000,
+            ),
+            # The next release reprints Q3 at another value: kept as a duplicate.
+            _cell(
+                2, 11, "Free cash flow", "Q3'25", 125, fiscal="Q3 2025", scale=1_000_000
+            ),
+            _cell(
+                3,
+                11,
+                "Paid memberships at end of period (in thousands)",
+                "Q4'25",
+                301_600,
+                fiscal="Q4 2025",
+                scale=1_000,
+            ),
+            _cell(4, 11, "Unmapped line", "Q4'25", 5, fiscal="Q4 2025"),
+        ]
+    )
+    out = normalized.run(data)
+    fcf = out.filter(pl.col("kpi") == "free_cash_flow").sort("published_date")
+    assert fcf["value"].to_list() == [Decimal(120_000_000), Decimal(125_000_000)]
+    assert fcf["is_duplicate"].to_list() == [False, True]
+    assert fcf["fiscal_quarter"].to_list() == [3, 3]
+    first = fcf.row(0, named=True)
+    assert first["source_url"] == "https://sec.gov/q3.htm"
+    assert (
+        first["source_quote"]
+        == "Free cash flow (1) | Three Months Ended | Sep 30, 2025 | 120"
+    )
+    members = out.filter(pl.col("kpi") == "paid_memberships").row(0, named=True)
+    assert members["value"] == Decimal(301_600_000)
+    assert (
+        members["fiscal_year"],
+        members["fiscal_quarter"],
+        members["period_months"],
+    ) == (2025, 4, 0)
+    assert members["period_end"] == date(2025, 12, 31)
+    assert out.height == 3
+
+
+def test_path_pattern_and_company_rows_take_precedence():
+    data = _data(
+        [
+            _cell(
+                1,
+                10,
+                "Free cash flow",
+                "Q3 2025",
+                7,
+                fiscal="Q3 2025",
+                path="Streaming memberships",
+            )
+        ]
+    )
+    out = normalized.run(data)
+    assert out["kpi"].to_list() == ["paid_memberships"]
+
+
+def _flow(id, doc, header, value, fiscal, months):
+    return _cell(id, doc, "Free cash flow", header, value, fiscal=fiscal, months=months)
+
+
+def test_quarters_derive_from_year_to_date_and_q4_from_the_year():
+    data = _data(
+        [
+            _flow(1, 10, "Q1", 10, "Q1 2025", 3),
+            _flow(2, 10, "6M", 25, "Q2 2025", 6),
+            _flow(3, 10, "9M", 45, "Q3 2025", 9),
+            _flow(4, 11, "FY", 70, "FY 2025", 12),
+        ]
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarterly = periods.run_quarterly(data)
+    rows = {r["fiscal_quarter"]: r for r in quarterly.to_dicts()}
+    assert {q: r["value"] for q, r in rows.items()} == {1: 10, 2: 15, 3: 20, 4: 25}
+    assert rows[1]["source_type"] == "reported"
+    assert rows[4]["source_type"] == "calculated"
+    # The derived quarter names both components and their documents.
+    assert rows[4]["source_url"] == "https://sec.gov/q4.htm"
+    assert "FY 2025 = 70" in rows[4]["source_quote"]
+    assert "https://sec.gov/q3.htm" in rows[4]["source_quote"]
+    assert rows[4]["period_end"] == date(2025, 12, 31)
+    data.put("quarterly_kpis", quarterly)
+    yearly = periods.run_yearly(data).row(0, named=True)
+    assert (yearly["value"], yearly["source_type"]) == (70, "reported")
+
+
+def test_a_year_with_four_quarters_and_no_annual_print_is_their_sum():
+    data = _data([_flow(i, 11, f"Q{i}", 10 * i, f"Q{i} 2025", 3) for i in range(1, 5)])
+    data.put("kpi_facts_normalized", normalized.run(data))
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    yearly = periods.run_yearly(data).row(0, named=True)
+    assert (yearly["value"], yearly["source_type"]) == (100, "calculated")
+    assert yearly["source_quote"].startswith("= Q1 2025 = 10")
+
+
+def test_a_stock_is_never_summed_into_a_year():
+    data = _data(
+        [
+            _cell(
+                i,
+                10,
+                "Paid memberships at end of period",
+                f"Q{i}",
+                100 + i,
+                fiscal=f"Q{i} 2025",
+                column=i,
+            )
+            for i in (1, 2, 3)
+        ]
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    assert periods.run_quarterly(data).height == 3
+    assert periods.run_yearly(data).is_empty()
+
+
+def _guidance(id, issued, low, high):
+    return {
+        "id": id,
+        "company_id": 1,
+        "kpi": "free_cash_flow",
+        "axis": "",
+        "member": "",
+        "kind": "guidance",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 4,
+        "low": low,
+        "high": high,
+        "issued_date": issued,
+        "source_url": f"https://ir.example.com/{id}.pdf",
+        "quote": "We expect free cash flow of",
+        "status": "accepted",
+        "method": "manual",
+    }
+
+
+def test_guidance_keeps_every_issue_and_marks_the_last_before_the_result():
+    data = _data(
+        [_flow(1, 11, "Q4", 25, "Q4 2025", 3)],
+        extracted=[
+            _guidance(1, "2025-07-20", Decimal(20), Decimal(24)),
+            _guidance(2, "2025-10-21", Decimal(22), Decimal(26)),
+            # Issued after the result: a later restatement of the outlook.
+            _guidance(3, "2026-02-01", Decimal(1), Decimal(2)),
+        ],
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    out = guidance.run(data).sort("issued_date")
+    assert out["is_latest"].to_list() == [False, True, False]
+    assert out["actual"].to_list() == [25, 25, 25]
+    assert out["source_url"].to_list()[1] == "https://ir.example.com/2.pdf"
+
+
+def test_a_period_that_had_not_ended_at_publication_is_not_a_result():
+    # A forecast column, or a workbook's empty column for a future quarter.
+    data = _data([_flow(1, 10, "Q4'25F", 30, "Q4 2025", 3)])
+    assert normalized.run(data).is_empty()
+
+
+def test_the_finer_print_of_one_document_wins():
+    data = _data(
+        [
+            _cell(
+                1, 10, "Free cash flow", "Q3'25", 66, fiscal="Q3 2025", scale=1_000_000
+            ),
+            _cell(
+                2, 10, "Free cash flow", "Q3'25", 65_600, fiscal="Q3 2025", scale=1_000
+            ),
+        ]
+    )
+    out = normalized.run(data).sort("is_duplicate")
+    assert out["value"].to_list() == [Decimal(65_600_000), Decimal(66_000_000)]
+
+
+def test_a_bounded_ignore_row_blocks_a_mapping_only_inside_its_bounds():
+    data = _data(
+        [
+            _flow(1, 10, "Q2", 5, "Q2 2025", 3),
+            _flow(2, 10, "Q3", 7, "Q3 2025", 3),
+        ]
+    )
+    blocked = [
+        *MAPPINGS,
+        {
+            "id": 9,
+            "company_id": 1,
+            "kpi": "ignore",
+            "row_pattern": "free cash flow",
+            "weight": 1,
+            "from_period": "2025-07-01",
+            "to_period": "2025-09-30",
+        },
+    ]
+    data.put("kpi_mappings", frame("kpi_mappings", blocked))
+    out = normalized.run(data)
+    assert out["fiscal_quarter"].to_list() == [2]
+
+
+ANCHOR_DEFS = [
+    *DEFINITIONS,
+    {
+        "company_id": 0,
+        "kpi": "revenue",
+        "label": "Revenue",
+        "category": "anchor",
+        "unit": "usd",
+        "aggregation": "flow",
+        "anchor_label": "Revenue",
+    },
+]
+ANCHOR_MAPPINGS = [
+    *MAPPINGS,
+    {
+        "id": 20,
+        "company_id": 0,
+        "kpi": "revenue",
+        "row_pattern": "revenues?",
+        "weight": 1,
+    },
+]
+XBRL_REVENUE = [
+    {
+        "id": 1,
+        "normalized_label": "Revenue",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 3,
+        "value": 9_000_000_000,
+    }
+]
+
+
+def _anchored(cells):
+    data = _data(cells)
+    data.put("kpi_definitions", frame("kpi_definitions", ANCHOR_DEFS))
+    data.put("kpi_mappings", frame("kpi_mappings", ANCHOR_MAPPINGS))
+    data.put("quarterly_financials", frame("quarterly_financials", XBRL_REVENUE))
+    return normalized.run(data)
+
+
+def test_an_unstated_scale_is_read_from_the_anchor_that_matches_xbrl():
+    out = _anchored(
+        [
+            # No scale printed anywhere: revenue 9,000 can only be millions.
+            _cell(1, 10, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025"),
+            _cell(2, 10, "Free cash flow", "Q3'25", 1_200, fiscal="Q3 2025"),
+            # No mapping matches this row, so it stays out.
+            _cell(3, 10, "Adjusted free cash flow", "Q3'25", 5, fiscal="Q3 2025"),
+        ]
+    )
+    values = dict(out.select("kpi", "value").iter_rows())
+    assert values == {
+        "revenue": Decimal(9_000_000_000),
+        "free_cash_flow": Decimal(1_200_000_000),
+    }
+
+
+def test_the_anchor_that_matches_xbrl_wins_inside_one_document():
+    out = _anchored(
+        [
+            # A segment's revenue printed first under the same label.
+            _cell(1, 10, "Revenue", "Q3'25", 5_500, fiscal="Q3 2025", scale=1_000_000),
+            _cell(2, 10, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025", scale=1_000_000),
+        ]
+    ).sort("is_duplicate")
+    assert out["value"].to_list() == [Decimal(9_000_000_000), Decimal(5_500_000_000)]
+
+
+def test_a_percent_cell_never_feeds_a_currency_kpi():
+    cell = _cell(1, 10, "Revenues", "Q3'25", 100, fiscal="Q3 2025")
+    cell["unit"] = "percent"
+    assert _anchored([cell]).is_empty()

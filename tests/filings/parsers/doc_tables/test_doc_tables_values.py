@@ -1,0 +1,84 @@
+"""Printed numbers (rule 3) and footnote marks."""
+
+from decimal import Decimal
+
+import pytest
+
+from filings.parsers.doc_tables.values import parse_value, split_footnote
+
+
+@pytest.mark.parametrize(
+    "text, value, unit, currency",
+    [
+        ("1,234.5", Decimal("1234.5"), None, None),
+        ("(1,234)", Decimal("-1234"), None, None),
+        ("−12", Decimal("-12"), None, None),
+        ("-12", Decimal("-12"), None, None),
+        ("$ 1,234", Decimal("1234"), None, "usd"),
+        ("$(1,242)", Decimal("-1242"), None, "usd"),
+        ("12.3%", Decimal("12.3"), "percent", None),
+        ("12.3 %", Decimal("12.3"), "percent", None),
+        ("(1.2)%", Decimal("-1.2"), "percent", None),
+        ("(0.2) pts", Decimal("-0.2"), "percent", None),
+        ("15 bps", Decimal("15"), "bps", None),
+        ("1.8x", Decimal("1.8"), "ratio", None),
+        ("€ 6,700", Decimal("6700"), None, "eur"),
+        ("NT$ 990.2", Decimal("990.2"), None, "twd"),
+        (".5", Decimal(".5"), None, None),
+    ],
+)
+def test_numbers(text, value, unit, currency):
+    parsed = parse_value(text)
+    assert parsed is not None
+    assert parsed.value == value
+    assert parsed.unit == unit
+    assert parsed.currency == currency
+
+
+@pytest.mark.parametrize("text", ["—", "–", "-", "n/a", "NM", "N/M", "*", "$—", "—%"])
+def test_dashes_are_values_without_a_number(text):
+    parsed = parse_value(text)
+    assert parsed is not None
+    assert parsed.value is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["16 Weeks Ended", "Note 3", "$93,873 $84,432", "1.234,5", "(1,234", "Revenue"],
+)
+def test_text_is_not_a_number(text):
+    assert parse_value(text) is None
+
+
+def test_a_multiplier_in_the_cell_is_its_scale():
+    parsed = parse_value("$317 M")
+    assert parsed.value == Decimal("317")
+    assert parsed.scale == Decimal(1_000_000)
+
+
+@pytest.mark.parametrize(
+    "text, value, mark",
+    [
+        ("2.70¹", Decimal("2.70"), "1"),
+        ("1,234 (1)", Decimal("1234"), "1"),
+        ("12.3%*", Decimal("12.3"), "*"),
+        ("$5,808⁽²⁾", Decimal("5808"), "2"),
+        ("96 (a)", Decimal("96"), "a"),
+    ],
+)
+def test_footnote_marks_after_a_number(text, value, mark):
+    parsed = parse_value(text)
+    assert parsed.value == value
+    assert parsed.footnote == mark
+
+
+def test_a_lone_paren_digit_is_flagged_not_decided():
+    parsed = parse_value("(1)")
+    assert parsed.value == Decimal("-1")
+    assert parsed.footnote_like
+    assert not parse_value("(12)").footnote_like
+
+
+def test_split_footnote_keeps_a_parenthesised_number_whole():
+    assert split_footnote("(12)") == ("(12)", None)
+    assert split_footnote("Revenue (1)(2)") == ("Revenue", "1,2")

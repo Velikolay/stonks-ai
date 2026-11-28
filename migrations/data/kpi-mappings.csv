@@ -1,0 +1,38 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,description
+1,0,revenue,(total )?(net )?(revenues?|sales),^ >,,,,,,,,"Top-level rows only (path_pattern '^ >' is an empty section path): a segment's Revenue row sits under its segment"
+2,0,operating_income,(gaap )?(operating income|income from operations)( \(loss\))?|(operating )?income \(loss\)( from operations)?|loss from operations,^ >,,,,,,,,Top-level rows only
+3,0,net_income,(gaap )?net (income|loss|income \(loss\)),^ >,,,,,,,,"Top-level rows only; the cash flow statement repeats net income under operating activities"
+4,0,free_cash_flow,(non-gaap )?free cash flow( \(\d\))?,,,,,,,,,
+5,0,adjusted_ebitda,adjusted ebitda( \(\d\))?,,,,,,,,,
+6,0,non_gaap_operating_income,non-gaap (operating income|income from operations),,,,,,,,,
+7,0,non_gaap_net_income,non-gaap net income( \(loss\))?,,,,,,,,,
+8,0,non_gaap_gross_margin,non-gaap gross margin,,,,,,,,,
+9,0,non_gaap_eps_diluted,non-gaap (diluted )?(eps|earnings per share|net income per share)( - diluted)?,,,,,,,,,
+10,8,non_gaap_eps_diluted,non-gaap,diluted net income( \(loss\))? per share,,,,,,,,"NVIDIA's reconciliation prints GAAP and Non-GAAP rows under 'Diluted net income per share'"
+11,8,non_gaap_operating_expenses,non-gaap operating expenses,,,,,,,,,
+12,7,paid_memberships,global streaming paid memberships,,,,,,,,,Letter summary table from Q4 2018
+13,7,paid_memberships,paid memberships( at end of period)?,total streaming,,,,,,,,2015 to 2019 segment tables
+14,7,paid_net_additions,global streaming paid net additions,,,,,,,,,
+15,7,paid_memberships,paid memberships( at end of period)?,UCAN|United States and Canada,,Geographical,UCAN,,,,,
+16,7,paid_memberships,paid memberships( at end of period)?,EMEA|Europe,,Geographical,EMEA,,,,,
+17,7,paid_memberships,paid memberships( at end of period)?,LATAM|Latin America,,Geographical,LATAM,,,,,
+18,7,paid_memberships,paid memberships( at end of period)?,APAC|Asia-Pacific,,Geographical,APAC,,,,,
+19,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,UCAN|United States and Canada,,Geographical,UCAN,,,,,
+20,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,EMEA|Europe,,Geographical,EMEA,,,,,
+21,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,LATAM|Latin America,,Geographical,LATAM,,,,,
+22,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,APAC|Asia-Pacific,,Geographical,APAC,,,,,
+23,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,UCAN|United States and Canada,,Geographical,UCAN,,,,,
+24,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,EMEA|Europe,,Geographical,EMEA,,,,,
+25,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,LATAM|Latin America,,Geographical,LATAM,,,,,
+26,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,APAC|Asia-Pacific,,Geographical,APAC,,,,,
+27,7,subscribers,subscribers: end of period,,,,,,,,,"DVD-era total subscribers, 2003 to 2011; a different measure from paid memberships"
+28,6,monthly_active_platform_consumers,monthly active platform consumers.*,,,,,,,,,
+29,6,trips,trips,,,,,,,,,
+30,6,gross_bookings,gross bookings,^ >,,,,,,,,
+31,6,gross_bookings,mobility,^gross bookings,,Product,Mobility,,,,,
+32,6,gross_bookings,delivery,^gross bookings,,Product,Delivery,,,,,
+33,6,gross_bookings,freight,^gross bookings,,Product,Freight,,,,,
+34,6,operating_income,(gaap )?(income|loss|income \(loss\)) from operations,,,,,,,,,"Uber's statement of operations prints it under 'Costs and expenses', so not top-level"
+35,6,net_income,net (income|loss|income \(loss\)) including non-controlling interests,,,,,,,,,"XBRL Net Income for Uber includes non-controlling interests, so the anchor is this line, not the attributable one"
+36,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-03-31,"Letter summary tables for Q1 2012 to Q1 2014 print Domestic streaming revenue first with no section row; total revenue comes from the statements table (Revenues)"
+37,15,ignore,net sales,,,,,,,,,"Walmart prints each segment's net sales in its own table with no section row; the anchor is Total revenues"

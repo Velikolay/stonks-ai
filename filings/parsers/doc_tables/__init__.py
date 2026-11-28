@@ -1,0 +1,156 @@
+"""Numeric cells of the tables in an untagged document.
+
+Earnings releases, shareholder letters, CFO commentary and IR workbooks print
+their KPIs and non-GAAP measures in tables that carry no XBRL. This package
+turns each table into one :class:`TableCell` per numeric cell, with the
+column's period as the header prints it, the row's label and the section
+above it, and the scale and unit the table and row state.
+
+Nothing here knows about KPIs: mapping a row to a KPI and a column to a
+fiscal period is the refresh's job (``filings/refresh/stages/kpis``). The
+parser is a pure function of the document's bytes, so its output can be
+rebuilt from the blob store at any time.
+
+Front ends build a :class:`Grid` (a table as rows of cell strings, spans
+expanded); :func:`grid_cells` reads one grid.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, replace
+from datetime import date
+from decimal import Decimal
+from typing import Optional
+
+#: Bump when a change to the parser changes its output, so stored cells are
+#: re-extracted (``make documents-extract`` compares it per document).
+PARSER_VERSION = 1
+
+
+@dataclass(frozen=True)
+class Grid:
+    """One table: rows of cell texts with column spans expanded.
+
+    ``title`` is the nearest heading or caption above the table (an HTML
+    document) or the sheet name (a workbook). ``context`` is text just above
+    the table, where scale words such as "(in millions)" often sit.
+    """
+
+    index: int
+    rows: list[list[str]]
+    title: str = ""
+    context: str = ""
+    #: Raw numbers for a workbook cell, parallel to ``rows``; None in HTML.
+    numbers: Optional[list[list[Optional[Decimal]]]] = None
+    #: Indent level of each row's label cell, where the source shows it.
+    indents: list[int] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class TableCell:
+    """One numeric cell, with what its row and column say about it."""
+
+    table_index: int
+    table_title: str
+    row_index: int
+    #: The row's label, whitespace collapsed and footnote marks removed.
+    row_label: str
+    #: Labels of the section rows above, outermost first, joined by " > ".
+    row_path: str
+    column_index: int
+    #: Every header row's text over this column, joined by " | ".
+    column_header: str
+    #: ``period`` for a period's value; ``change`` for a growth, variance or
+    #: "% change" column; ``other`` for anything else (constant currency
+    #: adjustments, guidance ranges, notes).
+    column_kind: str
+    #: The period end the header prints, when it prints a date or a year
+    #: with a month (e.g. "Three Months Ended September 30, 2026").
+    period_end: Optional[date]
+    #: 3, 6, 9 or 12 for "Three/Six/Nine/Twelve Months Ended", 12 for "Year
+    #: Ended", weeks converted to the nearest month count (12/16/24/36/52
+    #: weeks -> 3/4/6/9/12); 0 for "As of"/"At" balances; None when unknown.
+    period_months: Optional[int]
+    #: A fiscal period the header names without a date: "Q3 2026",
+    #: "Q3'26", "3Q26", "FY2026", "FY26 Q1", "2026" (a bare year). Normalized
+    #: to "Q<n> <yyyy>" or "FY <yyyy>". None when the header has a date.
+    fiscal_label: Optional[str]
+    raw_text: str
+    #: The number as printed, sign applied (parentheses or a minus are
+    #: negative); not multiplied by ``scale``. None for "—", "n/a", "NM".
+    value: Optional[Decimal]
+    #: ``currency``, ``per_share``, ``percent``, ``bps``, ``count``,
+    #: ``ratio`` or ``unknown``: what the cell, row label and table say.
+    unit: str
+    #: ISO code in lowercase ("usd", "eur", "twd") when a currency is shown.
+    currency: Optional[str]
+    #: Multiplier the table or row states ("in millions" = 1e6). 1 for per
+    #: share amounts, percentages and ratios, which scale words exclude.
+    scale: Decimal
+    #: A footnote mark printed beside the value or label, if any.
+    footnote: Optional[str]
+
+
+def html_grids(html: str | bytes) -> list[Grid]:
+    """Every table of an HTML document as a grid."""
+    from .html import html_grids as _impl
+
+    return _impl(html)
+
+
+def xlsx_grids(data: bytes) -> list[Grid]:
+    """Every sheet of an XLSX workbook as a grid."""
+    from .xlsx import xlsx_grids as _impl
+
+    return _impl(data)
+
+
+def grid_cells(grid: Grid) -> list[TableCell]:
+    """The numeric cells of one grid."""
+    from .cells import grid_cells as _impl
+
+    return _impl(grid)
+
+
+def continued(cells: list[TableCell], previous: list[TableCell]) -> list[TableCell]:
+    """``cells`` with the column headers of the table they continue.
+
+    A statement that runs over a page break is filed as two tables, and the
+    second has no header rows (NVIDIA's non-GAAP reconciliation, whose free
+    cash flow sits on its second page). A table with no header at all, under
+    the same title as the table before it and using only that table's
+    columns, takes each column's header, kind and period from it.
+    """
+    if not cells or not previous or any(c.column_header for c in cells):
+        return cells
+    if cells[0].table_title != previous[0].table_title:
+        return cells
+    heads: dict[int, TableCell] = {}
+    for cell in previous:
+        heads.setdefault(cell.column_index, cell)
+    if not {c.column_index for c in cells} <= set(heads):
+        return cells
+    return [
+        replace(
+            cell,
+            column_header=heads[cell.column_index].column_header,
+            column_kind=heads[cell.column_index].column_kind,
+            period_end=heads[cell.column_index].period_end,
+            period_months=heads[cell.column_index].period_months,
+            fiscal_label=heads[cell.column_index].fiscal_label,
+        )
+        for cell in cells
+    ]
+
+
+def document_cells(data: bytes, content_type: str) -> list[TableCell]:
+    """Every numeric cell of a document; ``content_type`` is ``html`` or ``xlsx``."""
+    grids = xlsx_grids(data) if content_type == "xlsx" else html_grids(data)
+    out: list[TableCell] = []
+    previous: list[TableCell] = []
+    for grid in grids:
+        cells = continued(grid_cells(grid), previous)
+        if cells:
+            previous = cells
+        out.extend(cells)
+    return out

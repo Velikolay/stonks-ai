@@ -1,0 +1,471 @@
+"""HTML tables to cells: one test per parser rule, on snippets shaped like the
+EDGAR exhibits (``$`` and ``%`` in their own cells, spacer columns, header
+rows split over several ``<tr>``)."""
+
+from datetime import date
+from decimal import Decimal
+
+from filings.parsers.doc_tables import document_cells, grid_cells, html_grids
+
+MILLION = Decimal(1_000_000)
+THOUSAND = Decimal(1_000)
+
+
+def _cells(html: str):
+    return [c for grid in html_grids(html) for c in grid_cells(grid)]
+
+
+def _cell(cells, label, column=None, header=None):
+    found = [
+        c
+        for c in cells
+        if c.row_label == label
+        and (column is None or c.column_index == column)
+        and (header is None or header in c.column_header)
+    ]
+    assert len(found) == 1, [(c.row_label, c.column_index) for c in found]
+    return found[0]
+
+
+# Rule 1: periods ------------------------------------------------------------
+
+STATEMENT = """
+<p style="font-weight:bold">CONDENSED CONSOLIDATED STATEMENTS OF INCOME</p>
+<p>(In millions, except per share data)</p>
+<p>(Unaudited)</p>
+<table>
+<tr><td></td><td></td><td colspan="3">Three Months Ended</td><td></td>
+    <td colspan="3">Nine Months Ended</td></tr>
+<tr><td></td><td></td><td colspan="3">September 30,</td><td></td>
+    <td colspan="3">September 30,</td></tr>
+<tr><td></td><td></td><td>2026</td><td></td><td>2025</td><td></td>
+    <td>2026</td><td></td><td>2025</td></tr>
+<tr><td>Revenue</td><td>$</td><td>1,234</td><td>$</td><td>1,000</td><td></td>
+    <td>3,600</td><td></td><td>3,100</td></tr>
+<tr><td>Operating expenses:</td></tr>
+<tr><td style="padding-left:12pt">Research and development</td><td></td><td>300</td>
+    <td></td><td>(250</td><td>)</td><td>900</td><td></td><td>800</td></tr>
+<tr><td style="padding-left:12pt">Other</td><td></td><td>(1</td><td>)</td><td>—</td>
+    <td></td><td>(3</td><td>)</td><td>2</td></tr>
+<tr><td>Total operating expenses</td><td></td><td>299</td><td></td><td>250</td>
+    <td></td><td>897</td><td></td><td>802</td></tr>
+<tr><td>Diluted net income per share</td><td>$</td><td>0.27</td><td>$</td><td>0.25</td>
+    <td>$</td><td>0.80</td><td>$</td><td>0.71</td></tr>
+</table>
+"""
+
+
+def test_spanning_period_header_and_separate_year_row():
+    cells = _cells(STATEMENT)
+    revenue = [c for c in cells if c.row_label == "Revenue"]
+    assert [(c.period_end, c.period_months) for c in revenue] == [
+        (date(2026, 9, 30), 3),
+        (date(2025, 9, 30), 3),
+        (date(2026, 9, 30), 9),
+        (date(2025, 9, 30), 9),
+    ]
+    assert all(c.column_kind == "period" for c in revenue)
+    assert revenue[0].column_header == "Three Months Ended | September 30, | 2026"
+    assert revenue[0].table_title == "CONDENSED CONSOLIDATED STATEMENTS OF INCOME"
+
+
+def test_balance_sheet_dates_as_of():
+    html = """
+    <table>
+    <tr><td></td><td>As of</td><td>As of</td></tr>
+    <tr><td></td><td>December 31, 2025</td><td>Sept. 28, 2025</td></tr>
+    <tr><td>Total assets</td><td>$ 5,000</td><td>$ 4,800</td></tr>
+    </table>"""
+    first, second = _cells(html)
+    assert (first.period_end, first.period_months) == (date(2025, 12, 31), 0)
+    assert (second.period_end, second.period_months) == (date(2025, 9, 28), 0)
+
+
+def test_weeks_headers():
+    html = """
+    <table>
+    <tr><td></td><td>12 Weeks Ended</td><td>36 Weeks Ended</td></tr>
+    <tr><td></td><td>May 10, 2026</td><td>May 10, 2026</td></tr>
+    <tr><td>Net sales</td><td>$ 63,205</td><td>$ 199,810</td></tr>
+    </table>"""
+    quarter, ytd = _cells(html)
+    assert quarter.period_months == 3
+    assert ytd.period_months == 9
+
+
+def test_fiscal_label_headers():
+    html = """
+    <table>
+    <tr><td>(in millions)</td><td>Q3'25</td><td>Q4 FY25</td><td>3Q26</td>
+        <td>FY2025</td></tr>
+    <tr><td>Revenue</td><td>$ 10</td><td>$ 11</td><td>$ 12</td><td>$ 40</td></tr>
+    </table>"""
+    labels = [c.fiscal_label for c in _cells(html)]
+    assert labels == ["Q3 2025", "Q4 2025", "Q3 2026", "FY 2025"]
+
+
+def test_a_new_header_block_inside_the_table():
+    html = """
+    <table>
+    <tr><td></td><td>Three Months Ended March 31, 2026</td></tr>
+    <tr><td>Revenue</td><td>100</td></tr>
+    <tr><td></td><td>Six Months Ended June 30, 2026</td></tr>
+    <tr><td>Revenue</td><td>210</td></tr>
+    </table>"""
+    first, second = _cells(html)
+    assert (first.period_end, first.period_months) == (date(2026, 3, 31), 3)
+    assert (second.period_end, second.period_months) == (date(2026, 6, 30), 6)
+
+
+def test_periods_printed_as_rows():
+    html = """
+    <table>
+    <tr><td></td><td>Processed Transactions (millions)</td></tr>
+    <tr><td>3 Months Ended</td></tr>
+    <tr><td>Dec 31, 2009</td><td>10,463</td></tr>
+    </table>"""
+    (cell,) = _cells(html)
+    assert cell.column_kind == "period"
+    assert cell.period_end == date(2009, 12, 31)
+    assert cell.period_months == 3
+    assert cell.scale == MILLION
+
+
+# Rule 2: column kinds -------------------------------------------------------
+
+
+def test_change_and_other_columns_beside_periods():
+    html = """
+    <table>
+    <tr><td>($ in billions)</td><td>Q3 FY27</td><td>Q3 FY26</td><td>Y/Y</td>
+        <td>Constant currency</td><td>Q4 FY27 Outlook</td></tr>
+    <tr><td>Revenue</td><td>$115.8</td><td>$57.0</td><td>103</td><td>%</td>
+        <td>101%</td><td>$65.0</td></tr>
+    </table>"""
+    kinds = [(c.column_kind, c.unit) for c in _cells(html)]
+    assert kinds == [
+        ("period", "currency"),
+        ("period", "currency"),
+        ("change", "percent"),
+        ("other", "percent"),
+        ("other", "currency"),
+    ]
+
+
+def test_header_without_a_period_is_other():
+    html = """
+    <table>
+    <tr><td></td><td>GAAP</td><td>Adjustments</td><td>Non-GAAP</td></tr>
+    <tr><td>Operating income</td><td>100</td><td>20</td><td>120</td></tr>
+    </table>"""
+    assert {c.column_kind for c in _cells(html)} == {"other"}
+
+
+# Rule 3: numbers ------------------------------------------------------------
+
+
+def test_symbols_in_their_own_cells_join_the_number():
+    cells = _cells(STATEMENT)
+    revenue = _cell(
+        cells, "Revenue", header="Three Months Ended | September 30, | 2026"
+    )
+    assert (revenue.value, revenue.unit, revenue.currency) == (
+        Decimal(1234),
+        "currency",
+        "usd",
+    )
+    rnd = [c.value for c in cells if c.row_label == "Research and development"]
+    assert rnd == [Decimal(300), Decimal(-250), Decimal(900), Decimal(800)]
+
+
+def test_dashes_are_cells_without_a_value_and_small_negatives_stay_values():
+    cells = [c for c in _cells(STATEMENT) if c.row_label == "Other"]
+    assert [c.value for c in cells] == [Decimal(-1), None, Decimal(-3), Decimal(2)]
+
+
+def test_percent_and_bps_cells():
+    html = """
+    <table>
+    <tr><td></td><td>Q3 2026</td><td>Q3 2025</td><td>Change</td></tr>
+    <tr><td>Gross margin</td><td>74.8</td><td>%</td><td>73.4 %</td><td>140 bps</td></tr>
+    <tr><td>Operating margin</td><td>(1.2)%</td><td>2.0%</td><td>(320) bps</td></tr>
+    </table>"""
+    cells = _cells(html)
+    assert [(c.value, c.unit, c.scale) for c in cells[:3]] == [
+        (Decimal("74.8"), "percent", 1),
+        (Decimal("73.4"), "percent", 1),
+        (Decimal(140), "bps", 1),
+    ]
+    assert cells[3].value == Decimal("-1.2")
+    assert cells[5].value == Decimal(-320)
+
+
+def test_footnote_marks_are_never_values():
+    html = """
+    <table>
+    <tr><td></td><td></td><td>Q3 2026</td><td>Q3 2025</td></tr>
+    <tr><td>Adjusted EBITDA<sup>(1)</sup></td><td></td><td>$ 2,963</td>
+        <td>$ 2,256</td></tr>
+    <tr><td>Free cash flow</td><td>(2)</td><td>2,535</td><td>2,230</td></tr>
+    <tr><td>Net income</td><td></td><td>1,128</td><td>(1)</td></tr>
+    <tr><td>Bookings</td><td></td><td>59,819</td><td>49,740</td></tr>
+    </table>"""
+    cells = _cells(html)
+    ebitda = [c for c in cells if c.row_label == "Adjusted EBITDA"]
+    assert [c.value for c in ebitda] == [Decimal(2963), Decimal(2256)]
+    assert ebitda[0].footnote == "1"
+    fcf = [c for c in cells if c.row_label == "Free cash flow"]
+    assert [c.value for c in fcf] == [Decimal(2535), Decimal(2230)]
+    # "(1)" alone in a column of thousands is a footnote, not -1.
+    net = [c for c in cells if c.row_label == "Net income"]
+    assert [c.value for c in net] == [Decimal(1128)]
+
+
+# Rule 4: scale --------------------------------------------------------------
+
+
+def test_table_scale_except_per_share():
+    cells = _cells(STATEMENT)
+    assert _cell(cells, "Revenue", column=1).scale == MILLION
+    eps = _cell(cells, "Diluted net income per share", column=1)
+    assert (eps.unit, eps.scale, eps.value) == ("per_share", 1, Decimal("0.27"))
+
+
+def test_row_scale_overrides_the_table():
+    html = """
+    <p>(in millions, except per share data)</p>
+    <table>
+    <tr><td></td><td>Q3'24</td></tr>
+    <tr><td>Streaming revenues</td><td>$ 9,825</td></tr>
+    <tr><td>Paid memberships at end of period (in thousands)</td><td>282,720</td></tr>
+    <tr><td>Paid net membership additions (000's)</td><td>5,070</td></tr>
+    </table>"""
+    cells = _cells(html)
+    assert _cell(cells, "Streaming revenues").scale == MILLION
+    members = _cell(cells, "Paid memberships at end of period (in thousands)")
+    assert (members.unit, members.scale) == ("count", THOUSAND)
+    adds = _cell(cells, "Paid net membership additions (000's)")
+    assert (adds.unit, adds.scale) == ("count", THOUSAND)
+
+
+def test_scale_phrasings():
+    for phrase, scale in [
+        ("$ in millions", MILLION),
+        ("(In millions, except per share amounts)", MILLION),
+        ("in millions, except per share data and percentages", MILLION),
+        ("(€ millions)", MILLION),
+        ("NT$ billions", Decimal(1_000_000_000)),
+        ("US$ millions", MILLION),
+        ("(in thousands)", THOUSAND),
+        ("(dollars in billions)", Decimal(1_000_000_000)),
+    ]:
+        html = f"""<p>{phrase}</p><table><tr><td></td><td>2025</td></tr>
+        <tr><td>Revenue</td><td>12</td></tr></table>"""
+        (cell,) = _cells(html)
+        assert cell.scale == scale, phrase
+
+
+def test_except_clause_names_a_row_scale():
+    html = """
+    <table>
+    <tr><td>(in millions, except per share data and subscribers in thousands)</td>
+        <td>Q3 2025</td></tr>
+    <tr><td>Revenue</td><td>$ 400</td></tr>
+    <tr><td>Paid subscribers</td><td>12,268</td></tr>
+    </table>"""
+    cells = _cells(html)
+    assert _cell(cells, "Revenue").scale == MILLION
+    assert _cell(cells, "Paid subscribers").scale == THOUSAND
+
+
+def test_section_scale_applies_to_its_rows():
+    html = """
+    <table>
+    <tr><td></td><td>16 Weeks Ended August 30, 2026</td></tr>
+    <tr><td>NET INCOME</td><td>$ 2,998</td></tr>
+    <tr><td>Shares used in calculation (000's):</td></tr>
+    <tr><td>Diluted</td><td>444,364</td></tr>
+    </table>"""
+    diluted = _cell(_cells(html), "Diluted")
+    assert (diluted.unit, diluted.scale) == ("count", THOUSAND)
+    assert diluted.row_path == "Shares used in calculation (000's)"
+
+
+# Rule 5: units --------------------------------------------------------------
+
+
+def test_units_from_cell_row_and_table():
+    html = """
+    <p>(Figures in millions of euros unless otherwise indicated)</p>
+    <table>
+    <tr><td></td><td>Q3 2026</td></tr>
+    <tr><td>Total net sales</td><td>11,662</td></tr>
+    <tr><td>Gross margin (%)</td><td>57.5</td></tr>
+    <tr><td>New lithography systems sold (units)</td><td>113</td></tr>
+    <tr><td>EPS (basic; in euros)</td><td>12.95</td></tr>
+    <tr><td>Trips</td><td>4,061</td></tr>
+    <tr><td>Return on equity ratio</td><td>1.8x</td></tr>
+    </table>"""
+    cells = {c.row_label: c for c in _cells(html)}
+    assert (cells["Total net sales"].unit, cells["Total net sales"].currency) == (
+        "currency",
+        "eur",
+    )
+    assert cells["Total net sales"].scale == MILLION
+    assert cells["Gross margin (%)"].unit == "percent"
+    units = cells["New lithography systems sold (units)"]
+    assert (units.unit, units.scale) == ("count", 1)
+    assert cells["EPS (basic; in euros)"].unit == "per_share"
+    assert cells["Trips"].unit == "count"
+    assert cells["Return on equity ratio"].unit == "ratio"
+
+
+def test_count_rows_and_currency_rows_share_a_table():
+    html = """
+    <table>
+    <tr><td>(In millions)</td><td>Q3 2026</td></tr>
+    <tr><td>Monthly Active Platform Consumers (MAPCs)</td><td>215</td></tr>
+    <tr><td>Gross Bookings</td><td>$ 59,819</td></tr>
+    <tr><td>Average revenue per membership</td><td>$ 17.06</td></tr>
+    <tr><td>Accounts receivable</td><td>1,200</td></tr>
+    <tr><td>Mystery line</td><td>5</td></tr>
+    </table>"""
+    cells = {c.row_label: c for c in _cells(html)}
+    assert cells["Monthly Active Platform Consumers (MAPCs)"].unit == "count"
+    assert cells["Gross Bookings"].unit == "currency"
+    arm = cells["Average revenue per membership"]
+    assert (arm.unit, arm.scale) == ("currency", 1)
+    # A $ elsewhere in the table makes the table a currency table.
+    assert cells["Accounts receivable"].unit == "currency"
+    assert cells["Mystery line"].unit == "currency"
+
+
+def test_unknown_without_any_currency():
+    html = """<table><tr><td></td><td>2025</td></tr>
+    <tr><td>Index</td><td>104.2</td></tr></table>"""
+    (cell,) = _cells(html)
+    assert (cell.unit, cell.currency) == ("unknown", None)
+
+
+def test_margin_label_in_dollars_is_not_a_percent():
+    html = """<table><tr><td>(in millions)</td><td>2025</td></tr>
+    <tr><td>Gross margin</td><td>$ 2,272</td></tr></table>"""
+    (cell,) = _cells(html)
+    assert cell.unit == "currency"
+
+
+# Rule 6: row labels and paths -----------------------------------------------
+
+
+def test_row_labels_are_cleaned():
+    html = """
+    <table>
+    <tr><td></td><td>2025</td></tr>
+    <tr><td>Net&#160;&#160;income   attributable to   Uber:</td><td>1</td></tr>
+    <tr><td>Adjusted EBITDA (1)</td><td>2</td></tr>
+    <tr><td>Free cash flow (a)</td><td>3</td></tr>
+    <tr><td>Revenue¹</td><td>4</td></tr>
+    <tr><td>Earnings per share*:</td><td>5</td></tr>
+    <tr><td>Bookings†</td><td>6</td></tr>
+    </table>"""
+    labels = [(c.row_label, c.footnote) for c in _cells(html)]
+    assert labels == [
+        ("Net income attributable to Uber", None),
+        ("Adjusted EBITDA", "1"),
+        ("Free cash flow", "a"),
+        ("Revenue", "1"),
+        ("Earnings per share", "*"),
+        ("Bookings", "†"),
+    ]
+
+
+def test_sections_nest_by_indent():
+    html = """
+    <table>
+    <tr><td></td><td>2025</td></tr>
+    <tr><td>Cash flows from operating activities:</td></tr>
+    <tr><td style="padding-left:9pt">Net income</td><td>10</td></tr>
+    <tr><td style="padding-left:9pt">Changes in assets and liabilities:</td></tr>
+    <tr><td style="padding-left:18pt">Inventories</td><td>(4)</td></tr>
+    <tr><td style="padding-left:9pt">Other</td><td>1</td></tr>
+    <tr><td>Net cash provided by operating activities</td><td>7</td></tr>
+    </table>"""
+    paths = [(c.row_path, c.row_label) for c in _cells(html)]
+    assert paths == [
+        ("Cash flows from operating activities", "Net income"),
+        (
+            "Cash flows from operating activities > Changes in assets and liabilities",
+            "Inventories",
+        ),
+        ("Cash flows from operating activities", "Other"),
+        ("", "Net cash provided by operating activities"),
+    ]
+
+
+def test_a_row_back_at_the_section_indent_closes_it():
+    cells = _cells(STATEMENT)
+    assert _cell(cells, "Other", column=1).row_path == "Operating expenses"
+    assert _cell(cells, "Total operating expenses", column=1).row_path == ""
+
+
+def test_sections_without_indents_close_after_a_total():
+    html = """
+    <table>
+    <tr><td></td><td>2025</td></tr>
+    <tr><td>Revenue:</td></tr>
+    <tr><td>Products</td><td>$ 10</td></tr>
+    <tr><td>Services</td><td>5</td></tr>
+    <tr><td>Total revenue</td><td>15</td></tr>
+    <tr><td>Net income</td><td>3</td></tr>
+    </table>"""
+    paths = [(c.row_path, c.row_label) for c in _cells(html)]
+    assert paths == [
+        ("Revenue", "Products"),
+        ("Revenue", "Services"),
+        ("Revenue", "Total revenue"),
+        ("", "Net income"),
+    ]
+
+
+# Rule 7: determinism and layout tables --------------------------------------
+
+
+def test_same_bytes_same_cells():
+    data = STATEMENT.encode()
+    first = document_cells(data, "html")
+    second = document_cells(data, "html")
+    assert first == second
+    keys = [(c.table_index, c.row_index, c.column_index) for c in first]
+    assert keys == sorted(keys)
+
+
+def test_layout_tables_and_images_yield_no_cells():
+    html = """
+    <table><tr><td>IR Contact: Jane Doe</td><td>press@example.com</td></tr></table>
+    <table><tr><td><img src="slide1.jpg"></td></tr></table>
+    <table><tr><td></td><td>7</td></tr></table>"""
+    assert len(html_grids(html)) == 3
+    assert _cells(html) == []
+    assert html_grids("<html><body><img src='a.jpg'></body></html>") == []
+
+
+def test_nested_layout_table_yields_the_inner_table():
+    html = """
+    <table><tr><td>
+      <p style="font-weight:bold">Segment results</p>
+      <table><tr><td></td><td>2025</td></tr>
+      <tr><td>Cloud</td><td>$ 50</td></tr></table>
+    </td></tr></table>"""
+    (cell,) = _cells(html)
+    assert cell.table_title == "Segment results"
+    assert cell.value == Decimal(50)
+
+
+def test_continued_table_keeps_the_title():
+    html = """
+    <p style="font-weight:bold">STATEMENTS OF CASH FLOWS</p>
+    <table><tr><td></td><td>2025</td></tr><tr><td>Net income</td><td>5</td></tr></table>
+    <table><tr><td></td><td>2025</td></tr><tr><td>Dividends</td><td>(1)</td></tr></table>
+    """
+    grids = html_grids(html)
+    assert [g.title for g in grids] == ["STATEMENTS OF CASH FLOWS"] * 2

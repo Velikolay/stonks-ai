@@ -1,0 +1,204 @@
+"""Stages: ``quarterly_kpis`` and ``yearly_kpis``.
+
+Both read the non-duplicate rows of ``kpi_facts_normalized``. What a missing
+period may be derived from depends on the KPI's aggregation:
+
+=========  ======================================  ===========================
+           quarter                                  year
+=========  ======================================  ===========================
+flow       printed; else year-to-date less the     printed; else the sum of
+           quarters before it (Q4 = year - 9M)     four quarters
+stock      the balance printed at the quarter end  the balance at year end
+rate       printed only                            printed only
+average    printed only                            printed only
+=========  ======================================  ===========================
+
+A derived row is ``source_type = 'calculated'``. Its source is the document
+of the larger figure (the year for a Q4) and its quote spells out the
+arithmetic with every component's URL, so a reader can check each part.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from decimal import Decimal
+from typing import Any, Optional
+
+import polars as pl
+
+from ...inputs import CompanyData
+from ...io.schemas import QUARTERLY_KPIS, YEARLY_KPIS
+from ...rules.ids import positive_hash
+from .calendar import calendar_of
+
+SERIES = ("kpi", "axis", "member")
+
+_SPAN_NAME = {3: "Q", 6: "6M", 9: "9M", 12: "FY"}
+
+
+def _printed(data: CompanyData) -> pl.DataFrame:
+    return data.table("kpi_facts_normalized").filter(~pl.col("is_duplicate"))
+
+
+def _describe(row: dict[str, Any]) -> str:
+    span = _SPAN_NAME.get(row["period_months"], f"{row['period_months']}M")
+    quarter = "" if span in ("FY",) else f" Q{row['fiscal_quarter']}"
+    return (
+        f"{span}{quarter} {row['fiscal_year']} = {row['value']} ({row['source_url']})"
+    )
+
+
+def _output(
+    base: dict[str, Any],
+    value: Decimal,
+    year: int,
+    quarter: Optional[int],
+    source_type: str,
+    origin: dict[str, Any],
+    quote: Optional[str] = None,
+) -> dict[str, Any]:
+    key = (
+        f"{base['company_id']}|{base['kpi']}|{base['axis']}|{base['member']}|"
+        f"{year}|{quarter}"
+    )
+    return {
+        "id": positive_hash(f"kpi-period|{key}"),
+        "company_id": base["company_id"],
+        "kpi": base["kpi"],
+        "label": base["label"],
+        "category": base["category"],
+        "unit": base["unit"],
+        "axis": base["axis"],
+        "member": base["member"],
+        "value": value,
+        "fiscal_year": year,
+        "fiscal_quarter": quarter,
+        "source_type": source_type,
+        "document_id": origin.get("document_id"),
+        "source_url": origin["source_url"],
+        "source_quote": quote or origin["source_quote"],
+        "period_end": origin.get("period_end"),
+    }
+
+
+def _group(rows: pl.DataFrame) -> dict[tuple, dict[tuple[int, int, int], dict]]:
+    """Series -> (year, quarter, months) -> the printed row."""
+    series: dict[tuple, dict[tuple[int, int, int], dict]] = defaultdict(dict)
+    for r in rows.to_dicts():
+        key = tuple(r[c] for c in SERIES)
+        series[key][(r["fiscal_year"], r["fiscal_quarter"], r["period_months"])] = r
+    return series
+
+
+def quarterly_rows(data: CompanyData) -> list[dict[str, Any]]:
+    out = []
+    for printed in _group(_printed(data)).values():
+        base = next(iter(printed.values()))
+        aggregation = base["aggregation"]
+        years = sorted({y for y, _, _ in printed})
+        for year in years:
+            if aggregation == "stock":
+                for q in range(1, 5):
+                    row = printed.get((year, q, 0))
+                    if row:
+                        out.append(
+                            _output(base, row["value"], year, q, "reported", row)
+                        )
+                continue
+            #: Each quarter's value and what it came from, printed or derived.
+            quarters: dict[int, dict] = {}
+            for q in range(1, 5):
+                if row := printed.get((year, q, 3)):
+                    quarters[q] = row
+                    out.append(_output(base, row["value"], year, q, "reported", row))
+            if aggregation != "flow":
+                continue
+            for q in range(2, 5):
+                if q in quarters:
+                    continue
+                ytd = printed.get((year, q, 3 * q))
+                if ytd is None:
+                    continue
+                prior_ytd = printed.get((year, q - 1, 3 * (q - 1))) if q > 2 else None
+                if prior_ytd is not None:
+                    parts = [prior_ytd]
+                elif all(p in quarters for p in range(1, q)):
+                    parts = [quarters[p] for p in range(1, q)]
+                else:
+                    continue
+                value = ytd["value"] - sum((p["value"] for p in parts), Decimal(0))
+                quote = f"= {_describe(ytd)} - " + " - ".join(
+                    _describe(p) for p in parts
+                )
+                derived = _output(base, value, year, q, "calculated", ytd, quote)
+                out.append(derived)
+                quarters[q] = {
+                    **derived,
+                    "period_months": 3,
+                    "period_end": ytd["period_end"],
+                }
+    return out
+
+
+def run_quarterly(data: CompanyData) -> pl.DataFrame:
+    calendar = calendar_of(data.table("filings"))
+    rows = quarterly_rows(data)
+    if not rows:
+        return QUARTERLY_KPIS.empty()
+    for r in rows:
+        if r["period_end"] is None and calendar is not None:
+            r["period_end"] = calendar.period_end_of(
+                r["fiscal_year"], r["fiscal_quarter"]
+            )
+    frame = pl.DataFrame(
+        rows, schema_overrides={"value": QUARTERLY_KPIS.schema["value"]}
+    )
+    return QUARTERLY_KPIS.conform(frame).sort(
+        ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter"]
+    )
+
+
+def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, Any]]:
+    out = []
+    quarters_of: dict[tuple, dict[int, dict[int, dict]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    for r in quarterly.to_dicts():
+        quarters_of[tuple(r[c] for c in SERIES)][r["fiscal_year"]][
+            r["fiscal_quarter"]
+        ] = r
+    for key, printed in _group(_printed(data)).items():
+        base = next(iter(printed.values()))
+        aggregation = base["aggregation"]
+        years = sorted({y for y, _, _ in printed} | set(quarters_of[key]))
+        for year in years:
+            months = 0 if aggregation == "stock" else 12
+            if row := printed.get((year, 4, months)):
+                out.append(_output(base, row["value"], year, None, "reported", row))
+                continue
+            quarters = quarters_of[key].get(year, {})
+            if aggregation == "flow" and all(q in quarters for q in range(1, 5)):
+                parts = [quarters[q] for q in range(1, 5)]
+                quote = "= " + " + ".join(
+                    f"Q{p['fiscal_quarter']} {p['fiscal_year']} = {p['value']} "
+                    f"({p['source_url']})"
+                    for p in parts
+                )
+                total = sum((p["value"] for p in parts), Decimal(0))
+                out.append(
+                    _output(base, total, year, None, "calculated", parts[3], quote)
+                )
+    return out
+
+
+def run_yearly(data: CompanyData) -> pl.DataFrame:
+    quarterly = data.table("quarterly_kpis")
+    calendar = calendar_of(data.table("filings"))
+    rows = yearly_rows(data, quarterly)
+    if not rows:
+        return YEARLY_KPIS.empty()
+    for r in rows:
+        if r["period_end"] is None and calendar is not None:
+            r["period_end"] = calendar.period_end_of(r["fiscal_year"], 4)
+    frame = pl.DataFrame(rows, schema_overrides={"value": YEARLY_KPIS.schema["value"]})
+    return YEARLY_KPIS.conform(frame).sort(["kpi", "axis", "member", "fiscal_year"])

@@ -1,0 +1,575 @@
+"""One grid to numeric cells.
+
+The grid is split into header rows and body rows. A header row prints text
+or years over the value columns; a body row prints numbers. Header rows
+above the first body row are the table's header; a later run of header rows
+that names a period ("Six Months Ended") starts a new header for the rows
+below it. Each column's header is every header row's text over it, joined
+" | ", read by :mod:`.headers`.
+
+Body rows without numbers are section rows ("Operating expenses:"); the row
+path is the stack of sections above a row, nested by indent where the
+source shows indents. Each value cell then gets a unit, currency and scale
+from, in order, the cell itself, its row label and section, its column
+header, and the table's header, title and the text just above it.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, replace
+from decimal import Decimal
+from typing import Optional
+
+from . import Grid, TableCell
+from .headers import Period, column_kind, has_period_words, months_of, read_period
+from .values import Parsed, currency_in, is_year, normalize, parse_value, split_footnote
+
+_SCALE_WORDS = (
+    ("billion", Decimal(1_000_000_000)),
+    ("million", Decimal(1_000_000)),
+    ("thousand", Decimal(1_000)),
+)
+_CUR = r"(?:us\$|nt\$|hk\$|\$|€|£|¥|usd|eur|twd|ntd|rmb|dollars)"
+
+
+def _scale_pattern(word: str, short: str) -> str:
+    return (
+        rf"\bin\s+{word}s\b"
+        rf"|\(\s*{_CUR}?\s*(?:in\s+)?{word}s?\b"
+        rf"|{_CUR}\s*(?:in\s+)?{word}s?\b"
+        rf"|\b{word}s\s+of\s+{_CUR}"
+        rf"|\(\s*{_CUR}?\s*{short}\s*\)"
+        rf"|\(\s*in\s+{short}\s*\)"
+    )
+
+
+_SCALES = [
+    (re.compile(_scale_pattern("billion", r"(?:b|bn)"), re.I), Decimal(1_000_000_000)),
+    (re.compile(_scale_pattern("million", r"(?:m|mm|mn)"), re.I), Decimal(1_000_000)),
+    (
+        re.compile(
+            _scale_pattern("thousand", r"(?:k|000'?s?)") + r"|\b000'?s\b|\$\s*000s?\b",
+            re.I,
+        ),
+        Decimal(1_000),
+    ),
+]
+_EXCEPT_IN = re.compile(
+    r"([a-z][a-z'-]*)\s+(?:are\s+|is\s+)?(?:in|reported\s+in)\s+(thousands|millions|billions)",
+    re.I,
+)
+
+_PER_SHARE = re.compile(
+    r"\bper\s+(?:diluted\s+|basic\s+|common\s+|ordinary\s+|class\s+\w\s+)*"
+    r"(?:share|ads|adr)s?\b|\beps\b|\bearnings\s+per\b|\bdividends?\s+(?:declared\s+)?per\b"
+    r"|\bper\s+(?:diluted|basic)\b|\bloss\s+per\b|\bincome\s+per\b",
+    re.I,
+)
+_SHARE_COUNT = re.compile(
+    r"\bshares\b|\bshare\s+count\b|\bweighted[\s-]+average\b", re.I
+)
+#: Share counts whose label also says "per share" ("Shares used in per share
+#: computation"), so they are checked before per-share amounts.
+_SHARES_USED = re.compile(
+    r"\bshares\s+(?:used|outstanding|issued)\b"
+    r"|\bweighted[\s-]+average\s+(?:number\s+of\s+)?(?:[\w-]+\s+){0,3}shares\b"
+    r"|\bnumber\s+of\s+shares\b|\bshare\s+count\b",
+    re.I,
+)
+_PER_UNIT = re.compile(
+    r"\b(?:average\s+)?revenues?\s+per\b|\barpu\b|\barpp\b|\barm\b|\barpap\b"
+    r"|\bper\s+(?:paid\s+|paying\s+|average\s+|active\s+)?(?:member|membership|user|subscriber|customer"
+    r"|account|unit|trip|order|vehicle|delivery)s?\b",
+    re.I,
+)
+_COUNT = re.compile(
+    r"\b(?:members?|memberships?|subscribers?|subscriptions?|users?|customers?"
+    r"|dau|mau|daus|maus|daps?|maps?|mapcs?|dap|trips|deliveries|units|stores"
+    r"|warehouses|clubs|employees|headcount|accounts|households|orders|riders"
+    r"|drivers|couriers|vehicles|locations|cardholders|cards|transactions"
+    r"|products|net\s+(?:membership\s+)?additions|shares)\b",
+    re.I,
+)
+_MONEY_WORDS = re.compile(
+    r"\b(?:revenues?|income|sales|expenses?|costs?|profit|cash|fees?|spend"
+    r"|bookings|ebitda|earnings|loss|losses|payments?|volume|value|assets?"
+    r"|liabilit\w+|debt|capital|price|receivables?|payables?|accrued|deferred"
+    r"|taxes|tax|interest|investments?|securities|inventor(?:y|ies)|goodwill"
+    r"|equity|lease|leases|par\s+value|dividends?|proceeds|purchases?|deposits?"
+    r"|collateral|repurchases?|fair\s+value)\b",
+    re.I,
+)
+#: Share amounts in money: "Common stock, $0.01 par value", "Repurchase of
+#: shares".
+_SHARE_MONEY = re.compile(
+    r"\bpar\s+value\b|\bfair\s+value\b|\brepurchases?\b|\bproceeds\b"
+    r"|\bpurchases?\b|\bdividends?\b|\bissuance\b|\bstock\s+\$",
+    re.I,
+)
+_PERCENT_LABEL = re.compile(
+    r"margin$|%$|\(%\)|\bas\s+a\s+(?:%|percent(?:age)?)\s+of\b|\bpercent(?:age)?\s+of\b"
+    r"|% of\b|\bmargin\s*\(",
+    re.I,
+)
+_RATIO_LABEL = re.compile(r"\bratio\b|\bcoverage\b|\(x\)", re.I)
+_TOTAL = re.compile(r"^total\b", re.I)
+#: A row that says it counts single units, whatever the table's scale.
+_UNITS_LABEL = re.compile(r"\((?:in\s+)?(?:units|number|#|actual)\)", re.I)
+#: Words a period label may hold besides its dates and fiscal tokens.
+_PERIOD_WORDS = (
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sept?|oct|nov|dec)[a-z]*\.?"
+    r"|\b(?:three|six|nine|twelve|months?|weeks?|ended|ending|quarter|year|fiscal"
+    r"|first|second|third|fourth|as\s+of|at|full)\b"
+)
+
+
+@dataclass
+class _Row:
+    index: int
+    label: str
+    footnote: Optional[str]
+    level: int
+    texts: dict[int, str]
+    parsed: dict[int, Parsed]
+    kind: str = "body"  # body, header, section, empty, title
+
+
+@dataclass(frozen=True)
+class _Column:
+    header: str
+    kind: str
+    period: Period
+    scale: Optional[Decimal]
+    currency: Optional[str]
+    percent: bool
+
+
+def grid_cells(grid: Grid) -> list[TableCell]:
+    """The numeric cells of one grid, in row then column order."""
+    width = max((len(r) for r in grid.rows), default=0)
+    if width < 2:
+        return []
+    texts = [[normalize(c) for c in r] + [""] * (width - len(r)) for r in grid.rows]
+    parsed = [
+        [_parse(grid, i, j, texts[i][j]) for j in range(width)]
+        for i in range(len(texts))
+    ]
+    first = _first_value_column(texts, parsed)
+    indents = (
+        list(grid.indents) if len(grid.indents) == len(texts) else [0] * len(texts)
+    )
+    rows = [_row(i, texts[i], parsed[i], first, indents[i]) for i in range(len(texts))]
+    _classify(rows)
+
+    header_text = " ".join(
+        " ".join([r.label] + list(dict.fromkeys(r.texts.values())))
+        for r in rows
+        if r.kind in {"header", "title"}
+    )
+    table_text = " ".join([header_text, grid.context, grid.title])
+    table_scale = (
+        scale_in(header_text) or scale_in(grid.context) or scale_in(grid.title)
+    )
+    exceptions = _except_scales(table_text)
+    table_currency = currency_in(header_text) or currency_in(grid.context)
+    if table_currency is None and any(
+        p.currency for r in rows if r.kind == "body" for p in r.parsed.values()
+    ):
+        table_currency = next(
+            p.currency
+            for r in rows
+            if r.kind == "body"
+            for p in r.parsed.values()
+            if p.currency
+        )
+    skip = _footnote_cells(rows)
+
+    out: list[TableCell] = []
+    block: list[_Row] = []
+    columns: dict[int, _Column] = {}
+    in_header = False
+    sections: list[list] = []  # [label, level, saw_deeper_child]
+    for row in rows:
+        if row.kind == "header":
+            if not in_header:
+                block = []
+            block.append(row)
+            in_header = True
+            columns = _columns(block, width, first, grid.numbers is not None)
+            continue
+        in_header = False
+        if row.kind in {"empty", "title"}:
+            continue
+        if row.kind == "section":
+            while sections and sections[-1][1] >= row.level:
+                sections.pop()
+            if sections:
+                sections[-1][2] = True
+            sections.append([row.label, row.level, False])
+            continue
+        if not row.label:
+            continue
+        while sections and sections[-1][1] > row.level:
+            sections.pop()
+        if sections and sections[-1][1] == row.level and sections[-1][2]:
+            # A row back at the section's own indent after deeper children
+            # closes the section ("Total revenue" under "Revenue:").
+            sections.pop()
+        if sections and sections[-1][1] < row.level:
+            sections[-1][2] = True
+        path_labels = [s[0] for s in sections]
+        out.extend(
+            _row_cells(
+                grid,
+                row,
+                path_labels,
+                columns,
+                table_scale,
+                table_currency,
+                exceptions,
+                skip,
+            )
+        )
+        if _TOTAL.match(row.label) and sections and sections[-1][1] == row.level:
+            sections.pop()
+    return out
+
+
+def _parse(grid: Grid, i: int, j: int, text: str) -> Optional[Parsed]:
+    """A cell's number; a workbook's stored number wins over its display."""
+    number = None
+    if grid.numbers is not None and i < len(grid.numbers) and j < len(grid.numbers[i]):
+        number = grid.numbers[i][j]
+    if number is None:
+        return parse_value(text) if text else None
+    shown = parse_value(text) if text else None
+    if shown is not None and shown.unit == "percent":
+        # The workbook stores the fraction; the cell shows it times 100.
+        return replace(shown, value=(number * 100).normalize(), footnote_like=False)
+    if shown is None:
+        # Shown as text (a date): a header, not a value.
+        return None
+    return replace(shown, value=number, footnote_like=False)
+
+
+def _first_value_column(
+    texts: list[list[str]], parsed: list[list[Optional[Parsed]]]
+) -> int:
+    """First column holding a value printed to the right of a label."""
+    best: Optional[int] = None
+    for row, row_parsed in zip(texts, parsed):
+        seen_label = False
+        for j, (text, p) in enumerate(zip(row, row_parsed)):
+            if not text:
+                continue
+            if p is None:
+                seen_label = True
+                continue
+            if seen_label and p.value is not None:
+                best = j if best is None else min(best, j)
+                break
+            if not seen_label:
+                break
+    return best if best is not None else 1
+
+
+def _row(i: int, texts: list[str], parsed: list, first: int, level: int) -> _Row:
+    label, footnote = clean_label(" ".join(t for t in texts[:first] if t))
+    values = {j: texts[j] for j in range(first, len(texts)) if texts[j]}
+    numbers = {j: parsed[j] for j in values if parsed[j] is not None}
+    return _Row(i, label, footnote, level, values, numbers)
+
+
+def clean_label(text: str) -> tuple[str, Optional[str]]:
+    """Row label without trailing ":" and footnote marks, and the marks."""
+    text = normalize(text)
+    marks: list[str] = []
+    supers = re.findall(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾]+", text)
+    if supers:
+        text = normalize(re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾]+", " ", text))
+        _, mark = split_footnote("x" + "".join(supers))
+        if mark:
+            marks.append(mark)
+    while True:
+        stripped = text.rstrip(" :")
+        body, mark = split_footnote(stripped)
+        if mark is None or not body:
+            text = stripped
+            break
+        marks.insert(0, mark)
+        text = body
+    text = text.rstrip(" :,")
+    return text, ",".join(marks) if marks else None
+
+
+def _is_header_like(row: _Row) -> bool:
+    """Text or years over the value columns, and no other number."""
+    if not row.texts:
+        return False
+    for j, text in row.texts.items():
+        p = row.parsed.get(j)
+        if p is None:
+            continue
+        if not is_year(split_footnote(text)[0]):
+            return False
+    return True
+
+
+def _classify(rows: list[_Row]) -> None:
+    body_start = next(
+        (k for k, r in enumerate(rows) if r.texts and not _is_header_like(r)),
+        len(rows),
+    )
+    last_header = -1
+    for k in range(body_start):
+        if _is_header_like(rows[k]):
+            last_header = k
+    for k, row in enumerate(rows):
+        if not row.label and not row.texts:
+            row.kind = "empty"
+        elif k < body_start:
+            if row.texts:
+                row.kind = "header"
+            elif k < last_header:
+                row.kind = "title"
+            else:
+                row.kind = "section"
+        elif not row.texts:
+            row.kind = "section" if row.label else "empty"
+        elif _is_header_like(row):
+            names_period = any(has_period_words(t) for t in row.texts.values())
+            row.kind = "header" if names_period else "empty"
+        else:
+            row.kind = "body"
+
+
+def _filled(block: list[_Row], width: int, first: int) -> list[dict[int, str]]:
+    """Header texts with a workbook's unmerged sub-headers carried right.
+
+    A workbook often merges "Three Months Ended" over a group of columns but
+    types the date below it in the group's first cell only. Inside the span
+    of the row above, a blank takes the text to its left.
+    """
+    out = [dict(row.texts) for row in block]
+    for k in range(1, len(out)):
+        above, here = out[k - 1], out[k]
+        for j in range(first + 1, width):
+            if j in here or (j - 1) not in here:
+                continue
+            if above.get(j) and above.get(j) == above.get(j - 1):
+                here[j] = here[j - 1]
+    return out
+
+
+def _columns(
+    block: list[_Row], width: int, first: int, fill: bool
+) -> dict[int, _Column]:
+    texts = _filled(block, width, first) if fill else [row.texts for row in block]
+    out = {}
+    for j in range(first, width):
+        segments: list[str] = []
+        for row_texts in texts:
+            text = row_texts.get(j, "")
+            if text and (not segments or segments[-1] != text):
+                segments.append(text)
+        header = " | ".join(segments)
+        period = read_period(header)
+        out[j] = _Column(
+            header=header,
+            kind=column_kind(header, period),
+            period=period,
+            scale=scale_in(header),
+            currency=currency_in(header),
+            percent="%" in header,
+        )
+    return out
+
+
+def _footnote_cells(rows: list[_Row]) -> set[tuple[int, int]]:
+    """Cells that print "(1)" as a footnote mark, not as -1.
+
+    Either the whole column holds nothing but such marks (a footnote column
+    between the label and the values), or every other value in the column is
+    at least 1,000, where a lone -1 is far less likely than a footnote.
+    """
+    by_column: dict[int, list[tuple[int, Parsed]]] = {}
+    for row in rows:
+        if row.kind != "body":
+            continue
+        for j, p in row.parsed.items():
+            if p.value is not None:
+                by_column.setdefault(j, []).append((row.index, p))
+    out: set[tuple[int, int]] = set()
+    for j, cells in by_column.items():
+        marks = [(i, p) for i, p in cells if p.footnote_like]
+        if not marks:
+            continue
+        others = [p for _, p in cells if not p.footnote_like]
+        if not others or all(abs(p.value) >= 1000 for p in others):
+            out.update((i, j) for i, _ in marks)
+    return out
+
+
+def scale_in(text: str) -> Optional[Decimal]:
+    """The scale a piece of text states first ("in millions" = 1e6)."""
+    best: Optional[tuple[int, Decimal]] = None
+    for pattern, scale in _SCALES:
+        match = pattern.search(text)
+        if match and (best is None or match.start() < best[0]):
+            best = (match.start(), scale)
+    return best[1] if best else None
+
+
+def _except_scales(text: str) -> dict[str, Decimal]:
+    """Per-row scales an "except" clause names ("subscribers in thousands")."""
+    out: dict[str, Decimal] = {}
+    lowered = text.lower()
+    at = lowered.find("except")
+    if at < 0:
+        return out
+    clause = lowered[at:].split(")")[0]
+    for match in _EXCEPT_IN.finditer(clause):
+        word = match.group(1).rstrip("s")
+        if word in {"except", "and", "data", "amount", "dollar"}:
+            continue
+        scale = dict(_SCALE_WORDS)[match.group(2).rstrip("s")]
+        out[word] = scale
+    return out
+
+
+def _row_period(label: str) -> Optional[Period]:
+    """The period a row label is, when the label is nothing but a period."""
+    if len(label) > 40 or not has_period_words(label):
+        return None
+    if re.search(r"[a-z]{3,}", re.sub(_PERIOD_WORDS, "", label, flags=re.I)):
+        return None
+    period = read_period(label)
+    if period.period_end is None and period.fiscal_label is None:
+        return None
+    return period
+
+
+def _row_currency(row: _Row) -> Optional[str]:
+    for text in row.texts.values():
+        code = currency_in(text)
+        if code:
+            return code
+    for group in re.findall(r"\(([^)]*)\)", row.label):
+        code = currency_in(group)
+        if code:
+            return code
+    return None
+
+
+def _row_cells(
+    grid: Grid,
+    row: _Row,
+    path: list[str],
+    columns: dict[int, _Column],
+    table_scale: Optional[Decimal],
+    table_currency: Optional[str],
+    exceptions: dict[str, Decimal],
+    skip: set[tuple[int, int]],
+) -> list[TableCell]:
+    out = []
+    label = row.label
+    section = path[-1] if path else ""
+    row_currency = _row_currency(row)
+    numbers = [p.value for p in row.parsed.values() if p.value is not None]
+    small = bool(numbers) and all(abs(v) <= 100 for v in numbers)
+    if _SHARES_USED.search(label) and not _SHARE_MONEY.search(label):
+        row_unit = "count"
+    elif _PER_SHARE.search(label):
+        row_unit = "per_share"
+    elif _SHARE_COUNT.search(label) and not _MONEY_WORDS.search(label):
+        row_unit = "count"
+    elif _SHARES_USED.search(section) and not _SHARE_MONEY.search(section):
+        row_unit = "count"
+    elif _PER_SHARE.search(section):
+        row_unit = "per_share"
+    elif _PER_UNIT.search(label):
+        row_unit = "per_unit"
+    elif _PERCENT_LABEL.search(label) and small and not row_currency:
+        row_unit = "percent"
+    elif _RATIO_LABEL.search(label) and not row_currency:
+        row_unit = "ratio"
+    elif (
+        _COUNT.search(label)
+        and not row_currency
+        and not _MONEY_WORDS.search(label)
+        and not _MONEY_WORDS.search(section)
+    ):
+        row_unit = "count"
+    else:
+        row_unit = None
+    row_scale = scale_in(label)
+    if row_scale is None and _UNITS_LABEL.search(label):
+        row_scale = Decimal(1)
+    if row_scale is None:
+        for name in reversed(path):
+            row_scale = scale_in(name)
+            if row_scale:
+                break
+    if row_scale is None:
+        lowered = label.lower()
+        for word, scale in exceptions.items():
+            if re.search(rf"\b{re.escape(word)}", lowered):
+                row_scale = scale
+                break
+    row_period = _row_period(label)
+    if row_period is not None and row_period.months is None:
+        months = next(
+            (m for m in map(months_of, reversed(path)) if m is not None), None
+        )
+        row_period = replace(row_period, months=months)
+    for j in sorted(row.parsed):
+        p = row.parsed[j]
+        if (row.index, j) in skip:
+            continue
+        column = columns.get(j) or _Column("", "other", Period(), None, None, False)
+        if p.unit:
+            unit = p.unit
+        elif row_unit == "per_unit":
+            unit = "currency"
+        elif row_unit:
+            unit = row_unit
+        elif column.percent and column.kind != "period":
+            unit = "percent"
+        elif p.currency or row_currency or column.currency or table_currency:
+            unit = "currency"
+        else:
+            unit = "unknown"
+        currency = None
+        if unit in {"currency", "per_share"}:
+            currency = p.currency or row_currency or column.currency or table_currency
+        if unit in {"per_share", "percent", "bps", "ratio"} or row_unit == "per_unit":
+            scale = Decimal(1)
+        else:
+            scale = p.scale or row_scale or column.scale or table_scale or Decimal(1)
+        period, kind = column.period, column.kind
+        if kind == "other" and not period.found and row_period is not None:
+            # A transposed table: the periods are the rows ("Jun 30, 2009").
+            period, kind = row_period, "period"
+        out.append(
+            TableCell(
+                table_index=grid.index,
+                table_title=grid.title,
+                row_index=row.index,
+                row_label=label,
+                row_path=" > ".join(path),
+                column_index=j,
+                column_header=column.header,
+                column_kind=kind,
+                period_end=period.period_end,
+                period_months=period.months,
+                fiscal_label=period.fiscal_label,
+                raw_text=row.texts[j],
+                value=p.value,
+                unit=unit,
+                currency=currency,
+                scale=scale,
+                footnote=p.footnote or row.footnote,
+            )
+        )
+    return out

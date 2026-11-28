@@ -6,7 +6,8 @@ the edit-override / refresh loop repeatable without a full ``make db-reset``.
 
 Usage:
     python -m filings.scripts.seed_overrides
-        [--tables concept,dimension,facts,breakdowns,rewrites] [--dry-run]
+        [--tables concept,dimension,facts,breakdowns,rewrites,
+                  kpi_definitions,kpi_mappings,kpi_facts] [--dry-run]
 """
 
 import argparse
@@ -36,12 +37,18 @@ DIMENSION_CSV = DATA_DIR / "dimension-normalization-overrides.csv"
 FACTS_CSV = DATA_DIR / "financial-facts-overrides.csv"
 BREAKDOWNS_CSV = DATA_DIR / "dimension-breakdown-overrides.csv"
 REWRITES_CSV = DATA_DIR / "financial-rewrites.csv"
+KPI_DEFINITIONS_CSV = DATA_DIR / "kpi-definitions.csv"
+KPI_MAPPINGS_CSV = DATA_DIR / "kpi-mappings.csv"
+KPI_FACTS_CSV = DATA_DIR / "kpi-extracted-facts.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
 FACTS_TABLE = "financial_facts_overrides"
 BREAKDOWNS_TABLE = "dimension_breakdown_overrides"
 REWRITES_TABLE = "financial_rewrites"
+KPI_DEFINITIONS_TABLE = "kpi_definitions"
+KPI_MAPPINGS_TABLE = "kpi_mappings"
+KPI_FACTS_TABLE = "kpi_extracted_facts"
 
 TABLE_CHOICES = {
     "concept": (CONCEPT_TABLE, CONCEPT_CSV),
@@ -49,7 +56,13 @@ TABLE_CHOICES = {
     "facts": (FACTS_TABLE, FACTS_CSV),
     "breakdowns": (BREAKDOWNS_TABLE, BREAKDOWNS_CSV),
     "rewrites": (REWRITES_TABLE, REWRITES_CSV),
+    "kpi_definitions": (KPI_DEFINITIONS_TABLE, KPI_DEFINITIONS_CSV),
+    "kpi_mappings": (KPI_MAPPINGS_TABLE, KPI_MAPPINGS_CSV),
+    "kpi_facts": (KPI_FACTS_TABLE, KPI_FACTS_CSV),
 }
+
+_KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
+_KPI_CATEGORIES = ("operating", "non_gaap", "anchor")
 
 # CSV encoding (must match api/admin.py): empty -> None, __EMPTY__ -> ''
 _CSV_EMPTY = "__EMPTY__"
@@ -341,6 +354,135 @@ def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
     return parsed
 
 
+def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
+    """Parse the KPI catalog: one row per KPI, company 0 for a global one."""
+    parsed = []
+    for row_num, row in _read_csv(path):
+        _require(
+            row,
+            ["company_id", "kpi", "label", "category", "unit", "aggregation"],
+            row_num,
+        )
+        aggregation = row["aggregation"].strip().lower()
+        category = row["category"].strip().lower()
+        if aggregation not in _KPI_AGGREGATIONS:
+            raise SeedError(
+                f"Row {row_num}: aggregation must be one of {_KPI_AGGREGATIONS}"
+            )
+        if category not in _KPI_CATEGORIES:
+            raise SeedError(f"Row {row_num}: category must be one of {_KPI_CATEGORIES}")
+        parsed.append(
+            {
+                "company_id": _parse_int(row["company_id"], row_num, "company_id"),
+                "kpi": row["kpi"].strip(),
+                "label": row["label"].strip(),
+                "category": category,
+                "unit": row["unit"].strip(),
+                "aggregation": aggregation,
+                "anchor_label": _optional(row.get("anchor_label")),
+                "description": _optional(row.get("description")),
+            }
+        )
+    return parsed
+
+
+def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
+    """Parse the row-label-to-KPI mappings; every pattern must compile."""
+    import re
+
+    parsed = []
+    for row_num, row in _read_csv(path):
+        _require(row, ["id", "company_id", "kpi", "row_pattern"], row_num)
+        for column in ("row_pattern", "path_pattern"):
+            pattern = _optional(row.get(column))
+            if pattern is None:
+                continue
+            try:
+                re.compile(pattern)
+            except re.error as e:
+                raise SeedError(f"Row {row_num}: bad {column} {pattern!r}: {e}") from e
+        weight = _parse_decimal(row.get("weight"), row_num, "weight")
+        parsed.append(
+            {
+                "id": _parse_int(row["id"], row_num, "id"),
+                "company_id": _parse_int(row["company_id"], row_num, "company_id"),
+                "kpi": row["kpi"].strip(),
+                "row_pattern": row["row_pattern"].strip(),
+                "path_pattern": _optional(row.get("path_pattern")),
+                "document_type": _optional(row.get("document_type")),
+                "axis": _optional(row.get("axis")) or "",
+                "member": _optional(row.get("member")) or "",
+                "scale": _parse_decimal(row.get("scale"), row_num, "scale"),
+                "weight": weight if weight is not None else Decimal(1),
+                "from_period": _parse_date(
+                    row.get("from_period"), row_num, "from_period"
+                ),
+                "to_period": _parse_date(row.get("to_period"), row_num, "to_period"),
+                "description": _optional(row.get("description")),
+            }
+        )
+    return parsed
+
+
+def parse_kpi_fact_rows(path: Path = KPI_FACTS_CSV) -> List[dict]:
+    """Parse extracted KPI facts and guidance; each needs its source and quote."""
+    parsed = []
+    for row_num, row in _read_csv(path):
+        _require(
+            row,
+            [
+                "id",
+                "company_id",
+                "kpi",
+                "kind",
+                "fiscal_year",
+                "issued_date",
+                "source_url",
+                "quote",
+                "status",
+                "method",
+            ],
+            row_num,
+        )
+        kind = row["kind"].strip().lower()
+        status = row["status"].strip().lower()
+        if kind not in ("actual", "guidance"):
+            raise SeedError(f"Row {row_num}: kind must be actual or guidance")
+        if status not in ("accepted", "proposed", "rejected"):
+            raise SeedError(
+                f"Row {row_num}: status must be accepted, proposed or rejected"
+            )
+        quarter = _optional(row.get("fiscal_quarter"))
+        record = {
+            "id": _parse_int(row["id"], row_num, "id"),
+            "company_id": _parse_int(row["company_id"], row_num, "company_id"),
+            "kpi": row["kpi"].strip(),
+            "axis": _optional(row.get("axis")) or "",
+            "member": _optional(row.get("member")) or "",
+            "kind": kind,
+            "fiscal_year": _parse_int(row["fiscal_year"], row_num, "fiscal_year"),
+            "fiscal_quarter": (
+                _parse_int(quarter, row_num, "fiscal_quarter") if quarter else None
+            ),
+            "value": _parse_decimal(row.get("value"), row_num, "value"),
+            "low": _parse_decimal(row.get("low"), row_num, "low"),
+            "high": _parse_decimal(row.get("high"), row_num, "high"),
+            "issued_date": _parse_date(row["issued_date"], row_num, "issued_date"),
+            "source_url": row["source_url"].strip(),
+            "quote": row["quote"].strip(),
+            "status": status,
+            "method": row["method"].strip(),
+        }
+        if kind == "actual" and record["value"] is None:
+            raise SeedError(f"Row {row_num}: an actual needs a value")
+        if kind == "guidance" and all(
+            record[c] is None for c in ("value", "low", "high")
+        ):
+            raise SeedError(f"Row {row_num}: guidance needs a value, low or high")
+        parsed.append(record)
+    return parsed
+
+
 async def _known_company_ids(conn: AsyncConnection, companies: Table) -> Set[int]:
     """Return the set of company ids that exist in the database."""
     result = await conn.execute(select(companies.c.id))
@@ -441,6 +583,9 @@ async def seed(tables: Sequence[str], dry_run: bool) -> None:
         "facts": (FACTS_TABLE, parse_facts_rows),
         "breakdowns": (BREAKDOWNS_TABLE, parse_breakdown_rows),
         "rewrites": (REWRITES_TABLE, parse_rewrite_rows),
+        "kpi_definitions": (KPI_DEFINITIONS_TABLE, parse_kpi_definition_rows),
+        "kpi_mappings": (KPI_MAPPINGS_TABLE, parse_kpi_mapping_rows),
+        "kpi_facts": (KPI_FACTS_TABLE, parse_kpi_fact_rows),
     }
     parsed = {name: (parsers[name][0], parsers[name][1]()) for name in tables}
 
@@ -477,7 +622,8 @@ async def seed(tables: Sequence[str], dry_run: bool) -> None:
                     await _sync_concept(conn, table, rows)
                 else:
                     await _sync_simple(conn, table, rows)
-                    await _reset_sequence(conn, table_name)
+                    if "id" in table.c:
+                        await _reset_sequence(conn, table_name)
 
                 logger.info(
                     "%s: replaced %s row(s) with %s row(s) from CSV",

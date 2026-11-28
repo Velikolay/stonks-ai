@@ -1,0 +1,597 @@
+"""Stage: ``kpi_facts_normalized``.
+
+Reads ``document_facts``, ``source_documents``, ``filings`` and the KPI
+overrides; writes one row per KPI value printed anywhere:
+
+1. A KPI's definition is the company's row, else the global one.
+2. A cell maps to the first mapping that matches it: company rows before
+   global ones, a row with a path or document-type condition before one
+   without, then by id. ``row_pattern`` must match the whole row label and
+   ``path_pattern`` anywhere in the section path or table title, both
+   ignoring case.
+3. Its column is placed in the fiscal calendar (:mod:`.calendar`); a column
+   that cannot be placed is left out, which ``17`` lists.
+4. Value = printed value × (mapping scale, else the table's scale) × weight.
+5. Accepted actuals from ``kpi_extracted_facts`` join as further prints.
+6. Dedup per KPI, cut and period: a table cell before an extracted fact,
+   then the earliest document (the period's own release), then the release
+   before letters, commentary, supplements and decks, then an anchor that
+   matches XBRL, then the finer scale, then position in the document. Later prints are kept as duplicates, so
+   ``17`` can compare them.
+
+A mapping bounded by ``from_period``/``to_period`` applies only inside its
+bounds, and a cell outside them falls through to the next mapping. A mapping
+to the KPI ``ignore`` drops what it matches. A cell whose period had not
+ended when its document was published is dropped: it is a forecast column or
+an empty workbook column.
+"""
+
+from __future__ import annotations
+
+import re
+from functools import lru_cache
+from typing import Optional
+
+import polars as pl
+
+from ...inputs import CompanyData
+from ...io.schemas import KPI_FACTS_NORMALIZED
+from ...rules.ids import positive_hash
+from .calendar import calendar_of, resolve
+
+#: Document types in the order a tie on date is broken.
+DOCUMENT_RANK = {
+    "release": 0,
+    "letter": 1,
+    "commentary": 2,
+    "supplement": 3,
+    "remarks": 4,
+    "transcript": 5,
+    "deck": 6,
+}
+
+
+def definitions(data: CompanyData) -> pl.DataFrame:
+    """The company's KPI definitions: its own rows, else the global ones."""
+    defs = data.table("kpi_definitions").filter(
+        pl.col("company_id").is_in([0, data.company_id])
+    )
+    return (
+        defs.sort("company_id", descending=True)
+        .unique(subset=["kpi"], keep="first", maintain_order=True)
+        .sort("kpi")
+    )
+
+
+#: A mapping to this KPI drops the cells it matches: a company row that
+#: blocks a global mapping where a table prints something else under the
+#: same label.
+IGNORE = "ignore"
+
+
+def _mappings(data: CompanyData, kpis: set[str]) -> list[dict]:
+    rows = (
+        data.table("kpi_mappings")
+        .filter(
+            pl.col("company_id").is_in([0, data.company_id])
+            & pl.col("kpi").is_in([*kpis, IGNORE])
+        )
+        .to_dicts()
+    )
+    rows.sort(
+        key=lambda r: (
+            r["company_id"] != data.company_id,
+            r["path_pattern"] is None and r["document_type"] is None,
+            r["id"],
+        )
+    )
+    return rows
+
+
+@lru_cache(maxsize=4096)
+def _compile(pattern: str) -> re.Pattern[str]:
+    return re.compile(pattern, re.I)
+
+
+def matching_mappings(
+    mappings: list[dict], row_label: str, path: str, document_type: str
+) -> list[dict]:
+    """Every mapping a cell's row matches, in precedence order."""
+    found = []
+    for m in mappings:
+        if not _compile(m["row_pattern"]).fullmatch(row_label.strip()):
+            continue
+        if m["path_pattern"] and not _compile(m["path_pattern"]).search(path):
+            continue
+        if m["document_type"] and m["document_type"] != document_type:
+            continue
+        found.append(m)
+    return found
+
+
+def match_mapping(
+    mappings: list[dict], row_label: str, path: str, document_type: str
+) -> Optional[dict]:
+    """The first mapping a cell's row matches, period bounds aside, or None."""
+    found = matching_mappings(mappings, row_label, path, document_type)
+    return found[0] if found else None
+
+
+def _bound_ends(data: CompanyData, rows: pl.DataFrame) -> pl.DataFrame:
+    """Rows with ``_bound_end``: the period end a mapping's bounds are tested on.
+
+    Resolved as a balance would be, so a column places whenever its date or
+    label does, whatever the KPI's aggregation.
+    """
+    calendar = calendar_of(data.table("filings"))
+    keys = rows.select("period_end", "period_months", "fiscal_label").unique()
+    ends = []
+    for end, months, label in keys.iter_rows():
+        found = resolve(calendar, end, months, label, stock=True)
+        ends.append((end, months, label, found[3] if found else None))
+    lookup = pl.DataFrame(
+        ends,
+        schema={
+            "period_end": pl.Date,
+            "period_months": pl.Int32,
+            "fiscal_label": pl.String,
+            "_bound_end": pl.Date,
+        },
+        orient="row",
+    )
+    return rows.join(
+        lookup,
+        on=["period_end", "period_months", "fiscal_label"],
+        how="left",
+        nulls_equal=True,
+    )
+
+
+def table_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
+    """Mapped, placed table cells, before dedup."""
+    docs = data.table("source_documents").select(
+        pl.col("id").alias("document_id"),
+        "document_type",
+        "published_date",
+        pl.col("url").alias("source_url"),
+    )
+    facts = (
+        data.table("document_facts")
+        .filter((pl.col("column_kind") == "period") & pl.col("value").is_not_null())
+        .join(docs, on="document_id", how="inner")
+    )
+    if facts.is_empty() or defs.is_empty():
+        return pl.DataFrame()
+    mappings = _mappings(data, set(defs["kpi"]))
+    keys = facts.select(
+        "row_label", "row_path", "table_title", "document_type"
+    ).unique()
+    matched = []
+    for label, path, title, doc_type in keys.iter_rows():
+        found = matching_mappings(mappings, label, f"{path} > {title}", doc_type)
+        for rank, m in enumerate(found):
+            matched.append((label, path, title, doc_type, m["id"], rank))
+    if not matched:
+        return pl.DataFrame()
+    key_map = pl.DataFrame(
+        matched,
+        schema={
+            "row_label": pl.String,
+            "row_path": pl.String,
+            "table_title": pl.String,
+            "document_type": pl.String,
+            "mapping_id": pl.Int32,
+            "_rank": pl.Int32,
+        },
+        orient="row",
+    )
+    by_id = pl.DataFrame(
+        [
+            {
+                "mapping_id": m["id"],
+                "kpi": m["kpi"],
+                "axis": m["axis"] or "",
+                "member": m["member"] or "",
+                "mapping_scale": m["scale"],
+                "mapping_weight": m["weight"],
+                "from_period": m["from_period"],
+                "to_period": m["to_period"],
+            }
+            for m in mappings
+        ],
+        schema={
+            "mapping_id": pl.Int32,
+            "kpi": pl.String,
+            "axis": pl.String,
+            "member": pl.String,
+            "mapping_scale": KPI_FACTS_NORMALIZED.schema["value"],
+            "mapping_weight": KPI_FACTS_NORMALIZED.schema["value"],
+            "from_period": pl.Date,
+            "to_period": pl.Date,
+        },
+    )
+    candidates = facts.join(
+        key_map,
+        on=["row_label", "row_path", "table_title", "document_type"],
+        how="inner",
+        nulls_equal=True,
+    ).join(by_id, on="mapping_id", how="inner")
+    # A bounded mapping applies only inside its bounds; outside them the cell
+    # falls through to the next mapping that matches it.
+    in_bounds = _bound_ends(data, candidates).filter(
+        (pl.col("from_period").is_null() & pl.col("to_period").is_null())
+        | (
+            pl.col("_bound_end").is_not_null()
+            & (
+                pl.col("from_period").is_null()
+                | (pl.col("_bound_end") >= pl.col("from_period"))
+            )
+            & (
+                pl.col("to_period").is_null()
+                | (pl.col("_bound_end") <= pl.col("to_period"))
+            )
+        )
+    )
+    rows = (
+        in_bounds.sort("_rank")
+        .unique(subset=["id"], keep="first", maintain_order=True)
+        .filter(pl.col("kpi") != IGNORE)
+        .join(
+            defs.select("kpi", "aggregation", pl.col("unit").alias("_kpi_unit")),
+            on="kpi",
+            how="inner",
+        )
+        # A percent KPI takes percent cells only, and no other KPI takes a
+        # percent or basis-point cell: releases print "% of revenue" columns
+        # under the same row labels and period headers as the amounts.
+        .filter(
+            pl.when(pl.col("_kpi_unit") == "percent")
+            .then(pl.col("unit") == "percent")
+            .otherwise(~pl.col("unit").is_in(["percent", "bps"]))
+        )
+    )
+    return (
+        _placed(data, rows)
+        # A period that had not ended when the document came out is a
+        # forecast or an empty workbook column, never a result.
+        .filter(
+            pl.col("period_end").is_null()
+            | (pl.col("period_end") <= pl.col("published_date"))
+        ).with_columns(
+            (
+                pl.col("value")
+                * pl.coalesce("mapping_scale", "scale")
+                * pl.col("mapping_weight").fill_null(1)
+            )
+            .cast(KPI_FACTS_NORMALIZED.schema["value"])
+            .alias("value"),
+            pl.coalesce("mapping_scale", "scale").cast(pl.Float64).alias("_scale"),
+            (
+                pl.col("mapping_scale").is_null()
+                & (pl.col("scale") == 1)
+                & (pl.col("_kpi_unit") == "usd")
+            ).alias("_unscaled"),
+            pl.lit("table").alias("source"),
+            pl.col("id").alias("document_fact_id"),
+            pl.lit(None, dtype=pl.Int32).alias("extracted_fact_id"),
+            pl.concat_str(
+                [pl.col("row_label"), pl.col("column_header"), pl.col("raw_text")],
+                separator=" | ",
+            ).alias("source_quote"),
+            pl.col("document_type")
+            .replace_strict(DOCUMENT_RANK, default=9, return_dtype=pl.Int32)
+            .alias("_doc_rank"),
+        )
+    )
+
+
+#: A release figure within this share of the XBRL value is the same figure.
+ANCHOR_TOLERANCE = 0.005
+#: Scales a table may be printed in without saying so.
+UNSTATED_SCALES = (1, 1_000, 1_000_000, 1_000_000_000)
+
+
+def with_anchor_checks(
+    data: CompanyData, defs: pl.DataFrame, rows: pl.DataFrame
+) -> pl.DataFrame:
+    """Use the XBRL quarters to settle what a document leaves unsaid.
+
+    An anchor KPI (revenue, operating income, net income) is also a line of
+    ``quarterly_financials``, so a release's three-month anchor cells can be
+    checked against it. Two things follow:
+
+    - **Unstated scale.** A table that prints no scale reads at scale 1. When
+      a document's unscaled anchors match XBRL at exactly one of thousands,
+      millions or billions, every unscaled currency cell of that document is
+      read at that scale (Alphabet's and Moody's releases, Walmart's).
+    - **``_miss``.** 1 for an anchor cell that does not match XBRL. Dedup
+      ranks it after a cell of the same document that does, so a segment's
+      "Revenue" row or an "as adjusted" column loses to the reported total.
+
+    A quarter XBRL does not have yet is not checked; a later refresh does.
+    """
+    anchors = defs.filter(pl.col("anchor_label").is_not_null()).select(
+        "kpi", "anchor_label"
+    )
+    xbrl = (
+        data.table("quarterly_financials")
+        .filter(
+            (pl.col("statement") == "Income Statement")
+            & (pl.col("axis") == "")
+            & ~pl.col("is_abstract")
+            & pl.col("normalized_label").is_in(anchors["anchor_label"].to_list())
+        )
+        .select(
+            pl.col("normalized_label").alias("anchor_label"),
+            "fiscal_year",
+            "fiscal_quarter",
+            pl.col("value").cast(pl.Float64).alias("_xbrl"),
+        )
+        .unique(subset=["anchor_label", "fiscal_year", "fiscal_quarter"], keep="first")
+    )
+    rows = (
+        rows.join(anchors, on="kpi", how="left")
+        .join(xbrl, on=["anchor_label", "fiscal_year", "fiscal_quarter"], how="left")
+        .with_columns(
+            pl.when(pl.col("period_months") == 3).then(pl.col("_xbrl")).alias("_xbrl"),
+            pl.col("value").cast(pl.Float64).alias("_value"),
+        )
+    )
+
+    def matches(factor: int) -> pl.Expr:
+        return (pl.col("_value") * factor - pl.col("_xbrl")).abs() <= (
+            ANCHOR_TOLERANCE * pl.col("_xbrl").abs()
+        )
+
+    factor = pl.lit(None, dtype=pl.Int64)
+    for candidate in reversed(UNSTATED_SCALES):
+        factor = pl.when(matches(candidate)).then(candidate).otherwise(factor)
+    evidence = (
+        rows.filter(
+            pl.col("_unscaled") & pl.col("_xbrl").is_not_null() & (pl.col("_xbrl") != 0)
+        )
+        .with_columns(factor.alias("_factor"))
+        .filter(pl.col("_factor").is_not_null())
+        .group_by("document_id")
+        .agg(
+            pl.col("_factor").n_unique().alias("_factors"),
+            pl.col("_factor").first().alias("_doc_factor"),
+        )
+        .filter(pl.col("_factors") == 1)
+        .select("document_id", "_doc_factor")
+    )
+    rows = rows.join(evidence, on="document_id", how="left").with_columns(
+        pl.when(pl.col("_unscaled") & pl.col("_doc_factor").is_not_null())
+        .then(pl.col("_doc_factor"))
+        .otherwise(1)
+        .alias("_apply")
+    )
+    return rows.with_columns(
+        (pl.col("value") * pl.col("_apply").cast(KPI_FACTS_NORMALIZED.schema["value"]))
+        .cast(KPI_FACTS_NORMALIZED.schema["value"])
+        .alias("value"),
+        (pl.col("_scale") * pl.col("_apply")).alias("_scale"),
+        (
+            pl.col("_xbrl").is_not_null()
+            & ~(
+                (pl.col("_value") * pl.col("_apply") - pl.col("_xbrl")).abs()
+                <= ANCHOR_TOLERANCE * pl.col("_xbrl").abs().clip(lower_bound=1)
+            )
+        )
+        .cast(pl.Int32)
+        .alias("_miss"),
+    )
+
+
+def _placed(data: CompanyData, rows: pl.DataFrame) -> pl.DataFrame:
+    """Rows with their fiscal year, quarter, months and period end."""
+    calendar = calendar_of(data.table("filings"))
+    keys = rows.select(
+        "period_end", "period_months", "fiscal_label", "aggregation"
+    ).unique()
+    placed = []
+    for end, months, label, aggregation in keys.iter_rows():
+        found = resolve(calendar, end, months, label, aggregation == "stock")
+        if found is not None:
+            placed.append((end, months, label, aggregation, *found))
+    lookup = pl.DataFrame(
+        placed,
+        schema={
+            "period_end": pl.Date,
+            "period_months": pl.Int32,
+            "fiscal_label": pl.String,
+            "aggregation": pl.String,
+            "fiscal_year": pl.Int32,
+            "fiscal_quarter": pl.Int32,
+            "_months": pl.Int32,
+            "_period_end": pl.Date,
+        },
+        orient="row",
+    )
+    return (
+        rows.join(
+            lookup,
+            on=["period_end", "period_months", "fiscal_label", "aggregation"],
+            how="inner",
+            nulls_equal=True,
+        )
+        .drop("period_end", "period_months")
+        .rename({"_months": "period_months", "_period_end": "period_end"})
+    )
+
+
+def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
+    """Accepted actuals from ``kpi_extracted_facts``, placed like table cells."""
+    facts = data.table("kpi_extracted_facts").filter(
+        (pl.col("company_id") == data.company_id)
+        & (pl.col("status") == "accepted")
+        & (pl.col("kind") == "actual")
+        & pl.col("value").is_not_null()
+    )
+    if facts.is_empty():
+        return pl.DataFrame()
+    calendar = calendar_of(data.table("filings"))
+    aggregation = dict(defs.select("kpi", "aggregation").iter_rows())
+    out = []
+    for r in facts.to_dicts():
+        if r["kpi"] not in aggregation:
+            continue
+        stock = aggregation[r["kpi"]] == "stock"
+        quarter = r["fiscal_quarter"]
+        label = (
+            f"Q{quarter} {r['fiscal_year']}" if quarter else f"FY {r['fiscal_year']}"
+        )
+        found = resolve(calendar, None, None, label, stock)
+        if found is None:
+            continue
+        year, q, months, end = found
+        out.append(
+            {
+                "kpi": r["kpi"],
+                "axis": r["axis"] or "",
+                "member": r["member"] or "",
+                "value": r["value"],
+                "fiscal_year": year,
+                "fiscal_quarter": q,
+                "period_months": months,
+                "period_end": end,
+                "published_date": r["issued_date"],
+                "source_url": r["source_url"],
+                "source_quote": r["quote"],
+                "extracted_fact_id": r["id"],
+                "source": "extracted",
+            }
+        )
+    if not out:
+        return pl.DataFrame()
+    return pl.DataFrame(out).with_columns(
+        pl.col("value").cast(KPI_FACTS_NORMALIZED.schema["value"]),
+        pl.lit(None, dtype=pl.Int32).alias("document_id"),
+        pl.lit(None, dtype=pl.Int64).alias("document_fact_id"),
+        pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
+        pl.lit(9, dtype=pl.Int32).alias("_doc_rank"),
+        pl.lit(1.0).alias("_scale"),
+        pl.lit(0, dtype=pl.Int32).alias("_miss"),
+    )
+
+
+_COMMON = [
+    "kpi",
+    "axis",
+    "member",
+    "value",
+    "fiscal_year",
+    "fiscal_quarter",
+    "period_months",
+    "period_end",
+    "published_date",
+    "source_url",
+    "source_quote",
+    "document_id",
+    "document_fact_id",
+    "extracted_fact_id",
+    "mapping_id",
+    "source",
+    "_doc_rank",
+    "_scale",
+    "_miss",
+]
+
+
+def run(data: CompanyData) -> pl.DataFrame:
+    defs = definitions(data)
+    parts = []
+    tables = table_rows(data, defs)
+    if not tables.is_empty():
+        parts.append(
+            with_anchor_checks(data, defs, tables)
+            .with_columns(
+                (
+                    pl.col("table_index") * 1_000_000
+                    + pl.col("row_index") * 1_000
+                    + pl.col("column_index")
+                )
+                .cast(pl.Int64)
+                .alias("_order")
+            )
+            .select([*_COMMON, "_order"])
+        )
+    extracted = extracted_rows(data, defs)
+    if not extracted.is_empty():
+        parts.append(
+            extracted.with_columns(
+                pl.col("extracted_fact_id").cast(pl.Int64).alias("_order")
+            ).select([*_COMMON, "_order"])
+        )
+    if not parts:
+        return KPI_FACTS_NORMALIZED.empty()
+    rows = pl.concat(
+        [
+            p.cast(
+                {
+                    "fiscal_year": pl.Int32,
+                    "fiscal_quarter": pl.Int32,
+                    "period_months": pl.Int32,
+                    "document_id": pl.Int32,
+                    "extracted_fact_id": pl.Int32,
+                    "mapping_id": pl.Int32,
+                    "_doc_rank": pl.Int32,
+                }
+            )
+            for p in parts
+        ],
+        how="vertical_relaxed",
+    )
+    slot = ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter", "period_months"]
+    ranked = rows.sort(
+        [
+            pl.col("source") != "table",
+            "published_date",
+            "_doc_rank",
+            pl.col("document_id").fill_null(1 << 30),
+            # Within one document an anchor that matches XBRL beats one that
+            # does not (see with_anchor_checks), and then
+            "_miss",
+            # Within one document the finer print wins: a statement in
+            # thousands before the summary table's rounded millions.
+            "_scale",
+            "_order",
+        ]
+    ).with_columns(
+        (pl.int_range(pl.len()).over(slot) > 0).alias("is_duplicate"),
+        pl.concat_str(
+            [
+                pl.lit("kpi-fact"),
+                pl.col("source"),
+                pl.coalesce(
+                    pl.col("document_fact_id").cast(pl.String),
+                    pl.col("extracted_fact_id").cast(pl.String),
+                ),
+                pl.col("kpi"),
+                pl.col("axis"),
+                pl.col("member"),
+            ],
+            separator="|",
+        )
+        .map_elements(positive_hash, return_dtype=pl.Int64)
+        .alias("id"),
+    )
+    out = ranked.join(
+        defs.select("kpi", "label", "category", "aggregation", "unit"),
+        on="kpi",
+        how="inner",
+    ).with_columns(pl.lit(data.company_id, dtype=pl.Int32).alias("company_id"))
+    return KPI_FACTS_NORMALIZED.conform(
+        out.sort(
+            [
+                "kpi",
+                "axis",
+                "member",
+                "fiscal_year",
+                "fiscal_quarter",
+                "period_months",
+                "is_duplicate",
+                "id",
+            ]
+        )
+    )

@@ -18,6 +18,8 @@ asyncpg==0.30.0
 
 # EDGAR XBRL dependencies
 edgartools==5.62.0
+# KPI pipeline: text of IR PDFs (transcripts, decks) for the model tier
+pypdf==6.6.0
 # sec-edgar-downloader==5.0.3
 # python-xbrl==1.1.1
 yfinance==0.2.66

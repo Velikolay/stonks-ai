@@ -1301,6 +1301,78 @@ company.
 Back up before bulk re-ingestion with `make docker-backup`. Re-ingesting with
 `--override` deletes and reinserts facts, and the derived tables follow.
 
+## KPIs from untagged documents
+
+Operating KPIs, non-GAAP measures and guidance are not in XBRL. They come
+from the earnings exhibits of 8-Ks and 6-Ks and from IR documents, and land
+in `quarterly_kpis`, `yearly_kpis` and `kpi_guidance`. The design and the
+per-company source audit are in [docs/kpi-pipeline.md](docs/kpi-pipeline.md)
+and [docs/kpi-source-audit.md](docs/kpi-source-audit.md).
+
+```bash
+make documents-ingest COMPANY_IDS=7          # SOURCES=edgar or ir; both by default
+make documents-extract COMPANY_IDS=7         # tables -> document_facts
+make overrides-load
+make refresh COMPANY_IDS=7 STAGES=kpi
+make diagnose COMPANY_IDS=7 FILES=17
+```
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
+| `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell: row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale |
+| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
+| `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path or document type) to KPI, cut, scale, sign, period bounds |
+| `kpi-extracted-facts.csv` | `migrations/data/` | Figures and guidance read from prose, each with its source URL and verbatim quote. Only `accepted` rows reach the refresh |
+| `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
+| `quarterly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters and years by aggregation |
+| `kpi_guidance` | [stages/kpis/guidance.py](filings/refresh/stages/kpis/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
+
+**Every value names its source.** Each row of the KPI tables carries
+`source_url` (the exhibit or IR document) and `source_quote`: for a table
+cell "row label | column header | printed value", for a model fact the
+verbatim sentence, for a calculated quarter or year the arithmetic with each
+component's URL. `GET /kpis` adds `source_link`, the URL with a text fragment
+that scrolls to the row. Do not add a value that cannot name its document.
+
+**Mapping a KPI.** `17`'s "Unmapped row labels" lists labels printed in at
+least three documents. Add a definition (global if the measure means the
+same everywhere, company-specific otherwise) and a mapping whose
+`row_pattern` matches the label as printed, ignoring case and footnote marks;
+it is a regular expression matched against the whole label. Use
+`path_pattern` when the same label appears in several sections (a segment's
+"Revenue" beside the total). A mapping's `scale` replaces the table's when
+the parser read it wrong, `weight` -1 flips a sign. A KPI whose definition
+changed gets a new key bounded by `from_period`/`to_period`, never one key
+across the change.
+
+**Columns and periods.** A column is placed by its printed date and span
+("Three Months Ended September 30, 2026") or its fiscal label ("Q3'26",
+"FY2026"), against the company's fiscal calendar from `filings`. A stock KPI
+(memberships, backlog) is a balance at the period end whatever its column's
+span. A flow's missing quarter is its year to date less the quarters before;
+a rate or average is never derived.
+
+**Anchors.** `revenue`, `operating_income` and `net_income` are mapped like
+any KPI but compared with `quarterly_financials` in `17`. An anchor that
+misses means a column in that document was placed in the wrong period or
+read at the wrong scale, and every KPI from the same table is suspect.
+
+**The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
+(`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
+transcripts, remarks, letters, commentary and release outlook paragraphs.
+A proposal is dropped unless its quote is in the document and its numbers
+are in its quote. Actuals a table already prints are written `accepted`;
+everything else is `proposed`. Review a proposed row by opening its
+`source_url` and finding its quote, then set `accepted` or `rejected`.
+Never accept a row whose quote you did not find.
+
+**Stop when**, for the company, `17` lists no quarter without a release
+that the company published one for, no unmapped label that is a KPI, no
+mapped cell left unplaced, no gap inside a series, no anchor that misses, no
+print that disagrees without an explanation naming the document (a
+restatement is a valid one), and no proposed row left unreviewed.
+
 ## Guardrails
 
 - Never ingest a new company with a `LIMIT`. Load its full XBRL history first; a partial history breaks comparative-value chaining and fabricates gaps and disjoint series.

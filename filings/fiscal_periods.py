@@ -37,6 +37,10 @@ EARLY_JANUARY_DAYS = 7
 #: Year ends are extrapolated this many years past the first and last report.
 EXTRAPOLATED_YEARS = 2
 
+#: How far before a company's first annual report its fiscal calendar is
+#: extended for untagged documents (EDGAR carries releases from about 2001).
+HISTORY_YEARS = 12
+
 #: Fiscal year and quarter.
 Period = tuple[int, int]
 
@@ -96,6 +100,122 @@ def _position(
     if abs(days - quarters_left * QUARTER_DAYS) > QUARTER_TOLERANCE_DAYS:
         return None
     return year_end, quarter
+
+
+def _naming_offset(
+    filings: list[FilingPeriod], candidates: list[date]
+) -> Optional[int]:
+    """The offset most covers use between a fiscal year and the year it ends in."""
+    offsets = Counter(
+        f.fiscal_year - _named_year(position[0])
+        for f in filings
+        if (position := _position(f, candidates)) is not None
+    )
+    if not offsets:
+        return None
+    # The most common offset; a tie goes to naming the year it ends in.
+    offset = max(offsets, key=lambda o: (offsets[o], o == 0, o))
+    return offset if offset in (0, -1) else None
+
+
+@dataclass(frozen=True)
+class FiscalCalendar:
+    """A company's fiscal year ends and naming convention, from its filings.
+
+    Untagged documents (earnings releases, IR workbooks) print a period as a
+    date and a span, or as a fiscal label such as "Q3 2025". The calendar
+    places either in the company's fiscal year and quarter, and gives the
+    period end a fiscal quarter closes on.
+    """
+
+    year_ends: tuple[date, ...]
+    offset: int
+    #: (fiscal year, quarter) -> period end, from the company's own filings.
+    known_ends: tuple[tuple[Period, date], ...] = ()
+
+    @classmethod
+    def of(cls, filings: Iterable[FilingPeriod]) -> Optional["FiscalCalendar"]:
+        """The calendar of a company's 10-K, 10-Q and 20-F filings, if it has one.
+
+        Pass filings whose fiscal year and quarter are already corrected
+        (the ``filings`` table after ingest), so the known period ends are
+        right even where a cover was not.
+        """
+        filings = list(filings)
+        year_ends = sorted(
+            {f.period_end for f in filings if f.form_type in ANNUAL_FORMS}
+        )
+        if not year_ends:
+            return None
+        candidates = _year_end_candidates(year_ends)
+        offset = _naming_offset(filings, candidates)
+        if offset is None:
+            return None
+        # Releases reach back years before the first XBRL filing; the year
+        # ends before it are the earliest one shifted by whole years.
+        earlier = {
+            _shift_years(year_ends[0], -years) for years in range(1, HISTORY_YEARS + 1)
+        }
+        candidates = sorted(earlier | set(candidates))
+        known: dict[Period, date] = {}
+        for f in sorted(filings, key=lambda f: (f.period_end, f.id)):
+            quarter = 4 if f.form_type in ANNUAL_FORMS else f.fiscal_quarter
+            known.setdefault((f.fiscal_year, quarter), f.period_end)
+        return cls(tuple(candidates), offset, tuple(sorted(known.items())))
+
+    def period_of(self, period_end: date) -> Optional[Period]:
+        """The fiscal year and quarter a period ending on ``period_end`` closes.
+
+        A period end within the tolerance of a year end closes the fourth
+        quarter; otherwise it must sit a whole number of quarters before the
+        next year end, as a 10-Q's would.
+        """
+        for (year, quarter), end in self.known_ends:
+            if abs((end - period_end).days) <= 7:
+                return year, quarter
+        later = [end for end in self.year_ends if end >= period_end - timedelta(7)]
+        if not later:
+            return None
+        year_end = later[0]
+        days = (year_end - period_end).days
+        quarters_left = max(0, round(days / QUARTER_DAYS))
+        quarter = 4 - quarters_left
+        if not 1 <= quarter <= 4:
+            return None
+        if abs(days - quarters_left * QUARTER_DAYS) > QUARTER_TOLERANCE_DAYS:
+            return None
+        return _named_year(year_end) + self.offset, quarter
+
+    def period_end_of(self, fiscal_year: int, quarter: int) -> Optional[date]:
+        """The period end of a fiscal quarter, from a filing or the year end.
+
+        A quarter no filing covers (before the first 10-Q) is estimated as
+        whole quarters before its year end; a 52/53-week filer's estimate can
+        be a few days off, which only the displayed date shows.
+        """
+        for (year, q), end in self.known_ends:
+            if (year, q) == (fiscal_year, quarter):
+                return end
+        for year_end in self.year_ends:
+            if _named_year(year_end) + self.offset == fiscal_year:
+                months_back = 3 * (4 - quarter)
+                month = year_end.month - months_back
+                year = year_end.year
+                while month <= 0:
+                    month += 12
+                    year -= 1
+                return _month_end(year, month, year_end.day)
+        return None
+
+
+def _month_end(year: int, month: int, day: int) -> date:
+    """``day`` of the month, or the month's last day when it is shorter."""
+    for d in (day, 30, 29, 28):
+        try:
+            return date(year, month, min(day, d))
+        except ValueError:
+            continue
+    return date(year, month, 28)
 
 
 def corrected_periods(filings: Iterable[FilingPeriod]) -> dict[int, Period]:

@@ -16,6 +16,8 @@ from api.companies import router as companies_router
 from api.companies import set_filings_db as set_companies_filings_db
 from api.financials import router as financials_router
 from api.financials import set_filings_db
+from api.kpis import router as kpis_router
+from api.kpis import set_filings_db as set_kpis_filings_db
 from filings.db import AsyncFilingsDatabase
 from rag_system import RAGSystem
 
@@ -48,6 +50,7 @@ async def lifespan(app: FastAPI):
         set_filings_db(filings_db)
         set_admin_filings_db(filings_db)
         set_companies_filings_db(filings_db)
+        set_kpis_filings_db(filings_db)
 
         logger.info("RAG system and FilingsDatabase initialized successfully")
     except Exception as e:
@@ -229,3 +232,4 @@ async def process_filing(request: ProcessFilingRequest) -> ProcessFilingResponse
 app.include_router(financials_router)
 app.include_router(admin_router)
 app.include_router(companies_router)
+app.include_router(kpis_router)
