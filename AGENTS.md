@@ -1415,8 +1415,15 @@ publication and guidance's had not. What survives is written `proposed`.
 Review a proposed row by opening its `source_url` and finding its quote, then
 set `accepted` or `rejected`. Never accept a row whose quote you did not find.
 
-A KPI the model keeps missing or confusing usually needs its `quote_pattern`
-changed, not the prompt: too narrow and its sentences are never shown, too
+A KPI's `description` is part of the prompt, so a confusion that keeps
+recurring for one KPI is taught there with a worked example from a real
+document: the sentence, the one figure it states and what the other number
+is (Alphabet's paid clicks growth). Score it with `make kpi-eval` before
+keeping it: on the golden set that example removed eight of ten wrong
+figures and cost two right ones, one of them a flipped sign.
+
+A KPI the model keeps missing or confusing may instead need its `quote_pattern`
+changed: too narrow and its sentences are never shown, too
 broad ("subscribers" for a KPI that is paid subscriptions) and look-alikes
 are. A sentence a company repeats every quarter in the same words (Alphabet's
 "Aggregate paid clicks ... increased approximately 26% over the fourth
