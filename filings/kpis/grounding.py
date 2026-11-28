@@ -191,14 +191,14 @@ def is_prose(quote: str) -> bool:
     about which number is what; a statement flattened into text ("Revenue $
     37,683,871 Operating Expenses 25,075,664 Operating Profit $ 12,608,207
     Operating Margin 33.5 %") has a label for every number and still no
-    sentence, whatever footnote is stuck to its end. Prose has several
-    words, more words than numbers, the small words of a sentence (at least
+    sentence, whatever footnote is stuck to its end. Prose has four words or
+    more, more words than numbers, the small words of a sentence (at least
     one in eight), and never four numbers in a row without one between them.
     """
     tokens = (quote or "").split()
     words = [t for t in tokens if re.search(r"[A-Za-z]{2,}", t)]
     numbers = [t for t in tokens if _NUMBER.search(t) and t not in words]
-    if len(words) < 5 or len(numbers) > len(words) / 2:
+    if len(words) < 4 or len(numbers) > len(words) / 2:
         return False
     small = run = 0
     counted = set(numbers)

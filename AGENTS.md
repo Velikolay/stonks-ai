@@ -1415,29 +1415,71 @@ publication and guidance's had not. What survives is written `proposed`.
 Review a proposed row by opening its `source_url` and finding its quote, then
 set `accepted` or `rejected`. Never accept a row whose quote you did not find.
 
-A KPI's `description` is part of the prompt, so a confusion that keeps
-recurring for one KPI is taught there with a worked example from a real
-document: the sentence, the one figure it states and what the other number
-is (Alphabet's paid clicks growth). Score it with `make kpi-eval` before
-keeping it: on the golden set that example removed eight of ten wrong
-figures and cost two right ones, one of them a flipped sign.
+### Improving the model tier
 
-A KPI the model keeps missing or confusing may instead need its `quote_pattern`
-changed: too narrow and its sentences are never shown, too
-broad ("subscribers" for a KPI that is paid subscriptions) and look-alikes
-are. A sentence a company repeats every quarter in the same words (Alphabet's
-"Aggregate paid clicks ... increased approximately 26% over the fourth
-quarter of 2012") is better read by a regular expression than by the model:
-exact, instant, and checked by the same grounding (`method` `pattern` in
-`kpi-extracted-facts.csv`).
+Extraction is improved by a loop, not by editing the prompt and looking at a
+few rows. `make kpi-eval` runs the hand-checked documents in
+[filings/kpis/golden/](filings/kpis/golden/) through the same code as
+`kpi-propose` and prints precision, recall and model time.
 
-**Measure before changing the model tier.** `make kpi-eval` runs the documents
-in [filings/kpis/golden/](filings/kpis/golden/), whose facts were checked by
-hand, through the same code as `kpi-propose` and prints precision, recall
-and model time per set (`V=1` lists every proposal with its fate). Run it
-before and after a change to the prompt, the checks, a `quote_pattern` or
-the model itself; a new model is chosen by this score, not by its name. Add
-a document to the golden set whenever review finds a new kind of mistake.
+```bash
+make kpi-eval OUT=runs/before.json            # where things stand
+# ... change one thing ...
+make kpi-eval SPLIT=dev OUT=runs/after.json BASE=runs/before.json V=1
+make kpi-eval SPLIT=test BASE=runs/before.json   # only once dev is better
+```
+
+**Two splits.** `documents.csv` marks each golden document `dev` or `test`.
+Tune on `dev`. `test` holds documents from companies no change was tuned
+on; score it when a change is finished, and do not read its errors to write
+the next change, or it stops measuring anything. A change that helps `dev`
+and not `test` has learnt the dev documents.
+
+**Every error has a name**, and the name says which layer made it. Fix the
+cheapest layer that can, in this order:
+
+| `kpi-eval` prints | What happened | Fix |
+| --- | --- | --- |
+| `missed: not shown` | No candidate sentence held the fact | The KPI's `quote_pattern` is too narrow, or a sentence rule (a bullet, an abbreviation, the prose test) cut it wrong |
+| `missed: dropped` | The model proposed it and a check dropped it | That check, with a unit test of the sentence |
+| `wrong: other kpi` | The number is another KPI's fact | A `quote_pattern` too broad |
+| `wrong: not a fact` | A part of the KPI, a run rate, a hypothetical | A check when a rule can tell (the series check), else an example |
+| `wrong: second value`, `period`, `kind`, `sign` | The model misread the sentence | An example |
+| `missed: skipped` | The model saw the sentence and passed | An example, or the KPI's `description` |
+
+**Examples are data.** [filings/kpis/examples.csv](filings/kpis/examples.csv)
+holds the worked examples every prompt carries: an invented sentence, the
+answer it should get, why, and the mistake the row is there to prevent
+(`addresses`). To teach the model something, add a row; to find out whether a
+row earns its place, set its `use` to 0 and compare runs. Three rules:
+
+- Invent the company and the numbers. An example lifted from a real document
+  leaked its number into the answer for another KPI of that document, and
+  it scores well only because the document is in the golden set.
+- One mistake a row, in the general form of the sentence, not one filer's
+  wording.
+- An example that fixes dev and breaks other facts is not kept: `BASE=` lists
+  both, fact by fact.
+
+`KPI_LLM_EXAMPLES=none` runs without them, which is the baseline a set of
+examples is scored against.
+
+**Grow the golden set from review.** When review of `kpi-propose` output
+finds a mistake of a new kind, add that document to `documents.csv` with all
+its facts in `facts.csv` before fixing anything, so the fix is measured and
+the mistake cannot come back unseen. Label from the document, not from the
+model's output. Mark a fact `optional` when it is loosely stated or its
+measure is debatable.
+
+**Boilerplate is not the model's job.** A sentence a company repeats every
+quarter in the same words (Alphabet's "Aggregate paid clicks ... increased
+approximately 26% over the fourth quarter of 2012") is read by a regular
+expression: exact, instant, and checked by the same grounding (`method`
+`pattern` in `kpi-extracted-facts.csv`).
+
+**A new model** is chosen the same way: run `make kpi-eval` with
+`KPI_LLM_MODEL` and `KPI_LLM_BASE_URL` pointing at it and compare the two
+runs, time included.
 
 **Stop when**, for the company, `17` lists no quarter without a release
 that the company published one for, no unmapped label that is a KPI, no

@@ -19,7 +19,14 @@ from filings.kpis.proposals import (
     period_problem,
     reported_period,
 )
-from filings.scripts.kpi_eval import GOLDEN, _read, score
+from filings.scripts.kpi_eval import (
+    GOLDEN,
+    _read,
+    compare,
+    missed_kind,
+    score,
+    wrong_kind,
+)
 
 DOCUMENT = (
     "Thank you. For the fourth quarter, we expect total revenue to be in the range "
@@ -340,6 +347,8 @@ def test_the_golden_set_is_well_formed():
         assert fact["source_url"] in urls
         assert fact["period"] in llm.PERIODS and fact["kind"] in ("actual", "guidance")
         assert fact["value"] or (fact["low"] and fact["high"])
+    # A change is tuned on dev and judged on test, so both must exist.
+    assert {d["split"] for d in documents} == {"dev", "test"}
 
 
 def test_a_kpi_a_table_prints_is_asked_about_only_where_prose_looks_ahead():
@@ -422,3 +431,97 @@ def test_a_year_is_not_an_amount():
     assert (
         value_in_units(Decimal(2668), "units", "employed 2,668 people in 2004") == 2668
     )
+
+
+def test_list_items_are_sentences_of_their_own():
+    text = (
+        "Microsoft announced the following results: •Revenue was $92.3 billion and "
+        "increased 19% •Operating income was $45.9 billion and increased 21% "
+        "For Q4 2026, we expect: •Revenue of between $2.649 - $2.653 billion."
+    )
+    found = llm.snippets(text, [REVENUE])
+    assert [s.text for s in found] == [
+        "•Revenue was $92.3 billion and increased 19%",
+        # Four words and a small one are a sentence; its lead-in is context.
+        "•Revenue of between $2.649 - $2.653 billion.",
+    ]
+    assert found[1].context.endswith("we expect:")
+
+
+def test_examples_are_data_and_switch_off(tmp_path, monkeypatch):
+    spec = [REVENUE]
+    with_examples = llm.instructions("Acme", spec)
+    assert "Examples. They are from other companies" in with_examples
+    assert "prior forecast" in with_examples
+    # Every example's answer is the JSON the schema asks for.
+    import csv
+    import json
+
+    with open(llm.EXAMPLES_CSV, newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len({r["name"] for r in rows}) == len(rows) and all(
+        r["addresses"] for r in rows
+    )
+    for row in rows:
+        for fact in json.loads(row["answer"])["facts"]:
+            assert list(fact) == [
+                "n",
+                "measure",
+                "kpi",
+                "kind",
+                "year",
+                "period",
+                "amount",
+                "scale",
+            ]
+            assert fact["period"] in llm.PERIODS
+    # ``use`` 0 leaves a row out; ``none`` leaves the format example alone.
+    one = tmp_path / "examples.csv"
+    lines = llm.EXAMPLES_CSV.read_text().splitlines()
+    one.write_text(
+        "\n".join([lines[0], lines[1].replace(",1,", ",0,", 1), lines[2]]) + "\n"
+    )
+    monkeypatch.setenv("KPI_LLM_EXAMPLES", str(one))
+    assert llm.instructions("Acme", spec).count("Example, a report on") == 1
+    monkeypatch.setenv("KPI_LLM_EXAMPLES", "none")
+    plain = llm.instructions("Acme", spec)
+    assert "store_count" in plain and "Example, a report on" not in plain
+
+
+def test_errors_are_named_by_the_layer_that_made_them():
+    facts = [_golden("revenue", 12_900), _golden("free_cash_flow", 2_900)]
+    assert wrong_kind(_kept("revenue", 13), facts) == "second value"
+    assert wrong_kind(_kept("revenue", -12_900), facts) == "sign"
+    assert wrong_kind(_kept("revenue", 12_900, quarter=2), facts) == "period"
+    assert wrong_kind(_kept("revenue", 12_900, kind="guidance"), facts) == "kind"
+    assert wrong_kind(_kept("operating_income", 2_900, quarter=1), facts) == "other kpi"
+    assert wrong_kind(_kept("operating_income", 77, quarter=1), facts) == "not a fact"
+
+    shown = [llm.Snippet("Free cash flow was 2,900 in Q3.", "", ("free_cash_flow",))]
+    fcf = facts[1]
+    assert missed_kind(fcf, [], shown, False) == "skipped"
+    assert missed_kind(fcf, [], [], False) == "not shown"
+    dropped = Candidate(_kept("free_cash_flow", 2_900).proposal, None, None, None, "x")
+    assert missed_kind(fcf, [dropped], shown, False) == "dropped: x"
+
+
+def test_a_later_run_is_compared_fact_by_fact():
+    def outcome(key, status):
+        return {"url": "https://sec.gov/a/doc.htm", "key": key, "status": status}
+
+    base = {
+        "outcomes": [
+            outcome("a", "right"),
+            outcome("b", "missed: skipped"),
+            outcome("c", "wrong: sign"),
+        ]
+    }
+    later = {
+        "outcomes": [
+            outcome("a", "missed: skipped"),
+            outcome("b", "right"),
+            outcome("d", "wrong: period"),
+        ]
+    }
+    lines = compare(base, later)
+    assert [line.split()[0] for line in lines] == ["BROKEN", "FIXED", "FIXED", "BROKEN"]

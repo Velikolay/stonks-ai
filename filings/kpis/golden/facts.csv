@@ -27,7 +27,7 @@ https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareho
 https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,actual,2025,Q3,28.2,,,1,up from 28.2% in Q3'25
 https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,actual,2025,Q4,24.5,,,1,compares with 24.5% in the year ago quarter
 https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,actual,2025,FY,29.5,,,1,vs. 29.5% in 2025
-https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,guidance,2026,Q4,26.0,,,,We project a Q4 operating margin of 26.0%
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,guidance,2026,Q4,26,,,,We project a Q4 operating margin of 26.0%
 https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_margin,guidance,2026,FY,31.5,,,,an operating margin of 31.5% for 2026
 https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,operating_income,actual,2026,Q3,4500000000,,,,Q3'26 operating income totaled $4.5B
 https://s22.q4cdn.com/959853165/files/doc_financials/2026/q3/FINAL-Q3-26-Shareholder-Letter.pdf,free_cash_flow,actual,2026,Q3,2900000000,,,,Free cash flow (FCF) in Q3'26 totaled $2.9B
@@ -79,3 +79,94 @@ https://www.sec.gov/Archives/edgar/data/1288776/000128877614000013/googq42013exh
 https://www.sec.gov/Archives/edgar/data/1288776/000128877614000013/googq42013exhibit991.htm,employees,actual,2013,Q3,46421,,,1,"the prior quarter's headcount, given for comparison"
 https://www.sec.gov/Archives/edgar/data/1288776/000128877614000034/googq12014exhibit991.htm,employees,actual,2014,Q1,49829,,,,"we employed 49,829 full-time employees (46,170 in Google and 3,659 in Motorola Mobile) as of March 31, 2014, c"
 https://www.sec.gov/Archives/edgar/data/1288776/000128877614000034/googq12014exhibit991.htm,employees,actual,2013,Q4,47756,,,1,"the prior quarter's headcount, given for comparison"
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,operating_income,actual,2026,Q3,28100000000,,,,Operating income increased to $28.1 billion in the third quarter
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,operating_income,actual,2025,Q3,17400000000,,,1,compared with $17.4 billion in third quarter 2025
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,operating_margin,actual,2026,Q3,13.9,,,,operating margin was 13.9%
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,revenue,actual,2026,Q3,201900000000,,,,Net sales increased 12% to $201.9 billion in the third quarter
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,revenue,actual,2025,Q3,180200000000,,,1,compared with $180.2 billion in third quarter 2025
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,net_income,actual,2026,Q3,20700000000,,,,Net income decreased to $20.7 billion in the third quarter
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,net_income,actual,2025,Q3,21200000000,,,1,compared with $21.2 billion ... in third quarter 2025
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,revenue,guidance,2026,Q4,,240000000000,247000000000,,Net sales are expected to be between $240.0 billion and $247.0 billion
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,operating_income,guidance,2026,Q4,,28500000000,33500000000,,Operating income is expected to be between $28.5 billion and $33.5 billion
+https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,operating_income,actual,2025,Q4,25000000000,,,1,compared with $25.0 billion in fourth quarter 2025
+https://www.sec.gov/Archives/edgar/data/789019/000119312526436122/msft-ex99_1.htm,revenue,actual,2027,Q1,92300000000,,,,Revenue was $92.3 billion and increased 19%
+https://www.sec.gov/Archives/edgar/data/789019/000119312526436122/msft-ex99_1.htm,operating_income,actual,2027,Q1,45900000000,,,,Operating income was $45.9 billion
+https://www.sec.gov/Archives/edgar/data/789019/000119312526436122/msft-ex99_1.htm,net_income,actual,2027,Q1,36600000000,,,,Net income was $36.6 billion ... on a GAAP basis
+https://www.sec.gov/Archives/edgar/data/789019/000119312526436122/msft-ex99_1.htm,non_gaap_net_income,actual,2027,Q1,36400000000,,,,and was $36.4 billion ... on a non-GAAP basis
+https://www.sec.gov/Archives/edgar/data/789019/000119312526436122/msft-ex99_1.htm,non_gaap_eps_diluted,actual,2027,Q1,4.89,,,,Diluted earnings per share ... was $4.89 ... on a non-GAAP basis
+https://www.sec.gov/Archives/edgar/data/789019/000119312526436122/msft-ex99_1.htm,remaining_performance_obligations,actual,2027,Q1,677000000000,,,1,"Commercial remaining performance obligation increased 73% to $677 billion: the commercial part, debatable as the KPI"
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,trips,actual,2026,Q3,4100000000,,,,Trips during the quarter grew 16% year-over-year to 4.1 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,gross_bookings,actual,2026,Q3,59800000000,,,,Gross Bookings grew 20% YoY to $59.8 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,revenue,actual,2026,Q3,14800000000,,,,Revenue grew 10% YoY to $14.8 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,operating_income,actual,2026,Q3,1400000000,,,,GAAP Income from operations grew 30% YoY to $1.4 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,net_income,actual,2026,Q3,512000000,,,1,"GAAP Net income attributable to Uber Technologies, Inc. was $512 million: attributable, where the KPI includes non-controlling interests"
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,adjusted_ebitda,actual,2026,Q3,3000000000,,,,Adjusted EBITDA grew 31% YoY to $3.0 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,non_gaap_operating_income,actual,2026,Q3,2300000000,,,,Non-GAAP Operating Income grew 38% YoY to $2.3 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,non_gaap_net_income,actual,2026,Q3,1800000000,,,,Non-GAAP Net Income grew 29% YoY to $1.8 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,non_gaap_eps_diluted,actual,2026,Q3,0.88,,,,Non-GAAP EPS grew 35% YoY to $0.88
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,free_cash_flow,actual,2026,Q3,2500000000,,,,free cash flow ... was $2.5 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,gross_bookings,guidance,2026,Q4,,63250000000,65250000000,,Gross Bookings of $63.25 billion to $65.25 billion
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,non_gaap_eps_diluted,guidance,2026,Q4,,0.95,0.99,,Non-GAAP EPS of $0.95 to $0.99
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,adjusted_ebitda,guidance,2026,Q4,,3130000000,3230000000,,Adjusted EBITDA of $3.13 billion to $3.23 billion
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/q3fy27cfocommentary.htm,revenue,actual,2027,Q3,115800000000,,,,Revenue for the third quarter was a record $115.8 billion
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/q3fy27cfocommentary.htm,revenue,guidance,2027,Q4,130000000000,,,,"Revenue is expected to be $130.0 billion, plus or minus 3%"
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/q3fy27cfocommentary.htm,non_gaap_gross_margin,guidance,2027,Q4,,71,72,,GAAP and non-GAAP gross margins are expected to be between 71.0% and 72.0%
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/q3fy27cfocommentary.htm,non_gaap_operating_expenses,guidance,2027,Q4,10700000000,,,,"GAAP and non-GAAP operating expenses are expected to be approximately $11.0 billion and $10.7 billion, respectively"
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,revenue,actual,2026,Q3,2313000000,,,,Revenue grew 96% year-over-year ... to $2.313 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,operating_income,actual,2026,Q3,1085000000,,,,GAAP income from operations of $1.085 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,operating_margin,actual,2026,Q3,47,,,,"GAAP income from operations of $1.085 billion, representing a 47% margin"
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,non_gaap_operating_income,actual,2026,Q3,1427000000,,,,Adjusted income from operations of $1.427 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,net_income,actual,2026,Q3,1128000000,,,,GAAP net income of $1.128 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,free_cash_flow,actual,2026,Q3,1216000000,,,1,"Adjusted free cash flow of $1.216 billion: an adjusted measure, debatable as the KPI"
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,revenue,guidance,2026,Q4,,2649000000,2653000000,,Revenue of between $2.649 - $2.653 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,non_gaap_operating_income,guidance,2026,Q4,,1640000000,1644000000,,Adjusted income from operations of between $1.640 - $1.644 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,revenue,guidance,2026,FY,,8530000000,8534000000,,raising our revenue guidance to between $8.530 - $8.534 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,non_gaap_operating_income,guidance,2026,FY,,5245000000,5249000000,,adjusted income from operations guidance to between $5.245 - $5.249 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,free_cash_flow,guidance,2026,FY,,4800000000,5000000000,1,adjusted free cash flow guidance to between $4.8 - $5.0 billion
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,revenue,actual,2026,Q3,1400000000,,,,record GAAP net revenue of $1.4 billion
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,revenue,actual,2025,Q3,961600000,,,1,the prior-year period's $961.6 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,revenue,guidance,2026,FY,5040000000,,,1,"$5.04 billion of adjusted net revenue: adjusted, the only revenue SoFi guides"
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,revenue,guidance,2027,FY,6400000000,,,1,2027 guidance of approximately $6.4 billion adjusted net revenue
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,adjusted_ebitda,actual,2026,Q3,469800000,,,,adjusted EBITDA increased 70% to $469.8 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,adjusted_ebitda,actual,2025,Q3,276900000,,,1,the prior year period's $276.9 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,adjusted_ebitda,guidance,2026,FY,1660000000,,,,$1.66 billion of adjusted EBITDA
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,adjusted_ebitda,guidance,2027,FY,2240000000,,,,$2.24 billion of adjusted EBITDA
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,net_income,actual,2026,Q3,241000000,,,,GAAP net income reached $241.0 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,net_income,guidance,2026,FY,840000000,,,,$840.0 million of net income
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,net_income,guidance,2027,FY,1280000000,,,,$1.28 billion of net income
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_net_income,actual,2026,Q3,243000000,,,,adjusted net income of $243.0 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_net_income,guidance,2026,FY,840000000,,,1,adjusted net income of approximately $840 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_net_income,guidance,2027,FY,1280000000,,,1,adjusted net income of approximately $1.28 billion
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_eps_diluted,guidance,2026,FY,0.61,,,1,adjusted EPS of approximately 61 cents per share: printed in cents
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,members,actual,2026,Q3,17100000,,,,bringing total members to 17.1 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,members,actual,2025,Q3,12600000,,,1,up 35% from 12.6 million at the end of the same prior year period
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,total_products,actual,2026,Q3,26700000,,,,bringing total products to nearly 26.7 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,total_products,actual,2025,Q3,18600000,,,1,up 44% from 18.6 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,total_products,guidance,2030,FY,100000000,,,1,"By 2030, the Company plans on reaching 100 million products: a long-range plan"
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,revenue,actual,2026,Q3,13400000000,,,,Third quarter revenue was $13.4 billion
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,operating_income,actual,2026,Q3,2800000000,,,,operating income was $2.8 billion
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,net_income,actual,2026,Q3,2400000000,,,,net income was $2.4 billion
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,non_gaap_gross_margin,actual,2026,Q3,56,,,,"On a non-GAAP basis, gross margin was 56%"
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,non_gaap_operating_income,actual,2026,Q3,3900000000,,,,On a non-GAAP basis ... operating income was $3.9 billion
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,non_gaap_net_income,actual,2026,Q3,3500000000,,,,On a non-GAAP basis ... net income was $3.5 billion
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,non_gaap_eps_diluted,actual,2026,Q3,2.09,,,,On a non-GAAP basis ... diluted earnings per share was $2.09
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,revenue,guidance,2026,Q4,17000000000,,,,"AMD expects revenue to be approximately $17 billion, plus or minus 3%"
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,non_gaap_gross_margin,guidance,2026,Q4,55,,,,Non-GAAP gross margin is expected to be approximately 55%
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026050596/meta-06302026xexhibit991.htm,daily_active_users,actual,2026,Q2,3600000000,,,,DAP was 3.60 billion on average for June 2026
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026050596/meta-06302026xexhibit991.htm,revenue,actual,2026,Q2,60800000000,,,,Revenue was $60.80 billion
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026050596/meta-06302026xexhibit991.htm,free_cash_flow,actual,2026,Q2,784000000,,,,free cash flow was $784 million
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026050596/meta-06302026xexhibit991.htm,revenue,guidance,2026,Q3,,61000000000,64000000000,,third quarter 2026 total revenue to be in the range of $61-64 billion
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,revenue,actual,2026,Q2,12600000000,,,,Q2 revenue of $12.6B
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,operating_margin,actual,2026,Q2,33.4,,,,operating margin was 33.4% versus 34.1% in Q2'25
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,operating_margin,actual,2026,Q2,33,,,1,operating margin was 33%: the same figure rounded
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,operating_margin,actual,2025,Q2,34.1,,,1,versus 34.1% in Q2'25
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,operating_income,actual,2026,Q2,4200000000,,,,Operating income in Q2 was $4.2B
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,revenue,guidance,2026,FY,,51000000000,51400000000,,forecasted revenue range to $51.0-$51.4B
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,operating_margin,guidance,2026,FY,31.5,,,,an operating margin of 31.5% for 2026
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,operating_margin,guidance,2026,Q3,33.2,,,,We project an operating margin of 33.2%
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,operating_margin,actual,2025,Q3,28.2,,,1,compared with 28.2% in the year ago quarter
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,operating_margin,actual,2025,FY,29.5,,,1,vs. 29.5% in 2025
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,hours_viewed,actual,2026,H1,97000000000,,,,"in the first half of 2026, our members watched more than 97 billion hours"
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,free_cash_flow,actual,2026,Q2,1500000000,,,,Free cash flow (FCF) in Q2'26 totaled $1.5B
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,free_cash_flow,actual,2025,Q2,2300000000,,,1,vs. $2.3B in Q2'25
+https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,free_cash_flow,guidance,2026,FY,12500000000,,,,we continue to expect FCF of approximately $12.5B

@@ -1,13 +1,14 @@
 """Score the model tier against documents whose facts were checked by hand.
 
 Usage:
-    python -m filings.scripts.kpi_eval [--model NAME] [--base-url URL] [-v]
+    python -m filings.scripts.kpi_eval [--split dev] [--only SET] [--out run.json]
+        [--base earlier.json] [-v]
 
 ``filings/kpis/golden/documents.csv`` lists stored documents and the KPIs
 each is asked about; ``facts.csv`` lists every fact those documents state
-for those KPIs. Each document goes through the same path as
-``kpi_propose`` (:func:`filings.kpis.proposals.candidates`), and what the
-checks keep is compared with the golden facts:
+for those KPIs. Each document goes through the same path as ``kpi_propose``
+(:func:`filings.kpis.proposals.candidates`), and what the checks keep is
+compared with the golden facts:
 
 - **precision**: kept proposals that are golden facts. A wrong one here is
   a row a reviewer has to catch.
@@ -15,9 +16,34 @@ checks keep is compared with the golden facts:
 - **model time** and requests, so a prompt or model that is more careful
   but three times slower shows as that.
 
-Use it to compare prompts (bump ``PROMPT_VERSION``), checks and models: run
-it before and after. An ``optional`` golden fact is one a document states
-loosely ("nearly 100 billion hours"); finding it or not counts for nothing.
+This is the loop the model tier is improved by:
+
+1. **Two splits.** ``dev`` documents are what a change is tuned on; ``test``
+   documents, from other companies, are only scored. A change that helps
+   dev and not test has learnt the dev documents.
+2. **Every error is named**, and the name says which layer to fix:
+
+   ============== ============================================== ===========
+   error          what happened                                  fix in
+   ============== ============================================== ===========
+   not shown      no candidate sentence held the fact            quote_pattern,
+                                                                 sentence rules
+   skipped        the model saw the sentence and passed          prompt, example
+   dropped        a check dropped a right proposal               that check
+   second value   another number for a period that has its fact  example
+   period         right number, wrong period or year             example, calendar
+   kind           a result called guidance or the reverse        example
+   sign           right number, wrong sign                       example
+   other kpi      the number is another KPI's fact               quote_pattern
+   not a fact     a part, a rate, a hypothetical, a run rate     example, check
+   ============== ============================================== ===========
+
+3. **Runs are compared.** ``--out`` saves a run; ``--base`` lists what a
+   later run fixed and what it broke, fact by fact.
+
+An ``optional`` golden fact is one a document states loosely ("nearly 100
+billion hours") or one whose measure is debatable (an adjusted free cash
+flow); finding it or not counts for nothing.
 """
 
 from __future__ import annotations
@@ -25,10 +51,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import csv
+import json
 import logging
 import os
 import sys
-from collections import defaultdict
+from collections import Counter, defaultdict
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Optional, Sequence
@@ -39,6 +66,7 @@ from dotenv import load_dotenv
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.kpis import llm
+from filings.kpis.grounding import value_in_units
 from filings.kpis.proposals import Candidate, candidates
 from filings.refresh.io import db
 from filings.scripts.kpi_propose import calendar_of, series_of, specs_of
@@ -48,6 +76,8 @@ logger = logging.getLogger(__name__)
 GOLDEN = Path(__file__).resolve().parents[1] / "kpis" / "golden"
 #: A proposal within this share of a golden amount states the same figure.
 TOLERANCE = Decimal("0.005")
+
+Fact = dict[str, str]
 
 
 def _read(path: Path) -> list[dict[str, str]]:
@@ -72,23 +102,33 @@ def period_of(candidate: Candidate) -> str:
     return f"Q{p.fiscal_quarter}" if p.fiscal_quarter else "FY"
 
 
-def matches(candidate: Candidate, fact: dict[str, str]) -> bool:
-    """The kept proposal states the golden fact: KPI, kind, period, amounts."""
+def _same_slot(candidate: Candidate, fact: Fact) -> bool:
     p = candidate.proposal
     return (
         p.kpi == fact["kpi"]
         and p.kind == fact["kind"]
         and p.fiscal_year == int(fact["fiscal_year"])
         and period_of(candidate) == fact["period"]
-        and _close(candidate.value, _number(fact["value"]))
+    )
+
+
+def _same_amount(candidate: Candidate, fact: Fact, sign: int = 1) -> bool:
+    value = None if candidate.value is None else sign * candidate.value
+    return (
+        _close(value, _number(fact["value"]))
         and _close(candidate.low, _number(fact["low"]))
         and _close(candidate.high, _number(fact["high"]))
     )
 
 
+def matches(candidate: Candidate, fact: Fact) -> bool:
+    """The kept proposal states the golden fact: KPI, kind, period, amounts."""
+    return _same_slot(candidate, fact) and _same_amount(candidate, fact)
+
+
 def score(
-    kept: Sequence[Candidate], facts: Sequence[dict[str, str]]
-) -> tuple[int, list[Candidate], list[dict[str, str]]]:
+    kept: Sequence[Candidate], facts: Sequence[Fact]
+) -> tuple[int, list[Candidate], list[Fact]]:
     """(right, wrong proposals, missed facts) for one document.
 
     Two proposals of one fact count once; an optional fact is neither a
@@ -108,37 +148,104 @@ def score(
     return right, wrong, missed
 
 
-def _describe(candidate: Candidate) -> str:
+def wrong_kind(candidate: Candidate, facts: Sequence[Fact]) -> str:
+    """Why a kept proposal is wrong, by the golden fact it comes nearest to."""
     p = candidate.proposal
-    amount = (
-        f"{candidate.low}..{candidate.high}"
-        if candidate.low is not None
-        else str(candidate.value)
-    )
-    return (
-        f"{p.kind} {p.kpi} FY{p.fiscal_year} {period_of(candidate)} {amount} "
-        f'"{p.quote[:110]}"'
-    )
+    for fact in facts:
+        if _same_slot(candidate, fact):
+            if _same_amount(candidate, fact, sign=-1):
+                return "sign"
+            return "second value"
+    for fact in facts:
+        if p.kpi == fact["kpi"] and _same_amount(candidate, fact):
+            return "kind" if p.kind != fact["kind"] else "period"
+    for fact in facts:
+        if p.kpi != fact["kpi"] and _same_amount(candidate, fact):
+            return "other kpi"
+    return "not a fact"
+
+
+def missed_kind(
+    fact: Fact,
+    found: Sequence[Candidate],
+    shown: Sequence[llm.Snippet],
+    percent: bool,
+) -> str:
+    """Why a golden fact was not kept: never shown, passed over, or dropped."""
+    for candidate in found:
+        if candidate.dropped and _same_slot(candidate, fact):
+            return f"dropped: {candidate.dropped.split(' (')[0][:48]}"
+    amounts = [a for a in map(_number, (fact["value"], fact["low"], fact["high"])) if a]
+    for snippet in shown:
+        if fact["kpi"] in snippet.kpis and all(
+            value_in_units(a, "units", snippet.text, percent) is not None
+            for a in amounts
+        ):
+            return "skipped"
+    return "not shown"
+
+
+def _key(kpi: str, kind: str, year: Any, period: str, amount: str) -> str:
+    return f"{kpi} {kind} FY{year} {period} {amount}"
+
+
+def _amount(candidate: Candidate) -> str:
+    if candidate.low is not None:
+        return f"{candidate.low:f}..{candidate.high:f}"
+    return f"{candidate.value:f}" if candidate.value is not None else "?"
+
+
+def _fact_amount(fact: Fact) -> str:
+    return fact["value"] or f"{fact['low']}..{fact['high']}"
+
+
+def compare(base: dict[str, Any], run: dict[str, Any]) -> list[str]:
+    """What ``run`` fixed and broke against ``base``, one line a fact."""
+    lines = []
+    before = {(o["url"], o["key"]): o for o in base["outcomes"]}
+    after = {(o["url"], o["key"]): o for o in run["outcomes"]}
+    for key in sorted(set(before) | set(after)):
+        was = before.get(key, {}).get("status", "absent")
+        now = after.get(key, {}).get("status", "absent")
+        if was == now:
+            continue
+        if now == "right":
+            verdict = "FIXED "
+        elif was == "right":
+            verdict = "BROKEN"
+        elif now == "absent":
+            verdict = "FIXED "  # a wrong proposal that is no longer made
+        elif was == "absent":
+            verdict = "BROKEN"  # a wrong proposal that was not made before
+        else:
+            verdict = "moved "
+        doc = key[0].rsplit("/", 1)[-1][:34]
+        lines.append(f"  {verdict} {doc:<34} {key[1]}  ({was} -> {now})")
+    return lines
 
 
 async def run(args: argparse.Namespace) -> int:
     documents = _read(GOLDEN / "documents.csv")
-    facts_by_url: dict[str, list[dict[str, str]]] = defaultdict(list)
+    facts_by_url: dict[str, list[Fact]] = defaultdict(list)
     for fact in _read(GOLDEN / "facts.csv"):
         facts_by_url[fact["source_url"]].append(fact)
+    if args.split:
+        documents = [d for d in documents if d["split"] == args.split]
     if args.only:
         documents = [d for d in documents if args.only in d["set"]]
     conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     store = BlobStore()
     model = args.model or os.getenv("KPI_LLM_MODEL") or "local"
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
-    totals: dict[str, dict[str, Any]] = defaultdict(lambda: defaultdict(int))
+    totals: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    errors: dict[str, Counter[str]] = defaultdict(Counter)
+    outcomes: list[dict[str, str]] = []
     stats: dict[str, int] = {}
     try:
         for doc in documents:
             company_id = int(doc["company_id"])
             row = await conn.fetchrow(
-                "SELECT sha256, content_type, document_type, published_date "
+                "SELECT sha256, content_type, published_date "
                 "FROM source_documents WHERE company_id = $1 AND url = $2",
                 company_id,
                 doc["source_url"],
@@ -152,6 +259,7 @@ async def run(args: argparse.Namespace) -> int:
             )
             wanted = set(doc["kpis"].split(";")) if doc["kpis"] else None
             specs = await specs_of(conn, company_id, wanted)
+            units = {spec.kpi: spec.unit for spec in specs}
             calendar = await calendar_of(conn, company_id)
             series = await series_of(conn, company_id)
             full_text = document_text(data, row["content_type"])
@@ -167,17 +275,37 @@ async def run(args: argparse.Namespace) -> int:
                 frozenset(),
                 series,
             )
+            shown = llm.snippets(full_text, specs)
             kept = [c for c in found if not c.dropped]
             facts = facts_by_url.get(doc["source_url"], [])
             right, wrong, missed = score(kept, facts)
-            # Proposals the checks dropped that were in fact golden: what
-            # the checks cost in recall.
-            lost = sum(
-                1
-                for c in found
-                if c.dropped and any(_loose(c, f) for f in facts if not f["optional"])
-            )
-            for key in (doc["set"], "ALL"):
+            url = doc["source_url"]
+            for c in wrong:
+                p = c.proposal
+                kind = wrong_kind(c, facts)
+                errors[doc["split"]][f"wrong: {kind}"] += 1
+                outcomes.append(
+                    {
+                        "url": url,
+                        "key": _key(
+                            p.kpi, p.kind, p.fiscal_year, period_of(c), _amount(c)
+                        ),
+                        "status": f"wrong: {kind}",
+                    }
+                )
+            for f in facts:
+                if f.get("optional"):
+                    continue
+                key = _key(
+                    f["kpi"], f["kind"], f["fiscal_year"], f["period"], _fact_amount(f)
+                )
+                status = "right"
+                if f in missed:
+                    kind = missed_kind(f, found, shown, units[f["kpi"]] == "percent")
+                    errors[doc["split"]][f"missed: {kind.split(':')[0]}"] += 1
+                    status = f"missed: {kind}"
+                outcomes.append({"url": url, "key": key, "status": status})
+            for key in (doc["set"], f"ALL {doc['split']}", "ALL"):
                 t = totals[key]
                 t["documents"] += 1
                 t["proposed"] += len(found)
@@ -185,25 +313,32 @@ async def run(args: argparse.Namespace) -> int:
                 t["wrong"] += len(wrong)
                 t["right"] += right
                 t["golden"] += right + len(missed)
-                t["lost"] += lost
             if args.verbose:
-                print(f"\n{row['published_date']} {doc['source_url']}")
+                print(f"\n{row['published_date']} {doc['set']} {url}")
                 for c in found:
+                    p = c.proposal
                     mark = (
-                        "DROP " + (c.dropped or "")
+                        f"DROP {c.dropped}"
                         if c.dropped
-                        else ("WRONG" if c in wrong else "ok")
+                        else (f"WRONG: {wrong_kind(c, facts)}" if c in wrong else "ok")
                     )
-                    print(f"   [{mark}] {_describe(c)}")
-                for f in missed:
+                    amount = _amount(c) if not c.dropped else str(p.value or p.low)
                     print(
-                        f"   [MISSED] {f['kind']} {f['kpi']} FY{f['fiscal_year']} "
-                        f"{f['period']} {f['value'] or f['low'] + '..' + f['high']}"
+                        f"   [{mark}] {p.kind} {p.kpi} FY{p.fiscal_year} "
+                        f'{period_of(c)} {amount} "{p.quote[:100]}"'
+                    )
+                for f in missed:
+                    kind = missed_kind(f, found, shown, units[f["kpi"]] == "percent")
+                    print(
+                        f"   [MISSED: {kind}] {f['kind']} {f['kpi']} "
+                        f"FY{f['fiscal_year']} {f['period']} {_fact_amount(f)}"
                     )
     finally:
         await conn.close()
+
+    examples = os.getenv("KPI_LLM_EXAMPLES") or llm.EXAMPLES_CSV.name
     print(
-        f"\nmodel {model}, prompt v{llm.PROMPT_VERSION}: "
+        f"\nmodel {model}, prompt v{llm.PROMPT_VERSION}, examples {examples}: "
         f"{stats.get('sentences', 0)} candidate sentences in "
         f"{stats.get('requests', 0)} requests, "
         f"{stats.get('unusable', 0)} unusable facts, {stats.get('failed', 0)} failed"
@@ -215,32 +350,36 @@ async def run(args: argparse.Namespace) -> int:
         )
     else:
         print(f"all {ask.hits} answers from the cache (no timing)")
-    header = (
+    print(
         f"{'set':<22}{'docs':>5}{'proposed':>9}{'kept':>6}{'right':>6}"
-        f"{'wrong':>6}{'golden':>7}{'precision':>10}{'recall':>8}{'lost':>6}"
+        f"{'wrong':>6}{'golden':>7}{'precision':>10}{'recall':>8}"
     )
-    print(header)
-    for key in sorted(totals, key=lambda k: (k == "ALL", k)):
+    for key in sorted(totals, key=lambda k: (k.startswith("ALL"), k)):
         t = totals[key]
         precision = (t["kept"] - t["wrong"]) / t["kept"] if t["kept"] else None
         recall = t["right"] / t["golden"] if t["golden"] else None
         print(
             f"{key:<22}{t['documents']:>5}{t['proposed']:>9}{t['kept']:>6}"
             f"{t['right']:>6}{t['wrong']:>6}{t['golden']:>7}"
-            f"{_percent(precision):>10}{_percent(recall):>8}{t['lost']:>6}"
+            f"{_percent(precision):>10}{_percent(recall):>8}"
         )
+    for split in sorted(errors):
+        listed = ", ".join(f"{n} {kind}" for kind, n in errors[split].most_common())
+        print(f"errors in {split}: {listed}")
+    result = {
+        "model": model,
+        "prompt": llm.PROMPT_VERSION,
+        "examples": examples,
+        "totals": {k: dict(v) for k, v in totals.items()},
+        "outcomes": outcomes,
+    }
+    if args.out:
+        Path(args.out).write_text(json.dumps(result, indent=1))
+    if args.base:
+        lines = compare(json.loads(Path(args.base).read_text()), result)
+        print(f"\nagainst {args.base}: {len(lines)} facts changed")
+        print("\n".join(lines))
     return 0
-
-
-def _loose(candidate: Candidate, fact: dict[str, str]) -> bool:
-    """A dropped proposal that names a golden fact's KPI, kind and period."""
-    p = candidate.proposal
-    return (
-        p.kpi == fact["kpi"]
-        and p.kind == fact["kind"]
-        and p.fiscal_year == int(fact["fiscal_year"])
-        and period_of(candidate) == fact["period"]
-    )
 
 
 def _percent(value: Optional[float]) -> str:
@@ -249,7 +388,10 @@ def _percent(value: Optional[float]) -> str:
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
+    parser.add_argument("--split", choices=("dev", "test"), help="Only this split")
     parser.add_argument("--only", help="Run the golden sets whose name contains this")
+    parser.add_argument("--out", help="Save this run's outcome, fact by fact")
+    parser.add_argument("--base", help="An earlier --out file to compare with")
     parser.add_argument("--base-url", help="Default KPI_LLM_BASE_URL")
     parser.add_argument("--model", help="Default KPI_LLM_MODEL")
     parser.add_argument("-v", "--verbose", action="store_true")

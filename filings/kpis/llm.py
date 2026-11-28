@@ -32,6 +32,7 @@ Nothing downstream depends on the cache: accepted results live in
 
 from __future__ import annotations
 
+import csv
 import hashlib
 import json
 import logging
@@ -41,6 +42,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence
 
@@ -71,6 +73,8 @@ class ModelError(Exception):
 DEFAULT_PARALLEL = 1
 
 DEFAULT_CACHE = Path.home() / ".edgar" / "_kpi_llm"
+#: Worked examples shown in every prompt: one row per mistake worth teaching.
+EXAMPLES_CSV = Path(__file__).with_name("examples.csv")
 
 #: What a figure covers: a fiscal quarter, a half year or the full year. One
 #: field, so an answer cannot name a quarter and a half at once.
@@ -130,10 +134,13 @@ class Proposal:
 
 
 #: A sentence ends at ". ", "! " or "? " before a capital, a digit, a quote
-#: or a currency sign, and at a bullet.
+#: or a currency sign.
 _SENTENCE_END = re.compile(
-    r"(?<=[.!?])[\"”’)\]]*\s+(?=[A-Z0-9\"“‘(\[$€£•●○▪■])|\s+(?=[•●○▪■]\s)"
+    r"(?<=[.!?])[\"”’)\]]*\s+(?=[A-Z0-9\"“‘(\[$€£])|\s*(?=[•●○▪■◦])"
 )
+#: A list item starts a sentence of its own, full stop before it or not:
+#: releases set their headline figures as bullets with none.
+_BULLETS = "•●○▪■◦"
 #: Words whose full stop does not end a sentence.
 _ABBREVIATION = re.compile(
     r"(?:\b(?:vs|sept?|inc|corp|co|ltd|mr|mrs|ms|dr|no|approx|est|jan|feb|mar|apr|"
@@ -147,7 +154,8 @@ def sentences(text: str) -> list[tuple[int, int]]:
     spans: list[tuple[int, int]] = []
     start = 0
     for match in _SENTENCE_END.finditer(text):
-        if _ABBREVIATION.search(text[start : match.start()]):
+        bullet = text[match.end() : match.end() + 1] in _BULLETS
+        if not bullet and _ABBREVIATION.search(text[start : match.start()]):
             continue
         if match.start() > start:
             spans.append((start, match.start()))
@@ -189,19 +197,26 @@ def snippets(
     for start, end in sentences(text):
         pieces = [(start, end)]
         if end - start > SNIPPET_CHARS:
-            windows: list[tuple[int, int]] = []
+            # No sentence end in 500 characters: cut windows around the
+            # KPIs' words, each at most the length of a long sentence.
             sentence = text[start:end]
-            for spec in kpis:
-                if not spec.pattern:
-                    continue
-                for a, b in spec.spans(sentence):
-                    lo = start + max(0, a - SNIPPET_CHARS // 2)
-                    hi = start + min(len(sentence), b + SNIPPET_CHARS // 2)
-                    if windows and lo <= windows[-1][1]:
-                        windows[-1] = (windows[-1][0], max(windows[-1][1], hi))
-                    else:
-                        windows.append((lo, hi))
-            pieces = [w for w in sorted(windows) if w[1] - w[0] <= 2 * SNIPPET_CHARS]
+            marks = sorted(
+                span for spec in kpis if spec.pattern for span in spec.spans(sentence)
+            )
+            pieces = []
+            for a, b in marks:
+                lo = start + max(0, a - SNIPPET_CHARS // 2)
+                hi = start + min(len(sentence), b + SNIPPET_CHARS // 2)
+                if (
+                    pieces
+                    and lo < pieces[-1][1]
+                    and hi - pieces[-1][0] <= SNIPPET_CHARS
+                ):
+                    pieces[-1] = (pieces[-1][0], hi)
+                elif not pieces or lo >= pieces[-1][1]:
+                    pieces.append((lo, hi))
+                else:
+                    pieces.append((pieces[-1][1], hi))
         for a, b in pieces:
             body = text[a:b].strip()
             if body in seen or not _has_number(body) or not is_prose(body):
@@ -263,6 +278,68 @@ def schema(count: int, kpis: Sequence[str]) -> dict[str, Any]:
     }
 
 
+@lru_cache(maxsize=4)
+def examples(path: Path = EXAMPLES_CSV) -> str:
+    """The worked examples of ``examples.csv`` as a block of the prompt.
+
+    Each row is an invented sentence, the answer it should get and why, and
+    names the mistake it is there to prevent. The companies and numbers are
+    made up on purpose: an example lifted from a real document leaks its
+    numbers into answers about that document, and teaches one company's
+    phrasing. A row with ``use`` 0 is kept in the file and left out of the
+    prompt, which is how an example is tried and scored.
+    """
+    if not path.exists():
+        return ""
+    with open(path, encoding="utf-8", newline="") as handle:
+        rows = [r for r in csv.DictReader(handle) if r.get("use", "1").strip() != "0"]
+    if not rows:
+        return ""
+    blocks = [
+        f'Example, a report on {r["reports_on"]}:\n'
+        f'[1] candidates: {r["candidates"]}\n'
+        f'sentence: "{r["sentence"]}"\n'
+        f'Answer: {r["answer"]}\n'
+        f'Why: {r["why"]}'
+        for r in rows
+    ]
+    return (
+        "\nExamples. They are from other companies and their KPIs are not "
+        "yours; never reuse a number from them.\n\n" + "\n\n".join(blocks) + "\n"
+    )
+
+
+#: The one example the prompt carries when ``examples.csv`` is switched off:
+#: what the answer looks like, and nothing about any mistake.
+_FORMAT_ONLY = (
+    "Answer with compact JSON on a single line, no spaces or line breaks between\n"
+    'its parts, like this answer for a sentence [4] "We ended the year with 1.25\n'
+    'million stores, and expect about 1.4 million by the end of 2027.":\n'
+    '{"facts":[{"n":4,"measure":"stores","kpi":"store_count","kind":"actual",'
+    '"year":2026,"period":"Q4","amount":[1.25],"scale":"millions"},{"n":4,'
+    '"measure":"stores","kpi":"store_count","kind":"guidance","year":2027,'
+    '"period":"Q4","amount":[1.4],"scale":"millions"}]}\n'
+)
+
+
+def _closing() -> str:
+    """How the instructions end: the worked examples, or the format alone.
+
+    ``KPI_LLM_EXAMPLES`` names another examples file, or ``none`` for no
+    examples: the baseline a set of examples is scored against.
+    """
+    configured = os.getenv("KPI_LLM_EXAMPLES")
+    if configured == "none":
+        return _FORMAT_ONLY
+    block = examples(Path(configured) if configured else EXAMPLES_CSV)
+    if not block:
+        return _FORMAT_ONLY
+    return (
+        "Answer with compact JSON on a single line, no spaces or line breaks "
+        "between\nits parts, as the examples do.\n" + block
+    )
+
+
 def instructions(company: str, kpis: Sequence[KpiSpec]) -> str:
     """The part of the prompt that is the same for every request of a company."""
     catalog = "\n".join(
@@ -316,11 +393,7 @@ Rules:
   that was replaced, is not the figure.
 - If no sentence qualifies return an empty list.
 
-Answer with compact JSON on a single line, no spaces or line breaks between
-its parts, like this answer for a sentence [4] "We ended the year with 1.25
-million stores, and expect about 1.4 million by the end of 2027.":
-{{"facts":[{{"n":4,"measure":"stores","kpi":"store_count","kind":"actual","year":2026,"period":"Q4","amount":[1.25],"scale":"millions"}},{{"n":4,"measure":"stores","kpi":"store_count","kind":"guidance","year":2027,"period":"Q4","amount":[1.4],"scale":"millions"}}]}}
-"""
+{_closing()}"""
 
 
 def prompt(
