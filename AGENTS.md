@@ -1440,14 +1440,39 @@ written from them.
 
 **Draw a test set, do not pick it.** The full run reads every year from
 2002 and every prose type, so a test set of recent releases says little
-about it. The current one (`sample-*`) is a seeded random draw of unseen
-documents, at most one per company within a type: eight releases, two
-letters, two CFO commentaries, two transcripts and one MD&A, from 2007 to
-2023. It includes documents with no fact at all (a deliveries release, an
-essay-style CEO letter), where anything kept is wrong. Label it from the
+about it. The current one (`draw3-*`) is a seeded random draw of 25 unseen
+documents, at most one per company within a type: sixteen releases, four
+letters, three CFO commentaries, one transcript and one MD&A, from 2004 to
+2025. It includes documents with no fact at all (a founders' letter on
+governance, an essay-style shareholder letter), where anything kept is
+wrong. Score a change against the code before it on the same test set
+(a worktree of the last commit): dev rose six points in the round that added
+the verifier while test stayed level, which only that comparison showed. Label it from the
 documents alone, before any model output is seen, with prior-period
 comparatives and debatable measures `optional`. A stock's year-end balance
 scores the same as Q4 or FY.
+
+**Scores are sliced.** A run prints each group of facts apart: GAAP
+results (revenue, operating income, net income, operating margin, which the
+statements already hold), non-GAAP results, operating results and guidance,
+and each document type. `shown` is candidate recall, the share of facts some
+candidate sentence held. `auto` is the share of kept facts a table of the
+company's documents prints within 1% for the same KPI and period, the facts
+that would need no review, and `auto prec` their precision.
+
+**The verifier** ([verify.py](filings/kpis/verify.py)) asks the model a
+second question about each fact the checks keep: what the marked number is,
+with the text and heading before its sentence. It answers with a short
+description (`subject`) and a class. The description is reliable and the
+class is not ("net income of the company", called "a part"), so code judges
+the description: a subject naming a segment is a part, one that does not
+name the KPI is another measure, and a class counts only where the subject
+says why. It can only drop. `KPI_LLM_VERIFY=0` or `--no-verify` turns it off.
+
+**Batches move answers.** The model reads a dozen sentences a request, and a
+sentence's answer can change with its neighbours. A change that adds or
+removes candidate sentences moves a few facts in documents it never
+touched, both ways; read those as noise, not as the change's effect.
 
 **Checks cost no model time.** Every answer is cached, so a change to a
 check, a `quote_pattern` the model is not shown, or the golden set re-scores

@@ -1,13 +1,13 @@
 company_id,kpi,label,category,unit,aggregation,anchor_label,quote_pattern,description
 0,revenue,Revenue,anchor,usd,flow,Revenue,revenues?|net sales|\bsales\b,Revenue as a release prints it; compared with XBRL revenue to check a column's period and scale (17)
 0,operating_income,Operating Income,anchor,usd,flow,Operating Income,operating (income|loss|profit)|(income|loss) from operations,GAAP operating income as printed; an anchor like revenue
-0,net_income,Net Income,anchor,usd,flow,Net Income,net (income|loss|earnings),GAAP net income as printed; an anchor like revenue
-0,operating_margin,Operating Margin,operating,percent,rate,,operating (profit )?margin|(income|loss) from operations.{0,80}\bmargin,"GAAP operating income as a share of revenue, as the company prints it"
+0,net_income,Net Income,anchor,usd,flow,Net Income,net (income|loss|earnings)|net (quarterly |annual )?profit,GAAP net income as printed; an anchor like revenue
+0,operating_margin,Operating Margin,operating,percent,rate,,"operating (profit )?margin|(income|loss) from operations.{0,80}\bmargin","GAAP operating income as a share of revenue, as the company prints it"
 0,free_cash_flow,Free Cash Flow,non_gaap,usd,flow,,free cash flow|\bFCF\b,"The company's own free cash flow measure, as printed; definitions differ by company"
 0,adjusted_ebitda,Adjusted EBITDA,non_gaap,usd,flow,,adjusted ebitda,The company's own adjusted EBITDA measure as printed
-0,non_gaap_operating_income,Non-GAAP Operating Income,non_gaap,usd,flow,,"non-gaap.{0,120}(operating income|income from operations)|(operating income|income from operations).{0,200}non-gaap|adjusted (operating income|income from operations)",
-0,non_gaap_net_income,Non-GAAP Net Income,non_gaap,usd,flow,,"non-gaap.{0,160}net (income|loss|earnings)|net (income|loss).{0,200}non-gaap|adjusted net (income|loss)",
-0,non_gaap_eps_diluted,Non-GAAP Diluted EPS,non_gaap,usd_per_share,rate,,"non-gaap.{0,400}per (diluted )?share|non-gaap\W+(fully[- ]?)?(diluted )?(eps|earnings per)|earnings per share.{0,200}non-gaap|adjusted (diluted )?(eps|earnings per share)",Per-share: never summed or derived from a year to date
+0,non_gaap_operating_income,Non-GAAP Operating Income,non_gaap,usd,flow,,"non-gaap.{0,120}(operating (income|profit)|income from operations)|(operating income|income from operations).{0,200}non-gaap|adjusted (operating income|income from operations)|adjusted basis.{0,200}(operating income|income from operations)",
+0,non_gaap_net_income,Non-GAAP Net Income,non_gaap,usd,flow,,"non-gaap.{0,160}net (income|loss|earnings)|net (income|loss).{0,200}non-gaap|adjusted net (income|loss)|adjusted basis.{0,200}net (income|loss|earnings)",
+0,non_gaap_eps_diluted,Non-GAAP Diluted EPS,non_gaap,usd_per_share,rate,,"non-gaap.{0,400}per (diluted )?share|non-gaap\W+(fully[- ]?)?(diluted )?(eps|earnings per)|non-gaap.{0,80}\beps\b|earnings per share.{0,200}non-gaap|adjusted (diluted )?(eps|earnings per share)|adjusted basis.{0,300}earnings per share",Per-share: never summed or derived from a year to date
 0,non_gaap_gross_margin,Non-GAAP Gross Margin,non_gaap,percent,rate,,"non-gaap.{0,40}gross margins?",
 7,paid_memberships,Paid Memberships,operating,count,stock,,paid (net )?(streaming )?members|paid memberships|paying members|subscribers|million paid\b,Paid memberships at end of period; Netflix stopped reporting it quarterly from Q1 2025
 7,paid_net_additions,Paid Net Membership Additions,operating,count,flow,,net (membership |subscriber )?add|paid net add,Stopped with the Q4 2024 letter

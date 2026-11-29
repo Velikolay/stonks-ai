@@ -213,6 +213,9 @@ def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
 _BULLETS = "•●○▪■◦"
 _SUB_BULLETS = "○▪◦"
 #: Heading words that say where a section is, not which part it covers.
+#: The longest bullet the heading search passes over.
+_BULLET_REACH = 400
+
 HEADING_WORDS = frozenset(
     """
     results highlights financial financials summary outlook overview guidance
@@ -257,6 +260,14 @@ def _heading_run(text: str) -> str:
     return " ".join(words) if len(words) <= 5 else ""
 
 
+def _starts_section(seg: str, heading: str) -> bool:
+    """The heading follows the end of a sentence: "... amd.com. 2011 Annual
+    Results", not "... Fiscal Year 2026 Financial Results"."""
+    before = seg[: len(seg) - len(heading)].rstrip()
+    before = re.sub(r"\s*(?:19|20)\d\d$", "", before)
+    return not before or before[-1] in ".!?:"
+
+
 def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
     """The heading and the bullet a quoted sentence sits in."""
     pos = full_text.find(quote)
@@ -274,12 +285,25 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         carry = window[marks[-1] :]
     heading = ""
     starts = marks[-8:] + ([len(window)] if first in _BULLETS else [])
+    passed = False
     for b in reversed(starts):
         seg = window[:b].rstrip()
         if not seg or seg[-1] in ".!?;:%)" or seg[-1].isdigit():
             continue
         heading = _heading_run(seg)
-        break
+        if heading and passed and not _starts_section(seg, heading):
+            # Past a run of bullets, a capitalized tail is more often the
+            # document's title ("... Announces Third Quarter Fiscal Year
+            # 2026 Financial Results and Quarterly Dividend") than a heading.
+            heading = ""
+            break
+        before = [m for m in marks if m < b]
+        if heading or not before or b - before[-1] > _BULLET_REACH:
+            break
+        passed = True
+        # The text before is a bullet that ends without a full stop ("• AMD
+        # revenue $6.57 billion, flat year-over-year"): the heading is above
+        # the run.
     return Setting(
         heading,
         carry,
@@ -808,16 +832,29 @@ _A_YEAR = re.compile(
 )
 
 
-def year_as_quarter(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+#: A heading over a run of bullets that are the year's: "2011 Annual
+#: Results", "Full Year Highlights", "Fiscal Year 2017".
+_YEAR_HEADING = re.compile(r"\b(?:annual|full[- ]year|fiscal year|year[- ]end)\b", re.I)
+
+
+def year_as_quarter(
+    proposal: llm.Proposal, spec: llm.KpiSpec, where: Setting = Setting()
+) -> Optional[str]:
     """Why a quarter's figure is the year's, or None.
 
-    A sentence that names a year and no quarter states the year's figure.
+    A sentence that names a year and no quarter states the year's figure,
+    and so does a bullet under a heading that names the year and no quarter.
     """
     if proposal.fiscal_quarter is None or proposal.kind != "actual":
         return None
-    if _A_QUARTER.search(proposal.quote) or not _A_YEAR.search(proposal.quote):
+    if _A_QUARTER.search(proposal.quote):
         return None
-    return "a full-year figure taken for a quarter"
+    if _A_YEAR.search(proposal.quote):
+        return "a full-year figure taken for a quarter"
+    heading = where.heading
+    if heading and _YEAR_HEADING.search(heading) and not _A_QUARTER.search(heading):
+        return f'a full-year figure taken for a quarter: under the heading "{heading}"'
+    return None
 
 
 def problem(
@@ -832,7 +869,7 @@ def problem(
         forecast_as_result(proposal, spec)
         or not_a_period(proposal, spec)
         or year_to_date(proposal, spec)
-        or year_as_quarter(proposal, spec)
+        or year_as_quarter(proposal, spec, where)
         or a_change(proposal, spec)
         or wrong_basis(proposal, spec, where)
         or another_kpis(proposal, spec, others)

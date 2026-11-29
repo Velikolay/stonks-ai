@@ -46,7 +46,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence
 
-from .grounding import is_prose, number_in_quote, scaled_numbers
+from .grounding import is_prose, number_in_quote, number_spans, scaled_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +56,9 @@ PROMPT_VERSION = 5
 #: The longest sentence sent whole; a longer one is cut to windows around
 #: the words that name a KPI.
 SNIPPET_CHARS = 500
+#: How far after a KPI's name, in a sentence too long to send whole, its
+#: number may be printed and still be shown.
+LONG_REACH = 700
 #: Text shown before a sentence, where its period or section is often said.
 CONTEXT_CHARS = 160
 #: Sentences per request. The answer is at most two facts a sentence.
@@ -173,6 +176,33 @@ _FORWARD = re.compile(
 )
 
 
+#: Where a bullet's own words end and a table run into it begins: a figure
+#: followed by a capitalized word, or by a footnote number and one.
+_TABLE_AFTER = re.compile(r"\s+(?:\d{1,2}\s+)?(?=[A-Z])")
+
+
+def bullet_head(text: str) -> Optional[str]:
+    """A bullet's own sentence, when the text of a table follows it unbroken.
+
+    "•Adjusted EBITDA of $975 million to $1.025 billion 1 Financial and
+    Operational Highlights for Second Quarter 2023 Three Months Ended ..."
+    is a bullet the page set above a table; the bullet is the text up to the
+    first figure that a capitalized word follows. None when no such figure
+    leaves a sentence.
+    """
+    for _, end, number, scale in number_spans(text):
+        tail = text[end:]
+        suffix = re.match(
+            r"\s*(?:million|billion|thousand|percent|%)\b|\s*%", tail, re.I
+        )
+        stop = end + (suffix.end() if suffix else 0)
+        if not number or not _TABLE_AFTER.match(text, stop):
+            continue
+        head = text[:stop].strip()
+        return head if is_prose(head) else None
+    return None
+
+
 def _has_number(text: str) -> bool:
     return any(number != 0 for number, _ in scaled_numbers(text))
 
@@ -244,6 +274,12 @@ def snippets(
             for a, b in marks:
                 lo = start + max(0, a - SNIPPET_CHARS // 2)
                 hi = start + min(len(sentence), b + SNIPPET_CHARS // 2)
+                # "Non-GAAP net income for the twelve months ..., which
+                # excludes [400 characters of items], was $303.3 million":
+                # the window reaches the KPI's first number after its name.
+                after = [e for s_, e, n, _ in number_spans(sentence) if s_ >= b and n]
+                if after and start + after[0] > hi and after[0] - a <= LONG_REACH:
+                    hi = start + min(len(sentence), after[0] + 40)
                 if (
                     pieces
                     and lo < pieces[-1][1]
@@ -256,6 +292,8 @@ def snippets(
                     pieces.append((pieces[-1][1], hi))
         for a, b in pieces:
             body = text[a:b].strip()
+            if body and not is_prose(body) and body[0] in _BULLETS:
+                body = bullet_head(body) or body
             if body in seen or not _has_number(body) or not is_prose(body):
                 continue
             ahead = bool(_FORWARD.search(body))

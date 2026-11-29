@@ -216,6 +216,9 @@ _SMALL_WORDS = frozenset(
 _RECONCILIATION = re.compile(r"\b(?:add|less|plus|deduct|minus):", re.I)
 #: Numbers in a row, with no small word between them, that make a table.
 _TABLE_RUN = 4
+_BULLET_MARKS = "•●○▪■◦"
+#: The most tokens a bullet set as a bare label and figures has.
+_SHORT_BULLET = 16
 
 
 def is_prose(quote: str) -> bool:
@@ -249,7 +252,13 @@ def is_prose(quote: str) -> bool:
             run += 1
             if run >= _TABLE_RUN:
                 return False
-    return small >= max(1, len(words) / 8)
+    if small >= max(1, len(words) // 8):
+        return True
+    # A short bullet is set as a label and its figures, with no small word:
+    # "• AMD revenue $6.57 billion, flat year-over-year", "• Annual
+    # operating margin: About 60%".
+    bullet = (quote or "").lstrip()[:1] in _BULLET_MARKS
+    return bullet and len(tokens) <= _SHORT_BULLET and len(numbers) <= 3
 
 
 def grounded(

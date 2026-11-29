@@ -339,3 +339,47 @@ def test_a_years_figure_is_not_a_quarters():
     quote = "During the year ended December 31, 2019, we spent $23.5 billion on capex."
     assert "full-year" in problem(_period_fact(quote, "23.5", 4), REVENUE, "Acme")
     assert problem(_period_fact(quote, "23.5", None), REVENUE, "Acme") is None
+
+
+def test_a_bullet_under_a_year_heading_is_the_years():
+    from filings.kpis.clauses import Setting, year_as_quarter
+
+    quote = "• Net income of $491 million, EPS $0.66, operating income $368 million"
+    fact = _fact(quote, "491", "millions")
+    assert year_as_quarter(fact, REVENUE, Setting(heading="Annual Results"))
+    assert (
+        year_as_quarter(fact, REVENUE, Setting(heading="Fourth Quarter Results"))
+        is None
+    )
+    assert (
+        year_as_quarter(
+            fact, REVENUE, Setting(heading="Fourth Quarter and Annual Results")
+        )
+        is None
+    )
+    assert year_as_quarter(fact, REVENUE) is None
+
+
+def test_past_a_run_of_bullets_a_title_is_not_a_heading():
+    from filings.kpis.clauses import setting
+
+    title = (
+        "Broadcom Inc. Announces Third Quarter Fiscal Year 2026 Financial Results and "
+        "Quarterly Dividend •Revenue of $29.6 billion for the third quarter, up 86 "
+        "percent from the prior year period •GAAP operating income of $16.0 billion "
+        "for the third quarter"
+    )
+    assert (
+        setting(
+            title, "•GAAP operating income of $16.0 billion for the third quarter"
+        ).heading
+        == ""
+    )
+    section = (
+        "Reconciliations are on our website. 2011 Annual Results • AMD revenue $6.57 "
+        "billion, flat year-over-year • Net income of $491 million, EPS $0.66"
+    )
+    assert (
+        setting(section, "• Net income of $491 million, EPS $0.66").heading
+        == "Annual Results"
+    )

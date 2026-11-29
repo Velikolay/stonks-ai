@@ -20,6 +20,11 @@ The checks, in order:
    run-rate figure, or a figure on the other GAAP basis.
 5. **The amount fits the series.** A result is within a factor of five of
    some value its KPI holds within two years, when it holds any.
+
+What every check keeps is then put to the model once more, one number at a
+time (:mod:`filings.kpis.verify`): what the number is, read with the text and
+heading before its sentence. That is the one judgement here that is not
+deterministic, and it can only drop.
 """
 
 from __future__ import annotations
@@ -32,6 +37,7 @@ from typing import Optional, Sequence
 from filings.fiscal_periods import FiscalCalendar
 
 from . import clauses, llm
+from . import verify as verifier
 from .grounding import grounded, number_in_quote, value_in_units
 
 #: A document reports on a quarter that ended at most this long before it.
@@ -195,6 +201,7 @@ def candidates(
     table_results: frozenset[tuple[str, int, int]] = frozenset(),
     series: Optional[Series] = None,
     aliases: Sequence[str] = (),
+    verify: Optional[bool] = None,
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 
@@ -203,8 +210,10 @@ def candidates(
     model is shown the KPI's forward-looking sentences only, and a result it
     proposes all the same is dropped: the table's figure is exact and wins.
     ``aliases`` are other names of the company, its tickers: "MCO revenue"
-    is Moody's revenue, not a part of it.
+    is Moody's revenue, not a part of it. ``verify`` asks the model again
+    about each proposal the checks kept; None reads ``KPI_LLM_VERIFY``.
     """
+    asking = verifier.enabled() if verify is None else verify
     reported = reported_period(calendar, published)
     covered = frozenset(
         kpi
@@ -242,6 +251,12 @@ def candidates(
             if text_sentences is None:
                 text_sentences = [full_text[a:b] for a, b in llm.sentences(full_text)]
             why = stated_year_to_date(p, spec, text_sentences)
+            if why:
+                candidate = Candidate(p, None, None, None, why)
+        if candidate.dropped is None and asking:
+            why = verifier.verify(
+                ask, company, p, spec, full_text, document_period, stats
+            )
             if why:
                 candidate = Candidate(p, None, None, None, why)
         out.append(candidate)

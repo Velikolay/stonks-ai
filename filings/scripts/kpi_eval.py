@@ -46,6 +46,21 @@ This is the loop the model tier is improved by:
    about in forward-looking sentences only, and that quarter's results of
    it are left out of the score, since the table's figure wins anyway.
 
+5. **Scores are sliced.** One blended number hides where the tier fails,
+   so the run also prints each **group** of facts and each document type:
+
+   - *GAAP results*: revenue, operating income, net income and operating
+     margin, which the statements already hold. A model's figure for one
+     adds nothing where XBRL has it.
+   - *non-GAAP results* and *operating results*: what only documents state.
+   - *guidance*: forecasts, of any KPI.
+
+   ``shown`` is candidate recall: the share of golden facts some candidate
+   sentence held, whatever the model then did with it. ``auto`` is the share
+   of kept facts a table of the company's documents prints for the same KPI
+   and period, within 1% (:func:`corroborated`): the facts that need no
+   review. ``auto prec`` is the precision of those alone.
+
 An ``optional`` golden fact is one a document states loosely ("nearly 100
 billion hours") or one whose measure is debatable (an adjusted free cash
 flow); finding it or not counts for nothing.
@@ -87,8 +102,25 @@ logger = logging.getLogger(__name__)
 GOLDEN = Path(__file__).resolve().parents[1] / "kpis" / "golden"
 #: A proposal within this share of a golden amount states the same figure.
 TOLERANCE = Decimal("0.005")
+#: Prose rounds what a table prints: "$3.2 billion" beside 3,213 million.
+CORROBORATION = Decimal("0.01")
 
 Fact = dict[str, str]
+
+#: Results the statements hold: the anchors, and what follows from them.
+STATEMENT_CATEGORIES = frozenset({"anchor"})
+DERIVED_FROM_STATEMENTS = frozenset({"operating_margin"})
+GROUPS = ("GAAP results", "non-GAAP results", "operating results", "guidance")
+
+
+def group_of(kpi: str, kind: str, categories: dict[str, str]) -> str:
+    """The slice a fact is scored in."""
+    if kind == "guidance":
+        return "guidance"
+    category = categories.get(kpi, "")
+    if category in STATEMENT_CATEGORIES or kpi in DERIVED_FROM_STATEMENTS:
+        return "GAAP results"
+    return "non-GAAP results" if category == "non_gaap" else "operating results"
 
 
 def _read(path: Path) -> list[dict[str, str]]:
@@ -132,6 +164,17 @@ def _same_amount(candidate: Candidate, fact: Fact, sign: int = 1) -> bool:
         and _close(candidate.low, _number(fact["low"]))
         and _close(candidate.high, _number(fact["high"]))
     )
+
+
+def corroborated(candidate: Candidate, known: dict[tuple, Decimal]) -> bool:
+    """A table prints this result for the same KPI and period, within 1%."""
+    p = candidate.proposal
+    if p.kind != "actual" or candidate.value is None or p.fiscal_half:
+        return False
+    table = known.get((p.kpi, p.fiscal_year, p.fiscal_quarter))
+    if table is None or table == 0:
+        return False
+    return abs(candidate.value - table) <= CORROBORATION * abs(table)
 
 
 def matches(candidate: Candidate, fact: Fact) -> bool:
@@ -264,6 +307,7 @@ async def run(args: argparse.Namespace) -> int:
     model = args.model or os.getenv("KPI_LLM_MODEL") or "local"
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
     totals: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+    sliced: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     errors: dict[str, Counter[str]] = defaultdict(Counter)
     outcomes: list[dict[str, str]] = []
     stats: dict[str, int] = {}
@@ -271,7 +315,7 @@ async def run(args: argparse.Namespace) -> int:
         for doc in documents:
             company_id = int(doc["company_id"])
             row = await conn.fetchrow(
-                "SELECT sha256, content_type, published_date "
+                "SELECT sha256, content_type, published_date, document_type "
                 "FROM source_documents WHERE company_id = $1 AND url = $2",
                 company_id,
                 doc["source_url"],
@@ -292,12 +336,21 @@ async def run(args: argparse.Namespace) -> int:
             wanted = set(doc["kpis"].split(";")) if doc["kpis"] else None
             specs = await specs_of(conn, company_id, wanted)
             units = {spec.kpi: spec.unit for spec in specs}
+            categories = {
+                r["kpi"]: r["category"]
+                for r in await conn.fetch(
+                    "SELECT DISTINCT ON (kpi) kpi, category FROM kpi_definitions "
+                    "WHERE company_id IN (0, $1) ORDER BY kpi, company_id DESC",
+                    company_id,
+                )
+            }
             calendar = await calendar_of(conn, company_id)
             series = await series_of(conn, company_id)
             tables: frozenset[tuple[str, int, int]] = frozenset()
             covered: set[str] = set()
+            known = await _corroborating(conn, company_id)
             if args.production:
-                tables = table_results(await _corroborating(conn, company_id))
+                tables = table_results(known)
                 reported = reported_period(calendar, row["published_date"])
                 covered = {
                     kpi
@@ -317,6 +370,7 @@ async def run(args: argparse.Namespace) -> int:
                 tables,
                 series,
                 aliases=aliases,
+                verify=not args.no_verify,
             )
             shown = llm.snippets(full_text, specs, frozenset(covered))
             kept = [c for c in found if not c.dropped]
@@ -330,6 +384,15 @@ async def run(args: argparse.Namespace) -> int:
             ]
             right, wrong, missed = score(kept, facts)
             url = doc["source_url"]
+            doc_type = f"type: {row['document_type']}"
+            slices: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+            for c in kept:
+                group = group_of(c.proposal.kpi, c.proposal.kind, categories)
+                slices[group]["kept"] += 1
+                slices[group]["wrong"] += c in wrong
+                if corroborated(c, known):
+                    slices[group]["auto"] += 1
+                    slices[group]["auto_wrong"] += c in wrong
             for c in wrong:
                 p = c.proposal
                 kind = wrong_kind(c, facts)
@@ -341,6 +404,8 @@ async def run(args: argparse.Namespace) -> int:
                             p.kpi, p.kind, p.fiscal_year, period_of(c), _amount(c)
                         ),
                         "status": f"wrong: {kind}",
+                        "group": group_of(p.kpi, p.kind, categories),
+                        "type": row["document_type"],
                     }
                 )
             for f in facts:
@@ -350,11 +415,24 @@ async def run(args: argparse.Namespace) -> int:
                     f["kpi"], f["kind"], f["fiscal_year"], f["period"], _fact_amount(f)
                 )
                 status = "right"
+                group = group_of(f["kpi"], f["kind"], categories)
+                slices[group]["golden"] += 1
                 if f in missed:
                     kind = missed_kind(f, found, shown, units[f["kpi"]] == "percent")
                     errors[doc["split"]][f"missed: {kind.split(':')[0]}"] += 1
                     status = f"missed: {kind}"
-                outcomes.append({"url": url, "key": key, "status": status})
+                    slices[group]["unshown"] += kind == "not shown"
+                else:
+                    slices[group]["right"] += 1
+                outcomes.append(
+                    {
+                        "url": url,
+                        "key": key,
+                        "status": status,
+                        "group": group,
+                        "type": row["document_type"],
+                    }
+                )
             for key in (doc["set"], f"ALL {doc['split']}", "ALL"):
                 t = totals[key]
                 t["documents"] += 1
@@ -363,6 +441,14 @@ async def run(args: argparse.Namespace) -> int:
                 t["wrong"] += len(wrong)
                 t["right"] += right
                 t["golden"] += right + len(missed)
+            sliced[doc_type]["documents"] += 1
+            for group, counts in slices.items():
+                names = [group, doc_type]
+                if group != "GAAP results":
+                    names.append("all but GAAP results")
+                for name in names:
+                    for field, n in counts.items():
+                        sliced[name][field] += n
             if args.verbose:
                 print(f"\n{row['published_date']} {doc['set']} {url}")
                 for c in found:
@@ -393,6 +479,7 @@ async def run(args: argparse.Namespace) -> int:
         f"{mode}: "
         f"{stats.get('sentences', 0)} candidate sentences in "
         f"{stats.get('requests', 0)} requests, "
+        f"{stats.get('verified', 0)} kept facts asked about again, "
         f"{stats.get('unusable', 0)} unusable facts, {stats.get('failed', 0)} failed"
     )
     if ask.misses:
@@ -415,6 +502,29 @@ async def run(args: argparse.Namespace) -> int:
             f"{t['right']:>6}{t['wrong']:>6}{t['golden']:>7}"
             f"{_percent(precision):>10}{_percent(recall):>8}"
         )
+    print(
+        f"\n{'slice':<24}{'docs':>5}{'kept':>6}{'right':>6}{'wrong':>6}"
+        f"{'golden':>7}{'precision':>10}{'recall':>8}{'shown':>7}"
+        f"{'auto':>6}{'auto prec':>10}"
+    )
+    order = [*GROUPS, "all but GAAP results", *sorted(k for k in sliced if ":" in k)]
+    for key in order:
+        if key not in sliced:
+            continue
+        t = sliced[key]
+        precision = (t["kept"] - t["wrong"]) / t["kept"] if t["kept"] else None
+        recall = t["right"] / t["golden"] if t["golden"] else None
+        shown = (t["golden"] - t["unshown"]) / t["golden"] if t["golden"] else None
+        auto = t["auto"] / t["kept"] if t["kept"] else None
+        auto_precision = (
+            (t["auto"] - t["auto_wrong"]) / t["auto"] if t["auto"] else None
+        )
+        print(
+            f"{key:<24}{t['documents'] or '':>5}{t['kept']:>6}{t['right']:>6}"
+            f"{t['wrong']:>6}{t['golden']:>7}{_percent(precision):>10}"
+            f"{_percent(recall):>8}{_percent(shown):>7}"
+            f"{_percent(auto):>6}{_percent(auto_precision):>10}"
+        )
     for split in sorted(errors):
         listed = ", ".join(f"{n} {kind}" for kind, n in errors[split].most_common())
         print(f"errors in {split}: {listed}")
@@ -423,6 +533,7 @@ async def run(args: argparse.Namespace) -> int:
         "prompt": llm.PROMPT_VERSION,
         "examples": examples,
         "totals": {k: dict(v) for k, v in totals.items()},
+        "slices": {k: dict(v) for k, v in sliced.items()},
         "outcomes": outcomes,
     }
     if args.out:
@@ -446,6 +557,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--production",
         action="store_true",
         help="Run as kpi_propose does: tables win where they print the result",
+    )
+    parser.add_argument(
+        "--no-verify",
+        action="store_true",
+        help="Skip the second question about each kept proposal",
     )
     parser.add_argument("--out", help="Save this run's outcome, fact by fact")
     parser.add_argument("--base", help="An earlier --out file to compare with")

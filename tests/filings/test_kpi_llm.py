@@ -23,6 +23,8 @@ from filings.scripts.kpi_eval import (
     GOLDEN,
     _read,
     compare,
+    corroborated,
+    group_of,
     missed_kind,
     score,
     wrong_kind,
@@ -340,6 +342,32 @@ def test_eval_scores_right_wrong_and_missed_and_ignores_optional_facts():
     assert [f["kpi"] for f in missed] == ["free_cash_flow"]
 
 
+def test_a_result_a_table_prints_within_rounding_is_corroborated():
+    known = {
+        ("revenue", 2026, 3): Decimal(3_213_000_000),
+        ("revenue", 2026, None): Decimal(12e9),
+    }
+    assert corroborated(_kept("revenue", 3_200_000_000), known)
+    assert not corroborated(_kept("revenue", 3_100_000_000), known)
+    assert not corroborated(_kept("revenue", 3_200_000_000, quarter=2), known)
+    assert corroborated(_kept("revenue", 12e9, quarter=None), known)
+    # A forecast has no table to agree with.
+    assert not corroborated(_kept("revenue", 3_213_000_000, kind="guidance"), known)
+
+
+def test_facts_are_scored_in_groups():
+    categories = {
+        "revenue": "anchor",
+        "free_cash_flow": "non_gaap",
+        "trips": "operating",
+    }
+    assert group_of("revenue", "actual", categories) == "GAAP results"
+    assert group_of("operating_margin", "actual", categories) == "GAAP results"
+    assert group_of("free_cash_flow", "actual", categories) == "non-GAAP results"
+    assert group_of("trips", "actual", categories) == "operating results"
+    assert group_of("revenue", "guidance", categories) == "guidance"
+
+
 def test_the_golden_set_is_well_formed():
     documents = _read(GOLDEN / "documents.csv")
     urls = {d["source_url"] for d in documents}
@@ -418,6 +446,56 @@ def test_a_statement_flattened_into_text_is_not_prose():
         "Margins moved with F/X.",
         "Revenue of $5 billion was noted by J. Smith today.",
     ]
+
+
+def test_a_short_bullet_of_a_label_and_figures_is_prose():
+    assert is_prose("• AMD revenue $6.57 billion, flat year-over-year")
+    assert is_prose("• Annual operating margin: About 60%;")
+    assert is_prose(
+        "Non-GAAP EPS was $0.12, calculated using 748 million fully diluted shares."
+    )
+    # Not a row of a table that starts with a bullet.
+    assert not is_prose("• Revenue $ 446,357 Growth 31%")
+    assert not is_prose("Normalized 0.82 0.87 0.73 0.67 3.59")
+
+
+def test_a_bullet_ends_where_a_table_runs_into_it():
+    text = (
+        "For Q3 2023, we anticipate: •Adjusted EBITDA of $975 million to $1.025 "
+        "billion 1 Financial and Operational Highlights for Second Quarter 2023 Three "
+        "Months Ended June 30, (In millions, except percentages) 2022 2023 % Change "
+        "Revenue $ 8,073 $ 9,230 14 % Income (loss) from operations $ (713) $ 326"
+    )
+    ebitda = llm.KpiSpec(
+        "adjusted_ebitda", "Adjusted EBITDA", "usd", "flow", pattern="adjusted ebitda"
+    )
+    (found,) = llm.snippets(text, [ebitda])
+    assert found.text == "•Adjusted EBITDA of $975 million to $1.025 billion"
+    assert llm.bullet_head(
+        "• Adjusted EPS, diluted of $0.02 Q1 2022 Financial Summary"
+    ) == ("• Adjusted EPS, diluted of $0.02")
+
+
+def test_a_long_sentence_shows_the_kpis_number_far_after_its_name():
+    items = ", ".join(
+        f"a non-recurring {kind} charge against cost of revenue"
+        for kind in "royalty warranty insurance termination restructuring tax legal "
+        "inventory severance".split()
+    )
+    text = (
+        f"Non-GAAP net income for the twelve months, which excludes {items}, "
+        "was $303.3 million, or $0.53 per diluted share."
+    )
+    net = llm.KpiSpec(
+        "non_gaap_net_income",
+        "Non-GAAP Net Income",
+        "usd",
+        "flow",
+        pattern="non-gaap.{0,160}net income",
+    )
+    assert len(text) > llm.SNIPPET_CHARS
+    (found,) = llm.snippets(text, [net])
+    assert "$303.3 million" in found.text
 
 
 def test_a_year_is_not_an_amount():

@@ -137,18 +137,36 @@ def _parse_int(value: Optional[str], row_num: int, column: str) -> int:
         ) from e
 
 
-def _read_csv(path: Path) -> List[tuple[int, Dict[str, str]]]:
-    """Read a CSV into (row_number, row) pairs, skipping fully blank lines."""
+def _read_csv(path: Path, strict: bool = False) -> List[tuple[int, Dict[str, str]]]:
+    """Read a CSV into (row_number, row) pairs, skipping fully blank lines.
+
+    ``strict`` refuses a row with more fields than the header. The KPI CSVs
+    are read that way: their patterns are regular expressions, and an
+    unquoted ``{0,80}`` splits one into two columns.
+    """
     if not path.is_file():
         raise SeedError(f"CSV not found: {path}")
 
     with open(path, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
-        return [
+        rows = [
             (row_num, row)
             for row_num, row in enumerate(reader, start=2)
-            if any((value or "").strip() for value in row.values())
+            if any(
+                (value or "").strip()
+                for value in row.values()
+                if isinstance(value, str)
+            )
         ]
+    for row_num, row in rows if strict else ():
+        if None in row:
+            # An unquoted comma ("operations.{0,80}\bmargin") shifts every
+            # later column; the row would load with half a pattern.
+            raise SeedError(
+                f"{path.name} row {row_num}: more fields than the header has; "
+                "quote any field that contains a comma"
+            )
+    return rows
 
 
 def _require(row: Dict[str, str], fields: Sequence[str], row_num: int) -> None:
@@ -357,7 +375,7 @@ def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
 def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
     """Parse the KPI catalog: one row per KPI, company 0 for a global one."""
     parsed = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _read_csv(path, strict=True):
         _require(
             row,
             ["company_id", "kpi", "label", "category", "unit", "aggregation"],
@@ -405,7 +423,7 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
     import re
 
     parsed = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _read_csv(path, strict=True):
         _require(row, ["id", "company_id", "kpi", "row_pattern"], row_num)
         for column in ("row_pattern", "path_pattern"):
             pattern = _optional(row.get(column))
@@ -445,7 +463,7 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
 def parse_kpi_fact_rows(path: Path = KPI_FACTS_CSV) -> List[dict]:
     """Parse extracted KPI facts and guidance; each needs its source and quote."""
     parsed = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _read_csv(path, strict=True):
         _require(
             row,
             [
