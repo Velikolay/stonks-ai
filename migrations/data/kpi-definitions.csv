@@ -39,3 +39,4 @@ company_id,kpi,label,category,unit,aggregation,anchor_label,quote_pattern,descri
 2,paid_subscriptions,Paid Subscriptions,engagement,count,stock,,paid subscriptions,"Paid subscriptions across Google's consumer services (YouTube, Google One), as a release states them; an 'over' figure is a floor"
 2,gemini_app_monthly_active_users,Gemini App Monthly Active Users,engagement,count,average,,gemini app,"Monthly active users of the Gemini app, as a release states them; an 'over' figure is a floor"
 2,api_tokens_per_minute,API Tokens per Minute,engagement,count,average,,tokens per minute,"Tokens Alphabet's first-party models process per minute through direct API use, as a release states them"
+9,daily_active_users,Family Daily Active People,engagement,count,average,,family daily active|daily active|\bDAUs?\b|\bDAP\b,"Daily active people across Meta's family of apps (DAP), averaged over the last month of the quarter"

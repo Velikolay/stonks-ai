@@ -90,8 +90,8 @@ _YEAR = re.compile(r"(?:19|20)\d\d")
 _MONEY = ("$", "€", "£", "¥")
 
 
-def scaled_numbers(text: str) -> list[tuple[Decimal, Optional[Decimal]]]:
-    """Each number of ``text`` with the scale printed after it, if any."""
+def number_spans(text: str) -> list[tuple[int, int, Decimal, Optional[Decimal]]]:
+    """Each number of ``text``: where it is printed, its value and its scale."""
     out = []
     for match in _WORD_NUMBER.finditer(text or ""):
         scale = (
@@ -99,7 +99,9 @@ def scaled_numbers(text: str) -> list[tuple[Decimal, Optional[Decimal]]]:
             if match.group(2)
             else SCALES["millions"] if match.group(3) else SCALES["thousands"]
         )
-        out.append((Decimal(_WORDS[match.group(1).lower()]), scale))
+        out.append(
+            (match.start(), match.end(), Decimal(_WORDS[match.group(1).lower()]), scale)
+        )
     for match in _NUMBER.finditer(text or ""):
         try:
             number = Decimal(match.group().replace(",", ""))
@@ -124,8 +126,13 @@ def scaled_numbers(text: str) -> list[tuple[Decimal, Optional[Decimal]]]:
                     else SCALES["thousands"] if suffix.group(3) else _PERCENT
                 )
             )
-        out.append((number, scale))
-    return out
+        out.append((match.start(), match.end(), number, scale))
+    return sorted(out, key=lambda span: span[0])
+
+
+def scaled_numbers(text: str) -> list[tuple[Decimal, Optional[Decimal]]]:
+    """Each number of ``text`` with the scale printed after it, if any."""
+    return [(number, scale) for _, _, number, scale in number_spans(text)]
 
 
 def _close(a: Decimal, b: Decimal) -> bool:
@@ -146,8 +153,20 @@ def value_in_units(
     quote is only ever a percent KPI's value, and a percent KPI's value is
     never an amount ("revenue of $51.1B, or growth of 13%").
     """
+    found = locate(value, scale, quote, percent)
+    return found[1] if found else None
+
+
+def locate(
+    value: Decimal, scale: str, quote: str, percent: bool = False
+) -> Optional[tuple[int, Decimal]]:
+    """Where in the quote ``value`` is printed, and its value in units.
+
+    The rules are :func:`value_in_units`'s; the position is the number's
+    first character.
+    """
     sign = -1 if value < 0 else 1
-    for number, printed_scale in scaled_numbers(quote):
+    for start, _, number, printed_scale in number_spans(quote):
         if number == 0:
             continue
         is_percent = printed_scale is _PERCENT
@@ -156,11 +175,11 @@ def value_in_units(
         if printed_scale is None or is_percent:
             if _close(abs(value), number):
                 multiplier = Decimal(1) if percent else SCALES.get(scale, Decimal(1))
-                return value * multiplier
+                return start, value * multiplier
             continue
         printed = number * printed_scale
         if any(_close(abs(value) * m, printed) for m in SCALES.values()):
-            return sign * printed
+            return start, sign * printed
     return None
 
 
@@ -179,6 +198,7 @@ _SMALL_WORDS = frozenset(
 )
 
 
+_RECONCILIATION = re.compile(r"\b(?:add|less|plus|deduct|minus):", re.I)
 #: Numbers in a row, with no small word between them, that make a table.
 _TABLE_RUN = 4
 
@@ -199,6 +219,10 @@ def is_prose(quote: str) -> bool:
     words = [t for t in tokens if re.search(r"[A-Za-z]{2,}", t)]
     numbers = [t for t in tokens if _NUMBER.search(t) and t not in words]
     if len(words) < 4 or len(numbers) > len(words) / 2:
+        return False
+    if len(numbers) >= 3 and _RECONCILIATION.search(quote or ""):
+        # "Net income $ 1,128,012 Add: stock-based compensation 318,889":
+        # the lines of a reconciliation table.
         return False
     small = run = 0
     counted = set(numbers)

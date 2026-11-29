@@ -15,7 +15,10 @@ The checks, in order:
    not "paid subscriptions").
 3. **The period is possible.** A result's period had ended when the
    document came out, and guidance is for a period that had not.
-4. **The amount fits the series.** A result is within a factor of five of
+4. **The sentence allows it** (:mod:`filings.kpis.clauses`): the number is
+   not a part of the KPI, a forecast taken for a result, a trailing or
+   run-rate figure, or a figure on the other GAAP basis.
+5. **The amount fits the series.** A result is within a factor of five of
    some value its KPI holds within two years, when it holds any.
 """
 
@@ -28,7 +31,7 @@ from typing import Optional, Sequence
 
 from filings.fiscal_periods import FiscalCalendar
 
-from . import llm
+from . import clauses, llm
 from .grounding import grounded, value_in_units
 
 #: A document reports on a quarter that ended at most this long before it.
@@ -147,6 +150,7 @@ def check(
     published: date,
     calendar: Optional[FiscalCalendar],
     series: Optional[Series] = None,
+    company: str = "",
 ) -> Candidate:
     """The proposal with its amounts read from its quote, or why it is dropped."""
     percent = spec.unit == "percent"
@@ -156,6 +160,8 @@ def check(
         why = f"quote does not name the KPI ({spec.pattern})"
     if why is None:
         why = period_problem(calendar, proposal, published)
+    if why is None:
+        why = clauses.problem(proposal, spec, company)
     if why is not None:
         return Candidate(proposal, None, None, None, why)
     # The quote's own number and scale, not the model's.
@@ -218,7 +224,9 @@ def candidates(
     )
     out = []
     for p in proposals:
-        candidate = check(p, by_kpi[p.kpi], full_text, published, calendar, series)
+        candidate = check(
+            p, by_kpi[p.kpi], full_text, published, calendar, series, company
+        )
         if candidate.dropped is None and p.kind == "actual" and p.kpi in covered:
             candidate = Candidate(p, None, None, None, "a table prints this result")
         out.append(candidate)

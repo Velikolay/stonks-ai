@@ -40,6 +40,11 @@ This is the loop the model tier is improved by:
 
 3. **Runs are compared.** ``--out`` saves a run; ``--base`` lists what a
    later run fixed and what it broke, fact by fact.
+4. **Two modes.** By default the model is asked about every KPI, which
+   measures the model. ``--production`` runs as ``kpi_propose`` does: a KPI
+   a table already prints for the quarter a document reports on is asked
+   about in forward-looking sentences only, and that quarter's results of
+   it are left out of the score, since the table's figure wins anyway.
 
 An ``optional`` golden fact is one a document states loosely ("nearly 100
 billion hours") or one whose measure is debatable (an adjusted free cash
@@ -67,9 +72,15 @@ from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.kpis import llm
 from filings.kpis.grounding import value_in_units
-from filings.kpis.proposals import Candidate, candidates
+from filings.kpis.proposals import Candidate, candidates, reported_period
 from filings.refresh.io import db
-from filings.scripts.kpi_propose import calendar_of, series_of, specs_of
+from filings.scripts.kpi_propose import (
+    _corroborating,
+    calendar_of,
+    series_of,
+    specs_of,
+    table_results,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -262,6 +273,16 @@ async def run(args: argparse.Namespace) -> int:
             units = {spec.kpi: spec.unit for spec in specs}
             calendar = await calendar_of(conn, company_id)
             series = await series_of(conn, company_id)
+            tables: frozenset[tuple[str, int, int]] = frozenset()
+            covered: set[str] = set()
+            if args.production:
+                tables = table_results(await _corroborating(conn, company_id))
+                reported = reported_period(calendar, row["published_date"])
+                covered = {
+                    kpi
+                    for kpi, year, quarter in tables
+                    if reported and (year, quarter) == reported[:2]
+                }
             full_text = document_text(data, row["content_type"])
             found = await asyncio.to_thread(
                 candidates,
@@ -272,12 +293,18 @@ async def run(args: argparse.Namespace) -> int:
                 full_text,
                 calendar,
                 stats,
-                frozenset(),
+                tables,
                 series,
             )
-            shown = llm.snippets(full_text, specs)
+            shown = llm.snippets(full_text, specs, frozenset(covered))
             kept = [c for c in found if not c.dropped]
-            facts = facts_by_url.get(doc["source_url"], [])
+            facts = [
+                f
+                for f in facts_by_url.get(doc["source_url"], [])
+                # A result a table prints is the table's: production never
+                # asks for it.
+                if not (f["kind"] == "actual" and f["kpi"] in covered)
+            ]
             right, wrong, missed = score(kept, facts)
             url = doc["source_url"]
             for c in wrong:
@@ -325,7 +352,7 @@ async def run(args: argparse.Namespace) -> int:
                     amount = _amount(c) if not c.dropped else str(p.value or p.low)
                     print(
                         f"   [{mark}] {p.kind} {p.kpi} FY{p.fiscal_year} "
-                        f'{period_of(c)} {amount} "{p.quote[:100]}"'
+                        f'{period_of(c)} {amount} <{p.measure}> "{p.quote[:100]}"'
                     )
                 for f in missed:
                     kind = missed_kind(f, found, shown, units[f["kpi"]] == "percent")
@@ -337,8 +364,10 @@ async def run(args: argparse.Namespace) -> int:
         await conn.close()
 
     examples = os.getenv("KPI_LLM_EXAMPLES") or llm.EXAMPLES_CSV.name
+    mode = "production" if args.production else "model only"
     print(
-        f"\nmodel {model}, prompt v{llm.PROMPT_VERSION}, examples {examples}: "
+        f"\nmodel {model}, prompt v{llm.PROMPT_VERSION}, examples {examples}, "
+        f"{mode}: "
         f"{stats.get('sentences', 0)} candidate sentences in "
         f"{stats.get('requests', 0)} requests, "
         f"{stats.get('unusable', 0)} unusable facts, {stats.get('failed', 0)} failed"
@@ -390,6 +419,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--split", choices=("dev", "test"), help="Only this split")
     parser.add_argument("--only", help="Run the golden sets whose name contains this")
+    parser.add_argument(
+        "--production",
+        action="store_true",
+        help="Run as kpi_propose does: tables win where they print the result",
+    )
     parser.add_argument("--out", help="Save this run's outcome, fact by fact")
     parser.add_argument("--base", help="An earlier --out file to compare with")
     parser.add_argument("--base-url", help="Default KPI_LLM_BASE_URL")
