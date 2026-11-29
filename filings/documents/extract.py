@@ -37,13 +37,10 @@ def document_facts(
     """Every numeric cell of a document's tables, one row each."""
     if content_type not in TABULAR:
         return []
-    if content_type == "text" and b"<table" not in data.lower():
-        # A pre-2001 plain-text exhibit with ASCII tables: not parsed.
-        return []
     if content_type == "json":
         found = xbrl_facts.cells(data)
     else:
-        found = document_cells(data, "xlsx" if content_type == "xlsx" else "html")
+        found = document_cells(data, content_type)
     rows = []
     for cell in found:
         value: Optional[Decimal] = cell.value

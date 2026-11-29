@@ -476,7 +476,7 @@ async def run(args: argparse.Namespace) -> int:
     mode = "production" if args.production else "model only"
     print(
         f"\nmodel {model}, prompt v{llm.PROMPT_VERSION}, examples {examples}, "
-        f"{mode}: "
+        f"{mode}, {llm.batch_size()} sentences a request: "
         f"{stats.get('sentences', 0)} candidate sentences in "
         f"{stats.get('requests', 0)} requests, "
         f"{stats.get('verified', 0)} kept facts asked about again, "
@@ -532,6 +532,7 @@ async def run(args: argparse.Namespace) -> int:
         "model": model,
         "prompt": llm.PROMPT_VERSION,
         "examples": examples,
+        "batch": llm.batch_size(),
         "totals": {k: dict(v) for k, v in totals.items()},
         "slices": {k: dict(v) for k, v in sliced.items()},
         "outcomes": outcomes,

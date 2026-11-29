@@ -1322,7 +1322,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 | Piece | Where | What it does |
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
-| `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell: row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale |
+| `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed |
 | `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path or document type) to KPI, cut, scale, sign, period bounds |
 | `kpi-extracted-facts.csv` | `migrations/data/` | Figures and guidance read from prose, each with its source URL and verbatim quote. Only `accepted` rows reach the refresh |
@@ -1473,6 +1473,12 @@ says why. It can only drop. `KPI_LLM_VERIFY=0` or `--no-verify` turns it off.
 sentence's answer can change with its neighbours. A change that adds or
 removes candidate sentences moves a few facts in documents it never
 touched, both ways; read those as noise, not as the change's effect.
+One sentence a request (`KPI_LLM_BATCH=1`) does not remove the noise: it
+took dev from 96% to 88% precision and 90% to 86% recall, since a
+neighbouring sentence often names the segment or period, and cost three
+times the model time. Showing the model last quarter's figures
+(`KPI_LLM_PRIOR=1`) kept three more right facts on dev, none on test, and
+seven more wrong ones, so it is off.
 
 **Checks cost no model time.** Every answer is cached, so a change to a
 check, a `quote_pattern` the model is not shown, or the golden set re-scores

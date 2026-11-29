@@ -519,3 +519,60 @@ def test_a_lead_in_may_leave_out_the_article():
     clicks = _cell(_cells(html), "Paid clicks change")
     assert (clicks.period_end, clicks.period_months) == (date(2025, 3, 31), 3)
     assert clicks.row_path == "Google Search & other"
+
+
+def test_a_title_naming_two_years_dates_columns_headed_by_a_year():
+    """S&P Global's releases to 2007 head columns "Three Months | 2007" under
+    the title "Periods ended March 31, 2007 and 2006"."""
+    html = """<p>Statements of Income</p><p>Periods ended March 31, 2007 and 2006</p>
+    <p>(in thousands)</p>
+    <table><tr><td></td><td colspan=2>Three Months</td><td></td></tr>
+    <tr><td></td><td>2007</td><td>2006</td><td>% Change</td></tr>
+    <tr><td>Revenue</td><td>$1,327,544</td><td>$1,201,023</td><td>10.5</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [(c.period_end, c.period_months) for c in cells[:2]] == [
+        (date(2007, 3, 31), 3),
+        (date(2006, 3, 31), 3),
+    ]
+    # The header is stored as printed.
+    assert cells[0].column_header == "Three Months | 2007"
+    assert cells[2].period_end is None
+
+
+def test_a_member_column_under_a_dated_title_is_not_the_line():
+    """S&P Global's "Revenue by Type" heads each column with a type: a split
+    of revenue, never revenue itself, so its columns stay undated."""
+    html = """<p>Revenue by Type</p><p>Periods ended June 30, 2016 and 2015</p>
+    <table><tr><td></td><td>Subscription</td><td>Subscription</td></tr>
+    <tr><td></td><td>2016</td><td>2015</td></tr>
+    <tr><td></td><td>Three Months</td><td>Three Months</td></tr>
+    <tr><td>Revenue</td><td>904</td><td>850</td></tr></table>"""
+    assert {c.period_end for c in _cells(html) if c.row_label == "Revenue"} == {None}
+
+
+def test_a_span_in_the_label_cell_heads_the_blank_columns_after_it():
+    html = """<p>Condensed Consolidated Statements of Income</p>
+    <p>Three and six months ended June 30, 2016 and 2015 (dollars in millions)</p>
+    <table><tr><td>(unaudited) Three Months</td><td></td><td></td>
+    <td colspan=2>Six Months</td></tr>
+    <tr><td></td><td>2016</td><td>2015</td><td>2016</td><td>2015</td></tr>
+    <tr><td>Revenue</td><td>$1,482</td><td>$1,342</td><td>$2,823</td><td>$2,615</td></tr>
+    </table>"""
+    revenue = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [(c.period_end, c.period_months) for c in revenue] == [
+        (date(2016, 6, 30), 3),
+        (date(2015, 6, 30), 3),
+        (date(2016, 6, 30), 6),
+        (date(2015, 6, 30), 6),
+    ]
+
+
+def test_a_bare_year_under_a_dated_title_is_not_a_fiscal_year():
+    html = """<p>Operating Results</p>
+    <p>Three months ended March 31, 2017 and 2016 (dollars in millions)</p>
+    <table><tr><td>(unaudited)</td><td>Revenue</td><td>Revenue</td></tr>
+    <tr><td></td><td>2017</td><td>2016</td></tr>
+    <tr><td>Total revenue</td><td>$1,341</td><td>$1,200</td></tr></table>"""
+    for c in _cells(html):
+        assert c.period_months is None and c.fiscal_label is None

@@ -61,9 +61,20 @@ SNIPPET_CHARS = 500
 LONG_REACH = 700
 #: Text shown before a sentence, where its period or section is often said.
 CONTEXT_CHARS = 160
-#: Sentences per request. The answer is at most two facts a sentence.
+#: Sentences per request, unless ``KPI_LLM_BATCH`` says otherwise. A small
+#: model's answer about a sentence moves with the sentences beside it, so a
+#: change that adds a candidate sentence anywhere moves facts elsewhere; one
+#: sentence a request makes every answer depend on its own sentence only.
 SNIPPETS_PER_REQUEST = 12
+
+
+def batch_size() -> int:
+    return max(1, int(os.getenv("KPI_LLM_BATCH") or SNIPPETS_PER_REQUEST))
+
+
 DEFAULT_MAX_TOKENS = 1500
+#: Seconds a request may take; the longest seen is under a minute.
+DEFAULT_TIMEOUT = 300
 
 
 class ModelError(Exception):
@@ -343,7 +354,9 @@ def schema(count: int, kpis: Sequence[str]) -> dict[str, Any]:
         "properties": {
             "facts": {
                 "type": "array",
-                "maxItems": 2 * count,
+                # Two facts a sentence, and room for a sentence that states
+                # a quarter and a year on two bases.
+                "maxItems": max(4, 2 * count),
                 "items": {
                     "type": "object",
                     "properties": properties,
@@ -473,17 +486,60 @@ Rules:
 {_closing()}"""
 
 
+def _amount(value: Decimal, unit: str) -> str:
+    """A figure as a release would print it: "$3.21 billion", "93.0 million"."""
+    if unit == "percent":
+        return f"{value:.1f}%"
+    if unit == "usd_per_share":
+        return f"${value:.2f}"
+    for size, word in ((Decimal(1e9), "billion"), (Decimal(1e6), "million")):
+        if abs(value) >= size:
+            text = f"{value / size:,.2f} {word}"
+            break
+    else:
+        text = f"{value:,.0f}"
+    return f"${text}" if unit == "usd" else text
+
+
+def prior_figures(
+    kpis: Sequence[KpiSpec], known: dict[str, Decimal], period: str
+) -> str:
+    """The prompt's line of the company's confirmed figures for last quarter.
+
+    They are the strongest hint of what the document's own figures look
+    like: which KPIs the company states, and their size, so a segment's
+    $1.1 billion is not taken for revenue that ran at $3.2 billion. They are
+    another period's, and the prompt says so.
+    """
+    units = {k.kpi: k.unit for k in kpis}
+    shown = [
+        f"{kpi} {_amount(value, units[kpi])}"
+        for kpi, value in sorted(known.items())
+        if kpi in units and value is not None
+    ]
+    if not shown:
+        return ""
+    return (
+        f"For scale only: {period}, the quarter before, closed at "
+        + "; ".join(shown)
+        + ". These are that quarter's figures, never this document's: report "
+        "only what a sentence states.\n"
+    )
+
+
 def prompt(
     company: str,
     kpis: Sequence[KpiSpec],
     document_period: str,
     published: str,
     batch: Sequence[Snippet],
+    prior: str = "",
 ) -> str:
     """The request for one batch of a document's sentences.
 
     Everything before the document's own lines is the company's
-    instructions, word for word the same in every request.
+    instructions, word for word the same in every request. ``prior`` is the
+    line :func:`prior_figures` writes, or empty.
     """
     lines = []
     for number, snippet in enumerate(batch, start=1):
@@ -495,7 +551,9 @@ def prompt(
     return (
         instructions(company, kpis)
         + f"\nThis document was published on {published} and reports on "
-        f"{document_period}. Fiscal periods are {company}'s own.\n\nSentences:\n"
+        f"{document_period}. Fiscal periods are {company}'s own.\n"
+        + prior
+        + "\nSentences:\n"
         + "\n\n".join(lines)
         + "\n"
     )
@@ -601,7 +659,7 @@ Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 def openai_ask(base_url: Optional[str] = None, model: Optional[str] = None) -> Ask:
     """An :data:`Ask` over an OpenAI-compatible server with JSON-schema output."""
-    from openai import OpenAI
+    from openai import APIConnectionError, OpenAI
 
     url = base_url or os.getenv("KPI_LLM_BASE_URL") or "http://localhost:8080/v1"
     name = model or os.getenv("KPI_LLM_MODEL") or "local"
@@ -610,12 +668,14 @@ def openai_ask(base_url: Optional[str] = None, model: Optional[str] = None) -> A
         api_key=os.getenv("KPI_LLM_API_KEY") or "none",
         # A local server's errors (context exceeded) do not pass on a retry.
         max_retries=0,
+        # A request lost while the machine slept never answers.
+        timeout=float(os.getenv("KPI_LLM_TIMEOUT") or DEFAULT_TIMEOUT),
     )
     extra_body = json.loads(os.getenv("KPI_LLM_EXTRA_BODY") or "null")
     max_tokens = int(os.getenv("KPI_LLM_MAX_TOKENS") or DEFAULT_MAX_TOKENS)
 
-    def ask(text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
-        response = client.chat.completions.create(
+    def create(text: str, json_schema: dict[str, Any]):
+        return client.chat.completions.create(
             model=name,
             temperature=0,
             messages=[{"role": "user", "content": text}],
@@ -626,6 +686,12 @@ def openai_ask(base_url: Optional[str] = None, model: Optional[str] = None) -> A
             max_tokens=max_tokens,
             extra_body=extra_body,
         )
+
+    def ask(text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
+        try:
+            response = create(text, json_schema)
+        except APIConnectionError:  # a timeout is one too: ask once more
+            response = create(text, json_schema)
         choice = response.choices[0]
         if choice.finish_reason == "length":
             # A model can repeat one fact until it runs out of room; half an
@@ -683,6 +749,7 @@ def propose(
     text: str,
     stats: Optional[dict[str, int]] = None,
     forward_only: frozenset[str] = frozenset(),
+    prior: str = "",
 ) -> Iterable[Proposal]:
     """Every proposal the model makes over a document's candidate sentences.
 
@@ -696,14 +763,12 @@ def propose(
     found = snippets(text, kpis, forward_only)
     counts["sentences"] += len(found)
     names = {k.kpi for k in kpis}
-    batches = [
-        found[i : i + SNIPPETS_PER_REQUEST]
-        for i in range(0, len(found), SNIPPETS_PER_REQUEST)
-    ]
+    size = batch_size()
+    batches = [found[i : i + size] for i in range(0, len(found), size)]
     asked = [
         (
             batch,
-            prompt(company, kpis, document_period, published, batch),
+            prompt(company, kpis, document_period, published, batch, prior),
             schema(len(batch), sorted({k for s in batch for k in s.kpis})),
         )
         for batch in batches

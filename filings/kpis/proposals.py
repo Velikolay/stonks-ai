@@ -29,6 +29,7 @@ deterministic, and it can only drop.
 
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -190,6 +191,15 @@ def check(
     return Candidate(proposal, value, low, high, None)
 
 
+def with_prior() -> bool:
+    """Show the model last quarter's figures (``KPI_LLM_PRIOR=1``).
+
+    Off by default: on the golden set it kept three more right facts on dev
+    and none on test, and seven more wrong ones across the two.
+    """
+    return (os.getenv("KPI_LLM_PRIOR") or "0") == "1"
+
+
 def candidates(
     ask: llm.Ask,
     company: str,
@@ -227,6 +237,17 @@ def candidates(
         else "the latest fiscal quarter ended before publication"
     )
     by_kpi = {spec.kpi: spec for spec in specs}
+    prior = ""
+    if reported and series and with_prior():
+        at = reported[0] * 4 + reported[1] - 1
+        known = {
+            kpi: value
+            for kpi, values in series.items()
+            for order, value in values
+            if order == at - 1 and by_kpi.get(kpi) and by_kpi[kpi].unit != "percent"
+        }
+        year, quarter = divmod(at - 1, 4)
+        prior = llm.prior_figures(specs, known, f"fiscal {year} Q{quarter + 1}")
     # The whole document: only its sentences that name a KPI and print a
     # number reach the model, so a release's tables cost nothing.
     proposals = llm.propose(
@@ -238,6 +259,7 @@ def candidates(
         full_text,
         stats,
         covered,
+        prior,
     )
     names = " ".join([company, *aliases])
     text_sentences: Optional[list[str]] = None

@@ -203,7 +203,13 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 block = []
             block.append(row)
             in_header = True
-            columns = _columns(block, width, first, grid.numbers is not None)
+            columns = _columns(
+                block,
+                width,
+                first,
+                grid.numbers is not None,
+                ended_on(f"{grid.title} {grid.context}"),
+            )
             continue
         in_header = False
         if row.kind in {"empty", "title"}:
@@ -369,10 +375,67 @@ def _filled(block: list[_Row], width: int, first: int) -> list[dict[int, str]]:
     return out
 
 
+_ENDED_ON = re.compile(
+    r"\bended\s+((?:January|February|March|April|May|June|July|August|September"
+    r"|October|November|December)\s+\d{1,2})\s*,?\s*(?:19|20)\d\d\s+and\s+(?:19|20)\d\d\b",
+    re.I,
+)
+_MONTH = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d", re.I
+)
+_SAYS_YEAR = re.compile(r"\b(?:FY|fiscal|full[\s-]+year|year|twelve months)\b", re.I)
+_HEADER_YEAR = re.compile(r"(?:^|(?<=\| ))((?:19|20)\d\d)(?= \||$)")
+
+
+def ended_on(text: str) -> Optional[str]:
+    """The day a title dates its columns by: "Periods ended March 31, 2007
+    and 2006" gives "March 31". Only a title naming two years, so a single
+    date heading one column is left to that column."""
+    match = _ENDED_ON.search(text)
+    return match.group(1) if match else None
+
+
+def _dated(header: str, day: Optional[str]) -> str:
+    """A header of a span and a year, given the title's day: "Three Months |
+    2007" becomes "Three Months | March 31, 2007". A header that names
+    anything else ("Subscription | 2016 | Three Months", a member of a
+    revenue split) is left as printed."""
+    if not day or _MONTH.search(header):
+        return header
+    parts = header.split(" | ")
+    if not all(is_year(p) or has_period_words(p) for p in parts):
+        return header
+    return _HEADER_YEAR.sub(lambda m: f"{day}, {m.group(1)}", header, count=1)
+
+
+_SPAN = re.compile(
+    r"\b(?:three|six|nine|twelve)\s+months(?:\s+ended)?|\bquarters?\s+ended", re.I
+)
+
+
+def _spans_from_labels(block: list[_Row], texts: list[dict[int, str]], first: int):
+    """A span printed in the label cell heads the empty columns after it.
+
+    "(unaudited) Three Months" left of two blank cells and "Six Months" over
+    the next group (S&P Global's releases): the blank columns are the three
+    months.
+    """
+    out = [dict(t) for t in texts]
+    for row, row_texts in zip(block, out):
+        match = _SPAN.search(row.label or "")
+        filled = [k for k in row_texts if k >= first]
+        if not match or not filled or first in row_texts:
+            continue
+        for j in range(first, min(filled)):
+            row_texts[j] = match.group(0)
+    return out
+
+
 def _columns(
-    block: list[_Row], width: int, first: int, fill: bool
+    block: list[_Row], width: int, first: int, fill: bool, day: Optional[str] = None
 ) -> dict[int, _Column]:
     texts = _filled(block, width, first) if fill else [row.texts for row in block]
+    texts = _spans_from_labels(block, texts, first)
     out = {}
     for j in range(first, width):
         segments: list[str] = []
@@ -381,7 +444,19 @@ def _columns(
             if text and (not segments or segments[-1] != text):
                 segments.append(text)
         header = " | ".join(segments)
-        period = yoy_period(header) or read_period(header)
+        dated = _dated(header, day)
+        period = yoy_period(dated) or read_period(dated)
+        if (
+            day
+            and dated == header
+            and period.period_end is None
+            and (period.fiscal_label or "").startswith("FY")
+            and not _SAYS_YEAR.search(header)
+        ):
+            # Under "Three months ended March 31, 2017 and 2016", "Revenue
+            # | 2016" is not fiscal 2016: the title dates it, the header
+            # does not say how, so it is left unplaced.
+            period = Period(months=period.months)
         out[j] = _Column(
             header=header,
             kind=column_kind(header, period),

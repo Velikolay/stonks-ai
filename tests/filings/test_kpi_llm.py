@@ -14,6 +14,7 @@ from filings.kpis.grounding import (
 )
 from filings.kpis.proposals import (
     Candidate,
+    candidates,
     check,
     implausible,
     period_problem,
@@ -603,3 +604,39 @@ def test_a_later_run_is_compared_fact_by_fact():
     }
     lines = compare(base, later)
     assert [line.split()[0] for line in lines] == ["BROKEN", "FIXED", "FIXED", "BROKEN"]
+
+
+def test_last_quarters_figures_are_shown_for_scale_and_never_this_quarters(monkeypatch):
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    members = llm.KpiSpec(
+        "paid_memberships", "Paid Memberships", "count", "stock", pattern="members"
+    )
+    line = llm.prior_figures(
+        [revenue, members],
+        {"revenue": Decimal(3_213_000_000), "paid_memberships": Decimal(93e6)},
+        "fiscal 2026 Q2",
+    )
+    assert "revenue $3.21 billion" in line and "paid_memberships 93.00 million" in line
+    assert "never this document's" in line
+    assert llm.prior_figures([revenue], {}, "fiscal 2026 Q2") == ""
+
+    asked: list[str] = []
+
+    def ask(text, schema):
+        asked.append(text)
+        return {"facts": []}
+
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    q2, q3 = 2026 * 4 + 1, 2026 * 4 + 2
+    series = {"revenue": [(q2, Decimal(3_213_000_000)), (q3, Decimal(3_500_000_000))]}
+    text = "Revenue was $3.5 billion in the third quarter."
+    # Off by default: it did not help on the golden set.
+    candidates(
+        ask, "Acme", [revenue], date(2026, 10, 30), text, calendar, series=series
+    )
+    assert "For scale only" not in asked[0]
+    monkeypatch.setenv("KPI_LLM_PRIOR", "1")
+    candidates(
+        ask, "Acme", [revenue], date(2026, 10, 30), text, calendar, series=series
+    )
+    assert "$3.21 billion" in asked[1] and "$3.50 billion" not in asked[1]

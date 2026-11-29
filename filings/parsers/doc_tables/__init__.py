@@ -12,7 +12,8 @@ parser is a pure function of the document's bytes, so its output can be
 rebuilt from the blob store at any time.
 
 Front ends build a :class:`Grid` (a table as rows of cell strings, spans
-expanded); :func:`grid_cells` reads one grid.
+expanded) from HTML, a workbook or a plain-text exhibit; :func:`grid_cells`
+reads one grid.
 """
 
 from __future__ import annotations
@@ -24,7 +25,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 2
+PARSER_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,13 @@ def xlsx_grids(data: bytes) -> list[Grid]:
     return _impl(data)
 
 
+def text_grids(data: str | bytes) -> list[Grid]:
+    """Every space-aligned table of a plain-text exhibit as a grid."""
+    from .text import text_grids as _impl
+
+    return _impl(data)
+
+
 def grid_cells(grid: Grid) -> list[TableCell]:
     """The numeric cells of one grid."""
     from .cells import grid_cells as _impl
@@ -146,8 +154,17 @@ def continued(cells: list[TableCell], previous: list[TableCell]) -> list[TableCe
 
 
 def document_cells(data: bytes, content_type: str) -> list[TableCell]:
-    """Every numeric cell of a document; ``content_type`` is ``html`` or ``xlsx``."""
-    grids = xlsx_grids(data) if content_type == "xlsx" else html_grids(data)
+    """Every numeric cell of a document: ``html``, ``xlsx`` or ``text``.
+
+    A ``text`` exhibit with ``<table>`` markup is read as HTML; one without
+    is read as a plain-text exhibit whose tables are aligned with spaces.
+    """
+    if content_type == "xlsx":
+        grids = xlsx_grids(data)
+    elif content_type == "text" and b"<table" not in data.lower():
+        grids = text_grids(data)
+    else:
+        grids = html_grids(data)
     out: list[TableCell] = []
     previous: list[TableCell] = []
     for grid in grids:
