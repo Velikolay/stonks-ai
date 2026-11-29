@@ -1435,8 +1435,19 @@ on; score it when a change is finished, and do not read its errors to write
 the next change, or it stops measuring anything. A change that helps `dev`
 and not `test` has learnt the dev documents. Once a test set's errors have
 been read to write a change, move it to `dev` and label a fresh one: the
-first held-out set became `dev` that way when the clause checks were
-written from it.
+first two held-out sets became `dev` that way when the clause checks were
+written from them.
+
+**Draw a test set, do not pick it.** The full run reads every year from
+2002 and every prose type, so a test set of recent releases says little
+about it. The current one (`sample-*`) is a seeded random draw of unseen
+documents, at most one per company within a type: eight releases, two
+letters, two CFO commentaries, two transcripts and one MD&A, from 2007 to
+2023. It includes documents with no fact at all (a deliveries release, an
+essay-style CEO letter), where anything kept is wrong. Label it from the
+documents alone, before any model output is seen, with prior-period
+comparatives and debatable measures `optional`. A stock's year-end balance
+scores the same as Q4 or FY.
 
 **Checks cost no model time.** Every answer is cached, so a change to a
 check, a `quote_pattern` the model is not shown, or the golden set re-scores

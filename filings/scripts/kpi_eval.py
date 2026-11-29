@@ -115,11 +115,13 @@ def period_of(candidate: Candidate) -> str:
 
 def _same_slot(candidate: Candidate, fact: Fact) -> bool:
     p = candidate.proposal
+    periods = {period_of(candidate), fact["period"]}
     return (
         p.kpi == fact["kpi"]
         and p.kind == fact["kind"]
         and p.fiscal_year == int(fact["fiscal_year"])
-        and period_of(candidate) == fact["period"]
+        # A stock's fourth quarter and its year are one balance, at year end.
+        and (len(periods) == 1 or (bool(fact.get("stock")) and periods == {"Q4", "FY"}))
     )
 
 
@@ -268,6 +270,12 @@ async def run(args: argparse.Namespace) -> int:
             name = await conn.fetchval(
                 "SELECT name FROM companies WHERE id = $1", company_id
             )
+            aliases = [
+                r["ticker"]
+                for r in await conn.fetch(
+                    "SELECT ticker FROM tickers WHERE company_id = $1", company_id
+                )
+            ]
             wanted = set(doc["kpis"].split(";")) if doc["kpis"] else None
             specs = await specs_of(conn, company_id, wanted)
             units = {spec.kpi: spec.unit for spec in specs}
@@ -295,11 +303,13 @@ async def run(args: argparse.Namespace) -> int:
                 stats,
                 tables,
                 series,
+                aliases=aliases,
             )
             shown = llm.snippets(full_text, specs, frozenset(covered))
             kept = [c for c in found if not c.dropped]
+            stocks = {spec.kpi for spec in specs if spec.aggregation == "stock"}
             facts = [
-                f
+                {**f, "stock": "1" if f["kpi"] in stocks else ""}
                 for f in facts_by_url.get(doc["source_url"], [])
                 # A result a table prints is the table's: production never
                 # asks for it.

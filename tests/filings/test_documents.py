@@ -137,6 +137,16 @@ def test_an_ir_document_is_dated_by_the_earnings_release_after_its_period():
     assert published_date(date(2020, 9, 30), earnings) == date(2020, 9, 30)
 
 
+def test_a_reuploaded_report_is_dated_by_its_quarter_not_the_feed():
+    # Netflix's Q3 2018 files carry the date the site re-uploaded them.
+    earnings = [date(2018, 10, 16), date(2019, 1, 17)]
+    assert published_date(date(2019, 1, 3), earnings, date(2018, 9, 30)) == date(
+        2018, 10, 16
+    )
+    # No release after the quarter: the feed's date stands.
+    assert published_date(date(2019, 1, 3), [], date(2018, 9, 30)) == date(2019, 1, 3)
+
+
 def test_slides_as_images_are_flagged():
     slides = b"<html>" + b"<img src='s.jpg'>" * 12 + b"<p>Q3 results</p></html>"
     release = (

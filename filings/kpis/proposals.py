@@ -24,7 +24,7 @@ The checks, in order:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Optional, Sequence
@@ -32,7 +32,7 @@ from typing import Optional, Sequence
 from filings.fiscal_periods import FiscalCalendar
 
 from . import clauses, llm
-from .grounding import grounded, value_in_units
+from .grounding import grounded, number_in_quote, value_in_units
 
 #: A document reports on a quarter that ended at most this long before it.
 REPORTED_WITHIN_DAYS = 120
@@ -151,8 +151,12 @@ def check(
     calendar: Optional[FiscalCalendar],
     series: Optional[Series] = None,
     company: str = "",
+    others: Sequence[llm.KpiSpec] = (),
 ) -> Candidate:
     """The proposal with its amounts read from its quote, or why it is dropped."""
+    if spec.unit == "usd_per_share" and proposal.scale != "units":
+        # "$0.65" per share is 0.65 whatever scale the model names.
+        proposal = replace(proposal, scale="units")
     percent = spec.unit == "percent"
     amounts = (proposal.value, proposal.low, proposal.high)
     why = grounded(proposal.quote, full_text, amounts, proposal.scale, percent)
@@ -161,7 +165,7 @@ def check(
     if why is None:
         why = period_problem(calendar, proposal, published)
     if why is None:
-        why = clauses.problem(proposal, spec, company)
+        why = clauses.problem(proposal, spec, company, others)
     if why is not None:
         return Candidate(proposal, None, None, None, why)
     # The quote's own number and scale, not the model's.
@@ -189,6 +193,7 @@ def candidates(
     stats: Optional[dict[str, int]] = None,
     table_results: frozenset[tuple[str, int, int]] = frozenset(),
     series: Optional[Series] = None,
+    aliases: Sequence[str] = (),
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 
@@ -196,6 +201,8 @@ def candidates(
     already prints. For those of the quarter the document reports on, the
     model is shown the KPI's forward-looking sentences only, and a result it
     proposes all the same is dropped: the table's figure is exact and wins.
+    ``aliases`` are other names of the company, its tickers: "MCO revenue"
+    is Moody's revenue, not a part of it.
     """
     reported = reported_period(calendar, published)
     covered = frozenset(
@@ -222,12 +229,49 @@ def candidates(
         stats,
         covered,
     )
+    names = " ".join([company, *aliases])
+    text_sentences: Optional[list[str]] = None
     out = []
     for p in proposals:
-        candidate = check(
-            p, by_kpi[p.kpi], full_text, published, calendar, series, company
-        )
+        spec = by_kpi[p.kpi]
+        candidate = check(p, spec, full_text, published, calendar, series, names, specs)
         if candidate.dropped is None and p.kind == "actual" and p.kpi in covered:
             candidate = Candidate(p, None, None, None, "a table prints this result")
+        if candidate.dropped is None and spec.aggregation == "flow":
+            if text_sentences is None:
+                text_sentences = [full_text[a:b] for a, b in llm.sentences(full_text)]
+            why = stated_year_to_date(p, spec, text_sentences)
+            if why:
+                candidate = Candidate(p, None, None, None, why)
         out.append(candidate)
     return out
+
+
+def stated_year_to_date(
+    proposal: llm.Proposal, spec: llm.KpiSpec, text_sentences: Sequence[str]
+) -> Optional[str]:
+    """Why the document says a quarter's figure is a year to date, or None.
+
+    A bullet under a year-to-date heading reads like the quarter's ("Free
+    cash flow of $6.8 billion"); the sentence that prints the same figure
+    for the same KPI as nine months ("Free cash flow for the nine months
+    ended October 31, 2026 was $6.8 billion") says what it is.
+    """
+    if proposal.kind != "actual" or not (
+        proposal.fiscal_quarter in (2, 3, 4) or proposal.fiscal_half
+    ):
+        return None
+    amount = proposal.value if proposal.value is not None else proposal.low
+    if amount is None:
+        return None
+    for sentence in text_sentences:
+        if sentence == proposal.quote or not spec.matches(sentence):
+            continue
+        if not number_in_quote(amount, proposal.scale, sentence):
+            continue
+        why = clauses.year_to_date(
+            replace(proposal, quote=sentence), spec, after_mention=True
+        )
+        if why:
+            return f"the document prints it as {why}"
+    return None

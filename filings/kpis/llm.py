@@ -46,7 +46,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence
 
-from .grounding import is_prose, scaled_numbers
+from .grounding import is_prose, number_in_quote, scaled_numbers
 
 logger = logging.getLogger(__name__)
 
@@ -433,6 +433,34 @@ def _decimal(value: Any) -> Optional[Decimal]:
         return None
 
 
+def _prints(text: str, amounts: Sequence[Any], scale: str) -> bool:
+    return all(
+        number_in_quote(a, scale, text) or number_in_quote(a, scale, text, True)
+        for a in amounts
+    )
+
+
+def _sentence_printing(
+    batch: Sequence[Snippet], number: int, kpi: str, amounts: Sequence[Any], scale: str
+) -> int:
+    """The sentence the fact's numbers are printed in.
+
+    A model sometimes gives the number of the sentence next to the one it
+    read: $12.1 billion of revenue cited to the net income bullet beside it.
+    When the cited sentence does not print the amounts and exactly one other
+    sentence of the batch shown for that KPI does, the fact is that
+    sentence's; otherwise the citation stands and grounding judges it.
+    """
+    if _prints(batch[number - 1].text, amounts, scale):
+        return number
+    others = [
+        i
+        for i, snippet in enumerate(batch, 1)
+        if i != number and kpi in snippet.kpis and _prints(snippet.text, amounts, scale)
+    ]
+    return others[0] if len(others) == 1 else number
+
+
 def parse_answer(
     answer: dict[str, Any],
     batch: Sequence[Snippet],
@@ -467,6 +495,8 @@ def parse_answer(
             value, low, high = amounts[0], None, None
             if len(amounts) == 2 and amounts[0] != amounts[1]:
                 value, low, high = None, min(amounts), max(amounts)  # type: ignore
+            scale = str(f.get("scale") or "units")
+            number = _sentence_printing(batch, number, f["kpi"], amounts, scale)
             proposals.append(
                 Proposal(
                     kpi=f["kpi"],
@@ -477,7 +507,7 @@ def parse_answer(
                     value=value,
                     low=low,
                     high=high,
-                    scale=str(f.get("scale") or "units"),
+                    scale=scale,
                     quote=batch[number - 1].text,
                     measure=str(f.get("measure") or "").strip(),
                 )

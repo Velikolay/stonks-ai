@@ -129,3 +129,131 @@ def test_the_stated_basis_must_be_the_kpis():
         "net_income", "Net Income", "usd", "flow", pattern=r"net income"
     )
     assert _why(net_income, listed, "1.28", kind="guidance") is None
+
+
+NG_OI = llm.KpiSpec(
+    "non_gaap_operating_income",
+    "Non-GAAP Operating Income",
+    "usd",
+    "flow",
+    pattern=r"non-gaap.{0,120}operating income|operating income.{0,200}non-gaap",
+)
+OI = llm.KpiSpec(
+    "operating_income", "Operating Income", "usd", "flow", "operating income"
+)
+DILUTED_NG_EPS = llm.KpiSpec(
+    "non_gaap_eps_diluted",
+    "Non-GAAP Diluted EPS",
+    "usd_per_share",
+    "rate",
+    pattern=r"adjusted (diluted )?eps|non-gaap.{0,200}per share",
+)
+USERS = llm.KpiSpec(
+    "gemini_app_monthly_active_users",
+    "Gemini App Monthly Active Users",
+    "count",
+    "average",
+    pattern="gemini",
+)
+
+
+def test_the_basis_is_the_numbers_own_phrase():
+    quote = (
+        "•GAAP operating income of $16.0 billion for the third quarter; "
+        "Non-GAAP operating income of $20.1 billion for the third quarter"
+    )
+    assert _why(NG_OI, quote, "20.1") is None
+    assert "a GAAP figure" in _why(NG_OI, quote, "16.0")
+
+
+def test_a_plain_measure_beside_its_adjusted_twin_is_gaap():
+    quote = (
+        "•Reaffirmed guidance for full-year 2026, including Diluted EPS range of "
+        "$16.00 to $16.50 and Adjusted Diluted EPS range of $16.50 to $17.00."
+    )
+    kw = dict(scale="units", kind="guidance")
+    assert "a GAAP figure" in _why(DILUTED_NG_EPS, quote, "16.00", **kw)
+    assert _why(DILUTED_NG_EPS, quote, "16.50", **kw) is None
+
+
+def test_a_label_after_the_number_names_it():
+    quote = "Profitability $0.7B GAAP operating income $1.7B non-GAAP operating income"
+    assert _why(NG_OI, quote, "1.7") is None
+    assert "a GAAP figure" in _why(NG_OI, quote, "0.7")
+
+
+def test_a_number_in_another_kpis_phrase_is_that_kpis():
+    quote = (
+        "We delivered non-GAAP operating income growth of 92% year-over-year, as "
+        "consolidated revenue grew 86% to $29.6 billion."
+    )
+    fact = _fact(quote, "29.6")
+    assert "the number is Revenue" in problem(fact, NG_OI, "Acme", [NG_OI, REVENUE])
+    quote = (
+        "Cash from operations less capex resulted in $13.7 billion of free cash flow"
+    )
+    fact = _fact(quote, "13.7")
+    assert "Free Cash Flow" in problem(fact, REVENUE, "Acme", [REVENUE, FCF])
+
+
+def test_a_twins_name_is_left_to_the_basis_check():
+    quote = (
+        "On a non-GAAP basis, gross margin was 56%, operating income was $3.9 billion."
+    )
+    assert problem(_fact(quote, "3.9"), NG_OI, "Acme", [NG_OI, OI]) is None
+
+
+def _period_fact(quote, value, quarter=3, half=None):
+    return llm.Proposal(
+        "x",
+        "actual",
+        2026,
+        quarter,
+        half,
+        Decimal(value),
+        None,
+        None,
+        "billions",
+        quote,
+    )
+
+
+def test_a_year_to_date_figure_is_no_quarter():
+    nine = "Free cash flow for the nine months ended October 31, 2026 was $6.8 billion"
+    assert "nine-month" in problem(_period_fact(nine, "6.8"), FCF, "Acme")
+    assert "nine-month" in problem(_period_fact(nine, "6.8", None, 1), FCF, "Acme")
+    ytd = "•Year-to-date, operating cash flow was $2.4 billion and free cash flow was $2.2 billion"
+    assert "year-to-date" in problem(_period_fact(ytd, "2.2"), FCF, "Acme")
+    later = "Year-to-date free cash flow was $5.1 billion; for the third quarter it was $2.2 billion"
+    assert problem(_period_fact(later, "2.2"), FCF, "Acme") is None
+
+
+def test_a_count_of_another_noun_is_not_the_kpi():
+    quote = "Customers had issued 3.8 billion Mastercard and Maestro-branded cards."
+    assert "counts" in _why(CUSTOMERS, quote, "3.8")
+    assert (
+        _why(
+            USERS,
+            "The Gemini app has over 650 million monthly active users.",
+            "650",
+            scale="millions",
+        )
+        is None
+    )
+
+
+def test_a_record_or_a_ticker_leaves_the_whole():
+    quote = "Our fiscal 2026 had all-time record revenue of $479 billion."
+    assert _why(REVENUE, quote, "479") is None
+    assert (
+        _why(
+            REVENUE,
+            "•MCO revenue of $2.0 billion increased 1%.",
+            "2.0",
+            company="Moody's MCO",
+        )
+        is None
+    )
+    assert "a part" in _why(
+        REVENUE, "Data processing revenue rose 16% to $6.2 billion.", "6.2"
+    )

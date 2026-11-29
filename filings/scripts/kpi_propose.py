@@ -197,6 +197,12 @@ async def run(args: argparse.Namespace) -> int:
             name = await conn.fetchval(
                 "SELECT name FROM companies WHERE id = $1", company_id
             )
+            aliases = [
+                r["ticker"]
+                for r in await conn.fetch(
+                    "SELECT ticker FROM tickers WHERE company_id = $1", company_id
+                )
+            ]
             specs = await specs_of(conn, company_id, wanted)
             if not specs:
                 continue
@@ -231,6 +237,7 @@ async def run(args: argparse.Namespace) -> int:
                     stats,
                     table_results(known),
                     series,
+                    aliases=aliases,
                 )
                 for c in found:
                     p = c.proposal

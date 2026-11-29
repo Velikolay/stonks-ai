@@ -223,18 +223,38 @@ async def _earnings_dates(conn: asyncpg.Connection, company_id: int) -> list[dat
     return [r["published_date"] for r in rows]
 
 
-def published_date(report_date: Optional[date], earnings: list[date]) -> date:
+def published_date(
+    report_date: Optional[date],
+    earnings: list[date],
+    period_end: Optional[date] = None,
+) -> date:
     """The earnings date an IR report's documents came out on.
 
     The first earnings release filed within 100 days after the report's
     period; the report date itself when none is (or no date at all: today).
+    The period is the end of the report's fiscal quarter when the company's
+    filings know it, else the feed's report date: a site that re-uploads a
+    quarter's files dates the whole report by the re-upload (Netflix's
+    third-quarter 2018 letter and transcript, dated January 3, 2019).
     """
-    if report_date is None:
+    start = period_end or report_date
+    if start is None:
         return date.today()
     for day in earnings:
-        if report_date < day <= report_date + timedelta(days=EARNINGS_WITHIN_DAYS):
+        if start < day <= start + timedelta(days=EARNINGS_WITHIN_DAYS):
             return day
-    return report_date
+    return report_date or start
+
+
+async def _period_ends(
+    conn: asyncpg.Connection, company_id: int
+) -> dict[tuple[int, int], date]:
+    rows = await conn.fetch(
+        "SELECT fiscal_year, fiscal_quarter, MAX(fiscal_period_end) AS period_end "
+        "FROM filings WHERE company_id = $1 AND NOT is_shell GROUP BY 1, 2",
+        company_id,
+    )
+    return {(r["fiscal_year"], r["fiscal_quarter"]): r["period_end"] for r in rows}
 
 
 async def ingest_ir(
@@ -248,22 +268,37 @@ async def ingest_ir(
     if not mine:
         return 0
     known = {
-        r["url"]
+        r["url"]: r["published_date"]
         for r in await conn.fetch(
-            "SELECT url FROM source_documents WHERE company_id = $1", company_id
+            "SELECT url, published_date FROM source_documents WHERE company_id = $1",
+            company_id,
         )
     }
     earnings = await _earnings_dates(conn, company_id)
+    period_ends = await _period_ends(conn, company_id)
     stored = 0
     listed = await asyncio.to_thread(ir.discover, mine, fetcher)
     for doc in listed:
+        year, quarter = doc.fiscal_year, doc.fiscal_quarter
+        period_end = period_ends.get((year, quarter)) if year and quarter else None
+        published = published_date(doc.report_date, earnings, period_end)
         if doc.url in known:
+            if not doc.dated_by_text and known[doc.url] != published:
+                # The date rule changed or the feed did: a stored document
+                # keeps its bytes and takes the corrected date.
+                await conn.execute(
+                    "UPDATE source_documents SET published_date = $1, "
+                    "updated_at = CURRENT_TIMESTAMP WHERE company_id = $2 AND url = $3",
+                    published,
+                    company_id,
+                    doc.url,
+                )
+                logger.info("%s redated %s -> %s", doc.url, known[doc.url], published)
             continue
         data = await asyncio.to_thread(fetcher.get, doc.url)
         if data is None:
             continue
         sha = store.put(data)
-        published = published_date(doc.report_date, earnings)
         if doc.dated_by_text:
             published = ir.page_date(document_text(data, doc.content_type)) or (
                 date.today()
