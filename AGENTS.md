@@ -1433,7 +1433,15 @@ make kpi-eval SPLIT=test BASE=runs/before.json   # only once dev is better
 Tune on `dev`. `test` holds documents from companies no change was tuned
 on; score it when a change is finished, and do not read its errors to write
 the next change, or it stops measuring anything. A change that helps `dev`
-and not `test` has learnt the dev documents.
+and not `test` has learnt the dev documents. Once a test set's errors have
+been read to write a change, move it to `dev` and label a fresh one: the
+first held-out set became `dev` that way when the clause checks were
+written from it.
+
+**Checks cost no model time.** Every answer is cached, so a change to a
+check, a `quote_pattern` the model is not shown, or the golden set re-scores
+in a minute from the cache. Only a change to the prompt, the examples or the
+candidate sentences asks the model again.
 
 **Every error has a name**, and the name says which layer made it. Fix the
 cheapest layer that can, in this order:
@@ -1443,8 +1451,8 @@ cheapest layer that can, in this order:
 | `missed: not shown` | No candidate sentence held the fact | The KPI's `quote_pattern` is too narrow, or a sentence rule (a bullet, an abbreviation, the prose test) cut it wrong |
 | `missed: dropped` | The model proposed it and a check dropped it | That check, with a unit test of the sentence |
 | `wrong: other kpi` | The number is another KPI's fact | A `quote_pattern` too broad |
-| `wrong: not a fact` | A part of the KPI, a run rate, a hypothetical | A check when a rule can tell (the series check), else an example |
-| `wrong: second value`, `period`, `kind`, `sign` | The model misread the sentence | An example |
+| `wrong: second value`, `not a fact` | A part of the KPI ("AWS segment sales"), a forecast taken for a result, a trailing or run-rate figure, the other GAAP basis | A rule in [clauses.py](filings/kpis/clauses.py) when the sentence's words can tell, else an example |
+| `wrong: period`, `kind`, `sign` | The model misread the sentence | An example |
 | `missed: skipped` | The model saw the sentence and passed | An example, or the KPI's `description` |
 
 **Examples are data.** [filings/kpis/examples.csv](filings/kpis/examples.csv)

@@ -28,13 +28,23 @@ alphabet-2004-2014,dev,2,https://www.sec.gov/Archives/edgar/data/1288776/0001193
 alphabet-2004-2014,dev,2,https://www.sec.gov/Archives/edgar/data/1288776/000128877613000049/googq22013exhibit991.htm,paid_clicks_growth;cost_per_click_growth;employees,"Release boilerplate: year-over-year beside sequential changes, headcount beside the prior quarter's"
 alphabet-2004-2014,dev,2,https://www.sec.gov/Archives/edgar/data/1288776/000128877614000013/googq42013exhibit991.htm,paid_clicks_growth;cost_per_click_growth;employees,"Release boilerplate: year-over-year beside sequential changes, headcount beside the prior quarter's"
 alphabet-2004-2014,dev,2,https://www.sec.gov/Archives/edgar/data/1288776/000128877614000034/googq12014exhibit991.htm,paid_clicks_growth;cost_per_click_growth;employees,"Release boilerplate: year-over-year beside sequential changes, headcount beside the prior quarter's"
-test-amzn,test,3,https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,,"Release: segment figures, trailing-twelve-month cash flow and run rates beside the totals"
-test-msft,test,4,https://www.sec.gov/Archives/edgar/data/789019/000119312526436122/msft-ex99_1.htm,,Release bullets with GAAP and non-GAAP in one sentence; a June fiscal year
-test-uber,test,6,https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,,Release: non-GAAP measures and outlook ranges
-test-nvda,test,8,https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/q3fy27cfocommentary.htm,,"CFO commentary: a January fiscal year, outlook with GAAP and non-GAAP together"
-test-pltr,test,18,https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,,"Release: adjusted measures, short outlook bullets"
-test-sofi,test,21,https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,,"Release: adjusted beside GAAP, members and products with their parts"
-test-amd,test,10,https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,,Release: GAAP then non-GAAP in consecutive sentences
-test-meta,test,9,https://www.sec.gov/Archives/edgar/data/1326801/000162828026050596/meta-06302026xexhibit991.htm,,"Release, a quarter the prompt was not tuned on"
-test-nflx-letter,test,7,https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,,"Shareholder letter, a quarter the prompt was not tuned on"
-test-nflx-call,test,7,https://s22.q4cdn.com/959853165/files/content_files/Netflix-Inc-_Earnings-Call_2026-10-20_English.pdf,,"Earnings call transcript: no figure for any KPI, only growth rates"
+test-amzn,dev,3,https://www.sec.gov/Archives/edgar/data/1018724/000101872426000038/amzn-20260930xex991.htm,,"Release: segment figures, trailing-twelve-month cash flow and run rates beside the totals; read to design the clause checks, so dev"
+test-msft,dev,4,https://www.sec.gov/Archives/edgar/data/789019/000119312526436122/msft-ex99_1.htm,,"Release bullets with GAAP and non-GAAP in one sentence; a June fiscal year; read to design the clause checks, so dev"
+test-uber,dev,6,https://www.sec.gov/Archives/edgar/data/1543151/000154315126000039/uberq326earningspressrelea.htm,,"Release: non-GAAP measures and outlook ranges; read to design the clause checks, so dev"
+test-nvda,dev,8,https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/q3fy27cfocommentary.htm,,"CFO commentary: a January fiscal year, outlook with GAAP and non-GAAP together; read to design the clause checks, so dev"
+test-pltr,dev,18,https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,,"Release: adjusted measures, short outlook bullets; read to design the clause checks, so dev"
+test-sofi,dev,21,https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,,"Release: adjusted beside GAAP, members and products with their parts; read to design the clause checks, so dev"
+test-amd,dev,10,https://www.sec.gov/Archives/edgar/data/2488/000000248826000188/q32026991.htm,,"Release: GAAP then non-GAAP in consecutive sentences; read to design the clause checks, so dev"
+test-meta,dev,9,https://www.sec.gov/Archives/edgar/data/1326801/000162828026050596/meta-06302026xexhibit991.htm,,"Release, a quarter the prompt was not tuned on; read to design the clause checks, so dev"
+test-nflx-letter,dev,7,https://s22.q4cdn.com/959853165/files/doc_financials/2026/q2/FINAL-Q2-26-Shareholder-Letter.pdf,,"Shareholder letter, a quarter the prompt was not tuned on; read to design the clause checks, so dev"
+test-nflx-call,dev,7,https://s22.q4cdn.com/959853165/files/content_files/Netflix-Inc-_Earnings-Call_2026-10-20_English.pdf,,"Earnings call transcript: no figure for any KPI, only growth rates; read to design the clause checks, so dev"
+fresh-aapl,test,1,https://www.sec.gov/Archives/edgar/data/320193/000032019326000024/a8-kex991q4202609262026.htm,,"Release: a September fiscal year, quarter and year in one release"
+fresh-tsla,test,5,https://www.sec.gov/Archives/edgar/data/1318605/000162828026066738/exhibit9914.htm,,"Shareholder deck text: figures as slide labels, TTM revenue"
+fresh-v,test,11,https://www.sec.gov/Archives/edgar/data/1403161/000140316126000126/q42026earningsrelease.htm,,"Release: quarter and fiscal year, GAAP and non-GAAP, revenue by type"
+fresh-ma,test,12,https://www.sec.gov/Archives/edgar/data/1141391/000114139126000122/ma09302026-exx991xearnings.htm,,"Release: adjusted beside GAAP, volumes that are not revenue"
+fresh-spgi,test,13,https://www.sec.gov/Archives/edgar/data/64040/000006404026000053/spgi3q2026-earningsrelease.htm,,"Release: operating profit margin wording, guidance as growth only"
+fresh-avgo,test,14,https://www.sec.gov/Archives/edgar/data/1730168/000173016826000076/avgo-08022026x8kxex99.htm,,"Release: a November fiscal year, AI revenue as a part"
+fresh-wmt,test,15,https://www.sec.gov/Archives/edgar/data/104169/000010416926000168/earningsreleasefy27q3.htm,,"Release: a January fiscal year named by its end, nine-month cash flow"
+fresh-mco,test,16,https://www.sec.gov/Archives/edgar/data/1059556/000162828026066594/a3q26earningsrelease.htm,,"Release: segment margins beside the company's, year-to-date cash flow, guidance tables"
+fresh-cost,test,17,https://www.sec.gov/Archives/edgar/data/909832/000090983226000084/costex9918-k92426.htm,,Release: an August fiscal year; net sales are part of total revenue
+fresh-asml,test,20,https://www.sec.gov/Archives/edgar/data/937966/000162828026065813/pressreleasefinancialresul.htm,,Release in euros: results and guidance ranges in one headline
