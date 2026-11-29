@@ -177,6 +177,43 @@ def _has_number(text: str) -> bool:
     return any(number != 0 for number, _ in scaled_numbers(text))
 
 
+#: A section heading that sets a basis: "Third Quarter Fiscal Year 2010
+#: Non-GAAP Results", "GAAP Financial Results", "Non-GAAP Highlights".
+_SECTION = re.compile(
+    r"\b(non-gaap|gaap)(?:\s*\(\d\)|\*|\d)?\s+(?:financial\s+)?"
+    r"(?:results|highlights|summary)\b",
+    re.I,
+)
+#: How far a section's basis reaches: a few paragraphs.
+SECTION_REACH = 2500
+
+
+def section_basis(text: str, at: int) -> str:
+    """The basis of the section ``at`` sits in: "gaap", "non-gaap" or ""."""
+    marks = list(_SECTION.finditer(text, max(0, at - SECTION_REACH), at))
+    return marks[-1].group(1).lower() if marks else ""
+
+
+def is_non_gaap(spec: KpiSpec) -> bool:
+    label = spec.label.lower()
+    return "non-gaap" in label or "adjusted" in label
+
+
+def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
+    """The sentence names the KPI, read in its section.
+
+    Under a "Non-GAAP Results" heading, "Net income was $152 million" names
+    non-GAAP net income: the heading's basis is read as the sentence's own.
+    """
+    if spec.matches(sentence):
+        return True
+    return (
+        section == "non-gaap"
+        and is_non_gaap(spec)
+        and spec.matches(f"non-GAAP {sentence}")
+    )
+
+
 def snippets(
     text: str, kpis: Sequence[KpiSpec], forward_only: frozenset[str] = frozenset()
 ) -> list[Snippet]:
@@ -222,10 +259,12 @@ def snippets(
             if body in seen or not _has_number(body) or not is_prose(body):
                 continue
             ahead = bool(_FORWARD.search(body))
+            section = section_basis(text, a)
             named = tuple(
                 spec.kpi
                 for spec in kpis
-                if spec.matches(body) and (ahead or spec.kpi not in forward_only)
+                if names_kpi(spec, body, section)
+                and (ahead or spec.kpi not in forward_only)
             )
             if not named:
                 continue

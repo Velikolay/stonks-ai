@@ -163,8 +163,23 @@ def locate(
     """Where in the quote ``value`` is printed, and its value in units.
 
     The rules are :func:`value_in_units`'s; the position is the number's
-    first character.
+    first character. A number printed exactly as the value wins over one
+    within rounding of it: in "57.9 percent and non-GAAP gross margin was
+    58.1 percent", 58.1 is the second number, not the first.
     """
+    for exact in (True, False):
+        found = _locate(value, scale, quote, percent, exact)
+        if found:
+            return found
+    return None
+
+
+def _locate(
+    value: Decimal, scale: str, quote: str, percent: bool, exact: bool
+) -> Optional[tuple[int, Decimal]]:
+    def near(a: Decimal, b: Decimal) -> bool:
+        return a == b if exact else _close(a, b)
+
     sign = -1 if value < 0 else 1
     for start, _, number, printed_scale in number_spans(quote):
         if number == 0:
@@ -173,12 +188,12 @@ def locate(
         if is_percent != percent and printed_scale is not None:
             continue
         if printed_scale is None or is_percent:
-            if _close(abs(value), number):
+            if near(abs(value), number):
                 multiplier = Decimal(1) if percent else SCALES.get(scale, Decimal(1))
                 return start, value * multiplier
             continue
         printed = number * printed_scale
-        if any(_close(abs(value) * m, printed) for m in SCALES.values()):
+        if any(near(abs(value) * m, printed) for m in SCALES.values()):
             return start, sign * printed
     return None
 

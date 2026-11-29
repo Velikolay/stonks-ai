@@ -257,3 +257,85 @@ def test_a_record_or_a_ticker_leaves_the_whole():
     assert "a part" in _why(
         REVENUE, "Data processing revenue rose 16% to $6.2 billion.", "6.2"
     )
+
+
+def _in_text(spec, text, quote, value, kpi_kind="actual", others=()):
+    from filings.kpis.clauses import setting
+
+    fact = _fact(quote, value, kind=kpi_kind)
+    return problem(fact, spec, "Acme Inc.", others, setting(text, quote))
+
+
+def test_a_bullet_under_a_segment_heading_is_a_part():
+    text = (
+        "Financial Highlights for the Second Quarter 2023 (continued) Mobility "
+        "•Gross Bookings of $16.7 billion: Mobility Gross Bookings grew 28% YoY. "
+        "•Revenue of $4.9 billion, up 38% YoY and 13% QoQ."
+    )
+    quote = "•Revenue of $4.9 billion, up 38% YoY and 13% QoQ."
+    assert 'heading "Mobility"' in _in_text(REVENUE, text, quote, "4.9")
+
+
+def test_a_colon_that_names_the_part_makes_it_one():
+    quote = "•Revenue of $4.9 billion: Mobility Revenue grew 38% YoY and 13% QoQ."
+    assert "Mobility" in _why(REVENUE, quote, "4.9")
+
+
+def test_a_bullets_basis_holds_for_its_later_sentences():
+    text = (
+        "• On a non-GAAP basis, operating income was $103 million compared to "
+        "operating income of $26 million a year ago. Net income was $88 million "
+        "compared to net loss of $8 million a year ago."
+    )
+    quote = "Net income was $88 million compared to net loss of $8 million a year ago."
+    net_income = llm.KpiSpec(
+        "net_income", "Net Income", "usd", "flow", pattern="net (income|loss)"
+    )
+    assert "non-GAAP figure" in _in_text(net_income, text, quote, "88")
+
+
+def test_a_non_gaap_section_names_its_sentences():
+    text = (
+        "Cash rose. Third Quarter Fiscal Year 2010 Non-GAAP Results Gross margin "
+        "was $280 million. Net income was $152 million, or $0.61 per diluted share."
+    )
+    ng_net = llm.KpiSpec(
+        "non_gaap_net_income",
+        "Non-GAAP Net Income",
+        "usd",
+        "flow",
+        pattern=r"non-gaap.{0,160}net (income|loss)",
+    )
+    sentence = "Net income was $152 million, or $0.61 per diluted share."
+    assert llm.names_kpi(ng_net, sentence, llm.section_basis(text, text.find(sentence)))
+    assert not llm.names_kpi(ng_net, sentence, "")
+
+
+def test_a_basis_printed_after_the_number_is_its_own():
+    quote = "•Revenue was $20.5 billion GAAP, and $22.1 billion non-GAAP"
+    assert _why(REVENUE, quote, "20.5") is None
+    assert "non-GAAP figure" in _why(REVENUE, quote, "22.1")
+
+
+def test_nine_months_after_the_number_is_no_quarter():
+    quote = (
+        "Global ratings revenue was $1,407.3 million for the first nine months of 2007"
+    )
+    assert "nine-month" in problem(_period_fact(quote, "1407.3"), REVENUE, "Acme")
+
+
+def test_a_name_filed_without_its_apostrophe_still_counts():
+    quote = "Moody's revenue for the third quarter of 2007 was $525.0 million."
+    assert _why(REVENUE, quote, "525.0", company="MOODYS CORP /DE/") is None
+
+
+def test_a_change_is_not_the_level():
+    quote = "Our Google Search & other revenues increased $12,819 million from 2018 to 2019."
+    assert "a change" in _why(REVENUE, quote, "12819", scale="millions")
+    assert _why(REVENUE, "Revenue grew 13% to $12.1 billion.", "12.1") is None
+
+
+def test_a_years_figure_is_not_a_quarters():
+    quote = "During the year ended December 31, 2019, we spent $23.5 billion on capex."
+    assert "full-year" in problem(_period_fact(quote, "23.5", 4), REVENUE, "Acme")
+    assert problem(_period_fact(quote, "23.5", None), REVENUE, "Acme") is None

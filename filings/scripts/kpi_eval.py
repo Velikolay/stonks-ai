@@ -71,7 +71,7 @@ from dotenv import load_dotenv
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.kpis import llm
-from filings.kpis.grounding import value_in_units
+from filings.kpis.grounding import SCALES, value_in_units
 from filings.kpis.proposals import Candidate, candidates, reported_period
 from filings.refresh.io import db
 from filings.scripts.kpi_propose import (
@@ -185,8 +185,21 @@ def missed_kind(
     percent: bool,
 ) -> str:
     """Why a golden fact was not kept: never shown, passed over, or dropped."""
+    amount = _number(fact["value"]) or _number(fact["low"])
     for candidate in found:
-        if candidate.dropped and _same_slot(candidate, fact):
+        # Only a dropped proposal of this fact's amount was this fact.
+        p = candidate.proposal
+        if (
+            candidate.dropped
+            and _same_slot(candidate, fact)
+            and amount is not None
+            and any(
+                _close(abs(a) * m, abs(amount))
+                for a in (p.value, p.low)
+                if a is not None
+                for m in SCALES.values()
+            )
+        ):
             return f"dropped: {candidate.dropped.split(' (')[0][:48]}"
     amounts = [a for a in map(_number, (fact["value"], fact["low"], fact["high"])) if a]
     for snippet in shown:

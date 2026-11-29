@@ -160,12 +160,13 @@ def check(
     percent = spec.unit == "percent"
     amounts = (proposal.value, proposal.low, proposal.high)
     why = grounded(proposal.quote, full_text, amounts, proposal.scale, percent)
-    if why is None and not spec.matches(proposal.quote):
+    where = clauses.setting(full_text, proposal.quote)
+    if why is None and not llm.names_kpi(spec, proposal.quote, where.section):
         why = f"quote does not name the KPI ({spec.pattern})"
     if why is None:
         why = period_problem(calendar, proposal, published)
     if why is None:
-        why = clauses.problem(proposal, spec, company, others)
+        why = clauses.problem(proposal, spec, company, others, where)
     if why is not None:
         return Candidate(proposal, None, None, None, why)
     # The quote's own number and scale, not the model's.
