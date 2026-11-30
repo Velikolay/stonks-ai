@@ -51,7 +51,7 @@ from .grounding import is_prose, number_in_quote, number_spans, scaled_numbers
 logger = logging.getLogger(__name__)
 
 #: Bump when the prompt or schema changes, so cached answers are not reused.
-PROMPT_VERSION = 5
+PROMPT_VERSION = 6
 
 #: The longest sentence sent whole; a longer one is cut to windows around
 #: the words that name a KPI.
@@ -127,6 +127,9 @@ class Snippet:
     context: str
     #: The KPIs whose pattern the sentence matches.
     kpis: tuple[str, ...]
+    #: The heading of the section it sits in ("Fourth Quarter Fiscal Year
+    #: 2018 Non-GAAP Results", "International Streaming"), or "".
+    section: str = ""
 
 
 @dataclass(frozen=True)
@@ -150,7 +153,7 @@ class Proposal:
 #: A sentence ends at ". ", "! " or "? " before a capital, a digit, a quote
 #: or a currency sign.
 _SENTENCE_END = re.compile(
-    r"(?<=[.!?])[\"”’)\]]*\s+(?=[A-Z0-9\"“‘(\[$€£])|\s*(?=[•●○▪■◦])"
+    r"\s*\n\s*|(?<=[.!?])[\"”’)\]]*[^\S\n]+(?=[A-Z0-9\"“‘(\[$€£])|[^\S\n]*(?=[•●○▪■◦])"
 )
 #: A list item starts a sentence of its own, full stop before it or not:
 #: releases set their headline figures as bullets with none.
@@ -164,12 +167,21 @@ _ABBREVIATION = re.compile(
 
 
 def sentences(text: str) -> list[tuple[int, int]]:
-    """The spans of the text's sentences."""
+    """The spans of the text's sentences.
+
+    A line ends a sentence: :func:`~filings.documents.text.html_text` breaks
+    lines only between paragraphs, headings and rows.
+    """
     spans: list[tuple[int, int]] = []
     start = 0
     for match in _SENTENCE_END.finditer(text):
         bullet = text[match.end() : match.end() + 1] in _BULLETS
-        if not bullet and _ABBREVIATION.search(text[start : match.start()]):
+        line = "\n" in match.group()
+        if (
+            not bullet
+            and not line
+            and _ABBREVIATION.search(text[start : match.start()])
+        ):
             continue
         if match.start() > start:
             spans.append((start, match.start()))
@@ -212,6 +224,109 @@ def bullet_head(text: str) -> Optional[str]:
         head = text[:stop].strip()
         return head if is_prose(head) else None
     return None
+
+
+#: How far above a sentence its section's heading is looked for.
+HEADING_REACH = 4000
+#: Words of a table's column header, which heads columns, not a section:
+#: "Three Months Ended", "% Change", "Increase / (Decrease)", "Q/Q".
+_COLUMN_HEADER = re.compile(
+    r"\b(?:months?|weeks?|quarters?|years?) ended\b|\b(?:three|six|nine|twelve) "
+    r"months\b|\bchange\b|\bincrease\b|\bdecrease\b|%|\bq/q\b|\by/y\b|"
+    r"\(unaudited\)|\bin (?:millions|thousands|billions)\b",
+    re.I,
+)
+_HEADING_WORD = re.compile(r"[A-Za-z][\w&’'-]*")
+
+
+def is_heading(line: str) -> bool:
+    """A line that names a section: short, no full stop, its words capitalized.
+
+    "2 Fourth Quarter Fiscal Year 2018 Non-GAAP Results From Continuing
+    Operations", "OPERATING EXPENSES AND MARGIN", "International Streaming".
+    A table row ("Revenue $1,428 $1,305 Up 9%") prints numbers; a sentence
+    ends on a stop or has its small words in lower case.
+    """
+    line = line.strip()
+    if not line or len(line) > 140 or line[-1] in ".,;!?&":
+        return False
+    if line[0] in _BULLETS or line[0] in "&(%$-–—":
+        return False
+    if _COLUMN_HEADER.search(line):
+        return False
+    words = _HEADING_WORD.findall(line)
+    if not 1 <= len(words) <= 16:
+        return False
+    figures = [
+        t
+        for t in line.split()
+        if re.search(r"\d", t) and not re.fullmatch(r"(?:19|20)\d\d|\d", t)
+    ]
+    if figures:
+        return False
+    long_words = [w for w in words if len(w) >= 4]
+    if not long_words:
+        return False
+    capitalized = sum(1 for w in long_words if w[0].isupper())
+    return capitalized / len(long_words) >= 0.75
+
+
+#: One cell's figure: "13,073", "$ 1,128,012", "(276,873)", "49 %".
+_CELL = r"[$€£]?\s?\(?\d(?:[\d.,]*\d)?\)?\s?%?"
+#: A row's figures at its end: "13,073", "$ 1,128,012 49 %", "(2) — (2)",
+#: "58,059 (276,873) n/m". A range ("Free Cash Flow guidance $1.4 to $1.6
+#: billion") is not one: guidance tables have no table path, and the model
+#: is the only reader of their rows.
+_ROW_END = re.compile(rf"(?:\s+{_CELL}|\s+[—–-]+|\s+(?:n/?m|n\.m\.))+\s*$", re.I)
+#: A verb of a sentence that states a figure.
+_STATES = re.compile(
+    r"\b(?:was|were|is|are|be|been|has|have|had|grew|rose|fell|increased|"
+    r"decreased|declined|reached|totaled|totalled|expects?|expected|reported|"
+    r"delivered|generated|surpassed|exceeded|added|ended|amounted|came|stood|"
+    r"improved|grows?|rises?|falls?|represents?|represented)\b",
+    re.I,
+)
+
+
+#: A word that leads on to a figure in prose: "of $0.04", "to $850 million",
+#: "as of March 31, 2010".
+_LEADS_ON = frozenset(
+    """
+    of to at by from was were is are about approximately around nearly over
+    under than and or as in on for up down vs versus totaled reached between
+    january february march april may june july august september october
+    november december jan feb mar apr jun jul aug sep sept oct nov dec
+    million millions billion billions thousand percent
+    """.split()
+)
+
+
+def is_table_row(line: str) -> bool:
+    """A table row, now that rows are lines: a label ending on bare figures
+    ("Deferral of unearned revenue 13,073", "Google websites as % of
+    advertising revenues 71.2") with no verb that states them. A figure led
+    on to ("Adjusted earnings per share, diluted of $0.04") is prose, and so
+    is a bullet ("• Revenue: $16.0 billion")."""
+    if line.lstrip()[:1] in _BULLETS:
+        return False
+    end = _ROW_END.search(line)
+    if not end or _STATES.search(line):
+        return False
+    words = re.findall(r"[A-Za-z]+", line[: end.start()])
+    return bool(words) and words[-1].lower() not in _LEADS_ON
+
+
+def heading_before(text: str, at: int, reach: int = HEADING_REACH) -> str:
+    """The heading of the section that the text at ``at`` sits in, or ""."""
+    lo = max(0, at - reach)
+    line_start = text.rfind("\n", lo, at) + 1
+    if line_start <= lo:
+        return ""
+    lines = text[lo : line_start - 1].split("\n")
+    for line in reversed(lines[1:] if lo else lines):
+        if is_heading(line):
+            return line.strip()
+    return ""
 
 
 def _has_number(text: str) -> bool:
@@ -307,6 +422,8 @@ def snippets(
                 body = bullet_head(body) or body
             if body in seen or not _has_number(body) or not is_prose(body):
                 continue
+            if is_heading(body) or is_table_row(body):
+                continue
             ahead = bool(_FORWARD.search(body))
             section = section_basis(text, a)
             named = tuple(
@@ -318,8 +435,8 @@ def snippets(
             if not named:
                 continue
             seen.add(body)
-            context = text[max(0, a - CONTEXT_CHARS) : a].strip()
-            out.append(Snippet(body, context, named))
+            context = " ".join(text[max(0, a - CONTEXT_CHARS) : a].split())
+            out.append(Snippet(body, context, named, heading_before(text, a)))
     return out
 
 
@@ -388,7 +505,8 @@ def examples(path: Path = EXAMPLES_CSV) -> str:
     blocks = [
         f'Example, a report on {r["reports_on"]}:\n'
         f'[1] candidates: {r["candidates"]}\n'
-        f'sentence: "{r["sentence"]}"\n'
+        + (f'section: "{r["section"]}"\n' if r.get("section") else "")
+        + f'sentence: "{r["sentence"]}"\n'
         f'Answer: {r["answer"]}\n'
         f'Why: {r["why"]}'
         for r in rows
@@ -471,6 +589,11 @@ skip those. For each figure a sentence does state, answer:
 Rules:
 - A sentence may state several figures (a quarter's and the full year's):
   answer each. The text under "before" is context only, never a source.
+- "section" is the heading the sentence sits under, and it qualifies the
+  sentence's plain figures. Under "Non-GAAP Results" a plain "Net income was
+  $347 million" is non-GAAP net income; under "GAAP Results" it is GAAP.
+  Under a segment, region or product heading ("International Streaming",
+  "Mobility") a plain figure is that part's, not the company's.
 - A KPI measured in percent whose name says growth has one figure in a
   sentence: the change from the same period a year earlier. The change from
   the previous quarter, which such a sentence usually states next, is not a
@@ -543,9 +666,11 @@ def prompt(
     """
     lines = []
     for number, snippet in enumerate(batch, start=1):
+        section = f'section: "{snippet.section}"\n' if snippet.section else ""
         lines.append(
             f"[{number}] candidates: {', '.join(snippet.kpis)}\n"
-            f'before: "...{snippet.context}"\n'
+            + section
+            + f'before: "...{snippet.context}"\n'
             f'sentence: "{snippet.text}"'
         )
     return (

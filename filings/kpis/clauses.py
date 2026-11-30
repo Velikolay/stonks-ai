@@ -917,6 +917,41 @@ def a_change(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     return None
 
 
+#: Words that restate a measure on another basis: "constant currency
+#: revenues", "revenues, excluding hedging effect", "pro forma net income".
+_RESTATED = re.compile(
+    r"\b(?:constant[- ]currency|currency[- ]neutral|fx[- ]neutral|pro[- ]forma|"
+    r"excluding (?:the )?(?:effects? of )?(?:foreign (?:currency|exchange)|fx|"
+    r"currency|hedging))\b",
+    re.I,
+)
+#: A qualifier set off after the number's label: ", excluding hedging effect,".
+_SET_OFF = re.compile(r"^\s*,\s*(excluding[^,;.]*)", re.I)
+
+
+def restated_measure(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why the number is the KPI restated another way, or None.
+
+    "Total constant currency revenues of $101.2 billion" and "$88.3 billion
+    in revenues, excluding hedging effect," are not revenue. Only the
+    number's own words count: "revenue of $10.1 billion, up 12% in constant
+    currency" is revenue, and the currency qualifies its growth.
+    """
+    if _RESTATED.search(f"{spec.label} {spec.pattern}"):
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    lo, hi = _lead(proposal.quote, at)
+    start, end = _trail(proposal.quote, at)
+    own = f"{proposal.quote[lo:hi]} {proposal.quote[start:end]}"
+    set_off = _SET_OFF.match(proposal.quote[end:])
+    if set_off:
+        own = f"{own} {set_off.group(1)}"
+    found = _RESTATED.search(own)
+    return f'the KPI restated: "{found.group()}"' if found else None
+
+
 #: Words that make a sentence about a year: "During the year ended December
 #: 31, 2019", "up 25 percent on an annual basis", "for fiscal 2017".
 _A_YEAR = re.compile(
@@ -967,6 +1002,7 @@ def problem(
         or year_to_date(proposal, spec)
         or year_as_quarter(proposal, spec, where)
         or a_change(proposal, spec)
+        or restated_measure(proposal, spec)
         or wrong_basis(proposal, spec, where)
         or another_kpis(proposal, spec, others)
         or counts_something_else(proposal, spec)

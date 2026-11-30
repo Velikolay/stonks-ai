@@ -24,16 +24,76 @@ IMAGE_ONLY_MAX_CHARS = 8000
 _SPACE = re.compile(r"\s+")
 
 
+#: Elements that end a line: a paragraph, a heading, a list item, a table
+#: row. A cell ends a word only, so a table row stays one line.
+_LINE_ENDS = "//p|//div|//tr|//br|//li|//h1|//h2|//h3|//h4|//h5|//h6|//table"
+_CELL_ENDS = "//td|//th"
+#: A line that ends mid-sentence: on a comma, a dash or a word that cannot
+#: end one. The next line goes on with it.
+_RUNS_ON = re.compile(
+    r"(?:[,&–—-]|\b(?:and|or|of|the|to|a|an|in|for|with|from|by|on|at|as|than|"
+    r"that|which|its|our|their|was|were|is|are|per))$",
+    re.I,
+)
+_SENTENCE_STOP = re.compile(r"(?<!\d)[.!?:;][\"”’)\]]*\d{0,2}$")
+_BULLET_MARKS = frozenset("•●○▪■◦·-–")
+
+
 def html_text(data: bytes) -> str:
+    """The text of an HTML document, one paragraph, heading or row a line.
+
+    Each block element ends a line, so a heading is not read as the first
+    words of the paragraph under it ("Free Cash Flow and Capital Free cash
+    flow was $5 million"), and a title or a table does not run into the
+    first sentence after it. A line broken inside a sentence (a ``<br>`` in
+    a paragraph, a sentence split over two ``<div>``s) is joined again.
+    """
     import lxml.html
 
     root = lxml.html.fromstring(data or b"<html/>")
     for bad in root.xpath("//script|//style"):
         bad.drop_tree()
-    # Block elements end a line, so sentences of two cells do not run on.
-    for block in root.xpath("//p|//div|//tr|//br|//li|//h1|//h2|//h3|//h4|//td"):
-        block.tail = " " + (block.tail or "")
-    return collapse(root.text_content())
+    for block in root.xpath(_LINE_ENDS):
+        block.tail = "\n" + (block.tail or "")
+    for cell in root.xpath(_CELL_ENDS):
+        cell.tail = " " + (cell.tail or "")
+    return "\n".join(joined_lines(root.text_content()))
+
+
+def joined_lines(text: str) -> list[str]:
+    """The text's lines, collapsed, with lines broken mid-sentence joined."""
+    out: list[str] = []
+    for raw in text.replace("\xa0", " ").split("\n"):
+        line = _SPACE.sub(" ", raw).strip()
+        if not line:
+            continue
+        if out and _continues(out[-1], line):
+            out[-1] = f"{out[-1]} {line}"
+        else:
+            out.append(line)
+    return out
+
+
+def _continues(before: str, line: str) -> bool:
+    """``line`` goes on with the sentence ``before`` left open.
+
+    A bullet set in a cell of its own heads the line after it. A line that
+    starts in lower case goes on with the one before, whatever that ends
+    on: "... in accordance with U.S." / "generally accepted ...", "$61.7" /
+    "million". A line that ends on a word that cannot end a sentence goes
+    on too, unless a stop ends it.
+    """
+    if before in _BULLET_MARKS:
+        return True
+    if line[:1].islower():
+        return True
+    if _SENTENCE_STOP.search(before):
+        return False
+    # "Non-GAAP diluted EPS of $5.85 for the fourth quarter, up" / "27
+    # percent from the prior year": a figure after a lower-case word.
+    if before[-1:].islower() and line[:1] in "0123456789$€£(":
+        return True
+    return bool(_RUNS_ON.search(before))
 
 
 def pdf_text(data: bytes) -> list[str]:

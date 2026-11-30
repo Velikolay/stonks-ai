@@ -183,7 +183,10 @@ def prompt(
     """The request about one proposal: instructions, then its passage and claim."""
     where = clauses.setting(full_text, proposal.quote)
     at = full_text.find(proposal.quote)
-    before = full_text[max(0, at - BEFORE_CHARS) : at].strip() if at >= 0 else ""
+    before = (
+        " ".join(full_text[max(0, at - BEFORE_CHARS) : at].split()) if at >= 0 else ""
+    )
+    heading = where.heading or (llm.heading_before(full_text, at) if at >= 0 else "")
     sentence = marked(proposal.quote, proposal, spec.unit == "percent")
     numbers = sentence[sentence.find("[[") : sentence.rfind("]]") + 2] or "the number"
     if sentence.count("[[") > 1:
@@ -195,7 +198,7 @@ def prompt(
     return (
         INSTRUCTIONS
         + f"\nThe document is from {company} and reports on {document_period}.\n"
-        f"Heading: {where.heading or 'none'}\n"
+        f"Heading: {heading or 'none'}\n"
         f'Before: "...{before}"\n'
         f'Sentence: "{sentence}"\n'
         f"Claim: {numbers} is {company}'s {about}, {kind} for {_period(proposal)}.\n"

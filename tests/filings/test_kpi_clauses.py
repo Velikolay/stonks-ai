@@ -503,3 +503,20 @@ def test_a_half_must_be_named_in_the_document():
     assert half_not_stated(fact, f"Third quarter results. {quote}")
     assert half_not_stated(fact, f"Results for the first half of 2021. {quote}") is None
     assert half_not_stated(_period_fact(quote, "1.1"), quote) is None
+
+
+def test_the_kpi_restated_another_way_is_not_the_kpi():
+    quote = (
+        "(1)Total constant currency revenues of $101.2 billion for the three "
+        "months ended September 30, 2025 increased $13.0 billion compared to "
+        "$88.3 billion in revenues, excluding hedging effect, for the three "
+        "months ended September 30, 2024."
+    )
+    assert "restated" in _why(REVENUE, quote, "101.2")
+    assert "restated" in _why(REVENUE, quote, "88.3")
+    # The currency qualifies the growth, not the amount.
+    assert not _why(
+        REVENUE,
+        "Revenue was $10.1 billion, up 12% year over year, or 14% in constant currency.",
+        "10.1",
+    )

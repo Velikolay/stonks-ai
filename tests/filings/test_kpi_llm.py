@@ -640,3 +640,59 @@ def test_last_quarters_figures_are_shown_for_scale_and_never_this_quarters(monke
         ask, "Acme", [revenue], date(2026, 10, 30), text, calendar, series=series
     )
     assert "$3.21 billion" in asked[1] and "$3.50 billion" not in asked[1]
+
+
+def test_a_line_is_a_sentence_and_a_heading_is_its_section():
+    text = (
+        "Fourth Quarter Fiscal Year 2018 Non-GAAP Results From Continuing Operations\n"
+        "Net revenue was $5,448 million. Net income was $2,546 million.\n"
+        "Fourth Quarter Fiscal Year 2018 Non-GAAP Results Change\n"
+        "Three Months Ended\n"
+        "Net income 2,546 2,231\n"
+        "Operating income was $2,862 million."
+    )
+    spans = [text[a:b] for a, b in llm.sentences(text)]
+    assert "Net income was $2,546 million." in spans
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    income = llm.KpiSpec(
+        "operating_income",
+        "Operating Income",
+        "usd",
+        "flow",
+        pattern="operating income",
+    )
+    net = llm.KpiSpec("net_income", "Net Income", "usd", "flow", pattern="net income")
+    found = {s.text: s.section for s in llm.snippets(text, [revenue, income, net])}
+    section = (
+        "Fourth Quarter Fiscal Year 2018 Non-GAAP Results From Continuing Operations"
+    )
+    assert found["Net revenue was $5,448 million."] == section
+    # A column header heads no section, and a table row is no sentence.
+    assert found["Operating income was $2,862 million."] == section
+    assert "Net income 2,546 2,231" not in found
+
+
+def test_a_row_ends_on_bare_figures_and_a_bullet_leads_on_to_its_own():
+    assert llm.is_table_row("Deferral of unearned revenue 13,073")
+    assert llm.is_table_row(
+        "Net Income Attributable to Common Stockholders $ 1,128,012 49 %"
+    )
+    assert not llm.is_table_row("Adjusted earnings per share, diluted of $0.04")
+    assert not llm.is_table_row("•Adjusted EBITDA of $800 million to $850 million 1")
+    assert not llm.is_table_row("Revenue was $1.27 billion, down 10% from 2011")
+    assert llm.is_table_row(
+        "Net income (loss) attributable to common stockholders – diluted 58,059 (276,873) n/m"
+    )
+    # A sentence that ends on a year is prose, and a bullet is too.
+    assert not llm.is_table_row(
+        "This compares with a net income of $1,784 million, or $4.02 per "
+        "diluted share, in fiscal year 2017."
+    )
+    assert not llm.is_table_row("• Revenue 1,234")
+    # A guidance table is read by the model alone.
+    assert not llm.is_table_row("Free Cash Flow guidance $1.4 to $1.6 billion")
+    assert not llm.is_table_row("Adjusted EBITDA up 70% to a record $470 million")
+    assert llm.is_heading("OPERATING EXPENSES AND MARGIN")
+    assert llm.is_heading("International Streaming")
+    assert not llm.is_heading("Three Months Ended Nine Months Ended")
+    assert not llm.is_heading("Revenue $1,428 $1,305 Up 9%")

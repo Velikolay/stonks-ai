@@ -185,7 +185,7 @@ def test_mdna_section_is_the_heading_followed_by_the_longest_section():
     <p>Revenues grew.</p><table><tr><td>TAC</td><td>$ 14,876</td></tr></table></div>
     <div>ITEM 3. QUANTITATIVE AND QUALITATIVE DISCLOSURES</div><p>Rates.</p>
     </body></html>"""
-    text = html_text(section_html(page, "10-Q"))
+    text = " ".join(html_text(section_html(page, "10-Q")).split())
     assert text.startswith("ITEM 2. MANAGEMENT’S DISCUSSION")
     assert "TAC" in text and "Notes" not in text and "Rates" not in text
 
@@ -260,3 +260,25 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
         "currency",
         "3 months ended March 31, 2026",
     )
+
+
+def test_html_text_keeps_headings_and_paragraphs_apart():
+    from filings.documents.text import html_text
+
+    page = b"""<html><body>
+    <p>Free Cash Flow and Capital</p><p>Free cash flow was $5 million in Q4.</p>
+    <p>NVIDIA's results, computed in accordance with U.S.<br>generally accepted
+    principles, included net income of $61.7<br>million.</p>
+    <table><tr><td>&#8226;</td><td>AMD revenue $6.57 billion, flat</td></tr>
+    <tr><td>Revenue</td><td>$1,428</td><td>$1,305</td></tr></table>
+    <p>Non-GAAP diluted EPS of $5.85 for the fourth quarter, up</p><p>27 percent.</p>
+    </body></html>"""
+    assert html_text(page).split("\n") == [
+        "Free Cash Flow and Capital",
+        "Free cash flow was $5 million in Q4.",
+        "NVIDIA's results, computed in accordance with U.S. generally accepted "
+        "principles, included net income of $61.7 million.",
+        "• AMD revenue $6.57 billion, flat",
+        "Revenue $1,428 $1,305",
+        "Non-GAAP diluted EPS of $5.85 for the fourth quarter, up 27 percent.",
+    ]
