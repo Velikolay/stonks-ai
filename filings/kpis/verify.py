@@ -271,6 +271,23 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
     return llm.is_non_gaap(spec) and spec.matches(f"non-GAAP {subject}")
 
 
+#: Words after the KPI's name that say where the KPI itself is booked: "TAC
+#: included in cost of revenues" is all of TAC.
+_SITS_IN = re.compile(
+    r"^\W*(?:\w+\W+){0,2}?(?:(?:is|are|was|were)\s+)?(?:included|recorded|reported|"
+    r"booked|presented)\s+(?:in|within|as part of)\b",
+    re.I,
+)
+
+
+def _where_kpi_sits(spec: llm.KpiSpec, subject: str) -> str:
+    """The subject without the words that only say where the KPI is booked."""
+    mentions = spec.spans(subject)
+    if mentions and _SITS_IN.match(subject[mentions[0][1] :]):
+        return subject[: mentions[0][1]]
+    return subject
+
+
 def objection(
     answer: dict[str, Any], proposal: llm.Proposal, spec: llm.KpiSpec, company: str = ""
 ) -> Optional[str]:
@@ -295,7 +312,7 @@ def objection(
     if subject and spec.unit != "usd_per_share" and not _names_kpi(spec, subject):
         return f"another measure: {why}"
     what = answer.get("is")
-    if what == "a part" and _PART.search(subject):
+    if what == "a part" and _PART.search(_where_kpi_sits(spec, subject)):
         return f"a part: {why}"
     if what == "a change" and not _is_change(spec) and _CHANGE.search(subject):
         return f"a change: {why}"

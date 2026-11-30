@@ -1,5 +1,6 @@
 """What a sentence's own words rule out about a proposed figure."""
 
+from dataclasses import replace
 from decimal import Decimal
 
 from filings.kpis import llm
@@ -383,3 +384,122 @@ def test_past_a_run_of_bullets_a_title_is_not_a_heading():
         setting(section, "• Net income of $491 million, EPS $0.66").heading
         == "Annual Results"
     )
+
+
+NET_INCOME = llm.KpiSpec(
+    "net_income", "Net Income", "usd", "flow", pattern=r"net (income|loss)"
+)
+MARGIN = llm.KpiSpec(
+    "operating_margin",
+    "Operating Margin",
+    "percent",
+    "rate",
+    pattern=r"operating (profit )?margin",
+)
+HEADCOUNT = llm.KpiSpec(
+    "employees", "Employees", "count", "stock", pattern=r"employees|headcount"
+)
+HOURS = llm.KpiSpec("hours_viewed", "Hours Viewed", "count", "flow", pattern="hours")
+
+
+def test_a_currency_after_the_mention_is_no_part():
+    quote = "• Q2 2011 net income of EUR 432 million, or 28.3 percent of net sales."
+    assert _why(NET_INCOME, quote, "432", scale="millions") is None
+    tsmc = "TSMC today announced consolidated revenue of NT$546.73 billion."
+    assert _why(REVENUE, tsmc, "546.73") is None
+    hours = (
+        "Our 29 million members enjoyed over 3 billion hours of TV shows and movies."
+    )
+    assert _why(HOURS, hours, "3") is None
+
+
+def test_a_legal_name_is_the_whole_company():
+    quote = (
+        "Moody’s Corporation revenue for the full-year 2008 totaled $1,755.4 million."
+    )
+    fact = _period_fact(quote, "1755.4", None)
+    assert problem(replace(fact, scale="millions"), REVENUE, "MOODYS CORP /DE/") is None
+
+
+def test_a_closed_parenthesis_qualifies_its_own_figure():
+    quote = (
+        "Our full-time employee headcount was 53,546 (including 12,433 headcount from "
+        "Motorola Mobile) at September 30, 2012, and 46,421 at September 30, 2013."
+    )
+    assert _why(HEADCOUNT, quote, "46421", scale="units") is None
+
+
+def test_a_result_compared_with_a_forecast_is_a_result():
+    expected = (
+        "In Q3, as expected, negative free cash flow of $20 million trailed net income."
+    )
+    assert _why(FCF, expected, "-20", scale="millions") is None
+    met = (
+        "While this was lower than our forecast of $475m, we manage by our full year "
+        "operating margin target, which we met (13% in FY19 vs. 10% in FY18)."
+    )
+    fact = replace(_period_fact(met, "13", None), scale="units")
+    assert problem(fact, MARGIN, "Acme") is None
+    assert "forecast" in _why(
+        FCF, "We now expect free cash flow of $1.0 billion.", "1.0"
+    )
+
+
+def test_a_list_with_respectively_is_read_by_position():
+    quote = (
+        "Operating income, net income and diluted earnings per share for the quarter "
+        "were $8.17 billion, $6.63 billion and $0.77 per share, respectively."
+    )
+    fact = _fact(quote, "8.17")
+    assert problem(fact, OI, "Acme", [OI, NET_INCOME]) is None
+
+
+def test_a_quoted_label_after_the_number_names_it():
+    quote = (
+        "The corresponding non-GAAP measures for the quarter are $11.8 billion of "
+        "“Adjusted Sales” and $2.3 billion of “Adjusted Net Income.”"
+    )
+    ng_net = llm.KpiSpec(
+        "non_gaap_net_income",
+        "Non-GAAP Net Income",
+        "usd",
+        "flow",
+        pattern=r"non-gaap.{0,160}net (income|loss)|adjusted net (income|loss)",
+    )
+    fact = _fact(quote, "2.3")
+    assert problem(fact, ng_net, "Acme", [ng_net, REVENUE]) is None
+
+
+def test_the_mention_leading_to_the_number_sets_its_basis():
+    quote = (
+        "The Company’s second-quarter reported operating profit margin increased by "
+        "40 basis points to 41.3%, and adjusted operating profit margin increased 70 "
+        "basis points to 51.4%."
+    )
+    assert _why(MARGIN, quote, "41.3", scale="units") is None
+    assert "non-GAAP figure" in _why(MARGIN, quote, "51.4", scale="units")
+
+
+def test_a_heading_of_statement_lines_is_no_part():
+    text = "Guidance follows. OPERATING EXPENSES AND MARGIN •Acme operating margin was 44.8%."
+    quote = "•Acme operating margin was 44.8%."
+    assert _in_text(MARGIN, text, quote, "44.8") is None
+
+
+def test_weeks_that_are_not_a_half_make_a_year_to_date():
+    quote = (
+        "Net sales for the first 36 weeks increased 17.7 percent, to $130.61 billion."
+    )
+    assert "nine-month" in problem(
+        _period_fact(quote, "130.61", None, 1), REVENUE, "Acme"
+    )
+
+
+def test_a_half_must_be_named_in_the_document():
+    from filings.kpis.clauses import half_not_stated
+
+    quote = "• Total revenue grew 44% year-over-year to $1.1 billion"
+    fact = _period_fact(quote, "1.1", None, 1)
+    assert half_not_stated(fact, f"Third quarter results. {quote}")
+    assert half_not_stated(fact, f"Results for the first half of 2021. {quote}") is None
+    assert half_not_stated(_period_fact(quote, "1.1"), quote) is None

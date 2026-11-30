@@ -117,7 +117,17 @@ _PAST = re.compile(
     r"\b(was|were|grew|rose|fell|increased|decreased|declined|reached|totaled|"
     r"totalled|delivered|generated|surpassed|exceeded|ended|added|achieved|"
     r"had|reports?|reported|posts?|posted|records?|recorded|delivers?|"
-    r"achieves?|came in|amounted)\b",
+    r"achieves?|came in|amounted|met|remained)\b",
+    re.I,
+)
+#: A forward word that compares a result with a forecast rather than making
+#: one: "In Q3, as expected, negative free cash flow of $20 million", "lower
+#: than our beginning-of-quarter forecast".
+_AS_EXPECTED = re.compile(
+    r"\bas (?:we )?(?:had |have )?(?:expected|anticipated|forecast(?:ed)?|"
+    r"projected|planned|guided|targeted)\b|"
+    r"\b(?:than|versus|vs\.?) (?:our |the |a )?(?:[\w-]+ )?(?:forecast|guidance|"
+    r"outlook|expectations?|projections?|targets?)\b",
     re.I,
 )
 _NOT_A_PERIOD = re.compile(
@@ -184,7 +194,11 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
     return None
 
 
-_AFTER = re.compile(r"^\s+(?:in|from|for|of)\s+(?:the\s+)?([A-Z][\w.&-]*)")
+#: "of" is left out: after a mention it names the amount ("net income of EUR
+#: 432 million") or what is counted ("3 billion hours of TV shows").
+_AFTER = re.compile(r"^\s+(?:in|from|for)\s+(?:the\s+)?([A-Z][\w.&-]*)")
+#: A currency printed before an amount: "EUR 1,529", "NT$546.73", "US$ 1.2".
+_CURRENCY_AHEAD = re.compile(r"^\$?\s?[\d.,]")
 
 
 def _qualifier_after(text: str, end: int, allowed: frozenset[str]) -> Optional[str]:
@@ -195,6 +209,8 @@ def _qualifier_after(text: str, end: int, allowed: frozenset[str]) -> Optional[s
     word = match.group(1)
     bare = word.lower().rstrip(".")
     if bare in NEUTRAL or bare in allowed or _PERIOD_TOKEN.match(bare):
+        return None
+    if _CURRENCY_AHEAD.match(text[end + match.end() :]):
         return None
     return word
 
@@ -207,7 +223,16 @@ def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     words = re.findall(r"[a-z0-9&]+(?:-[a-z0-9]+)*", f"{company} {spec.label}".lower())
     generic = {"inc", "corp", "co", "ltd", "the", "llc", "plc", "nv", "de", "new"}
     kept = {w for w in words if w not in generic}
-    return frozenset(kept | {w[:-1] for w in kept if w.endswith("s") and len(w) > 3})
+    return frozenset(
+        kept | {w[:-1] for w in kept if w.endswith("s") and len(w) > 3} | _LEGAL_FORMS
+    )
+
+
+#: Words of a company's legal name: "Moody’s Corporation revenue" is the
+#: whole company's.
+_LEGAL_FORMS = frozenset(
+    "corporation incorporated company inc corp holdings limited ltd plc".split()
+)
 
 
 _BULLETS = "•●○▪■◦"
@@ -312,6 +337,17 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
     )
 
 
+#: Words of a heading that names lines of the statements, not a part of the
+#: company: "OPERATING EXPENSES AND MARGIN", "Free Cash Flow and Capital".
+STATEMENT_WORDS = frozenset(
+    """
+    expenses expense costs cost margin margins income revenue revenues profit
+    profitability cash flow flows earnings sales operating operations taxes tax
+    capital structure liquidity balance sheet position
+    """.split()
+)
+
+
 def _heading_part(heading: str, allowed: frozenset[str]) -> Optional[str]:
     for word in heading.split():
         bare = word.lower().rstrip(".").removesuffix("'s").removesuffix("’s")
@@ -319,6 +355,7 @@ def _heading_part(heading: str, allowed: frozenset[str]) -> Optional[str]:
             bare in NEUTRAL
             or bare in allowed
             or bare in HEADING_WORDS
+            or bare in STATEMENT_WORDS
             or bare in _OPENERS
             or _PERIOD_TOKEN.match(bare)
         ):
@@ -381,7 +418,12 @@ def _part_in_sentence(
     at = _number_at(proposal, spec)
     mentions = spec.spans(quote)
     if at is not None and mentions:
-        before = [m for m in mentions if m[0] < at]
+        # "was 53,546 (including 12,433 headcount from Motorola ...) at
+        # September 30, 2012, and 46,421": a parenthesis closed before the
+        # number qualifies its own figure, not this one.
+        before = [
+            m for m in mentions if m[0] < at and not _closed_before(quote, m[0], at)
+        ]
         nearest = before[-1] if before else mentions[0]
         word = _qualifier(quote, nearest[0], words)
         if word:
@@ -406,6 +448,15 @@ def _part_in_sentence(
     return None
 
 
+def _closed_before(text: str, pos: int, at: int) -> bool:
+    """``pos`` sits inside a parenthesis that closes before ``at``."""
+    opened = text.rfind("(", 0, pos)
+    if opened < 0 or text.rfind(")", opened, pos) >= 0:
+        return False
+    closed = text.find(")", pos)
+    return 0 <= closed < at
+
+
 def forecast_as_result(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     """Why a result is a forecast, or None.
 
@@ -420,7 +471,7 @@ def forecast_as_result(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[st
     at = _number_at(proposal, spec)
     if at is None:
         return None
-    before = proposal.quote[:at]
+    before = _AS_EXPECTED.sub(lambda m: " " * len(m.group()), proposal.quote[:at])
     forward = list(_FORWARD.finditer(before))
     if not forward:
         return None
@@ -545,7 +596,7 @@ def _trail(quote: str, at: int) -> tuple[int, int]:
 
 
 _LABEL_HEAD = re.compile(
-    r"^(?:of\s+)?(?:(?:the|total|our|gaap|non-gaap|adjusted)\s+)*", re.I
+    r"^(?:of\s+)?[“\"‘']?(?:(?:the|total|our|gaap|non-gaap|adjusted)\s+)*", re.I
 )
 
 
@@ -638,7 +689,15 @@ def wrong_basis(
             basis = {"gaap"}
     mentions = spec.spans(quote)
     if not basis and mentions:
-        start, end = min(mentions, key=lambda m: min(abs(m[0] - at), abs(m[1] - at)))
+        # The mention leading to the number, else the nearest after it:
+        # "reported operating profit margin increased ... to 53.2%, and
+        # adjusted operating profit margin ..." is the reported one's.
+        before = [m for m in mentions if m[0] < at]
+        start, end = (
+            before[-1]
+            if before
+            else min(mentions, key=lambda m: min(abs(m[0] - at), abs(m[1] - at)))
+        )
         basis = _phrase_basis(quote, start, min(end, start + 40))
     if len(basis) != 1:
         return None
@@ -665,6 +724,11 @@ def another_kpis(
     $29.6 billion" gives revenue's figure, and "resulted in $13.7 billion of
     free cash flow" is not revenue.
     """
+    if _RESPECTIVELY.search(proposal.quote):
+        # "Operating income, net income and diluted earnings per share ...
+        # were $8.17 billion, $6.63 billion and $0.77 per share,
+        # respectively": the words before a number are the list's, not its.
+        return None
     phrase = number_phrase(proposal, spec)
     if not phrase or spec.matches(phrase):
         return None
@@ -679,10 +743,42 @@ def another_kpis(
     return None
 
 
+_RESPECTIVELY = re.compile(r"\brespectively\b", re.I)
+
+#: Costco's year runs 12, 12, 12 and 16 weeks: 36 weeks are three quarters
+#: and 24 weeks a half.
 _NINE_MONTHS = re.compile(
-    r"\bnine[ -]months?\b|\b9[ -]months?\b|\bfirst three quarters\b", re.I
+    r"\bnine[ -]months?\b|\b9[ -]months?\b|\bfirst three quarters\b|"
+    r"\b(?:36|39|40)[ -]weeks?\b",
+    re.I,
 )
-_SIX_MONTHS = re.compile(r"\bsix[ -]months?\b|\b6[ -]months?\b|\bfirst half\b", re.I)
+_SIX_MONTHS = re.compile(
+    r"\bsix[ -]months?\b|\b6[ -]months?\b|\bfirst half\b|\b(?:24|26)[ -]weeks?\b",
+    re.I,
+)
+#: Words that name a half year somewhere in a document.
+_A_HALF = re.compile(
+    r"\bsix[ -]months?\b|\b6[ -]months?\b|\b(?:first|second|back|front) half\b|"
+    r"\bhalf[ -]year|\bH[12]\b|\b[12]H\b|\b(?:24|26)[ -]weeks?\b|"
+    r"\b(?:january|jan\.?)\s*(?:to|through|-|–)\s*(?:june|jun\.?)\b|"
+    r"\b(?:july|jul\.?)\s*(?:to|through|-|–)\s*(?:december|dec\.?)\b",
+    re.I,
+)
+
+
+def half_not_stated(proposal: llm.Proposal, full_text: str) -> Optional[str]:
+    """Why a half-year figure is not one, or None.
+
+    A model reads a year to date it has no word for ("Net sales for the first
+    36 weeks", "Total revenue grew 44% ... to $1.1 billion" in a third-quarter
+    release) as a first half. A document that reports a half names it
+    somewhere: "six months ended", "first half of 2024", "January to June".
+    """
+    if not proposal.fiscal_half or _A_HALF.search(full_text):
+        return None
+    return "a half year the document never names"
+
+
 _YEAR_TO_DATE = re.compile(r"\byear[ -]to[ -]date\b|\bYTD\b", re.I)
 _A_QUARTER = re.compile(r"\bquarter\b|\bQ[1-4]\b|\bthree[ -]months?\b", re.I)
 

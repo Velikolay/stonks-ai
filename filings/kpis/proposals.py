@@ -173,6 +173,8 @@ def check(
     if why is None:
         why = period_problem(calendar, proposal, published)
     if why is None:
+        why = clauses.half_not_stated(proposal, full_text)
+    if why is None:
         why = clauses.problem(proposal, spec, company, others, where)
     if why is not None:
         return Candidate(proposal, None, None, None, why)
@@ -304,6 +306,10 @@ def stated_year_to_date(
         return None
     for sentence in text_sentences:
         if sentence == proposal.quote or not spec.matches(sentence):
+            continue
+        if not llm.is_prose(sentence):
+            # A table run into text ("Three Months Reported $ 1,072 ...
+            # Adjusted $ 1,356 ... Six Months ...") ties no figure to a span.
             continue
         if not number_in_quote(amount, proposal.scale, sentence):
             continue

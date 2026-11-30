@@ -258,3 +258,21 @@ def test_an_objection_names_the_verifier():
         "Q3",
     )
     assert why == "verifier: a part: revenue of the Education segment"
+
+
+def test_where_the_kpi_is_booked_does_not_make_it_a_part():
+    tac = llm.KpiSpec(
+        "traffic_acquisition_costs",
+        "Traffic Acquisition Costs",
+        "usd",
+        "flow",
+        pattern=r"\bTAC\b|traffic acquisition costs?",
+    )
+    fact = _fact(
+        "Cost of revenues was $71.9 billion, consisting of TAC of $30.1 billion", "30.1"
+    )
+    booked = _answer("a part", subject="TAC included in cost of revenues")
+    assert verify.objection(booked, fact, tac) is None
+    # A part named before the KPI is still one.
+    one_time = _answer("a part", subject="one-time TAC included in cost of revenues")
+    assert verify.objection(one_time, fact, tac).startswith("a part")
