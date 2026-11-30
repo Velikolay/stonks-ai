@@ -320,6 +320,10 @@ async def run(args: argparse.Namespace) -> int:
                 company_id,
                 doc["source_url"],
             )
+            if row is not None and not (
+                (args.since or 0) <= row["published_date"].year <= (args.until or 9999)
+            ):
+                continue
             data = store.get(row["sha256"]) if row else None
             if row is None or data is None:
                 print(f"NOT STORED: {doc['source_url']}", file=sys.stderr)
@@ -554,6 +558,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--split", choices=("dev", "test"), help="Only this split")
     parser.add_argument("--only", help="Run the golden sets whose name contains this")
+    parser.add_argument(
+        "--since", type=int, help="Only documents published in this year or later"
+    )
+    parser.add_argument(
+        "--until", type=int, help="Only documents published in this year or earlier"
+    )
     parser.add_argument(
         "--production",
         action="store_true",

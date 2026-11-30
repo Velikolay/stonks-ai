@@ -230,7 +230,8 @@ kpi-propose:
 kpi-eval:
 	python -m filings.scripts.kpi_eval $(if $(SPLIT),--split $(SPLIT)) $(if $(ONLY),--only $(ONLY)) \
 		$(if $(OUT),--out $(OUT)) $(if $(BASE),--base $(BASE)) $(if $(V),-v) \
-		$(if $(PRODUCTION),--production)
+		$(if $(PRODUCTION),--production) $(if $(SINCE),--since $(SINCE)) \
+		$(if $(UNTIL),--until $(UNTIL))
 
 doc-tables:
 	python -m filings.scripts.doc_tables_preview $(DOC)

@@ -1440,12 +1440,13 @@ written from them.
 
 **Draw a test set, do not pick it.** The full run reads every year from
 2002 and every prose type, so a test set of recent releases says little
-about it. The current one (`draw3-*`) is a seeded random draw of 25 unseen
-documents, at most one per company within a type: sixteen releases, four
-letters, three CFO commentaries, one transcript and one MD&A, from 2004 to
-2025. It includes documents with no fact at all (a founders' letter on
-governance, an essay-style shareholder letter), where anything kept is
-wrong. Score a change against the code before it on the same test set
+about it. The current one (`draw4-*`) is a seeded random draw of 25 unseen
+documents, at most one per company within a type; its two from 2004 went to
+`dev`, which leaves fourteen releases, four letters, three CFO commentaries,
+one transcript and one MD&A, from 2008 to 2026. It includes documents with
+no fact at all (a deliveries release, a supplier award, a letter with no
+figures), where anything kept is wrong. `SINCE=2008` (and `UNTIL=`) scores
+only documents published in those years; the runs below use it. Score a change against the code before it on the same test set
 (a worktree of the last commit): dev rose six points in the round that added
 the verifier while test stayed level, which only that comparison showed. Label it from the
 documents alone, before any model output is seen, with prior-period
@@ -1529,7 +1530,11 @@ expression: exact, instant, and checked by the same grounding (`method`
 
 **A new model** is chosen the same way: run `make kpi-eval` with
 `KPI_LLM_MODEL` and `KPI_LLM_BASE_URL` pointing at it and compare the two
-runs, time included.
+runs, time included. Qwen3.5-27B (Q4_K_M, thinking off through
+`KPI_LLM_EXTRA_BODY`) against Qwen3-14B, documents from 2008: test 92%
+precision and 87% recall against 85% and 77%, dev 96% and 90% against 92%
+and 86%, better in every group, at 27 to 30 seconds of model time a request
+against 13 on an M1 Pro, where writing is bound by memory bandwidth.
 
 **Stop when**, for the company, `17` lists no quarter without a release
 that the company published one for, no unmapped label that is a KPI, no
