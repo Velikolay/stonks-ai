@@ -743,3 +743,30 @@ def test_a_half_year_is_never_taken_for_the_year_a_table_prints():
     assert not printed_by_table(
         replace(year, kind="guidance"), {("hours_viewed", 2026, None)}
     )
+
+
+def test_the_server_is_primed_once_per_opening_and_again_when_it_lost_it(tmp_path):
+    primed: list[str] = []
+    reused = {"n": 1}
+
+    def ask(text, schema):
+        return {"facts": []}, reused["n"]
+
+    server = llm.ServerAsk(ask, primed.append)
+    cached = llm.CachedAsk(server, "m", root=tmp_path)
+    cached.warm("OPENING")
+    cached("OPENING first", {})
+    cached("OPENING second", {})
+    assert primed == ["OPENING"]
+    # An answer from the cache never primes the server.
+    cached("OPENING first", {})
+    assert primed == ["OPENING"]
+    # A prompt with the opening that resumed from nothing: the state was lost.
+    reused["n"] = 0
+    cached("OPENING third", {})
+    reused["n"] = 1
+    cached("OPENING fourth", {})
+    assert primed == ["OPENING", "OPENING"]
+    # A prompt without the opening (the verifier's) never primes it.
+    cached("Another prompt", {})
+    assert primed == ["OPENING", "OPENING"] and server.warmups == 2

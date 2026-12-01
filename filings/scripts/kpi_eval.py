@@ -511,7 +511,8 @@ async def run(args: argparse.Namespace) -> int:
     if ask.misses:
         print(
             f"{ask.misses} answered now in {ask.seconds:.0f}s of model time "
-            f"({ask.seconds / ask.misses:.1f}s each); {ask.hits} from the cache"
+            f"({ask.seconds / ask.misses:.1f}s each); {ask.hits} from the cache; "
+            f"server primed with {getattr(ask.ask, 'warmups', 0)} openings"
         )
     else:
         print(f"all {ask.hits} answers from the cache (no timing)")

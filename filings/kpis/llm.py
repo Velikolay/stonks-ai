@@ -782,7 +782,48 @@ def parse_answer(
 Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 
-def openai_ask(base_url: Optional[str] = None, model: Optional[str] = None) -> Ask:
+class ServerAsk:
+    """An :data:`Ask` over a server, which can be primed with a shared opening.
+
+    A hybrid model (recurrent layers beside attention, as Qwen3.5 and later)
+    resumes a prompt only from a saved state, and llama-server saves one per
+    request, a batch (512 tokens) before its end. An extraction prompt's own
+    part is longer than that, so no request resumes from the one before it.
+    :meth:`warm` sends the opening alone, which leaves a saved state inside
+    it, and each later prompt with that opening computes only the rest: on
+    Qwen3.8-27B 1,492 of 4,566 tokens instead of all of them. The prompts and
+    so the answers are the same either way. A state belongs to one server
+    slot and can be evicted; a prompt with the opening that resumed from
+    nothing marks it cold, and the next :meth:`warm` sends it again.
+    """
+
+    def __init__(
+        self,
+        ask: Callable[[str, dict[str, Any]], tuple[dict[str, Any], int]],
+        prime: Callable[[str], None],
+    ) -> None:
+        self._ask = ask
+        self._prime = prime
+        self.warmed: Optional[str] = None
+        #: Openings sent alone, for a run to report.
+        self.warmups = 0
+
+    def warm(self, opening: str) -> None:
+        if opening and opening != self.warmed:
+            self._prime(opening)
+            self.warmed = opening
+            self.warmups += 1
+
+    def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
+        answer, reused = self._ask(text, json_schema)
+        if self.warmed and text.startswith(self.warmed) and reused == 0:
+            self.warmed = None
+        return answer
+
+
+def openai_ask(
+    base_url: Optional[str] = None, model: Optional[str] = None
+) -> ServerAsk:
     """An :data:`Ask` over an OpenAI-compatible server with JSON-schema output."""
     from openai import APIConnectionError, OpenAI
 
@@ -812,7 +853,7 @@ def openai_ask(base_url: Optional[str] = None, model: Optional[str] = None) -> A
             extra_body=extra_body,
         )
 
-    def ask(text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
+    def ask(text: str, json_schema: dict[str, Any]) -> tuple[dict[str, Any], int]:
         try:
             response = create(text, json_schema)
         except APIConnectionError:  # a timeout is one too: ask once more
@@ -826,9 +867,26 @@ def openai_ask(base_url: Optional[str] = None, model: Optional[str] = None) -> A
             parsed: dict[str, Any] = json.loads(choice.message.content or "{}")
         except ValueError as e:
             raise ModelError(f"answer is not JSON: {e}") from e
-        return parsed
+        # llama-server says how many prompt tokens it resumed from; a server
+        # that does not say is taken to have resumed, so it is never primed
+        # again and again.
+        timings = (response.model_extra or {}).get("timings") or {}
+        return parsed, int(timings.get("cache_n", 1))
 
-    return ask
+    def prime(opening: str) -> None:
+        try:
+            client.chat.completions.create(
+                model=name,
+                temperature=0,
+                messages=[{"role": "user", "content": opening}],
+                max_tokens=1,
+                extra_body=extra_body,
+            )
+        except Exception as e:  # noqa: BLE001
+            # Priming only saves time; the requests after it work without.
+            logger.info("Priming the server failed: %s", e)
+
+    return ServerAsk(ask, prime)
 
 
 class CachedAsk:
@@ -844,6 +902,12 @@ class CachedAsk:
         self.hits = 0
         self.misses = 0
         self.seconds = 0.0
+        self.opening = ""
+
+    def warm(self, opening: str) -> None:
+        """The opening the next prompts share; the server is primed with it
+        only when one of them is not answered from the cache."""
+        self.opening = opening
 
     def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
         key = hashlib.sha256(
@@ -857,6 +921,9 @@ class CachedAsk:
             self.hits += 1
             return cached
         started = time.monotonic()
+        warm = getattr(self.ask, "warm", None)
+        if warm and self.opening and text.startswith(self.opening):
+            warm(self.opening)
         answer = self.ask(text, json_schema)
         self.seconds += time.monotonic() - started
         self.misses += 1
@@ -899,6 +966,9 @@ def propose(
         for batch in batches
     ]
     counts["requests"] += len(asked)
+    warm = getattr(ask, "warm", None)
+    if warm and asked:
+        warm(instructions(company, kpis))
     workers = max(1, int(os.getenv("KPI_LLM_PARALLEL") or DEFAULT_PARALLEL))
 
     def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Optional[dict]:
