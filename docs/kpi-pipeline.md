@@ -24,7 +24,7 @@ Decisions:
 
 ## Implementation status
 
-The first pass is on the `feature/kpi-pipeline` branch. [AGENTS.md](../AGENTS.md#kpis-from-untagged-documents) has the commands and the operating loop.
+The first pass is on the `feature/kpi-pipeline` branch. [AGENTS.md](../AGENTS.md#kpis-from-untagged-documents) has the commands and the operating loop. [kpi-at-scale.md](kpi-at-scale.md) describes how extraction keeps improving in production and what changes for a thousand companies.
 
 | Piece | State |
 | --- | --- |
