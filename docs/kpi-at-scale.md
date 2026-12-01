@@ -154,6 +154,33 @@ Everything else waits in the review queue and is not a value until decided.
 A rejected decision always wins. The tiers are code, so the same proposals
 and decisions give the same values on every machine.
 
+### Deterministic checks, by phase
+
+Each phase sees more of the data than the one before:
+
+| Phase | Runs in | Checks | Effect |
+| --- | --- | --- | --- |
+| 1. What the model reads | `kpi-propose`, before the model | The sentence matches a KPI's `quote_pattern`, is prose, is not a heading or a table row, and is not a result a table already prints | The model never sees the rest |
+| 2. Each answer | `kpi-propose`, after the model | Grounding (the quote is in the document and holds the number), the quote names the KPI, the period is possible, the clause checks of `clauses.py`, and a coarse series fit: within five times some value the KPI holds within two years. Then the verifier, the one judgement that is not deterministic | Drops, with the reason kept in `kpi_proposals.checks` |
+| 3. Acceptance | Refresh, `kpi_facts_normalized`, with every document's prints together | Corroboration (a table, a second document, next period's comparative); **series plausibility** against the neighbouring periods of the same KPI and cut; disagreement with another print | Withholds auto-accept and ranks the review queue; never drops |
+| 4. Derived series | Refresh, after `quarterly_kpis` and `yearly_kpis` | Four quarters against the year for flows, derived quarters that come out negative, outliers, anchors against XBRL | Listed in `17`; the values behind them go to the queue |
+| 5. Gaps | After refresh | A hole inside a series | A targeted re-ask of the document that should print it, on the next `kpi-propose` |
+
+Series plausibility runs at acceptance, not in phase 2, for two reasons.
+Phase 2 sees only what the database held when that document was read, so its
+outcome would depend on the order documents arrive in; phase 3 sees every
+print and runs again on every refresh, so a value auto-accepted with no
+neighbours is judged again when they arrive (a human acceptance stands). And
+real jumps happen (a pandemic quarter, an acquisition, a split), so a jump is
+a reason for a person to look, not to drop. Phase 2 keeps only the gross
+five-times test.
+
+The band depends on the KPI's aggregation: a flow against its prior quarter
+and the same quarter a year before; a stock against the prior period's
+balance; a rate or margin by its change in points, since a margin going from
+2% to 4% doubles without being implausible. The bands are set from the
+golden series and accepted values, and tested like any check.
+
 ### `kpi-review-decisions.csv`
 
 `proposal_id, decision, reason, corrected_value, note, reviewer, decided_on`
@@ -384,7 +411,7 @@ In build order. Sizes as in [kpi-pipeline.md](kpi-pipeline.md#build-order).
 | # | Change | Size | Why first |
 | --- | --- | --- | --- |
 | 1 | `kpi_proposals` table, `kpi-review-decisions.csv`, migration of the 148 rows; `kpi-propose` writes proposals with their checks and verifier notes | M | Everything after it reads proposals and decisions |
-| 2 | Acceptance tiers in `kpi_facts_normalized`, with unit tests | M | Most values then need no review |
+| 2 | Acceptance tiers and the phase-3 checks (corroboration, series plausibility, disagreement) in `kpi_facts_normalized`, with unit tests | M | Most values then need no review, and none is accepted unseen against its series |
 | 3 | `kpi-value-overrides.csv` and `kpi-rewrites.csv`, with the grounding check on `add` | S | Manual correction of any value |
 | 4 | Incremental `kpi-propose --changed` and the proposal diff | M | A prompt change costs hours, not days |
 | 5 | Review page with reasons; sampled audit | M | Review at volume |
