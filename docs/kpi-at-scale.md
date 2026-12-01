@@ -403,16 +403,22 @@ In build order. Sizes as in [kpi-pipeline.md](kpi-pipeline.md#build-order).
 - **Total memberships and total net additions** (paid plus free trials, as
   Netflix printed them before 2011 and in some letters) are KPIs of their
   own, beside the paid ones.
-
-## Open questions
-
-- **Guidance printed only in a table.** Moody's Q2 2022 release prints its
-  outlook only as rows ("Free Cash Flow guidance $1.4 to $1.6 billion",
-  "Operating margin guidance 37% to 38%"). The table path drops cells for
-  periods that have not ended, so it never yields guidance, and the golden
-  labels count only prose, so the model is scored wrong when it reads these
-  rows. Proposed: count it, and read it deterministically, with mappings for
-  guidance rows and outlook sections.
-- **The bar for a single-source auto-accept tier**: 99% sampled precision is
-  proposed, meaning at most one wrong value in a hundred accepted without
-  review. A higher bar sends more to review.
+- **Guidance is read both ways.** Companies print it differently: of the 21,
+  11 have any outlook table in their releases, letters or commentary (NVIDIA
+  in 78% of them, Broadcom 54%, S&P Global 34%, Netflix's forecast column
+  29%, Walmart and Moody's 16%, five others 1 to 4%), and ten never do (AMD,
+  Uber, Amazon and Tesla state it only in prose). Guidance in a table is a
+  fact like any other, so the golden labels count it as required. The model
+  stays the reader of guidance everywhere, including table rows that read as
+  a sentence once flattened ("Free Cash Flow guidance $1.4 to $1.6
+  billion"). Table mappings for guidance are added only where a company's
+  outlook table is regular (NVIDIA, Broadcom, Netflix's forecast column), as
+  a second reader that also corroborates the model's figure.
+- **Single-source auto-accept at 99%.** A value that one document states and
+  that passed every check is accepted without review while that tier's
+  sampled precision is at least 99%: at most 3 wrong in the last 300 sampled
+  values. Each week a seeded 5% of every tier's values, drawn across all
+  companies and documents, is checked by Claude, and you check every value
+  marked wrong and a few marked right. A fourth wrong value in 300 switches
+  the tier off until its cause is fixed. Revisit the bar if the queue fills
+  with proposals that are nearly all accepted.
