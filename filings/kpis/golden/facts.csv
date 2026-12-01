@@ -207,8 +207,8 @@ https://www.sec.gov/Archives/edgar/data/104169/000010416926000168/earningsreleas
 https://www.sec.gov/Archives/edgar/data/1059556/000162828026066594/a3q26earningsrelease.htm,revenue,actual,2026,Q3,2000000000,,,,MCO revenue of $2.0 billion
 https://www.sec.gov/Archives/edgar/data/1059556/000162828026066594/a3q26earningsrelease.htm,operating_margin,actual,2026,Q3,44.8,,,,MCO's operating margin was 44.8%
 https://www.sec.gov/Archives/edgar/data/1059556/000162828026066594/a3q26earningsrelease.htm,non_gaap_eps_diluted,guidance,2026,FY,,16.50,17.00,,Adjusted Diluted EPS range of $16.50 to $17.00
-https://www.sec.gov/Archives/edgar/data/1059556/000162828026066594/a3q26earningsrelease.htm,operating_margin,guidance,2026,FY,,44,45,1,guidance table: Operating Margin 44% to 45%
-https://www.sec.gov/Archives/edgar/data/1059556/000162828026066594/a3q26earningsrelease.htm,free_cash_flow,guidance,2026,FY,,2700000000,2900000000,1,guidance table: Free Cash Flow $2.7 to $2.9 billion
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026066594/a3q26earningsrelease.htm,operating_margin,guidance,2026,FY,,44,45,,guidance table: Operating Margin 44% to 45%
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026066594/a3q26earningsrelease.htm,free_cash_flow,guidance,2026,FY,,2700000000,2900000000,,guidance table: Free Cash Flow $2.7 to $2.9 billion
 https://www.sec.gov/Archives/edgar/data/909832/000090983226000084/costex9918-k92426.htm,net_income,actual,2026,Q4,2998000000,,,,Net income for the fourth quarter was $2.998 billion
 https://www.sec.gov/Archives/edgar/data/909832/000090983226000084/costex9918-k92426.htm,net_income,actual,2026,FY,9226000000,,,,Net income for the fiscal year was $9.226 billion
 https://www.sec.gov/Archives/edgar/data/909832/000090983226000084/costex9918-k92426.htm,net_income,actual,2025,Q4,2610000000,,,1,compared to $2.610 billion
@@ -877,7 +877,7 @@ https://www.sec.gov/Archives/edgar/data/1441634/000119312513076900/d491552dex991
 https://www.sec.gov/Archives/edgar/data/1441634/000119312513076900/d491552dex991.htm,non_gaap_eps_diluted,actual,2013,Q1,0.65,,,,Non-GAAP diluted EPS of $0.65
 https://www.sec.gov/Archives/edgar/data/1441634/000119312513076900/d491552dex991.htm,non_gaap_eps_diluted,actual,2012,Q4,0.77,,,1,"net income of $194 million, or $0.77 per diluted share last quarter"
 https://www.sec.gov/Archives/edgar/data/1441634/000119312513076900/d491552dex991.htm,non_gaap_eps_diluted,actual,2012,Q1,0.62,,,1,"net income of $156 million, or $0.62 per diluted share in the same quarter last year"
-https://www.sec.gov/Archives/edgar/data/1441634/000119312513076900/d491552dex991.htm,non_gaap_gross_margin,guidance,2013,Q2,50.75,,,1,50.75% plus/minus 1%
+https://www.sec.gov/Archives/edgar/data/1441634/000119312513076900/d491552dex991.htm,non_gaap_gross_margin,guidance,2013,Q2,50.75,,,,50.75% plus/minus 1%
 https://www.sec.gov/Archives/edgar/data/1288776/000119312510229504/dex991.htm,revenue,actual,2010,Q3,7290000000,,,,"Google reported revenues of $7.29 billion for the quarter ended September 30, 2010"
 https://www.sec.gov/Archives/edgar/data/1288776/000119312510229504/dex991.htm,revenue,actual,2009,Q3,5940000000,,,1,representing a 23% increase over third quarter 2009 revenues of $5.94 billion
 https://www.sec.gov/Archives/edgar/data/1288776/000119312510229504/dex991.htm,traffic_acquisition_costs,actual,2010,Q3,1810000000,,,,"In the third quarter of 2010, TAC totaled $1.81 billion, or 26% of advertising revenues."
@@ -1028,8 +1028,8 @@ https://www.sec.gov/Archives/edgar/data/1059556/000115752315001511/a51093218ex99
 https://www.sec.gov/Archives/edgar/data/1059556/000115752315001511/a51093218ex99_1.htm,operating_margin,actual,2014,Q1,43.4,,,1,"The operating margin was 42.9%, down from 43.4%."
 https://www.sec.gov/Archives/edgar/data/1059556/000115752315001511/a51093218ex99_1.htm,free_cash_flow,actual,2015,Q1,242800000,,,,Free cash flow in first-quarter 2015 was $242.8 million
 https://www.sec.gov/Archives/edgar/data/1059556/000115752315001511/a51093218ex99_1.htm,revenue,actual,2014,FY,3300000000,,,1,which reported revenue of $3.3 billion in 2014
-https://www.sec.gov/Archives/edgar/data/1059556/000115752315001511/a51093218ex99_1.htm,operating_margin,guidance,2015,FY,43,,,1,Approximately 43%
-https://www.sec.gov/Archives/edgar/data/1059556/000115752315001511/a51093218ex99_1.htm,free_cash_flow,guidance,2015,FY,1000000000,,,1,Approximately $1 billion
+https://www.sec.gov/Archives/edgar/data/1059556/000115752315001511/a51093218ex99_1.htm,operating_margin,guidance,2015,FY,43,,,,Approximately 43%
+https://www.sec.gov/Archives/edgar/data/1059556/000115752315001511/a51093218ex99_1.htm,free_cash_flow,guidance,2015,FY,1000000000,,,,Approximately $1 billion
 https://www.sec.gov/Archives/edgar/data/1326801/000132680116000079/fb-6302016xex991.htm,daily_active_users,actual,2016,Q2,1130000000,,,1,DAUs were 1.13 billion on average for June 2016
 https://www.sec.gov/Archives/edgar/data/1326801/000132680116000079/fb-6302016xex991.htm,monthly_active_users,actual,2016,Q2,1710000000,,,,"MAUs were 1.71 billion as of June 30, 2016"
 https://www.sec.gov/Archives/edgar/data/789019/000119312516651176/d232602dex991.htm,revenue,actual,2016,Q4,20600000000,,,,"• Revenue was $20.6 billion GAAP, and $22.6 billion non-GAAP"
@@ -1063,7 +1063,7 @@ https://www.sec.gov/Archives/edgar/data/1403161/000119312516653695/d222651dex991
 https://www.sec.gov/Archives/edgar/data/1403161/000119312516653695/d222651dex991.htm,non_gaap_eps_diluted,actual,2016,Q3,0.69,,,,Adjusted earnings per share was $0.69
 https://www.sec.gov/Archives/edgar/data/1403161/000119312516653695/d222651dex991.htm,revenue,actual,2016,Q3,3600000000,,,,Net operating revenue in the fiscal third quarter of 2016 was $3.6 billion
 https://www.sec.gov/Archives/edgar/data/1403161/000119312516653695/d222651dex991.htm,operating_margin,guidance,2016,FY,,50,55,1,Low-to-mid 50s
-https://www.sec.gov/Archives/edgar/data/1403161/000119312516653695/d222651dex991.htm,free_cash_flow,guidance,2016,FY,7000000000,,,1,• About $7 billion
+https://www.sec.gov/Archives/edgar/data/1403161/000119312516653695/d222651dex991.htm,free_cash_flow,guidance,2016,FY,7000000000,,,,• About $7 billion
 https://www.sec.gov/Archives/edgar/data/937966/000162828026003701/pressreleasefinancialresul.htm,revenue,actual,2025,Q4,9700000000,,,,"Q4 total net sales of €9.7 billion, gross margin of 52.2%, net income of €2.8 billion"
 https://www.sec.gov/Archives/edgar/data/937966/000162828026003701/pressreleasefinancialresul.htm,net_income,actual,2025,Q4,2800000000,,,,"Q4 total net sales of €9.7 billion, gross margin of 52.2%, net income of €2.8 billion"
 https://www.sec.gov/Archives/edgar/data/937966/000162828026003701/pressreleasefinancialresul.htm,revenue,actual,2025,FY,32700000000,,,,"2025 total net sales of €32.7 billion, gross margin of 52.8%, net income of €9.6 billion"
@@ -1121,10 +1121,10 @@ https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.ht
 https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,free_cash_flow,actual,2021,Q3,-106000000,,,,Free cash flow (FCF)10 for the quarter was -$106 million vs. $1.1 billion in Q3‘20
 https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,free_cash_flow,actual,2020,Q3,1100000000,,,1,Free cash flow (FCF)10 for the quarter was -$106 million vs. $1.1 billion in Q3‘20
 https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,free_cash_flow,guidance,2021,FY,0,,,1,We continue to expect full year 2021 FCF to be approximately breakeven
-https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,revenue,guidance,2021,Q4,7712000000,,,1,"Revenue $ 6,436 $ 6,644 $ 7,163 $ 7,342 $ 7,483 $ 7,712"
-https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,operating_income,guidance,2021,Q4,500000000,,,1,"Operating Income $ 1,315 $ 954 $ 1,960 $ 1,848 $ 1,755 $ 500"
-https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,net_income,guidance,2021,Q4,365000000,,,1,"Net Income $ 790 $ 542 $ 1,707 $ 1,353 $ 1,449 $ 365"
-https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,paid_memberships,guidance,2021,Q4,222060000,,,1,Global Streaming Paid Memberships 195.15 203.66 207.64 209.18 213.56 222.06
+https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,revenue,guidance,2021,Q4,7712000000,,,,"Revenue $ 6,436 $ 6,644 $ 7,163 $ 7,342 $ 7,483 $ 7,712"
+https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,operating_income,guidance,2021,Q4,500000000,,,,"Operating Income $ 1,315 $ 954 $ 1,960 $ 1,848 $ 1,755 $ 500"
+https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,net_income,guidance,2021,Q4,365000000,,,,"Net Income $ 790 $ 542 $ 1,707 $ 1,353 $ 1,449 $ 365"
+https://www.sec.gov/Archives/edgar/data/1065280/000106528021000362/ex991_q321.htm,paid_memberships,guidance,2021,Q4,222060000,,,,Global Streaming Paid Memberships 195.15 203.66 207.64 209.18 213.56 222.06
 https://www.sec.gov/Archives/edgar/data/1326801/000132680124000077/meta-09302024xexhibit991.htm,daily_active_users,actual,2024,Q3,3290000000,,,,DAP was 3.29 billion on average for September 2024
 https://www.sec.gov/Archives/edgar/data/1326801/000132680124000077/meta-09302024xexhibit991.htm,revenue,actual,2024,Q3,40590000000,,,,Total revenue was $40.59 billion
 https://www.sec.gov/Archives/edgar/data/1326801/000132680124000077/meta-09302024xexhibit991.htm,free_cash_flow,actual,2024,Q3,15520000000,,,,Free cash flow was $15.52 billion.
@@ -1180,7 +1180,7 @@ https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/I
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,free_cash_flow,actual,2012,Q4,-51000000,,,,free cash flow (negative $51 million)
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,paid_net_additions,actual,2012,FY,10000000,,,1,we added nearly 10 million global streaming members in 2012
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,subscribers,actual,2012,Q4,33000000,,,1,we grew to over 33 million global streaming members
-https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,net_income,guidance,2013,Q1,,0,14000000,1,Consolidated Global: Net Income (Loss) $0 m to $14 m
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,net_income,guidance,2013,Q1,,0,14000000,,Consolidated Global: Net Income (Loss) $0 m to $14 m
 https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,revenue,actual,2011,Q2,58000000,,,,Total revenue in the second quarter was $58 million
 https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,non_gaap_net_income,actual,2011,Q2,-52000000,,,,"our net non-GAAP loss for the quarter was $52 million, or $0.53 per share"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,non_gaap_eps_diluted,actual,2011,Q2,-0.53,,,,"our net non-GAAP loss for the quarter was $52 million, or $0.53 per share"
