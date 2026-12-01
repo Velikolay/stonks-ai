@@ -1,23 +1,21 @@
 """Model proposals: parsing, chunking and grounding against the document."""
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
 from api.kpis import source_link
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.kpis import llm
-from filings.kpis.grounding import (
-    grounded,
-    is_prose,
-    number_in_quote,
-    value_in_units,
-)
+from filings.kpis.grounding import grounded, is_prose, number_in_quote, value_in_units
 from filings.kpis.proposals import (
+    TABLE_PRINTS,
     Candidate,
     candidates,
     check,
     implausible,
     period_problem,
+    printed_by_table,
     reported_period,
 )
 from filings.scripts.kpi_eval import (
@@ -696,3 +694,52 @@ def test_a_row_ends_on_bare_figures_and_a_bullet_leads_on_to_its_own():
     assert llm.is_heading("International Streaming")
     assert not llm.is_heading("Three Months Ended Nine Months Ended")
     assert not llm.is_heading("Revenue $1,428 $1,305 Up 9%")
+
+
+def test_a_result_a_table_prints_is_dropped_before_the_verifier_is_asked():
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = "Revenue was $3.5 billion in the third quarter, up from $3.0 billion a year ago."
+    verified: list[str] = []
+
+    def ask(text, schema):
+        if "subject" in schema.get("properties", {}):
+            verified.append(text)
+            return {
+                "subject": "total company revenue",
+                "is": "the figure",
+                "basis": "unstated",
+                "period": "a quarter",
+                "timing": "result",
+            }
+        facts = [
+            _fact(kind="actual", year=2026, period="Q3", amount=[3.5]),
+            _fact(kind="actual", year=2025, period="Q3", amount=[3.0]),
+        ]
+        return {"facts": facts}
+
+    found = candidates(
+        ask,
+        "Acme",
+        [revenue],
+        date(2026, 10, 30),
+        text,
+        calendar,
+        verify=True,
+        printed=frozenset({("revenue", 2025, 3)}),
+    )
+    by_year = {c.proposal.fiscal_year: c.dropped for c in found}
+    assert by_year == {2026: None, 2025: TABLE_PRINTS}
+    assert len(verified) == 1
+
+
+def test_a_half_year_is_never_taken_for_the_year_a_table_prints():
+    half = llm.Proposal(
+        "hours_viewed", "actual", 2026, None, 1, Decimal(95e9), None, None, "units", ""
+    )
+    assert not printed_by_table(half, {("hours_viewed", 2026, None)})
+    year = replace(half, fiscal_half=None)
+    assert printed_by_table(year, {("hours_viewed", 2026, None)})
+    assert not printed_by_table(
+        replace(year, kind="guidance"), {("hours_viewed", 2026, None)}
+    )

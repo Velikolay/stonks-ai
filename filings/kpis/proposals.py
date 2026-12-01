@@ -33,7 +33,7 @@ import os
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
-from typing import Optional, Sequence
+from typing import Collection, Optional, Sequence
 
 from filings.fiscal_periods import FiscalCalendar
 
@@ -51,6 +51,24 @@ PLAUSIBLE_QUARTERS = 8
 #: A KPI's known values by quarter order (fiscal year x 4 + quarter - 1):
 #: what tables print and what review has accepted.
 Series = dict[str, list[tuple[int, Decimal]]]
+
+#: Why a result a table already prints is dropped.
+TABLE_PRINTS = "a table prints this result"
+
+
+def printed_by_table(
+    proposal: llm.Proposal, printed: Collection[tuple[str, int, Optional[int]]]
+) -> bool:
+    """Whether a table prints this result, so the prose repeat adds nothing.
+
+    ``printed`` keys a year as quarter None. A half year has no key of its
+    own there, so a half is never taken for the year a table prints.
+    """
+    return (
+        proposal.kind == "actual"
+        and not proposal.fiscal_half
+        and (proposal.kpi, proposal.fiscal_year, proposal.fiscal_quarter) in printed
+    )
 
 
 @dataclass(frozen=True)
@@ -214,6 +232,7 @@ def candidates(
     series: Optional[Series] = None,
     aliases: Sequence[str] = (),
     verify: Optional[bool] = None,
+    printed: Collection[tuple[str, int, Optional[int]]] = frozenset(),
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 
@@ -221,6 +240,10 @@ def candidates(
     already prints. For those of the quarter the document reports on, the
     model is shown the KPI's forward-looking sentences only, and a result it
     proposes all the same is dropped: the table's figure is exact and wins.
+    ``printed`` holds (KPI, fiscal year, quarter or None for the year) for
+    every result a table prints, of any period; a result in it is dropped
+    the same way before the verifier is asked about it, since it would be
+    discarded anyway.
     ``aliases`` are other names of the company, its tickers: "MCO revenue"
     is Moody's revenue, not a part of it. ``verify`` asks the model again
     about each proposal the checks kept; None reads ``KPI_LLM_VERIFY``.
@@ -269,8 +292,10 @@ def candidates(
     for p in proposals:
         spec = by_kpi[p.kpi]
         candidate = check(p, spec, full_text, published, calendar, series, names, specs)
-        if candidate.dropped is None and p.kind == "actual" and p.kpi in covered:
-            candidate = Candidate(p, None, None, None, "a table prints this result")
+        if candidate.dropped is None and (
+            (p.kind == "actual" and p.kpi in covered) or printed_by_table(p, printed)
+        ):
+            candidate = Candidate(p, None, None, None, TABLE_PRINTS)
         if candidate.dropped is None and spec.aggregation == "flow":
             if text_sentences is None:
                 text_sentences = [full_text[a:b] for a, b in llm.sentences(full_text)]

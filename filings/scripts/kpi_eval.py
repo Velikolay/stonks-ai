@@ -44,7 +44,9 @@ This is the loop the model tier is improved by:
    measures the model. ``--production`` runs as ``kpi_propose`` does: a KPI
    a table already prints for the quarter a document reports on is asked
    about in forward-looking sentences only, and that quarter's results of
-   it are left out of the score, since the table's figure wins anyway.
+   it are left out of the score, since the table's figure wins anyway. A
+   result a table prints for any other period is dropped before the
+   verifier and left out of the score the same way.
 
 5. **Scores are sliced.** One blended number hides where the tier fails,
    so the run also prints each **group** of facts and each document type:
@@ -164,6 +166,17 @@ def _same_amount(candidate: Candidate, fact: Fact, sign: int = 1) -> bool:
         and _close(candidate.low, _number(fact["low"]))
         and _close(candidate.high, _number(fact["high"]))
     )
+
+
+def golden_key(fact: Fact) -> Optional[tuple[str, int, Optional[int]]]:
+    """A golden fact's (KPI, fiscal year, quarter or None for the year), as
+    tables are keyed; None for a half year, which no table key stands for."""
+    period = fact["period"]
+    if period == "FY":
+        return fact["kpi"], int(fact["fiscal_year"]), None
+    if period.startswith("Q"):
+        return fact["kpi"], int(fact["fiscal_year"]), int(period[1:])
+    return None
 
 
 def corroborated(candidate: Candidate, known: dict[tuple, Decimal]) -> bool:
@@ -302,6 +315,9 @@ async def run(args: argparse.Namespace) -> int:
         documents = [d for d in documents if d["split"] == args.split]
     if args.only:
         documents = [d for d in documents if args.only in d["set"]]
+    # One company's documents after another, as kpi_propose reads them: its
+    # requests share their opening, which the server can then reuse.
+    documents.sort(key=lambda d: int(d["company_id"]))
     conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     store = BlobStore()
     model = args.model or os.getenv("KPI_LLM_MODEL") or "local"
@@ -353,7 +369,9 @@ async def run(args: argparse.Namespace) -> int:
             tables: frozenset[tuple[str, int, int]] = frozenset()
             covered: set[str] = set()
             known = await _corroborating(conn, company_id)
+            printed: frozenset[tuple] = frozenset()
             if args.production:
+                printed = frozenset(known)
                 tables = table_results(known)
                 reported = reported_period(calendar, row["published_date"])
                 covered = {
@@ -375,6 +393,7 @@ async def run(args: argparse.Namespace) -> int:
                 series,
                 aliases=aliases,
                 verify=not args.no_verify,
+                printed=printed,
             )
             shown = llm.snippets(full_text, specs, frozenset(covered))
             kept = [c for c in found if not c.dropped]
@@ -383,8 +402,11 @@ async def run(args: argparse.Namespace) -> int:
                 {**f, "stock": "1" if f["kpi"] in stocks else ""}
                 for f in facts_by_url.get(doc["source_url"], [])
                 # A result a table prints is the table's: production never
-                # asks for it.
-                if not (f["kind"] == "actual" and f["kpi"] in covered)
+                # asks for it, or drops it before the verifier.
+                if not (
+                    f["kind"] == "actual"
+                    and (f["kpi"] in covered or golden_key(f) in printed)
+                )
             ]
             right, wrong, missed = score(kept, facts)
             url = doc["source_url"]

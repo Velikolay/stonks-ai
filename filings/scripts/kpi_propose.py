@@ -38,7 +38,7 @@ from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.kpis import llm
-from filings.kpis.proposals import Series, candidates
+from filings.kpis.proposals import TABLE_PRINTS, Series, candidates
 from filings.refresh.io import db
 from filings.refresh.stages.kpis.calendar import PERIODIC_FORMS
 from filings.scripts.seed_overrides import KPI_FACTS_CSV
@@ -238,23 +238,22 @@ async def run(args: argparse.Namespace) -> int:
                     table_results(known),
                     series,
                     aliases=aliases,
+                    # A table already prints these results, exactly; prose
+                    # only repeats them, usually rounded, so the verifier is
+                    # not asked about them.
+                    printed=frozenset(known),
                 )
                 for c in found:
                     p = c.proposal
+                    if c.dropped == TABLE_PRINTS:
+                        covered += 1
+                        continue
                     if c.dropped:
                         dropped += 1
                         logger.info("Dropped %s %s: %s", p.kpi, p.quote[:80], c.dropped)
                         continue
                     scaled = {"value": c.value, "low": c.low, "high": c.high}
                     status = "proposed"
-                    if (
-                        p.kind == "actual"
-                        and (p.kpi, p.fiscal_year, p.fiscal_quarter) in known
-                    ):
-                        # A table already prints this result, exactly;
-                        # prose only repeats it, usually rounded.
-                        covered += 1
-                        continue
                     row = {
                         "id": next_id,
                         "company_id": company_id,
