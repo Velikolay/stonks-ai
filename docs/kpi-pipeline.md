@@ -18,7 +18,7 @@ Decisions:
 | Sources | EDGAR first; IR sites where EDGAR falls short |
 | Language model | Local, no hosted API. Mac has 32 GB; the server has a GPU with 24 GB or more |
 | Coverage | Current 21 companies, full history |
-| Machines | Linux server and Mac, separate databases |
+| Machines | The Mac with its Postgres; a GPU server as model compute it calls (revised 2026-12-01, see [kpi-at-scale.md](kpi-at-scale.md#decided)) |
 | Guidance given only on calls | Transcripts are in scope, from public data only: company IR sites, web archives, and local transcription of webcasts. No paid provider |
 | Storage | Separate KPI tables, same series shape as `/financials` |
 

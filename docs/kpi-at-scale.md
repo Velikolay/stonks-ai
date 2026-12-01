@@ -121,12 +121,17 @@ prompt_version, checks, verifier, created_at`
   as superseded, rather than deleting them; the decision history stays
   attached to the id.
 
-**Between machines.** The GPU server runs the model and its `kpi_proposals`
-is canonical. `make kpi-proposals-export` writes one Parquet file per company
-and `make kpi-proposals-import` loads them, the way `refresh-snapshot`
-works for the derived tables. The Mac then rebuilds the same KPI tables
-without running the model. Snapshots go to the backup location with the
-document blobs, not into git.
+**One database.** The GPU server is compute only: a `llama-server` endpoint
+the Mac's `kpi-propose` calls through `KPI_LLM_BASE_URL`. Proposals land in
+the one Postgres database, which is backed up with `make docker-backup` on a
+schedule, beside the document blobs. Nothing is exported between machines.
+
+**Repeated runs.** Decisions stay in git so that a run rebuilt from scratch
+gives close to the same values. The proposal id carries that: a re-run that
+proposes the same figure from the same quote gets the same id, and its
+decision applies again. Only a figure the new run reads differently (another
+value, scale, period or KPI) is a new id and goes to review; the old id's
+decision stays in the file and simply matches nothing.
 
 ### Acceptance rules
 
@@ -386,20 +391,28 @@ In build order. Sizes as in [kpi-pipeline.md](kpi-pipeline.md#build-order).
 | 6 | `kpi_draw` and the labelling brief in the repo; scorecard | S | Test refresh and trend |
 | 7 | Gap-driven re-asks | S | Recall without review |
 | 8 | Sector templates and the `sector` key; suggested mappings and definitions with agreement scores | L | Onboarding without hand-writing each company |
-| 9 | Proposal export and import between machines; partitioning of `document_facts` and `kpi_proposals` by company | M | Before a few hundred companies |
-| 10 | Server: cron, `llama-server` service, GPU speed measured on the golden set | M | Production |
+| 9 | Partitioning of `document_facts` and `kpi_proposals` by company; scheduled backups | M | Before a few hundred companies |
+| 10 | GPU server as a `llama-server` endpoint, its speed measured on the golden set; scheduled ingest and extraction | M | Production |
 
 `kpi-extracted-facts.csv` is retired after step 3.
 
+## Decided
+
+- **One database.** The GPU server is compute for the Mac; proposals land in
+  the connected Postgres, backed up on a schedule; decisions stay in git.
+- **Total memberships and total net additions** (paid plus free trials, as
+  Netflix printed them before 2011 and in some letters) are KPIs of their
+  own, beside the paid ones.
+
 ## Open questions
 
-- **Guidance printed only in a table.** Moody's, S&P Global and others print
-  their outlook only in a table, and no table path reads guidance, so the
-  model is its only reader. The golden labels mark it optional until this is
-  decided.
-- **Total against paid memberships** (Netflix before 2011 and in some
-  letters): a separate KPI, or out of scope.
+- **Guidance printed only in a table.** Moody's Q2 2022 release prints its
+  outlook only as rows ("Free Cash Flow guidance $1.4 to $1.6 billion",
+  "Operating margin guidance 37% to 38%"). The table path drops cells for
+  periods that have not ended, so it never yields guidance, and the golden
+  labels count only prose, so the model is scored wrong when it reads these
+  rows. Proposed: count it, and read it deterministically, with mappings for
+  guidance rows and outlook sections.
 - **The bar for a single-source auto-accept tier**: 99% sampled precision is
-  proposed; it trades review time for error rate.
-- **Where snapshots live** between the server and the Mac: the backup
-  location, an object store, or rsync.
+  proposed, meaning at most one wrong value in a hundred accepted without
+  review. A higher bar sends more to review.
