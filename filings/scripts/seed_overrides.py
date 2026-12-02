@@ -15,6 +15,7 @@ import asyncio
 import csv
 import logging
 import os
+import re
 import sys
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
@@ -398,41 +399,31 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
                 "unit": row["unit"].strip(),
                 "aggregation": aggregation,
                 "anchor_label": _optional(row.get("anchor_label")),
-                "quote_pattern": _pattern(row.get("quote_pattern"), row_num),
+                "quote_pattern": _pattern(row, "quote_pattern", row_num),
                 "description": _optional(row.get("description")),
             }
         )
     return parsed
 
 
-def _pattern(value: Optional[str], row_num: int) -> Optional[str]:
+def _pattern(row: Dict[str, str], column: str, row_num: int) -> Optional[str]:
     """An optional regular expression, checked to compile."""
-    import re
-
-    pattern = _optional(value)
+    pattern = _optional(row.get(column))
     if pattern is not None:
         try:
             re.compile(pattern)
         except re.error as e:
-            raise SeedError(f"Row {row_num}: bad quote_pattern {pattern!r}: {e}") from e
+            raise SeedError(f"Row {row_num}: bad {column} {pattern!r}: {e}") from e
     return pattern
 
 
 def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
     """Parse the row-label-to-KPI mappings; every pattern must compile."""
-    import re
-
     parsed = []
     for row_num, row in _read_csv(path, strict=True):
         _require(row, ["id", "company_id", "kpi", "row_pattern"], row_num)
-        for column in ("row_pattern", "path_pattern"):
-            pattern = _optional(row.get(column))
-            if pattern is None:
-                continue
-            try:
-                re.compile(pattern)
-            except re.error as e:
-                raise SeedError(f"Row {row_num}: bad {column} {pattern!r}: {e}") from e
+        row_pattern = _pattern(row, "row_pattern", row_num)
+        path_pattern = _pattern(row, "path_pattern", row_num)
         weight = _parse_decimal(row.get("weight"), row_num, "weight")
         column_kind = _optional(row.get("column_kind")) or "period"
         if column_kind not in ("period", "yoy"):
@@ -442,8 +433,8 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
                 "id": _parse_int(row["id"], row_num, "id"),
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
                 "kpi": row["kpi"].strip(),
-                "row_pattern": row["row_pattern"].strip(),
-                "path_pattern": _optional(row.get("path_pattern")),
+                "row_pattern": row_pattern,
+                "path_pattern": path_pattern,
                 "document_type": _optional(row.get("document_type")),
                 "axis": _optional(row.get("axis")) or "",
                 "member": _optional(row.get("member")) or "",

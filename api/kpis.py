@@ -58,9 +58,9 @@ def source_link(url: str, source_quote: str) -> str:
     words = re.findall(r"\S+", text)[:_FRAGMENT_WORDS]
     if not words:
         return url
-    # A text fragment must percent-encode "-", "," and "&" as well.
-    encoded = quote(" ".join(words), safe="")
-    encoded = encoded.replace("-", "%2D").replace(",", "%2C")
+    # A text fragment must percent-encode "-", "," and "&" as well; ``quote``
+    # leaves "-" alone.
+    encoded = quote(" ".join(words), safe="").replace("-", "%2D")
     return f"{url}#:~:text={encoded}"
 
 
