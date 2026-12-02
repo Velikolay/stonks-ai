@@ -1,5 +1,7 @@
 """Model proposals: parsing, chunking and grounding against the document."""
 
+import hashlib
+import json
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
@@ -865,3 +867,69 @@ def test_guidance_a_forecast_column_prints_is_dropped_before_the_verifier():
     by_period = {c.proposal.fiscal_quarter: c.dropped for c in found}
     assert by_period == {4: TABLE_PRINTS, None: None}
     assert len(verified) == 1
+
+
+PIN_DOCUMENT = (
+    "Fourth Quarter 2026 Non-GAAP Results\n"
+    "Revenue was $3.5 billion, up 12% from $3.1 billion a year ago, and paid "
+    "memberships reached 301.6 million. Net income was $152 million.\n"
+    "Outlook\n"
+    "For Q1 2027, we expect: •Revenue of $3.6 billion to $3.7 billion "
+    "•Adjusted EBITDA of $900 million\n"
+    "Our plan, "
+    + "and many other words about revenue and the slate of films we have, " * 12
+    + "gives paid memberships of 310 million at the end of March 31, 2027, "
+    + "and a long tail of words about the catalog and our members, " * 8
+    + "revenue of $14.1 billion for the year."
+)
+PIN_EXAMPLE = (
+    "name,use,addresses,reports_on,candidates,sentence,answer,why,section\n"
+    'pin,1,A pinned row,fiscal 2024 Q2,revenue,Revenue was $5 million.,"'
+    '{""facts"":[]}",Because,Results\n'
+)
+
+
+def _pinned_prompts(tmp_path, monkeypatch):
+    """Every prompt and schema propose sends for a small fixed input."""
+    path = tmp_path / "pin.csv"
+    path.write_text(PIN_EXAMPLE)
+    monkeypatch.setenv("KPI_LLM_EXAMPLES", str(path))
+    monkeypatch.setenv("KPI_LLM_BATCH", "2")
+    ebitda = llm.KpiSpec(
+        "adjusted_ebitda",
+        "Adjusted EBITDA",
+        "usd",
+        "flow",
+        "Earnings before interest",
+        pattern="adjusted ebitda",
+    )
+    sent: list[str] = []
+
+    def ask(text, schema):
+        sent.append(text + "\n" + json.dumps(schema, sort_keys=True))
+        return {"facts": []}
+
+    list(
+        llm.propose(
+            ask,
+            "Acme",
+            [REVENUE, MEMBERS, ebitda],
+            "fiscal 2026 Q4",
+            "2027-01-20",
+            PIN_DOCUMENT,
+            forward_only=frozenset({"adjusted_ebitda"}),
+            prior="For scale only: a pinned line.\n",
+        )
+    )
+    return sent
+
+
+def test_what_is_sent_to_the_model_is_pinned(tmp_path, monkeypatch):
+    """A refactor must leave the prompts byte for byte as they were: the
+    eval's answers are cached by prompt."""
+    sent = _pinned_prompts(tmp_path, monkeypatch)
+    digest = hashlib.sha256("\n----\n".join(sent).encode()).hexdigest()
+    assert (len(sent), digest) == (
+        3,
+        "fd540a07adc2a564abeacac422f4568dd808654d0aa869069440fb76d6a1ef35",
+    )
