@@ -1415,7 +1415,9 @@ numbered, each with its candidate KPIs. It answers with a sentence number,
 the KPI, the period and the number; the quote is the sentence itself, so it
 cannot be misquoted. Where a table already prints a KPI for the quarter a
 document reports on, only its forward-looking sentences are shown: prose can
-add guidance there and nothing else.
+add guidance there and nothing else. A bullet looks ahead when the lead-in
+that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of
+$33.0 billion to $34.0 billion").
 
 Every proposal then passes the checks in
 [proposals.py](filings/kpis/proposals.py), all deterministic: the number is

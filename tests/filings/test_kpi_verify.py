@@ -166,7 +166,10 @@ def test_a_change_must_be_named_and_is_the_figure_of_a_kpi_that_is_one():
 def test_the_other_basis_counts_when_the_subject_says_it():
     fact = _fact("q", "1")
     assert verify.objection(
-        _answer(basis="non-GAAP", subject="non-GAAP revenue"), fact, REVENUE
+        _answer(basis="non-GAAP", subject="non-GAAP revenue"),
+        fact,
+        REVENUE,
+        section="non-gaap",
     )
     assert (
         verify.objection(
@@ -174,6 +177,13 @@ def test_the_other_basis_counts_when_the_subject_says_it():
         )
         is None
     )
+    adjusted = _answer(basis="non-GAAP", subject="adjusted operating margin guidance")
+    # Printed above "Adjusted Operating Margin guidance 44% to 46%": the
+    # neighbour's basis, not this sentence's.
+    plain = _fact("Operating margin guidance 37% to 39%", None, low="37", high="39")
+    assert verify.objection(adjusted, plain, MARGIN) is None
+    said = _fact("Adjusted operating margin was 50.7%", "50.7")
+    assert verify.objection(adjusted, said, MARGIN)
     assert verify.objection(
         _answer(basis="GAAP", subject="GAAP net income"), fact, NG_INCOME
     )

@@ -197,6 +197,52 @@ def test_a_number_in_another_kpis_phrase_is_that_kpis():
     assert "Free Cash Flow" in problem(fact, REVENUE, "Acme", [REVENUE, FCF])
 
 
+PAID = llm.KpiSpec(
+    "paid_memberships",
+    "Paid Memberships",
+    "count",
+    "stock",
+    pattern=r"paid (memberships|members)|million paid",
+)
+TOTAL = llm.KpiSpec(
+    "total_memberships",
+    "Total Streaming Memberships",
+    "count",
+    "stock",
+    pattern=r"total (memberships|members)|global membership|million total",
+)
+TOTAL_ADDS = llm.KpiSpec(
+    "total_net_additions",
+    "Total Net Additions",
+    "count",
+    "flow",
+    pattern=r"global net add|net add",
+)
+
+
+def test_the_word_printed_on_a_number_tells_two_kpis_apart():
+    quote = (
+        "Revenue increased 36% year over year and global membership surpassing "
+        "130 million paid and 137 million total."
+    )
+    both = [PAID, TOTAL]
+    assert problem(_fact(quote, "130", scale="millions"), PAID, "Acme", both) is None
+    assert problem(_fact(quote, "137", scale="millions"), TOTAL, "Acme", both) is None
+
+
+def test_members_count_memberships():
+    quote = "Fellow Shareholders, We ended 2013 with over 44 million members."
+    assert _why(TOTAL, quote, "44", scale="millions") is None
+
+
+def test_a_hyphenated_verb_is_not_a_part():
+    quote = (
+        "This Q2, we over-forecasted global net additions which amounted to 5.2m "
+        "vs. a forecast of 6.2m."
+    )
+    assert _why(TOTAL_ADDS, quote, "5.2", scale="millions") is None
+
+
 def test_a_twins_name_is_left_to_the_basis_check():
     quote = (
         "On a non-GAAP basis, gross margin was 56%, operating income was $3.9 billion."

@@ -379,6 +379,26 @@ _MONTH_BEFORE = re.compile(
 )
 
 
+#: How far back a list's lead-in may sit before one of its bullets.
+LEAD_IN_REACH = 600
+
+
+def lead_in(text: str, at: int) -> str:
+    """The sentence ending in a colon that introduces the list ``at`` is in.
+
+    "For Q2 2023, we anticipate: •Gross Bookings of $33.0 billion to $34.0
+    billion •Adjusted EBITDA of ...": each bullet is guidance because its
+    lead-in looks ahead. A sentence ended between the colon and ``at`` by
+    anything but the next bullet means the list was over.
+    """
+    window = text[max(0, at - LEAD_IN_REACH) : at]
+    colon = window.rfind(":")
+    if colon < 0 or re.search(rf"[.!?]\s+(?![{_BULLETS}])\S", window[colon + 1 :]):
+        return ""
+    stop = max((m.end() for m in re.finditer(r"[.!?]\s", window[:colon])), default=0)
+    return window[stop : colon + 1]
+
+
 def snippets(
     text: str, kpis: Sequence[KpiSpec], forward_only: frozenset[str] = frozenset()
 ) -> list[Snippet]:
@@ -437,7 +457,9 @@ def snippets(
                 continue
             if is_heading(body) or is_table_row(body):
                 continue
-            ahead = bool(_FORWARD.search(body))
+            ahead = bool(_FORWARD.search(body)) or (
+                body[:1] in _BULLETS and bool(_FORWARD.search(lead_in(text, a)))
+            )
             section = section_basis(text, a)
             named = tuple(
                 spec.kpi

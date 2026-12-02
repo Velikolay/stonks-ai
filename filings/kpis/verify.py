@@ -292,7 +292,11 @@ def _where_kpi_sits(spec: llm.KpiSpec, subject: str) -> str:
 
 
 def objection(
-    answer: dict[str, Any], proposal: llm.Proposal, spec: llm.KpiSpec, company: str = ""
+    answer: dict[str, Any],
+    proposal: llm.Proposal,
+    spec: llm.KpiSpec,
+    company: str = "",
+    section: str = "",
 ) -> Optional[str]:
     """Why the model's description of the number contradicts the proposal.
 
@@ -326,7 +330,11 @@ def objection(
         basis == "non-GAAP"
         and spec.kpi in clauses.GAAP_TWINS
         and _NON_GAAP.search(subject)
+        and (section == "non-gaap" or _NON_GAAP.search(proposal.quote))
     ):
+        # "Operating margin guidance 37% to 39%" printed above "Adjusted
+        # Operating Margin guidance 44% to 46%" is described as adjusted
+        # from its neighbour: the sentence or its section must say so.
         return f"a non-GAAP figure: {why}"
     period = answer.get("period")
     if (
@@ -373,5 +381,7 @@ def verify(
     except Exception:  # noqa: BLE001
         counts["failed"] = counts.get("failed", 0) + 1
         return None
-    why = objection(answer, proposal, spec, company)
+    pos = full_text.find(proposal.quote)
+    section = llm.section_basis(full_text, pos) if pos >= 0 else ""
+    why = objection(answer, proposal, spec, company, section)
     return f"verifier: {why}" if why else None

@@ -147,6 +147,10 @@ _BASIS_WORDS = {"non-gaap": "non-gaap", "adjusted": "non-gaap", "gaap": "gaap"}
 _STATED_BASIS = re.compile(r"\bon an? (non-)?gaap\b|\((non-)?gaap\)", re.I)
 
 
+#: A verb with a hyphenated prefix: "over-forecasted", "under-delivered".
+_PREFIXED_VERB = re.compile(r"^(?:over|under|re|out|mis)-[a-z]+(?:ed|ing)$")
+
+
 def _tokens_before(text: str, at: int) -> list[str]:
     return [m.group() for m in _TOKEN.finditer(text[:at])]
 
@@ -181,6 +185,9 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
             # "third-quarter revenue", "full-year net income".
             continue
         if bare in _OPENERS:
+            return None
+        if _PREFIXED_VERB.match(bare):
+            # "we over-forecasted global net additions": a verb.
             return None
         if bare in QUALIFIERS or "-" in bare:
             return token
@@ -739,14 +746,26 @@ def another_kpis(
     if not phrase or spec.matches(phrase):
         return None
     own = spec.kpi.removeprefix("non_gaap_")
+    at = _number_at(proposal, spec)
+    t_lo, t_hi = _trail(proposal.quote, at) if at is not None else (0, 0)
+    printed_on = set(re.findall(r"[a-z]+", proposal.quote[t_lo:t_hi].lower())[:1])
+    mine = _label_words(spec.label)
     for other in others:
         if other.kpi.removeprefix("non_gaap_") == own:
             # "On a non-GAAP basis, ... operating income was $3.9 billion":
             # a twin's name is the basis check's to judge.
             continue
+        if printed_on & (mine - _label_words(other.label)):
+            # "global membership surpassing 130 million paid and 137 million
+            # total": the word printed on the number tells the two apart.
+            continue
         if other.pattern and other.matches(phrase):
             return f'the number is {other.label}: "{phrase.strip()}"'
     return None
+
+
+def _label_words(label: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", label.lower()))
 
 
 _RESPECTIVELY = re.compile(r"\brespectively\b", re.I)
@@ -881,7 +900,13 @@ def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional
     if not words or words[0].lower().strip(".,") in _LINKING:
         return None
     noun = " ".join(words[:6])
-    if spec.matches(noun) or _stems(noun) & _stems(spec.label):
+    first = re.sub(r"[^a-z]", "", words[0].lower())
+    if (
+        spec.matches(noun)
+        or _stems(noun) & _stems(spec.label)
+        or first in _label_words(spec.label)
+    ):
+        # "137 million total" for Total Streaming Memberships.
         # "650 million monthly active users" for Gemini App Monthly Active
         # Users: the label's own noun.
         return None
@@ -889,8 +914,13 @@ def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional
 
 
 def _stems(text: str) -> set[str]:
-    """Content words, singular: "Monthly Active Users" -> {monthly, active, user}."""
+    """Content words, singular: "Monthly Active Users" -> {monthly, active, user}.
+
+    A membership is its member: "44 million members" counts Total Streaming
+    Memberships.
+    """
     words = re.findall(r"[a-z]{3,}", text.lower())
+    words = [re.sub(r"(?<=\w{3})ships?$", "", w) for w in words]
     return {w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words} - {
         "the",
         "and",

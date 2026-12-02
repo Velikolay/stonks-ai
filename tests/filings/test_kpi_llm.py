@@ -406,6 +406,16 @@ def test_a_kpi_a_table_prints_is_asked_about_only_where_prose_looks_ahead():
     assert ahead.text.startswith("We expect")
 
 
+def test_a_bullet_looks_ahead_when_its_lead_in_does():
+    text = (
+        "Revenue was $64.60 billion, up 26%. Outlook For Q4 2021, we expect: "
+        "• $418 million in revenue. • Adjusted operating income of $120 million. "
+        "Revenue grew in every region, reaching $9.1 billion in the U.S."
+    )
+    shown = llm.snippets(text, [REVENUE], frozenset({"revenue"}))
+    assert [s.text for s in shown] == ["• $418 million in revenue."]
+
+
 def test_a_result_far_from_its_series_is_another_measure():
     hours = llm.KpiSpec(
         "hours_viewed", "Hours Viewed", "hours", "flow", pattern="hours"
