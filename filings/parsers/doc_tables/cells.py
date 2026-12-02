@@ -40,11 +40,11 @@ from .values import (
     split_footnote,
 )
 
-_SCALE_WORDS = (
-    ("billion", Decimal(1_000_000_000)),
-    ("million", Decimal(1_000_000)),
-    ("thousand", Decimal(1_000)),
-)
+_SCALE_WORDS = {
+    "billion": Decimal(1_000_000_000),
+    "million": Decimal(1_000_000),
+    "thousand": Decimal(1_000),
+}
 _CUR = r"(?:us\$|nt\$|hk\$|\$|€|£|¥|usd|eur|twd|ntd|rmb|dollars)"
 
 
@@ -70,6 +70,7 @@ _SCALES = [
         Decimal(1_000),
     ),
 ]
+_MAY_SCALE = re.compile(r"\(|000|billion|million|thousand", re.I)
 _EXCEPT_IN = re.compile(
     r"([a-z][a-z'-]*)\s+(?:are\s+|is\s+)?(?:in|reported\s+in)\s+(thousands|millions|billions)",
     re.I,
@@ -160,6 +161,10 @@ class _Column:
     percent: bool
 
 
+#: A value column no header row reaches.
+_NO_COLUMN = _Column("", "other", Period(), None, None, False)
+
+
 def grid_cells(grid: Grid) -> list[TableCell]:
     """The numeric cells of one grid, in row then column order."""
     width = max((len(r) for r in grid.rows), default=0)
@@ -187,18 +192,22 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         scale_in(header_text) or scale_in(grid.context) or scale_in(grid.title)
     )
     exceptions = _except_scales(table_text)
-    table_currency = currency_in(header_text) or currency_in(grid.context)
-    if table_currency is None and any(
-        p.currency for r in rows if r.kind == "body" for p in r.parsed.values()
-    ):
-        table_currency = next(
-            p.currency
-            for r in rows
-            if r.kind == "body"
-            for p in r.parsed.values()
-            if p.currency
+    table_currency = (
+        currency_in(header_text)
+        or currency_in(grid.context)
+        or next(
+            (
+                p.currency
+                for r in rows
+                if r.kind == "body"
+                for p in r.parsed.values()
+                if p.currency
+            ),
+            None,
         )
+    )
     skip = _footnote_cells(rows)
+    day = ended_on(f"{grid.title} {grid.context}")
 
     out: list[TableCell] = []
     block: list[_Row] = []
@@ -211,13 +220,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 block = []
             block.append(row)
             in_header = True
-            columns = _columns(
-                block,
-                width,
-                first,
-                grid.numbers is not None,
-                ended_on(f"{grid.title} {grid.context}"),
-            )
+            columns = _columns(block, width, first, grid.numbers is not None, day)
             continue
         in_header = False
         if row.kind in {"empty", "title"}:
@@ -548,6 +551,10 @@ def _footnote_cells(rows: list[_Row]) -> set[tuple[int, int]]:
 
 def scale_in(text: str) -> Optional[Decimal]:
     """The scale a piece of text states first ("in millions" = 1e6)."""
+    # Every pattern needs a scale word, a parenthesis or "000": most labels
+    # have none, and the patterns are slow to rule out.
+    if not _MAY_SCALE.search(text):
+        return None
     best: Optional[tuple[int, Decimal]] = None
     for pattern, scale in _SCALES:
         match = pattern.search(text)
@@ -568,8 +575,7 @@ def _except_scales(text: str) -> dict[str, Decimal]:
         word = match.group(1).rstrip("s")
         if word in {"except", "and", "data", "amount", "dollar"}:
             continue
-        scale = dict(_SCALE_WORDS)[match.group(2).rstrip("s")]
-        out[word] = scale
+        out[word] = _SCALE_WORDS[match.group(2).rstrip("s")]
     return out
 
 
@@ -662,7 +668,7 @@ def _row_cells(
         p = row.parsed[j]
         if (row.index, j) in skip:
             continue
-        column = columns.get(j) or _Column("", "other", Period(), None, None, False)
+        column = columns.get(j) or _NO_COLUMN
         if p.unit:
             unit = p.unit
         elif row_unit == "per_unit":

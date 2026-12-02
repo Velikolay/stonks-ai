@@ -4,7 +4,10 @@
 
 A URL is fetched through edgartools (cached, with ``EDGAR_IDENTITY`` from the
 environment or ``.env``); a path is read from disk. ``.xlsx`` is read as a
-workbook, anything else as HTML.
+workbook, ``.htm`` and ``.html`` as HTML, anything else as an exhibit that is
+HTML when it holds a ``<table>`` and space-aligned text otherwise, the way
+``make documents-extract`` reads it. A table without header rows takes the
+columns of the table it continues, as it does there.
 """
 
 from __future__ import annotations
@@ -15,7 +18,13 @@ import sys
 from pathlib import Path
 from typing import Optional
 
-from filings.parsers.doc_tables import Grid, grid_cells, html_grids, xlsx_grids
+from filings.parsers.doc_tables import (
+    Grid,
+    TableCell,
+    continued,
+    document_grids,
+    grid_cells,
+)
 
 
 def _load(source: str) -> bytes:
@@ -34,22 +43,22 @@ def _load(source: str) -> bytes:
     return Path(source).read_bytes()
 
 
-def _grids(source: str, data: bytes) -> list[Grid]:
-    if source.lower().endswith(".xlsx") or data[:2] == b"PK":
-        return xlsx_grids(data)
-    return html_grids(data)
+def _content_type(source: str, data: bytes) -> str:
+    name = source.lower()
+    if name.endswith(".xlsx") or data[:2] == b"PK":
+        return "xlsx"
+    if name.endswith((".htm", ".html")):
+        return "html"
+    return "text"
 
 
-def _print_grid(grid: Grid, show_cells: bool) -> None:
+def _print_grid(grid: Grid, cells: Optional[list[TableCell]]) -> None:
     print(f"=== table {grid.index}: {grid.title!r}")
     if grid.context:
         print(f"    context: {grid.context[:160]!r}")
     for k, row in enumerate(grid.rows):
         indent = grid.indents[k] if k < len(grid.indents) else 0
         print(f"  {k:3d} {'.' * indent}" + " | ".join(row))
-    if not show_cells:
-        return
-    cells = grid_cells(grid)
     if not cells:
         return
     print("  --- cells")
@@ -67,15 +76,19 @@ def _print_grid(grid: Grid, show_cells: bool) -> None:
 
 def main(argv: Optional[list[str]] = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("source", help="URL or path of an HTML or XLSX document")
+    parser.add_argument("source", help="URL or path of an HTML, XLSX or text document")
     parser.add_argument("--table", type=int, help="only this table index")
     parser.add_argument("--grids", action="store_true", help="grids only, no cells")
     args = parser.parse_args(argv)
     data = _load(args.source)
-    for grid in _grids(args.source, data):
-        if args.table is not None and grid.index != args.table:
-            continue
-        _print_grid(grid, not args.grids)
+    previous: list[TableCell] = []
+    for grid in document_grids(data, _content_type(args.source, data)):
+        cells = None
+        if not args.grids:
+            cells = continued(grid_cells(grid), previous)
+            previous = cells or previous
+        if args.table is None or grid.index == args.table:
+            _print_grid(grid, cells)
 
 
 if __name__ == "__main__":

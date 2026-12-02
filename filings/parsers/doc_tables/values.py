@@ -100,6 +100,10 @@ _MULTIPLIERS = {
     "k": Decimal(1_000),
 }
 _YEAR = re.compile(r"^(?:19|20)\d\d$")
+_LEADING_CUR = re.compile(rf"^({_CUR})\s*")
+_LONE_PAREN_DIGIT = re.compile(r"\(\s*\d\s*\)")
+_MARK_SEPARATORS = re.compile(r"[()\s]+")
+_SPACES = re.compile("[\\s\xa0\u2009\u200b]+")
 
 
 @dataclass(frozen=True)
@@ -120,7 +124,7 @@ class Parsed:
 
 def normalize(text: str) -> str:
     """Collapse whitespace, including non-breaking spaces."""
-    return re.sub(r"[\s  ​]+", " ", text).strip()
+    return _SPACES.sub(" ", text).strip()
 
 
 def split_footnote(text: str) -> tuple[str, Optional[str]]:
@@ -130,7 +134,7 @@ def split_footnote(text: str) -> tuple[str, Optional[str]]:
     if not match or match.start() == 0:
         return text, None
     mark = match.group(0).translate(_FROM_SUPERSCRIPT)
-    mark = re.sub(r"[()\s]+", ",", mark).strip(",")
+    mark = _MARK_SEPARATORS.sub(",", mark).strip(",")
     return text[: match.start()].rstrip(), mark or None
 
 
@@ -139,10 +143,6 @@ def is_year(text: str) -> bool:
 
 
 _ZERO_PERCENT = {"—%", "-%", "–%", "−%", "— %", "- %", "– %"}
-
-
-def is_dash(text: str) -> bool:
-    return normalize(text).lower() in _DASHES
 
 
 def parse_value(text: str) -> Optional[Parsed]:
@@ -156,13 +156,13 @@ def parse_value(text: str) -> Optional[Parsed]:
         raw = "0%"
     elif raw.lower() in _DASHES:
         return Parsed(value=None)
-    bare = re.sub(rf"^(?:{_CUR})\s*", "", raw)
-    if bare != raw and bare.lower() in _DASHES:
-        currency = re.match(rf"^(?:{_CUR})", raw).group(0).lower()
-        return Parsed(value=None, currency=_CURRENCIES.get(currency))
+    lead = _LEADING_CUR.match(raw)
+    if lead and raw[lead.end() :].lower() in _DASHES:
+        # "$ —": no value, but the column's currency.
+        return Parsed(value=None, currency=_CURRENCIES.get(lead.group(1).lower()))
     footnote: Optional[str] = None
     # A cell that is only "(1)" is a candidate footnote, decided by the caller.
-    lone = bool(re.fullmatch(r"\(\s*\d\s*\)", raw))
+    lone = bool(_LONE_PAREN_DIGIT.fullmatch(raw))
     match = _NUMBER.match(raw)
     if not match:
         body, footnote = split_footnote(raw)

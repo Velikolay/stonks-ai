@@ -61,8 +61,9 @@ _BLOCKS = {
     "dd",
 }
 _SKIP = {"script", "style", "head", "title", "noscript"}
+_BOLD_TAGS = {"b", "strong", "th", "h1", "h2", "h3", "h4", "h5", "h6"}
 _SUPERSCRIPT = str.maketrans("0123456789()+-", "⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾⁺⁻")
-_SPACE = re.compile(r"[\s    ​]+")
+_SPACE = re.compile("[\\s\xa0\u2002\u2003\u2009\u200b]+")
 #: Cell texts that belong to the number beside them rather than being a value.
 _LEFT_SYMBOL = re.compile(r"^(?:\$|US\$|NT\$|€|£|¥|\(|\(\$|R\$|C\$|A\$)$")
 _RIGHT_SYMBOL = re.compile(
@@ -155,7 +156,7 @@ def _walk(element: _Element) -> Iterator[tuple[str, object, bool]]:
         elif tag == "table" and child.find(".//table") is None:
             yield from flush()
             yield "table", child, False
-        elif tag in _BLOCKS or tag in {"tr", "td", "th", "table", "tbody"}:
+        elif tag in _BLOCKS or tag in {"tr", "td", "th", "tbody"}:
             yield from flush()
             if _has_block(child):
                 yield from _walk(child)
@@ -188,8 +189,10 @@ def _has_block(element: _Element) -> bool:
 
 
 def _style(element: _Element) -> dict[str, str]:
-    style = element.get("style") or ""
-    out = {}
+    style = element.get("style")
+    out: dict[str, str] = {}
+    if not style:
+        return out
     for part in style.split(";"):
         if ":" in part:
             key, value = part.split(":", 1)
@@ -198,9 +201,7 @@ def _style(element: _Element) -> dict[str, str]:
 
 
 def _is_bold(element: _Element) -> bool:
-    if element.tag in {"b", "strong", "th"} or element.tag in {"h1", "h2", "h3"}:
-        return True
-    if element.tag in {"h4", "h5", "h6"}:
+    if element.tag in _BOLD_TAGS:
         return True
     weight = _style(element).get("font-weight", "")
     return weight in {"bold", "bolder"} or weight.isdigit() and int(weight) >= 600
@@ -358,7 +359,8 @@ class _Placed:
     start: int
     span: int
     text: str
-    indent: float
+    #: The cell, whose indent is measured only if it heads a row label.
+    td: _Element
 
 
 def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
@@ -381,7 +383,7 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
             if cell.start < label_end and not _LEFT_SYMBOL.match(cell.text):
                 label_parts.append(cell.text)
                 if indent is None:
-                    indent = cell.indent
+                    indent = _indent(cell.td)
         for lo, hi, text, core_lo, core_hi in row_intervals:
             if lo < label_end:
                 continue
@@ -435,7 +437,7 @@ def _place(table: _Element) -> list[list[_Placed]]:
             nonlocal col
             while col in pending:
                 left, cell = pending[col]
-                row.append(_Placed(col, cell.span, cell.text, cell.indent))
+                row.append(_Placed(col, cell.span, cell.text, cell.td))
                 if left <= 1:
                     del pending[col]
                 else:
@@ -448,8 +450,7 @@ def _place(table: _Element) -> list[list[_Placed]]:
             take_pending()
             span = _int(td.get("colspan"), 1)
             rowspan = _int(td.get("rowspan"), 1)
-            text = _cell_text(td)
-            cell = _Placed(col, span, text, _indent(td, text))
+            cell = _Placed(col, span, _cell_text(td), td)
             row.append(cell)
             if rowspan > 1:
                 pending[col] = (rowspan - 1, cell)
@@ -458,7 +459,7 @@ def _place(table: _Element) -> list[list[_Placed]]:
         # Rowspans that start beyond this row's own cells.
         for start in sorted(c for c in pending if c >= col):
             left, cell = pending[start]
-            row.append(_Placed(start, cell.span, cell.text, cell.indent))
+            row.append(_Placed(start, cell.span, cell.text, cell.td))
             if left <= 1:
                 del pending[start]
             else:
@@ -475,6 +476,8 @@ def _owning_table(element: _Element) -> Optional[_Element]:
 
 
 def _int(value: Optional[str], default: int) -> int:
+    if value is None:
+        return default
     try:
         number = int(str(value).strip())
     except (TypeError, ValueError):
@@ -486,7 +489,7 @@ def _cell_text(td: _Element) -> str:
     return _clean(_text(td))
 
 
-def _indent(td: _Element, text: str) -> float:
+def _indent(td: _Element) -> float:
     """Left offset of the cell's text in points, from styles and nbsp."""
     total = 0.0
     for node in td.iter():
@@ -507,8 +510,8 @@ def _indent(td: _Element, text: str) -> float:
         if node is not td and (node.text or "").strip():
             break
     raw = (td.text_content() or "").replace("\r", "")
-    leading = len(raw) - len(raw.lstrip("  \t\n"))
-    nbsp = raw[:leading].count(" ")
+    leading = len(raw) - len(raw.lstrip("\xa0 \t\n"))
+    nbsp = raw[:leading].count("\xa0")
     return total + nbsp * 3.0
 
 

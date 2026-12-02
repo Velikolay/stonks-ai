@@ -48,7 +48,11 @@ _VALUE = re.compile(
 )
 _YEAR = re.compile(r"^(?:19|20)\d\d$")
 _SEPARATOR = re.compile(r"^[\s\-=_*]+$")
-_GAP = re.compile(r"\S+(?: \S+)*")
+#: A run of words with single spaces: a gap of two or more ends it.
+_PIECE = re.compile(r"\S+(?: \S+)*")
+_WORD = re.compile(r"\S+")
+#: An SGML tag on a line of its own: "<PAGE>", "</TEXT>".
+_SGML_TAG = re.compile(r"^\s*</?[A-Z]+>")
 _SCALE_LINE = re.compile(r"\b(?:millions|thousands|billions)\b|\bper share\b", re.I)
 #: A line of a paragraph: long, and no run of spaces inside it.
 PROSE_CHARS = 60
@@ -110,10 +114,9 @@ class _Line:
 
 
 def _words(text: str, start: int) -> list[tuple[int, int, str]]:
-    out = []
-    for m in re.finditer(r"\S+", text):
-        out.append((start + m.start(), start + m.end(), m.group()))
-    return out
+    return [
+        (start + m.start(), start + m.end(), m.group()) for m in _WORD.finditer(text)
+    ]
 
 
 #: A currency sign or parenthesis printed apart from its number: "$   357.9".
@@ -123,7 +126,7 @@ _LEADS = ("$", "(", "($", "US$", "NT$", "€")
 def _pieces(text: str) -> list[tuple[int, int, str]]:
     """Runs of words with single spaces, a lone currency sign joined to the next."""
     out: list[tuple[int, int, str]] = []
-    for m in re.finditer(r"\S+(?: \S+)*", text):
+    for m in _PIECE.finditer(text):
         if out and out[-1][2] in _LEADS:
             s, _, lead = out.pop()
             out.append((s, m.end(), f"{lead} {m.group()}"))
@@ -138,7 +141,7 @@ def _chunks(text: str) -> list[_Chunk]:
         words = _words(piece, start)
         merged: list[tuple[int, int, str]] = []
         for s, e, w in words:
-            if merged and merged[-1][2] in ("$", "(", "($", "US$", "NT$", "€"):
+            if merged and merged[-1][2] in _LEADS:
                 ps, _, pw = merged.pop()
                 merged.append((ps, e, pw + w))
             else:
@@ -277,7 +280,7 @@ def text_grids(data: str | bytes) -> list[Grid]:
     """Every space-aligned table of a plain-text document as a grid."""
     if isinstance(data, bytes):
         data = data.decode("utf-8", errors="replace")
-    raw = ["" if re.match(r"^\s*</?[A-Z]+>", ln) else ln for ln in data.splitlines()]
+    raw = ["" if _SGML_TAG.match(ln) else ln for ln in data.splitlines()]
     lines = [_line(ln) for ln in raw]
     grids: list[Grid] = []
     floor = -1

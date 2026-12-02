@@ -155,21 +155,24 @@ def continued(cells: list[TableCell], previous: list[TableCell]) -> list[TableCe
     ]
 
 
-def document_cells(data: bytes, content_type: str) -> list[TableCell]:
-    """Every numeric cell of a document: ``html``, ``xlsx`` or ``text``.
+def document_grids(data: bytes, content_type: str) -> list[Grid]:
+    """Every table of a document: ``html``, ``xlsx`` or ``text``.
 
     A ``text`` exhibit with ``<table>`` markup is read as HTML; one without
     is read as a plain-text exhibit whose tables are aligned with spaces.
     """
     if content_type == "xlsx":
-        grids = xlsx_grids(data)
-    elif content_type == "text" and b"<table" not in data.lower():
-        grids = text_grids(data)
-    else:
-        grids = html_grids(data)
+        return xlsx_grids(data)
+    if content_type == "text" and b"<table" not in data.lower():
+        return text_grids(data)
+    return html_grids(data)
+
+
+def document_cells(data: bytes, content_type: str) -> list[TableCell]:
+    """Every numeric cell of a document: ``html``, ``xlsx`` or ``text``."""
     out: list[TableCell] = []
     previous: list[TableCell] = []
-    for grid in grids:
+    for grid in document_grids(data, content_type):
         cells = continued(grid_cells(grid), previous)
         if cells:
             previous = cells
