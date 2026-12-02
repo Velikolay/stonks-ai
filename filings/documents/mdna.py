@@ -22,6 +22,7 @@ from typing import Any, Iterator, Optional
 from lxml import html as lxml_html
 
 from .edgar import SEC_ARCHIVES
+from .text import parse_html
 
 logger = logging.getLogger(__name__)
 
@@ -119,16 +120,8 @@ def _bounds(root: Any, form: str) -> Optional[tuple[Any, Any]]:
 
 def section_html(data: bytes, form: str) -> Optional[bytes]:
     """The MD&A section of a 10-Q or 10-K primary document, as HTML."""
-    try:
-        text = data.decode("utf-8")
-    except UnicodeDecodeError:
-        text = data.decode("cp1252", errors="replace")
-    # An inline XBRL document opens with an XML declaration, which lxml
-    # refuses on a decoded string.
-    text = re.sub(r"^\s*<\?xml[^>]*\?>", "", text)
-    try:
-        root = lxml_html.fromstring(text)
-    except (ValueError, lxml_html.etree.ParserError):
+    root = parse_html(data)
+    if root is None:
         return None
     found = _bounds(root, form)
     if found is None:
@@ -189,7 +182,11 @@ def list_documents(cik: int) -> list[FilingDocument]:
 
 
 def discover(ciks: list[int], known_accessions: set[str]) -> Iterator[FilingDocument]:
-    """The 10-Qs and 10-Ks of the CIKs whose MD&A is not stored yet."""
+    """The 10-Qs and 10-Ks of the CIKs whose MD&A is not stored yet.
+
+    A filing listed under two of the CIKs (co-registrants) comes once.
+    """
+    known = set(known_accessions)
     for cik in ciks:
         try:
             documents = list_documents(cik)
@@ -197,5 +194,6 @@ def discover(ciks: list[int], known_accessions: set[str]) -> Iterator[FilingDocu
             logger.exception("Listing 10-Q and 10-K filings of CIK %s failed", cik)
             continue
         for doc in documents:
-            if doc.accession not in known_accessions:
+            if doc.accession not in known:
+                known.add(doc.accession)
                 yield doc

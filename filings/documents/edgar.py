@@ -196,13 +196,18 @@ def index_documents(filing: FilingRef) -> list[IndexDocument]:
 
 
 def download(url: str) -> bytes:
-    """A document's bytes through edgartools' throttled, cached HTTP client."""
-    from edgar.httprequests import download_file
+    """A document's bytes through edgartools' throttled, cached HTTP client.
 
-    content = download_file(url, as_text=False)
-    if isinstance(content, bytes):
-        return content
-    return (content or "").encode("utf-8")
+    The bytes as served: ``download_file`` returns an ``.htm`` or ``.txt``
+    as text whatever it is asked, decoded as UTF-8 because EDGAR names no
+    charset, so a Windows-1252 exhibit's curly quotes came back as U+FFFD and
+    the stored document was not the filed one.
+    """
+    from edgar import httprequests
+
+    response = httprequests.get_with_retry(url)
+    httprequests.inspect_response(response)
+    return bytes(response.content)
 
 
 def discover(
@@ -211,9 +216,10 @@ def discover(
     """Every results exhibit of the CIKs, skipping filings already read.
 
     A filing is read when any of its documents is stored, so a re-run costs
-    one listing per CIK and one index page per new filing.
+    one listing per CIK and one index page per new filing. A filing listed
+    under two of the CIKs (co-registrants) is read once, under the first.
     """
-    known = known_accessions or set()
+    known = set(known_accessions or ())
     for cik in ciks:
         try:
             filings = list_filings(cik)
@@ -228,4 +234,5 @@ def discover(
             except Exception:  # noqa: BLE001
                 logger.warning("Index of %s failed", filing.accession, exc_info=True)
                 continue
+            known.add(filing.accession)
             yield from exhibits_of(filing, reason, documents)

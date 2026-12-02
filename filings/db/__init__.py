@@ -111,6 +111,7 @@ __all__ = [
     "FilingOperationsAsync",
     "FinancialFactOperationsAsync",
     "FinancialFactsOverridesOperationsAsync",
+    "KpisOperationsAsync",
     "QuarterlyFinancialsOperationsAsync",
     "YearlyFinancialsOperationsAsync",
 ]

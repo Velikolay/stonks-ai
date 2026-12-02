@@ -112,7 +112,11 @@ def company_facts(cik: int) -> dict[str, Any]:
 
 
 def discover(ciks: Iterable[int], known_accessions: set[str]) -> Iterator[FilingFacts]:
-    """The filings of the CIKs whose facts are not stored yet."""
+    """The filings of the CIKs whose facts are not stored yet.
+
+    A filing reported under two of the CIKs (co-registrants) comes once.
+    """
+    known = set(known_accessions)
     for cik in ciks:
         try:
             payload = company_facts(cik)
@@ -120,7 +124,8 @@ def discover(ciks: Iterable[int], known_accessions: set[str]) -> Iterator[Filing
             logger.warning("Company facts of CIK %s failed", cik, exc_info=True)
             continue
         for filing in by_filing(cik, payload):
-            if filing.accession not in known_accessions:
+            if filing.accession not in known:
+                known.add(filing.accession)
                 yield filing
 
 
@@ -130,7 +135,8 @@ def _months(start: str, end: str) -> int:
 
 
 def _header(fact: dict[str, Any]) -> str:
-    end = date.fromisoformat(fact["end"]).strftime("%B %-d, %Y")
+    day = date.fromisoformat(fact["end"])
+    end = f"{day:%B} {day.day}, {day.year}"  # "%-d" is not portable
     if not fact.get("start"):
         return f"As of {end}"
     return f"{_months(fact['start'], fact['end'])} months ended {end}"

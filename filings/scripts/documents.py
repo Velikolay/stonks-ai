@@ -22,13 +22,13 @@ import logging
 import os
 import sys
 from datetime import date, timedelta
-from typing import Any, Optional, Sequence
+from typing import Optional, Sequence
 
 import asyncpg
 from dotenv import load_dotenv
 
 from filings.documents import edgar, ir, mdna, xbrl_facts
-from filings.documents.extract import document_facts
+from filings.documents.extract import TABULAR, document_facts
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
 from filings.parsers.doc_tables import PARSER_VERSION
@@ -41,6 +41,9 @@ logger = logging.getLogger(__name__)
 #: after its period; IR feeds rarely date a document themselves.
 EARNINGS_WITHIN_DAYS = 100
 
+#: Every source a run can ingest.
+SOURCES = ("edgar", "mdna", "xbrl", "ir")
+
 _INSERT = """
 INSERT INTO source_documents (company_id, source, accession, url, form_type, items,
     exhibit_type, document_type, title, published_date, fiscal_year, fiscal_quarter,
@@ -48,6 +51,53 @@ INSERT INTO source_documents (company_id, source, accession, url, form_type, ite
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
 ON CONFLICT (company_id, url) DO NOTHING
 """
+
+
+async def _insert_document(
+    conn: asyncpg.Connection,
+    store: BlobStore,
+    data: bytes,
+    *,
+    company_id: int,
+    source: str,
+    url: str,
+    document_type: str,
+    content_type: str,
+    published_date: date,
+    accession: Optional[str] = None,
+    form_type: Optional[str] = None,
+    items: Optional[str] = None,
+    exhibit_type: Optional[str] = None,
+    title: Optional[str] = None,
+    fiscal_year: Optional[int] = None,
+    fiscal_quarter: Optional[int] = None,
+    image_only: bool = False,
+) -> bool:
+    """Store a document's bytes and its ``source_documents`` row.
+
+    True when the row is new; a URL the company already has keeps its row.
+    """
+    sha = store.put(data)
+    status = await conn.execute(
+        _INSERT,
+        company_id,
+        source,
+        accession,
+        url,
+        form_type,
+        items,
+        exhibit_type,
+        document_type,
+        title,
+        published_date,
+        fiscal_year,
+        fiscal_quarter,
+        content_type,
+        sha,
+        len(data),
+        image_only,
+    )
+    return status == "INSERT 0 1"
 
 
 async def _company_ciks(conn: asyncpg.Connection, company_id: int) -> list[int]:
@@ -79,27 +129,23 @@ async def ingest_edgar(
         except Exception:  # noqa: BLE001 - one document failing must not stop the run
             logger.warning("Download of %s failed", ref.url, exc_info=True)
             continue
-        sha = store.put(data)
-        await conn.execute(
-            _INSERT,
-            company_id,
-            "edgar",
-            ref.filing.accession,
-            ref.url,
-            ref.filing.form,
-            ref.filing.items or None,
-            ref.exhibit_type,
-            ref.document_type,
-            ref.description or None,
-            ref.filing.filing_date,
-            None,
-            None,
-            ref.content_type,
-            sha,
-            len(data),
-            is_image_only(data, ref.content_type),
+        stored += await _insert_document(
+            conn,
+            store,
+            data,
+            company_id=company_id,
+            source="edgar",
+            url=ref.url,
+            document_type=ref.document_type,
+            content_type=ref.content_type,
+            published_date=ref.filing.filing_date,
+            accession=ref.filing.accession,
+            form_type=ref.filing.form,
+            items=ref.filing.items or None,
+            exhibit_type=ref.exhibit_type,
+            title=ref.description or None,
+            image_only=is_image_only(data, ref.content_type),
         )
-        stored += 1
     return stored
 
 
@@ -150,27 +196,22 @@ async def ingest_mdna(
         if section is None:
             logger.warning("No MD&A section found in %s", doc.url)
             continue
-        sha = store.put(section)
-        await conn.execute(
-            _INSERT,
-            company_id,
-            "edgar",
-            doc.accession,
-            doc.url,
-            doc.form,
-            None,
-            None,
-            "mdna",
-            "Management's discussion and analysis",
-            doc.filing_date,
-            filing["fiscal_year"],
-            filing["fiscal_quarter"],
-            "html",
-            sha,
-            len(section),
-            False,
+        stored += await _insert_document(
+            conn,
+            store,
+            section,
+            company_id=company_id,
+            source="edgar",
+            url=doc.url,
+            document_type="mdna",
+            content_type="html",
+            published_date=doc.filing_date,
+            accession=doc.accession,
+            form_type=doc.form,
+            title="Management's discussion and analysis",
+            fiscal_year=filing["fiscal_year"],
+            fiscal_quarter=filing["fiscal_quarter"],
         )
-        stored += 1
     return stored
 
 
@@ -187,28 +228,22 @@ async def ingest_xbrl(
         filing = own.get(filing_facts.accession)
         if filing is None:
             continue
-        data = filing_facts.to_bytes()
-        sha = store.put(data)
-        await conn.execute(
-            _INSERT,
-            company_id,
-            "edgar",
-            filing_facts.accession,
-            filing_facts.url,
-            filing_facts.form,
-            None,
-            None,
-            "xbrl",
-            "Tagged facts",
-            filing_facts.filed,
-            filing["fiscal_year"],
-            filing["fiscal_quarter"],
-            "json",
-            sha,
-            len(data),
-            False,
+        stored += await _insert_document(
+            conn,
+            store,
+            filing_facts.to_bytes(),
+            company_id=company_id,
+            source="edgar",
+            url=filing_facts.url,
+            document_type="xbrl",
+            content_type="json",
+            published_date=filing_facts.filed,
+            accession=filing_facts.accession,
+            form_type=filing_facts.form,
+            title="Tagged facts",
+            fiscal_year=filing["fiscal_year"],
+            fiscal_quarter=filing["fiscal_quarter"],
         )
-        stored += 1
     return stored
 
 
@@ -298,31 +333,25 @@ async def ingest_ir(
         data = await asyncio.to_thread(fetcher.get, doc.url)
         if data is None:
             continue
-        sha = store.put(data)
         if doc.dated_by_text:
             published = ir.page_date(document_text(data, doc.content_type)) or (
                 date.today()
             )
-        await conn.execute(
-            _INSERT,
-            company_id,
-            "ir",
-            None,
-            doc.url,
-            None,
-            None,
-            None,
-            doc.document_type,
-            doc.title or None,
-            published,
-            doc.fiscal_year,
-            doc.fiscal_quarter,
-            doc.content_type,
-            sha,
-            len(data),
-            is_image_only(data, doc.content_type),
+        stored += await _insert_document(
+            conn,
+            store,
+            data,
+            company_id=company_id,
+            source="ir",
+            url=doc.url,
+            document_type=doc.document_type,
+            content_type=doc.content_type,
+            published_date=published,
+            title=doc.title or None,
+            fiscal_year=doc.fiscal_year,
+            fiscal_quarter=doc.fiscal_quarter,
+            image_only=is_image_only(data, doc.content_type),
         )
-        stored += 1
     return stored
 
 
@@ -332,12 +361,13 @@ async def extract(
     """Re-extract a company's documents; returns (documents, cells) written."""
     documents = await conn.fetch(
         "SELECT id, url, sha256, content_type FROM source_documents "
-        "WHERE company_id = $1 AND content_type IN ('html', 'xlsx', 'text', 'json') "
+        "WHERE company_id = $1 AND content_type = ANY($4::text[]) "
         "AND NOT is_image_only "
         "AND ($2 OR extracted_version IS DISTINCT FROM $3) ORDER BY id",
         company_id,
         force,
         PARSER_VERSION,
+        list(TABULAR),
     )
     written = cells = 0
     for doc in documents:
@@ -377,10 +407,32 @@ async def extract(
     return written, cells
 
 
+async def _ingest_company(
+    conn: asyncpg.Connection,
+    company_id: int,
+    store: BlobStore,
+    sources: set[str],
+    fetcher: Optional[ir.Fetcher],
+    ir_sources: list[ir.IrSource],
+) -> dict[str, int]:
+    summary: dict[str, int] = {}
+    if "edgar" in sources:
+        summary["edgar"] = await ingest_edgar(conn, company_id, store)
+    if "mdna" in sources:
+        summary["mdna"] = await ingest_mdna(conn, company_id, store)
+    if "xbrl" in sources:
+        summary["xbrl"] = await ingest_xbrl(conn, company_id, store)
+    if fetcher is not None:
+        summary["ir"] = await ingest_ir(conn, company_id, store, fetcher, ir_sources)
+    return summary
+
+
 async def _run(args: argparse.Namespace) -> int:
+    """Each company in turn; one failing is logged and the run goes on."""
     dsn = db.to_dsn(db.database_url_from_env())
     conn = await asyncpg.connect(dsn)
     store = BlobStore()
+    fetcher: Optional[ir.Fetcher] = None
     failed = False
     try:
         if args.companies:
@@ -392,33 +444,45 @@ async def _run(args: argparse.Namespace) -> int:
                     "SELECT id FROM companies WHERE id > 0 ORDER BY id"
                 )
             ]
-        if args.command == "ingest":
-            sources = set(args.sources.split(","))
-            fetcher = ir.Fetcher() if "ir" in sources else None
-            ir_sources = ir.read_sources() if "ir" in sources else []
-            for company_id in ids:
-                summary: dict[str, Any] = {}
-                if "edgar" in sources:
-                    summary["edgar"] = await ingest_edgar(conn, company_id, store)
-                if "mdna" in sources:
-                    summary["mdna"] = await ingest_mdna(conn, company_id, store)
-                if "xbrl" in sources:
-                    summary["xbrl"] = await ingest_xbrl(conn, company_id, store)
-                if fetcher is not None:
-                    summary["ir"] = await ingest_ir(
-                        conn, company_id, store, fetcher, ir_sources
+        sources: set[str] = args.sources if args.command == "ingest" else set()
+        if "ir" in sources:
+            fetcher = ir.Fetcher()
+        ir_sources = ir.read_sources() if fetcher is not None else []
+        for company_id in ids:
+            try:
+                if args.command == "ingest":
+                    summary = await _ingest_company(
+                        conn, company_id, store, sources, fetcher, ir_sources
                     )
-                print(f"company {company_id}: stored {summary}")
-        else:
-            for company_id in ids:
-                docs, cells = await extract(conn, company_id, store, args.force)
-                print(f"company {company_id}: {docs} documents, {cells} cells")
+                    print(f"company {company_id}: stored {summary}")
+                else:
+                    docs, cells = await extract(conn, company_id, store, args.force)
+                    print(f"company {company_id}: {docs} documents, {cells} cells")
+            except Exception:  # noqa: BLE001 - one company must not stop the run
+                logger.exception(
+                    "documents %s of company %s failed", args.command, company_id
+                )
+                failed = True
     except Exception:  # noqa: BLE001
         logger.exception("documents %s failed", args.command)
         failed = True
     finally:
+        if fetcher is not None:
+            fetcher.close()
         await conn.close()
     return 1 if failed else 0
+
+
+def _sources(text: str) -> set[str]:
+    """``--sources`` as a set, refusing a name that is no source."""
+    sources = {s.strip() for s in text.split(",") if s.strip()}
+    unknown = sources - set(SOURCES)
+    if unknown or not sources:
+        raise argparse.ArgumentTypeError(
+            f"unknown source {', '.join(sorted(unknown)) or '(none)'}; "
+            f"choose from {', '.join(SOURCES)}"
+        )
+    return sources
 
 
 def main(argv: Optional[Sequence[str]] = None) -> int:
@@ -428,7 +492,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     ingest_p.add_argument("--companies", help="Comma-separated company ids")
     ingest_p.add_argument(
         "--sources",
-        default="edgar,mdna,xbrl,ir",
+        default=",".join(SOURCES),
+        type=_sources,
         help="Any of edgar (8-K exhibits), mdna, xbrl and ir (default all)",
     )
     extract_p = sub.add_parser("extract", help="Extract stored documents' tables")
@@ -443,11 +508,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     load_dotenv()
-    if args.command == "ingest" and set(args.sources.split(",")) & {
-        "edgar",
-        "mdna",
-        "xbrl",
-    }:
+    if args.command == "ingest" and args.sources & {"edgar", "mdna", "xbrl"}:
         identity = os.getenv("EDGAR_IDENTITY")
         if not identity:
             print("EDGAR_IDENTITY is not set (see AGENTS.md)", file=sys.stderr)

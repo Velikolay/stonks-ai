@@ -12,6 +12,9 @@ from __future__ import annotations
 import io
 import logging
 import re
+from typing import Any, Optional
+
+from lxml import html as lxml_html
 
 # pypdf warns once per malformed object of a PDF it still reads correctly.
 logging.getLogger("pypdf").setLevel(logging.ERROR)
@@ -22,6 +25,32 @@ IMAGE_ONLY_MIN_IMAGES = 8
 IMAGE_ONLY_MAX_CHARS = 8000
 
 _SPACE = re.compile(r"\s+")
+#: lxml refuses a decoded string that keeps its XML encoding declaration,
+#: which an inline XBRL document opens with.
+_XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
+
+
+def decode(data: bytes) -> str:
+    """A document's text: UTF-8, else Windows-1252.
+
+    EDGAR serves documents with no charset, and a page that declares none
+    would be read by lxml as Latin-1, so UTF-8 "’" came out as "â\\x80\\x99".
+    A leading byte-order mark is dropped. Older exhibits that are not UTF-8
+    are Windows-1252, whose curly quotes Latin-1 does not know.
+    """
+    try:
+        return data.decode("utf-8-sig")
+    except UnicodeDecodeError:
+        return data.decode("cp1252", errors="replace")
+
+
+def parse_html(data: bytes) -> Optional[Any]:
+    """A document's lxml tree, or None when it holds no markup."""
+    text = _XML_DECLARATION.sub("", decode(data), count=1)
+    try:
+        return lxml_html.fromstring(text)
+    except (ValueError, lxml_html.etree.ParserError):
+        return None
 
 
 #: Elements that end a line: a paragraph, a heading, a list item, a table
@@ -48,9 +77,9 @@ def html_text(data: bytes) -> str:
     first sentence after it. A line broken inside a sentence (a ``<br>`` in
     a paragraph, a sentence split over two ``<div>``s) is joined again.
     """
-    import lxml.html
-
-    root = lxml.html.fromstring(data or b"<html/>")
+    root = parse_html(data)
+    if root is None:
+        return ""
     for bad in root.xpath("//script|//style"):
         bad.drop_tree()
     for block in root.xpath(_LINE_ENDS):
@@ -108,7 +137,7 @@ def document_text(data: bytes, content_type: str) -> str:
     if content_type == "pdf":
         return "\n\n".join(pdf_text(data))
     if content_type in ("html", "text"):
-        return html_text(data) if b"<" in data[:2000] else collapse(data.decode())
+        return html_text(data) if b"<" in data[:2000] else collapse(decode(data))
     return ""
 
 

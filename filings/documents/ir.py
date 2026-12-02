@@ -19,13 +19,16 @@ on its newsroom. Its date is the first date the page's text prints.
 from __future__ import annotations
 
 import csv
+import json
 import logging
+import os
 import re
 import time
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
+from urllib.parse import urlparse
 
 from .classify import content_type, ir_type
 
@@ -180,8 +183,6 @@ class Fetcher:
     """Plain HTTP GETs with an identifying User-Agent, spaced per host."""
 
     def __init__(self, user_agent: Optional[str] = None, timeout: float = 30) -> None:
-        import os
-
         import requests
 
         self.session = requests.Session()
@@ -191,10 +192,17 @@ class Fetcher:
         self.timeout = timeout
         self._last: dict[str, float] = {}
 
+    def close(self) -> None:
+        self.session.close()
+
+    def __enter__(self) -> "Fetcher":
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self.close()
+
     def get(self, url: str) -> Optional[bytes]:
         """The response body, or None when the site refuses or fails."""
-        from urllib.parse import urlparse
-
         host = urlparse(url).netloc
         wait = self._last.get(host, 0) + REQUEST_INTERVAL - time.monotonic()
         if wait > 0:
@@ -214,8 +222,6 @@ class Fetcher:
 
 def discover(sources: Iterable[IrSource], fetcher: Fetcher) -> list[IrDocument]:
     """Every listed document of every Q4 source the fetcher can read."""
-    import json
-
     documents = []
     for source in sources:
         if source.kind == "page":

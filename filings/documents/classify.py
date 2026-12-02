@@ -14,21 +14,25 @@ import re
 from typing import Optional
 
 #: Document types, in the order a description is tested against them.
-_TYPES: tuple[tuple[str, str], ...] = (
-    ("transcript", r"transcript"),
-    ("remarks", r"prepared remarks|remarks|call script|script"),
-    ("commentary", r"commentary|cfo comment"),
-    ("letter", r"letter|shareholder update|investor letter"),
-    ("deck", r"presentation|slides|slide|deck|webslides|business update"),
-    (
-        "supplement",
-        r"supplement|operational performance|performance data|data summary|"
-        r"financial tables|financial information|fact sheet|trend|metrics|"
-        r"non-gaap|management report|financial statements|earnings tables|"
-        r"financials",
-    ),
-    ("release", r"press release|news release|earnings release|results|announce"),
+_TYPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
+    (name, re.compile(pattern, re.I))
+    for name, pattern in (
+        ("transcript", r"transcript"),
+        ("remarks", r"prepared remarks|remarks|call script|script"),
+        ("commentary", r"commentary|cfo comment"),
+        ("letter", r"letter|shareholder update|investor letter"),
+        ("deck", r"presentation|slides|slide|deck|webslides|business update"),
+        (
+            "supplement",
+            r"supplement|operational performance|performance data|data summary|"
+            r"financial tables|financial information|fact sheet|trend|metrics|"
+            r"non-gaap|management report|financial statements|earnings tables|"
+            r"financials",
+        ),
+        ("release", r"press release|news release|earnings release|results|announce"),
+    )
 )
+_SPOKEN = re.compile(r"transcript|remarks", re.I)
 
 #: IR listings that are not untagged results documents: filings EDGAR already
 #: holds, and media.
@@ -51,7 +55,7 @@ CONTENT_TYPES = {
 def document_type(text: str, default: str) -> str:
     """The first document type whose words ``text`` contains, else ``default``."""
     for name, pattern in _TYPES:
-        if re.search(pattern, text or "", re.I):
+        if pattern.search(text or ""):
             return name
     return default
 
@@ -60,18 +64,15 @@ def exhibit_type(exhibit: str, description: str, name: str) -> str:
     """Document type of an earnings 8-K or 6-K exhibit."""
     if (description or "").strip().upper() == (exhibit or "").strip().upper():
         description = ""
-    default = (
-        "release"
-        if exhibit.upper() in ("EX-99.1", "EX-99", "EX-99.01")
-        else ("supplement")
-    )
+    first = exhibit.upper() in ("EX-99.1", "EX-99", "EX-99.01")
+    default = "release" if first else "supplement"
     return document_type(f"{description} {_stem(name)}", default)
 
 
 def ir_type(category: str, title: str) -> Optional[str]:
     """Document type of an IR feed entry, or None for one to skip."""
     text = f"{category} {title}"
-    if _SKIP.search(text) and not re.search(r"transcript|remarks", text, re.I):
+    if _SKIP.search(text) and not _SPOKEN.search(text):
         return None
     return document_type(text, "other")
 

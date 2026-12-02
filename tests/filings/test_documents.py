@@ -282,3 +282,174 @@ def test_html_text_keeps_headings_and_paragraphs_apart():
         "Revenue $1,428 $1,305",
         "Non-GAAP diluted EPS of $5.85 for the fourth quarter, up 27 percent.",
     ]
+
+
+def test_an_exhibit_is_stored_as_served_not_as_decoded_text(monkeypatch):
+    # EDGAR names no charset, and edgartools' download_file returned an .htm
+    # as text decoded as UTF-8: a Windows-1252 apostrophe became U+FFFD.
+    import httpx
+    from edgar import httprequests
+
+    from filings.documents import edgar
+
+    url = "https://www.sec.gov/Archives/edgar/data/1/a/ex991.htm"
+    served = b"<p>Company\x92s results</p>"
+
+    def get(url, **kwargs):
+        request = httpx.Request("GET", url)
+        return httpx.Response(
+            200, headers={"content-type": "text/html"}, content=served, request=request
+        )
+
+    monkeypatch.setattr(httprequests, "get_with_retry", get)
+    assert edgar.download(url) == served
+
+
+def test_text_is_read_as_utf8_else_windows_1252():
+    from filings.documents.text import document_text, html_text
+
+    # No charset declared: lxml alone read UTF-8 as Latin-1 ("Companyâ\x80\x99s").
+    assert html_text("<p>Company’s results</p>".encode()) == "Company’s results"
+    # A byte-order mark before an XML declaration.
+    page = "﻿<?xml version='1.0' encoding='utf-8'?><html><p>Q3 €5</p></html>"
+    assert html_text(page.encode()) == "Q3 €5"
+    # An old plain-text exhibit in Windows-1252.
+    assert document_text(b"Company\x92s results", "text") == "Company’s results"
+    # A document with no markup at all has no text, not a parser error.
+    assert html_text(b" \n") == ""
+
+
+def test_a_filing_two_ciks_list_is_read_once(monkeypatch):
+    # Alphabet's FY2015 10-K names Google Inc. as a co-registrant, so the
+    # same accession is listed under both CIKs.
+    from filings.documents import edgar, mdna, xbrl_facts
+
+    monkeypatch.setattr(
+        edgar,
+        "list_filings",
+        lambda cik: [FilingRef(cik, "a", "8-K", date(2016, 2, 1), "2.02")],
+    )
+    monkeypatch.setattr(
+        edgar,
+        "index_documents",
+        lambda filing: [IndexDocument("1", "EX-99.1", "", "ex991.htm", 1)],
+    )
+    known = {"z"}
+    assert [r.filing.cik for r in edgar.discover([1, 2], known)] == [1]
+
+    monkeypatch.setattr(
+        mdna,
+        "list_documents",
+        lambda cik: [mdna.FilingDocument(cik, "a", "10-K", date(2016, 2, 1), "k.htm")],
+    )
+    assert [d.cik for d in mdna.discover([1, 2], known)] == [1]
+
+    payload = {
+        "facts": {
+            "us-gaap": {
+                "Revenues": {
+                    "units": {
+                        "USD": [
+                            {
+                                "end": "2015-12-31",
+                                "val": 1,
+                                "accn": "a",
+                                "form": "10-K",
+                                "filed": "2016-02-11",
+                            }
+                        ]
+                    }
+                }
+            }
+        }
+    }
+    monkeypatch.setattr(xbrl_facts, "company_facts", lambda cik: payload)
+    assert [f.cik for f in xbrl_facts.discover([1, 2], known)] == [1]
+    # The caller's set is left as it was.
+    assert known == {"z"}
+
+
+def test_kpis_refuse_an_unknown_granularity_before_formatting_sql():
+    import asyncio
+
+    import pytest
+
+    from filings.db.kpis import KpisOperationsAsync
+
+    ops = KpisOperationsAsync(engine=None, metadata=None)  # type: ignore[arg-type]
+    with pytest.raises(ValueError):
+        asyncio.run(ops.get_kpis(1, "quarterly_kpis; DROP TABLE x; --"))
+
+
+class _Conn:
+    """An asyncpg connection that answers every statement with ``status``."""
+
+    def __init__(self, status="INSERT 0 1"):
+        self.status = status
+        self.closed = False
+
+    async def execute(self, *args):
+        return self.status
+
+    async def close(self):
+        self.closed = True
+
+
+def test_one_company_failing_does_not_stop_the_run(monkeypatch):
+    import argparse
+    import asyncio
+
+    from filings.scripts import documents
+
+    conn = _Conn()
+
+    async def connect(dsn):
+        return conn
+
+    done = []
+
+    async def ingest_xbrl(conn, company_id, store):
+        if company_id == 1:
+            raise RuntimeError("company facts changed shape")
+        done.append(company_id)
+        return 0
+
+    monkeypatch.setattr(documents.asyncpg, "connect", connect)
+    monkeypatch.setattr(documents.db, "database_url_from_env", lambda: "postgresql://")
+    monkeypatch.setattr(documents, "ingest_xbrl", ingest_xbrl)
+    args = argparse.Namespace(command="ingest", companies="1,2", sources={"xbrl"})
+    assert asyncio.run(documents._run(args)) == 1
+    assert done == [2] and conn.closed
+
+
+def test_an_unknown_source_is_refused():
+    import pytest
+
+    from filings.scripts import documents
+
+    with pytest.raises(SystemExit) as raised:
+        documents.main(["ingest", "--sources", "edgar,mdan"])
+    assert raised.value.code == 2
+
+
+def test_a_document_already_stored_is_not_counted(tmp_path):
+    import asyncio
+
+    from filings.documents.store import BlobStore
+    from filings.scripts.documents import _insert_document
+
+    async def insert(status):
+        return await _insert_document(
+            _Conn(status),
+            BlobStore(tmp_path),
+            b"<p>release</p>",
+            company_id=1,
+            source="edgar",
+            url="https://x/ex991.htm",
+            document_type="release",
+            content_type="html",
+            published_date=date(2026, 10, 21),
+        )
+
+    assert asyncio.run(insert("INSERT 0 1")) is True
+    assert asyncio.run(insert("INSERT 0 0")) is False

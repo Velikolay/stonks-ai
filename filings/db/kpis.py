@@ -16,6 +16,12 @@ _PERIOD_COLUMNS = (
     "AND d.company_id IN (0, k.company_id) ORDER BY d.company_id DESC LIMIT 1"
     ") AS aggregation"
 )
+#: Each granularity's period column within the fiscal year.
+_PERIOD_OF: dict[str, Optional[str]] = {
+    "quarterly": "fiscal_quarter",
+    "half_yearly": "fiscal_half",
+    "yearly": None,
+}
 
 
 class KpisOperationsAsync:
@@ -34,10 +40,11 @@ class KpisOperationsAsync:
         fiscal_year_end: Optional[int] = None,
         include_anchors: bool = False,
     ) -> list[dict[str, Any]]:
+        if granularity not in _PERIOD_OF:
+            # The table name is formatted into the SQL, so only a known one.
+            raise ValueError(f"granularity must be one of {sorted(_PERIOD_OF)}")
         table = f"{granularity}_kpis"
-        period = {"quarterly": "fiscal_quarter", "half_yearly": "fiscal_half"}.get(
-            granularity
-        )
+        period = _PERIOD_OF[granularity]
         quarter = f"{period}," if period else ""
         clauses = ["company_id = :company_id"]
         params: dict[str, Any] = {"company_id": company_id}
