@@ -1,0 +1,199 @@
+"""MD&A sections of 10-Q and 10-K filings.
+
+Management's discussion is Part I Item 2 of a 10-Q and Item 7 of a 10-K. It
+prints the operating metrics a release may leave out (Alphabet's paid clicks
+and TAC from 2020, when its release stopped printing them), in tables the
+release parser already reads.
+
+Each filing's primary document is downloaded through edgartools' cache and
+only the section is stored: from its heading to the next item's heading
+(Item 3 or 4 of a 10-Q, Item 7A or 8 of a 10-K). The table of contents names
+the same headings, so the heading followed by the longest section wins.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import dataclass
+from datetime import date
+from typing import Any, Iterator, Optional
+
+from lxml import html as lxml_html
+
+from .edgar import SEC_ARCHIVES
+from .text import parse_html
+
+logger = logging.getLogger(__name__)
+
+FORMS = ("10-Q", "10-K")
+
+_APOSTROPHE = r"[’'`]?"
+_STARTS = {
+    "10-Q": re.compile(
+        rf"^item\s*2\s*[.:\-–—]?\s*management{_APOSTROPHE}s?\s+discussion", re.I
+    ),
+    "10-K": re.compile(
+        rf"^item\s*7\s*[.:\-–—]?\s*management{_APOSTROPHE}s?\s+discussion", re.I
+    ),
+}
+_ENDS = {
+    "10-Q": re.compile(
+        r"^item\s*(?:3|4)\s*[.:\-–—]?\s*(?:quantitative|controls)", re.I
+    ),
+    "10-K": re.compile(
+        r"^item\s*(?:7a|8)\s*[.:\-–—]?\s*(?:quantitative|financial\s+statements)",
+        re.I,
+    ),
+}
+#: Elements that start a line; a heading is the text of one with no other
+#: such element inside. A table cell is not one, so a heading set in a table
+#: row ("Item 2." | "Management's Discussion ...") reads as that row.
+_BLOCKS = {"p", "div", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "li", "center"}
+_HEADING_CHARS = 250
+_BARE_ITEM = re.compile(r"item\s*\d+[a-z]?\s*[.:]?", re.I)
+
+
+@dataclass(frozen=True)
+class FilingDocument:
+    """A 10-Q or 10-K's primary document."""
+
+    cik: int
+    accession: str
+    form: str
+    filing_date: date
+    name: str
+
+    @property
+    def url(self) -> str:
+        return (
+            f"{SEC_ARCHIVES}/{self.cik}/"
+            f"{self.accession.replace('-', '')}/{self.name}"
+        )
+
+
+def _headings(root: Any) -> list[tuple[int, Any, str]]:
+    """(document order, element, text) of every short line of the document."""
+    out = []
+    for i, el in enumerate(root.iter()):
+        if not isinstance(el.tag, str) or el.tag.lower() not in _BLOCKS:
+            continue
+        if any(
+            isinstance(d.tag, str) and d.tag.lower() in _BLOCKS
+            for d in el.iterdescendants()
+        ):
+            continue
+        text = re.sub(r"\s+", " ", el.text_content() or "").strip()
+        if 0 < len(text) <= _HEADING_CHARS:
+            out.append((i, el, text))
+    return out
+
+
+def _bounds(root: Any, form: str) -> Optional[tuple[Any, Any]]:
+    """The section's first and end elements, or None when it is not found."""
+    base = form.split("/")[0]
+    start_re, end_re = _STARTS[base], _ENDS[base]
+    lines = _headings(root)
+    # "ITEM 2." is often its own line, its title the next one.
+    texts = [
+        (
+            f"{text} {lines[k + 1][2]}"
+            if _BARE_ITEM.fullmatch(text) and k + 1 < len(lines)
+            else text
+        )
+        for k, (_, _, text) in enumerate(lines)
+    ]
+    starts = [(i, el) for (i, el, _), t in zip(lines, texts) if start_re.search(t)]
+    ends = [(i, el) for (i, el, _), t in zip(lines, texts) if end_re.search(t)]
+    best = None
+    for i, el in starts:
+        after = [(j, e) for j, e in ends if j > i]
+        if not after:
+            continue
+        j, end_el = after[0]
+        if best is None or j - i > best[0]:
+            best = (j - i, el, end_el)
+    if best is None:
+        return None
+    return best[1], best[2]
+
+
+def section_html(data: bytes, form: str) -> Optional[bytes]:
+    """The MD&A section of a 10-Q or 10-K primary document, as HTML."""
+    root = parse_html(data)
+    if root is None:
+        return None
+    found = _bounds(root, form)
+    if found is None:
+        return None
+    start, end = found
+    order = {el: i for i, el in enumerate(root.iter())}
+    s, e = order[start], order[end]
+    keep = set(start.iterancestors()) | set(end.iterancestors()) | {root}
+    for ancestor in start.iterancestors():
+        # Text before the section's branch belongs to what precedes it.
+        ancestor.text = None
+    drop = []
+    for el in root.iter():
+        if el in keep:
+            continue
+        i = order[el]
+        if s <= i < e:
+            continue
+        parent = el.getparent()
+        if parent is not None and parent not in keep and not (s <= order[parent] < e):
+            continue  # goes with its parent
+        drop.append(el)
+    for el in drop:
+        parent = el.getparent()
+        if parent is not None:
+            parent.remove(el)
+    # The head went with what precedes the section; the bytes written are
+    # UTF-8 whatever the filing declared, so say so.
+    meta = lxml_html.Element("meta", charset="utf-8")
+    head = root.find("head")
+    if head is None:
+        head = lxml_html.Element("head")
+        root.insert(0, head)
+    head.insert(0, meta)
+    return lxml_html.tostring(root, encoding="utf-8")
+
+
+def list_documents(cik: int) -> list[FilingDocument]:
+    """Every 10-Q and 10-K of a CIK with its primary document's name."""
+    from edgar import Company
+
+    frame = Company(cik).get_filings(form=list(FORMS)).to_pandas()
+    out = []
+    for row in frame.itertuples():
+        name = str(getattr(row, "primaryDocument", "") or "")
+        if not name.lower().endswith((".htm", ".html")):
+            continue
+        out.append(
+            FilingDocument(
+                cik=cik,
+                accession=str(row.accession_number),
+                form=str(row.form),
+                filing_date=date.fromisoformat(str(row.filing_date)[:10]),
+                name=name,
+            )
+        )
+    return out
+
+
+def discover(ciks: list[int], known_accessions: set[str]) -> Iterator[FilingDocument]:
+    """The 10-Qs and 10-Ks of the CIKs whose MD&A is not stored yet.
+
+    A filing listed under two of the CIKs (co-registrants) comes once.
+    """
+    known = set(known_accessions)
+    for cik in ciks:
+        try:
+            documents = list_documents(cik)
+        except Exception:  # noqa: BLE001 - one CIK failing must not stop the run
+            logger.exception("Listing 10-Q and 10-K filings of CIK %s failed", cik)
+            continue
+        for doc in documents:
+            if doc.accession not in known:
+                known.add(doc.accession)
+                yield doc

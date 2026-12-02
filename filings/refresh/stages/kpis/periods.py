@@ -1,0 +1,300 @@
+"""Stages: ``quarterly_kpis``, ``half_yearly_kpis`` and ``yearly_kpis``.
+
+All read the non-duplicate rows of ``kpi_facts_normalized``. What a missing
+period may be derived from depends on the KPI's aggregation:
+
+=========  ======================================  ===========================
+           quarter                                  year
+=========  ======================================  ===========================
+flow       printed; else year-to-date less the     printed; else the sum of
+           quarters before it (Q4 = year - 9M)     four quarters
+stock      the balance printed at the quarter end  the balance at year end
+rate       printed only                            printed only
+average    printed only                            printed only
+=========  ======================================  ===========================
+
+A KPI published twice a year (Netflix's hours viewed) has no quarters. Its
+six-month figures are ``half_yearly_kpis``: the first half closes the second
+fiscal quarter and the second half the fourth. A flow's missing half may be
+the year less the other half, and its year the sum of the two halves. A
+series with any three-month figure is quarterly and has no half-year rows,
+so a release's six-month year-to-date column does not make one.
+
+A derived row is ``source_type = 'calculated'``. Its source is the document
+of the larger figure (the year for a Q4) and its quote spells out the
+arithmetic with every component's URL, so a reader can check each part.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from decimal import Decimal
+from typing import Any, Optional
+
+import polars as pl
+
+from ...inputs import CompanyData
+from ...io.schemas import HALF_YEARLY_KPIS, QUARTERLY_KPIS, YEARLY_KPIS, Table
+from ...rules.ids import positive_hash
+from .calendar import calendar_of
+
+SERIES = ("kpi", "axis", "member")
+
+_SPAN_NAME = {3: "Q", 6: "6M", 9: "9M", 12: "FY"}
+
+
+def _printed(data: CompanyData) -> pl.DataFrame:
+    return data.table("kpi_facts_normalized").filter(~pl.col("is_duplicate"))
+
+
+def _plain(value: Decimal) -> str:
+    """A value without the trailing zeros its storage type carries."""
+    return f"{value.normalize():f}"
+
+
+def _describe(row: dict[str, Any]) -> str:
+    """A component of a calculation: its period, its value and its document."""
+    months, quarter, year = (
+        row["period_months"],
+        row["fiscal_quarter"],
+        row["fiscal_year"],
+    )
+    if months == 6 and quarter in (2, 4):
+        # Six months closing the second quarter are the first half, and
+        # six closing the year the second.
+        period = f"H{quarter // 2} {year}"
+    elif months == 12:
+        period = f"FY {year}"
+    elif months == 3:
+        period = f"Q{quarter} {year}"
+    else:
+        span = _SPAN_NAME.get(months, f"{months}M")
+        period = f"{span} Q{quarter} {year}"
+    return f"{period} = {_plain(row['value'])} ({row['source_url']})"
+
+
+def _output(
+    base: dict[str, Any],
+    value: Decimal,
+    year: int,
+    quarter: Optional[int],
+    source_type: str,
+    origin: dict[str, Any],
+    quote: Optional[str] = None,
+) -> dict[str, Any]:
+    key = (
+        f"{base['company_id']}|{base['kpi']}|{base['axis']}|{base['member']}|"
+        f"{year}|{quarter}"
+    )
+    return {
+        "id": positive_hash(f"kpi-period|{key}"),
+        "company_id": base["company_id"],
+        "kpi": base["kpi"],
+        "label": base["label"],
+        "category": base["category"],
+        "unit": base["unit"],
+        "axis": base["axis"],
+        "member": base["member"],
+        "value": value,
+        "fiscal_year": year,
+        "fiscal_quarter": quarter,
+        "source_type": source_type,
+        "document_id": origin.get("document_id"),
+        "source_url": origin["source_url"],
+        "source_quote": quote or origin["source_quote"],
+        "period_end": origin.get("period_end"),
+    }
+
+
+def frame_of(rows: list[dict[str, Any]], table: Table) -> pl.DataFrame:
+    """``rows`` as ``table``, typed from its schema rather than inferred.
+
+    Polars infers a column's type from the first hundred rows, so a column
+    null there (the document of extracted figures, the quarter of yearly
+    guidance) fails on a later value, and a value column of whole numbers
+    would round a later 2.35 to 2.
+    """
+    schema = {c: t for c, t in table.schema.items() if c in rows[0]}
+    return table.conform(pl.DataFrame(rows, schema_overrides=schema))
+
+
+def _group(rows: pl.DataFrame) -> dict[tuple, dict[tuple[int, int, int], dict]]:
+    """Series -> (year, quarter, months) -> the printed row."""
+    series: dict[tuple, dict[tuple[int, int, int], dict]] = defaultdict(dict)
+    for r in rows.to_dicts():
+        key = tuple(r[c] for c in SERIES)
+        series[key][(r["fiscal_year"], r["fiscal_quarter"], r["period_months"])] = r
+    return series
+
+
+def quarterly_rows(data: CompanyData) -> list[dict[str, Any]]:
+    out = []
+    for printed in _group(_printed(data)).values():
+        base = next(iter(printed.values()))
+        aggregation = base["aggregation"]
+        years = sorted({y for y, _, _ in printed})
+        for year in years:
+            if aggregation == "stock":
+                for q in range(1, 5):
+                    row = printed.get((year, q, 0))
+                    if row:
+                        out.append(
+                            _output(base, row["value"], year, q, "reported", row)
+                        )
+                continue
+            #: Each quarter's value and what it came from, printed or derived.
+            quarters: dict[int, dict] = {}
+            for q in range(1, 5):
+                if row := printed.get((year, q, 3)):
+                    quarters[q] = row
+                    out.append(_output(base, row["value"], year, q, "reported", row))
+            if aggregation != "flow":
+                continue
+            for q in range(2, 5):
+                if q in quarters:
+                    continue
+                ytd = printed.get((year, q, 3 * q))
+                if ytd is None:
+                    continue
+                prior_ytd = printed.get((year, q - 1, 3 * (q - 1))) if q > 2 else None
+                if prior_ytd is not None:
+                    parts = [prior_ytd]
+                elif all(p in quarters for p in range(1, q)):
+                    parts = [quarters[p] for p in range(1, q)]
+                else:
+                    continue
+                value = ytd["value"] - sum((p["value"] for p in parts), Decimal(0))
+                quote = f"= {_describe(ytd)} - " + " - ".join(
+                    _describe(p) for p in parts
+                )
+                derived = _output(base, value, year, q, "calculated", ytd, quote)
+                out.append(derived)
+                quarters[q] = {
+                    **derived,
+                    "period_months": 3,
+                    "period_end": ytd["period_end"],
+                }
+    return out
+
+
+def run_quarterly(data: CompanyData) -> pl.DataFrame:
+    calendar = calendar_of(data.table("filings"))
+    rows = quarterly_rows(data)
+    if not rows:
+        return QUARTERLY_KPIS.empty()
+    for r in rows:
+        if r["period_end"] is None and calendar is not None:
+            r["period_end"] = calendar.period_end_of(
+                r["fiscal_year"], r["fiscal_quarter"]
+            )
+    return frame_of(rows, QUARTERLY_KPIS).sort(
+        ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter"]
+    )
+
+
+def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
+    out = []
+    for printed in _group(_printed(data)).values():
+        base = next(iter(printed.values()))
+        aggregation = base["aggregation"]
+        if aggregation == "stock" or any(months == 3 for _, _, months in printed):
+            continue
+        for year in sorted({y for y, _, _ in printed}):
+            first = printed.get((year, 2, 6))
+            second = printed.get((year, 4, 6))
+            full = printed.get((year, 4, 12)) if aggregation == "flow" else None
+            halves: list[tuple[int, Decimal, str, dict, Optional[str]]] = []
+            # A flow's missing half is its year less the half printed: the
+            # second half from the first, or the first from the second (Netflix
+            # printed 2023's total beside its second half only).
+            if first:
+                halves.append((1, first["value"], "reported", first, None))
+            elif second and full:
+                quote = f"= {_describe(full)} - {_describe(second)}"
+                # The year's document, but the half closes the second quarter.
+                origin = {**full, "period_end": None}
+                halves.append(
+                    (1, full["value"] - second["value"], "calculated", origin, quote)
+                )
+            if second:
+                halves.append((2, second["value"], "reported", second, None))
+            elif first and full:
+                quote = f"= {_describe(full)} - {_describe(first)}"
+                halves.append(
+                    (2, full["value"] - first["value"], "calculated", full, quote)
+                )
+            for half, value, source_type, origin, quote in halves:
+                row = _output(base, value, year, None, source_type, origin, quote)
+                row["fiscal_half"] = half
+                row["id"] = positive_hash(
+                    f"kpi-half|{base['company_id']}|{base['kpi']}|{base['axis']}|"
+                    f"{base['member']}|{year}|{half}"
+                )
+                out.append(row)
+    return out
+
+
+def run_half_yearly(data: CompanyData) -> pl.DataFrame:
+    calendar = calendar_of(data.table("filings"))
+    rows = half_yearly_rows(data)
+    if not rows:
+        return HALF_YEARLY_KPIS.empty()
+    for r in rows:
+        if r["period_end"] is None and calendar is not None:
+            r["period_end"] = calendar.period_end_of(
+                r["fiscal_year"], 2 * r["fiscal_half"]
+            )
+    return frame_of(rows, HALF_YEARLY_KPIS).sort(
+        ["kpi", "axis", "member", "fiscal_year", "fiscal_half"]
+    )
+
+
+def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, Any]]:
+    out = []
+    quarters_of: dict[tuple, dict[int, dict[int, dict]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    for r in quarterly.to_dicts():
+        quarters_of[tuple(r[c] for c in SERIES)][r["fiscal_year"]][
+            r["fiscal_quarter"]
+        ] = r
+    for key, printed in _group(_printed(data)).items():
+        base = next(iter(printed.values()))
+        aggregation = base["aggregation"]
+        years = sorted({y for y, _, _ in printed} | set(quarters_of[key]))
+        for year in years:
+            months = 0 if aggregation == "stock" else 12
+            if row := printed.get((year, 4, months)):
+                out.append(_output(base, row["value"], year, None, "reported", row))
+                continue
+            quarters = quarters_of[key].get(year, {})
+            if aggregation == "flow" and all(q in quarters for q in range(1, 5)):
+                parts = [quarters[q] for q in range(1, 5)]
+                quote = "= " + " + ".join(
+                    _describe({**p, "period_months": 3}) for p in parts
+                )
+                total = sum((p["value"] for p in parts), Decimal(0))
+                out.append(
+                    _output(base, total, year, None, "calculated", parts[3], quote)
+                )
+                continue
+            halves = [printed.get((year, 2, 6)), printed.get((year, 4, 6))]
+            if aggregation == "flow" and all(halves):
+                quote = "= " + " + ".join(_describe(h) for h in halves if h)
+                total = sum((h["value"] for h in halves if h), Decimal(0))
+                out.append(
+                    _output(base, total, year, None, "calculated", halves[1], quote)
+                )
+    return out
+
+
+def run_yearly(data: CompanyData) -> pl.DataFrame:
+    quarterly = data.table("quarterly_kpis")
+    calendar = calendar_of(data.table("filings"))
+    rows = yearly_rows(data, quarterly)
+    if not rows:
+        return YEARLY_KPIS.empty()
+    for r in rows:
+        if r["period_end"] is None and calendar is not None:
+            r["period_end"] = calendar.period_end_of(r["fiscal_year"], 4)
+    return frame_of(rows, YEARLY_KPIS).sort(["kpi", "axis", "member", "fiscal_year"])

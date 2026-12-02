@@ -1,5 +1,6 @@
 .PHONY: help install format lint test clean db-init db-reset db-status \
-	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose
+	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
+	documents-ingest documents-extract documents-backup kpi-propose kpi-eval doc-tables
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -43,6 +44,14 @@ help:
 	@echo "  overrides-load  - Sync migrations/data/*.csv overrides into the database"
 	@echo "  overrides-check - Show what overrides-load would change (dry run)"
 	@echo "  diagnose        - Run the data-quality queries in sql/diagnostics (COMPANY_IDS=, FILES=)"
+	@echo ""
+	@echo "KPI commands (see docs/kpi-pipeline.md):"
+	@echo "  documents-ingest  - Store earnings exhibits, MD&A sections, tagged facts and IR documents (COMPANY_IDS=, SOURCES=edgar,mdna,xbrl,ir)"
+	@echo "  documents-extract - Parse stored documents' tables into document_facts (COMPANY_IDS=, FORCE=1)"
+	@echo "  documents-backup  - Copy the document blob store to DEST= (rsync)"
+	@echo "  kpi-propose       - Propose KPI facts and guidance from prose with the model (COMPANY_IDS=, TYPES=, SINCE=, KPIS=)"
+	@echo "  kpi-eval          - Score the model against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, PRODUCTION=1, SINCE=, UNTIL=, OUT=run.json, BASE=earlier.json, V=1)"
+	@echo "  doc-tables        - Print one document's parsed tables (DOC=url-or-path)"
 	@echo "  psql            - Open an interactive psql shell"
 	@echo ""
 	@echo "Docker commands:"
@@ -121,6 +130,7 @@ db-stop:
 db-init:
 	@echo "🗄️  Initializing database..."
 	alembic upgrade head
+	python -m filings.scripts.seed_overrides --tables kpi_definitions,kpi_mappings,kpi_facts
 
 db-reset:
 	@echo "🔄 Resetting database..."
@@ -196,6 +206,36 @@ else
 		psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f "$$f" || exit 1; \
 	done
 endif
+
+documents-ingest:
+	python -m filings.scripts.documents ingest \
+		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
+		$(if $(SOURCES),--sources $(SOURCES))
+
+documents-extract:
+	python -m filings.scripts.documents extract \
+		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
+		$(if $(FORCE),--force)
+
+# The blob store is the only copy of IR documents a site has since removed.
+documents-backup:
+	@test -n "$(DEST)" || (echo "Set DEST=host:/path or a directory" && exit 2)
+	rsync -a "$(or $(DOCUMENT_STORE),$(HOME)/.edgar/_documents)/" "$(DEST)/"
+
+kpi-propose:
+	@test -n "$(COMPANY_IDS)" || (echo "Set COMPANY_IDS=1,2" && exit 2)
+	python -m filings.scripts.kpi_propose --companies $(COMPANY_IDS) \
+		$(if $(TYPES),--types $(TYPES)) $(if $(SINCE),--since $(SINCE)) \
+		$(if $(KPIS),--kpis $(KPIS))
+
+kpi-eval:
+	python -m filings.scripts.kpi_eval $(if $(SPLIT),--split $(SPLIT)) $(if $(ONLY),--only $(ONLY)) \
+		$(if $(OUT),--out $(OUT)) $(if $(BASE),--base $(BASE)) $(if $(V),-v) \
+		$(if $(PRODUCTION),--production) $(if $(SINCE),--since $(SINCE)) \
+		$(if $(UNTIL),--until $(UNTIL))
+
+doc-tables:
+	python -m filings.scripts.doc_tables_preview $(DOC)
 
 psql:
 	psql "$(DATABASE_URL)"

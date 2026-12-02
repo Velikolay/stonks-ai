@@ -1301,6 +1301,282 @@ company.
 Back up before bulk re-ingestion with `make docker-backup`. Re-ingesting with
 `--override` deletes and reinserts facts, and the derived tables follow.
 
+## KPIs from untagged documents
+
+Operating KPIs, non-GAAP measures and guidance are not in XBRL's face
+statements. They come from the earnings exhibits of 8-Ks and 6-Ks, the MD&A
+section of each 10-Q and 10-K, the tagged facts the statement parser leaves
+out, and IR documents, and land in `quarterly_kpis`, `yearly_kpis` and
+`kpi_guidance`. The design and the
+per-company source audit are in [docs/kpi-pipeline.md](docs/kpi-pipeline.md)
+and [docs/kpi-source-audit.md](docs/kpi-source-audit.md).
+
+```bash
+make documents-ingest COMPANY_IDS=7          # SOURCES=edgar,mdna,xbrl,ir; all by default
+make documents-extract COMPANY_IDS=7         # tables -> document_facts
+make overrides-load
+make refresh COMPANY_IDS=7 STAGES=kpi
+make diagnose COMPANY_IDS=7 FILES=17
+```
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
+| `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed |
+| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
+| `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path or document type) to KPI, cut, scale, sign, period bounds |
+| `kpi-extracted-facts.csv` | `migrations/data/` | Figures and guidance read from prose, each with its source URL and verbatim quote. Only `accepted` rows reach the refresh |
+| `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
+| `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters, halves and years by aggregation |
+| `kpi_guidance` | [stages/kpis/guidance.py](filings/refresh/stages/kpis/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
+
+**Every value names its source.** Each row of the KPI tables carries
+`source_url` (the exhibit or IR document) and `source_quote`: for a table
+cell "row label | column header | printed value", for a model fact the
+verbatim sentence, for a calculated quarter or year the arithmetic with each
+component's URL. `GET /kpis` adds `source_link`, the URL with a text fragment
+that scrolls to the row. Do not add a value that cannot name its document.
+
+**Mapping a KPI.** `17`'s "Unmapped row labels" lists labels printed in at
+least three documents. Add a definition (global if the measure means the
+same everywhere, company-specific otherwise) and a mapping whose
+`row_pattern` matches the label as printed, ignoring case and footnote marks;
+it is a regular expression matched against the whole label. Use
+`path_pattern` when the same label appears in several sections (a segment's
+"Revenue" beside the total). A mapping's `scale` replaces the table's when
+the parser read it wrong, `weight` -1 flips a sign. A KPI whose definition
+changed gets a new key bounded by `from_period`/`to_period`, never one key
+across the change.
+
+**Sources on EDGAR.** `edgar` stores the earnings exhibits. `mdna` stores
+the MD&A section of each 10-Q and 10-K the XBRL ingest attached to the
+company ([mdna.py](filings/documents/mdna.py)): Item 2 or Item 7 up to the
+next item, the heading followed by the longest section, so the table of
+contents is skipped. Alphabet's paid clicks, impressions and TAC are only
+there after its releases stopped printing them in 2020. `xbrl` stores each
+such filing's undimensioned tagged facts from EDGAR's company-facts API
+([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
+whose URL is the filing's index; a cell's row label is the concept
+(`us-gaap:RevenueRemainingPerformanceObligation`), which a mapping with
+`document_type` `xbrl` matches exactly. Revenue backlog comes from there for
+every filer that tags it.
+
+**Columns and periods.** A column is placed by its printed date and span
+("Three Months Ended September 30, 2026") or its fiscal label ("Q3'26",
+"FY2026"), against the company's fiscal calendar from `filings`. A stock KPI
+(memberships, backlog) is a balance at the period end whatever its column's
+span. A flow's missing quarter is its year to date less the quarters before;
+a rate or average is never derived. A year-over-year change column ("Change
+from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
+`yoy`; only a mapping with `column_kind` `yoy` reads it, so a growth KPI
+(Alphabet's paid clicks growth) takes it and a margin beside it never does.
+A table with no header row takes its period from a lead-in that ends in a
+colon ("... to the three months ended March 31, 2023:"). A percentage
+printed as "—%" is zero.
+
+**Forecast columns.** A header that names a period and says forecast,
+outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
+the kind `forecast`; a range's low or high column stays `other`. The
+mappings that read a row's results read its forecast cells too, and a cell
+whose period had not ended at publication becomes a `kpi_guidance` issue
+with `source` `table`. Accepted model guidance from the same document for
+the same KPI and period is not listed twice, and `kpi-propose` drops the
+model's copy before the verifier, as it does for results a table prints.
+Outlook tables whose columns name no period (Moody's "Current guidance")
+stay with the model.
+
+**Half years and other spans.** A KPI published twice a year has no
+quarters. An extracted fact states its span in `period_months`: 6 with
+`fiscal_quarter` 2 is the first half and with 4 the second (Netflix's hours
+viewed, quoted in its letters from its engagement report). Such a series
+lands in `half_yearly_kpis`, and a flow's year is the sum of its halves. A
+series with any three-month figure is quarterly and gets no half rows.
+
+**Churn and engagement.** `churn_rate`, `net_revenue_retention`,
+`renewal_rate`, `daily_active_users`, `monthly_active_users` and
+`customer_count` are global, so the model looks for them in every company's
+prose; each company's own definition applies, so the series are not
+comparable across companies. Where a table prints one (Netflix's churn to
+2012, SoFi's members), map the row.
+
+**Anchors.** `revenue`, `operating_income` and `net_income` are mapped like
+any KPI but compared with `quarterly_financials` in `17`. An anchor that
+misses means a column in that document was placed in the wrong period or
+read at the wrong scale, and every KPI from the same table is suspect.
+
+**The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
+(`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
+transcripts, remarks, letters, commentary, releases and report pages.
+`KPIS=` narrows it to some KPIs. The model never reads a whole document
+([llm.py](filings/kpis/llm.py)): code picks the sentences that name a KPI
+(`kpi_definitions.quote_pattern`, a regular expression for the words prose
+uses for it), print a number and read as prose, and the model is shown those,
+numbered, each with its candidate KPIs. It answers with a sentence number,
+the KPI, the period and the number; the quote is the sentence itself, so it
+cannot be misquoted. Where a table already prints a KPI for the quarter a
+document reports on, only its forward-looking sentences are shown: prose can
+add guidance there and nothing else. A bullet looks ahead when the lead-in
+that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of
+$33.0 billion to $34.0 billion"), and so does a line under a short heading
+that ends in outlook, guidance or forecast ("Financial Outlook:").
+
+Every proposal then passes the checks in
+[proposals.py](filings/kpis/proposals.py), all deterministic: the number is
+printed in the sentence (the value kept is the sentence's own number and
+scale, "97 billion", since the model is unreliable about scale), the
+sentence matches the KPI's `quote_pattern`, a result's period had ended at
+publication and guidance's had not. What survives is written `proposed`.
+Review a proposed row by opening its `source_url` and finding its quote, then
+set `accepted` or `rejected`. Never accept a row whose quote you did not find.
+
+### Improving the model tier
+
+Extraction is improved by a loop, not by editing the prompt and looking at a
+few rows. `make kpi-eval` runs the hand-checked documents in
+[filings/kpis/golden/](filings/kpis/golden/) through the same code as
+`kpi-propose` and prints precision, recall and model time.
+
+```bash
+make kpi-eval OUT=runs/before.json            # where things stand
+# ... change one thing ...
+make kpi-eval SPLIT=dev OUT=runs/after.json BASE=runs/before.json V=1
+make kpi-eval SPLIT=test BASE=runs/before.json   # only once dev is better
+```
+
+**Two splits.** `documents.csv` marks each golden document `dev` or `test`.
+Tune on `dev`. `test` holds documents from companies no change was tuned
+on; score it when a change is finished, and do not read its errors to write
+the next change, or it stops measuring anything. A change that helps `dev`
+and not `test` has learnt the dev documents. Once a test set's errors have
+been read to write a change, move it to `dev` and label a fresh one: the
+first two held-out sets became `dev` that way when the clause checks were
+written from them.
+
+**Draw a test set, do not pick it.** The full run reads every year from
+2002 and every prose type, so a test set of recent releases says little
+about it. The current one (`draw4-*`) is a seeded random draw of 25 unseen
+documents, at most one per company within a type; its two from 2004 went to
+`dev`, which leaves fourteen releases, four letters, three CFO commentaries,
+one transcript and one MD&A, from 2008 to 2026. It includes documents with
+no fact at all (a deliveries release, a supplier award, a letter with no
+figures), where anything kept is wrong. `SINCE=2008` (and `UNTIL=`) scores
+only documents published in those years; the runs below use it. Score a change against the code before it on the same test set
+(a worktree of the last commit): dev rose six points in the round that added
+the verifier while test stayed level, which only that comparison showed. Label it from the
+documents alone, before any model output is seen, with prior-period
+comparatives and debatable measures `optional`. A stock's year-end balance
+scores the same as Q4 or FY.
+
+**Scores are sliced.** A run prints each group of facts apart: GAAP
+results (revenue, operating income, net income, operating margin, which the
+statements already hold), non-GAAP results, operating results and guidance,
+and each document type. `shown` is candidate recall, the share of facts some
+candidate sentence held. `auto` is the share of kept facts a table of the
+company's documents prints within 1% for the same KPI and period, the facts
+that would need no review, and `auto prec` their precision.
+
+**The verifier** ([verify.py](filings/kpis/verify.py)) asks the model a
+second question about each fact the checks keep: what the marked number is,
+with the text and heading before its sentence. It answers with a short
+description (`subject`) and a class. The description is reliable and the
+class is not ("net income of the company", called "a part"), so code judges
+the description: a subject naming a segment is a part, one that does not
+name the KPI is another measure, and a class counts only where the subject
+says why. It can only drop. `KPI_LLM_VERIFY=0` or `--no-verify` turns it off.
+
+**Batches move answers.** The model reads a dozen sentences a request, and a
+sentence's answer can change with its neighbours. A change that adds or
+removes candidate sentences moves a few facts in documents it never
+touched, both ways; read those as noise, not as the change's effect.
+One sentence a request (`KPI_LLM_BATCH=1`) does not remove the noise: it
+took dev from 96% to 88% precision and 90% to 86% recall, since a
+neighbouring sentence often names the segment or period, and cost three
+times the model time. Showing the model last quarter's figures
+(`KPI_LLM_PRIOR=1`) kept three more right facts on dev, none on test, and
+seven more wrong ones, so it is off.
+
+**Checks cost no model time.** Every answer is cached, so a change to a
+check, a `quote_pattern` the model is not shown, or the golden set re-scores
+in a minute from the cache. Only a change to the prompt, the examples or the
+candidate sentences asks the model again.
+
+**Every error has a name**, and the name says which layer made it. Fix the
+cheapest layer that can, in this order:
+
+| `kpi-eval` prints | What happened | Fix |
+| --- | --- | --- |
+| `missed: not shown` | No candidate sentence held the fact | The KPI's `quote_pattern` is too narrow, or a sentence rule (a bullet, an abbreviation, the prose test) cut it wrong |
+| `missed: dropped` | The model proposed it and a check dropped it | That check, with a unit test of the sentence |
+| `wrong: other kpi` | The number is another KPI's fact | A `quote_pattern` too broad |
+| `wrong: second value`, `not a fact` | A part of the KPI ("AWS segment sales"), a forecast taken for a result, a trailing or run-rate figure, the other GAAP basis | A rule in [clauses.py](filings/kpis/clauses.py) when the sentence's words can tell, else an example |
+| `wrong: period`, `kind`, `sign` | The model misread the sentence | An example |
+| `missed: skipped` | The model saw the sentence and passed | An example, or the KPI's `description` |
+
+**Examples are data.** [filings/kpis/examples.csv](filings/kpis/examples.csv)
+holds the worked examples every prompt carries: an invented sentence, the
+answer it should get, why, and the mistake the row is there to prevent
+(`addresses`). To teach the model something, add a row; to find out whether a
+row earns its place, set its `use` to 0 and compare runs. Three rules:
+
+- Invent the company and the numbers. An example lifted from a real document
+  leaked its number into the answer for another KPI of that document, and
+  it scores well only because the document is in the golden set.
+- One mistake a row, in the general form of the sentence, not one filer's
+  wording.
+- An example that fixes dev and breaks other facts is not kept: `BASE=` lists
+  both, fact by fact.
+
+`KPI_LLM_EXAMPLES=none` runs without them, which is the baseline a set of
+examples is scored against.
+
+**Grow the golden set from review.** When review of `kpi-propose` output
+finds a mistake of a new kind, add that document to `documents.csv` with all
+its facts in `facts.csv` before fixing anything, so the fix is measured and
+the mistake cannot come back unseen. Label from the document, not from the
+model's output. Mark a fact `optional` when it is loosely stated or its
+measure is debatable.
+
+**Boilerplate is not the model's job.** A sentence a company repeats every
+quarter in the same words (Alphabet's "Aggregate paid clicks ... increased
+approximately 26% over the fourth quarter of 2012") is read by a regular
+expression: exact, instant, and checked by the same grounding (`method`
+`pattern` in `kpi-extracted-facts.csv`).
+
+**A new model** is chosen the same way: run `make kpi-eval` with
+`KPI_LLM_MODEL` and `KPI_LLM_BASE_URL` pointing at it and compare the two
+runs, time included. Qwen3.5-27B (Q4_K_M, thinking off through
+`KPI_LLM_EXTRA_BODY`) against Qwen3-14B, documents from 2008: test 92%
+precision and 87% recall against 85% and 77%, dev 96% and 90% against 92%
+and 86%, better in every group, at 27 to 30 seconds of model time a request
+against 13 on an M1 Pro, where writing is bound by memory bandwidth.
+
+**The server is primed.** A request is the company's opening (instructions,
+KPI catalog, rules, examples: about 3,400 tokens, the same in every request
+of a company) followed by the document's sentences. A hybrid model such as
+Qwen3.8 can only resume from a checkpoint `llama-server` saves one batch
+before a prompt's end, which lies past the shared opening, so nothing was
+reused. Before a company's first uncached request the client sends the
+opening alone (`ServerAsk.warm` in [llm.py](filings/kpis/llm.py)), and every
+request after it resumes from that checkpoint: extraction requests computed
+94% of their prompt before and 30% after, at 55 seconds a request against
+94. Primed answers matched the unprimed ones for 959 of 962 prompts; the
+three that differed were verifier descriptions reworded with the same
+outcome. The server runs as `llama-server -m Qwen3.8-27B-UD-Q4_K_M.gguf
+--ctx-size 16384 --jinja --batch-size 512 --checkpoint-min-step 256
+--cache-ram 4096`.
+
+**A hosted model** (`env.example` has the OpenRouter settings) caches the
+opening by itself, so a server whose answers carry no llama-server timings
+is not primed after its first answer. Each run prints the tokens it was
+billed for, the share read from the provider's cache and, through
+OpenRouter, the cost. The model name keys the answer cache and is required.
+
+**Stop when**, for the company, `17` lists no quarter without a release
+that the company published one for, no unmapped label that is a KPI, no
+mapped cell left unplaced, no gap inside a series, no anchor that misses, no
+print that disagrees without an explanation naming the document (a
+restatement is a valid one), and no proposed row left unreviewed.
+
 ## Guardrails
 
 - Never ingest a new company with a `LIMIT`. Load its full XBRL history first; a partial history breaks comparative-value chaining and fabricates gaps and disjoint series.

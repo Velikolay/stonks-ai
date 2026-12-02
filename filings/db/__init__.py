@@ -21,6 +21,7 @@ from .exchange_rates import ExchangeRateOperationsAsync
 from .filings import FilingOperationsAsync
 from .financial_facts import FinancialFactOperationsAsync
 from .financial_facts_overrides import FinancialFactsOverridesOperationsAsync
+from .kpis import KpisOperationsAsync
 from .quarterly_financials import QuarterlyFinancialsOperationsAsync
 from .yearly_financials import YearlyFinancialsOperationsAsync
 
@@ -79,6 +80,7 @@ class AsyncFilingsDatabase:
             self._engine, self._metadata
         )
         self.exchange_rates = ExchangeRateOperationsAsync(self._engine, self._metadata)
+        self.kpis = KpisOperationsAsync(self._engine, self._metadata)
 
     async def refresh_financials_for_companies(self, company_ids: List[int]) -> None:
         """Recompute normalization + quarterly/yearly financials for companies."""
@@ -109,6 +111,7 @@ __all__ = [
     "FilingOperationsAsync",
     "FinancialFactOperationsAsync",
     "FinancialFactsOverridesOperationsAsync",
+    "KpisOperationsAsync",
     "QuarterlyFinancialsOperationsAsync",
     "YearlyFinancialsOperationsAsync",
 ]

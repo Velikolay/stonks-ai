@@ -1,0 +1,1072 @@
+"""What the words around a proposed number say about it.
+
+The model reads a sentence and names a KPI, a period and a number. These
+checks read the same sentence and drop what its own words rule out. Each
+looks at the KPI's mention nearest the number, or at the clause holding the
+number, so that one sentence stating two figures ("Cloud revenue was $4.2
+billion, bringing total revenue to $11.0 billion") is judged figure by
+figure:
+
+- :func:`part_of_kpi`: the mention is qualified ("AWS segment sales", "Data
+  Center revenue", "U.S. commercial revenue", "Lending products"): the
+  number is a part of the KPI, not the KPI.
+- :func:`forecast_as_result`: a result stated in a sentence that only looks
+  ahead ("SoFi now expects $5.04 billion of adjusted net revenue").
+- :func:`not_a_period`: a trailing twelve months, an annualized figure or a
+  run rate is no fiscal period's flow.
+- :func:`year_to_date`: "for the nine months ended", "Year-to-date, ..."
+  makes a flow's figure no quarter.
+- :func:`wrong_basis`: the number's own phrase or its clause says GAAP and
+  the KPI is a non-GAAP one, or the reverse.
+- :func:`another_kpis`: the number's own phrase names another KPI ("as
+  consolidated revenue grew 86% to $29.6 billion").
+- :func:`counts_something_else`: a count of another noun ("3.8 billion ...
+  cards" is not customers).
+- :func:`a_change`: an amount after "increased" or "rose" is a change, not
+  the level.
+- :func:`restated_measure`: "constant currency revenues", "revenues,
+  excluding hedging effect" restate the KPI another way.
+- :func:`year_as_quarter`: a sentence that names a year and no quarter
+  ("During the year ended December 31, 2019") is no quarter's figure.
+
+A sentence is also read in its :class:`Setting`: the heading above its run
+of bullets ("Mobility" makes every bullet under it a part), the bullet it
+continues ("• On a non-GAAP basis, ... . Net income was $88 million" is
+non-GAAP), a sub-bullet's parent ("• Computing and Graphics segment
+revenue ...") and a section heading's basis ("Non-GAAP Results").
+
+A number's own phrase (:func:`number_phrase`) is the measure printed right
+after it ("$1.7B non-GAAP net income", "$13.7 billion of free cash flow"),
+else the words leading to it back to a stop, through a growth rate ("revenue
+grew 86% to $29.6 billion").
+
+They err toward keeping: a check that cannot find the number or the KPI's
+mention says nothing.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from decimal import Decimal
+from functools import lru_cache
+from typing import Optional, Sequence
+
+from . import llm
+from .grounding import locate
+
+#: Words that leave a mention of the KPI meaning the whole: "total revenue",
+#: "Q3 net sales", "GAAP income from operations", "record adjusted EBITDA".
+NEUTRAL = frozenset(
+    """
+    total net gross consolidated overall aggregate average reported record
+    gaap non-gaap adjusted company company's group worldwide global combined
+    quarterly annual full-year full year fiscal first second third fourth
+    quarter quarters half q1 q2 q3 q4 h1 h2 fy ytd the our its a an and
+    full-time time headcount diluted basic per share all-time best highest
+    year-to-date year-over-year
+    january february march april may june july august september october
+    november december
+    """.split()
+)
+#: Words that, right before a mention, make it a part: "segment revenue",
+#: "subscription revenue", "Lending products". Capitalized words count as
+#: well, unless they are the company's name.
+QUALIFIERS = frozenset(
+    """
+    segment segments business businesses unit division region regional
+    international domestic commercial government consumer enterprise cloud
+    advertising ads ad subscription subscriptions service services product
+    products hardware software platform streaming data center retail wholesale
+    online store stores transaction transactions interest fee fees licensing
+    gaming automotive energy mobility delivery freight lending processing
+    marketing banking hosting computing networking websites website sites
+    properties search network other
+    """.split()
+)
+#: Measure words that, capitalized before a mention, end a run-in heading.
+_MEASURE_WORDS = frozenset(
+    "eps margin margins income revenue revenues expenses sales earnings".split()
+)
+#: Lower-case nouns and adjectives that name a kind: "transaction",
+#: "commission", "international". "-ing" nouns are listed as qualifiers, since
+#: "bringing revenue" is a verb.
+_COMPOUND = re.compile(r"(?:ions?|al)$")
+_SCALE_WORDS = frozenset({"million", "billion", "trillion", "thousand"})
+_TOKEN = re.compile(r"[\w$€£%][\w.'’&$€£%-]*|[•●○▪■◦,;:()–—]|\s-\s")
+#: Where a noun phrase ends, walking back: a bullet, punctuation, a dash
+#: (a heading such as "Revenue – Revenue was" ends at it), a number.
+_STOP = re.compile(r"^[•●○▪■◦,;:()–—]$|^\s-\s$|^[\d$€£]")
+#: A period named as one word: "Q3", "Q3'26", "FY2026", "H1'26", "2026".
+_PERIOD_TOKEN = re.compile(
+    r"^(?:q[1-4]|h[12]|fy)(?:['’]?\d{2,4})?$|^(?:19|20)\d\d$", re.I
+)
+#: Words that start a sentence or a clause and never name a part.
+_OPENERS = frozenset(
+    """
+    on in for at by as of during with from to this these that our we its
+    their it they he she in after before when while including excluding
+    reports reported announces announced posts posted delivers delivered
+    achieves achieved raises raised sets set hits highlights summary overview
+    """.split()
+)
+
+_FORWARD = re.compile(
+    r"\b(expects?|expected|expecting|anticipates?|anticipated|forecasts?|"
+    r"projects?|projected|outlook|guidance|guides?|guiding|targets?|plans? to|"
+    r"will be|is expected|are expected|intends?|sees?)\b",
+    re.I,
+)
+_PAST = re.compile(
+    r"\b(was|were|grew|rose|fell|increased|decreased|declined|reached|totaled|"
+    r"totalled|delivered|generated|surpassed|exceeded|ended|added|achieved|"
+    r"had|reports?|reported|posts?|posted|records?|recorded|delivers?|"
+    r"achieves?|came in|amounted|met|remained)\b",
+    re.I,
+)
+#: A forward word that compares a result with a forecast rather than making
+#: one: "In Q3, as expected, negative free cash flow of $20 million", "lower
+#: than our beginning-of-quarter forecast".
+_AS_EXPECTED = re.compile(
+    r"\bas (?:we )?(?:had |have )?(?:expected|anticipated|forecast(?:ed)?|"
+    r"projected|planned|guided|targeted)\b|"
+    r"\b(?:than|versus|vs\.?) (?:our |the |a )?(?:[\w-]+ )?(?:forecast|guidance|"
+    r"outlook|expectations?|projections?|targets?)\b",
+    re.I,
+)
+#: A balance's wording for no fiscal period: "in the last 12 months".
+_LAST_TWELVE = re.compile(
+    r"trailing[ -](twelve|12)[ -]months?|\bTTM\b|\bLTM\b|"
+    r"(last|past) (twelve|12) months",
+    re.I,
+)
+#: A flow's: the last twelve months, an annualized figure, a run rate.
+_NOT_A_PERIOD = re.compile(
+    rf"{_LAST_TWELVE.pattern}|annuali[sz]ed|run[ -]rate|"
+    r"since (launch|inception)|cumulative(ly)?\b",
+    re.I,
+)
+#: Words of a mention's own phrase that set its basis.
+_BASIS_WORDS = {"non-gaap": "non-gaap", "adjusted": "non-gaap", "gaap": "gaap"}
+#: A basis stated for the whole clause: "on a GAAP basis", "(non-GAAP)".
+_STATED_BASIS = re.compile(r"\bon an? (non-)?gaap\b|\((non-)?gaap\)", re.I)
+
+
+def _stated(match: re.Match[str]) -> str:
+    """The basis a :data:`_STATED_BASIS` match states."""
+    return "non-gaap" if match.group(1) or match.group(2) else "gaap"
+
+
+#: A verb with a hyphenated prefix: "over-forecasted", "under-delivered".
+_PREFIXED_VERB = re.compile(r"^(?:over|under|re|out|mis)-[a-z]+(?:ed|ing)$")
+
+
+def _tokens_before(text: str, at: int) -> list[str]:
+    return [m.group() for m in _TOKEN.finditer(text[:at])]
+
+
+def _bare(token: str) -> str:
+    """A token as the word lists hold it: "Moody's" -> "moody", "U.S." -> "u.s"."""
+    return token.lower().rstrip(".").removesuffix("'s").removesuffix("’s")
+
+
+def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
+    """The word that makes the mention starting at ``start`` a part, if any.
+
+    Walks back over neutral words, the company's name and the KPI's own
+    words; the first other word decides. A stop (a bullet, punctuation, a
+    dash, a number), an opening word ("On a non-GAAP basis") or a plain
+    lower-case word means the mention is the whole. A qualifier word or a
+    capitalized word means it is a part ("AWS segment", "Data Center",
+    "U.S.", "Lending").
+    """
+    for token in reversed(_tokens_before(text, start)):
+        bare = _bare(token)
+        if _STOP.search(token):
+            return None
+        if token[:1].isupper() and bare in _MEASURE_WORDS:
+            # "Net Income and EPS GAAP net income was": a run-in heading.
+            return None
+        if bare in allowed and token[:1].isupper() and bare not in NEUTRAL:
+            # The KPI's own name capitalized before its mention is a heading
+            # ("Revenue Revenue for the third quarter", "Forecast Revenue
+            # Q2 revenue of"): what precedes it is another line.
+            return None
+        if bare in NEUTRAL or bare in allowed or _PERIOD_TOKEN.match(bare):
+            continue
+        if "-" in bare and all(
+            part in NEUTRAL or _PERIOD_TOKEN.match(part) for part in bare.split("-")
+        ):
+            # "third-quarter revenue", "full-year net income".
+            continue
+        if bare in _OPENERS:
+            return None
+        if _PREFIXED_VERB.match(bare):
+            # "we over-forecasted global net additions": a verb.
+            return None
+        if bare in QUALIFIERS or "-" in bare:
+            return token
+        if token[:1].isupper():
+            return token
+        if _COMPOUND.search(bare) and bare not in _SCALE_WORDS:
+            # "data processing revenue", "commission revenue": a noun
+            # naming a kind of the KPI, where "strong revenue" is the whole.
+            return token
+        return None
+    return None
+
+
+#: "of" is left out: after a mention it names the amount ("net income of EUR
+#: 432 million") or what is counted ("3 billion hours of TV shows").
+_AFTER = re.compile(r"^\s+(?:in|from|for)\s+(?:the\s+)?([A-Z][\w.&-]*)")
+#: A currency printed before an amount: "EUR 1,529", "NT$546.73", "US$ 1.2".
+_CURRENCY_AHEAD = re.compile(r"^\$?\s?[\d.,]")
+
+
+def _qualifier_after(text: str, end: int, allowed: frozenset[str]) -> Optional[str]:
+    """A part named after the mention: "Revenue in Agents and Infra"."""
+    match = _AFTER.match(text[end:])
+    if not match:
+        return None
+    word = match.group(1)
+    bare = word.lower().rstrip(".")
+    if bare in NEUTRAL or bare in allowed or _PERIOD_TOKEN.match(bare):
+        return None
+    if _CURRENCY_AHEAD.match(text[end + match.end() :]):
+        return None
+    return word
+
+
+#: Words of a company's legal name: "Moody’s Corporation revenue" is the
+#: whole company's.
+_LEGAL_FORMS = frozenset(
+    "corporation incorporated company inc corp holdings limited ltd plc".split()
+)
+
+
+def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
+    """The company's name and the KPI's label: words that never make a part.
+
+    A name filed as "MOODYS CORP" also allows "Moody's", read as "moody".
+    """
+    words = re.findall(r"[a-z0-9&]+(?:-[a-z0-9]+)*", f"{company} {spec.label}".lower())
+    generic = {"inc", "corp", "co", "ltd", "the", "llc", "plc", "nv", "de", "new"}
+    kept = {w for w in words if w not in generic}
+    return frozenset(
+        kept | {w[:-1] for w in kept if w.endswith("s") and len(w) > 3} | _LEGAL_FORMS
+    )
+
+
+_BULLETS = "•●○▪■◦"
+_SUB_BULLETS = "○▪◦"
+#: The longest bullet the heading search passes over.
+_BULLET_REACH = 400
+
+#: Heading words that say where a section is, not which part it covers.
+HEADING_WORDS = frozenset(
+    """
+    results highlights financial financials summary outlook overview guidance
+    business performance continued key metrics operating information selected
+    and of for the update recent developments other operational corporate
+    company consolidated quarterly annual statements statement data platform
+    """.split()
+)
+
+
+@dataclass(frozen=True)
+class Setting:
+    """Where a sentence sits: the heading above its bullets, and the bullet."""
+
+    #: A short capitalized heading right before the run of bullets the
+    #: sentence belongs to ("Mobility", "Computing and Graphics").
+    heading: str = ""
+    #: The bullet text before the sentence, when the sentence is not the
+    #: bullet's first ("• On a non-GAAP basis, operating income was $103
+    #: million ... ." before "Net income was $88 million"), or the parent
+    #: bullet of a sub-bullet.
+    carry: str = ""
+    #: The carry is a sub-bullet's parent bullet.
+    parent: bool = False
+    #: The basis a section heading sets ("Non-GAAP Results"): "gaap",
+    #: "non-gaap" or "".
+    section: str = ""
+
+
+def _heading_run(text: str) -> str:
+    """The capitalized words a text ends with: "... (continued) Mobility"."""
+    words: list[str] = []
+    for token in reversed(text.split()[-8:]):
+        if re.fullmatch(r"[A-Z][\w&’'.-]*", token) or (
+            words and token in ("and", "&", "of")
+        ):
+            words.insert(0, token)
+            continue
+        break
+    while words and words[0] in ("and", "&", "of"):
+        words.pop(0)
+    return " ".join(words) if len(words) <= 5 else ""
+
+
+def _starts_section(seg: str, heading: str) -> bool:
+    """The heading follows the end of a sentence: "... amd.com. 2011 Annual
+    Results", not "... Fiscal Year 2026 Financial Results"."""
+    before = seg[: len(seg) - len(heading)].rstrip()
+    before = re.sub(r"\s*(?:19|20)\d\d$", "", before)
+    return not before or before[-1] in ".!?:"
+
+
+def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
+    """The heading and the bullet a quoted sentence sits in."""
+    pos = full_text.find(quote)
+    if pos < 0:
+        return Setting()
+    window = full_text[max(0, pos - reach) : pos]
+    marks = [i for i, ch in enumerate(window) if ch in _BULLETS]
+    first = quote.lstrip()[:1]
+    carry = ""
+    if first in _SUB_BULLETS:
+        parents = [i for i in marks if window[i] not in _SUB_BULLETS]
+        if parents and len(window) - parents[-1] <= 800:
+            carry = window[parents[-1] :]
+    elif first not in _BULLETS and marks and len(window) - marks[-1] <= 400:
+        carry = window[marks[-1] :]
+    heading = ""
+    starts = marks[-8:] + ([len(window)] if first in _BULLETS else [])
+    passed = False
+    for b in reversed(starts):
+        seg = window[:b].rstrip()
+        if not seg or seg[-1] in ".!?;:%)" or seg[-1].isdigit():
+            continue
+        heading = _heading_run(seg)
+        if heading and passed and not _starts_section(seg, heading):
+            # Past a run of bullets, a capitalized tail is more often the
+            # document's title ("... Announces Third Quarter Fiscal Year
+            # 2026 Financial Results and Quarterly Dividend") than a heading.
+            heading = ""
+            break
+        before = [m for m in marks if m < b]
+        if heading or not before or b - before[-1] > _BULLET_REACH:
+            break
+        passed = True
+        # The text before is a bullet that ends without a full stop ("• AMD
+        # revenue $6.57 billion, flat year-over-year"): the heading is above
+        # the run.
+    return Setting(
+        heading,
+        carry,
+        first in _SUB_BULLETS and bool(carry),
+        llm.section_basis(full_text, pos),
+    )
+
+
+#: Words of a heading that names lines of the statements, not a part of the
+#: company: "OPERATING EXPENSES AND MARGIN", "Free Cash Flow and Capital".
+STATEMENT_WORDS = frozenset(
+    """
+    expenses expense costs cost margin margins income revenue revenues profit
+    profitability cash flow flows earnings sales operating operations taxes tax
+    capital structure liquidity balance sheet position
+    """.split()
+)
+
+
+def _heading_part(heading: str, allowed: frozenset[str]) -> Optional[str]:
+    for word in heading.split():
+        bare = _bare(word)
+        if (
+            bare in NEUTRAL
+            or bare in allowed
+            or bare in HEADING_WORDS
+            or bare in STATEMENT_WORDS
+            or bare in _OPENERS
+            or _PERIOD_TOKEN.match(bare)
+        ):
+            continue
+        return word
+    return None
+
+
+#: A parent bullet that is about one segment: "• Computing and Graphics
+#: segment revenue was $1.18 billion".
+_SEGMENT_BULLET = re.compile(
+    r"^[•●■]\s*(?:The\s+)?([A-Z][\w&’'-]*(?:\s+(?:and|&)\s+[A-Z][\w&’'-]*|"
+    r"\s+[A-Z][\w&’'-]*)*)\s+segment\b"
+)
+
+
+def _number_at(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[int]:
+    """Where the quote prints the proposal's number (its low end for a range)."""
+    amount = proposal.value if proposal.value is not None else proposal.low
+    if amount is None:
+        return None
+    return _position(amount, proposal.scale, proposal.quote, spec.unit == "percent")
+
+
+@lru_cache(maxsize=1024)
+def _position(amount: Decimal, scale: str, quote: str, percent: bool) -> Optional[int]:
+    # Every check of a proposal looks for its number: locate it once.
+    found = locate(amount, scale, quote, percent)
+    return found[0] if found else None
+
+
+def part_of_kpi(
+    proposal: llm.Proposal,
+    spec: llm.KpiSpec,
+    company: str,
+    where: Setting = Setting(),
+) -> Optional[str]:
+    """Why the number is a part of the KPI, or None.
+
+    The quote's mention of the KPI nearest before the number (else the first
+    after it) is judged, and so is the model's own ``measure`` when it names
+    the KPI: "Money products" for a sentence whose mention is a bare
+    "products". Then the sentence's setting: a bullet under the heading
+    "Mobility", a sub-bullet of "• Computing and Graphics segment revenue
+    was ...", and a bullet whose colon names the part ("•Revenue of $4.9
+    billion: Mobility Revenue grew 38%").
+    """
+    words = _allowed_words(company, spec)
+    why = _part_in_sentence(proposal, spec, words)
+    if why:
+        return why
+    word = _heading_part(where.heading, words)
+    if word:
+        return f'a part of the KPI: under the heading "{where.heading}"'
+    segment = _SEGMENT_BULLET.match(where.carry) if where.parent else None
+    if segment and _heading_part(segment.group(1), words):
+        return f'a part of the KPI: in the "{segment.group(0)}" bullet'
+    return None
+
+
+def _part_in_sentence(
+    proposal: llm.Proposal, spec: llm.KpiSpec, words: frozenset[str]
+) -> Optional[str]:
+    if not spec.pattern:
+        return None
+    quote = proposal.quote
+    at = _number_at(proposal, spec)
+    mentions = spec.spans(quote)
+    if at is not None and mentions:
+        # "was 53,546 (including 12,433 headcount from Motorola ...) at
+        # September 30, 2012, and 46,421": a parenthesis closed before the
+        # number qualifies its own figure, not this one.
+        before = [
+            m for m in mentions if m[0] < at and not _closed_before(quote, m[0], at)
+        ]
+        nearest = before[-1] if before else mentions[0]
+        word = _qualifier(quote, nearest[0], words)
+        if word:
+            return f'a part of the KPI: "{word} {quote[nearest[0]:nearest[1]]}"'
+        word = _qualifier_after(quote, nearest[1], words)
+        if word:
+            return f'a part of the KPI: "{quote[nearest[0]:nearest[1]]} ... {word}"'
+        # "•Revenue of $4.9 billion: Mobility Revenue grew 38% YoY": the
+        # colon's elaboration names the part the number is.
+        colon = quote.find(":", at)
+        if colon >= 0 and not re.search(r"[.;]\s", quote[at:colon]):
+            for start, end in spec.spans(quote[colon:]):
+                word = _qualifier(quote[colon:], start, words)
+                if word:
+                    return f'a part of the KPI: ": {word} {quote[colon + start:colon + end]}"'
+                break
+    measure = proposal.measure
+    for start, end in spec.spans(measure)[:1]:
+        word = _qualifier(measure, start, words)
+        if word:
+            return f'a part of the KPI: "{word} {measure[start:end]}"'
+    return None
+
+
+def _closed_before(text: str, pos: int, at: int) -> bool:
+    """``pos`` sits inside a parenthesis that closes before ``at``."""
+    opened = text.rfind("(", 0, pos)
+    if opened < 0 or text.rfind(")", opened, pos) >= 0:
+        return False
+    closed = text.find(")", pos)
+    return 0 <= closed < at
+
+
+def forecast_as_result(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a result is a forecast, or None.
+
+    A forward-looking word before the number ("SoFi now expects $5.04
+    billion", "... and $840.0 million of net income" later in that list),
+    with no past-tense verb between it and the number, makes the number a
+    forecast. A word after the number says nothing about it ("Record Net
+    Revenue of $1.4 Billion ... and Raises Full-Year Guidance").
+    """
+    if proposal.kind != "actual":
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    before = _AS_EXPECTED.sub(lambda m: " " * len(m.group()), proposal.quote[:at])
+    forward = list(_FORWARD.finditer(before))
+    if not forward:
+        return None
+    if _PAST.search(before[forward[-1].end() :]):
+        return None
+    return "a forecast taken for a result"
+
+
+#: How far from its number a "trailing twelve months" or "run rate" is read.
+_WINDOW = 60
+
+
+def not_a_period(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a figure belongs to no fiscal period, or None.
+
+    Read in the clause around the number, within 60 characters of it: "an
+    outflow of $42.4 billion for the trailing twelve months", "a $184
+    billion annualized revenue run rate", "used by 400 million+ customers in
+    the last 12 months". A balance (a stock) is only judged on the last
+    twelve months' wording; a flow on all of it.
+    """
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    quote = proposal.quote
+    offset = _clause_start(quote, at)
+    clause = _comma_clause(quote, at)
+    lo, hi = max(0, at - offset - _WINDOW), at - offset + _WINDOW
+    window = clause[lo:hi]
+    pattern = _NOT_A_PERIOD if spec.aggregation == "flow" else _LAST_TWELVE
+    match = pattern.search(window)
+    return f'not a period\'s figure: "{match.group()}"' if match else None
+
+
+def _phrase_basis(text: str, start: int, end: int) -> set[str]:
+    """The basis words of a mention's own phrase: "adjusted net income"."""
+    found = {
+        _BASIS_WORDS[w]
+        for w in re.findall(r"non-gaap|adjusted|gaap", text[start:end].lower())
+    }
+    for token in reversed(_tokens_before(text, start)):
+        bare = token.lower()
+        if _STOP.search(token) or bare not in NEUTRAL:
+            break
+        if bare in _BASIS_WORDS:
+            found.add(_BASIS_WORDS[bare])
+    return found
+
+
+def _clause_start(quote: str, at: int) -> int:
+    """Where the comma clause holding ``at`` starts: after ", ", not "1,407"."""
+    commas = [m.end() for m in re.finditer(r",\s", quote[:at])]
+    return commas[-1] if commas else 0
+
+
+def _comma_clause(quote: str, at: int) -> str:
+    """The part of ``quote`` between the commas around ``at``."""
+    start = _clause_start(quote, at)
+    end = re.search(r",\s", quote[at:])
+    return quote[start : at + end.start() if end else len(quote)]
+
+
+_CURRENCY = "$€£¥"
+#: A number with the scale and marks printed after it: "$1.7B", "3.8 billion",
+#: "100 million+", "86 percent".
+_PRINTED = re.compile(
+    r"[\d,]*\.?\d+\s?(?:billion|million|thousand|bn|mm|percent|[bmk%](?![a-z]))?\+?",
+    re.I,
+)
+#: The measures a sentence names, for telling which figure is whose.
+_MEASURE = re.compile(
+    r"(?:diluted )?(?:eps|earnings per (?:diluted )?share)|per (?:diluted )?share|"
+    r"net income|operating income|income from operations|operating (?:profit )?"
+    r"margin|gross margin|net revenues?|revenues?|net sales|ebitda|"
+    r"free cash flow|operating cash flow|cash from operations|capital expenditures",
+    re.I,
+)
+_BASIS = re.compile(r"non-gaap|adjusted|gaap", re.I)
+
+
+#: What follows a growth rate that leads on to its level: "% to", "% YoY
+#: to", " percent from the prior year to".
+_RATE_TO = re.compile(r"\s*(?:percent\b)?[^\d$€£;,()]{0,40}?\bto\s*$", re.I)
+
+
+def _lead(quote: str, at: int) -> tuple[int, int]:
+    """Where the words leading to the number at ``at`` are, back to a stop.
+
+    "•GAAP diluted EPS of $2.68" leads with "GAAP diluted EPS of". A growth
+    rate leads on to its level: "as consolidated revenue grew 86% to $29.6
+    billion" leads with "as consolidated revenue grew 86% to".
+    """
+    end = at
+    while end > 0 and quote[end - 1] in _CURRENCY:
+        end -= 1
+    start = end
+    for token in reversed(list(_TOKEN.finditer(quote[:end]))):
+        if _STOP.search(token.group()):
+            rest = quote[token.end() : end].lower()
+            rate = token.group().endswith("%") or rest.lstrip().startswith("percent")
+            if token.group()[:1].isdigit() and rate and _RATE_TO.match(rest):
+                start = token.start()
+                continue
+            break
+        start = token.start()
+    return start, end
+
+
+def _trail(quote: str, at: int) -> tuple[int, int]:
+    """Where the words after the number at ``at`` are, up to the next stop."""
+    printed = _PRINTED.match(quote, at)
+    begin = printed.end() if printed else at
+    start = end = begin
+    found = False
+    for token in _TOKEN.finditer(quote, begin):
+        if _STOP.search(token.group()):
+            break
+        if not found:
+            start, found = token.start(), True
+        end = token.end()
+    return start, end
+
+
+_LABEL_HEAD = re.compile(
+    r"^(?:of\s+)?[“\"‘']?(?:(?:the|total|our|gaap|non-gaap|adjusted)\s+)*", re.I
+)
+
+
+def _phrase_span(quote: str, at: int) -> tuple[int, int]:
+    """Where the words naming the number at ``at`` are.
+
+    A measure printed right after the number is its label: "$1.7B non-GAAP
+    net income", "$13.7 billion of free cash flow". Otherwise the words
+    leading to it are: "$6.6B or $3.48 per share" names 3.48 by what came
+    before, and so does "$12.1 billion and net income ...".
+    """
+    start, end = _trail(quote, at)
+    trail = quote[start:end]
+    head = _LABEL_HEAD.match(trail)
+    if _MEASURE.match(trail[head.end() if head else 0 :]):
+        return start, end
+    return _lead(quote, at)
+
+
+def number_phrase(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """The words that name the proposal's number: its label after it, else its lead."""
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    start, end = _phrase_span(proposal.quote, at)
+    return proposal.quote[start:end]
+
+
+def _basis_in(text: str) -> set[str]:
+    return {_BASIS_WORDS[w.lower()] for w in _BASIS.findall(text)}
+
+
+def wrong_basis(
+    proposal: llm.Proposal, spec: llm.KpiSpec, where: Setting = Setting()
+) -> Optional[str]:
+    """Why the figure's basis is not the KPI's, or None.
+
+    The basis is, in order:
+
+    1. what the number's own phrase says: "GAAP diluted EPS of $2.68",
+       "Non-GAAP operating income of $20.1 billion", "$1.7B non-GAAP net
+       income";
+    2. what the comma clause holding the number states ("... was $4.92 and
+       increased 32% on a GAAP basis");
+    3. for a non-GAAP KPI, GAAP when the phrase names the measure plainly and
+       the sentence names it again as adjusted or non-GAAP: "Diluted EPS
+       range of $16.00 to $16.50 and Adjusted Diluted EPS range of ...";
+    4. what the KPI's mention nearest the number says ("On a non-GAAP basis,
+       ... net income was $3.5 billion").
+
+    A KPI is non-GAAP when its label says non-GAAP or adjusted; only a KPI
+    with a GAAP twin (revenue, operating income, net income, margin) is held
+    to GAAP. Nothing said, nothing judged.
+    """
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    quote = proposal.quote
+    label = spec.label.lower()
+    non_gaap_kpi = "non-gaap" in label or "adjusted" in label
+    lo, hi = _phrase_span(quote, at)
+    phrase = quote[lo:hi]
+    t_lo, t_hi = _trail(quote, at)
+    printed_after = re.match(r"(non-gaap|gaap)\b", quote[t_lo:t_hi], re.I)
+    # "$20.5 billion GAAP, and $22.1 billion non-GAAP": the word printed on
+    # the number, then the number's own phrase.
+    basis = _basis_in(printed_after.group()) if printed_after else _basis_in(phrase)
+    if not basis:
+        for match in _STATED_BASIS.finditer(_comma_clause(quote, at)):
+            basis.add(_stated(match))
+    if not basis:
+        # "• On a non-GAAP basis, operating income was $103 million ... . Net
+        # income was $88 million": the bullet's basis holds for its sentences.
+        stated = list(_STATED_BASIS.finditer(where.carry))
+        if stated:
+            basis = {_stated(stated[-1])}
+    if not basis:
+        basis = _basis_in(where.heading)
+    noun = _MEASURE.search(phrase)
+    if not basis and non_gaap_kpi and noun:
+        other = re.compile(
+            rf"(?:non-gaap|adjusted)\W+(?:\w+\W+)?{re.escape(noun.group())}", re.I
+        )
+        if any(m.end() <= lo or m.start() >= hi for m in other.finditer(quote)):
+            basis = {"gaap"}
+    mentions = spec.spans(quote)
+    if not basis and mentions:
+        # The mention leading to the number, else the nearest after it:
+        # "reported operating profit margin increased ... to 53.2%, and
+        # adjusted operating profit margin ..." is the reported one's.
+        before = [m for m in mentions if m[0] < at]
+        start, end = (
+            before[-1]
+            if before
+            else min(mentions, key=lambda m: min(abs(m[0] - at), abs(m[1] - at)))
+        )
+        basis = _phrase_basis(quote, start, min(end, start + 40))
+    if not basis and where.section == "gaap" and non_gaap_kpi:
+        # Under "GAAP Results" a plain figure is GAAP; a sentence that says
+        # "Non-GAAP gross margin was ..." there names its own basis. Under
+        # "Non-GAAP Results" it may be either: revenue is often the same on
+        # both.
+        basis = {"gaap"}
+    if len(basis) != 1:
+        return None
+    if non_gaap_kpi and basis == {"gaap"}:
+        return "a GAAP figure for a non-GAAP KPI"
+    if spec.kpi in GAAP_TWINS and basis == {"non-gaap"}:
+        return "a non-GAAP figure for a GAAP KPI"
+    return None
+
+
+#: KPIs that are GAAP lines with a non-GAAP twin in the catalog.
+GAAP_TWINS = frozenset(
+    {"revenue", "operating_income", "net_income", "operating_margin"}
+)
+
+
+def another_kpis(
+    proposal: llm.Proposal, spec: llm.KpiSpec, others: Sequence[llm.KpiSpec]
+) -> Optional[str]:
+    """Why the number is another KPI's figure, or None.
+
+    The number's own phrase names another KPI and not this one: "non-GAAP
+    operating income growth of 92%, as consolidated revenue grew 86% to
+    $29.6 billion" gives revenue's figure, and "resulted in $13.7 billion of
+    free cash flow" is not revenue.
+    """
+    if _RESPECTIVELY.search(proposal.quote):
+        # "Operating income, net income and diluted earnings per share ...
+        # were $8.17 billion, $6.63 billion and $0.77 per share,
+        # respectively": the words before a number are the list's, not its.
+        return None
+    phrase = number_phrase(proposal, spec)
+    if spec.unit == "percent" and phrase:
+        # "$3,725 million, or 68.4 percent of net revenue": what a percentage
+        # is "of" is its base, not the figure's measure.
+        phrase = _PERCENT_OF.sub("", phrase)
+    if not phrase or spec.matches(phrase):
+        return None
+    own = spec.kpi.removeprefix("non_gaap_")
+    at = _number_at(proposal, spec)
+    t_lo, t_hi = _trail(proposal.quote, at) if at is not None else (0, 0)
+    printed_on = set(re.findall(r"[a-z]+", proposal.quote[t_lo:t_hi].lower())[:1])
+    mine = _label_words(spec.label)
+    for other in others:
+        if other.kpi.removeprefix("non_gaap_") == own:
+            # "On a non-GAAP basis, ... operating income was $3.9 billion":
+            # a twin's name is the basis check's to judge.
+            continue
+        if printed_on & (mine - _label_words(other.label)):
+            # "global membership surpassing 130 million paid and 137 million
+            # total": the word printed on the number tells the two apart.
+            continue
+        if other.pattern and other.matches(phrase):
+            return f'the number is {other.label}: "{phrase.strip()}"'
+    return None
+
+
+def _label_words(label: str) -> set[str]:
+    return set(re.findall(r"[a-z]+", label.lower()))
+
+
+_RESPECTIVELY = re.compile(r"\brespectively\b", re.I)
+#: A percentage's base: "percent of net revenue", "% of sales", or the bare
+#: "of net revenue" a number's phrase starts with.
+_PERCENT_OF = re.compile(
+    r"^\s*(?:%|percent)?\s*of\b.*$|(?:%|\bpercent)\s+of\b.*$", re.I | re.S
+)
+
+#: Costco's year runs 12, 12, 12 and 16 weeks: 36 weeks are three quarters
+#: and 24 weeks a half.
+_NINE_MONTHS = re.compile(
+    r"\bnine[ -]months?\b|\b9[ -]months?\b|\bfirst three quarters\b|"
+    r"\b(?:36|39|40)[ -]weeks?\b",
+    re.I,
+)
+_SIX_MONTHS = re.compile(
+    r"\bsix[ -]months?\b|\b6[ -]months?\b|\bfirst half\b|\b(?:24|26)[ -]weeks?\b",
+    re.I,
+)
+#: Words that name a half year somewhere in a document.
+_A_HALF = re.compile(
+    r"\bsix[ -]months?\b|\b6[ -]months?\b|\b(?:first|second|back|front) half\b|"
+    r"\bhalf[ -]year|\bH[12]\b|\b[12]H\b|\b(?:24|26)[ -]weeks?\b|"
+    r"\b(?:january|jan\.?)\s*(?:to|through|-|–)\s*(?:june|jun\.?)\b|"
+    r"\b(?:july|jul\.?)\s*(?:to|through|-|–)\s*(?:december|dec\.?)\b",
+    re.I,
+)
+
+
+def half_not_stated(proposal: llm.Proposal, full_text: str) -> Optional[str]:
+    """Why a half-year figure is not one, or None.
+
+    A model reads a year to date it has no word for ("Net sales for the first
+    36 weeks", "Total revenue grew 44% ... to $1.1 billion" in a third-quarter
+    release) as a first half. A document that reports a half names it
+    somewhere: "six months ended", "first half of 2024", "January to June".
+    """
+    if not proposal.fiscal_half or _A_HALF.search(full_text):
+        return None
+    return "a half year the document never names"
+
+
+_YEAR_TO_DATE = re.compile(r"\byear[ -]to[ -]date\b|\bYTD\b", re.I)
+_A_QUARTER = re.compile(r"\bquarter\b|\bQ[1-4]\b|\bthree[ -]months?\b", re.I)
+
+
+def year_to_date(
+    proposal: llm.Proposal, spec: llm.KpiSpec, after_mention: bool = False
+) -> Optional[str]:
+    """Why a flow's figure covers more than its period, or None.
+
+    The last period the sentence names before the number decides: "Free cash
+    flow for the nine months ended October 31 was $6.8 billion" is no
+    quarter and no half, "Year-to-date, ... Free Cash Flow was $2,200
+    million" is no second, third or fourth quarter, and six months are only
+    a first half. "For the third quarter" after "year-to-date" takes over.
+
+    With ``after_mention`` only the words between the KPI's last mention and
+    the number count, which ties the period to that figure in a sentence
+    that names several.
+    """
+    if spec.aggregation != "flow" or proposal.kind != "actual":
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    quote = proposal.quote
+    stop = re.search(r",\s", quote[at:])
+    after = quote[at : at + stop.start()] if stop else quote[at:]
+    if not after_mention:
+        # "totaled $1,643.5 million for the first nine months of 2007".
+        if _NINE_MONTHS.search(after):
+            return "a nine-month figure"
+        if _SIX_MONTHS.search(after) and proposal.fiscal_half != 1:
+            return "a six-month figure"
+    before = quote[:at]
+    if after_mention:
+        mentions = spec.spans(before)
+        if not mentions:
+            return None
+        before = before[mentions[-1][1] :]
+    named = [
+        (match.end(), kind)
+        for kind, pattern in (
+            ("nine", _NINE_MONTHS),
+            ("six", _SIX_MONTHS),
+            ("ytd", _YEAR_TO_DATE),
+            ("quarter", _A_QUARTER),
+        )
+        for match in pattern.finditer(before)
+    ]
+    if not named:
+        return None
+    _, kind = max(named)
+    quarter, half = proposal.fiscal_quarter, proposal.fiscal_half
+    if kind == "nine":
+        return "a nine-month figure"
+    if kind == "six" and half != 1:
+        return "a six-month figure"
+    if kind == "ytd" and quarter in (2, 3, 4):
+        return "a year-to-date figure"
+    return None
+
+
+#: Words after a count that do not name what it counts.
+_LINKING = frozenset(
+    """
+    in at as and or for from to during up compared over across by which who
+    with on a an the this last of globally worldwide year quarter versus vs
+    more than increase decrease growth year-over-year sequentially
+    """.split()
+)
+
+
+def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a count counts something other than the KPI, or None.
+
+    "customers had issued 3.8 billion Mastercard and Maestro-branded cards"
+    counts cards. A count followed by a noun counts that noun; it is the
+    KPI's only when the noun is the KPI's ("650 million monthly active
+    users"). A count followed by nothing, or by "in", "as", "up", says
+    nothing.
+    """
+    if spec.unit != "count":
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    start, end = _trail(proposal.quote, at)
+    words = proposal.quote[start:end].split()
+    if not words or words[0].lower().strip(".,") in _LINKING:
+        return None
+    noun = " ".join(words[:6])
+    first = re.sub(r"[^a-z]", "", words[0].lower())
+    if (
+        spec.matches(noun)
+        or stems(noun) & stems(spec.label)
+        or first in _label_words(spec.label)
+    ):
+        # "137 million total" for Total Streaming Memberships.
+        # "650 million monthly active users" for Gemini App Monthly Active
+        # Users: the label's own noun.
+        return None
+    return f'counts "{noun}"'
+
+
+def stems(text: str) -> set[str]:
+    """Content words, singular: "Monthly Active Users" -> {monthly, active, user}.
+
+    A membership is its member: "44 million members" counts Total Streaming
+    Memberships.
+    """
+    words = re.findall(r"[a-z]{3,}", text.lower())
+    words = [re.sub(r"(?<=\w{3})ships?$", "", w) for w in words]
+    return {w[:-1] if w.endswith("s") and len(w) > 3 else w for w in words} - {
+        "the",
+        "and",
+        "total",
+        "net",
+        "new",
+        "per",
+        "our",
+    }
+
+
+#: A verb that, right before an amount, makes the amount a change: "revenues
+#: increased $12,819 million from 2018 to 2019", "rose by $1.1 billion".
+_CHANGE_VERB = re.compile(
+    r"\b(?:increased|decreased|rose|grew|declined|fell|improved|was up|was down|"
+    r"up|down)(?:\s+by)?(?:\s+(?:approximately|about|nearly|over))?\s*$",
+    re.I,
+)
+
+
+def a_change(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why an amount is a change rather than the KPI's level, or None.
+
+    A percentage after the same verbs is a growth rate, which is the KPI's
+    when the KPI is one, so only amounts are judged.
+    """
+    if spec.unit == "percent":
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    lo, hi = _lead(proposal.quote, at)
+    if _CHANGE_VERB.search(proposal.quote[lo:hi]):
+        return "a change, not the level"
+    return None
+
+
+#: Words that restate a measure on another basis: "constant currency
+#: revenues", "revenues, excluding hedging effect", "pro forma net income".
+_RESTATED = re.compile(
+    r"\b(?:constant[- ]currency|currency[- ]neutral|fx[- ]neutral|pro[- ]forma|"
+    r"excluding (?:the )?(?:effects? of )?(?:foreign (?:currency|exchange)|fx|"
+    r"currency|hedging))\b",
+    re.I,
+)
+#: A qualifier set off after the number's label: ", excluding hedging effect,".
+_SET_OFF = re.compile(r"^\s*,\s*(excluding[^,;.]*)", re.I)
+
+
+def restated_measure(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why the number is the KPI restated another way, or None.
+
+    "Total constant currency revenues of $101.2 billion" and "$88.3 billion
+    in revenues, excluding hedging effect," are not revenue. Only the
+    number's own words count: "revenue of $10.1 billion, up 12% in constant
+    currency" is revenue, and the currency qualifies its growth.
+    """
+    if _RESTATED.search(f"{spec.label} {spec.pattern}"):
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    lo, hi = _lead(proposal.quote, at)
+    start, end = _trail(proposal.quote, at)
+    own = f"{proposal.quote[lo:hi]} {proposal.quote[start:end]}"
+    set_off = _SET_OFF.match(proposal.quote[end:])
+    if set_off:
+        own = f"{own} {set_off.group(1)}"
+    found = _RESTATED.search(own)
+    return f'the KPI restated: "{found.group()}"' if found else None
+
+
+#: Words that make a sentence about a year: "During the year ended December
+#: 31, 2019", "up 25 percent on an annual basis", "for fiscal 2017".
+_A_YEAR = re.compile(
+    r"\b(?:year ended|years ended|full[- ]year|for the year|fiscal year|"
+    r"annual basis|for (?:fiscal )?(?:19|20)\d\d\b)"
+    # "Raises Full-Year Guidance" names a forecast, not the figure's period.
+    r"(?!\s+(?:guidance|outlook|targets?|forecasts?))",
+    re.I,
+)
+
+
+#: A heading over a run of bullets that are the year's: "2011 Annual
+#: Results", "Full Year Highlights", "Fiscal Year 2017".
+_YEAR_HEADING = re.compile(r"\b(?:annual|full[- ]year|fiscal year|year[- ]end)\b", re.I)
+
+
+def year_as_quarter(
+    proposal: llm.Proposal, spec: llm.KpiSpec, where: Setting = Setting()
+) -> Optional[str]:
+    """Why a quarter's figure is the year's, or None.
+
+    A sentence that names a year and no quarter states the year's figure,
+    and so does a bullet under a heading that names the year and no quarter.
+    """
+    if proposal.fiscal_quarter is None or proposal.kind != "actual":
+        return None
+    if _A_QUARTER.search(proposal.quote):
+        return None
+    if _A_YEAR.search(proposal.quote):
+        return "a full-year figure taken for a quarter"
+    heading = where.heading
+    if heading and _YEAR_HEADING.search(heading) and not _A_QUARTER.search(heading):
+        return f'a full-year figure taken for a quarter: under the heading "{heading}"'
+    return None
+
+
+def problem(
+    proposal: llm.Proposal,
+    spec: llm.KpiSpec,
+    company: str,
+    others: Sequence[llm.KpiSpec] = (),
+    where: Setting = Setting(),
+) -> Optional[str]:
+    """The first thing the sentence's words, or its setting, rule out, or None."""
+    return (
+        forecast_as_result(proposal, spec)
+        or not_a_period(proposal, spec)
+        or year_to_date(proposal, spec)
+        or year_as_quarter(proposal, spec, where)
+        or a_change(proposal, spec)
+        or restated_measure(proposal, spec)
+        or wrong_basis(proposal, spec, where)
+        or another_kpis(proposal, spec, others)
+        or counts_something_else(proposal, spec)
+        or part_of_kpi(proposal, spec, company, where)
+    )

@@ -1,0 +1,1220 @@
+"""Model proposals: parsing, chunking and grounding against the document."""
+
+import hashlib
+import json
+import time
+from dataclasses import replace
+from datetime import date
+from decimal import Decimal
+
+import httpx
+import pytest
+
+from api.kpis import source_link
+from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+from filings.kpis import llm
+from filings.kpis.grounding import grounded, is_prose, number_in_quote, value_in_units
+from filings.kpis.proposals import (
+    TABLE_PRINTS,
+    Candidate,
+    candidates,
+    check,
+    implausible,
+    period_problem,
+    printed_by_table,
+    reported_period,
+)
+from filings.scripts.kpi_eval import (
+    GOLDEN,
+    _excluded,
+    _read,
+    compare,
+    corroborated,
+    group_of,
+    missed_kind,
+    score,
+    wrong_kind,
+)
+from filings.scripts.kpi_propose import read_rows, write_rows
+
+DOCUMENT = (
+    "Thank you. For the fourth quarter, we expect total revenue to be in the range "
+    "of $73–76 billion. Paid memberships reached 301.6 million at quarter end."
+)
+
+
+def test_a_quote_must_be_in_the_document_and_hold_its_numbers():
+    quote = "we expect total revenue to be in the range of $73-76 billion"
+    assert grounded(quote, DOCUMENT, (Decimal(73), Decimal(76)), "billions") is None
+    assert "not printed" in grounded(quote, DOCUMENT, (Decimal(74),), "billions")
+    assert "not found" in grounded(
+        "we expect revenue of $80 billion", DOCUMENT, (), "units"
+    )
+
+
+def test_a_suffix_in_the_quote_fixes_the_scale_whatever_the_model_called_it():
+    quote = "for the full year 2026 we expect revenue of $51.1B, or growth of 13%"
+    for value, scale in (
+        (51_100, "millions"),
+        ("51.1", "billions"),
+        (51_100_000_000, "billions"),
+        ("51.1", "units"),
+    ):
+        assert value_in_units(Decimal(value), scale, quote) == Decimal("51.1e9")
+    # A percentage in the quote is never an amount, and the other way round.
+    assert value_in_units(Decimal(13), "billions", quote) is None
+    assert value_in_units(Decimal(13), "units", quote, percent=True) == 13
+    assert value_in_units(Decimal("51.1"), "units", quote, percent=True) is None
+
+
+def test_a_bare_number_is_the_value_at_the_scale_the_model_stated():
+    assert value_in_units(Decimal(2884), "millions", "Free cash flow was 2,884") == (
+        Decimal(2_884_000_000)
+    )
+    assert value_in_units(Decimal(95), "billions", "watched 96 billion hours") is None
+
+
+def test_a_row_of_numbers_is_not_a_quote():
+    row = "Normalized 0.82 0.87 0.73 0.67 3.59 NA NA NA NA NA 3.80"
+    assert "not a sentence" in grounded(row, row, (Decimal("0.87"),), "units")
+
+
+def test_numbers_match_at_their_printed_scale():
+    assert number_in_quote(Decimal("301.6"), "millions", "reached 301.6 million")
+    assert number_in_quote(Decimal(301_600), "thousands", "reached 301.6 million")
+    assert not number_in_quote(Decimal("301.7"), "millions", "reached 310 million")
+
+
+REVENUE = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+MEMBERS = llm.KpiSpec(
+    "paid_memberships", "Paid Memberships", "count", "stock", pattern="memberships"
+)
+BATCH = [
+    llm.Snippet("We expect total revenue of $73-76 billion.", "", ("revenue",)),
+    llm.Snippet("Paid memberships reached 301.6 million.", "", ("paid_memberships",)),
+]
+
+
+def _fact(**kw):
+    base = {
+        "n": 1,
+        "measure": "total revenue",
+        "kpi": "revenue",
+        "kind": "guidance",
+        "year": 2026,
+        "period": "Q4",
+        "amount": [73, 76],
+        "scale": "billions",
+    }
+    return {**base, **kw}
+
+
+def test_only_sentences_that_name_a_kpi_and_print_a_number_are_candidates():
+    text = (
+        "Thank you all for joining. For the fourth quarter, we expect total revenue "
+        "to be in the range of $73-76 billion. Revenue growth was broad. Paid "
+        "memberships reached 301.6 million at quarter end, vs. 282.7 million a year "
+        "ago. Revenue $ 64,601 $ 51,242 Net income $ 9,860 $ 2,709 Margin 20 % 40 %."
+    )
+    found = llm.snippets(text, [REVENUE, MEMBERS])
+    assert [(s.kpis, s.text[:24]) for s in found] == [
+        (("revenue",), "For the fourth quarter, "),
+        # "vs." does not end the sentence.
+        (("paid_memberships",), "Paid memberships reached"),
+    ]
+    assert found[0].context == "Thank you all for joining."
+    assert found[1].text.endswith("a year ago.")
+
+
+def test_a_long_sentence_is_cut_to_windows_around_the_kpi():
+    filler = "and many other words about the slate of films and series we have " * 20
+    text = f"Our plan, {filler} gives paid memberships of 301.6 million, {filler}end."
+    (found,) = llm.snippets(text, [MEMBERS])
+    assert "301.6 million" in found.text
+    assert len(found.text) <= 2 * llm.SNIPPET_CHARS
+
+
+def test_a_long_sentences_window_reaches_past_a_date_to_the_figure():
+    ng_income = llm.KpiSpec(
+        "non_gaap_net_income",
+        "Non-GAAP Net Income",
+        "usd",
+        "flow",
+        pattern=r"non-gaap.{0,160}net (income|loss|earnings)",
+    )
+    items = "a non-recurring charge against cost of revenue, " * 9
+    text = (
+        "Non-GAAP net income for the twelve months ended January 25, 2009, "
+        f"which excludes {items}was $303.3 million, or $0.53 per diluted share."
+    )
+    (found,) = llm.snippets(text, [ng_income])
+    assert "$303.3 million" in found.text
+
+
+def test_an_answer_quotes_its_sentence_and_what_cannot_be_used_is_counted():
+    answer = {
+        "facts": [
+            _fact(),
+            _fact(n=2, kpi="paid_memberships", kind="actual", amount=[301.6]),
+            _fact(n=3),  # no such sentence
+            _fact(kpi="unknown"),
+            _fact(period="Q7"),
+            _fact(amount=[]),
+            _fact(amount=[26, 26]),  # an equal range is a point
+        ]
+    }
+    unusable = []
+    proposals = llm.parse_answer(
+        answer, BATCH, {"revenue", "paid_memberships"}, unusable
+    )
+    assert [(p.kpi, p.value, p.low, p.high) for p in proposals] == [
+        ("revenue", None, Decimal(73), Decimal(76)),
+        ("paid_memberships", Decimal("301.6"), None, None),
+        ("revenue", Decimal(26), None, None),
+    ]
+    assert proposals[0].quote == BATCH[0].text
+    assert proposals[1].quote == BATCH[1].text
+    assert len(unusable) == 4
+
+
+def test_a_period_is_one_field_so_a_quarter_and_a_half_cannot_collide():
+    answer = {"facts": [_fact(period=p) for p in ("H1", "Q2", "FY")]}
+    proposals = llm.parse_answer(answer, BATCH, {"revenue"})
+    assert [(p.fiscal_quarter, p.fiscal_half) for p in proposals] == [
+        (None, 1),
+        (2, None),
+        (None, None),
+    ]
+
+
+def test_the_schema_puts_the_evidence_before_the_kpi():
+    item = llm.schema(2, ["revenue"])["properties"]["facts"]["items"]
+    assert list(item["properties"])[:3] == ["n", "measure", "kpi"]
+    assert item["properties"]["n"]["maximum"] == 2
+    assert "quote" not in item["properties"]
+
+
+def test_propose_sends_candidate_sentences_and_the_cache_answers_repeats(tmp_path):
+    calls = []
+
+    def fake(prompt, schema):
+        calls.append(prompt)
+        return {"facts": []}
+
+    ask = llm.CachedAsk(fake, "test-model", root=tmp_path)
+    stats = {}
+    args = ("Meta", [REVENUE, MEMBERS], "Q3 2026", "2026-10-21", DOCUMENT)
+    list(llm.propose(ask, *args, stats))
+    list(llm.propose(ask, *args, stats))
+    assert len(calls) == 1 and (ask.misses, ask.hits) == (1, 1)
+    assert stats["sentences"] == 4 and stats["requests"] == 2
+    # The instructions open the prompt unchanged, so a server reuses them.
+    assert calls[0].startswith(llm.instructions("Meta", [REVENUE, MEMBERS]))
+    assert "[1] candidates: revenue" in calls[0]
+    assert "[2] candidates: paid_memberships" in calls[0]
+    assert "Thank you." not in calls[0].split("Sentences:")[1].split("[1]")[0]
+
+
+def test_a_document_with_no_candidate_sentence_costs_nothing():
+    def never(prompt, schema):
+        raise AssertionError("asked")
+
+    churn = llm.KpiSpec("churn_rate", "Churn Rate", "percent", "rate", pattern="churn")
+    assert list(llm.propose(never, "Meta", [churn], "Q3", "2026-10-21", DOCUMENT)) == []
+
+
+def test_source_links_scroll_to_the_quoted_row():
+    link = source_link("https://sec.gov/x.htm", "Free cash flow (1) | Q3'25 | 2,661")
+    assert link == "https://sec.gov/x.htm#:~:text=Free%20cash%20flow%20%281%29"
+    assert (
+        source_link("https://sec.gov/x.htm", "= FY 2025 = 70 (u) - 9M")
+        == "https://sec.gov/x.htm"
+    )
+    index = "https://www.sec.gov/Archives/edgar/data/1/a-index.html"
+    quote = "us-gaap:RevenueRemainingPerformanceObligation | As of March 31, 2026 | 1"
+    assert source_link(index, quote) == index
+
+
+def test_a_request_the_model_fails_on_is_skipped_not_fatal(tmp_path):
+    def flaky(prompt, schema):
+        raise llm.ModelError("answer cut off")
+
+    ask = llm.CachedAsk(flaky, "test-model", root=tmp_path)
+    stats = {}
+    args = ("Meta", [REVENUE], "Q3 2026", "2026-10-21", DOCUMENT)
+    assert list(llm.propose(ask, *args, stats)) == []
+    assert stats["failed"] == 1
+    assert not list(tmp_path.rglob("*.json"))
+
+
+def test_number_words_ground_like_digits():
+    quote = "the Gemini app has reached one billion users, the fastest-growing product"
+    assert value_in_units(Decimal(10**9), "units", quote) == Decimal(10**9)
+    assert value_in_units(Decimal(2), "billions", quote) is None
+
+
+CALENDAR = FiscalCalendar.of(
+    [
+        FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4),
+        FilingPeriod(2, "10-Q", date(2026, 3, 31), 2026, 1),
+        FilingPeriod(3, "10-Q", date(2026, 6, 30), 2026, 2),
+        FilingPeriod(4, "10-Q", date(2026, 9, 30), 2026, 3),
+        FilingPeriod(5, "10-K", date(2026, 12, 31), 2026, 4),
+    ]
+)
+SUBSCRIPTIONS = llm.KpiSpec(
+    "paid_subscriptions",
+    "Paid Subscriptions",
+    "count",
+    "stock",
+    pattern="paid subscriptions",
+)
+
+
+def _proposal(quote, value, kind="actual", year=2026, quarter=3):
+    return llm.Proposal(
+        "paid_subscriptions",
+        kind,
+        year,
+        quarter,
+        None,
+        value,
+        None,
+        None,
+        "units",
+        quote,
+    )
+
+
+def test_a_quote_must_name_the_kpi():
+    text = (
+        "We have over 300 million paid subscriptions led by Google One. We surpassed "
+        "150 million YouTube Music and Premium subscribers globally, including trials."
+    )
+    published = date(2026, 10, 28)
+    kept = check(
+        _proposal(
+            "We have over 300 million paid subscriptions led by Google One.", 300
+        ),
+        SUBSCRIPTIONS,
+        text,
+        published,
+        CALENDAR,
+    )
+    assert (kept.dropped, kept.value) == (None, Decimal(300_000_000))
+    other = check(
+        _proposal(
+            "We surpassed 150 million YouTube Music and Premium subscribers globally",
+            150,
+        ),
+        SUBSCRIPTIONS,
+        text,
+        published,
+        CALENDAR,
+    )
+    assert "does not name the KPI" in other.dropped
+
+
+def test_a_result_needs_an_ended_period_and_guidance_an_open_one():
+    published = date(2026, 10, 28)
+    assert reported_period(CALENDAR, published) == (2026, 3, date(2026, 9, 30))
+    early = _proposal("q", 1, quarter=4)
+    assert "after publication" in period_problem(CALENDAR, early, published)
+    stale = _proposal("q", 1, kind="guidance", quarter=3)
+    assert "before publication" in period_problem(CALENDAR, stale, published)
+    assert period_problem(CALENDAR, _proposal("q", 1), published) is None
+    ahead = _proposal("q", 1, kind="guidance", quarter=4)
+    assert period_problem(CALENDAR, ahead, published) is None
+    # A year the calendar does not reach is not judged.
+    assert period_problem(CALENDAR, _proposal("q", 1, year=2031), published) is None
+
+
+def _kept(kpi, value, quarter=3, kind="actual"):
+    proposal = llm.Proposal(kpi, kind, 2026, quarter, None, value, None, None, "u", "q")
+    return Candidate(proposal, Decimal(value), None, None, None)
+
+
+def _golden(kpi, value, period="Q3", optional=""):
+    return {
+        "kpi": kpi,
+        "kind": "actual",
+        "fiscal_year": "2026",
+        "period": period,
+        "value": str(value),
+        "low": "",
+        "high": "",
+        "optional": optional,
+    }
+
+
+def test_eval_scores_right_wrong_and_missed_and_ignores_optional_facts():
+    facts = [
+        _golden("revenue", 12_900),
+        _golden("free_cash_flow", 2_900),
+        _golden("operating_margin", 28.2, optional="1"),
+    ]
+    kept = [
+        _kept("revenue", 12_900),
+        _kept("revenue", 12_901),  # the same fact again, within tolerance
+        _kept("operating_margin", 28.2),  # optional: not right, not wrong
+        _kept("revenue", 2_700),  # the ad revenue, say
+        _kept("free_cash_flow", 2_900, quarter=2),  # right number, wrong quarter
+    ]
+    right, wrong, missed = score(kept, facts)
+    assert right == 1
+    assert [c.proposal.fiscal_quarter for c in wrong] == [3, 2]
+    assert [f["kpi"] for f in missed] == ["free_cash_flow"]
+
+
+def test_a_result_a_table_prints_within_rounding_is_corroborated():
+    known = {
+        ("revenue", 2026, 3): Decimal(3_213_000_000),
+        ("revenue", 2026, None): Decimal(12e9),
+    }
+    assert corroborated(_kept("revenue", 3_200_000_000), known)
+    assert not corroborated(_kept("revenue", 3_100_000_000), known)
+    assert not corroborated(_kept("revenue", 3_200_000_000, quarter=2), known)
+    assert corroborated(_kept("revenue", 12e9, quarter=None), known)
+    # A forecast has no table to agree with.
+    assert not corroborated(_kept("revenue", 3_213_000_000, kind="guidance"), known)
+
+
+def test_facts_are_scored_in_groups():
+    categories = {
+        "revenue": "anchor",
+        "free_cash_flow": "non_gaap",
+        "trips": "operating",
+    }
+    assert group_of("revenue", "actual", categories) == "GAAP results"
+    assert group_of("operating_margin", "actual", categories) == "GAAP results"
+    assert group_of("free_cash_flow", "actual", categories) == "non-GAAP results"
+    assert group_of("trips", "actual", categories) == "operating results"
+    assert group_of("revenue", "guidance", categories) == "guidance"
+
+
+def test_the_golden_set_is_well_formed():
+    documents = _read(GOLDEN / "documents.csv")
+    urls = {d["source_url"] for d in documents}
+    for fact in _read(GOLDEN / "facts.csv"):
+        assert fact["source_url"] in urls
+        assert fact["period"] in llm.PERIODS and fact["kind"] in ("actual", "guidance")
+        assert fact["value"] or (fact["low"] and fact["high"])
+    # A change is tuned on dev and judged on test, so both must exist.
+    assert {d["split"] for d in documents} == {"dev", "test"}
+
+
+def test_a_kpi_a_table_prints_is_asked_about_only_where_prose_looks_ahead():
+    text = (
+        "Revenue was $64.60 billion, an increase of 26% year-over-year. "
+        "We expect fourth quarter 2026 total revenue to be in the range of $73-76 "
+        "billion."
+    )
+    assert len(llm.snippets(text, [REVENUE])) == 2
+    (ahead,) = llm.snippets(text, [REVENUE], frozenset({"revenue"}))
+    assert ahead.text.startswith("We expect")
+
+
+def test_a_bullet_looks_ahead_when_its_lead_in_does():
+    text = (
+        "Revenue was $64.60 billion, up 26%. Outlook For Q4 2021, we expect: "
+        "• $418 million in revenue. • Adjusted operating income of $120 million. "
+        "Revenue grew in every region, reaching $9.1 billion in the U.S."
+    )
+    shown = llm.snippets(text, [REVENUE], frozenset({"revenue"}))
+    assert [s.text for s in shown] == ["• $418 million in revenue."]
+
+
+def test_a_line_under_an_outlook_heading_looks_ahead():
+    text = (
+        "Revenue was $64.60 billion, up 26%.\n"
+        "Financial Outlook:\n"
+        "Annual revenue growth in the low teens, about $70 billion.\n"
+        "Management Raises Full-Year 2022 Guidance\n"
+        "Revenue grew 51% year-over-year to $9.1 billion."
+    )
+    shown = llm.snippets(text, [REVENUE], frozenset({"revenue"}))
+    assert [s.text for s in shown] == [
+        "Annual revenue growth in the low teens, about $70 billion."
+    ]
+
+
+def test_a_period_written_quarter_first_is_not_a_figure():
+    assert is_prose("2Q18 revenue of $1.2 billion up 17% from 2Q17")
+
+
+def test_a_result_far_from_its_series_is_another_measure():
+    hours = llm.KpiSpec(
+        "hours_viewed", "Hours Viewed", "hours", "flow", pattern="hours"
+    )
+    series = {
+        "hours_viewed": [(2024 * 4 + 3, Decimal(94e9)), (2025 * 4 + 1, Decimal(95e9))]
+    }
+
+    def half(value):
+        return llm.Proposal(
+            "hours_viewed",
+            "actual",
+            2025,
+            None,
+            2,
+            Decimal(value),
+            None,
+            None,
+            "u",
+            "q",
+        )
+
+    assert implausible(half(96e9), Decimal(96e9), hours, series) is None
+    # One title's hours, where the service's halves run at 95 billion.
+    assert "not near" in implausible(half(100e6), Decimal(100e6), hours, series)
+    # Nothing within two years, or nothing at all: not judged.
+    assert implausible(half(100e6), Decimal(100e6), hours, {}) is None
+    far = {"hours_viewed": [(2019 * 4 + 1, Decimal(50e9))]}
+    assert implausible(half(100e6), Decimal(100e6), hours, far) is None
+    # A percentage can be anything.
+    rate = llm.KpiSpec("churn_rate", "Churn", "percent", "rate")
+    assert (
+        implausible(half(40), Decimal(40), rate, {"hours_viewed": [(8101, 2)]}) is None
+    )
+
+
+def test_a_statement_flattened_into_text_is_not_prose():
+    table = (
+        "YTD 2026 As Reported Revenue $ 37,683,871 Operating Expenses 25,075,664 "
+        "Operating Profit $ 12,608,207 Operating Margin 33.5 %"
+    )
+    assert not is_prose(table)
+    # A footnote stuck to its end does not make it a sentence.
+    assert not is_prose(table + " * Based on F/X rates at the beginning of the year.")
+    assert is_prose("representing 96B hours watched on Netflix.")
+
+
+def test_a_period_is_not_a_figure_and_a_bullet_may_be_short():
+    assert is_prose(
+        "• Q2 2011 net sales of EUR 1,529 million versus Q1 2011 net sales of EUR "
+        "1,452 million (Q2 2010 net sales of EUR 1,069 million)."
+    )
+    assert is_prose("• $418 million in revenue.")
+    # A run of years is still a table's header row.
+    assert not is_prose(
+        "Months Ended June 30, (In millions) 2022 2023 % Change Revenue $ 8,073 "
+        "$ 9,230 14 % of total"
+    )
+    assert is_prose("Free cash flow (FCF) in Q3’26 totaled $2.9B vs. $2.7B in Q3’25.")
+    assert is_prose(
+        "we employed 54,604 full-time employees (34,311 in our Google business and "
+        "20,293 in our Motorola business) as of June 30, 2012, compared to 33,077"
+    )
+    # "F/X." ends a sentence; "J." in a name does not.
+    text = "Margins moved with F/X. Revenue of $5 billion was noted by J. Smith today."
+    assert [text[a:b] for a, b in llm.sentences(text)] == [
+        "Margins moved with F/X.",
+        "Revenue of $5 billion was noted by J. Smith today.",
+    ]
+
+
+def test_a_short_bullet_of_a_label_and_figures_is_prose():
+    assert is_prose("• AMD revenue $6.57 billion, flat year-over-year")
+    assert is_prose("• Annual operating margin: About 60%;")
+    assert is_prose(
+        "Non-GAAP EPS was $0.12, calculated using 748 million fully diluted shares."
+    )
+    # Not a row of a table that starts with a bullet.
+    assert not is_prose("• Revenue $ 446,357 Growth 31%")
+    assert not is_prose("Normalized 0.82 0.87 0.73 0.67 3.59")
+
+
+def test_a_bullet_ends_where_a_table_runs_into_it():
+    text = (
+        "For Q3 2023, we anticipate: •Adjusted EBITDA of $975 million to $1.025 "
+        "billion 1 Financial and Operational Highlights for Second Quarter 2023 Three "
+        "Months Ended June 30, (In millions, except percentages) 2022 2023 % Change "
+        "Revenue $ 8,073 $ 9,230 14 % Income (loss) from operations $ (713) $ 326"
+    )
+    ebitda = llm.KpiSpec(
+        "adjusted_ebitda", "Adjusted EBITDA", "usd", "flow", pattern="adjusted ebitda"
+    )
+    (found,) = llm.snippets(text, [ebitda])
+    assert found.text == "•Adjusted EBITDA of $975 million to $1.025 billion"
+    assert llm.bullet_head(
+        "• Adjusted EPS, diluted of $0.02 Q1 2022 Financial Summary"
+    ) == ("• Adjusted EPS, diluted of $0.02")
+
+
+def test_a_long_sentence_shows_the_kpis_number_far_after_its_name():
+    items = ", ".join(
+        f"a non-recurring {kind} charge against cost of revenue"
+        for kind in "royalty warranty insurance termination restructuring tax legal "
+        "inventory severance".split()
+    )
+    text = (
+        f"Non-GAAP net income for the twelve months, which excludes {items}, "
+        "was $303.3 million, or $0.53 per diluted share."
+    )
+    net = llm.KpiSpec(
+        "non_gaap_net_income",
+        "Non-GAAP Net Income",
+        "usd",
+        "flow",
+        pattern="non-gaap.{0,160}net income",
+    )
+    assert len(text) > llm.SNIPPET_CHARS
+    (found,) = llm.snippets(text, [net])
+    assert "$303.3 million" in found.text
+
+
+def test_a_year_is_not_an_amount():
+    quote = (
+        "we continue to expect 2026 operating income to be above 2025 operating income"
+    )
+    assert value_in_units(Decimal(2025), "billions", quote) is None
+    assert value_in_units(Decimal(2025), "millions", "revenue of $2025 million") == (
+        Decimal(2_025_000_000)
+    )
+    assert (
+        value_in_units(Decimal(2668), "units", "employed 2,668 people in 2004") == 2668
+    )
+
+
+def test_list_items_are_sentences_of_their_own():
+    text = (
+        "Microsoft announced the following results: •Revenue was $92.3 billion and "
+        "increased 19% •Operating income was $45.9 billion and increased 21% "
+        "For Q4 2026, we expect: •Revenue of between $2.649 - $2.653 billion."
+    )
+    found = llm.snippets(text, [REVENUE])
+    assert [s.text for s in found] == [
+        "•Revenue was $92.3 billion and increased 19%",
+        # Four words and a small one are a sentence; its lead-in is context.
+        "•Revenue of between $2.649 - $2.653 billion.",
+    ]
+    assert found[1].context.endswith("we expect:")
+
+
+def test_examples_are_data_and_switch_off(tmp_path, monkeypatch):
+    spec = [REVENUE]
+    with_examples = llm.instructions("Acme", spec)
+    assert "Examples. They are from other companies" in with_examples
+    assert "prior forecast" in with_examples
+    # Every example's answer is the JSON the schema asks for.
+    import csv
+    import json
+
+    with open(llm.EXAMPLES_CSV, newline="") as handle:
+        rows = list(csv.DictReader(handle))
+    assert len({r["name"] for r in rows}) == len(rows) and all(
+        r["addresses"] for r in rows
+    )
+    for row in rows:
+        for fact in json.loads(row["answer"])["facts"]:
+            assert list(fact) == [
+                "n",
+                "measure",
+                "kpi",
+                "kind",
+                "year",
+                "period",
+                "amount",
+                "scale",
+            ]
+            assert fact["period"] in llm.PERIODS
+    # ``use`` 0 leaves a row out; ``none`` leaves the format example alone.
+    one = tmp_path / "examples.csv"
+    lines = llm.EXAMPLES_CSV.read_text().splitlines()
+    one.write_text(
+        "\n".join([lines[0], lines[1].replace(",1,", ",0,", 1), lines[2]]) + "\n"
+    )
+    monkeypatch.setenv("KPI_LLM_EXAMPLES", str(one))
+    assert llm.instructions("Acme", spec).count("Example, a report on") == 1
+    monkeypatch.setenv("KPI_LLM_EXAMPLES", "none")
+    plain = llm.instructions("Acme", spec)
+    assert "store_count" in plain and "Example, a report on" not in plain
+
+
+def test_errors_are_named_by_the_layer_that_made_them():
+    facts = [_golden("revenue", 12_900), _golden("free_cash_flow", 2_900)]
+    assert wrong_kind(_kept("revenue", 13), facts) == "second value"
+    assert wrong_kind(_kept("revenue", -12_900), facts) == "sign"
+    assert wrong_kind(_kept("revenue", 12_900, quarter=2), facts) == "period"
+    assert wrong_kind(_kept("revenue", 12_900, kind="guidance"), facts) == "kind"
+    assert wrong_kind(_kept("operating_income", 2_900, quarter=1), facts) == "other kpi"
+    assert wrong_kind(_kept("operating_income", 77, quarter=1), facts) == "not a fact"
+
+    shown = [llm.Snippet("Free cash flow was 2,900 in Q3.", "", ("free_cash_flow",))]
+    fcf = facts[1]
+    assert missed_kind(fcf, [], shown, False) == "skipped"
+    assert missed_kind(fcf, [], [], False) == "not shown"
+    dropped = Candidate(_kept("free_cash_flow", 2_900).proposal, None, None, None, "x")
+    assert missed_kind(fcf, [dropped], shown, False) == "dropped: x"
+
+
+def test_a_later_run_is_compared_fact_by_fact():
+    def outcome(key, status):
+        return {"url": "https://sec.gov/a/doc.htm", "key": key, "status": status}
+
+    base = {
+        "outcomes": [
+            outcome("a", "right"),
+            outcome("b", "missed: skipped"),
+            outcome("c", "wrong: sign"),
+        ]
+    }
+    later = {
+        "outcomes": [
+            outcome("a", "missed: skipped"),
+            outcome("b", "right"),
+            outcome("d", "wrong: period"),
+        ]
+    }
+    lines = compare(base, later)
+    assert [line.split()[0] for line in lines] == ["BROKEN", "FIXED", "FIXED", "BROKEN"]
+
+
+def test_last_quarters_figures_are_shown_for_scale_and_never_this_quarters(monkeypatch):
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    members = llm.KpiSpec(
+        "paid_memberships", "Paid Memberships", "count", "stock", pattern="members"
+    )
+    line = llm.prior_figures(
+        [revenue, members],
+        {"revenue": Decimal(3_213_000_000), "paid_memberships": Decimal(93e6)},
+        "fiscal 2026 Q2",
+    )
+    assert "revenue $3.21 billion" in line and "paid_memberships 93.00 million" in line
+    assert "never this document's" in line
+    assert llm.prior_figures([revenue], {}, "fiscal 2026 Q2") == ""
+
+    asked: list[str] = []
+
+    def ask(text, schema):
+        asked.append(text)
+        return {"facts": []}
+
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    q2, q3 = 2026 * 4 + 1, 2026 * 4 + 2
+    series = {"revenue": [(q2, Decimal(3_213_000_000)), (q3, Decimal(3_500_000_000))]}
+    text = "Revenue was $3.5 billion in the third quarter."
+    # Off by default: it did not help on the golden set.
+    candidates(
+        ask, "Acme", [revenue], date(2026, 10, 30), text, calendar, series=series
+    )
+    assert "For scale only" not in asked[0]
+    monkeypatch.setenv("KPI_LLM_PRIOR", "1")
+    candidates(
+        ask, "Acme", [revenue], date(2026, 10, 30), text, calendar, series=series
+    )
+    assert "$3.21 billion" in asked[1] and "$3.50 billion" not in asked[1]
+
+
+def test_a_line_is_a_sentence_and_a_heading_is_its_section():
+    text = (
+        "Fourth Quarter Fiscal Year 2018 Non-GAAP Results From Continuing Operations\n"
+        "Net revenue was $5,448 million. Net income was $2,546 million.\n"
+        "Fourth Quarter Fiscal Year 2018 Non-GAAP Results Change\n"
+        "Three Months Ended\n"
+        "Net income 2,546 2,231\n"
+        "Operating income was $2,862 million."
+    )
+    spans = [text[a:b] for a, b in llm.sentences(text)]
+    assert "Net income was $2,546 million." in spans
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    income = llm.KpiSpec(
+        "operating_income",
+        "Operating Income",
+        "usd",
+        "flow",
+        pattern="operating income",
+    )
+    net = llm.KpiSpec("net_income", "Net Income", "usd", "flow", pattern="net income")
+    found = {s.text: s.section for s in llm.snippets(text, [revenue, income, net])}
+    section = (
+        "Fourth Quarter Fiscal Year 2018 Non-GAAP Results From Continuing Operations"
+    )
+    assert found["Net revenue was $5,448 million."] == section
+    # A column header heads no section, and a table row is no sentence.
+    assert found["Operating income was $2,862 million."] == section
+    assert "Net income 2,546 2,231" not in found
+
+
+def test_a_row_ends_on_bare_figures_and_a_bullet_leads_on_to_its_own():
+    assert llm.is_table_row("Deferral of unearned revenue 13,073")
+    assert llm.is_table_row(
+        "Net Income Attributable to Common Stockholders $ 1,128,012 49 %"
+    )
+    assert not llm.is_table_row("Adjusted earnings per share, diluted of $0.04")
+    assert not llm.is_table_row("•Adjusted EBITDA of $800 million to $850 million 1")
+    assert not llm.is_table_row("Revenue was $1.27 billion, down 10% from 2011")
+    assert llm.is_table_row(
+        "Net income (loss) attributable to common stockholders – diluted 58,059 (276,873) n/m"
+    )
+    # A sentence that ends on a year is prose, and a bullet is too.
+    assert not llm.is_table_row(
+        "This compares with a net income of $1,784 million, or $4.02 per "
+        "diluted share, in fiscal year 2017."
+    )
+    assert not llm.is_table_row("• Revenue 1,234")
+    # A guidance table is read by the model alone.
+    assert not llm.is_table_row("Free Cash Flow guidance $1.4 to $1.6 billion")
+    assert not llm.is_table_row("Adjusted EBITDA up 70% to a record $470 million")
+    assert llm.is_heading("OPERATING EXPENSES AND MARGIN")
+    assert llm.is_heading("International Streaming")
+    assert not llm.is_heading("Three Months Ended Nine Months Ended")
+    assert not llm.is_heading("Revenue $1,428 $1,305 Up 9%")
+
+
+def test_a_result_a_table_prints_is_dropped_before_the_verifier_is_asked():
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = "Revenue was $3.5 billion in the third quarter, up from $3.0 billion a year ago."
+    verified: list[str] = []
+
+    def ask(text, schema):
+        if "subject" in schema.get("properties", {}):
+            verified.append(text)
+            return {
+                "subject": "total company revenue",
+                "is": "the figure",
+                "basis": "unstated",
+                "period": "a quarter",
+                "timing": "result",
+            }
+        facts = [
+            _fact(kind="actual", year=2026, period="Q3", amount=[3.5]),
+            _fact(kind="actual", year=2025, period="Q3", amount=[3.0]),
+        ]
+        return {"facts": facts}
+
+    found = candidates(
+        ask,
+        "Acme",
+        [revenue],
+        date(2026, 10, 30),
+        text,
+        calendar,
+        verify=True,
+        printed=frozenset({("revenue", 2025, 3)}),
+    )
+    by_year = {c.proposal.fiscal_year: c.dropped for c in found}
+    assert by_year == {2026: None, 2025: TABLE_PRINTS}
+    assert len(verified) == 1
+
+
+def test_a_half_year_is_never_taken_for_the_year_a_table_prints():
+    half = llm.Proposal(
+        "hours_viewed", "actual", 2026, None, 1, Decimal(95e9), None, None, "units", ""
+    )
+    assert not printed_by_table(half, {("hours_viewed", 2026, None)})
+    year = replace(half, fiscal_half=None)
+    assert printed_by_table(year, {("hours_viewed", 2026, None)})
+    assert not printed_by_table(
+        replace(year, kind="guidance"), {("hours_viewed", 2026, None)}
+    )
+
+
+def test_a_stocks_fourth_quarter_and_year_are_one_balance_a_table_prints():
+    year = llm.Proposal(
+        "paid_memberships", "actual", 2025, None, None, Decimal(3e8), None, None, "", ""
+    )
+    q4 = {("paid_memberships", 2025, 4)}
+    assert printed_by_table(year, q4, stock=True)
+    assert not printed_by_table(year, q4)
+    assert printed_by_table(
+        replace(year, fiscal_quarter=4), {("paid_memberships", 2025, None)}, stock=True
+    )
+    assert not printed_by_table(replace(year, fiscal_quarter=3), q4, stock=True)
+    # The eval leaves out the golden fact the same way.
+    fact = {"kpi": "paid_memberships", "kind": "actual", "fiscal_year": "2025"}
+    assert _excluded({**fact, "period": "FY", "stock": "1"}, frozenset(), q4, ())
+    assert not _excluded({**fact, "period": "FY", "stock": ""}, frozenset(), q4, ())
+
+
+def test_the_server_is_primed_once_per_opening_and_again_when_it_lost_it(tmp_path):
+    primed: list[str] = []
+    reused = {"n": 1}
+
+    def ask(text, schema):
+        return {"facts": []}, reused["n"]
+
+    server = llm.ServerAsk(ask, primed.append)
+    cached = llm.CachedAsk(server, "m", root=tmp_path)
+    cached.warm("OPENING")
+    cached("OPENING first", {})
+    cached("OPENING second", {})
+    assert primed == ["OPENING"]
+    # An answer from the cache never primes the server.
+    cached("OPENING first", {})
+    assert primed == ["OPENING"]
+    # A prompt with the opening that resumed from nothing: the state was lost.
+    reused["n"] = 0
+    cached("OPENING third", {})
+    reused["n"] = 1
+    cached("OPENING fourth", {})
+    assert primed == ["OPENING", "OPENING"]
+    # A prompt without the opening (the verifier's) never primes it.
+    cached("Another prompt", {})
+    assert primed == ["OPENING", "OPENING"] and server.warmups == 2
+
+
+def test_guidance_a_forecast_column_prints_is_dropped_before_the_verifier():
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = "For Q4, we forecast revenue of $3.9 billion and for the year $14.0 billion."
+    verified: list[str] = []
+
+    def ask(text, schema):
+        if "subject" in schema.get("properties", {}):
+            verified.append(text)
+            return {
+                "subject": "total company revenue",
+                "is": "the figure",
+                "basis": "unstated",
+                "period": "a full year",
+                "timing": "forecast",
+            }
+        facts = [
+            _fact(kind="guidance", year=2026, period="Q4", amount=[3.9]),
+            _fact(kind="guidance", year=2026, period="FY", amount=[14.0]),
+        ]
+        return {"facts": facts}
+
+    found = candidates(
+        ask,
+        "Acme",
+        [revenue],
+        date(2026, 10, 30),
+        text,
+        calendar,
+        verify=True,
+        forecast=frozenset({("revenue", 2026, 4)}),
+    )
+    by_period = {c.proposal.fiscal_quarter: c.dropped for c in found}
+    assert by_period == {4: TABLE_PRINTS, None: None}
+    assert len(verified) == 1
+
+
+PIN_DOCUMENT = (
+    "Fourth Quarter 2026 Non-GAAP Results\n"
+    "Revenue was $3.5 billion, up 12% from $3.1 billion a year ago, and paid "
+    "memberships reached 301.6 million. Net income was $152 million.\n"
+    "Outlook\n"
+    "For Q1 2027, we expect: •Revenue of $3.6 billion to $3.7 billion "
+    "•Adjusted EBITDA of $900 million\n"
+    "Our plan, "
+    + "and many other words about revenue and the slate of films we have, " * 12
+    + "gives paid memberships of 310 million at the end of March 31, 2027, "
+    + "and a long tail of words about the catalog and our members, " * 8
+    + "revenue of $14.1 billion for the year."
+)
+PIN_EXAMPLE = (
+    "name,use,addresses,reports_on,candidates,sentence,answer,why,section\n"
+    'pin,1,A pinned row,fiscal 2024 Q2,revenue,Revenue was $5 million.,"'
+    '{""facts"":[]}",Because,Results\n'
+)
+
+
+def _pinned_prompts(tmp_path, monkeypatch):
+    """Every prompt and schema propose sends for a small fixed input."""
+    path = tmp_path / "pin.csv"
+    path.write_text(PIN_EXAMPLE)
+    monkeypatch.setenv("KPI_LLM_EXAMPLES", str(path))
+    monkeypatch.setenv("KPI_LLM_BATCH", "2")
+    ebitda = llm.KpiSpec(
+        "adjusted_ebitda",
+        "Adjusted EBITDA",
+        "usd",
+        "flow",
+        "Earnings before interest",
+        pattern="adjusted ebitda",
+    )
+    sent: list[str] = []
+
+    def ask(text, schema):
+        sent.append(text + "\n" + json.dumps(schema, sort_keys=True))
+        return {"facts": []}
+
+    list(
+        llm.propose(
+            ask,
+            "Acme",
+            [REVENUE, MEMBERS, ebitda],
+            "fiscal 2026 Q4",
+            "2027-01-20",
+            PIN_DOCUMENT,
+            forward_only=frozenset({"adjusted_ebitda"}),
+            prior="For scale only: a pinned line.\n",
+        )
+    )
+    return sent
+
+
+def test_what_is_sent_to_the_model_is_pinned(tmp_path, monkeypatch):
+    """A refactor must leave the prompts byte for byte as they were: the
+    eval's answers are cached by prompt."""
+    sent = _pinned_prompts(tmp_path, monkeypatch)
+    digest = hashlib.sha256("\n----\n".join(sent).encode()).hexdigest()
+    assert (len(sent), digest) == (
+        3,
+        "fd540a07adc2a564abeacac422f4568dd808654d0aa869069440fb76d6a1ef35",
+    )
+
+
+def test_an_amount_that_is_not_a_finite_number_is_no_number():
+    # Python's json reads NaN and Infinity; a Decimal NaN cannot be compared.
+    answer = json.loads(
+        '{"facts": [{"n": 1, "kpi": "revenue", "kind": "actual", '
+        '"year": 2026, "period": "Q4", "amount": [NaN], '
+        '"scale": "billions"}, {"n": 1, "kpi": "revenue", '
+        '"kind": "actual", "year": 2026, "period": "Q4", '
+        '"amount": [Infinity, 3], "scale": "billions"}]}'
+    )
+    unusable: list[str] = []
+    assert llm.parse_answer(answer, BATCH, {"revenue"}, unusable) == []
+    assert unusable == ["no number", "no number"]
+
+
+def test_an_answer_that_is_not_an_object_is_unusable():
+    unusable: list[str] = []
+    assert llm.parse_answer([1, 2], BATCH, {"revenue"}, unusable) == []  # type: ignore[arg-type]
+    assert len(unusable) == 1
+
+
+def test_an_unreadable_cached_answer_is_asked_again(tmp_path):
+    calls = []
+
+    def fake(prompt, schema):
+        calls.append(prompt)
+        return {"facts": []}
+
+    ask = llm.CachedAsk(fake, "m", root=tmp_path)
+    ask("prompt", {})
+    (path,) = tmp_path.rglob("*.json")
+    for broken in ('{"facts": [', "[1, 2]"):
+        # A write cut short, or an answer an older version cached unchecked.
+        path.write_text(broken)
+        assert ask("prompt", {}) == {"facts": []}
+    assert len(calls) == 3 and json.loads(path.read_text()) == {"facts": []}
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_the_cache_key_is_pinned(tmp_path, monkeypatch):
+    """Changing the key empties every cache: keep it as it is."""
+    monkeypatch.delenv("KPI_LLM_EXTRA_BODY", raising=False)
+    key = hashlib.sha256(
+        f'{llm.PROMPT_VERSION}|m||{{"type": "object"}}|prompt'.encode()
+    ).hexdigest()
+    path = llm.CachedAsk(None, "m", root=tmp_path).path("prompt", {"type": "object"})  # type: ignore[arg-type]
+    assert path == tmp_path / key[:2] / f"{key}.json"
+
+
+def test_an_examples_file_that_does_not_exist_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("KPI_LLM_EXAMPLES", str(tmp_path / "missing.csv"))
+    with pytest.raises(FileNotFoundError, match="KPI_LLM_EXAMPLES"):
+        llm.instructions("Acme", [REVENUE])
+
+
+def test_a_setting_that_is_not_a_number_names_its_variable(monkeypatch):
+    monkeypatch.setenv("KPI_LLM_BATCH", "twelve")
+    with pytest.raises(ValueError, match="KPI_LLM_BATCH"):
+        llm.batch_size()
+    monkeypatch.delenv("KPI_LLM_BATCH")
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", "{enable_thinking: false}")
+    with pytest.raises(ValueError, match="KPI_LLM_EXTRA_BODY"):
+        llm.openai_ask("http://localhost:1/v1", "m")
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", "[1]")
+    with pytest.raises(ValueError, match="KPI_LLM_EXTRA_BODY"):
+        llm.openai_ask("http://localhost:1/v1", "m")
+    monkeypatch.delenv("KPI_LLM_EXTRA_BODY")
+    with pytest.raises(ValueError, match="KPI_LLM_BASE_URL"):
+        llm.openai_ask("localhost:8080/v1", "m")
+
+
+def test_a_row_of_many_cells_is_read_in_linear_time():
+    # Cells set apart by two spaces could be split three ways each.
+    row = "Revenue" + " 1  " * 12 + " x"
+    started = time.monotonic()
+    assert not llm.is_table_row(row)
+    assert time.monotonic() - started < 1
+
+
+def _completion(content, **extra):
+    return {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": content},
+            }
+        ],
+        **extra,
+    }
+
+
+def _server(monkeypatch, *responses):
+    """openai_ask over a fake transport answering ``responses`` in turn, the
+    last one for good."""
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    sent: list[dict] = []
+    queue = list(responses)
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        status, body = queue.pop(0) if len(queue) > 1 else queue[0]
+        return httpx.Response(status, json=body)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    return llm.openai_ask("http://model.test/v1", "m", http_client=client), sent
+
+
+def test_the_client_retries_a_transient_error_and_reads_the_answer(monkeypatch):
+    ask, sent = _server(
+        monkeypatch,
+        (503, {"error": {"message": "overloaded"}}),
+        (429, {"error": {"message": "slow down"}}),
+        (200, _completion('{"facts": []}', timings={"cache_n": None})),
+    )
+    assert ask("prompt", {"type": "object"}) == {"facts": []}
+    assert len(sent) == 3 and sent[0] == sent[2]
+    assert sent[0]["messages"] == [{"role": "user", "content": "prompt"}]
+
+
+def test_an_empty_or_shapeless_answer_is_a_model_error(monkeypatch):
+    for content in (None, "", "[1, 2]", '{"facts": ['):
+        ask, _ = _server(monkeypatch, (200, _completion(content)))
+        with pytest.raises(llm.ModelError):
+            ask("prompt", {})
+    ask, _ = _server(monkeypatch, (200, {**_completion("{}"), "choices": []}))
+    with pytest.raises(llm.ModelError):
+        ask("prompt", {})
+
+
+def test_a_rejected_key_stops_the_run_instead_of_failing_every_request(
+    monkeypatch, tmp_path
+):
+    ask, sent = _server(monkeypatch, (401, {"error": {"message": "no key"}}))
+    with pytest.raises(llm.ConfigError):
+        list(
+            llm.propose(
+                llm.CachedAsk(ask, "m", root=tmp_path),
+                "Meta",
+                [REVENUE],
+                "Q3 2026",
+                "2026-10-21",
+                DOCUMENT,
+            )
+        )
+    # The opening it was primed with, and the first request; neither retried.
+    assert [s["max_tokens"] for s in sent] == [1, llm.DEFAULT_MAX_TOKENS]
+
+
+def test_a_proposal_of_two_golden_facts_finds_the_required_one():
+    # A stock's year-end balance listed for the year, loosely, and for Q4:
+    # the one proposal finds the required fact whatever order they come in.
+    facts = [
+        {**_golden("paid_memberships", 301_600_000, "FY", optional="1"), "stock": "1"},
+        {**_golden("paid_memberships", 301_600_000, "Q4"), "stock": "1"},
+    ]
+    right, wrong, missed = score([_kept("paid_memberships", 301_600_000, 4)], facts)
+    assert (right, wrong, missed) == (1, [], [])
+    # Two proposals of two required facts find both.
+    both = [{**f, "optional": ""} for f in facts]
+    proposed = [_kept("paid_memberships", 301_600_000, q) for q in (4, None)]
+    assert score(proposed, both) == (2, [], [])
+
+
+def test_the_reviewed_csv_is_rewritten_whole_or_not_at_all(tmp_path):
+    path = tmp_path / "facts.csv"
+    row = {"id": 1, "kpi": "revenue", "quote": 'Revenue was "$5\r\nbillion"'}
+    write_rows([row], path)
+    # A quoted line break is read back as written.
+    assert read_rows(path)[0]["quote"] == row["quote"]
+
+    class Unprintable:
+        def __str__(self):
+            raise RuntimeError("cannot write this")
+
+    before = path.read_bytes()
+    with pytest.raises(RuntimeError):
+        write_rows([row, {"id": 2, "value": Unprintable()}], path)
+    assert path.read_bytes() == before
+    assert [p.name for p in tmp_path.iterdir()] == ["facts.csv"]
+
+
+def test_an_unknown_company_is_skipped(monkeypatch, capsys):
+    import filings.scripts.kpi_propose as kpi_propose
+
+    revenue = {
+        "kpi": "revenue",
+        "label": "Revenue",
+        "unit": "usd",
+        "aggregation": "flow",
+        "description": "",
+        "quote_pattern": "revenue",
+    }
+    document = {
+        "url": "https://example.com/release.htm",
+        "sha256": "abc",
+        "content_type": "text",
+        "published_date": date(2026, 10, 30),
+    }
+
+    class Connection:
+        async def fetchval(self, sql, *args):
+            return None  # no such company
+
+        async def fetch(self, sql, *args):
+            if "kpi_definitions" in sql:
+                return [revenue]
+            return [document] if "source_documents" in sql else []
+
+        async def close(self):
+            pass
+
+    async def connect(dsn):
+        return Connection()
+
+    class Store:
+        def get(self, sha256):
+            return b"Revenue was $5 billion."
+
+    monkeypatch.setenv("DATABASE_URL", "postgresql://nowhere/none")
+    monkeypatch.setattr(kpi_propose.asyncpg, "connect", connect)
+    monkeypatch.setattr(kpi_propose, "BlobStore", Store)
+    monkeypatch.setattr(kpi_propose, "read_rows", lambda: [])
+    monkeypatch.setattr(kpi_propose.llm, "openai_ask", lambda *a: lambda t, s: {})
+    assert kpi_propose.main(["--companies", "99", "--dry-run"]) == 0
+    assert capsys.readouterr().out.startswith("0 new rows")
+
+
+def test_a_hosted_server_is_primed_once_and_its_tokens_counted(monkeypatch, tmp_path):
+    # No llama-server timings: the provider caches prefixes by itself, so the
+    # opening is not sent alone again after the first answer.
+    usage = {
+        "prompt_tokens": 4000,
+        "completion_tokens": 120,
+        "prompt_tokens_details": {"cached_tokens": 3400},
+        "completion_tokens_details": {"reasoning_tokens": 0},
+        "cost": 0.00042,
+    }
+    ask, sent = _server(
+        monkeypatch, (200, {**_completion('{"facts": []}'), "usage": usage})
+    )
+    cached = llm.CachedAsk(ask, "m", root=tmp_path)
+    for n in range(3):
+        cached.warm("OPENING")
+        cached(f"OPENING {n}", {"type": "object"})
+    assert [s["max_tokens"] for s in sent].count(1) == 1
+    assert sent[-1]["response_format"]["json_schema"]["strict"] is True
+    # The priming request has usage too: four requests in all.
+    assert ask.usage["requests"] == 4 and ask.usage["cached"] == 4 * 3400
+    assert llm.usage_line(cached).startswith("4 requests, 16k prompt tokens (85%")
+    assert llm.usage_line(cached).endswith("$0.00")
+
+
+def test_a_model_without_a_name_is_refused(monkeypatch):
+    monkeypatch.delenv("KPI_LLM_MODEL", raising=False)
+    with pytest.raises(ValueError, match="KPI_LLM_MODEL"):
+        llm.openai_ask("http://localhost:1/v1")
