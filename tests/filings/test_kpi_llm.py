@@ -416,6 +416,24 @@ def test_a_bullet_looks_ahead_when_its_lead_in_does():
     assert [s.text for s in shown] == ["• $418 million in revenue."]
 
 
+def test_a_line_under_an_outlook_heading_looks_ahead():
+    text = (
+        "Revenue was $64.60 billion, up 26%.\n"
+        "Financial Outlook:\n"
+        "Annual revenue growth in the low teens, about $70 billion.\n"
+        "Management Raises Full-Year 2022 Guidance\n"
+        "Revenue grew 51% year-over-year to $9.1 billion."
+    )
+    shown = llm.snippets(text, [REVENUE], frozenset({"revenue"}))
+    assert [s.text for s in shown] == [
+        "Annual revenue growth in the low teens, about $70 billion."
+    ]
+
+
+def test_a_period_written_quarter_first_is_not_a_figure():
+    assert is_prose("2Q18 revenue of $1.2 billion up 17% from 2Q17")
+
+
 def test_a_result_far_from_its_series_is_another_measure():
     hours = llm.KpiSpec(
         "hours_viewed", "Hours Viewed", "hours", "flow", pattern="hours"

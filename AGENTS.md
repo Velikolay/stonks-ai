@@ -1417,7 +1417,8 @@ cannot be misquoted. Where a table already prints a KPI for the quarter a
 document reports on, only its forward-looking sentences are shown: prose can
 add guidance there and nothing else. A bullet looks ahead when the lead-in
 that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of
-$33.0 billion to $34.0 billion").
+$33.0 billion to $34.0 billion"), and so does a line under a short heading
+that ends in outlook, guidance or forecast ("Financial Outlook:").
 
 Every proposal then passes the checks in
 [proposals.py](filings/kpis/proposals.py), all deterministic: the number is

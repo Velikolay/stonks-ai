@@ -379,6 +379,13 @@ _MONTH_BEFORE = re.compile(
 )
 
 
+#: A short heading that announces guidance: "Outlook", "Financial Outlook:",
+#: "Updated 2012 Financial Guidance". A release's title ("Management Raises
+#: Full-Year 2022 Guidance") is longer, and "CFO Outlook Commentary" looks
+#: back as well as ahead.
+_OUTLOOK_HEADING = re.compile(
+    r"^\W*(?:[\w'’&-]+\s+){0,3}(?:outlook|guidance|forecast)\W*$", re.I
+)
 #: How far back a list's lead-in may sit before one of its bullets.
 LEAD_IN_REACH = 600
 
@@ -457,8 +464,11 @@ def snippets(
                 continue
             if is_heading(body) or is_table_row(body):
                 continue
-            ahead = bool(_FORWARD.search(body)) or (
-                body[:1] in _BULLETS and bool(_FORWARD.search(lead_in(text, a)))
+            heading = heading_before(text, a)
+            ahead = (
+                bool(_FORWARD.search(body))
+                or (body[:1] in _BULLETS and bool(_FORWARD.search(lead_in(text, a))))
+                or bool(_OUTLOOK_HEADING.match(heading))
             )
             section = section_basis(text, a)
             named = tuple(
@@ -471,7 +481,7 @@ def snippets(
                 continue
             seen.add(body)
             context = " ".join(text[max(0, a - CONTEXT_CHARS) : a].split())
-            out.append(Snippet(body, context, named, heading_before(text, a)))
+            out.append(Snippet(body, context, named, heading))
     return out
 
 

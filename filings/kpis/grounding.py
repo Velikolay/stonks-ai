@@ -219,9 +219,12 @@ _TABLE_RUN = 4
 _BULLET_MARKS = "•●○▪■◦"
 #: The most tokens a bullet set as a bare label and figures has.
 _SHORT_BULLET = 16
-#: A token that names a period: "Q2", "H1", "2011", "FY2014", "Q3'26".
+#: A token that names a period: "Q2", "H1", "2011", "FY2014", "Q3'26", and
+#: Moody's "2Q18".
 _PERIOD = re.compile(
-    r"Q[1-4]|H[12]|(?:FY|CY)?(?:19|20)\d\d|(?:Q[1-4]|H[12]|FY|CY)['’]?\d\d", re.I
+    r"Q[1-4]|H[12]|(?:FY|CY)?(?:19|20)\d\d|(?:Q[1-4]|H[12]|FY|CY)['’]?\d\d|"
+    r"[1-4][QH]['’]?\d\d",
+    re.I,
 )
 
 
