@@ -1536,6 +1536,21 @@ precision and 87% recall against 85% and 77%, dev 96% and 90% against 92%
 and 86%, better in every group, at 27 to 30 seconds of model time a request
 against 13 on an M1 Pro, where writing is bound by memory bandwidth.
 
+**The server is primed.** A request is the company's opening (instructions,
+KPI catalog, rules, examples: about 3,400 tokens, the same in every request
+of a company) followed by the document's sentences. A hybrid model such as
+Qwen3.8 can only resume from a checkpoint `llama-server` saves one batch
+before a prompt's end, which lies past the shared opening, so nothing was
+reused. Before a company's first uncached request the client sends the
+opening alone (`ServerAsk.warm` in [llm.py](filings/kpis/llm.py)), and every
+request after it resumes from that checkpoint: extraction requests computed
+94% of their prompt before and 30% after, at 55 seconds a request against
+94. Primed answers matched the unprimed ones for 959 of 962 prompts; the
+three that differed were verifier descriptions reworded with the same
+outcome. The server runs as `llama-server -m Qwen3.8-27B-UD-Q4_K_M.gguf
+--ctx-size 16384 --jinja --batch-size 512 --checkpoint-min-step 256
+--cache-ram 4096`.
+
 **Stop when**, for the company, `17` lists no quarter without a release
 that the company published one for, no unmapped label that is a KPI, no
 mapped cell left unplaced, no gap inside a series, no anchor that misses, no

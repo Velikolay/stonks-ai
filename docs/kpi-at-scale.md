@@ -27,11 +27,11 @@ Two things do not scale as built:
 
 | Measure | Value |
 | --- | --- |
-| Model | Qwen3.8-27B (Q4), thinking off, on `llama-server`; about 27 s a request on an M1 Pro |
-| Dev set (since 2008) | 94 documents, 439 required facts: 99% precision, 95% recall |
-| Test set | `draw5`: 60 documents drawn at random, 296 required facts; first score pending |
+| Model | Qwen3.8-27B (Q4), thinking off, on a primed `llama-server`; about 55 s an extraction request and 12 s a verifier request on an M1 Pro |
+| Dev set (since 2008) | 117 documents, 538 required facts: 99% precision, 97% recall |
+| Test set | `draw5`: 60 documents drawn at random, 302 required facts: 97% precision, 90% recall (94% and 86% for the code before the last round) |
 | Volume per company | About 186 documents, 67,000 table cells, 2,400 KPI prints, 355 quarterly values |
-| Model work per company | About 120 candidate requests plus the verifier; a full run of the 21 companies is about 88 hours on the M1 |
+| Model work per company | About 125 candidate requests and 380 verifier requests; a full run of the 21 companies (about 23M prompt tokens, 0.6M written) is about 65 hours on the M1 |
 
 ## What stays
 
