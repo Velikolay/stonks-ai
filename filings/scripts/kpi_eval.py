@@ -392,7 +392,7 @@ async def run(args: argparse.Namespace) -> int:
     # requests share their opening, which the server can then reuse.
     documents.sort(key=lambda d: int(d["company_id"]))
     store = BlobStore()
-    model = args.model or os.getenv("KPI_LLM_MODEL") or "local"
+    model = args.model or os.getenv("KPI_LLM_MODEL") or ""
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
     totals: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     sliced: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -574,6 +574,8 @@ async def run(args: argparse.Namespace) -> int:
         )
     else:
         print(f"all {ask.hits} answers from the cache (no timing)")
+    if llm.usage_line(ask):
+        print(llm.usage_line(ask))
     print(
         f"{'set':<22}{'docs':>5}{'proposed':>9}{'kept':>6}{'right':>6}"
         f"{'wrong':>6}{'golden':>7}{'precision':>10}{'recall':>8}"

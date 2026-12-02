@@ -1187,3 +1187,34 @@ def test_an_unknown_company_is_skipped(monkeypatch, capsys):
     monkeypatch.setattr(kpi_propose.llm, "openai_ask", lambda *a: lambda t, s: {})
     assert kpi_propose.main(["--companies", "99", "--dry-run"]) == 0
     assert capsys.readouterr().out.startswith("0 new rows")
+
+
+def test_a_hosted_server_is_primed_once_and_its_tokens_counted(monkeypatch, tmp_path):
+    # No llama-server timings: the provider caches prefixes by itself, so the
+    # opening is not sent alone again after the first answer.
+    usage = {
+        "prompt_tokens": 4000,
+        "completion_tokens": 120,
+        "prompt_tokens_details": {"cached_tokens": 3400},
+        "completion_tokens_details": {"reasoning_tokens": 0},
+        "cost": 0.00042,
+    }
+    ask, sent = _server(
+        monkeypatch, (200, {**_completion('{"facts": []}'), "usage": usage})
+    )
+    cached = llm.CachedAsk(ask, "m", root=tmp_path)
+    for n in range(3):
+        cached.warm("OPENING")
+        cached(f"OPENING {n}", {"type": "object"})
+    assert [s["max_tokens"] for s in sent].count(1) == 1
+    assert sent[-1]["response_format"]["json_schema"]["strict"] is True
+    # The priming request has usage too: four requests in all.
+    assert ask.usage["requests"] == 4 and ask.usage["cached"] == 4 * 3400
+    assert llm.usage_line(cached).startswith("4 requests, 16k prompt tokens (85%")
+    assert llm.usage_line(cached).endswith("$0.00")
+
+
+def test_a_model_without_a_name_is_refused(monkeypatch):
+    monkeypatch.delenv("KPI_LLM_MODEL", raising=False)
+    with pytest.raises(ValueError, match="KPI_LLM_MODEL"):
+        llm.openai_ask("http://localhost:1/v1")

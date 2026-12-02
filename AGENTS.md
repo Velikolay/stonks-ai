@@ -1565,6 +1565,12 @@ outcome. The server runs as `llama-server -m Qwen3.8-27B-UD-Q4_K_M.gguf
 --ctx-size 16384 --jinja --batch-size 512 --checkpoint-min-step 256
 --cache-ram 4096`.
 
+**A hosted model** (`env.example` has the OpenRouter settings) caches the
+opening by itself, so a server whose answers carry no llama-server timings
+is not primed after its first answer. Each run prints the tokens it was
+billed for, the share read from the provider's cache and, through
+OpenRouter, the cost. The model name keys the answer cache and is required.
+
 **Stop when**, for the company, `17` lists no quarter without a release
 that the company published one for, no unmapped label that is a KPI, no
 mapped cell left unplaced, no gap inside a series, no anchor that misses, no

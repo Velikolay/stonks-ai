@@ -47,6 +47,7 @@ import re
 import tempfile
 import threading
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
@@ -896,12 +897,17 @@ class ServerAsk:
 
     Requests may come from several threads (``KPI_LLM_PARALLEL``): one
     primes while the others wait for it, and then resume from its state.
+
+    A server that does not say how many tokens it resumed from (a hosted
+    model, which caches prefixes by itself) is never primed again after its
+    first answer: priming would only pay for the opening twice.
     """
 
     def __init__(
         self,
-        ask: Callable[[str, dict[str, Any]], tuple[dict[str, Any], int]],
+        ask: Callable[[str, dict[str, Any]], tuple[dict[str, Any], Optional[int]]],
         prime: Callable[[str], None],
+        usage: Optional[Counter] = None,
     ) -> None:
         self._ask = ask
         self._prime = prime
@@ -909,16 +915,22 @@ class ServerAsk:
         self.warmed: Optional[str] = None
         #: Openings sent alone, for a run to report.
         self.warmups = 0
+        self.priming = True
+        #: Tokens the server billed, summed over requests (see :func:`_usage`).
+        self.usage: Counter = usage if usage is not None else Counter()
 
     def warm(self, opening: str) -> None:
         with self._lock:
-            if opening and opening != self.warmed:
+            if self.priming and opening and opening != self.warmed:
                 self._prime(opening)
                 self.warmed = opening
                 self.warmups += 1
 
     def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
         answer, reused = self._ask(text, json_schema)
+        if reused is None:
+            self.priming = False
+            return answer
         warmed = self.warmed
         if warmed and text.startswith(warmed) and reused == 0:
             self.warmed = None
@@ -939,9 +951,9 @@ def _extra_body() -> Optional[dict[str, Any]]:
     return body
 
 
-def _answer(response: Any, max_tokens: int) -> tuple[dict[str, Any], int]:
+def _answer(response: Any, max_tokens: int) -> tuple[dict[str, Any], Optional[int]]:
     """A completion's JSON object, and how many prompt tokens the server
-    resumed from.
+    resumed from, or None when it does not say.
 
     An answer with no JSON object (none at all, cut off, a list) is a
     :class:`ModelError`, so it is never cached as an answer with no facts.
@@ -964,12 +976,32 @@ def _answer(response: Any, max_tokens: int) -> tuple[dict[str, Any], int]:
         raise ModelError(f"answer is not JSON: {e}") from e
     if not isinstance(parsed, dict):
         raise ModelError(f"answer is not a JSON object: {content[:80]}")
-    # llama-server says how many prompt tokens it resumed from; a server
-    # that does not say is taken to have resumed, so it is never primed
-    # again and again.
+    # llama-server says how many prompt tokens it resumed from.
     timings = extra.get("timings")
     reused = timings.get("cache_n") if isinstance(timings, dict) else None
-    return parsed, 1 if reused is None else int(reused)
+    return parsed, None if reused is None else int(reused)
+
+
+def _usage(response: Any) -> Counter:
+    """The tokens a response was billed for: ``prompt`` (``cached`` of them
+    read from the provider's prefix cache), ``completion`` (``reasoning`` of
+    them thought), and ``cost`` in micro-dollars when the server says it, as
+    OpenRouter does."""
+    usage = getattr(response, "usage", None)
+    out: Counter = Counter()
+    if usage is None:
+        return out
+    out["requests"] = 1
+    out["prompt"] = getattr(usage, "prompt_tokens", 0) or 0
+    out["completion"] = getattr(usage, "completion_tokens", 0) or 0
+    details = getattr(usage, "prompt_tokens_details", None)
+    out["cached"] = getattr(details, "cached_tokens", 0) or 0
+    details = getattr(usage, "completion_tokens_details", None)
+    out["reasoning"] = getattr(details, "reasoning_tokens", 0) or 0
+    cost = (getattr(usage, "model_extra", None) or {}).get("cost")
+    if isinstance(cost, (int, float)):
+        out["cost"] = round(cost * 1_000_000)
+    return out
 
 
 def openai_ask(
@@ -987,7 +1019,11 @@ def openai_ask(
     url = base_url or os.getenv("KPI_LLM_BASE_URL") or "http://localhost:8080/v1"
     if not url.startswith(("http://", "https://")):
         raise ValueError(f"KPI_LLM_BASE_URL is not an http(s) URL: {url}")
-    name = model or os.getenv("KPI_LLM_MODEL") or "local"
+    name = model or os.getenv("KPI_LLM_MODEL")
+    if not name:
+        # The name keys the answer cache: two models under one name would
+        # share answers.
+        raise ValueError("Set KPI_LLM_MODEL (or --model) to the model's name")
     extra_body = _extra_body()
     max_tokens = _setting("KPI_LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, int)
     client = OpenAI(
@@ -1003,6 +1039,9 @@ def openai_ask(
         http_client=http_client,
     )
 
+    usage: Counter = Counter()
+    lock = threading.Lock()
+
     def create(text: str, json_schema: dict[str, Any]):
         return client.chat.completions.create(
             model=name,
@@ -1010,7 +1049,13 @@ def openai_ask(
             messages=[{"role": "user", "content": text}],
             response_format={
                 "type": "json_schema",
-                "json_schema": {"name": "kpi_facts", "schema": json_schema},
+                # Strict, so a hosted provider holds the answer to the schema
+                # as llama-server's grammar does.
+                "json_schema": {
+                    "name": "kpi_facts",
+                    "strict": True,
+                    "schema": json_schema,
+                },
             },
             max_tokens=max_tokens,
             extra_body=extra_body,
@@ -1021,22 +1066,52 @@ def openai_ask(
             response = create(text, json_schema)
         except (AuthenticationError, PermissionDeniedError, NotFoundError) as e:
             raise ConfigError(f"{url} with model {name}: {e}") from e
+        with lock:
+            usage.update(_usage(response))
         return _answer(response, max_tokens)
 
     def prime(opening: str) -> None:
         try:
-            client.chat.completions.create(
+            response = client.chat.completions.create(
                 model=name,
                 temperature=0,
                 messages=[{"role": "user", "content": opening}],
                 max_tokens=1,
                 extra_body=extra_body,
             )
+            with lock:
+                usage.update(_usage(response))
         except Exception as e:  # noqa: BLE001
             # Priming only saves time; the requests after it work without.
             logger.info("Priming the server failed: %s", e)
 
-    return ServerAsk(ask, prime)
+    return ServerAsk(ask, prime, usage)
+
+
+def usage_line(ask: Any) -> str:
+    """What the requests a run sent were billed for, or "" when nothing was
+    counted: "412 requests, 1.4M prompt tokens (82% from the provider's
+    cache), 61k written (0 reasoning), $0.21"."""
+    usage = getattr(getattr(ask, "ask", ask), "usage", None)
+    if not usage or not usage.get("requests"):
+        return ""
+    prompt = usage["prompt"]
+    share = (
+        f" ({usage['cached'] / prompt:.0%} from the provider's cache)" if prompt else ""
+    )
+    line = (
+        f"{usage['requests']} requests, {_count(prompt)} prompt tokens{share}, "
+        f"{_count(usage['completion'])} written ({_count(usage['reasoning'])} reasoning)"
+    )
+    if usage.get("cost"):
+        line += f", ${usage['cost'] / 1_000_000:.2f}"
+    return line
+
+
+def _count(n: int) -> str:
+    if n >= 1_000_000:
+        return f"{n / 1_000_000:.1f}M"
+    return f"{n / 1000:.0f}k" if n >= 1000 else str(n)
 
 
 class CachedAsk:

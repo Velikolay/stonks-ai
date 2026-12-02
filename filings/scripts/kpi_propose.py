@@ -271,7 +271,7 @@ def _print_rows(rows: Sequence[dict[str, Any]]) -> None:
 
 async def run(args: argparse.Namespace) -> int:
     store = BlobStore()
-    model = args.model or os.getenv("KPI_LLM_MODEL") or "local"
+    model = args.model or os.getenv("KPI_LLM_MODEL") or ""
     method = f"llm:{model}:v{llm.PROMPT_VERSION}"
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
     existing = read_rows()
@@ -365,6 +365,8 @@ async def run(args: argparse.Namespace) -> int:
         f"{stats.get('unusable', 0)} unusable facts, "
         f"{stats.get('failed', 0)} requests failed"
     )
+    if llm.usage_line(ask):
+        print(llm.usage_line(ask))
     if args.dry_run:
         _print_rows(added)
     elif added:
