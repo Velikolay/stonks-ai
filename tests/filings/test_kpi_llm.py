@@ -26,6 +26,7 @@ from filings.kpis.proposals import (
 )
 from filings.scripts.kpi_eval import (
     GOLDEN,
+    _excluded,
     _read,
     compare,
     corroborated,
@@ -808,6 +809,23 @@ def test_a_half_year_is_never_taken_for_the_year_a_table_prints():
     assert not printed_by_table(
         replace(year, kind="guidance"), {("hours_viewed", 2026, None)}
     )
+
+
+def test_a_stocks_fourth_quarter_and_year_are_one_balance_a_table_prints():
+    year = llm.Proposal(
+        "paid_memberships", "actual", 2025, None, None, Decimal(3e8), None, None, "", ""
+    )
+    q4 = {("paid_memberships", 2025, 4)}
+    assert printed_by_table(year, q4, stock=True)
+    assert not printed_by_table(year, q4)
+    assert printed_by_table(
+        replace(year, fiscal_quarter=4), {("paid_memberships", 2025, None)}, stock=True
+    )
+    assert not printed_by_table(replace(year, fiscal_quarter=3), q4, stock=True)
+    # The eval leaves out the golden fact the same way.
+    fact = {"kpi": "paid_memberships", "kind": "actual", "fiscal_year": "2025"}
+    assert _excluded({**fact, "period": "FY", "stock": "1"}, frozenset(), q4, ())
+    assert not _excluded({**fact, "period": "FY", "stock": ""}, frozenset(), q4, ())
 
 
 def test_the_server_is_primed_once_per_opening_and_again_when_it_lost_it(tmp_path):

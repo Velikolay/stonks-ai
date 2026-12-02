@@ -93,7 +93,13 @@ from filings.documents.text import document_text
 from filings.fiscal_periods import FiscalCalendar
 from filings.kpis import llm
 from filings.kpis.grounding import SCALES, value_in_units
-from filings.kpis.proposals import Candidate, Series, candidates, covered_kpis
+from filings.kpis.proposals import (
+    Candidate,
+    Series,
+    candidates,
+    covered_kpis,
+    same_slots,
+)
 from filings.refresh.io import db
 from filings.scripts.kpi_propose import (
     calendar_of,
@@ -366,9 +372,11 @@ def _excluded(
     These mirror what :func:`filings.kpis.proposals.candidates` drops as
     :data:`~filings.kpis.proposals.TABLE_PRINTS`.
     """
+    key = golden_key(fact)
+    keys = same_slots(key, bool(fact.get("stock"))) if key else ()
     if fact["kind"] == "actual":
-        return fact["kpi"] in covered or golden_key(fact) in printed
-    return fact["kind"] == "guidance" and golden_key(fact) in forecast
+        return fact["kpi"] in covered or any(k in printed for k in keys)
+    return fact["kind"] == "guidance" and any(k in forecast for k in keys)
 
 
 async def run(args: argparse.Namespace) -> int:
@@ -447,14 +455,14 @@ async def run(args: argparse.Namespace) -> int:
             shown = llm.snippets(full_text, specs, covered)
             kept = [c for c in found if not c.dropped]
             stocks = {spec.kpi for spec in specs if spec.aggregation == "stock"}
-            facts = [
+            flagged = [
                 {**f, "stock": "1" if f["kpi"] in stocks else ""}
                 for f in facts_by_url.get(doc["source_url"], [])
-                # A result a table prints is the table's: production never
-                # asks for it, or drops it before the verifier. So is
-                # guidance the document's own forecast column prints.
-                if not _excluded(f, covered, printed, forecast)
             ]
+            # A result a table prints is the table's: production never asks
+            # for it, or drops it before the verifier. So is guidance the
+            # document's own forecast column prints.
+            facts = [f for f in flagged if not _excluded(f, covered, printed, forecast)]
             right, wrong, missed = score(kept, facts)
             why_missed = [
                 missed_kind(f, found, shown, units.get(f["kpi"]) == "percent")

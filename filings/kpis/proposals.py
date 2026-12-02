@@ -60,18 +60,36 @@ def printed_by_table(
     proposal: llm.Proposal,
     printed: Collection[tuple[str, int, Optional[int]]],
     forecast: Collection[tuple[str, int, Optional[int]]] = frozenset(),
+    stock: bool = False,
 ) -> bool:
     """Whether a table prints this figure, so the prose repeat adds nothing.
 
     ``printed`` holds the results tables print, ``forecast`` the guidance
     the document's own forecast columns print. Both key a year as quarter
     None. A half year has no key of its own there, so a half is never taken
-    for the year a table prints.
+    for the year a table prints. A ``stock`` KPI's Q4 and year are one key.
     """
     if proposal.fiscal_half:
         return False
-    key = (proposal.kpi, proposal.fiscal_year, proposal.fiscal_quarter)
-    return key in (printed if proposal.kind == "actual" else forecast)
+    keys = same_slots(
+        (proposal.kpi, proposal.fiscal_year, proposal.fiscal_quarter), stock
+    )
+    found = printed if proposal.kind == "actual" else forecast
+    return any(key in found for key in keys)
+
+
+def same_slots(
+    key: tuple[str, int, Optional[int]], stock: bool
+) -> tuple[tuple[str, int, Optional[int]], ...]:
+    """A (KPI, year, quarter or None) key and the keys that stand for it.
+
+    A stock's fourth quarter and its year are one balance, at year end: a
+    table that prints memberships for Q4 prints the year's too.
+    """
+    kpi, year, quarter = key
+    if stock and quarter in (4, None):
+        return ((kpi, year, 4), (kpi, year, None))
+    return (key,)
 
 
 @dataclass(frozen=True)
@@ -329,7 +347,7 @@ def candidates(
         candidate = check(p, spec, full_text, published, calendar, series, names, specs)
         if candidate.dropped is None and (
             (p.kind == "actual" and p.kpi in covered)
-            or printed_by_table(p, printed, forecast)
+            or printed_by_table(p, printed, forecast, spec.aggregation == "stock")
         ):
             candidate = Candidate(p, None, None, None, TABLE_PRINTS)
         if candidate.dropped is None and spec.aggregation == "flow":
