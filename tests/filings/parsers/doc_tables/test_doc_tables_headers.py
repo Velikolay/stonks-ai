@@ -112,8 +112,6 @@ def test_change_columns(header):
         "FXN",
         "Fuel Impact | 13 Weeks Ended | 10/30/2026",
         "Adjustments",
-        "Q4'26 Forecast",
-        "Q4 FY2027 Outlook",
         "Guidance | Low",
         "High",
         "Range",
@@ -123,6 +121,24 @@ def test_change_columns(header):
 )
 def test_other_columns(header):
     assert column_kind(header, read_period(header)) == "other"
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "Q4'26 Forecast",
+        "Q4 FY2027 Outlook",
+        "Q1 FY2023 Outlook | ($ in millions)",
+        "Projected full-year ended December 31, | 2013",
+    ],
+)
+def test_forecast_columns(header):
+    assert column_kind(header, read_period(header)) == "forecast"
+
+
+def test_a_forecast_range_or_change_is_not_a_forecast_column():
+    for header in ("Full Year, 2004 Guidance Range", "Q4'21 Forecast % change"):
+        assert column_kind(header, read_period(header)) != "forecast"
 
 
 @pytest.mark.parametrize(

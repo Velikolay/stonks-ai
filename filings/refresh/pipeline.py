@@ -150,6 +150,9 @@ STAGES: tuple[Stage, ...] = (
         "kpi_guidance",
         s.KPI_GUIDANCE,
         (
+            "document_facts",
+            "source_documents",
+            "filings",
             "kpi_facts_normalized",
             "quarterly_kpis",
             "yearly_kpis",

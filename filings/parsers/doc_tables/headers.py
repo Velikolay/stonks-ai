@@ -122,6 +122,10 @@ _OTHER = re.compile(
 )
 
 
+#: A header that names a forecast of its period.
+_FORECAST = re.compile(r"\bforecast\b|\boutlook\b|\bguidance\b|\bprojected\b", re.I)
+
+
 @dataclass(frozen=True)
 class Period:
     """What a header prints about its period."""
@@ -317,15 +321,24 @@ def yoy_period(header: str) -> Optional[Period]:
 
 
 def column_kind(header: str, period: Period) -> str:
-    """``yoy``, ``change``, ``other`` or ``period``; ``other`` whenever unsure.
+    """``yoy``, ``change``, ``forecast``, ``other`` or ``period``; ``other``
+    whenever unsure.
 
     ``yoy`` is a change over the year to the period ``yoy_period`` reads;
-    its cells carry that period.
+    its cells carry that period. ``forecast`` is one period's forecast
+    ("Q4'21 Forecast", "Q1 FY2023 Outlook"); a range's low or high column
+    is ``other``.
     """
     if not header.strip():
         return "other"
     if _CHANGE.search(header):
         return "yoy" if yoy_period(header) else "change"
+    if (
+        period.found
+        and _FORECAST.search(header)
+        and not _OTHER.search(_FORECAST.sub(" ", header))
+    ):
+        return "forecast"
     if _OTHER.search(header):
         return "other"
     if period.found:

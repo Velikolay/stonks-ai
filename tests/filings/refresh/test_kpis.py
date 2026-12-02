@@ -428,6 +428,29 @@ def test_a_period_that_had_not_ended_at_publication_is_not_a_result():
     assert normalized.run(data).is_empty()
 
 
+def test_a_forecast_column_is_guidance_and_stands_for_the_same_prose():
+    forecast = {
+        **_flow(1, 10, "Q4'25 Forecast", 30, "Q4 2025", 3),
+        "column_kind": "forecast",
+    }
+    # The same document's prose gives the figure too; a later one revises it.
+    same = {**_guidance(1, "2025-10-21", None, None), "value": Decimal(30)}
+    same["source_url"] = "https://sec.gov/q3.htm"
+    later = _guidance(2, "2025-12-01", Decimal(28), Decimal(32))
+    data = _data(
+        [forecast, _flow(2, 11, "Q4", 31, "Q4 2025", 3)], extracted=[same, later]
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    # The forecast is no result.
+    assert data.table("kpi_facts_normalized")["value"].to_list() == [31]
+    out = guidance.run(data).sort("issued_date")
+    assert out["source"].to_list() == ["table", "extracted"]
+    assert out["point"].to_list()[0] == 30
+    assert out["source_quote"].to_list()[0] == "Free cash flow | Q4'25 Forecast | 30"
+    assert out["is_latest"].to_list() == [False, True]
+
+
 def test_the_finer_print_of_one_document_wins():
     data = _data(
         [

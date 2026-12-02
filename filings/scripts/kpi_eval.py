@@ -46,7 +46,8 @@ This is the loop the model tier is improved by:
    about in forward-looking sentences only, and that quarter's results of
    it are left out of the score, since the table's figure wins anyway. A
    result a table prints for any other period is dropped before the
-   verifier and left out of the score the same way.
+   verifier and left out of the score the same way, and so is guidance the
+   document's own forecast column prints ("Q4'21 Forecast").
 
 5. **Scores are sliced.** One blended number hides where the tier fails,
    so the run also prints each **group** of facts and each document type:
@@ -96,6 +97,7 @@ from filings.scripts.kpi_propose import (
     calendar_of,
     series_of,
     specs_of,
+    table_forecasts,
     table_results,
 )
 
@@ -370,8 +372,12 @@ async def run(args: argparse.Namespace) -> int:
             covered: set[str] = set()
             known = await _corroborating(conn, company_id)
             printed: frozenset[tuple] = frozenset()
+            forecast: frozenset[tuple] = frozenset()
             if args.production:
                 printed = frozenset(known)
+                forecast = (await table_forecasts(conn, company_id)).get(
+                    doc["source_url"], frozenset()
+                )
                 tables = table_results(known)
                 reported = reported_period(calendar, row["published_date"])
                 covered = {
@@ -394,6 +400,7 @@ async def run(args: argparse.Namespace) -> int:
                 aliases=aliases,
                 verify=not args.no_verify,
                 printed=printed,
+                forecast=forecast,
             )
             shown = llm.snippets(full_text, specs, frozenset(covered))
             kept = [c for c in found if not c.dropped]
@@ -402,11 +409,13 @@ async def run(args: argparse.Namespace) -> int:
                 {**f, "stock": "1" if f["kpi"] in stocks else ""}
                 for f in facts_by_url.get(doc["source_url"], [])
                 # A result a table prints is the table's: production never
-                # asks for it, or drops it before the verifier.
+                # asks for it, or drops it before the verifier. So is
+                # guidance the document's own forecast column prints.
                 if not (
                     f["kind"] == "actual"
                     and (f["kpi"] in covered or golden_key(f) in printed)
                 )
+                and not (f["kind"] == "guidance" and golden_key(f) in forecast)
             ]
             right, wrong, missed = score(kept, facts)
             url = doc["source_url"]

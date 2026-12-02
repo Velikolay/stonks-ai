@@ -582,6 +582,7 @@ KPI_GUIDANCE = _table(
     is_latest=BOOL,
     source_url=STR,
     source_quote=STR,
+    source=STR,
 )
 
 #: Override tables, loaded once per run and shared by every company.

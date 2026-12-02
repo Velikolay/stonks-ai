@@ -45,7 +45,7 @@ def test_netflix_summary_paid_memberships_q3_24():
         MILLION,
     )
     forecast = _one(cells, "Revenue", fiscal_label="Q4 2024")
-    assert forecast.column_kind == "other"
+    assert forecast.column_kind == "forecast"
     margin = _one(cells, "Operating Margin", fiscal_label="Q3 2024")
     assert (margin.value, margin.unit, margin.scale) == (Decimal("29.6"), "percent", 1)
     eps = _one(cells, "Diluted EPS", fiscal_label="Q3 2024")

@@ -246,7 +246,7 @@ HEADING_WORDS = frozenset(
     results highlights financial financials summary outlook overview guidance
     business performance continued key metrics operating information selected
     and of for the update recent developments other operational corporate
-    company consolidated quarterly annual statements statement data
+    company consolidated quarterly annual statements statement data platform
     """.split()
 )
 
@@ -676,10 +676,6 @@ def wrong_basis(
             basis = {"non-gaap" if last.group(1) or last.group(2) else "gaap"}
     if not basis:
         basis = _basis_in(where.heading)
-    if not basis and where.section == "gaap" and non_gaap_kpi:
-        # Under "GAAP Results" a plain figure is GAAP. Under "Non-GAAP
-        # Results" it may be either: revenue is often the same on both.
-        basis = {"gaap"}
     noun = _MEASURE.search(phrase)
     if not basis and non_gaap_kpi and noun:
         other = re.compile(
@@ -699,6 +695,12 @@ def wrong_basis(
             else min(mentions, key=lambda m: min(abs(m[0] - at), abs(m[1] - at)))
         )
         basis = _phrase_basis(quote, start, min(end, start + 40))
+    if not basis and where.section == "gaap" and non_gaap_kpi:
+        # Under "GAAP Results" a plain figure is GAAP; a sentence that says
+        # "Non-GAAP gross margin was ..." there names its own basis. Under
+        # "Non-GAAP Results" it may be either: revenue is often the same on
+        # both.
+        basis = {"gaap"}
     if len(basis) != 1:
         return None
     if non_gaap_kpi and basis == {"gaap"}:
@@ -730,6 +732,10 @@ def another_kpis(
         # respectively": the words before a number are the list's, not its.
         return None
     phrase = number_phrase(proposal, spec)
+    if spec.unit == "percent" and phrase:
+        # "$3,725 million, or 68.4 percent of net revenue": what a percentage
+        # is "of" is its base, not the figure's measure.
+        phrase = _PERCENT_OF.sub("", phrase)
     if not phrase or spec.matches(phrase):
         return None
     own = spec.kpi.removeprefix("non_gaap_")
@@ -744,6 +750,11 @@ def another_kpis(
 
 
 _RESPECTIVELY = re.compile(r"\brespectively\b", re.I)
+#: A percentage's base: "percent of net revenue", "% of sales", or the bare
+#: "of net revenue" a number's phrase starts with.
+_PERCENT_OF = re.compile(
+    r"^\s*(?:%|percent)?\s*of\b.*$|(?:%|\bpercent)\s+of\b.*$", re.I | re.S
+)
 
 #: Costco's year runs 12, 12, 12 and 16 weeks: 36 weeks are three quarters
 #: and 24 weeks a half.

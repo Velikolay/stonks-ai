@@ -176,6 +176,7 @@ https://www.sec.gov/Archives/edgar/data/1318605/000162828026066738/exhibit9914.h
 https://www.sec.gov/Archives/edgar/data/1318605/000162828026066738/exhibit9914.htm,net_income,actual,2026,Q3,800000000,,,,$0.8B GAAP net income
 https://www.sec.gov/Archives/edgar/data/1318605/000162828026066738/exhibit9914.htm,non_gaap_net_income,actual,2026,Q3,1700000000,,,,$1.7B non-GAAP net income
 https://www.sec.gov/Archives/edgar/data/1318605/000162828026066738/exhibit9914.htm,free_cash_flow,actual,2026,Q3,1500000000,,,,positive free cash flow of $1.5B
+https://www.sec.gov/Archives/edgar/data/1318605/000162828026066738/exhibit9914.htm,revenue,actual,2026,Q3,28000000000,,,,Total quarterly revenue was roughly flat YoY at $28.0B
 https://www.sec.gov/Archives/edgar/data/1403161/000140316126000126/q42026earningsrelease.htm,revenue,actual,2026,Q4,12100000000,,,,Net revenue in the fiscal fourth quarter was $12.1 billion
 https://www.sec.gov/Archives/edgar/data/1403161/000140316126000126/q42026earningsrelease.htm,revenue,actual,2026,FY,45900000000,,,,Net revenue in the fiscal full-year 2026 was $45.9 billion
 https://www.sec.gov/Archives/edgar/data/1403161/000140316126000126/q42026earningsrelease.htm,net_income,actual,2026,Q4,6000000000,,,,GAAP net income in the fiscal fourth quarter was $6.0 billion
@@ -324,6 +325,11 @@ https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/F
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/FINAL-Q3-18-Shareholder-Letter.pdf,free_cash_flow,actual,2018,Q3,-859000000,,,,Free cash flow in Q3 was -$859 million vs. -$465 million in the year ago quarter.
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/FINAL-Q3-18-Shareholder-Letter.pdf,free_cash_flow,actual,2017,Q3,-465000000,,,1,Free cash flow in Q3 was -$859 million vs. -$465 million in the year ago quarter.
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/FINAL-Q3-18-Shareholder-Letter.pdf,free_cash_flow,guidance,2018,FY,-3000000000,,,1,We anticipate that FCF will be closer to -$3 billion than to -$4 billion for the full year 2018.
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/FINAL-Q3-18-Shareholder-Letter.pdf,total_memberships,actual,2018,Q3,137000000,,,,global membership surpassing 130 million paid and 137 million total
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/FINAL-Q3-18-Shareholder-Letter.pdf,total_net_additions,actual,2018,Q3,7000000,,,,Total net additions of 7.0m (up 31% vs. 5.3m last year) was higher than our forecast of 5.0m
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/FINAL-Q3-18-Shareholder-Letter.pdf,total_net_additions,actual,2017,Q3,5300000,,,1,Total net additions of 7.0m (up 31% vs. 5.3m last year)
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/FINAL-Q3-18-Shareholder-Letter.pdf,total_net_additions,guidance,2018,Q4,9400000,,,,"For Q4, we forecast paid net additions of 7.6m, and total net additions of 9.4m"
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2018/q3/FINAL-Q3-18-Shareholder-Letter.pdf,total_net_additions,actual,2017,Q4,8300000,,,1,up 15% and 13% compared with 6.6m and 8.3m in Q4 last year
 https://www.sec.gov/Archives/edgar/data/1045810/000104581016000292/q2fy17cfocommentary.htm,revenue,actual,2017,Q2,1430000000,,,,Revenue increased 24 percent year over year and 9 percent sequentially to a record $1.43 billion.
 https://www.sec.gov/Archives/edgar/data/1045810/000104581016000292/q2fy17cfocommentary.htm,non_gaap_gross_margin,actual,2017,Q2,58.1,,,,non-GAAP gross margin was 58.1 percent
 https://www.sec.gov/Archives/edgar/data/1045810/000104581016000292/q2fy17cfocommentary.htm,non_gaap_operating_expenses,actual,2017,Q2,448000000,,,,"Non-GAAP operating expenses were $448 million, up 6 percent from a year earlier"
@@ -389,6 +395,8 @@ https://www.sec.gov/Archives/edgar/data/1403161/000119312511198906/dex991.htm,fr
 https://www.sec.gov/Archives/edgar/data/1059556/000105955624000087/a1q24earningsrelease.htm,operating_margin,actual,2024,Q1,44.8,,,,MCO’s operating margin was 44.8%
 https://www.sec.gov/Archives/edgar/data/1059556/000105955624000087/a1q24earningsrelease.htm,free_cash_flow,actual,2024,Q1,697000000,,,,free cash flow1 was $697 million
 https://www.sec.gov/Archives/edgar/data/1059556/000105955624000087/a1q24earningsrelease.htm,non_gaap_eps_diluted,guidance,2024,FY,,10.40,11.00,,narrowing our Adjusted Diluted EPS1 guidance to be in the range of $10.40 to $11.003
+https://www.sec.gov/Archives/edgar/data/1059556/000105955624000087/a1q24earningsrelease.htm,operating_margin,guidance,2024,FY,,37,39,,outlook table: Operating margin guidance 37% to 39%
+https://www.sec.gov/Archives/edgar/data/1059556/000105955624000087/a1q24earningsrelease.htm,free_cash_flow,guidance,2024,FY,,1900000000,2100000000,,outlook table: Free Cash Flow guidance $1.9 to $2.1 billion
 https://www.sec.gov/Archives/edgar/data/789019/000119312515350712/d33912dex991.htm,revenue,actual,2016,Q1,20400000000,,,,"Revenue was $20.4 billion GAAP, and $21.7 billion non-GAAP"
 https://www.sec.gov/Archives/edgar/data/789019/000119312515350712/d33912dex991.htm,operating_income,actual,2016,Q1,5800000000,,,,"Operating income was $5.8 billion GAAP, and $7.1 billion non-GAAP"
 https://www.sec.gov/Archives/edgar/data/789019/000119312515350712/d33912dex991.htm,non_gaap_operating_income,actual,2016,Q1,7100000000,,,,"Operating income was $5.8 billion GAAP, and $7.1 billion non-GAAP"
@@ -406,8 +414,8 @@ https://www.sec.gov/Archives/edgar/data/1045810/000104581023000225/q3fy24pr.htm,
 https://www.sec.gov/Archives/edgar/data/1065280/000106528012000015/nflx-093012xex991.htm,net_income,actual,2012,Q3,8000000,,,,We remained profitable this quarter with $8 million of net income
 https://www.sec.gov/Archives/edgar/data/1065280/000106528012000015/nflx-093012xex991.htm,free_cash_flow,actual,2012,Q3,-20000000,,,,"In Q3, as expected, negative free cash flow of $20 million trailed net income of $8 million"
 https://www.sec.gov/Archives/edgar/data/1065280/000106528012000015/nflx-093012xex991.htm,hours_viewed,actual,2012,Q3,3000000000,,,,our 29 million streaming members enjoyed over 3 billion hours of TV shows and movies from Netflix
-https://www.sec.gov/Archives/edgar/data/1065280/000106528012000015/nflx-093012xex991.htm,subscribers,actual,2012,Q3,29000000,,,1,our 29 million streaming members enjoyed over 3 billion hours
-https://www.sec.gov/Archives/edgar/data/1065280/000106528012000015/nflx-093012xex991.htm,paid_net_additions,actual,2012,Q3,2000000,,,1,"In Q3, our global streaming membership grew by nearly 2 million"
+https://www.sec.gov/Archives/edgar/data/1065280/000106528012000015/nflx-093012xex991.htm,total_memberships,actual,2012,Q3,29000000,,,,our 29 million streaming members enjoyed over 3 billion hours
+https://www.sec.gov/Archives/edgar/data/1065280/000106528012000015/nflx-093012xex991.htm,total_net_additions,actual,2012,Q3,2000000,,,1,"In Q3, our global streaming membership grew by nearly 2 million"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312512314408/d380890dex991.htm,revenue,actual,2012,Q2,27000000,,,,Our Q2 revenues were $27 million.
 https://www.sec.gov/Archives/edgar/data/1318605/000119312512314408/d380890dex991.htm,non_gaap_net_income,actual,2012,Q2,-93000000,,,,Our non-GAAP net loss for the quarter was $93 million
 https://www.sec.gov/Archives/edgar/data/1318605/000119312512314408/d380890dex991.htm,non_gaap_eps_diluted,actual,2012,Q2,-0.89,,,,"Our non-GAAP net loss for the quarter was $93 million, or $(0.89) per share"
@@ -607,8 +615,8 @@ https://www.sec.gov/Archives/edgar/data/1018724/000119312507223857/dex991.htm,re
 https://www.sec.gov/Archives/edgar/data/1018724/000119312507223857/dex991.htm,operating_income,guidance,2007,Q4,,221000000,291000000,,Operating income is expected to be between $221 million and $291 million
 https://www.sec.gov/Archives/edgar/data/1018724/000119312507223857/dex991.htm,revenue,guidance,2007,FY,,14263000000,14613000000,,Net sales are expected to be between $14.263 billion and $14.613 billion
 https://www.sec.gov/Archives/edgar/data/1018724/000119312507223857/dex991.htm,operating_income,guidance,2007,FY,,605000000,675000000,,Operating income is expected to be between $605 million and $675 million
-https://www.sec.gov/Archives/edgar/data/1065280/000106528014000003/nflx-123113ex991.htm,subscribers,actual,2013,Q4,44000000,,,1,We ended 2013 with over 44 million members.
-https://www.sec.gov/Archives/edgar/data/1065280/000106528014000003/nflx-123113ex991.htm,subscribers,guidance,2014,Q1,48000000,,,1,We expect to end Q1 with 48 million members.
+https://www.sec.gov/Archives/edgar/data/1065280/000106528014000003/nflx-123113ex991.htm,total_memberships,actual,2013,Q4,44000000,,,,We ended 2013 with over 44 million members.
+https://www.sec.gov/Archives/edgar/data/1065280/000106528014000003/nflx-123113ex991.htm,total_memberships,guidance,2014,Q1,48000000,,,,We expect to end Q1 with 48 million members.
 https://www.sec.gov/Archives/edgar/data/1065280/000106528014000003/nflx-123113ex991.htm,free_cash_flow,actual,2013,Q4,5000000,,,,Free cash flow was $5 million in Q4 compared to $48 million of net income
 https://www.sec.gov/Archives/edgar/data/1065280/000106528014000003/nflx-123113ex991.htm,net_income,actual,2013,Q4,48000000,,,,Free cash flow was $5 million in Q4 compared to $48 million of net income
 https://www.sec.gov/Archives/edgar/data/1318605/000119312512063402/d299083dex991.htm,revenue,actual,2011,Q4,39000000,,,,"Total revenues in Q4 were $39 million, up 9% from Q4 of last year."
@@ -741,12 +749,14 @@ https://www.sec.gov/Archives/edgar/data/1141391/000119312511022578/dex991.htm,re
 https://www.sec.gov/Archives/edgar/data/1141391/000119312511022578/dex991.htm,operating_margin,actual,2010,FY,49.7,,,,The company’s operating margin was 49.7% for the full-year period.
 https://www.sec.gov/Archives/edgar/data/1059556/000105955622000043/a2q22earningsprnew.htm,non_gaap_eps_diluted,guidance,2022,FY,,9.20,9.70,,we have lowered our full year 2022 adjusted diluted EPS guidance range to $9.20 to $9.70
 https://www.sec.gov/Archives/edgar/data/1059556/000105955622000043/a2q22earningsprnew.htm,free_cash_flow,actual,2022,H1,628000000,,,,for the first half of 2022 was $761 million and free cash flow1 was $628 million
+https://www.sec.gov/Archives/edgar/data/1059556/000105955622000043/a2q22earningsprnew.htm,operating_margin,guidance,2022,FY,,37,38,,outlook table: Operating margin 37% to 38%
+https://www.sec.gov/Archives/edgar/data/1059556/000105955622000043/a2q22earningsprnew.htm,free_cash_flow,guidance,2022,FY,,1400000000,1600000000,,outlook table: Free Cash Flow guidance $1.4 to $1.6 billion
 https://www.sec.gov/Archives/edgar/data/320193/000119312508154381/dex991.htm,revenue,actual,2008,Q3,7460000000,,,,The Company posted revenue of $7.46 billion and net quarterly profit of $1.07 billion
 https://www.sec.gov/Archives/edgar/data/320193/000119312508154381/dex991.htm,net_income,actual,2008,Q3,1070000000,,,,The Company posted revenue of $7.46 billion and net quarterly profit of $1.07 billion
 https://www.sec.gov/Archives/edgar/data/320193/000119312508154381/dex991.htm,revenue,actual,2007,Q3,5410000000,,,1,These results compare to revenue of $5.41 billion and net quarterly profit of $818 million
 https://www.sec.gov/Archives/edgar/data/320193/000119312508154381/dex991.htm,net_income,actual,2007,Q3,818000000,,,1,These results compare to revenue of $5.41 billion and net quarterly profit of $818 million
 https://www.sec.gov/Archives/edgar/data/320193/000119312508154381/dex991.htm,revenue,guidance,2008,Q4,7800000000,,,,we expect revenue of about $7.8 billion and earnings per diluted share of about $1.00
-https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,subscribers,actual,2018,Q2,130000000,,,1,"We had a strong but not stellar Q2, ending with 130 million memberships."
+https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,total_memberships,actual,2018,Q2,130000000,,,,"We had a strong but not stellar Q2, ending with 130 million memberships."
 https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,paid_net_additions,actual,2018,Q2,5500000,,,,"Paid net adds totaled 5.5m in Q2, compared with 4.7m last year and forecast of 6.1m."
 https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,paid_net_additions,actual,2017,Q2,4700000,,,1,"Paid net adds totaled 5.5m in Q2, compared with 4.7m last year and forecast of 6.1m."
 https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,paid_net_additions,guidance,2018,Q3,5200000,,,,"Paid net adds are forecast to be 5.2m, up from 5.0m in Q3’17."
@@ -756,6 +766,9 @@ https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xe
 https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,free_cash_flow,actual,2018,Q2,-559000000,,,,Free cash flow in Q2 totaled -$559 million vs. -$608 million in the year ago quarter.
 https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,free_cash_flow,actual,2017,Q2,-608000000,,,1,Free cash flow in Q2 totaled -$559 million vs. -$608 million in the year ago quarter.
 https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,free_cash_flow,guidance,2018,FY,,-4000000000,-3000000000,,We continue to anticipate FCF of -$3 to -$4 billion for the full year 2018
+https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,total_net_additions,actual,2018,Q2,5200000,,,,we over-forecasted global net additions which amounted to 5.2m vs. a forecast of 6.2m
+https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,total_net_additions,guidance,2018,Q3,5000000,,,,"For Q3, we forecast global net adds of 5.0m (compared with 5.3m in Q3’17)"
+https://www.sec.gov/Archives/edgar/data/1065280/000106528018000354/nflx-063018xex991.htm,total_net_additions,actual,2017,Q3,5300000,,,1,"For Q3, we forecast global net adds of 5.0m (compared with 5.3m in Q3’17)"
 https://s22.q4cdn.com/959853165/files/doc_financials/2019/q4/FINAL-Q4-19-Shareholder-Letter.pdf,revenue,actual,2019,FY,20000000000,,,1,bringing full year 2019 revenue to over $20 billion
 https://s22.q4cdn.com/959853165/files/doc_financials/2019/q4/FINAL-Q4-19-Shareholder-Letter.pdf,operating_income,actual,2019,FY,2600000000,,,,FY19 operating income rose 62% to $2.6 billion
 https://s22.q4cdn.com/959853165/files/doc_financials/2019/q4/FINAL-Q4-19-Shareholder-Letter.pdf,operating_income,actual,2019,Q4,459000000,,,,Operating income in Q4 amounted to $459m (vs. $216m last year).
@@ -1178,23 +1191,24 @@ https://www.sec.gov/Archives/edgar/data/909832/000090983224000075/costex9918-k12
 https://www.sec.gov/Archives/edgar/data/909832/000090983224000075/costex9918-k121224.htm,net_income,actual,2024,Q1,1589000000,,,1,"compared to $1,589 million, $3.58 per diluted share, last year"
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,net_income,actual,2012,Q4,8000000,,,,Consolidated Q4 net income of $8 million ($0.13 EPS) exceeded our guidance
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,free_cash_flow,actual,2012,Q4,-51000000,,,,free cash flow (negative $51 million)
-https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,paid_net_additions,actual,2012,FY,10000000,,,1,we added nearly 10 million global streaming members in 2012
-https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,subscribers,actual,2012,Q4,33000000,,,1,we grew to over 33 million global streaming members
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,total_net_additions,actual,2012,FY,10000000,,,1,we added nearly 10 million global streaming members in 2012
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,total_memberships,actual,2012,Q4,33000000,,,,we grew to over 33 million global streaming members
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2012/q4/Investor-Letter-Q42012-01.23.13.pdf,net_income,guidance,2013,Q1,,0,14000000,,Consolidated Global: Net Income (Loss) $0 m to $14 m
 https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,revenue,actual,2011,Q2,58000000,,,,Total revenue in the second quarter was $58 million
 https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,non_gaap_net_income,actual,2011,Q2,-52000000,,,,"our net non-GAAP loss for the quarter was $52 million, or $0.53 per share"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,non_gaap_eps_diluted,actual,2011,Q2,-0.53,,,,"our net non-GAAP loss for the quarter was $52 million, or $0.53 per share"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,revenue,guidance,2011,FY,,180000000,190000000,,we now project that full year revenue will be between $180-190 million
 https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,revenue,guidance,2011,FY,,170000000,185000000,1,up from our prior guidance of $170-185 million
-https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,paid_memberships,actual,2016,Q1,81500000,,,1,"Of our 81.5 million members, 42% are now outside of the US."
-https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,paid_net_additions,actual,2016,Q1,6740000,,,1,Net additions in Q1 ‘16 amounted to a record 6.74 million
-https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,paid_net_additions,actual,2015,Q4,5590000,,,1,surpassing our prior high water mark of 5.59 million in Q4 ‘15
-https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,paid_net_additions,actual,2015,Q1,4880000,,,1,against 4.88 million in the year-ago period
+https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,total_memberships,actual,2016,Q1,81500000,,,,"Of our 81.5 million members, 42% are now outside of the US."
+https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,total_net_additions,actual,2016,Q1,6740000,,,,Net additions in Q1 ‘16 amounted to a record 6.74 million
+https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,total_net_additions,actual,2015,Q4,5590000,,,1,surpassing our prior high water mark of 5.59 million in Q4 ‘15
+https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,total_net_additions,actual,2015,Q1,4880000,,,1,against 4.88 million in the year-ago period
 https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,operating_income,actual,2016,Q1,49000000,,,,Operating income was $49 million vs. $97 million in the year ago quarter
 https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,operating_income,actual,2015,Q1,97000000,,,1,Operating income was $49 million vs. $97 million in the year ago quarter
-https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,paid_net_additions,guidance,2016,Q2,2500000,,,1,"For the second quarter, we expect to add 2.5 million members"
+https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,total_net_additions,guidance,2016,Q2,2500000,,,,"For the second quarter, we expect to add 2.5 million members"
 https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,free_cash_flow,actual,2016,Q1,-261000000,,,,"In Q1, free cash flow was -$261 million"
 https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,free_cash_flow,actual,2015,Q4,-276000000,,,1,compared with -$276 million in Q4 ‘15
+https://www.sec.gov/Archives/edgar/data/1065280/000106528016000051/nflx-33116xex991.htm,total_memberships,actual,2016,Q1,81000000,,,1,finishing Q1 with over 81 million members
 https://s22.q4cdn.com/959853165/files/doc_financials/2022/q2/FINAL-Q2-22-Shareholder-Letter.pdf,revenue,actual,2021,FY,30000000000,,,1,"our $30 billion-plus in revenue, $6 billion in operating profit"
 https://s22.q4cdn.com/959853165/files/doc_financials/2022/q2/FINAL-Q2-22-Shareholder-Letter.pdf,operating_income,actual,2021,FY,6000000000,,,1,"our $30 billion-plus in revenue, $6 billion in operating profit"
 https://s22.q4cdn.com/959853165/files/doc_financials/2022/q2/FINAL-Q2-22-Shareholder-Letter.pdf,paid_net_additions,actual,2022,Q2,-1000000,,,,We slightly under-forecasted global paid net adds in Q2 (-1.0m vs. -2.0m forecast
@@ -1276,7 +1290,7 @@ https://www.sec.gov/Archives/edgar/data/1045810/000104581022000163/q3fy23cfocomm
 https://www.sec.gov/Archives/edgar/data/1045810/000104581022000163/q3fy23cfocommentary.htm,non_gaap_operating_expenses,guidance,2023,Q4,1780000000,,,,"expected to be approximately $2.56 billion and $1.78 billion, respectively"
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2010/q4/NFLX-Transcript-2011-01-26T23_00_1_.pdf,subscribers,actual,2010,Q4,20000000,,,1,there's no way we would have gotten to 20 million subscribers
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2010/q4/NFLX-Transcript-2011-01-26T23_00_1_.pdf,operating_margin,guidance,2011,FY,14,,,1,"14% is a target, so some quarters might be 13%, some might be 15%"
-https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2017/q4/NFLX-USQ_Transcript_2018-01-22.pdf,paid_net_additions,actual,2017,Q4,8000000,,,1,we're pleasing our members with this extraordinary 8 million-net add quarter
+https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2017/q4/NFLX-USQ_Transcript_2018-01-22.pdf,total_net_additions,actual,2017,Q4,8000000,,,1,we're pleasing our members with this extraordinary 8 million-net add quarter
 https://s22.q4cdn.com/959853165/files/doc_financials/quarterly_reports/2017/q4/NFLX-USQ_Transcript_2018-01-22.pdf,free_cash_flow,guidance,2018,FY,,-4000000000,-3000000000,1,sort of the $3 billion to $4 billion free cash flow loss for next year
 "https://s22.q4cdn.com/959853165/files/doc_financials/2022/q3/Netflix,-Inc.,-Q3-2022-Earnings-Call,-Oct-18,-2022.pdf",revenue,guidance,2022,Q4,7776000000,,,1,Revenue (mm) 7842.90 7925.59 1.05 7976.54 7776.00
 "https://s22.q4cdn.com/959853165/files/doc_financials/2022/q3/Netflix,-Inc.,-Q3-2022-Earnings-Call,-Oct-18,-2022.pdf",paid_net_additions,actual,2022,Q3,2400000,,,,we delivered paid net adds of 2.4 million

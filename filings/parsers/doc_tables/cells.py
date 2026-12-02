@@ -658,7 +658,7 @@ def _row_cells(
             unit = "currency"
         elif row_unit:
             unit = row_unit
-        elif column.percent and column.kind != "period":
+        elif column.percent and column.kind not in ("period", "forecast"):
             unit = "percent"
         elif p.currency or row_currency or column.currency or table_currency:
             unit = "currency"

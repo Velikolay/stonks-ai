@@ -370,6 +370,15 @@ def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
     )
 
 
+#: A month name just before a number: the number is a date's day or year
+#: ("January 25, 2009"), not the KPI's figure.
+_MONTH_BEFORE = re.compile(
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s*"
+    r"(?:\d{1,2},?\s*)?$",
+    re.I,
+)
+
+
 def snippets(
     text: str, kpis: Sequence[KpiSpec], forward_only: frozenset[str] = frozenset()
 ) -> list[Snippet]:
@@ -403,7 +412,11 @@ def snippets(
                 # "Non-GAAP net income for the twelve months ..., which
                 # excludes [400 characters of items], was $303.3 million":
                 # the window reaches the KPI's first number after its name.
-                after = [e for s_, e, n, _ in number_spans(sentence) if s_ >= b and n]
+                after = [
+                    e
+                    for s_, e, n, _ in number_spans(sentence)
+                    if s_ >= b and n and not _MONTH_BEFORE.search(sentence[:s_])
+                ]
                 if after and start + after[0] > hi and after[0] - a <= LONG_REACH:
                     hi = start + min(len(sentence), after[0] + 40)
                 if (

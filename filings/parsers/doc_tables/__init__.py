@@ -25,7 +25,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 4
+PARSER_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -64,8 +64,10 @@ class TableCell:
     #: ``period`` for a period's value; ``yoy`` for a change over the year to
     #: the period the header names ("Change from Q4 2014 to Q4 2015 (YoY)"),
     #: which carries that period; ``change`` for any other growth, variance
-    #: or "% change" column; ``other`` for anything else (constant currency
-    #: adjustments, guidance ranges, notes).
+    #: or "% change" column; ``forecast`` for one period's forecast ("Q4'21
+    #: Forecast", "Q1 FY2023 Outlook"), which carries that period; ``other``
+    #: for anything else (constant currency adjustments, guidance ranges,
+    #: notes).
     column_kind: str
     #: The period end the header prints, when it prints a date or a year
     #: with a month (e.g. "Three Months Ended September 30, 2026").

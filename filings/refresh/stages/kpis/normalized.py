@@ -149,20 +149,25 @@ def _bound_ends(data: CompanyData, rows: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def table_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
-    """Mapped, placed table cells, before dedup."""
+def table_rows(
+    data: CompanyData, defs: pl.DataFrame, forecast: bool = False
+) -> pl.DataFrame:
+    """Mapped, placed table cells, before dedup.
+
+    With ``forecast``, the cells of forecast columns ("Q4'21 Forecast")
+    instead: a mapping that reads a row's results reads its forecast too,
+    and only a period still to end when the document came out is kept.
+    """
     docs = data.table("source_documents").select(
         pl.col("id").alias("document_id"),
         "document_type",
         "published_date",
         pl.col("url").alias("source_url"),
     )
+    kinds = ["forecast"] if forecast else ["period", "yoy"]
     facts = (
         data.table("document_facts")
-        .filter(
-            pl.col("column_kind").is_in(["period", "yoy"])
-            & pl.col("value").is_not_null()
-        )
+        .filter(pl.col("column_kind").is_in(kinds) & pl.col("value").is_not_null())
         .join(docs, on="document_id", how="inner")
     )
     if facts.is_empty() or defs.is_empty():
@@ -227,7 +232,11 @@ def table_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
     # falls through to the next mapping that matches it.
     # A mapping reads one kind of column: a growth KPI the year-over-year
     # change columns, every other KPI the period columns beside them.
-    candidates = candidates.filter(pl.col("column_kind") == pl.col("_column_kind"))
+    candidates = candidates.filter(
+        pl.col("_column_kind") == "period"
+        if forecast
+        else pl.col("column_kind") == pl.col("_column_kind")
+    )
     in_bounds = _bound_ends(data, candidates).filter(
         (pl.col("from_period").is_null() & pl.col("to_period").is_null())
         | (
@@ -260,14 +269,18 @@ def table_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
             .otherwise(~pl.col("unit").is_in(["percent", "bps"]))
         )
     )
+    # A period that had not ended when the document came out is a forecast or
+    # an empty workbook column, never a result; a forecast of an ended period
+    # is a result mislabelled.
+    ended = pl.col("period_end").is_null() | (
+        pl.col("period_end") <= pl.col("published_date")
+    )
     return (
         _placed(data, rows)
-        # A period that had not ended when the document came out is a
-        # forecast or an empty workbook column, never a result.
         .filter(
-            pl.col("period_end").is_null()
-            | (pl.col("period_end") <= pl.col("published_date"))
-        ).with_columns(
+            (pl.col("period_end") > pl.col("published_date")) if forecast else ended
+        )
+        .with_columns(
             (
                 pl.col("value")
                 * pl.coalesce("mapping_scale", "scale")

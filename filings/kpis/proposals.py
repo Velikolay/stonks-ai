@@ -57,18 +57,21 @@ TABLE_PRINTS = "a table prints this result"
 
 
 def printed_by_table(
-    proposal: llm.Proposal, printed: Collection[tuple[str, int, Optional[int]]]
+    proposal: llm.Proposal,
+    printed: Collection[tuple[str, int, Optional[int]]],
+    forecast: Collection[tuple[str, int, Optional[int]]] = frozenset(),
 ) -> bool:
-    """Whether a table prints this result, so the prose repeat adds nothing.
+    """Whether a table prints this figure, so the prose repeat adds nothing.
 
-    ``printed`` keys a year as quarter None. A half year has no key of its
-    own there, so a half is never taken for the year a table prints.
+    ``printed`` holds the results tables print, ``forecast`` the guidance
+    the document's own forecast columns print. Both key a year as quarter
+    None. A half year has no key of its own there, so a half is never taken
+    for the year a table prints.
     """
-    return (
-        proposal.kind == "actual"
-        and not proposal.fiscal_half
-        and (proposal.kpi, proposal.fiscal_year, proposal.fiscal_quarter) in printed
-    )
+    key = (proposal.kpi, proposal.fiscal_year, proposal.fiscal_quarter)
+    if proposal.fiscal_half:
+        return False
+    return key in (printed if proposal.kind == "actual" else forecast)
 
 
 @dataclass(frozen=True)
@@ -233,6 +236,7 @@ def candidates(
     aliases: Sequence[str] = (),
     verify: Optional[bool] = None,
     printed: Collection[tuple[str, int, Optional[int]]] = frozenset(),
+    forecast: Collection[tuple[str, int, Optional[int]]] = frozenset(),
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 
@@ -243,7 +247,8 @@ def candidates(
     ``printed`` holds (KPI, fiscal year, quarter or None for the year) for
     every result a table prints, of any period; a result in it is dropped
     the same way before the verifier is asked about it, since it would be
-    discarded anyway.
+    discarded anyway. ``forecast`` holds the guidance the document's own
+    forecast columns print, keyed the same way, and drops the model's copy.
     ``aliases`` are other names of the company, its tickers: "MCO revenue"
     is Moody's revenue, not a part of it. ``verify`` asks the model again
     about each proposal the checks kept; None reads ``KPI_LLM_VERIFY``.
@@ -293,7 +298,8 @@ def candidates(
         spec = by_kpi[p.kpi]
         candidate = check(p, spec, full_text, published, calendar, series, names, specs)
         if candidate.dropped is None and (
-            (p.kind == "actual" and p.kpi in covered) or printed_by_table(p, printed)
+            (p.kind == "actual" and p.kpi in covered)
+            or printed_by_table(p, printed, forecast)
         ):
             candidate = Candidate(p, None, None, None, TABLE_PRINTS)
         if candidate.dropped is None and spec.aggregation == "flow":

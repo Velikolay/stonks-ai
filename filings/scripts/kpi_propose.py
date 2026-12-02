@@ -122,6 +122,23 @@ async def _corroborating(
     return out
 
 
+async def table_forecasts(
+    conn: asyncpg.Connection, company_id: int
+) -> dict[str, frozenset[tuple[str, int, Optional[int]]]]:
+    """Per document URL, the guidance its forecast columns print."""
+    rows = await conn.fetch(
+        "SELECT source_url, kpi, fiscal_year, fiscal_quarter FROM kpi_guidance "
+        "WHERE company_id = $1 AND source = 'table' AND axis = ''",
+        company_id,
+    )
+    out: dict[str, set] = {}
+    for r in rows:
+        out.setdefault(r["source_url"], set()).add(
+            (r["kpi"], r["fiscal_year"], r["fiscal_quarter"])
+        )
+    return {url: frozenset(keys) for url, keys in out.items()}
+
+
 async def series_of(conn: asyncpg.Connection, company_id: int) -> Series:
     """Each KPI's values by quarter order, undimensioned, for the plausibility check."""
     rows = await conn.fetch(
@@ -208,6 +225,7 @@ async def run(args: argparse.Namespace) -> int:
                 continue
             calendar = await calendar_of(conn, company_id)
             known = await _corroborating(conn, company_id)
+            forecasts = await table_forecasts(conn, company_id)
             series = await series_of(conn, company_id)
             documents = await conn.fetch(
                 "SELECT id, url, sha256, content_type, document_type, published_date, "
@@ -242,6 +260,7 @@ async def run(args: argparse.Namespace) -> int:
                     # only repeats them, usually rounded, so the verifier is
                     # not asked about them.
                     printed=frozenset(known),
+                    forecast=forecasts.get(doc["url"], frozenset()),
                 )
                 for c in found:
                     p = c.proposal

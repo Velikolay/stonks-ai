@@ -1,7 +1,10 @@
 """Stage: ``kpi_guidance``.
 
-Every accepted guidance issue in ``kpi_extracted_facts``, one row per issue,
-so a target period keeps its revision history. ``actual`` is the result the
+Every guidance issue, one row per issue, so a target period keeps its
+revision history: the forecast columns of mapped tables ("Q4'21 Forecast",
+``source`` ``table``) and the accepted guidance in ``kpi_extracted_facts``
+(``extracted``). A document's table issue stands for the same figure read
+from its prose. ``actual`` is the result the
 guidance aimed at: the KPI's quarterly or yearly value, else (for guidance on
 a financial line, such as revenue) the anchor line in ``quarterly_financials``
 or ``yearly_financials``. ``is_latest`` marks the last issue before that
@@ -18,7 +21,7 @@ import polars as pl
 from ...inputs import CompanyData
 from ...io.schemas import KPI_GUIDANCE
 from ...rules.ids import positive_hash
-from .normalized import definitions
+from .normalized import definitions, table_rows
 
 
 def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
@@ -70,19 +73,73 @@ def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
     return out
 
 
+def _table_issues(data: CompanyData, defs: pl.DataFrame) -> list[dict[str, Any]]:
+    """Forecast cells of mapped tables, as guidance issues."""
+    cells = table_rows(data, defs, forecast=True)
+    if cells.is_empty():
+        return []
+    return [
+        {
+            "id": f"kpi-guidance-table|{r['document_fact_id']}",
+            "kpi": r["kpi"],
+            "axis": r["axis"],
+            "member": r["member"],
+            "fiscal_year": r["fiscal_year"],
+            "fiscal_quarter": None if r["period_months"] == 12 else r["fiscal_quarter"],
+            "issued_date": r["published_date"],
+            "low": None,
+            "high": None,
+            "value": r["value"],
+            "source_url": r["source_url"],
+            "quote": r["source_quote"],
+            "source": "table",
+        }
+        for r in cells.sort("document_fact_id").iter_rows(named=True)
+    ]
+
+
 def run(data: CompanyData) -> pl.DataFrame:
     defs = definitions(data)
-    issues = data.table("kpi_extracted_facts").filter(
-        (pl.col("company_id") == data.company_id)
-        & (pl.col("status") == "accepted")
-        & (pl.col("kind") == "guidance")
-    )
-    if issues.is_empty() or defs.is_empty():
+    if defs.is_empty():
+        return KPI_GUIDANCE.empty()
+    table = _table_issues(data, defs)
+    printed = {
+        (
+            r["source_url"],
+            r["kpi"],
+            r["axis"],
+            r["member"],
+            r["fiscal_year"],
+            r["fiscal_quarter"],
+        )
+        for r in table
+    }
+    extracted = [
+        {**r, "id": f"kpi-guidance|{r['id']}", "source": "extracted"}
+        for r in data.table("kpi_extracted_facts")
+        .filter(
+            (pl.col("company_id") == data.company_id)
+            & (pl.col("status") == "accepted")
+            & (pl.col("kind") == "guidance")
+        )
+        .iter_rows(named=True)
+        if (
+            r["source_url"],
+            r["kpi"],
+            r["axis"] or "",
+            r["member"] or "",
+            r["fiscal_year"],
+            r["fiscal_quarter"],
+        )
+        not in printed
+    ]
+    issues = table + extracted
+    if not issues:
         return KPI_GUIDANCE.empty()
     meta = {r["kpi"]: r for r in defs.iter_rows(named=True)}
     actuals = _actuals(data, defs)
     rows: list[dict[str, Any]] = []
-    for r in issues.iter_rows(named=True):
+    for r in issues:
         if r["kpi"] not in meta:
             continue
         key = (
@@ -95,7 +152,7 @@ def run(data: CompanyData) -> pl.DataFrame:
         actual, published = actuals.get(key, (None, None))
         rows.append(
             {
-                "id": positive_hash(f"kpi-guidance|{r['id']}"),
+                "id": positive_hash(r["id"]),
                 "company_id": data.company_id,
                 "kpi": r["kpi"],
                 "label": meta[r["kpi"]]["label"],
@@ -113,6 +170,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                 "_key": key,
                 "source_url": r["source_url"],
                 "source_quote": r["quote"],
+                "source": r["source"],
             }
         )
     latest: dict[tuple, Optional[date]] = {}

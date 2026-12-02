@@ -126,6 +126,23 @@ def test_a_long_sentence_is_cut_to_windows_around_the_kpi():
     assert len(found.text) <= 2 * llm.SNIPPET_CHARS
 
 
+def test_a_long_sentences_window_reaches_past_a_date_to_the_figure():
+    ng_income = llm.KpiSpec(
+        "non_gaap_net_income",
+        "Non-GAAP Net Income",
+        "usd",
+        "flow",
+        pattern=r"non-gaap.{0,160}net (income|loss|earnings)",
+    )
+    items = "a non-recurring charge against cost of revenue, " * 9
+    text = (
+        "Non-GAAP net income for the twelve months ended January 25, 2009, "
+        f"which excludes {items}was $303.3 million, or $0.53 per diluted share."
+    )
+    (found,) = llm.snippets(text, [ng_income])
+    assert "$303.3 million" in found.text
+
+
 def test_an_answer_quotes_its_sentence_and_what_cannot_be_used_is_counted():
     answer = {
         "facts": [
@@ -434,6 +451,19 @@ def test_a_statement_flattened_into_text_is_not_prose():
     # A footnote stuck to its end does not make it a sentence.
     assert not is_prose(table + " * Based on F/X rates at the beginning of the year.")
     assert is_prose("representing 96B hours watched on Netflix.")
+
+
+def test_a_period_is_not_a_figure_and_a_bullet_may_be_short():
+    assert is_prose(
+        "• Q2 2011 net sales of EUR 1,529 million versus Q1 2011 net sales of EUR "
+        "1,452 million (Q2 2010 net sales of EUR 1,069 million)."
+    )
+    assert is_prose("• $418 million in revenue.")
+    # A run of years is still a table's header row.
+    assert not is_prose(
+        "Months Ended June 30, (In millions) 2022 2023 % Change Revenue $ 8,073 "
+        "$ 9,230 14 % of total"
+    )
     assert is_prose("Free cash flow (FCF) in Q3’26 totaled $2.9B vs. $2.7B in Q3’25.")
     assert is_prose(
         "we employed 54,604 full-time employees (34,311 in our Google business and "
@@ -770,3 +800,40 @@ def test_the_server_is_primed_once_per_opening_and_again_when_it_lost_it(tmp_pat
     # A prompt without the opening (the verifier's) never primes it.
     cached("Another prompt", {})
     assert primed == ["OPENING", "OPENING"] and server.warmups == 2
+
+
+def test_guidance_a_forecast_column_prints_is_dropped_before_the_verifier():
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = "For Q4, we forecast revenue of $3.9 billion and for the year $14.0 billion."
+    verified: list[str] = []
+
+    def ask(text, schema):
+        if "subject" in schema.get("properties", {}):
+            verified.append(text)
+            return {
+                "subject": "total company revenue",
+                "is": "the figure",
+                "basis": "unstated",
+                "period": "a full year",
+                "timing": "forecast",
+            }
+        facts = [
+            _fact(kind="guidance", year=2026, period="Q4", amount=[3.9]),
+            _fact(kind="guidance", year=2026, period="FY", amount=[14.0]),
+        ]
+        return {"facts": facts}
+
+    found = candidates(
+        ask,
+        "Acme",
+        [revenue],
+        date(2026, 10, 30),
+        text,
+        calendar,
+        verify=True,
+        forecast=frozenset({("revenue", 2026, 4)}),
+    )
+    by_period = {c.proposal.fiscal_quarter: c.dropped for c in found}
+    assert by_period == {4: TABLE_PRINTS, None: None}
+    assert len(verified) == 1

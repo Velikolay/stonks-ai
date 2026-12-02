@@ -1374,6 +1374,17 @@ A table with no header row takes its period from a lead-in that ends in a
 colon ("... to the three months ended March 31, 2023:"). A percentage
 printed as "—%" is zero.
 
+**Forecast columns.** A header that names a period and says forecast,
+outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
+the kind `forecast`; a range's low or high column stays `other`. The
+mappings that read a row's results read its forecast cells too, and a cell
+whose period had not ended at publication becomes a `kpi_guidance` issue
+with `source` `table`. Accepted model guidance from the same document for
+the same KPI and period is not listed twice, and `kpi-propose` drops the
+model's copy before the verifier, as it does for results a table prints.
+Outlook tables whose columns name no period (Moody's "Current guidance")
+stay with the model.
+
 **Half years and other spans.** A KPI published twice a year has no
 quarters. An extracted fact states its span in `period_months`: 6 with
 `fiscal_quarter` 2 is the first half and with 4 the second (Netflix's hours

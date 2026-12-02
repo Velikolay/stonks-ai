@@ -520,3 +520,44 @@ def test_the_kpi_restated_another_way_is_not_the_kpi():
         "Revenue was $10.1 billion, up 12% year over year, or 14% in constant currency.",
         "10.1",
     )
+
+
+TRIPS = llm.KpiSpec("trips", "Trips", "count", "flow", pattern=r"\btrips\b")
+NG_GROSS_MARGIN = llm.KpiSpec(
+    "non_gaap_gross_margin",
+    "Non-GAAP Gross Margin",
+    "percent",
+    "rate",
+    pattern=r"non-gaap.{0,40}gross margins?",
+)
+
+
+def test_a_platform_heading_is_the_whole_company():
+    text = "Platform •Trips of 2.3 billion: Trips on our platform grew 22% YoY."
+    quote = "•Trips of 2.3 billion: Trips on our platform grew 22% YoY."
+    assert _in_text(TRIPS, text, quote, "2.3") is None
+
+
+def _percent_in_text(spec, text, quote, value, others=()):
+    from filings.kpis.clauses import setting
+
+    fact = replace(_fact(quote, value), scale="units")
+    return problem(fact, spec, "Acme Inc.", others, setting(text, quote))
+
+
+def test_a_sentence_that_names_its_basis_is_not_its_sections():
+    heading = "Fiscal Year 2018 GAAP Results Net revenue was $20.8 billion. "
+    own = "Non-GAAP gross margin was $13,931 million, or 66.8 percent of net revenue."
+    plain = "Gross margin was $13,931 million, or 66.8 percent of net revenue."
+    assert _percent_in_text(NG_GROSS_MARGIN, heading + own, own, "66.8") is None
+    assert "GAAP figure" in _percent_in_text(
+        NG_GROSS_MARGIN, heading + plain, plain, "66.8"
+    )
+
+
+def test_what_a_percentage_is_of_is_its_base_not_its_measure():
+    quote = "Gross margin from continuing operations was $3,725 million, or 68.4 percent of net revenue."
+    assert _percent_in_text(NG_GROSS_MARGIN, quote, quote, "68.4", [REVENUE]) is None
+    # A figure in dollars "of" another measure is still that measure's.
+    dollars = _fact("resulted in $13.7 billion of free cash flow", "13.7")
+    assert "Free Cash Flow" in problem(dollars, REVENUE, "Acme Inc.", [FCF])

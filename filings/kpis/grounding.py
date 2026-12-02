@@ -219,6 +219,10 @@ _TABLE_RUN = 4
 _BULLET_MARKS = "•●○▪■◦"
 #: The most tokens a bullet set as a bare label and figures has.
 _SHORT_BULLET = 16
+#: A token that names a period: "Q2", "H1", "2011", "FY2014", "Q3'26".
+_PERIOD = re.compile(
+    r"Q[1-4]|H[12]|(?:FY|CY)?(?:19|20)\d\d|(?:Q[1-4]|H[12]|FY|CY)['’]?\d\d", re.I
+)
 
 
 def is_prose(quote: str) -> bool:
@@ -236,7 +240,15 @@ def is_prose(quote: str) -> bool:
     tokens = (quote or "").split()
     words = [t for t in tokens if re.search(r"[A-Za-z]{2,}", t)]
     numbers = [t for t in tokens if _NUMBER.search(t) and t not in words]
-    if len(words) < 4 or len(numbers) > len(words) / 2:
+    # A period ("Q2 2011", "FY2014", "Q3'26") names when, not how much: "•
+    # Q2 2011 net sales of EUR 1,529 million versus Q1 2011 net sales of EUR
+    # 1,452 million" has two figures, not six. A run of them is still a
+    # table's header row.
+    figures = [t for t in numbers if not _PERIOD.fullmatch(t.strip(".,;:()[]\"'"))]
+    bullet = (quote or "").lstrip()[:1] in _BULLET_MARKS
+    # A bullet under a heading may be a figure and a word or two: "•
+    # $418 million in revenue." beneath "For Q4 2021, we expect:".
+    if len(words) < (2 if bullet else 4) or len(figures) > len(words) / 2:
         return False
     if len(numbers) >= 3 and _RECONCILIATION.search(quote or ""):
         # "Net income $ 1,128,012 Add: stock-based compensation 318,889":
@@ -257,7 +269,6 @@ def is_prose(quote: str) -> bool:
     # A short bullet is set as a label and its figures, with no small word:
     # "• AMD revenue $6.57 billion, flat year-over-year", "• Annual
     # operating margin: About 60%".
-    bullet = (quote or "").lstrip()[:1] in _BULLET_MARKS
     return bullet and len(tokens) <= _SHORT_BULLET and len(numbers) <= 3
 
 
