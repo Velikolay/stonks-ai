@@ -2,9 +2,13 @@
 
 import hashlib
 import json
+import time
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+
+import httpx
+import pytest
 
 from api.kpis import source_link
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
@@ -933,3 +937,155 @@ def test_what_is_sent_to_the_model_is_pinned(tmp_path, monkeypatch):
         3,
         "fd540a07adc2a564abeacac422f4568dd808654d0aa869069440fb76d6a1ef35",
     )
+
+
+def test_an_amount_that_is_not_a_finite_number_is_no_number():
+    # Python's json reads NaN and Infinity; a Decimal NaN cannot be compared.
+    answer = json.loads(
+        '{"facts": [{"n": 1, "kpi": "revenue", "kind": "actual", '
+        '"year": 2026, "period": "Q4", "amount": [NaN], '
+        '"scale": "billions"}, {"n": 1, "kpi": "revenue", '
+        '"kind": "actual", "year": 2026, "period": "Q4", '
+        '"amount": [Infinity, 3], "scale": "billions"}]}'
+    )
+    unusable: list[str] = []
+    assert llm.parse_answer(answer, BATCH, {"revenue"}, unusable) == []
+    assert unusable == ["no number", "no number"]
+
+
+def test_an_answer_that_is_not_an_object_is_unusable():
+    unusable: list[str] = []
+    assert llm.parse_answer([1, 2], BATCH, {"revenue"}, unusable) == []  # type: ignore[arg-type]
+    assert len(unusable) == 1
+
+
+def test_an_unreadable_cached_answer_is_asked_again(tmp_path):
+    calls = []
+
+    def fake(prompt, schema):
+        calls.append(prompt)
+        return {"facts": []}
+
+    ask = llm.CachedAsk(fake, "m", root=tmp_path)
+    ask("prompt", {})
+    (path,) = tmp_path.rglob("*.json")
+    for broken in ('{"facts": [', "[1, 2]"):
+        # A write cut short, or an answer an older version cached unchecked.
+        path.write_text(broken)
+        assert ask("prompt", {}) == {"facts": []}
+    assert len(calls) == 3 and json.loads(path.read_text()) == {"facts": []}
+    assert not list(tmp_path.rglob("*.tmp"))
+
+
+def test_the_cache_key_is_pinned(tmp_path, monkeypatch):
+    """Changing the key empties every cache: keep it as it is."""
+    monkeypatch.delenv("KPI_LLM_EXTRA_BODY", raising=False)
+    key = hashlib.sha256(
+        f'{llm.PROMPT_VERSION}|m||{{"type": "object"}}|prompt'.encode()
+    ).hexdigest()
+    path = llm.CachedAsk(None, "m", root=tmp_path).path("prompt", {"type": "object"})  # type: ignore[arg-type]
+    assert path == tmp_path / key[:2] / f"{key}.json"
+
+
+def test_an_examples_file_that_does_not_exist_is_an_error(tmp_path, monkeypatch):
+    monkeypatch.setenv("KPI_LLM_EXAMPLES", str(tmp_path / "missing.csv"))
+    with pytest.raises(FileNotFoundError, match="KPI_LLM_EXAMPLES"):
+        llm.instructions("Acme", [REVENUE])
+
+
+def test_a_setting_that_is_not_a_number_names_its_variable(monkeypatch):
+    monkeypatch.setenv("KPI_LLM_BATCH", "twelve")
+    with pytest.raises(ValueError, match="KPI_LLM_BATCH"):
+        llm.batch_size()
+    monkeypatch.delenv("KPI_LLM_BATCH")
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", "{enable_thinking: false}")
+    with pytest.raises(ValueError, match="KPI_LLM_EXTRA_BODY"):
+        llm.openai_ask("http://localhost:1/v1", "m")
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", "[1]")
+    with pytest.raises(ValueError, match="KPI_LLM_EXTRA_BODY"):
+        llm.openai_ask("http://localhost:1/v1", "m")
+    monkeypatch.delenv("KPI_LLM_EXTRA_BODY")
+    with pytest.raises(ValueError, match="KPI_LLM_BASE_URL"):
+        llm.openai_ask("localhost:8080/v1", "m")
+
+
+def test_a_row_of_many_cells_is_read_in_linear_time():
+    # Cells set apart by two spaces could be split three ways each.
+    row = "Revenue" + " 1  " * 12 + " x"
+    started = time.monotonic()
+    assert not llm.is_table_row(row)
+    assert time.monotonic() - started < 1
+
+
+def _completion(content, **extra):
+    return {
+        "id": "x",
+        "object": "chat.completion",
+        "created": 0,
+        "model": "m",
+        "choices": [
+            {
+                "index": 0,
+                "finish_reason": "stop",
+                "message": {"role": "assistant", "content": content},
+            }
+        ],
+        **extra,
+    }
+
+
+def _server(monkeypatch, *responses):
+    """openai_ask over a fake transport answering ``responses`` in turn, the
+    last one for good."""
+    monkeypatch.setattr(time, "sleep", lambda seconds: None)
+    sent: list[dict] = []
+    queue = list(responses)
+
+    def handle(request):
+        sent.append(json.loads(request.content))
+        status, body = queue.pop(0) if len(queue) > 1 else queue[0]
+        return httpx.Response(status, json=body)
+
+    client = httpx.Client(transport=httpx.MockTransport(handle))
+    return llm.openai_ask("http://model.test/v1", "m", http_client=client), sent
+
+
+def test_the_client_retries_a_transient_error_and_reads_the_answer(monkeypatch):
+    ask, sent = _server(
+        monkeypatch,
+        (503, {"error": {"message": "overloaded"}}),
+        (429, {"error": {"message": "slow down"}}),
+        (200, _completion('{"facts": []}', timings={"cache_n": None})),
+    )
+    assert ask("prompt", {"type": "object"}) == {"facts": []}
+    assert len(sent) == 3 and sent[0] == sent[2]
+    assert sent[0]["messages"] == [{"role": "user", "content": "prompt"}]
+
+
+def test_an_empty_or_shapeless_answer_is_a_model_error(monkeypatch):
+    for content in (None, "", "[1, 2]", '{"facts": ['):
+        ask, _ = _server(monkeypatch, (200, _completion(content)))
+        with pytest.raises(llm.ModelError):
+            ask("prompt", {})
+    ask, _ = _server(monkeypatch, (200, {**_completion("{}"), "choices": []}))
+    with pytest.raises(llm.ModelError):
+        ask("prompt", {})
+
+
+def test_a_rejected_key_stops_the_run_instead_of_failing_every_request(
+    monkeypatch, tmp_path
+):
+    ask, sent = _server(monkeypatch, (401, {"error": {"message": "no key"}}))
+    with pytest.raises(llm.ConfigError):
+        list(
+            llm.propose(
+                llm.CachedAsk(ask, "m", root=tmp_path),
+                "Meta",
+                [REVENUE],
+                "Q3 2026",
+                "2026-10-21",
+                DOCUMENT,
+            )
+        )
+    # The opening it was primed with, and the first request; neither retried.
+    assert [s["max_tokens"] for s in sent] == [1, llm.DEFAULT_MAX_TOKENS]

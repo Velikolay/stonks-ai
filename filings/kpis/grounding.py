@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Iterable, Optional
 
 SCALES = {
@@ -36,23 +37,23 @@ _TRANSLATE = str.maketrans(
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
 
 
+#: Marks that open a list item.
+BULLETS = "•●○▪■◦"
+
+
 def normalize(text: str) -> str:
     return re.sub(r"\s+", " ", (text or "").translate(_TRANSLATE)).strip().casefold()
 
 
+@lru_cache(maxsize=8)
+def _normalized_document(document: str) -> str:
+    """A document normalized once for all the quotes checked against it."""
+    return normalize(document)
+
+
 def quote_in_document(quote: str, document: str) -> bool:
     needle = normalize(quote)
-    return len(needle) >= 12 and needle in normalize(document)
-
-
-def numbers_in(text: str) -> list[Decimal]:
-    out = []
-    for token in _NUMBER.findall(text or ""):
-        try:
-            out.append(Decimal(token.replace(",", "")))
-        except InvalidOperation:
-            continue
-    return out
+    return len(needle) >= 12 and needle in _normalized_document(document)
 
 
 #: The scale of a number printed with a percent sign; told apart by identity.
@@ -216,7 +217,6 @@ _SMALL_WORDS = frozenset(
 _RECONCILIATION = re.compile(r"\b(?:add|less|plus|deduct|minus):", re.I)
 #: Numbers in a row, with no small word between them, that make a table.
 _TABLE_RUN = 4
-_BULLET_MARKS = "•●○▪■◦"
 #: The most tokens a bullet set as a bare label and figures has.
 _SHORT_BULLET = 16
 #: A token that names a period: "Q2", "H1", "2011", "FY2014", "Q3'26", and
@@ -248,7 +248,7 @@ def is_prose(quote: str) -> bool:
     # 1,452 million" has two figures, not six. A run of them is still a
     # table's header row.
     figures = [t for t in numbers if not _PERIOD.fullmatch(t.strip(".,;:()[]\"'"))]
-    bullet = (quote or "").lstrip()[:1] in _BULLET_MARKS
+    bullet = (quote or "").lstrip()[:1] in BULLETS
     # A bullet under a heading may be a figure and a word or two: "•
     # $418 million in revenue." beneath "For Q4 2021, we expect:".
     if len(words) < (2 if bullet else 4) or len(figures) > len(words) / 2:

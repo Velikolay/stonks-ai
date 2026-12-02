@@ -28,6 +28,12 @@ constrained to a JSON schema, and every answer is cached on disk by prompt,
 prompt version and model, so a re-run asks nothing it has asked before.
 Nothing downstream depends on the cache: accepted results live in
 ``kpi-extracted-facts.csv``.
+
+``KPI_LLM_TIMEOUT`` (seconds a request may take), ``KPI_LLM_RETRIES``
+(retries of a dropped connection, a timeout, a 408, 409, 429 or 5xx),
+``KPI_LLM_MAX_TOKENS``, ``KPI_LLM_BATCH`` and ``KPI_LLM_PARALLEL`` are
+numbers; one that is not stops the run naming the variable. So does a key
+or model the server rejects, rather than every request failing in turn.
 """
 
 from __future__ import annotations
@@ -38,17 +44,35 @@ import json
 import logging
 import os
 import re
+import tempfile
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional, Sequence
+from typing import Any, Callable, Iterable, Optional, Sequence, TypeVar
 
+from .grounding import BULLETS as _BULLETS
 from .grounding import is_prose, number_in_quote, number_spans, scaled_numbers
 
 logger = logging.getLogger(__name__)
+
+_T = TypeVar("_T")
+
+
+def _setting(name: str, default: _T, cast: Callable[[str], _T]) -> _T:
+    """The environment variable ``name`` read with ``cast``, or ``default``
+    when it is unset or empty."""
+    raw = os.getenv(name)
+    if not raw:
+        return default
+    try:
+        return cast(raw)
+    except ValueError as e:
+        raise ValueError(f"{name}={raw!r} is not a valid {cast.__name__}") from e
+
 
 #: Bump when the prompt or schema changes, so cached answers are not reused.
 PROMPT_VERSION = 6
@@ -69,16 +93,25 @@ SNIPPETS_PER_REQUEST = 12
 
 
 def batch_size() -> int:
-    return max(1, int(os.getenv("KPI_LLM_BATCH") or SNIPPETS_PER_REQUEST))
+    return max(1, _setting("KPI_LLM_BATCH", SNIPPETS_PER_REQUEST, int))
 
 
 DEFAULT_MAX_TOKENS = 1500
 #: Seconds a request may take; the longest seen is under a minute.
-DEFAULT_TIMEOUT = 300
+DEFAULT_TIMEOUT = 300.0
+#: Retries of a request that failed on the way (a dropped connection, a
+#: timeout, a rate limit, a 5xx), with backoff. A request the server
+#: refused (a local server's context exceeded) is not retried.
+DEFAULT_RETRIES = 2
 
 
 class ModelError(Exception):
     """The model's answer to one request cannot be used."""
+
+
+class ConfigError(Exception):
+    """The server rejected the key, the model or the URL: no request can
+    succeed, so the run stops instead of failing every request in turn."""
 
 
 #: Requests in flight at once. One is the default: a second slot adds about
@@ -109,13 +142,19 @@ class KpiSpec:
     pattern: str = ""
 
     def matches(self, text: str) -> bool:
-        return not self.pattern or bool(re.search(self.pattern, text, re.I))
+        return not self.pattern or bool(_compiled(self.pattern).search(text))
 
     def spans(self, text: str) -> list[tuple[int, int]]:
         """Where ``text`` names the KPI."""
         if not self.pattern:
             return [(0, len(text))]
-        return [m.span() for m in re.finditer(self.pattern, text, re.I)]
+        return [m.span() for m in _compiled(self.pattern).finditer(text)]
+
+
+@lru_cache(maxsize=1024)
+def _compiled(pattern: str) -> re.Pattern[str]:
+    """A KPI's pattern, compiled once: it is matched against every sentence."""
+    return re.compile(pattern, re.I)
 
 
 @dataclass(frozen=True)
@@ -151,13 +190,11 @@ class Proposal:
 
 
 #: A sentence ends at ". ", "! " or "? " before a capital, a digit, a quote
-#: or a currency sign.
+#: or a currency sign. A list item starts a sentence of its own, full stop
+#: before it or not: releases set their headline figures as bullets with none.
 _SENTENCE_END = re.compile(
     r"\s*\n\s*|(?<=[.!?])[\"”’)\]]*[^\S\n]+(?=[A-Z0-9\"“‘(\[$€£])|[^\S\n]*(?=[•●○▪■◦])"
 )
-#: A list item starts a sentence of its own, full stop before it or not:
-#: releases set their headline figures as bullets with none.
-_BULLETS = "•●○▪■◦"
 #: Words whose full stop does not end a sentence.
 _ABBREVIATION = re.compile(
     r"(?:\b(?:vs|sept?|inc|corp|co|ltd|mr|mrs|ms|dr|no|approx|est|jan|feb|mar|apr|"
@@ -306,8 +343,13 @@ def is_table_row(line: str) -> bool:
     ("Deferral of unearned revenue 13,073", "Google websites as % of
     advertising revenues 71.2") with no verb that states them. A figure led
     on to ("Adjusted earnings per share, diluted of $0.04") is prose, and so
-    is a bullet ("• Revenue: $16.0 billion")."""
-    if line.lstrip()[:1] in _BULLETS:
+    is a bullet ("• Revenue: $16.0 billion").
+
+    Whitespace is collapsed first, as document text already is: cells set
+    apart by runs of spaces could be split between ``_ROW_END``'s spaces in
+    exponentially many ways before a line that is no row fails it."""
+    line = " ".join(line.split())
+    if line[:1] in _BULLETS:
         return False
     end = _ROW_END.search(line)
     if not end or _STATES.search(line):
@@ -432,6 +474,12 @@ def snippets(
             marks = sorted(
                 span for spec in kpis if spec.pattern for span in spec.spans(sentence)
             )
+            # The sentence's figures, leaving out a date's day or year.
+            figures = [
+                (s_, e)
+                for s_, e, n, _ in number_spans(sentence)
+                if n and not _MONTH_BEFORE.search(sentence[:s_])
+            ]
             pieces = []
             for a, b in marks:
                 lo = start + max(0, a - SNIPPET_CHARS // 2)
@@ -439,11 +487,7 @@ def snippets(
                 # "Non-GAAP net income for the twelve months ..., which
                 # excludes [400 characters of items], was $303.3 million":
                 # the window reaches the KPI's first number after its name.
-                after = [
-                    e
-                    for s_, e, n, _ in number_spans(sentence)
-                    if s_ >= b and n and not _MONTH_BEFORE.search(sentence[:s_])
-                ]
+                after = [e for s_, e in figures if s_ >= b]
                 if after and start + after[0] > hi and after[0] - a <= LONG_REACH:
                     hi = start + min(len(sentence), after[0] + 40)
                 if (
@@ -584,6 +628,9 @@ def _closing() -> str:
     configured = os.getenv("KPI_LLM_EXAMPLES")
     if configured == "none":
         return _FORMAT_ONLY
+    if configured and not Path(configured).exists():
+        # A typo would otherwise score a run without examples as with them.
+        raise FileNotFoundError(f"KPI_LLM_EXAMPLES names no file: {configured}")
     block = examples(Path(configured) if configured else EXAMPLES_CSV)
     if not block:
         return _FORMAT_ONLY
@@ -730,12 +777,15 @@ def prompt(
 
 
 def _decimal(value: Any) -> Optional[Decimal]:
+    """A finite number, or None: ``json`` reads NaN and Infinity, and a
+    Decimal NaN raises when it is compared."""
     if value is None:
         return None
     try:
-        return Decimal(str(value))
+        number = Decimal(str(value))
     except InvalidOperation:
         return None
+    return number if number.is_finite() else None
 
 
 def _prints(text: str, amounts: Sequence[Any], scale: str) -> bool:
@@ -778,8 +828,11 @@ def parse_answer(
     KPI or period, no number) is left out and its reason appended to
     ``unusable``, so a run can say how many there were.
     """
-    proposals = []
+    proposals: list[Proposal] = []
     skipped = unusable if unusable is not None else []
+    if not isinstance(answer, dict):
+        skipped.append(f"answer is not an object: {type(answer).__name__}")
+        return proposals
     for f in answer.get("facts") or []:
         try:
             number = int(f["n"])
@@ -840,6 +893,9 @@ class ServerAsk:
     so the answers are the same either way. A state belongs to one server
     slot and can be evicted; a prompt with the opening that resumed from
     nothing marks it cold, and the next :meth:`warm` sends it again.
+
+    Requests may come from several threads (``KPI_LLM_PARALLEL``): one
+    primes while the others wait for it, and then resume from its state.
     """
 
     def __init__(
@@ -849,41 +905,103 @@ class ServerAsk:
     ) -> None:
         self._ask = ask
         self._prime = prime
+        self._lock = threading.Lock()
         self.warmed: Optional[str] = None
         #: Openings sent alone, for a run to report.
         self.warmups = 0
 
     def warm(self, opening: str) -> None:
-        if opening and opening != self.warmed:
-            self._prime(opening)
-            self.warmed = opening
-            self.warmups += 1
+        with self._lock:
+            if opening and opening != self.warmed:
+                self._prime(opening)
+                self.warmed = opening
+                self.warmups += 1
 
     def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
         answer, reused = self._ask(text, json_schema)
-        if self.warmed and text.startswith(self.warmed) and reused == 0:
+        warmed = self.warmed
+        if warmed and text.startswith(warmed) and reused == 0:
             self.warmed = None
         return answer
 
 
+def _extra_body() -> Optional[dict[str, Any]]:
+    """``KPI_LLM_EXTRA_BODY``: a JSON object merged into every request."""
+    raw = os.getenv("KPI_LLM_EXTRA_BODY")
+    if not raw:
+        return None
+    try:
+        body = json.loads(raw)
+    except ValueError as e:
+        raise ValueError(f"KPI_LLM_EXTRA_BODY is not JSON: {e}") from e
+    if body is not None and not isinstance(body, dict):
+        raise ValueError(f"KPI_LLM_EXTRA_BODY is not a JSON object: {raw}")
+    return body
+
+
+def _answer(response: Any, max_tokens: int) -> tuple[dict[str, Any], int]:
+    """A completion's JSON object, and how many prompt tokens the server
+    resumed from.
+
+    An answer with no JSON object (none at all, cut off, a list) is a
+    :class:`ModelError`, so it is never cached as an answer with no facts.
+    """
+    extra = getattr(response, "model_extra", None) or {}
+    choices = getattr(response, "choices", None)
+    if not choices:
+        raise ModelError(f"no answer: {extra.get('error') or 'no choices'}")
+    choice = choices[0]
+    if choice.finish_reason == "length":
+        # A model can repeat one fact until it runs out of room; half an
+        # answer is not an answer.
+        raise ModelError(f"answer cut off at {max_tokens} tokens")
+    content = choice.message.content if choice.message else None
+    if not content or not content.strip():
+        raise ModelError(f"empty answer (finish reason {choice.finish_reason})")
+    try:
+        parsed = json.loads(content)
+    except ValueError as e:
+        raise ModelError(f"answer is not JSON: {e}") from e
+    if not isinstance(parsed, dict):
+        raise ModelError(f"answer is not a JSON object: {content[:80]}")
+    # llama-server says how many prompt tokens it resumed from; a server
+    # that does not say is taken to have resumed, so it is never primed
+    # again and again.
+    timings = extra.get("timings")
+    reused = timings.get("cache_n") if isinstance(timings, dict) else None
+    return parsed, 1 if reused is None else int(reused)
+
+
 def openai_ask(
-    base_url: Optional[str] = None, model: Optional[str] = None
+    base_url: Optional[str] = None,
+    model: Optional[str] = None,
+    http_client: Any = None,
 ) -> ServerAsk:
-    """An :data:`Ask` over an OpenAI-compatible server with JSON-schema output."""
-    from openai import APIConnectionError, OpenAI
+    """An :data:`Ask` over an OpenAI-compatible server with JSON-schema output.
+
+    ``http_client`` is an ``httpx.Client`` to send requests through, for a
+    test; by default the ``openai`` client makes its own.
+    """
+    from openai import AuthenticationError, NotFoundError, OpenAI, PermissionDeniedError
 
     url = base_url or os.getenv("KPI_LLM_BASE_URL") or "http://localhost:8080/v1"
+    if not url.startswith(("http://", "https://")):
+        raise ValueError(f"KPI_LLM_BASE_URL is not an http(s) URL: {url}")
     name = model or os.getenv("KPI_LLM_MODEL") or "local"
+    extra_body = _extra_body()
+    max_tokens = _setting("KPI_LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, int)
     client = OpenAI(
         base_url=url,
         api_key=os.getenv("KPI_LLM_API_KEY") or "none",
-        # A local server's errors (context exceeded) do not pass on a retry.
-        max_retries=0,
+        # The client retries what failed on the way (a dropped connection, a
+        # timeout, 408, 409, 429, 5xx) with backoff and the server's
+        # Retry-After; a request the server refused (a local server's
+        # context exceeded, a 400) would fail again and is not retried.
+        max_retries=_setting("KPI_LLM_RETRIES", DEFAULT_RETRIES, int),
         # A request lost while the machine slept never answers.
-        timeout=float(os.getenv("KPI_LLM_TIMEOUT") or DEFAULT_TIMEOUT),
+        timeout=_setting("KPI_LLM_TIMEOUT", DEFAULT_TIMEOUT, float),
+        http_client=http_client,
     )
-    extra_body = json.loads(os.getenv("KPI_LLM_EXTRA_BODY") or "null")
-    max_tokens = int(os.getenv("KPI_LLM_MAX_TOKENS") or DEFAULT_MAX_TOKENS)
 
     def create(text: str, json_schema: dict[str, Any]):
         return client.chat.completions.create(
@@ -901,22 +1019,9 @@ def openai_ask(
     def ask(text: str, json_schema: dict[str, Any]) -> tuple[dict[str, Any], int]:
         try:
             response = create(text, json_schema)
-        except APIConnectionError:  # a timeout is one too: ask once more
-            response = create(text, json_schema)
-        choice = response.choices[0]
-        if choice.finish_reason == "length":
-            # A model can repeat one fact until it runs out of room; half an
-            # answer is not an answer.
-            raise ModelError(f"answer cut off at {max_tokens} tokens")
-        try:
-            parsed: dict[str, Any] = json.loads(choice.message.content or "{}")
-        except ValueError as e:
-            raise ModelError(f"answer is not JSON: {e}") from e
-        # llama-server says how many prompt tokens it resumed from; a server
-        # that does not say is taken to have resumed, so it is never primed
-        # again and again.
-        timings = (response.model_extra or {}).get("timings") or {}
-        return parsed, int(timings.get("cache_n", 1))
+        except (AuthenticationError, PermissionDeniedError, NotFoundError) as e:
+            raise ConfigError(f"{url} with model {name}: {e}") from e
+        return _answer(response, max_tokens)
 
     def prime(opening: str) -> None:
         try:
@@ -935,7 +1040,12 @@ def openai_ask(
 
 
 class CachedAsk:
-    """An :data:`Ask` whose answers are kept on disk per prompt and model."""
+    """An :data:`Ask` whose answers are kept on disk per prompt and model.
+
+    An answer is written whole or not at all, so a run stopped mid-write or
+    another process reading at the same time never sees half of one; a
+    cached answer that cannot be read is asked again and replaced.
+    """
 
     def __init__(self, ask: Ask, model: str, root: Optional[Path] = None) -> None:
         self.ask = ask
@@ -948,33 +1058,67 @@ class CachedAsk:
         self.misses = 0
         self.seconds = 0.0
         self.opening = ""
+        self._lock = threading.Lock()
 
     def warm(self, opening: str) -> None:
         """The opening the next prompts share; the server is primed with it
         only when one of them is not answered from the cache."""
         self.opening = opening
 
-    def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
+    def path(self, text: str, json_schema: dict[str, Any]) -> Path:
+        """Where the answer to a prompt is kept."""
         key = hashlib.sha256(
             f"{PROMPT_VERSION}|{self.model}|{os.getenv('KPI_LLM_EXTRA_BODY') or ''}|"
             f"{json.dumps(json_schema, sort_keys=True)}|"
             f"{text}".encode()
         ).hexdigest()
-        path = self.root / key[:2] / f"{key}.json"
-        if path.exists():
-            cached: dict[str, Any] = json.loads(path.read_text())
-            self.hits += 1
+        return self.root / key[:2] / f"{key}.json"
+
+    def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
+        path = self.path(text, json_schema)
+        cached = _read_answer(path)
+        if cached is not None:
+            with self._lock:
+                self.hits += 1
             return cached
         started = time.monotonic()
         warm = getattr(self.ask, "warm", None)
         if warm and self.opening and text.startswith(self.opening):
             warm(self.opening)
         answer = self.ask(text, json_schema)
-        self.seconds += time.monotonic() - started
-        self.misses += 1
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(json.dumps(answer))
+        with self._lock:
+            self.seconds += time.monotonic() - started
+            self.misses += 1
+        _write_answer(path, answer)
         return answer
+
+
+def _read_answer(path: Path) -> Optional[dict[str, Any]]:
+    """The answer cached at ``path``, or None when there is none to use."""
+    try:
+        answer = json.loads(path.read_text())
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        logger.warning("Asking again: cached answer %s unreadable: %s", path, e)
+        return None
+    if not isinstance(answer, dict):
+        logger.warning("Asking again: cached answer %s is not an object", path)
+        return None
+    return answer
+
+
+def _write_answer(path: Path, answer: dict[str, Any]) -> None:
+    """Write ``answer`` to ``path`` whole, through a file renamed over it."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w") as out:
+            out.write(json.dumps(answer))
+        os.replace(temporary, path)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
 
 
 def propose(
@@ -1014,11 +1158,13 @@ def propose(
     warm = getattr(ask, "warm", None)
     if warm and asked:
         warm(instructions(company, kpis))
-    workers = max(1, int(os.getenv("KPI_LLM_PARALLEL") or DEFAULT_PARALLEL))
+    workers = max(1, _setting("KPI_LLM_PARALLEL", DEFAULT_PARALLEL, int))
 
     def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Optional[dict]:
         try:
             return ask(item[1], item[2])
+        except ConfigError:
+            raise
         except Exception as e:  # noqa: BLE001
             logger.info("Request failed, to be retried: %s", e)
             return None
@@ -1032,6 +1178,8 @@ def propose(
             # document; failures are not cached, so a re-run tries again.
             try:
                 answer = ask(text_, json_schema)
+            except ConfigError:
+                raise
             except Exception as e:  # noqa: BLE001
                 counts["failed"] += 1
                 logger.warning("Request skipped: %s", e)
