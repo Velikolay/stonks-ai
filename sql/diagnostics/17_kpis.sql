@@ -79,7 +79,7 @@ WHERE l.documents >= 3
       SELECT 1
       FROM kpi_mappings m
       WHERE m.company_id IN (0, l.company_id)
-        AND l.row_label ~* ('^(' || m.row_pattern || ')$')
+        AND btrim(l.row_label) ~* ('^(' || m.row_pattern || ')$')
   )
 ORDER BY l.company_id, l.documents DESC, l.row_label
 LIMIT 100;
@@ -87,8 +87,9 @@ LIMIT 100;
 \echo '--- Mapped rows whose columns were never placed in a period ---'
 -- Cells a mapping matched that produced no kpi_facts_normalized row: the
 -- column header carried neither a date with a span nor a fiscal label. The
--- query repeats the mapping conditions but not their precedence, so a cell a
--- bounded or ignore row took out is listed too.
+-- query repeats the mapping conditions (the column kind it reads, and a
+-- percent KPI taking percent cells only) but not their precedence, so a cell
+-- a bounded or ignore row took out is listed too.
 SELECT
     f.company_id,
     m.kpi,
@@ -100,12 +101,23 @@ JOIN source_documents d ON d.id = f.document_id
 JOIN kpi_mappings m
   ON m.company_id IN (0, f.company_id)
  AND m.kpi <> 'ignore'
- AND f.row_label ~* ('^(' || m.row_pattern || ')$')
+ AND btrim(f.row_label) ~* ('^(' || m.row_pattern || ')$')
  AND (m.path_pattern IS NULL
       OR (f.row_path || ' > ' || f.table_title) ~* m.path_pattern)
  AND (m.document_type IS NULL OR m.document_type = d.document_type)
-WHERE f.column_kind = 'period'
-  AND f.value IS NOT NULL
+ AND m.column_kind = f.column_kind
+-- The company's definition, else the global one.
+JOIN LATERAL (
+    SELECT d2.unit
+    FROM kpi_definitions d2
+    WHERE d2.kpi = m.kpi AND d2.company_id IN (0, f.company_id)
+    ORDER BY d2.company_id DESC
+    LIMIT 1
+) def ON CASE
+    WHEN def.unit = 'percent' THEN f.unit = 'percent'
+    ELSE f.unit NOT IN ('percent', 'bps')
+END
+WHERE f.value IS NOT NULL
   -- A period that had not ended at publication is dropped on purpose.
   AND (f.period_end IS NULL OR f.period_end <= d.published_date)
   AND NOT EXISTS (
@@ -245,9 +257,14 @@ SELECT
     k.source_type,
     k.source_url
 FROM quarterly_kpis k
-JOIN kpi_definitions def
-  ON def.kpi = k.kpi AND def.company_id IN (0, k.company_id)
- AND def.anchor_label IS NOT NULL
+-- The company's definition, else the global one: both would list a row twice.
+JOIN LATERAL (
+    SELECT d.anchor_label
+    FROM kpi_definitions d
+    WHERE d.kpi = k.kpi AND d.company_id IN (0, k.company_id)
+    ORDER BY d.company_id DESC
+    LIMIT 1
+) def ON def.anchor_label IS NOT NULL
 JOIN quarterly_financials q
   ON q.company_id = k.company_id
  AND q.statement = 'Income Statement'
@@ -275,6 +292,8 @@ FROM yearly_kpis y
 JOIN kpi_facts_normalized f
   ON f.company_id = y.company_id AND f.kpi = y.kpi AND NOT f.is_duplicate
  AND f.aggregation = 'flow' AND f.fiscal_year = y.fiscal_year
+ -- The year's own print; a trailing twelve months closes another quarter.
+ AND f.fiscal_quarter = 4
  AND f.period_months = 12 AND f.axis = y.axis AND f.member = y.member
 JOIN quarterly_kpis q
   ON q.company_id = y.company_id AND q.kpi = y.kpi AND q.axis = y.axis
