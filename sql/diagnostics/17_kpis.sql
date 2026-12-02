@@ -36,8 +36,10 @@ ORDER BY f.company_id, f.fiscal_period_end
 LIMIT 100;
 
 \echo '--- Documents not extracted ---'
--- Tabular documents the extractor has not read at the current parser version,
--- and slide-image documents it never reads.
+-- Tabular documents (extract.TABULAR: HTML, workbooks, plain-text exhibits
+-- and a filing's tagged facts) the extractor has never read, and slide-image
+-- documents it never reads. One read at an older parser version is not listed;
+-- make documents-extract re-reads those.
 SELECT
     company_id,
     document_type,
@@ -47,7 +49,8 @@ SELECT
     MIN(published_date) AS first_published,
     MAX(published_date) AS last_published
 FROM source_documents
-WHERE (content_type IN ('html', 'xlsx') AND extracted_version IS NULL)
+WHERE (content_type IN ('html', 'xlsx', 'text', 'json')
+       AND extracted_version IS NULL)
    OR is_image_only
 GROUP BY company_id, document_type, content_type, is_image_only
 ORDER BY company_id, documents DESC
