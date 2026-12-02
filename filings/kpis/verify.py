@@ -380,6 +380,9 @@ def verify(
         answer = ask(
             prompt(company, proposal, spec, full_text, document_period), SCHEMA
         )
+    except llm.ConfigError:
+        # A rejected key or an unknown model fails every request: stop.
+        raise
     except Exception:  # noqa: BLE001
         answer = None
     if not isinstance(answer, dict):

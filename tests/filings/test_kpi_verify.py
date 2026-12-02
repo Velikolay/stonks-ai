@@ -276,6 +276,17 @@ def test_an_answer_that_is_no_object_rejects_nothing():
         assert stats == {"verified": 1, "failed": 1}
 
 
+def test_a_rejected_key_stops_the_run():
+    import pytest
+
+    def rejected(text, schema):
+        raise llm.ConfigError("401")
+
+    quote = "Revenue was $5 million."
+    with pytest.raises(llm.ConfigError):
+        verify.verify(rejected, "Acme", _fact(quote, "5"), REVENUE, quote, "Q3")
+
+
 def test_an_objection_names_the_verifier():
     quote = "Revenue for this segment was $5 million."
     why = verify.verify(
