@@ -34,7 +34,7 @@ from typing import Any, Optional
 import polars as pl
 
 from ...inputs import CompanyData
-from ...io.schemas import HALF_YEARLY_KPIS, QUARTERLY_KPIS, YEARLY_KPIS
+from ...io.schemas import HALF_YEARLY_KPIS, QUARTERLY_KPIS, YEARLY_KPIS, Table
 from ...rules.ids import positive_hash
 from .calendar import calendar_of
 
@@ -106,6 +106,18 @@ def _output(
     }
 
 
+def frame_of(rows: list[dict[str, Any]], table: Table) -> pl.DataFrame:
+    """``rows`` as ``table``, typed from its schema rather than inferred.
+
+    Polars infers a column's type from the first hundred rows, so a column
+    null there (the document of extracted figures, the quarter of yearly
+    guidance) fails on a later value, and a value column of whole numbers
+    would round a later 2.35 to 2.
+    """
+    schema = {c: t for c, t in table.schema.items() if c in rows[0]}
+    return table.conform(pl.DataFrame(rows, schema_overrides=schema))
+
+
 def _group(rows: pl.DataFrame) -> dict[tuple, dict[tuple[int, int, int], dict]]:
     """Series -> (year, quarter, months) -> the printed row."""
     series: dict[tuple, dict[tuple[int, int, int], dict]] = defaultdict(dict)
@@ -175,10 +187,7 @@ def run_quarterly(data: CompanyData) -> pl.DataFrame:
             r["period_end"] = calendar.period_end_of(
                 r["fiscal_year"], r["fiscal_quarter"]
             )
-    frame = pl.DataFrame(
-        rows, schema_overrides={"value": QUARTERLY_KPIS.schema["value"]}
-    )
-    return QUARTERLY_KPIS.conform(frame).sort(
+    return frame_of(rows, QUARTERLY_KPIS).sort(
         ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter"]
     )
 
@@ -202,8 +211,10 @@ def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
                 halves.append((1, first["value"], "reported", first, None))
             elif second and full:
                 quote = f"= {_describe(full)} - {_describe(second)}"
+                # The year's document, but the half closes the second quarter.
+                origin = {**full, "period_end": None}
                 halves.append(
-                    (1, full["value"] - second["value"], "calculated", full, quote)
+                    (1, full["value"] - second["value"], "calculated", origin, quote)
                 )
             if second:
                 halves.append((2, second["value"], "reported", second, None))
@@ -233,10 +244,7 @@ def run_half_yearly(data: CompanyData) -> pl.DataFrame:
             r["period_end"] = calendar.period_end_of(
                 r["fiscal_year"], 2 * r["fiscal_half"]
             )
-    frame = pl.DataFrame(
-        rows, schema_overrides={"value": HALF_YEARLY_KPIS.schema["value"]}
-    )
-    return HALF_YEARLY_KPIS.conform(frame).sort(
+    return frame_of(rows, HALF_YEARLY_KPIS).sort(
         ["kpi", "axis", "member", "fiscal_year", "fiscal_half"]
     )
 
@@ -263,9 +271,7 @@ def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, An
             if aggregation == "flow" and all(q in quarters for q in range(1, 5)):
                 parts = [quarters[q] for q in range(1, 5)]
                 quote = "= " + " + ".join(
-                    f"Q{p['fiscal_quarter']} {p['fiscal_year']} = {_plain(p['value'])} "
-                    f"({p['source_url']})"
-                    for p in parts
+                    _describe({**p, "period_months": 3}) for p in parts
                 )
                 total = sum((p["value"] for p in parts), Decimal(0))
                 out.append(
@@ -291,5 +297,4 @@ def run_yearly(data: CompanyData) -> pl.DataFrame:
     for r in rows:
         if r["period_end"] is None and calendar is not None:
             r["period_end"] = calendar.period_end_of(r["fiscal_year"], 4)
-    frame = pl.DataFrame(rows, schema_overrides={"value": YEARLY_KPIS.schema["value"]})
-    return YEARLY_KPIS.conform(frame).sort(["kpi", "axis", "member", "fiscal_year"])
+    return frame_of(rows, YEARLY_KPIS).sort(["kpi", "axis", "member", "fiscal_year"])

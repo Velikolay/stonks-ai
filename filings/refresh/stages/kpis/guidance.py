@@ -22,6 +22,7 @@ from ...inputs import CompanyData
 from ...io.schemas import KPI_GUIDANCE
 from ...rules.ids import positive_hash
 from .normalized import definitions, table_rows
+from .periods import frame_of
 
 
 def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
@@ -33,10 +34,20 @@ def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
         .filter(~pl.col("is_duplicate"))
         .iter_rows(named=True)
     ):
-        quarter = None if r["period_months"] in (12,) else r["fiscal_quarter"]
-        published[(r["kpi"], r["axis"], r["member"], r["fiscal_year"], quarter)] = r[
-            "published_date"
-        ]
+        series = (r["kpi"], r["axis"], r["member"], r["fiscal_year"])
+        months, quarter = r["period_months"], r["fiscal_quarter"]
+        # The print of the quarter itself (a balance is printed at its end),
+        # and of the year (a balance at the year end). A year to date or a
+        # trailing twelve months is neither.
+        periods = []
+        if months in (0, 3):
+            periods.append(quarter)
+        if quarter == 4 and months in (0, 12):
+            periods.append(None)
+        for period in periods:
+            key = (*series, period)
+            if key not in published or r["published_date"] < published[key]:
+                published[key] = r["published_date"]
     for name, quarterly in (("quarterly_kpis", True), ("yearly_kpis", False)):
         for r in data.table(name).iter_rows(named=True):
             key = (
@@ -184,13 +195,7 @@ def run(data: CompanyData) -> pl.DataFrame:
     for row in rows:
         row["is_latest"] = latest.get(row["_key"]) == row["issued_date"]
         del row["_key"], row["_published"]
-    frame = pl.DataFrame(
-        rows,
-        schema_overrides={
-            c: KPI_GUIDANCE.schema[c] for c in ("low", "high", "point", "actual")
-        },
-    )
-    return KPI_GUIDANCE.conform(frame).sort(
+    return frame_of(rows, KPI_GUIDANCE).sort(
         ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter", "issued_date", "id"],
         nulls_last=True,
     )

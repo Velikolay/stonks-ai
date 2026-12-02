@@ -18,6 +18,7 @@ disagrees.
 
 from __future__ import annotations
 
+from calendar import monthrange
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -102,14 +103,29 @@ def _position(
     return year_end, quarter
 
 
-def _naming_offset(
+def _positions(
     filings: list[FilingPeriod], candidates: list[date]
-) -> Optional[int]:
-    """The offset most covers use between a fiscal year and the year it ends in."""
-    offsets = Counter(
-        f.fiscal_year - _named_year(position[0])
+) -> dict[int, tuple[date, int]]:
+    """Filing id to its year end and quarter, for every filing that has one."""
+    return {
+        f.id: position
         for f in filings
         if (position := _position(f, candidates)) is not None
+    }
+
+
+def _naming_offset(
+    filings: list[FilingPeriod], positions: dict[int, tuple[date, int]]
+) -> Optional[int]:
+    """The offset most covers use between a fiscal year and the year it ends in.
+
+    None when no filing has a position, or the convention is neither naming a
+    year for the year it ends in (0) nor the year it starts in (-1).
+    """
+    offsets = Counter(
+        f.fiscal_year - _named_year(positions[f.id][0])
+        for f in filings
+        if f.id in positions
     )
     if not offsets:
         return None
@@ -148,7 +164,7 @@ class FiscalCalendar:
         if not year_ends:
             return None
         candidates = _year_end_candidates(year_ends)
-        offset = _naming_offset(filings, candidates)
+        offset = _naming_offset(filings, _positions(filings, candidates))
         if offset is None:
             return None
         # Releases reach back years before the first XBRL filing; the year
@@ -198,24 +214,23 @@ class FiscalCalendar:
                 return end
         for year_end in self.year_ends:
             if _named_year(year_end) + self.offset == fiscal_year:
-                months_back = 3 * (4 - quarter)
-                month = year_end.month - months_back
-                year = year_end.year
-                while month <= 0:
-                    month += 12
-                    year -= 1
-                return _month_end(year, month, year_end.day)
+                return _months_before(year_end, 3 * (4 - quarter))
         return None
 
 
-def _month_end(year: int, month: int, day: int) -> date:
-    """``day`` of the month, or the month's last day when it is shorter."""
-    for d in (day, 30, 29, 28):
-        try:
-            return date(year, month, min(day, d))
-        except ValueError:
-            continue
-    return date(year, month, 28)
+def _months_before(day: date, months: int) -> date:
+    """The same day ``months`` earlier, clipped to the month's length.
+
+    A month's last day maps to the earlier month's last day: Microsoft's year
+    ends on June 30, so its second quarter ends on December 31, not the 30th.
+    """
+    index = day.year * 12 + day.month - 1 - months
+    year, month = divmod(index, 12)
+    month += 1
+    last = monthrange(year, month)[1]
+    if day.day == monthrange(day.year, day.month)[1]:
+        return date(year, month, last)
+    return date(year, month, min(day.day, last))
 
 
 def corrected_periods(filings: Iterable[FilingPeriod]) -> dict[int, Period]:
@@ -228,23 +243,9 @@ def corrected_periods(filings: Iterable[FilingPeriod]) -> dict[int, Period]:
     year_ends = sorted({f.period_end for f in filings if f.form_type in ANNUAL_FORMS})
     if not year_ends:
         return {}
-    candidates = _year_end_candidates(year_ends)
-
-    positions = {
-        f.id: position
-        for f in filings
-        if (position := _position(f, candidates)) is not None
-    }
-    offsets = Counter(
-        f.fiscal_year - _named_year(positions[f.id][0])
-        for f in filings
-        if f.id in positions
-    )
-    if not offsets:
-        return {}
-    # The most common offset; a tie goes to naming the year it ends in.
-    offset = max(offsets, key=lambda o: (offsets[o], o == 0, o))
-    if offset not in (0, -1):
+    positions = _positions(filings, _year_end_candidates(year_ends))
+    offset = _naming_offset(filings, positions)
+    if offset is None:
         return {}
 
     changes: dict[int, Period] = {}

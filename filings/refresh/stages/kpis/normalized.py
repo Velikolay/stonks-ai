@@ -30,13 +30,12 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
-from typing import Optional
 
 import polars as pl
 
 from ...inputs import CompanyData
 from ...io.schemas import KPI_FACTS_NORMALIZED
-from ...rules.ids import positive_hash
+from ...rules.ids import abs_hash_expr
 from .calendar import calendar_of, resolve
 
 #: Document types in the order a tie on date is broken.
@@ -109,14 +108,6 @@ def matching_mappings(
             continue
         found.append(m)
     return found
-
-
-def match_mapping(
-    mappings: list[dict], row_label: str, path: str, document_type: str
-) -> Optional[dict]:
-    """The first mapping a cell's row matches, period bounds aside, or None."""
-    found = matching_mappings(mappings, row_label, path, document_type)
-    return found[0] if found else None
 
 
 def _bound_ends(data: CompanyData, rows: pl.DataFrame) -> pl.DataFrame:
@@ -487,8 +478,13 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         )
     if not out:
         return pl.DataFrame()
-    return pl.DataFrame(out).with_columns(
-        pl.col("value").cast(KPI_FACTS_NORMALIZED.schema["value"]),
+    # Every row is read for the types: inferred from the first rows alone, a
+    # value column of whole numbers rounds a later 2.35 percent to 2.
+    return pl.DataFrame(
+        out,
+        schema_overrides={"value": KPI_FACTS_NORMALIZED.schema["value"]},
+        infer_schema_length=None,
+    ).with_columns(
         pl.lit(None, dtype=pl.Int32).alias("document_id"),
         pl.lit(None, dtype=pl.Int64).alias("document_fact_id"),
         pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
@@ -527,24 +523,22 @@ def run(data: CompanyData) -> pl.DataFrame:
     tables = table_rows(data, defs)
     if not tables.is_empty():
         parts.append(
-            with_anchor_checks(data, defs, tables)
-            .with_columns(
-                (
-                    pl.col("table_index") * 1_000_000
-                    + pl.col("row_index") * 1_000
-                    + pl.col("column_index")
-                )
-                .cast(pl.Int64)
-                .alias("_order")
+            with_anchor_checks(data, defs, tables).select(
+                *_COMMON,
+                pl.col("table_index").alias("_table"),
+                pl.col("row_index").alias("_row"),
+                pl.col("column_index").alias("_column"),
             )
-            .select([*_COMMON, "_order"])
         )
     extracted = extracted_rows(data, defs)
     if not extracted.is_empty():
         parts.append(
-            extracted.with_columns(
-                pl.col("extracted_fact_id").cast(pl.Int64).alias("_order")
-            ).select([*_COMMON, "_order"])
+            extracted.select(
+                *_COMMON,
+                pl.col("extracted_fact_id").alias("_table"),
+                pl.lit(0).alias("_row"),
+                pl.lit(0).alias("_column"),
+            )
         )
     if not parts:
         return KPI_FACTS_NORMALIZED.empty()
@@ -559,6 +553,9 @@ def run(data: CompanyData) -> pl.DataFrame:
                     "extracted_fact_id": pl.Int32,
                     "mapping_id": pl.Int32,
                     "_doc_rank": pl.Int32,
+                    "_table": pl.Int32,
+                    "_row": pl.Int32,
+                    "_column": pl.Int32,
                 }
             )
             for p in parts
@@ -573,31 +570,29 @@ def run(data: CompanyData) -> pl.DataFrame:
             "_doc_rank",
             pl.col("document_id").fill_null(1 << 30),
             # Within one document an anchor that matches XBRL beats one that
-            # does not (see with_anchor_checks), and then
+            # does not (see with_anchor_checks), and then the finer print
+            # wins: a statement in thousands before the summary table's
+            # rounded millions.
             "_miss",
-            # Within one document the finer print wins: a statement in
-            # thousands before the summary table's rounded millions.
             "_scale",
-            "_order",
+            # Then position: table, row and column (an extracted fact's id).
+            "_table",
+            "_row",
+            "_column",
         ]
     ).with_columns(
         (pl.int_range(pl.len()).over(slot) > 0).alias("is_duplicate"),
-        pl.concat_str(
-            [
-                pl.lit("kpi-fact"),
-                pl.col("source"),
-                pl.coalesce(
-                    pl.col("document_fact_id").cast(pl.String),
-                    pl.col("extracted_fact_id").cast(pl.String),
-                ),
-                pl.col("kpi"),
-                pl.col("axis"),
-                pl.col("member"),
-            ],
-            separator="|",
-        )
-        .map_elements(positive_hash, return_dtype=pl.Int64)
-        .alias("id"),
+        abs_hash_expr(
+            "kpi-fact",
+            pl.col("source"),
+            pl.coalesce(
+                pl.col("document_fact_id").cast(pl.String),
+                pl.col("extracted_fact_id").cast(pl.String),
+            ),
+            pl.col("kpi"),
+            pl.col("axis"),
+            pl.col("member"),
+        ).alias("id"),
     )
     out = ranked.join(
         defs.select("kpi", "label", "category", "aggregation", "unit"),

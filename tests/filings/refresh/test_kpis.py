@@ -6,6 +6,8 @@ from decimal import Decimal
 import polars as pl
 
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+from filings.refresh import pipeline
+from filings.refresh.io import schemas
 from filings.refresh.stages.kpis import guidance, normalized, periods
 from filings.refresh.stages.kpis.calendar import resolve
 
@@ -122,6 +124,37 @@ def test_calendar_places_a_52_53_week_quarter_and_its_label():
         12,
         date(2026, 1, 25),
     )
+
+
+def test_a_quarter_before_the_filings_of_a_month_end_year_closes_on_a_month_end():
+    # Microsoft's fiscal year ends on June 30; its releases reach back years
+    # before its first 10-Q, where the quarter end is estimated.
+    cal = _calendar(
+        [
+            {
+                "id": 1,
+                "form_type": "10-K",
+                "fiscal_period_end": "2024-06-30",
+                "fiscal_year": 2024,
+                "fiscal_quarter": 4,
+            },
+            {
+                "id": 2,
+                "form_type": "10-Q",
+                "fiscal_period_end": "2024-09-30",
+                "fiscal_year": 2025,
+                "fiscal_quarter": 1,
+            },
+        ]
+    )
+    assert [cal.period_end_of(2015, q) for q in (1, 2, 3, 4)] == [
+        date(2014, 9, 30),
+        date(2014, 12, 31),
+        date(2015, 3, 31),
+        date(2015, 6, 30),
+    ]
+    # NVIDIA's 52/53-week year ends mid-month: the same day, months earlier.
+    assert _calendar(NVIDIA_FILINGS).period_end_of(2020, 2) == date(2019, 7, 26)
 
 
 def test_resolve_needs_a_span_except_for_a_stock():
@@ -637,6 +670,9 @@ def test_a_missing_first_half_is_the_year_less_the_second():
         (2, Decimal(90), "reported"),
     ]
     assert halves["source_quote"][0].startswith("= FY 2023 = 183")
+    # The year's document, but the first half closes the second quarter.
+    assert halves["source_url"][0] == "https://ir.example.com/h3.pdf"
+    assert halves["period_end"].to_list() == [date(2023, 6, 30), date(2023, 12, 31)]
 
 
 GROWTH = [
@@ -681,3 +717,135 @@ def test_a_yoy_mapping_reads_change_columns_and_no_other_mapping_does():
     )
     out = normalized.run(data)
     assert out.select("kpi", "value").rows() == [("paid_clicks_growth", Decimal(31))]
+
+
+def test_a_failing_kpi_stage_skips_its_group_and_never_the_statements():
+    def broken(data):
+        raise ValueError("a KPI bug")
+
+    stages = [
+        pipeline.Stage(
+            "kpi_facts_normalized", schemas.KPI_FACTS_NORMALIZED, (), broken, "kpi"
+        ),
+        pipeline.Stage(
+            "quarterly_kpis",
+            schemas.QUARTERLY_KPIS,
+            (),
+            lambda data: schemas.QUARTERLY_KPIS.empty(),
+            "kpi",
+        ),
+        pipeline.Stage(
+            "yearly_financials",
+            schemas.YEARLY_FINANCIALS,
+            (),
+            lambda data: schemas.YEARLY_FINANCIALS.empty(),
+        ),
+    ]
+    failed: set[str] = set()
+    results = pipeline.run_stages(company(), stages, failed)
+    assert failed == {"kpi"}
+    assert [r.stage for r in results] == ["yearly_financials"]
+    assert [s.name for s in pipeline.select_stages(["kpi"])] == [
+        "kpi_facts_normalized",
+        "quarterly_kpis",
+        "half_yearly_kpis",
+        "yearly_kpis",
+        "kpi_guidance",
+    ]
+
+
+def test_position_in_a_document_orders_by_table_then_row():
+    # A workbook sheet with more than a thousand rows: its row 1,500 still
+    # comes before the next table's first row.
+    long_sheet = _cell(1, 10, "Free cash flow", "Q3'25", 7, fiscal="Q3 2025")
+    long_sheet["row_index"] = 1_500
+    next_table = _cell(2, 10, "Free cash flow", "Q3'25", 8, fiscal="Q3 2025")
+    next_table.update(table_index=1, row_index=0)
+    out = normalized.run(_data([long_sheet, next_table])).sort("is_duplicate")
+    assert out["value"].to_list() == [Decimal(7), Decimal(8)]
+
+
+def _actual(id, kpi, year, quarter, value):
+    return {
+        "id": id,
+        "company_id": 1,
+        "kpi": kpi,
+        "axis": "",
+        "member": "",
+        "kind": "actual",
+        "fiscal_year": year,
+        "fiscal_quarter": quarter,
+        "value": value,
+        "issued_date": f"{year}-12-31" if year < 2025 else "2026-01-20",
+        "source_url": f"https://ir.example.com/a{id}.pdf",
+        "quote": "free cash flow was",
+        "status": "accepted",
+        "method": "manual",
+    }
+
+
+#: More extracted figures than polars reads to infer a column's type.
+MANY = 120
+
+
+def test_extracted_values_keep_their_digits_past_the_rows_types_are_read_from():
+    facts = [
+        _actual(i, "free_cash_flow", 1900 + i, 1, Decimal(100 + i)) for i in range(MANY)
+    ]
+    facts.append(_actual(MANY, "free_cash_flow", 2025, 1, Decimal("2.35")))
+    out = normalized.run(_data([], extracted=facts))
+    last = out.filter(pl.col("fiscal_year") == 2025).row(0, named=True)
+    assert last["value"] == Decimal("2.35")
+
+
+def test_periods_take_documents_after_many_rows_without_one():
+    # Extracted quarters carry no document; a table's quarter after them does.
+    facts = [_actual(i, "free_cash_flow", 1900 + i, 1, Decimal(i)) for i in range(MANY)]
+    cell = _cell(
+        1, 11, "Paid memberships at end of period", "Q4'25", 300, fiscal="Q4 2025"
+    )
+    data = _data([cell], extracted=facts)
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarterly = periods.run_quarterly(data)
+    data.put("quarterly_kpis", quarterly)
+    yearly = periods.run_yearly(data)
+    for table in (quarterly, yearly):
+        members = table.filter(pl.col("kpi") == "paid_memberships")
+        assert members["document_id"].to_list() == [11]
+
+
+def test_guidance_takes_a_quarter_after_many_issues_for_years():
+    issues = [
+        {
+            **_guidance(i, "2025-01-20", None, None),
+            "fiscal_year": 1900 + i,
+            "fiscal_quarter": None,
+            "value": Decimal(i),
+        }
+        for i in range(MANY)
+    ]
+    issues.append(_guidance(MANY, "2025-10-21", Decimal(1), Decimal(2)))
+    out = guidance.run(_data([], extracted=issues))
+    assert out.height == MANY + 1
+    assert out.filter(pl.col("fiscal_quarter").is_not_null()).height == 1
+
+
+def test_a_balance_guided_for_the_year_is_resulted_by_its_year_end_print():
+    members = _cell(
+        1, 11, "Paid memberships at end of period", "Q4'25", 301, fiscal="Q4 2025"
+    )
+    outlook = {
+        **_guidance(1, "2025-07-20", None, None),
+        "kpi": "paid_memberships",
+        "fiscal_quarter": None,
+        "value": Decimal(300),
+    }
+    # Hand-entered after the result was published: never the latest issue.
+    late = {**outlook, "id": 2, "issued_date": "2026-02-01", "value": Decimal(1)}
+    data = _data([members], extracted=[outlook, late])
+    data.put("kpi_facts_normalized", normalized.run(data))
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    data.put("yearly_kpis", periods.run_yearly(data))
+    out = guidance.run(data).sort("issued_date")
+    assert out["actual"].to_list() == [301, 301]
+    assert out["is_latest"].to_list() == [True, False]
