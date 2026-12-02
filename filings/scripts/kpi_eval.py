@@ -79,26 +79,30 @@ import logging
 import os
 import sys
 from collections import Counter, defaultdict
+from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Optional, Sequence
+from typing import Any, Collection, Optional, Sequence
 
 import asyncpg
 from dotenv import load_dotenv
 
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
+from filings.fiscal_periods import FiscalCalendar
 from filings.kpis import llm
 from filings.kpis.grounding import SCALES, value_in_units
-from filings.kpis.proposals import Candidate, candidates, reported_period
+from filings.kpis.proposals import Candidate, Series, candidates, covered_kpis
 from filings.refresh.io import db
 from filings.scripts.kpi_propose import (
-    _corroborating,
     calendar_of,
+    names_of,
     series_of,
     specs_of,
     table_forecasts,
     table_results,
+    table_values,
 )
 
 logger = logging.getLogger(__name__)
@@ -203,16 +207,21 @@ def score(
     """(right, wrong proposals, missed facts) for one document.
 
     Two proposals of one fact count once; an optional fact is neither a
-    hit nor a miss, and a proposal of it is not wrong.
+    hit nor a miss, and a proposal of it is not wrong. A proposal that
+    states several facts (a stock's balance listed for Q4 and for the year)
+    finds a required one it has not found yet before any other, whatever
+    order the golden file lists them in.
     """
     found: set[int] = set()
     wrong = []
     for candidate in kept:
-        hit = next((i for i, f in enumerate(facts) if matches(candidate, f)), None)
-        if hit is None:
+        hits = [i for i, f in enumerate(facts) if matches(candidate, f)]
+        if not hits:
             wrong.append(candidate)
-        else:
-            found.add(hit)
+            continue
+        found.add(
+            min(hits, key=lambda i: (i in found, bool(facts[i].get("optional")), i))
+        )
     required = [i for i, f in enumerate(facts) if not f.get("optional")]
     right = sum(1 for i in required if i in found)
     missed = [facts[i] for i in required if i not in found]
@@ -308,6 +317,60 @@ def compare(base: dict[str, Any], run: dict[str, Any]) -> list[str]:
     return lines
 
 
+@dataclass(frozen=True)
+class Company:
+    """What every document of one company is scored with, read once."""
+
+    name: Optional[str]
+    aliases: list[str]
+    specs: list[llm.KpiSpec]
+    categories: dict[str, str]
+    calendar: Optional[FiscalCalendar]
+    series: Series
+    #: The results tables print (:func:`table_values`).
+    known: dict[tuple, Decimal]
+    #: Per document URL, the guidance its forecast columns print.
+    forecasts: dict[str, frozenset[tuple[str, int, Optional[int]]]]
+
+
+async def company_of(conn: asyncpg.Connection, company_id: int) -> Company:
+    name, aliases = await names_of(conn, company_id)
+    categories = {
+        r["kpi"]: r["category"]
+        for r in await conn.fetch(
+            "SELECT DISTINCT ON (kpi) kpi, category FROM kpi_definitions "
+            "WHERE company_id IN (0, $1) ORDER BY kpi, company_id DESC",
+            company_id,
+        )
+    }
+    return Company(
+        name,
+        aliases,
+        await specs_of(conn, company_id),
+        categories,
+        await calendar_of(conn, company_id),
+        await series_of(conn, company_id),
+        await table_values(conn, company_id),
+        await table_forecasts(conn, company_id),
+    )
+
+
+def _excluded(
+    fact: Fact,
+    covered: frozenset[str],
+    printed: Collection[tuple],
+    forecast: Collection[tuple],
+) -> bool:
+    """A golden fact production never keeps: a table's result or guidance.
+
+    These mirror what :func:`filings.kpis.proposals.candidates` drops as
+    :data:`~filings.kpis.proposals.TABLE_PRINTS`.
+    """
+    if fact["kind"] == "actual":
+        return fact["kpi"] in covered or golden_key(fact) in printed
+    return fact["kind"] == "guidance" and golden_key(fact) in forecast
+
+
 async def run(args: argparse.Namespace) -> int:
     documents = _read(GOLDEN / "documents.csv")
     facts_by_url: dict[str, list[Fact]] = defaultdict(list)
@@ -320,7 +383,6 @@ async def run(args: argparse.Namespace) -> int:
     # One company's documents after another, as kpi_propose reads them: its
     # requests share their opening, which the server can then reuse.
     documents.sort(key=lambda d: int(d["company_id"]))
-    conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     store = BlobStore()
     model = args.model or os.getenv("KPI_LLM_MODEL") or "local"
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
@@ -329,6 +391,8 @@ async def run(args: argparse.Namespace) -> int:
     errors: dict[str, Counter[str]] = defaultdict(Counter)
     outcomes: list[dict[str, str]] = []
     stats: dict[str, int] = {}
+    companies: dict[int, Company] = {}
+    conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     try:
         for doc in documents:
             company_id = int(doc["company_id"])
@@ -346,63 +410,41 @@ async def run(args: argparse.Namespace) -> int:
             if row is None or data is None:
                 print(f"NOT STORED: {doc['source_url']}", file=sys.stderr)
                 continue
-            name = await conn.fetchval(
-                "SELECT name FROM companies WHERE id = $1", company_id
-            )
-            aliases = [
-                r["ticker"]
-                for r in await conn.fetch(
-                    "SELECT ticker FROM tickers WHERE company_id = $1", company_id
-                )
-            ]
+            if company_id not in companies:
+                companies[company_id] = await company_of(conn, company_id)
+            company = companies[company_id]
+            categories = company.categories
             wanted = set(doc["kpis"].split(";")) if doc["kpis"] else None
-            specs = await specs_of(conn, company_id, wanted)
+            specs = [s for s in company.specs if wanted is None or s.kpi in wanted]
             units = {spec.kpi: spec.unit for spec in specs}
-            categories = {
-                r["kpi"]: r["category"]
-                for r in await conn.fetch(
-                    "SELECT DISTINCT ON (kpi) kpi, category FROM kpi_definitions "
-                    "WHERE company_id IN (0, $1) ORDER BY kpi, company_id DESC",
-                    company_id,
-                )
-            }
-            calendar = await calendar_of(conn, company_id)
-            series = await series_of(conn, company_id)
+            published: date = row["published_date"]
             tables: frozenset[tuple[str, int, int]] = frozenset()
-            covered: set[str] = set()
-            known = await _corroborating(conn, company_id)
-            printed: frozenset[tuple] = frozenset()
-            forecast: frozenset[tuple] = frozenset()
+            covered: frozenset[str] = frozenset()
+            printed: Collection[tuple] = frozenset()
+            forecast: Collection[tuple] = frozenset()
             if args.production:
-                printed = frozenset(known)
-                forecast = (await table_forecasts(conn, company_id)).get(
-                    doc["source_url"], frozenset()
-                )
-                tables = table_results(known)
-                reported = reported_period(calendar, row["published_date"])
-                covered = {
-                    kpi
-                    for kpi, year, quarter in tables
-                    if reported and (year, quarter) == reported[:2]
-                }
+                printed = company.known.keys()
+                forecast = company.forecasts.get(doc["source_url"], frozenset())
+                tables = table_results(company.known)
+                covered = covered_kpis(company.calendar, published, tables)
             full_text = document_text(data, row["content_type"])
             found = await asyncio.to_thread(
                 candidates,
                 ask,
-                name,
+                company.name,
                 specs,
-                row["published_date"],
+                published,
                 full_text,
-                calendar,
+                company.calendar,
                 stats,
                 tables,
-                series,
-                aliases=aliases,
+                company.series,
+                aliases=company.aliases,
                 verify=not args.no_verify,
                 printed=printed,
                 forecast=forecast,
             )
-            shown = llm.snippets(full_text, specs, frozenset(covered))
+            shown = llm.snippets(full_text, specs, covered)
             kept = [c for c in found if not c.dropped]
             stocks = {spec.kpi for spec in specs if spec.aggregation == "stock"}
             facts = [
@@ -411,13 +453,13 @@ async def run(args: argparse.Namespace) -> int:
                 # A result a table prints is the table's: production never
                 # asks for it, or drops it before the verifier. So is
                 # guidance the document's own forecast column prints.
-                if not (
-                    f["kind"] == "actual"
-                    and (f["kpi"] in covered or golden_key(f) in printed)
-                )
-                and not (f["kind"] == "guidance" and golden_key(f) in forecast)
+                if not _excluded(f, covered, printed, forecast)
             ]
             right, wrong, missed = score(kept, facts)
+            why_missed = [
+                missed_kind(f, found, shown, units.get(f["kpi"]) == "percent")
+                for f in missed
+            ]
             url = doc["source_url"]
             doc_type = f"type: {row['document_type']}"
             slices: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
@@ -425,7 +467,7 @@ async def run(args: argparse.Namespace) -> int:
                 group = group_of(c.proposal.kpi, c.proposal.kind, categories)
                 slices[group]["kept"] += 1
                 slices[group]["wrong"] += c in wrong
-                if corroborated(c, known):
+                if corroborated(c, company.known):
                     slices[group]["auto"] += 1
                     slices[group]["auto_wrong"] += c in wrong
             for c in wrong:
@@ -453,7 +495,7 @@ async def run(args: argparse.Namespace) -> int:
                 group = group_of(f["kpi"], f["kind"], categories)
                 slices[group]["golden"] += 1
                 if f in missed:
-                    kind = missed_kind(f, found, shown, units[f["kpi"]] == "percent")
+                    kind = why_missed[missed.index(f)]
                     errors[doc["split"]][f"missed: {kind.split(':')[0]}"] += 1
                     status = f"missed: {kind}"
                     slices[group]["unshown"] += kind == "not shown"
@@ -498,8 +540,7 @@ async def run(args: argparse.Namespace) -> int:
                         f"   [{mark}] {p.kind} {p.kpi} FY{p.fiscal_year} "
                         f'{period_of(c)} {amount} <{p.measure}> "{p.quote[:100]}"'
                     )
-                for f in missed:
-                    kind = missed_kind(f, found, shown, units[f["kpi"]] == "percent")
+                for f, kind in zip(missed, why_missed):
                     print(
                         f"   [MISSED: {kind}] {f['kind']} {f['kpi']} "
                         f"FY{f['fiscal_year']} {f['period']} {_fact_amount(f)}"
