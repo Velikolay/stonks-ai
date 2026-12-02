@@ -424,24 +424,36 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
 
 
 def _place(table: _Element) -> list[list[_Placed]]:
-    """Cells of each row at their physical column, spans honoured."""
+    """Cells of each row at their physical column, spans honoured.
+
+    A rowspan covers the rows below it whatever they print: a cell whose
+    colspan runs over the covered slot (a malformed table) does not carry
+    the rowspan into a later row.
+    """
     out: list[list[_Placed]] = []
     pending: dict[int, tuple[int, _Placed]] = {}  # column -> (rows left, cell)
+
+    def count_down(start: int) -> _Placed:
+        left, cell = pending[start]
+        if left <= 1:
+            del pending[start]
+        else:
+            pending[start] = (left - 1, cell)
+        return cell
+
     for tr in table.iter("tr"):
         if tr.getparent() is not None and _owning_table(tr) is not table:
             continue
         row: list[_Placed] = []
         col = 0
+        due = set(pending)
 
         def take_pending() -> None:
             nonlocal col
             while col in pending:
-                left, cell = pending[col]
+                due.discard(col)
+                cell = count_down(col)
                 row.append(_Placed(col, cell.span, cell.text, cell.td))
-                if left <= 1:
-                    del pending[col]
-                else:
-                    pending[col] = (left - 1, cell)
                 col += cell.span
 
         for td in tr:
@@ -457,13 +469,13 @@ def _place(table: _Element) -> list[list[_Placed]]:
             col += span
         take_pending()
         # Rowspans that start beyond this row's own cells.
-        for start in sorted(c for c in pending if c >= col):
-            left, cell = pending[start]
+        for start in sorted(c for c in due if c >= col):
+            cell = count_down(start)
             row.append(_Placed(start, cell.span, cell.text, cell.td))
-            if left <= 1:
-                del pending[start]
-            else:
-                pending[start] = (left - 1, cell)
+        # Rowspans a wider cell of this row ran over.
+        for start in due:
+            if start < col:
+                count_down(start)
         out.append(row)
     return out
 

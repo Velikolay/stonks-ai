@@ -473,6 +473,24 @@ def test_layout_tables_and_images_yield_no_cells():
     assert html_grids("<html><body><img src='a.jpg'></body></html>") == []
 
 
+def test_a_rowspan_run_over_by_a_wider_cell_ends_with_its_rows():
+    # The section row's colspan covers the slot the header's rowspan holds;
+    # the header must not reappear in the first body row and shift it.
+    html = """
+    <table>
+    <tr><td></td><td rowspan="2">Q3 2026</td><td>Q3 2025</td></tr>
+    <tr><td colspan="3">Segment results</td></tr>
+    <tr><td>Revenue</td><td>5</td><td>4</td></tr>
+    <tr><td>Cost</td><td>3</td><td>2</td></tr>
+    </table>"""
+    assert html_grids(html)[0].rows[2:] == [["Revenue", "5", "4"], ["Cost", "3", "2"]]
+    revenue = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [(c.value, c.fiscal_label) for c in revenue] == [
+        (Decimal(5), "Q3 2026"),
+        (Decimal(4), "Q3 2025"),
+    ]
+
+
 def test_a_malformed_length_in_a_style_does_not_stop_the_document():
     html = """
     <table><tr><td></td><td>2025</td></tr>
