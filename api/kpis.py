@@ -103,6 +103,9 @@ class GuidanceIssue(BaseModel):
     point: Optional[float]
     actual: Optional[float]
     is_latest: bool
+    #: "table" for a forecast column a table printed, "extracted" for a
+    #: figure read from prose.
+    source: Optional[str]
     source_url: str
     source_quote: str
     source_link: str
@@ -205,6 +208,7 @@ async def get_guidance(
             point=_float(r["point"]),
             actual=_float(r["actual"]),
             is_latest=r["is_latest"],
+            source=r.get("source"),
             source_url=r["source_url"],
             source_quote=r["source_quote"],
             source_link=source_link(r["source_url"], r["source_quote"]),

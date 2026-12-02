@@ -70,3 +70,34 @@ def test_an_unknown_granularity_is_rejected_before_any_query():
     response = client.get("/kpis/", params={"ticker": "NFLX", "granularity": "weekly"})
     assert response.status_code == 400
     db.kpis.get_kpis.assert_not_awaited()
+
+
+def test_a_guidance_issue_says_whether_a_table_printed_it():
+    client, db = _client([])
+    db.kpis.get_guidance = AsyncMock(
+        return_value=[
+            {
+                "kpi": "revenue",
+                "label": "Revenue",
+                "unit": "usd",
+                "axis": "",
+                "member": "",
+                "fiscal_year": 2021,
+                "fiscal_quarter": 4,
+                "issued_date": date(2021, 10, 19),
+                "low": None,
+                "high": None,
+                "point": Decimal("7712000000"),
+                "actual": None,
+                "is_latest": True,
+                "source": "table",
+                "source_url": "https://sec.gov/l.htm",
+                "source_quote": "Revenues | Q4'21 Forecast | 7,712",
+            }
+        ]
+    )
+    response = client.get("/kpis/guidance", params={"ticker": "NFLX"})
+    assert response.status_code == 200
+    (issue,) = response.json()
+    assert issue["source"] == "table"
+    assert issue["point"] == 7712000000

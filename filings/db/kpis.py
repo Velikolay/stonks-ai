@@ -73,7 +73,7 @@ class KpisOperationsAsync:
     ) -> list[dict[str, Any]]:
         sql = (
             "SELECT kpi, label, unit, axis, member, fiscal_year, fiscal_quarter, "
-            "issued_date, low, high, point, actual, is_latest, source_url, "
+            "issued_date, low, high, point, actual, is_latest, source, source_url, "
             "source_quote FROM kpi_guidance WHERE company_id = :company_id"
         )
         params: dict[str, Any] = {"company_id": company_id}
