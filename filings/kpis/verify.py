@@ -268,7 +268,7 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
     if spec.matches(subject):
         return True
     # "API tokens processed by Gemini models per minute".
-    if clauses._stems(spec.label) <= clauses._stems(subject):
+    if clauses.stems(spec.label) <= clauses.stems(subject):
         return True
     # "net income of Broadcom" under a "Non-GAAP Results" heading.
     return llm.is_non_gaap(spec) and spec.matches(f"non-GAAP {subject}")
@@ -370,7 +370,9 @@ def verify(
 ) -> Optional[str]:
     """Why the model, asked again about this one number, rejects it, or None.
 
-    A request that fails rejects nothing: the checks already passed.
+    A request that fails rejects nothing: the checks already passed. Nor
+    does an answer that is no JSON object ("null", a list), which a server
+    that ignores the schema can return and the cache then keeps.
     """
     counts = stats if stats is not None else {}
     counts["verified"] = counts.get("verified", 0) + 1
@@ -379,6 +381,8 @@ def verify(
             prompt(company, proposal, spec, full_text, document_period), SCHEMA
         )
     except Exception:  # noqa: BLE001
+        answer = None
+    if not isinstance(answer, dict):
         counts["failed"] = counts.get("failed", 0) + 1
         return None
     pos = full_text.find(proposal.quote)

@@ -257,6 +257,25 @@ def test_a_failed_request_rejects_nothing():
     assert stats == {"verified": 1, "failed": 1}
 
 
+def test_an_answer_that_is_no_object_rejects_nothing():
+    # A server that ignores the schema can answer "null" or a list, and the
+    # cache then keeps it: the run goes on and the fact is kept.
+    quote = "Revenue was $5 million."
+    for answer in (None, [], "the figure"):
+        stats: dict[str, int] = {}
+        why = verify.verify(
+            lambda text, schema: answer,
+            "Acme",
+            _fact(quote, "5"),
+            REVENUE,
+            quote,
+            "Q3",
+            stats,
+        )
+        assert why is None
+        assert stats == {"verified": 1, "failed": 1}
+
+
 def test_an_objection_names_the_verifier():
     quote = "Revenue for this segment was $5 million."
     why = verify.verify(

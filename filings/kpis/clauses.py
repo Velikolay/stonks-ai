@@ -24,6 +24,8 @@ figure:
   cards" is not customers).
 - :func:`a_change`: an amount after "increased" or "rose" is a change, not
   the level.
+- :func:`restated_measure`: "constant currency revenues", "revenues,
+  excluding hedging effect" restate the KPI another way.
 - :func:`year_as_quarter`: a sentence that names a year and no quarter
   ("During the year ended December 31, 2019") is no quarter's figure.
 
@@ -46,6 +48,8 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from decimal import Decimal
+from functools import lru_cache
 from typing import Optional, Sequence
 
 from . import llm
@@ -130,15 +134,16 @@ _AS_EXPECTED = re.compile(
     r"outlook|expectations?|projections?|targets?)\b",
     re.I,
 )
-_NOT_A_PERIOD = re.compile(
-    r"trailing[ -](twelve|12)[ -]months?|\bTTM\b|\bLTM\b|(last|past) (twelve|12) "
-    r"months|annuali[sz]ed|run[ -]rate|"
-    r"since (launch|inception)|cumulative(ly)?\b",
-    re.I,
-)
+#: A balance's wording for no fiscal period: "in the last 12 months".
 _LAST_TWELVE = re.compile(
     r"trailing[ -](twelve|12)[ -]months?|\bTTM\b|\bLTM\b|"
     r"(last|past) (twelve|12) months",
+    re.I,
+)
+#: A flow's: the last twelve months, an annualized figure, a run rate.
+_NOT_A_PERIOD = re.compile(
+    rf"{_LAST_TWELVE.pattern}|annuali[sz]ed|run[ -]rate|"
+    r"since (launch|inception)|cumulative(ly)?\b",
     re.I,
 )
 #: Words of a mention's own phrase that set its basis.
@@ -147,12 +152,22 @@ _BASIS_WORDS = {"non-gaap": "non-gaap", "adjusted": "non-gaap", "gaap": "gaap"}
 _STATED_BASIS = re.compile(r"\bon an? (non-)?gaap\b|\((non-)?gaap\)", re.I)
 
 
+def _stated(match: re.Match[str]) -> str:
+    """The basis a :data:`_STATED_BASIS` match states."""
+    return "non-gaap" if match.group(1) or match.group(2) else "gaap"
+
+
 #: A verb with a hyphenated prefix: "over-forecasted", "under-delivered".
 _PREFIXED_VERB = re.compile(r"^(?:over|under|re|out|mis)-[a-z]+(?:ed|ing)$")
 
 
 def _tokens_before(text: str, at: int) -> list[str]:
     return [m.group() for m in _TOKEN.finditer(text[:at])]
+
+
+def _bare(token: str) -> str:
+    """A token as the word lists hold it: "Moody's" -> "moody", "U.S." -> "u.s"."""
+    return token.lower().rstrip(".").removesuffix("'s").removesuffix("’s")
 
 
 def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
@@ -166,7 +181,7 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
     "U.S.", "Lending").
     """
     for token in reversed(_tokens_before(text, start)):
-        bare = token.lower().rstrip(".").removesuffix("'s").removesuffix("’s")
+        bare = _bare(token)
         if _STOP.search(token):
             return None
         if token[:1].isupper() and bare in _MEASURE_WORDS:
@@ -222,6 +237,13 @@ def _qualifier_after(text: str, end: int, allowed: frozenset[str]) -> Optional[s
     return word
 
 
+#: Words of a company's legal name: "Moody’s Corporation revenue" is the
+#: whole company's.
+_LEGAL_FORMS = frozenset(
+    "corporation incorporated company inc corp holdings limited ltd plc".split()
+)
+
+
 def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     """The company's name and the KPI's label: words that never make a part.
 
@@ -235,19 +257,12 @@ def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     )
 
 
-#: Words of a company's legal name: "Moody’s Corporation revenue" is the
-#: whole company's.
-_LEGAL_FORMS = frozenset(
-    "corporation incorporated company inc corp holdings limited ltd plc".split()
-)
-
-
 _BULLETS = "•●○▪■◦"
 _SUB_BULLETS = "○▪◦"
-#: Heading words that say where a section is, not which part it covers.
 #: The longest bullet the heading search passes over.
 _BULLET_REACH = 400
 
+#: Heading words that say where a section is, not which part it covers.
 HEADING_WORDS = frozenset(
     """
     results highlights financial financials summary outlook overview guidance
@@ -357,7 +372,7 @@ STATEMENT_WORDS = frozenset(
 
 def _heading_part(heading: str, allowed: frozenset[str]) -> Optional[str]:
     for word in heading.split():
-        bare = word.lower().rstrip(".").removesuffix("'s").removesuffix("’s")
+        bare = _bare(word)
         if (
             bare in NEUTRAL
             or bare in allowed
@@ -380,10 +395,17 @@ _SEGMENT_BULLET = re.compile(
 
 
 def _number_at(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[int]:
+    """Where the quote prints the proposal's number (its low end for a range)."""
     amount = proposal.value if proposal.value is not None else proposal.low
     if amount is None:
         return None
-    found = locate(amount, proposal.scale, proposal.quote, spec.unit == "percent")
+    return _position(amount, proposal.scale, proposal.quote, spec.unit == "percent")
+
+
+@lru_cache(maxsize=1024)
+def _position(amount: Decimal, scale: str, quote: str, percent: bool) -> Optional[int]:
+    # Every check of a proposal looks for its number: locate it once.
+    found = locate(amount, scale, quote, percent)
     return found[0] if found else None
 
 
@@ -504,8 +526,8 @@ def not_a_period(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     if at is None:
         return None
     quote = proposal.quote
-    clause = _comma_clause(quote, at)
     offset = _clause_start(quote, at)
+    clause = _comma_clause(quote, at)
     lo, hi = max(0, at - offset - _WINDOW), at - offset + _WINDOW
     window = clause[lo:hi]
     pattern = _NOT_A_PERIOD if spec.aggregation == "flow" else _LAST_TWELVE
@@ -673,14 +695,13 @@ def wrong_basis(
     basis = _basis_in(printed_after.group()) if printed_after else _basis_in(phrase)
     if not basis:
         for match in _STATED_BASIS.finditer(_comma_clause(quote, at)):
-            basis.add("non-gaap" if match.group(1) or match.group(2) else "gaap")
+            basis.add(_stated(match))
     if not basis:
         # "• On a non-GAAP basis, operating income was $103 million ... . Net
         # income was $88 million": the bullet's basis holds for its sentences.
         stated = list(_STATED_BASIS.finditer(where.carry))
         if stated:
-            last = stated[-1]
-            basis = {"non-gaap" if last.group(1) or last.group(2) else "gaap"}
+            basis = {_stated(stated[-1])}
     if not basis:
         basis = _basis_in(where.heading)
     noun = _MEASURE.search(phrase)
@@ -844,7 +865,7 @@ def year_to_date(
             return "a six-month figure"
     before = quote[:at]
     if after_mention:
-        mentions = [m for m in spec.spans(before) if m[1] <= at]
+        mentions = spec.spans(before)
         if not mentions:
             return None
         before = before[mentions[-1][1] :]
@@ -903,7 +924,7 @@ def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional
     first = re.sub(r"[^a-z]", "", words[0].lower())
     if (
         spec.matches(noun)
-        or _stems(noun) & _stems(spec.label)
+        or stems(noun) & stems(spec.label)
         or first in _label_words(spec.label)
     ):
         # "137 million total" for Total Streaming Memberships.
@@ -913,7 +934,7 @@ def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional
     return f'counts "{noun}"'
 
 
-def _stems(text: str) -> set[str]:
+def stems(text: str) -> set[str]:
     """Content words, singular: "Monthly Active Users" -> {monthly, active, user}.
 
     A membership is its member: "44 million members" counts Total Streaming

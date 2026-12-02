@@ -68,9 +68,9 @@ def printed_by_table(
     None. A half year has no key of its own there, so a half is never taken
     for the year a table prints.
     """
-    key = (proposal.kpi, proposal.fiscal_year, proposal.fiscal_quarter)
     if proposal.fiscal_half:
         return False
+    key = (proposal.kpi, proposal.fiscal_year, proposal.fiscal_quarter)
     return key in (printed if proposal.kind == "actual" else forecast)
 
 
@@ -108,16 +108,35 @@ def reported_period(
     return best
 
 
+def covered_kpis(
+    calendar: Optional[FiscalCalendar],
+    published: date,
+    table_results: Collection[tuple[str, int, int]],
+) -> frozenset[str]:
+    """The KPIs whose result a table prints for the quarter the document
+    published on ``published`` reports on."""
+    reported = reported_period(calendar, published)
+    if reported is None:
+        return frozenset()
+    return frozenset(
+        kpi for kpi, year, quarter in table_results if (year, quarter) == reported[:2]
+    )
+
+
+def _closing_quarter(proposal: llm.Proposal) -> int:
+    """The quarter the proposal's period ends with: a half's second, a year's Q4."""
+    if proposal.fiscal_quarter:
+        return proposal.fiscal_quarter
+    return 2 * proposal.fiscal_half if proposal.fiscal_half else 4
+
+
 def period_end(
     calendar: Optional[FiscalCalendar], proposal: llm.Proposal
 ) -> Optional[date]:
     """The day a proposal's period ends, when the calendar knows it."""
     if calendar is None:
         return None
-    quarter = proposal.fiscal_quarter or (
-        2 * proposal.fiscal_half if proposal.fiscal_half else 4
-    )
-    return calendar.period_end_of(proposal.fiscal_year, quarter)
+    return calendar.period_end_of(proposal.fiscal_year, _closing_quarter(proposal))
 
 
 def period_problem(
@@ -136,10 +155,7 @@ def period_problem(
 
 def quarter_order(proposal: llm.Proposal) -> int:
     """Where the proposal's period ends on the quarterly timeline."""
-    quarter = proposal.fiscal_quarter or (
-        2 * proposal.fiscal_half if proposal.fiscal_half else 4
-    )
-    return proposal.fiscal_year * 4 + quarter - 1
+    return proposal.fiscal_year * 4 + _closing_quarter(proposal) - 1
 
 
 def implausible(
@@ -187,16 +203,9 @@ def check(
         proposal = replace(proposal, scale="units")
     percent = spec.unit == "percent"
     amounts = (proposal.value, proposal.low, proposal.high)
-    why = grounded(proposal.quote, full_text, amounts, proposal.scale, percent)
-    where = clauses.setting(full_text, proposal.quote)
-    if why is None and not llm.names_kpi(spec, proposal.quote, where.section):
-        why = f"quote does not name the KPI ({spec.pattern})"
-    if why is None:
-        why = period_problem(calendar, proposal, published)
-    if why is None:
-        why = clauses.half_not_stated(proposal, full_text)
-    if why is None:
-        why = clauses.problem(proposal, spec, company, others, where)
+    why = _sentence_problem(
+        proposal, spec, full_text, published, calendar, company, others
+    )
     if why is not None:
         return Candidate(proposal, None, None, None, why)
     # The quote's own number and scale, not the model's.
@@ -212,6 +221,31 @@ def check(
     if why is not None:
         return Candidate(proposal, None, None, None, why)
     return Candidate(proposal, value, low, high, None)
+
+
+def _sentence_problem(
+    proposal: llm.Proposal,
+    spec: llm.KpiSpec,
+    full_text: str,
+    published: date,
+    calendar: Optional[FiscalCalendar],
+    company: str,
+    others: Sequence[llm.KpiSpec],
+) -> Optional[str]:
+    """The first of checks 1 to 4 the proposal fails, or None."""
+    percent = spec.unit == "percent"
+    amounts = (proposal.value, proposal.low, proposal.high)
+    why = grounded(proposal.quote, full_text, amounts, proposal.scale, percent)
+    if why is not None:
+        return why
+    where = clauses.setting(full_text, proposal.quote)
+    if not llm.names_kpi(spec, proposal.quote, where.section):
+        return f"quote does not name the KPI ({spec.pattern})"
+    return (
+        period_problem(calendar, proposal, published)
+        or clauses.half_not_stated(proposal, full_text)
+        or clauses.problem(proposal, spec, company, others, where)
+    )
 
 
 def with_prior() -> bool:
@@ -255,11 +289,7 @@ def candidates(
     """
     asking = verifier.enabled() if verify is None else verify
     reported = reported_period(calendar, published)
-    covered = frozenset(
-        kpi
-        for kpi, year, quarter in table_results
-        if reported and (year, quarter) == reported[:2]
-    )
+    covered = covered_kpis(calendar, published, table_results)
     document_period = (
         f"fiscal {reported[0]} Q{reported[1]}, the quarter ended "
         f"{reported[2]:%B %-d, %Y}"
