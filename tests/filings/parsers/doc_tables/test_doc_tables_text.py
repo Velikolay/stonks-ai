@@ -156,3 +156,14 @@ def test_a_text_exhibit_yields_document_facts():
         b"<html><body><table><tr><td>Revenue</td><td>5</td></tr></table></body></html>"
     )
     assert document_cells(html, "text") == document_cells(html, "html")
+
+
+def test_a_windows_1252_exhibit_keeps_its_quotes():
+    from filings.parsers.doc_tables.html import html_grids
+
+    data = (
+        "<html><body><table><tr><td>Members’ net revenue</td><td>1,234</td></tr>"
+        "<tr><td>Total</td><td>2,345</td></tr></table></body></html>"
+    ).encode("cp1252")
+    (grid,) = html_grids(data)
+    assert "Members’ net revenue" in str(grid)

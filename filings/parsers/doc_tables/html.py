@@ -30,6 +30,8 @@ from typing import Iterator, Optional
 from lxml import html as lxml_html
 from lxml.etree import _Element
 
+from filings.documents.text import decode
+
 from . import Grid
 from .cells import scale_in
 from .values import is_year, parse_value, split_footnote
@@ -81,7 +83,7 @@ _NOT_TITLE = re.compile(
 def html_grids(html: str | bytes) -> list[Grid]:
     """Every ``<table>`` of the document as a grid, in document order."""
     if isinstance(html, bytes):
-        html = html.decode("utf-8", errors="replace")
+        html = decode(html)
     if not html.strip() or "<table" not in html.lower():
         return []
     # lxml rejects a str with an XML encoding declaration.

@@ -36,6 +36,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from filings.documents.text import decode
+
 from . import Grid
 from .headers import has_period_words
 
@@ -279,7 +281,7 @@ def _joined(parts: list[str]) -> str:
 def text_grids(data: str | bytes) -> list[Grid]:
     """Every space-aligned table of a plain-text document as a grid."""
     if isinstance(data, bytes):
-        data = data.decode("utf-8", errors="replace")
+        data = decode(data)
     raw = ["" if _SGML_TAG.match(ln) else ln for ln in data.splitlines()]
     lines = [_line(ln) for ln in raw]
     grids: list[Grid] = []
