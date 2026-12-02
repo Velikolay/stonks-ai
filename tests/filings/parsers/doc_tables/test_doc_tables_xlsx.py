@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 from filings.parsers.doc_tables import document_cells, grid_cells, xlsx_grids
+from filings.parsers.doc_tables.xlsx import _decimal
 
 _MAIN = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"'
 _REL = 'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"'
@@ -122,6 +123,13 @@ def test_workbook_cells():
 def test_same_bytes_same_cells():
     data = _workbook()
     assert document_cells(data, "xlsx") == document_cells(data, "xlsx")
+
+
+def test_a_number_past_28_digits_does_not_stop_the_workbook():
+    # Excel's 15 digits of 1.2345678901234567E+30 cannot be written out as an
+    # integer at Decimal's default precision.
+    assert _decimal("1.2345678901234567E+30") == Decimal("1.23456789012346E+30")
+    assert _decimal("12345678901234567") == Decimal(12345678901234600)
 
 
 def test_not_a_workbook_part_is_ignored():

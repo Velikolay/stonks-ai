@@ -221,6 +221,30 @@ def test_footnote_marks_are_never_values():
     assert [c.value for c in net] == [Decimal(1128)]
 
 
+def test_letter_and_listed_superscript_marks_leave_label_and_value():
+    # S&P Global prints letter marks as <sup>(a)</sup>, Walmart lists two
+    # marks in one superscript. Neither stays in the label ("Operating
+    # margin a"), and a marked value is still read.
+    html = """
+    <table>
+    <tr><td></td><td>2025</td><td>2024</td></tr>
+    <tr><td>Operating margin<sup>(a)</sup></td><td>45<sup>(b)</sup></td>
+        <td>44</td></tr>
+    <tr><td>Comp sales (ex. fuel)<sup>1,2</sup></td><td>6.4<sup>3</sup></td>
+        <td>5.1</td></tr>
+    <tr><td>Revenue<sup>c</sup></td><td>900</td><td>800<sup>d</sup></td></tr>
+    </table>"""
+    cells = [(c.row_label, c.value, c.footnote) for c in _cells(html)]
+    assert cells == [
+        ("Operating margin", Decimal(45), "b"),
+        ("Operating margin", Decimal(44), "a"),
+        ("Comp sales (ex. fuel)", Decimal("6.4"), "3"),
+        ("Comp sales (ex. fuel)", Decimal("5.1"), "1,2"),
+        ("Revenue", Decimal(900), "c"),
+        ("Revenue", Decimal(800), "d"),
+    ]
+
+
 # Rule 4: scale --------------------------------------------------------------
 
 
@@ -447,6 +471,14 @@ def test_layout_tables_and_images_yield_no_cells():
     assert len(html_grids(html)) == 3
     assert _cells(html) == []
     assert html_grids("<html><body><img src='a.jpg'></body></html>") == []
+
+
+def test_a_malformed_length_in_a_style_does_not_stop_the_document():
+    html = """
+    <table><tr><td></td><td>2025</td></tr>
+    <tr><td style="padding-left:-.pt;margin-left:1.5.2pt">Revenue</td><td>7</td></tr>
+    <tr><td>Cost</td><td>3</td></tr></table>"""
+    assert [c.value for c in _cells(html)] == [Decimal(7), Decimal(3)]
 
 
 def test_nested_layout_table_yields_the_inner_table():

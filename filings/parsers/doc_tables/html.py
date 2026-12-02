@@ -68,7 +68,9 @@ _LEFT_SYMBOL = re.compile(r"^(?:\$|US\$|NT\$|€|£|¥|\(|\(\$|R\$|C\$|A\$)$")
 _RIGHT_SYMBOL = re.compile(
     r"^(?:%|\)|\)%|%\)|pts?\.?|bps|bp|pp|ppts?|x|\*+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾]+)$", re.I
 )
-_LENGTH = re.compile(r"(-?[\d.]+)\s*(pt|px|em|in|%)?")
+#: Footnote marks listed in one superscript: "1,2", "(1, 3)", "a,b".
+_MARK_LIST = re.compile(r"\(?(?:\d{1,2}|[A-Za-z])(?:\s*,\s*(?:\d{1,2}|[A-Za-z]))+\)?")
+_LENGTH = re.compile(r"(-?(?:\d+\.?\d*|\.\d+))\s*(pt|px|em|in|%)?")
 _PAREN_LINE = re.compile(r"^\(.*\)$")
 _NOT_TITLE = re.compile(
     r"^(?:unaudited|subject to reclassification|continued|page \d+|\d+)$", re.I
@@ -268,6 +270,13 @@ def _text(element: _Element) -> str:
 
 
 def _superscript(text: str) -> str:
+    """Superscript text as a footnote mark: "¹", "⁽¹⁾", "⁽a⁾".
+
+    A list of marks ("1,2" beside Walmart's "Comp sales (ex. fuel)", "3,4"
+    after ASML's "Dec 31, 2017") becomes one mark each, "⁽¹⁾⁽²⁾", so it is
+    read as footnotes 1 and 2 rather than left in the label or glued to the
+    year as "20173,4".
+    """
     text = text.strip()
     if not text:
         return ""
@@ -275,6 +284,9 @@ def _superscript(text: str) -> str:
         return text.translate(_SUPERSCRIPT)
     if re.fullmatch(r"\(?[A-Za-z]{1,2}\)?", text):
         return "⁽" + text.strip("()") + "⁾"
+    if _MARK_LIST.fullmatch(text):
+        marks = re.split(r"\s*,\s*", text.strip("()"))
+        return "".join("⁽" + m.translate(_SUPERSCRIPT) + "⁾" for m in marks)
     return text
 
 
@@ -504,7 +516,7 @@ def _points(value: str) -> float:
     match = _LENGTH.match(value.strip())
     if not match:
         return 0.0
-    number = float(match.group(1)) if match.group(1) not in {".", "-"} else 0.0
+    number = float(match.group(1))
     unit = match.group(2) or "px"
     factor = {"pt": 1.0, "px": 0.75, "em": 10.0, "in": 72.0, "%": 0.0}[unit]
     return number * factor

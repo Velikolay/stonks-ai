@@ -188,7 +188,9 @@ def _decimal(text: Optional[str]) -> Optional[Decimal]:
         return None
     if len(number.as_tuple().digits) > 15:
         number = _EXCEL.plus(number)
-        if number == number.to_integral_value():
+        # Past 28 digits an integer cannot be written out in full (the
+        # default precision), so it keeps its exponent.
+        if number == number.to_integral_value() and number.adjusted() < 28:
             number = number.quantize(Decimal(1))
         else:
             number = number.normalize()

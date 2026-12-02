@@ -30,7 +30,15 @@ from .headers import (
     read_period,
     yoy_period,
 )
-from .values import Parsed, currency_in, is_year, normalize, parse_value, split_footnote
+from .values import (
+    SUPERSCRIPT_MARK,
+    Parsed,
+    currency_in,
+    is_year,
+    normalize,
+    parse_value,
+    split_footnote,
+)
 
 _SCALE_WORDS = (
     ("billion", Decimal(1_000_000_000)),
@@ -294,13 +302,16 @@ def _row(i: int, texts: list[str], parsed: list, first: int, level: int) -> _Row
     return _Row(i, label, footnote, level, values, numbers)
 
 
+_SUPERSCRIPTS = re.compile(SUPERSCRIPT_MARK, re.I)
+
+
 def clean_label(text: str) -> tuple[str, Optional[str]]:
     """Row label without trailing ":" and footnote marks, and the marks."""
     text = normalize(text)
     marks: list[str] = []
-    supers = re.findall(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾]+", text)
+    supers = _SUPERSCRIPTS.findall(text)
     if supers:
-        text = normalize(re.sub(r"[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾]+", " ", text))
+        text = normalize(_SUPERSCRIPTS.sub(" ", text))
         _, mark = split_footnote("x" + "".join(supers))
         if mark:
             marks.append(mark)

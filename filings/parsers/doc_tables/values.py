@@ -40,9 +40,14 @@ _DASHES = {
     "none",
 }
 
+#: A superscript footnote mark as :mod:`.html` writes it: digits as
+#: superscript characters ("¹", "⁽²⁾"), a letter between superscript
+#: parentheses ("⁽a⁾", from ``<sup>(a)</sup>`` or ``<sup>a</sup>``).
+SUPERSCRIPT_MARK = r"(?:⁽[a-z]{1,2}⁾|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾])+"
+
 #: A footnote mark at the end of a cell: superscripts, "*", "†", "(1)", "(a)".
 FOOTNOTE_TAIL = re.compile(
-    r"(?:\s*(?:[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾]+|\(\s*[a-z]\s*\)|\(\s*\d{1,2}\s*\)|[*†‡§]+))+$",
+    rf"(?:\s*(?:{SUPERSCRIPT_MARK}|\(\s*[a-z]\s*\)|\(\s*\d{{1,2}}\s*\)|[*†‡§]+))+$",
     re.I,
 )
 
