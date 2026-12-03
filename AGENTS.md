@@ -1445,7 +1445,12 @@ transcripts, remarks, letters, commentary, releases and report pages.
 uses for it), print a number and read as prose, and the model is shown those,
 numbered, each with its candidate KPIs. It answers with a sentence number,
 the KPI, the period and the number; the quote is the sentence itself, so it
-cannot be misquoted. Where a table already prints a KPI for the quarter a
+cannot be misquoted. A non-GAAP KPI is also a candidate where the sentence
+names its GAAP line in a clause put on another basis ("operating income,
+excluding restructuring charges, was", "before special items", "pro
+forma"; `names_kpi` in [llm.py](filings/kpis/llm.py)), whatever words the
+KPI's own pattern lists; "adjusted" and "non-GAAP" stay with the pattern,
+since near another line they are mostly not about it. Where a table already prints a KPI for the quarter a
 document reports on, only its forward-looking sentences are shown: prose can
 add guidance there and nothing else. A bullet looks ahead when the lead-in
 that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of
@@ -1466,7 +1471,13 @@ sentence matches the KPI's `quote_pattern`, a result's period had ended at
 publication and guidance's had not. A figure its own clause calls the
 prior guidance, outlook or range ("higher than the prior guidance range of
 $17.50 to $17.75") is an earlier issue, recorded with the document that
-issued it, and is dropped. What survives is written `proposed`.
+issued it, and is dropped. No check reads a forward-looking word as a
+forecast: a rule that did dropped the prior-year figure beside every
+forecast ("We project an operating margin of 33.2% compared with 28.2% in
+the year ago quarter") and, on the test set, six right results and no
+wrong one. The model says result or guidance, the publication date rules
+out a result for a period not yet ended, and the verifier's `timing` is
+the last word. What survives is written `proposed`.
 Review a proposed row by opening its `source_url` and finding its quote, then
 set `accepted` or `rejected`. Never accept a row whose quote you did not find.
 
@@ -1554,7 +1565,7 @@ cheapest layer that can, in this order:
 | `missed: not shown` | No candidate sentence held the fact | The KPI's `quote_pattern` is too narrow, or a sentence rule (a bullet, an abbreviation, the prose test) cut it wrong |
 | `missed: dropped` | The model proposed it and a check dropped it | That check, with a unit test of the sentence |
 | `wrong: other kpi` | The number is another KPI's fact | A `quote_pattern` too broad |
-| `wrong: second value`, `not a fact` | A part of the KPI ("AWS segment sales"), a forecast taken for a result, a trailing or run-rate figure, the other GAAP basis | A rule in [clauses.py](filings/kpis/clauses.py) when the sentence's words can tell, else an example |
+| `wrong: second value`, `not a fact` | A part of the KPI ("AWS segment sales"), a trailing or run-rate figure, the other GAAP basis | A rule in [clauses.py](filings/kpis/clauses.py) when the sentence's words can tell, else an example |
 | `wrong: period`, `kind`, `sign` | The model misread the sentence | An example |
 | `missed: skipped` | The model saw the sentence and passed | An example, or the KPI's `description` |
 

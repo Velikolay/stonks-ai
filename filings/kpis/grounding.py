@@ -303,7 +303,8 @@ def is_prose(quote: str) -> bool:
     Operating Margin 33.5 %") has a label for every number and still no
     sentence, whatever footnote is stuck to its end. Prose has four words or
     more, more words than numbers, the small words of a sentence (at least
-    one in eight), and never four numbers in a row without one between them.
+    one in eight), and never four numbers in a row without one, or the end
+    of a clause, between them.
     """
     tokens = (quote or "").split()
     words = [t for t in tokens if re.search(r"[A-Za-z]{2,}", t)]
@@ -332,6 +333,13 @@ def is_prose(quote: str) -> bool:
             run += 1
             if run >= _TABLE_RUN:
                 return False
+            if token.endswith(";"):
+                run = 0
+        elif token[-1] in ",;":
+            # A word that ends a clause: a headline's figures are set apart
+            # by commas ("Revenue of $363 Million, Up 57%; Adjusted Net
+            # Revenue of $356 Million, Up 50%"), a table's cells by nothing.
+            run = 0
     if small >= max(1, len(words) // 8):
         return True
     # A short bullet is set as a label and its figures, with no small word:

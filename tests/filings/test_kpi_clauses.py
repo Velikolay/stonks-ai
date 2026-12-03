@@ -81,10 +81,9 @@ def test_the_models_measure_catches_a_part_the_sentence_hides():
     )
 
 
-def test_a_forecast_is_not_a_result_but_a_heading_word_after_is_nothing():
-    assert "forecast" in _why(
-        REVENUE, "SoFi now expects $5.04 billion of adjusted net revenue.", "5.04"
-    )
+def test_a_forward_word_beside_a_result_drops_nothing():
+    # Whether a number is a forecast is the model's call and the verifier's
+    # (its ``timing``); a forward word in the sentence decides nothing.
     headline = (
         "Acme Reports Record Net Revenue of $1.4 Billion and Raises Full-Year Guidance"
     )
@@ -367,6 +366,10 @@ def test_a_bullets_basis_holds_for_its_later_sentences():
         "net_income", "Net Income", "usd", "flow", pattern="net (income|loss)"
     )
     assert "non-GAAP figure" in _in_text(net_income, text, quote, "88")
+    # However long the bullet: its fourth sentence, 600 characters in.
+    filler = "The increase was primarily due to higher segment revenue. " * 8
+    long = text.replace(" Net income", f" {filler}Net income")
+    assert "non-GAAP figure" in _in_text(net_income, long, quote, "88")
 
 
 def test_a_non_gaap_section_names_its_sentences():
@@ -514,9 +517,12 @@ def test_a_result_compared_with_a_forecast_is_a_result():
     )
     fact = replace(_period_fact(met, "13", None), scale="units")
     assert problem(fact, MARGIN, "Acme") is None
-    assert "forecast" in _why(
-        FCF, "We now expect free cash flow of $1.0 billion.", "1.0"
+    compared = (
+        "We project an operating margin of 33.2% compared with 28.2% in the year "
+        "ago quarter."
     )
+    fact = replace(_period_fact(compared, "28.2", 1), scale="units")
+    assert problem(fact, MARGIN, "Acme") is None
 
 
 def test_a_list_with_respectively_is_read_by_position():

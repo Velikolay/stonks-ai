@@ -49,12 +49,15 @@ import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence, TypeVar
 
+from .grounding import (
+    _PERIOD,
+)
 from .grounding import BULLETS as _BULLETS
 from .grounding import (
     is_prose,
@@ -147,6 +150,10 @@ class KpiSpec:
     #: shown to the model for the KPI, and a quote must match to be kept.
     #: Empty matches every sentence.
     pattern: str = ""
+    #: For a non-GAAP KPI, the pattern of the GAAP line it restates
+    #: (:func:`with_twins`): non-GAAP operating income's is operating
+    #: income's.
+    twin: str = ""
 
     def matches(self, text: str) -> bool:
         return not self.pattern or bool(_compiled(self.pattern).search(text))
@@ -410,6 +417,17 @@ _CITED = re.compile(
 )
 
 
+def _is_period_heading(line: str) -> bool:
+    """A heading, its period written any way: "Q4 2017 Results" as much as
+    "Fourth Quarter 2017 Results", whose "Q4" is no figure."""
+    return is_heading(
+        " ".join(
+            "Period" if _PERIOD.fullmatch(token.strip(".,;:()[]\"'")) else token
+            for token in line.split()
+        )
+    )
+
+
 def section_basis(text: str, at: int) -> str:
     """The basis of the section ``at`` sits in: "gaap", "non-gaap" or "".
 
@@ -430,7 +448,7 @@ def section_basis(text: str, at: int) -> str:
     last = marks[-1]
     between = text[last.end() : at].split("\n")[1:-1]
     if any(
-        is_heading(line) and _RESULTS_HEADING.search(line)
+        _RESULTS_HEADING.search(line) and _is_period_heading(line)
         # A page's running header repeats the document's title ("Avago
         # Technologies Limited Announces First Quarter Fiscal Year 2013
         # Financial Results") on every page; it opens no section.
@@ -446,21 +464,72 @@ def is_non_gaap(spec: KpiSpec) -> bool:
     return "non-gaap" in label or "adjusted" in label
 
 
+#: Words that put a whole clause on another basis than GAAP, whatever the
+#: measure: "operating income, excluding restructuring charges, was",
+#: "earnings per share before special items", "pro forma net income".
+_BASIS_CLAUSE = re.compile(
+    r"\bexclud(?:es?|ed|ing)\b|\bexclusive of\b|\badjusting for\b|"
+    r"\bbefore (?:the )?(?:special|certain|one-time|non-recurring|unusual|"
+    r"restructuring|impact|effect)\b|\bpro[- ]forma\b|"
+    r"\bwithout (?:the )?(?:impact|effect)\b",
+    re.I,
+)
+#: How far from the line's name such a clause is still about it, before and
+#: after: the reach the non-GAAP patterns give "non-GAAP".
+BASIS_BEFORE = 120
+BASIS_AFTER = 200
+
+
+def with_twins(specs: Sequence[KpiSpec]) -> list[KpiSpec]:
+    """``specs``, each non-GAAP KPI knowing the pattern of its GAAP line."""
+    patterns = {spec.kpi: spec.pattern for spec in specs}
+    return [
+        (
+            replace(spec, twin=patterns.get(spec.kpi.removeprefix("non_gaap_"), ""))
+            if spec.kpi.startswith("non_gaap_")
+            else spec
+        )
+        for spec in specs
+    ]
+
+
+def _on_another_basis(spec: KpiSpec, sentence: str) -> bool:
+    """The sentence names the KPI's GAAP line with a basis word beside it."""
+    return any(
+        _BASIS_CLAUSE.search(sentence, max(0, m.start() - BASIS_BEFORE), m.start())
+        or _BASIS_CLAUSE.search(sentence, m.end(), m.end() + BASIS_AFTER)
+        for m in _compiled(spec.twin).finditer(sentence)
+    )
+
+
 def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
     """The sentence names the KPI, read in its section.
 
     Under a "Non-GAAP Results" heading, "Net income was $152 million" names
     non-GAAP net income: the heading's basis is read as the sentence's own.
+    A non-GAAP KPI is also named by its GAAP line in a clause put on
+    another basis, in any of the words filers use: "operating income,
+    excluding restructuring charges, was $1.2 billion" names non-GAAP
+    operating income. "Adjusted" and "non-GAAP" are left to the KPI's own
+    pattern: an adjective is about the line it stands before, and near
+    another line it is mostly not about that one ("Adjusted net income of
+    $243 million, with $0.18 EPS").
     """
     if spec.matches(sentence):
         return True
-    return (
+    if (
         section == "non-gaap"
         and is_non_gaap(spec)
         # Revenue is mostly the same on both bases: a plain "Revenue was"
         # under the heading is revenue, and non-GAAP revenue is named.
         and spec.kpi != "non_gaap_revenue"
         and spec.matches(f"non-GAAP {sentence}")
+    ):
+        return True
+    return (
+        bool(spec.twin)
+        and spec.kpi != "non_gaap_revenue"
+        and _on_another_basis(spec, sentence)
     )
 
 

@@ -513,6 +513,50 @@ def test_a_period_is_not_a_figure_and_a_bullet_may_be_short():
     ]
 
 
+def test_a_clause_end_breaks_a_run_of_numbers():
+    headline = (
+        "GAAP Net Revenue of $363 Million, Up 57%; Adjusted Net Revenue of $356 "
+        "Million, Up 50% Year-over-Year"
+    )
+    assert is_prose(headline)
+    # Figures listed one after another are still a table's.
+    assert not is_prose(
+        "Cost of revenues (including stock-based compensation expense of $9,363, "
+        "$13,592, $18,511, $26,129)"
+    )
+    assert not is_prose(
+        "Revenue Organic, Constant Currency 2025 2024 % Change 2025 2024"
+    )
+
+
+def test_a_gaap_line_with_a_basis_word_beside_it_names_its_non_gaap_twin():
+    oi = llm.KpiSpec(
+        "operating_income", "Operating Income", "usd", "flow", "", "operating income"
+    )
+    adjusted = llm.KpiSpec(
+        "non_gaap_operating_income",
+        "Non-GAAP Operating Income",
+        "usd",
+        "flow",
+        "",
+        "non-gaap operating income",
+    )
+    _, twin = llm.with_twins([oi, adjusted])
+    assert twin.twin == "operating income"
+    excluding = "Operating income, excluding restructuring charges, was $1.2 billion."
+    assert not llm.names_kpi(adjusted, excluding)
+    assert llm.names_kpi(twin, excluding)
+    assert llm.names_kpi(
+        twin, "Before special items, operating income was $1.2 billion."
+    )
+    assert not llm.names_kpi(twin, "Operating income was $1.2 billion.")
+    # An adjective beside another line says nothing about this one.
+    assert not llm.names_kpi(
+        twin, "Adjusted EBITDA was $2.0 billion, with operating income of $1.2 billion."
+    )
+    assert not llm.names_kpi(oi, "Adjusted EBITDA was $2.0 billion.")
+
+
 def test_a_short_bullet_of_a_label_and_figures_is_prose():
     assert is_prose("• AMD revenue $6.57 billion, flat year-over-year")
     assert is_prose("• Annual operating margin: About 60%;")
@@ -1317,6 +1361,14 @@ def test_a_sentence_naming_a_section_sets_no_basis():
     assert llm.section_basis(text, text.find("We expect")) == ""
     text = "Non-GAAP Results\nNet income was $152 million.\n"
     assert llm.section_basis(text, text.find("Net income")) == "non-gaap"
+
+
+def test_a_heading_that_names_its_period_in_short_ends_a_section():
+    text = (
+        "Non-GAAP Financial Results\nOperating income $103M\n"
+        "Q4 2017 Results\nDiluted earnings per share was $0.06.\n"
+    )
+    assert llm.section_basis(text, text.find("Diluted")) == ""
 
 
 def test_a_running_header_does_not_end_a_section():

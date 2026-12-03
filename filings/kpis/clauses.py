@@ -10,8 +10,6 @@ figure:
 - :func:`part_of_kpi`: the mention is qualified ("AWS segment sales", "Data
   Center revenue", "U.S. commercial revenue", "Lending products"): the
   number is a part of the KPI, not the KPI.
-- :func:`forecast_as_result`: a result stated in a sentence that only looks
-  ahead ("SoFi now expects $5.04 billion of adjusted net revenue").
 - :func:`not_a_period`: a trailing twelve months, an annualized figure or a
   run rate is no fiscal period's flow.
 - :func:`year_to_date`: "for the nine months ended", "Year-to-date, ..."
@@ -113,32 +111,6 @@ _OPENERS = frozenset(
     """.split()
 )
 
-_FORWARD = re.compile(
-    r"\b(expects?|expected|expecting|anticipates?|anticipated|forecasts?|"
-    r"projects?|projected|outlook|guidance|guides?|guiding|targets?|plans? to|"
-    r"will be|is expected|are expected|intends?|sees?)\b",
-    re.I,
-)
-_PAST = re.compile(
-    r"\b(was|were|grew|rose|fell|increased|decreased|declined|reached|totaled|"
-    r"totalled|delivered|generated|surpassed|exceeded|ended|added|achieved|"
-    r"had|reports?|reported|posts?|posted|records?|recorded|delivers?|"
-    r"achieves?|came in|amounted|met|remained)\b",
-    re.I,
-)
-#: A forward word that compares a result with a forecast rather than making
-#: one: "In Q3, as expected, negative free cash flow of $20 million", "lower
-#: than our beginning-of-quarter forecast".
-_AS_EXPECTED = re.compile(
-    r"\bas (?:we )?(?:had |have )?(?:expected|anticipated|forecast(?:ed)?|"
-    r"projected|planned|guided|targeted)\b|"
-    # "Q2 was better-than-expected", "worse than anticipated": an outcome.
-    r"\b(?:better|worse|higher|lower|stronger|weaker)[- ]than[- ]"
-    r"(?:expected|anticipated|forecast(?:ed)?|planned)\b|"
-    r"\b(?:than|versus|vs\.?) (?:our |the |a )?(?:[\w-]+ )?(?:forecast|guidance|"
-    r"outlook|expectations?|projections?|targets?)\b",
-    re.I,
-)
 #: A balance's wording for no fiscal period: "in the last 12 months".
 _LAST_TWELVE = re.compile(
     r"trailing[ -](twelve|12)[ -]months?|\bTTM\b|\bLTM\b|"
@@ -409,8 +381,13 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         parents = [i for i in marks if window[i] not in _SUB_BULLETS]
         if parents and len(window) - parents[-1] <= 800:
             carry = window[parents[-1] :]
-    elif first not in _BULLETS and marks and len(window) - marks[-1] <= 400:
-        carry = window[marks[-1] :]
+    elif first not in _BULLETS and marks:
+        # A bullet's sentences run on one line, however long: its fourth
+        # ("Diluted earnings per share was $0.08") is as much "On a non-GAAP
+        # basis" as its second. Past a line break only a near bullet counts.
+        bullet = window[marks[-1] :]
+        if len(bullet) <= 400 or "\n" not in bullet:
+            carry = bullet
     heading = ""
     starts = marks[-8:] + ([len(window)] if first in _BULLETS else [])
     passed = False
@@ -627,29 +604,6 @@ def _closed_before(text: str, pos: int, at: int) -> bool:
         return False
     closed = text.find(")", pos)
     return 0 <= closed < at
-
-
-def forecast_as_result(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
-    """Why a result is a forecast, or None.
-
-    A forward-looking word before the number ("SoFi now expects $5.04
-    billion", "... and $840.0 million of net income" later in that list),
-    with no past-tense verb between it and the number, makes the number a
-    forecast. A word after the number says nothing about it ("Record Net
-    Revenue of $1.4 Billion ... and Raises Full-Year Guidance").
-    """
-    if proposal.kind != "actual":
-        return None
-    at = _number_at(proposal, spec)
-    if at is None:
-        return None
-    before = _AS_EXPECTED.sub(lambda m: " " * len(m.group()), proposal.quote[:at])
-    forward = list(_FORWARD.finditer(before))
-    if not forward:
-        return None
-    if _PAST.search(before[forward[-1].end() :]):
-        return None
-    return "a forecast taken for a result"
 
 
 #: An earlier issue of a forecast, named right before its figure: "higher
@@ -1525,8 +1479,7 @@ def problem(
 ) -> Optional[str]:
     """The first thing the sentence's words, or its setting, rule out, or None."""
     return (
-        forecast_as_result(proposal, spec)
-        or earlier_issue(proposal, spec)
+        earlier_issue(proposal, spec)
         or growth_basis(proposal, spec)
         or not_a_period(proposal, spec)
         or year_to_date(proposal, spec)

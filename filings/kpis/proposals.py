@@ -16,8 +16,9 @@ The checks, in order:
 3. **The period is possible.** A result's period had ended when the
    document came out, and guidance is for a period that had not.
 4. **The sentence allows it** (:mod:`filings.kpis.clauses`): the number is
-   not a part of the KPI, a forecast taken for a result, a trailing or
-   run-rate figure, or a figure on the other GAAP basis.
+   not a part of the KPI, a trailing or run-rate figure, or a figure on
+   the other GAAP basis. Whether it is a forecast is left to the model and
+   the verifier.
 5. **The amount fits the series.** A result is within a factor of five of
    some value its KPI holds within two years, when it holds any.
 

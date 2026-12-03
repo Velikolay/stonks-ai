@@ -191,7 +191,7 @@ async def specs_of(
         "ORDER BY kpi, company_id DESC",
         company_id,
     )
-    return [
+    specs = [
         llm.KpiSpec(
             r["kpi"],
             r["label"],
@@ -201,7 +201,12 @@ async def specs_of(
             r["quote_pattern"] or "",
         )
         for r in defs
-        if r["quote_pattern"] and (wanted is None or r["kpi"] in wanted)
+        if r["quote_pattern"]
+    ]
+    # A non-GAAP KPI's GAAP line gives its pattern even when only the
+    # non-GAAP one is wanted.
+    return [
+        spec for spec in llm.with_twins(specs) if wanted is None or spec.kpi in wanted
     ]
 
 
