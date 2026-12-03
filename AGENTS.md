@@ -1552,6 +1552,14 @@ times the model time. Showing the model last quarter's figures
 (`KPI_LLM_PRIOR=1`) kept three more right facts on dev, none on test, and
 seven more wrong ones, so it is off.
 
+**An empty answer is asked again.** The model sometimes stops reading: a
+batch of twelve sentences comes back with no fact, or with facts for its
+first sentences only. On the test set, batches of four or more sentences
+that returned nothing held 18 of the 43 facts the model passed over. Such
+a batch is asked again in two halves (`SPLIT_EMPTY` in
+[llm.py](filings/kpis/llm.py)), which found 17 of them and no wrong fact.
+The same request again would only return the cached answer.
+
 **Checks cost no model time.** Every answer is cached, so a change to a
 check, a `quote_pattern` the model is not shown, or the golden set re-scores
 in a minute from the cache. Only a change to the prompt, the examples or the

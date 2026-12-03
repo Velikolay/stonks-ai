@@ -393,7 +393,9 @@ _GROSS_MARGIN = re.compile(r"\bgross margin\b", re.I)
 
 
 def _without_kpi(spec: llm.KpiSpec, subject: str) -> str:
-    """The subject with the KPI's own name taken out."""
+    """The subject with the KPI's own name taken out: its label ("TAC rate
+    of the company" is no "rate of" change) and its pattern's words."""
+    subject = re.sub(re.escape(spec.label), " ", subject, flags=re.I)
     if not spec.pattern:
         return subject
     for start, end in reversed(spec.spans(subject)):

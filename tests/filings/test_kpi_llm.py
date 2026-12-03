@@ -215,6 +215,32 @@ def test_propose_sends_candidate_sentences_and_the_cache_answers_repeats(tmp_pat
     assert "Thank you." not in calls[0].split("Sentences:")[1].split("[1]")[0]
 
 
+def test_a_long_batch_with_no_fact_is_asked_again_in_halves():
+    text = "\n".join(
+        f"Revenue for the {word} quarter was ${n}.0 billion."
+        for n, word in enumerate(("first", "second", "third", "fourth"), start=1)
+    )
+    calls = []
+
+    def stops_reading(prompt, schema):
+        calls.append(prompt)
+        shown = prompt.split("Sentences:")[-1]
+        if "[3] candidates" in shown:
+            return {"facts": []}
+        number = 1 if 'sentence: "Revenue for the first' in shown else 3
+        return {"facts": [_fact(n=1, amount=[number], scale="billions")]}
+
+    stats = {}
+    args = ("Meta", [REVENUE], "Q4 2026", "2027-01-21", text)
+    found = list(llm.propose(stops_reading, *args, stats))
+    assert [p.value for p in found] == [1, 3]
+    assert len(calls) == 3 and stats["requests"] == 3
+    # A short batch with no fact is taken at its word.
+    short = "\n".join(text.split("\n")[:3])
+    calls.clear()
+    assert list(llm.propose(lambda p, s: {"facts": []}, *args[:4], short)) == []
+
+
 def test_a_document_with_no_candidate_sentence_costs_nothing():
     def never(prompt, schema):
         raise AssertionError("asked")

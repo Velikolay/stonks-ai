@@ -541,7 +541,8 @@ def test_ebitda_as_a_share_of_revenue_names_its_margin():
 
 
 def test_a_rate_kpis_own_name_is_no_change():
-    tac = llm.KpiSpec("tac_rate", "TAC Rate", "percent", "rate", pattern=r"\bTAC rate")
+    # The pattern as the catalog has it: the label holds the word "rate".
+    tac = llm.KpiSpec("tac_rate", "TAC Rate", "percent", "rate", pattern=r"\bTAC\b")
     fact = _fact("The TAC rate decreased from 21.4% to 20.7%.", "20.7", "units")
     answer = _answer("a change", subject="TAC rate of the company")
     assert verify.objection(answer, fact, tac) is None
