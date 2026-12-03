@@ -561,7 +561,7 @@ def earlier_issue(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
 #: An organic or constant-currency basis: "11% F/X neutral", "organic
 #: revenue growth", "8% in constant currency", "constant-dollar".
 _NEUTRAL = re.compile(
-    r"organic|constant[- ](?:currency|dollars?)|currency[- ](?:neutral|adjusted)|"
+    r"organic|constant[- ]?(?:currency|dollars?)|currency[- ](?:neutral|adjusted)|"
     r"f/?x[- ]neutral|ex-?fx\b|\(cc\)|\bcc\b|"
     r"excluding(?:[^.;]|\.(?=\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)\b",
     re.I,
@@ -631,7 +631,13 @@ def _growth_basis_at(quote: str, spans: list, at: int) -> str:
     """``sequential``, ``organic``, ``both`` or ``reported``: the basis the
     words around the number at ``at`` give it."""
     before = [e for s, e, n, _ in spans if e <= at]
-    after = [s for s, e, n, _ in spans if s > at]
+    # A range's far end is the same figure's: in "7% to 8% range on a
+    # constant dollar basis" the basis follows the 8.
+    here = next((e for s, e, n, _ in spans if s == at), at)
+    here = re.compile(r"\s*(?:%|percent\b)?").match(quote, here).end()
+    far = _RANGE_END.match(quote, here)
+    reach = far.end() if far else at
+    after = [s for s, e, n, _ in spans if s >= reach and s > at]
     start = max([_clause_start(quote, at), *before])
     end = after[0] if after else len(quote)
     # The words after the number are its own up to a clause that names a

@@ -1016,3 +1016,34 @@ def test_a_label_after_the_number_with_on_names_it():
         problem(_fact(quote, "67", "millions"), capex, "Acme Inc.", [capex, ocf])
         is None
     )
+
+
+def test_a_range_carries_the_basis_printed_after_its_far_end():
+    organic = llm.KpiSpec(
+        "organic_revenue_growth",
+        "Organic Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"revenue growth",
+    )
+    fact = llm.Proposal(
+        "organic_revenue_growth",
+        "guidance",
+        2016,
+        None,
+        None,
+        None,
+        Decimal(7),
+        Decimal(8),
+        "units",
+        "Annual net revenue growth:\n• 7% to 8% range on a constant dollar basis",
+    )
+    assert problem(fact, organic, "Acme Inc.") is None
+    glued = _fact(
+        "Our Q3 revenue growth forecast of 5% translates into 12% year over year "
+        "revenue growth on a constantcurrency basis.",
+        "12",
+        scale="units",
+        kind="guidance",
+    )
+    assert problem(glued, organic, "Acme Inc.") is None

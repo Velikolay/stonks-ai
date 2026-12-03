@@ -497,6 +497,9 @@ def lead_in(text: str, at: int) -> str:
 _OUTLOOK_WORDS = re.compile(
     r"\b(?:outlook|guidance|forecast|expectations?|expects?|anticipates?)\b", re.I
 )
+#: A label line and the bullet under it: "Annual adjusted free cash flow:
+#: • About $7 billion".
+_LABELLED = re.compile(r"^[^\n:•]{3,80}:\s*\n\s*[•●▪■◦-]")
 #: How far above a guidance line its heading may sit, in characters and lines.
 OUTLOOK_REACH = 2500
 OUTLOOK_LINES = 40
@@ -565,8 +568,10 @@ def outlook_line(text: str, at: int, body: str) -> bool:
     """
     if len(body) > OUTLOOK_LINE_CHARS:
         return False
-    if is_prose(body) and not is_table_row(body):
-        # A sentence says for itself whether it looks ahead.
+    if is_prose(body) and not is_table_row(body) and not _LABELLED.match(body):
+        # A sentence says for itself whether it looks ahead. A label and
+        # its bullet ("Annual net revenue growth: • 7% to 8% range on a
+        # constant dollar basis") is a line of a list, worded or not.
         return False
     marks = [m.span() for m in _FOOTNOTE.finditer(body)]
     figures = [
@@ -583,6 +588,7 @@ def outlook_line(text: str, at: int, body: str) -> bool:
         # or a table's number is no forecast.
         return False
     above = text[max(0, at - OUTLOOK_REACH) : at].split("\n")[-OUTLOOK_LINES:]
+    lead_in = False
     for line in reversed(above):
         line = line.strip()
         if not line:
@@ -607,8 +613,15 @@ def outlook_line(text: str, at: int, body: str) -> bool:
         ):
             return True
         if len(line) > OUTLOOK_LINE_CHARS and is_prose(line):
-            # A paragraph ends the list.
-            return False
+            # A paragraph ends the list, unless it is the lead-in, broken
+            # over two lines: "Visa Inc. updates its financial outlook for
+            # the following metrics ..." / "... fiscal fourth quarter 2016:".
+            return (
+                lead_in
+                and bool(_OUTLOOK_WORDS.search(line))
+                and not re.search(r"[.!?][\"”’')]?$", line)
+            )
+        lead_in = line.endswith(":") and line[0] not in _BULLETS
         if _BARE_CELL.fullmatch(line):
             # "3,701", "$", "12.1": a table flattened a cell to a line; the
             # line below is a row of it, not a guidance list's.

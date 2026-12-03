@@ -1374,3 +1374,38 @@ def test_the_issuer_is_named_beside_its_ticker():
         "Facebook, Inc."
     ]
     assert printed_names("Acme today announced results", ["ACME"]) == []
+
+
+def test_a_label_and_its_bullet_under_a_broken_lead_in_are_a_list_line():
+    text = (
+        "Financial Outlook for Fiscal Full-Year 2016:\n"
+        "Visa Inc. updates its financial outlook for the following metrics for "
+        "fiscal full-year 2016 to include Visa Europe. In addition, Visa Inc. "
+        "provides the impact from Visa\n"
+        "Europe on net revenue growth and earnings per share for the fiscal "
+        "fourth quarter 2016:\n"
+        "Financial Metric\nU.S. GAAP\nAdjusted*\n"
+        "Annual net revenue growth:\n"
+        "• 7% to 8% range on a constant dollar basis (excluding Europe)\n"
+        "• 7% to 8% range on a constant dollar basis (excluding Europe)\n"
+        "Annual adjusted free cash flow:\n• About $7 billion\n• About $7 billion\n"
+    )
+    fcf = llm.KpiSpec(
+        "free_cash_flow", "Free Cash Flow", "usd", "flow", pattern="free cash flow"
+    )
+    growth = llm.KpiSpec(
+        "revenue_growth", "Revenue Growth", "percent", "rate", pattern="revenue growth"
+    )
+    shown = [s.text for s in llm.snippets(text, [fcf, growth])]
+    assert "Annual adjusted free cash flow:\n• About $7 billion" in shown
+    assert any(s.startswith("Annual net revenue growth:\n• 7% to 8%") for s in shown)
+
+
+def test_a_paragraph_that_ends_its_sentence_closes_the_list():
+    text = (
+        "Our results exceeded expectations in every region this quarter, and we "
+        "thank our teams and partners for an outstanding performance overall.\n"
+        "Net revenue:\n• $3.6 billion\n"
+    )
+    at = text.index("Net revenue:")
+    assert not llm.outlook_line(text, at, "Net revenue:\n• $3.6 billion")
