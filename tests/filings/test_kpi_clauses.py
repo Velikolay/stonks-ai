@@ -903,3 +903,18 @@ def test_nine_months_is_no_half():
         _fact(quote, "24.2", scale="units"), fiscal_quarter=None, fiscal_half=1
     )
     assert "nine-month" in half_not_stated(fact, "first half of the year. " + quote)
+
+
+def test_a_closing_all_clause_sets_every_figures_basis():
+    quote = (
+        "Net sales for FY27 are expected to grow 4.9% to 5.2% and adjusted "
+        "operating income to grow 8.0% to 8.6%, all in constant currency."
+    )
+    fact = replace(
+        _fact(quote, "4.9", scale="units", kind="guidance"),
+        value=None,
+        low=Decimal("4.9"),
+        high=Decimal("5.2"),
+    )
+    assert problem(fact, ORGANIC, "Acme Inc.") is None
+    assert "constant-currency" in problem(fact, GROWTH, "Acme Inc.")

@@ -560,6 +560,9 @@ _SEQUENTIAL = re.compile(
     r"(?:prior|previous|preceding|last) quarter\b",
     re.I,
 )
+#: A clause that closes a sentence on all its figures: ", all in constant
+#: currency", ", both on a reported and organic basis".
+_CLOSING = re.compile(r",\s*(?:all|both|each)\b[^,;]*$", re.I)
 #: The reported basis named beside it: the figure is both.
 _REPORTED = re.compile(r"\breported\b|\bnominal(?:ly)?\b", re.I)
 #: A sentence that opens on that basis states it for all its figures.
@@ -636,9 +639,13 @@ def _growth_basis_at(quote: str, spans: list, at: int) -> str:
     opening = re.match(r"[^,;]*,", quote)
     if opening and opening.end() > at:
         opening = None
+    closing = _CLOSING.search(quote)
     neutral = bool(
         _NEUTRAL.search(own)
         or _OPENING_NEUTRAL.match(quote)
+        # "... and operating income to grow 8.0% to 8.6%, all in constant
+        # currency": a closing clause that says "all" sets every figure's.
+        or (closing and _NEUTRAL.search(closing.group()))
         # "Excluding currency, we forecast ... revenue would rise 32%": a
         # clause that opens the sentence sets the basis of all of it.
         or (opening and _NEUTRAL.search(opening.group()))
