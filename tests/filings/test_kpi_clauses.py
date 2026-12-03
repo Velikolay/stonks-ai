@@ -862,3 +862,44 @@ def test_a_sequential_rate_after_and_is_the_next_numbers():
         "growth of approximately 66% and sequential growth of approximately 5%."
     )
     assert _why(GROWTH, quote, "66", scale="units", kind="guidance") is None
+
+
+def test_a_rate_printed_twice_is_the_kpis_on_either_print():
+    quote = (
+        "Revenue grew 10% YoY to $14.8 billion, and 10% on a constant currency basis."
+    )
+    assert _why(ORGANIC, quote, "10", scale="units") is None
+    assert _why(GROWTH, quote, "10", scale="units") is None
+    opening = (
+        "Excluding the $0.9 billion unfavorable impact from year-over-year changes in "
+        "foreign exchange rates throughout the quarter, net sales increased 13%."
+    )
+    assert _why(ORGANIC, opening, "13", scale="units") is None
+
+
+def test_a_basis_printed_after_a_number_is_its_own():
+    quote = (
+        "Our total Q4 operating expenses were $89 million on a GAAP basis and "
+        "$80 million on a non-GAAP basis."
+    )
+    ng_opex = llm.KpiSpec(
+        "non_gaap_operating_expenses",
+        "Non-GAAP Operating Expenses",
+        "usd",
+        "flow",
+        pattern=r"operating expenses.{0,100}non-gaap",
+    )
+    assert _why(ng_opex, quote, "80", scale="millions") is None
+
+
+def test_nine_months_is_no_half():
+    from filings.kpis.clauses import half_not_stated
+
+    quote = (
+        "Adjusted for the above items, the effective tax rate was 24.6% and 24.2% "
+        "for the three and nine months ended October 31, 2026."
+    )
+    fact = replace(
+        _fact(quote, "24.2", scale="units"), fiscal_quarter=None, fiscal_half=1
+    )
+    assert "nine-month" in half_not_stated(fact, "first half of the year. " + quote)

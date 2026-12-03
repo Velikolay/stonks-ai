@@ -64,6 +64,7 @@ NEUTRAL = frozenset(
     quarterly annual full-year full year fiscal first second third fourth
     quarter quarters half q1 q2 q3 q4 h1 h2 fy ytd the our its a an and
     full-time time headcount diluted basic per share all-time best highest
+    results highlights summary
     year-to-date year-over-year
     january february march april may june july august september october
     november december
@@ -152,6 +153,7 @@ _BASIS_WORDS = {"non-gaap": "non-gaap", "adjusted": "non-gaap", "gaap": "gaap"}
 _STATED_BASIS = re.compile(r"\bon an? (non-)?gaap\b|\((non-)?gaap\)", re.I)
 
 
+_BASIS_AFTER = re.compile(r"on an? (non-)?gaap basis\b()", re.I)
 _OPENING_BASIS = re.compile(r"\W*on an? (non-)?gaap basis,()", re.I)
 
 
@@ -549,7 +551,7 @@ def earlier_issue(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
 _NEUTRAL = re.compile(
     r"organic|constant[- ](?:currency|dollars?)|currency[- ](?:neutral|adjusted)|"
     r"f/?x[- ]neutral|ex-?fx\b|\(cc\)|\bcc\b|"
-    r"excluding[^.;]{0,80}?\b(?:currency|foreign exchange|exchange rates?)\b",
+    r"excluding(?:[^.;]|\.(?=\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)\b",
     re.I,
 )
 #: A change from the previous quarter, not from a year earlier.
@@ -586,7 +588,9 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     growth of 12% (or 11% F/X neutral)" gives revenue growth 12 and organic
     revenue growth 11. The basis is read in the number's own words, from the
     figure before it to the figure after it, or in a sentence that opens on
-    it ("In constant currency, revenue grew 8%").
+    it ("In constant currency, revenue grew 8%"). A number printed twice
+    ("grew 10% YoY ..., and 10% on a constant currency basis") is the KPI's
+    when one of its prints is on the KPI's basis.
     """
     if not _is_growth(spec):
         return None
@@ -595,6 +599,22 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
         return None
     quote = proposal.quote
     spans = number_spans(quote)
+    printed = next((n for s, _, n, _ in spans if s == at), None)
+    prints = [s for s, _, n, _ in spans if n == printed] or [at]
+    if _growth_basis_at(quote, spans, at) == "sequential":
+        return "a change from the previous quarter"
+    found = [_growth_basis_at(quote, spans, p) for p in prints]
+    organic = spec.kpi.startswith("organic_")
+    if organic and not any(basis in ("organic", "both") for basis in found):
+        return "no organic or constant-currency basis stated"
+    if not organic and not any(basis in ("reported", "both") for basis in found):
+        return "an organic or constant-currency rate"
+    return None
+
+
+def _growth_basis_at(quote: str, spans: list, at: int) -> str:
+    """``sequential``, ``organic``, ``both`` or ``reported``: the basis the
+    words around the number at ``at`` give it."""
     before = [e for s, e, n, _ in spans if e <= at]
     after = [s for s, e, n, _ in spans if s > at]
     start = max([_clause_start(quote, at), *before])
@@ -612,8 +632,10 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     lead = re.split(r"\b(?:but|and|while|whereas)\b|[,;]", quote[start:at])[-1]
     trail = re.split(r"\b(?:but|and|while|whereas)\b", quote[at:end])[0]
     if _SEQUENTIAL.search(lead + trail):
-        return "a change from the previous quarter"
-    opening = re.match(r"[^,;\d]*,", quote)
+        return "sequential"
+    opening = re.match(r"[^,;]*,", quote)
+    if opening and opening.end() > at:
+        opening = None
     neutral = bool(
         _NEUTRAL.search(own)
         or _OPENING_NEUTRAL.match(quote)
@@ -621,13 +643,10 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
         # clause that opens the sentence sets the basis of all of it.
         or (opening and _NEUTRAL.search(opening.group()))
     )
-    if spec.kpi.startswith("organic_") and not neutral:
-        return "no organic or constant-currency basis stated"
-    if not spec.kpi.startswith("organic_") and neutral and not _REPORTED.search(own):
-        # "an increase of 14%, as reported and on a currency-neutral basis"
-        # is both.
-        return "an organic or constant-currency rate"
-    return None
+    if not neutral:
+        return "reported"
+    # "an increase of 14%, as reported and on a currency-neutral basis".
+    return "both" if _REPORTED.search(own) else "organic"
 
 
 #: How far from its number a "trailing twelve months" or "run rate" is read.
@@ -824,9 +843,16 @@ def wrong_basis(
     phrase = quote[lo:hi]
     t_lo, t_hi = _trail(quote, at)
     printed_after = re.match(r"(non-gaap|gaap)\b", quote[t_lo:t_hi], re.I)
+    stated_after = _BASIS_AFTER.match(quote, t_lo)
     # "$20.5 billion GAAP, and $22.1 billion non-GAAP": the word printed on
     # the number, then the number's own phrase.
-    basis = _basis_in(printed_after.group()) if printed_after else _basis_in(phrase)
+    basis = (
+        _basis_in(printed_after.group())
+        if printed_after
+        # "$89 million on a GAAP basis and $80 million on a non-GAAP basis":
+        # the basis printed right after a number is its own.
+        else {_stated(stated_after)} if stated_after else _basis_in(phrase)
+    )
     if not basis:
         for match in _STATED_BASIS.finditer(_comma_clause(quote, at)):
             basis.add(_stated(match))
@@ -974,8 +1000,10 @@ def narrower_kpi(
             other.kpi == spec.kpi
             or not other.pattern
             or other.unit != spec.unit
-            # A GAAP figure and its non-GAAP twin are the basis check's.
+            # A GAAP figure and its non-GAAP twin are the basis check's, and
+            # so are a reported growth rate and its organic one.
             or other.kpi.removeprefix("non_gaap_") == own
+            or (_is_growth(spec) and _is_growth(other))
         ):
             continue
         theirs = other.spans(quote)
@@ -1026,9 +1054,20 @@ def half_not_stated(proposal: llm.Proposal, full_text: str) -> Optional[str]:
     release) as a first half. A document that reports a half names it
     somewhere: "six months ended", "first half of 2024", "January to June".
     """
-    if not proposal.fiscal_half or _A_HALF.search(full_text):
+    if not proposal.fiscal_half:
+        return None
+    if _NINE_MONTHS.search(proposal.quote) and not _A_HALF.search(proposal.quote):
+        # "the effective tax rate was 24.6% and 24.2% for the three and nine
+        # months": the sentence names its spans, and none is a half.
+        return "a nine-month figure, not a half"
+    if _A_HALF.search(full_text):
         return None
     return "a half year the document never names"
+
+
+_NINE_MONTHS = re.compile(
+    r"\bnine[ -]months?\b|\b(?:36|39|40)[ -]weeks?\b|\bthree quarters\b", re.I
+)
 
 
 _YEAR_TO_DATE = re.compile(r"\byear[ -]to[ -]date\b|\bYTD\b", re.I)

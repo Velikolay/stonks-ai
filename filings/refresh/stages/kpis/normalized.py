@@ -448,8 +448,16 @@ def outlook_cells(cells: pl.DataFrame) -> pl.DataFrame:
             periods.append((title, label, 3 if label.startswith("Q") else 12))
     columns = []
     for header in other["column_header"].unique().to_list():
-        last = (header or "").split("|")[-1].strip()
-        match = _OUTLOOK_COLUMN.fullmatch(last)
+        segments = [part.strip() for part in (header or "").split("|")]
+        # The column's own name is its first segment that names a basis or a
+        # range's end, or its last: a table whose first row the parser took
+        # for a header prints "GAAP | Up 3% to 6%" over its GAAP column.
+        named = [
+            m
+            for m in (_OUTLOOK_COLUMN.fullmatch(part) for part in segments)
+            if m and (m.group("basis") or m.group("bound"))
+        ]
+        match = named[0] if named else _OUTLOOK_COLUMN.fullmatch(segments[-1])
         if match:
             basis = (match.group("basis") or "").lower()
             columns.append(

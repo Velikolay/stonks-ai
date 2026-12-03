@@ -331,6 +331,7 @@ _ADDED = re.compile(r"\badd(?:s|ed|ing|itions?)\b|\bnew\b", re.I)
 #: Words a growth rate's subject uses for when and on which basis, and the
 #: name "operating revenue": none says whose revenue it is.
 _GROWTH_WORDS = re.compile(
+    r"\b(?:change|growth|increase|decrease|decline|rise|fall|grew)\b|"
     r"\byear[- ]over[- ]year\b|\byoy\b|\by/y\b|\b(?:prior|previous)[- ]year\b|"
     r"\bfrom (?:a )?year ago\b|\bnominal(?:ly)?\b|\breported\b|\bgaap\b|"
     r"(?<=\bnet )operating(?= revenues?\b)|(?<=\b)operating(?= revenues?\b)",
@@ -431,7 +432,19 @@ def objection(
     # A per-share figure is told apart by its unit, and its subject is
     # often the line it is "per share" of: "non-GAAP net income of $6.6B
     # or $3.48 per share".
-    if subject and spec.unit != "usd_per_share" and not _names_kpi(spec, subject):
+    if (
+        subject
+        and spec.unit != "usd_per_share"
+        and not _names_kpi(spec, subject)
+        # "year-over-year revenue growth of the company" for a rate the
+        # sentence states "on both a reported and constant currency basis":
+        # the clause check already found its basis in the sentence.
+        and not (
+            spec.kpi.startswith("organic_")
+            and clauses._NEUTRAL.search(proposal.quote)
+            and _names_kpi(spec, f"constant currency {subject}")
+        )
+    ):
         return f"another measure: {why}"
     if (
         _is_change(spec)
