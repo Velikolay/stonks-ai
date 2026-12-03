@@ -238,7 +238,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
 #: Words of a sentence that looks ahead.
 _FORWARD = re.compile(
     r"expect|outlook|guidance|guide|forecast|anticipat|project|target|will be|"
-    r"plan to|intend",
+    r"plan to|intend|going to|\bwill\b",
     re.I,
 )
 
@@ -396,7 +396,17 @@ SECTION_REACH = 2500
 #: A heading that starts a sibling section of a basis heading: another
 #: period's or another set's results.
 _RESULTS_HEADING = re.compile(
-    r"\b(?:results|highlights|summary|quarter|fiscal year|full year)\b", re.I
+    r"\b(?:results|highlights|summary|quarter|fiscal year|full year|outlook|"
+    r"guidance|forecast|commentary)\b",
+    re.I,
+)
+
+
+#: Words that cite a section rather than open one, up to the mark.
+_CITED = re.compile(
+    r"(?:\bentitled|\bsee\b|\brefer(?:s|red)? to|\bsections?\b|\bunder\b)"
+    r"[^.\n]*[\"“'‘]?[^.\n]*$|[\"“‘]\s*[^\"“”\n]*$",
+    re.I,
 )
 
 
@@ -407,7 +417,14 @@ def section_basis(text: str, at: int) -> str:
     Year 2018 Financial Results From Continuing Operations" after "Fourth
     Quarter Fiscal Year 2018 Non-GAAP Results" is GAAP and non-GAAP alike.
     """
-    marks = list(_SECTION.finditer(text, max(0, at - SECTION_REACH), at))
+    marks = [
+        mark
+        for mark in _SECTION.finditer(text, max(0, at - SECTION_REACH), at)
+        # A heading sets a basis; a sentence that cites a section ("see
+        # the sections entitled ... Reconciliation of GAAP to Non-GAAP
+        # Results") does not.
+        if not _CITED.search(text[max(0, mark.start() - 120) : mark.start()])
+    ]
     if not marks:
         return ""
     last = marks[-1]
@@ -481,11 +498,59 @@ _OUTLOOK_WORDS = re.compile(
     r"\b(?:outlook|guidance|forecast|expectations?|expects?|anticipates?)\b", re.I
 )
 #: How far above a guidance line its heading may sit, in characters and lines.
-OUTLOOK_REACH = 800
-OUTLOOK_LINES = 16
+OUTLOOK_REACH = 2500
+OUTLOOK_LINES = 40
 #: A guidance line: "Operating Income $95m to $120m", "Adjusted EPS $0.72 to
 #: $0.74", "Annual free cash flow: Above $4 billion."
 OUTLOOK_LINE_CHARS = 140
+
+
+#: A line that is a table cell and nothing else: "3,701", "$", "(12.1)%".
+_BARE_CELL = re.compile(r"[\s$€£¥()%,.\d-]*\d[\s$€£¥()%,.\d-]*|[$€£¥%]")
+#: A footnote mark after a label: "Free Cash Flow (1)".
+_FOOTNOTE = re.compile(r"\(\d\)|⁽\d⁾")
+#: The longest label a split guidance line prints on its own line.
+LABEL_CHARS = 60
+
+
+def _with_split_lines(
+    text: str, spans: Sequence[tuple[int, int]], kpis: Sequence[KpiSpec]
+) -> list[tuple[int, int]]:
+    """``spans``, with a label and the figures on the line after it joined.
+
+    A guidance table flattened into text can set a label and its figures on
+    two lines ("Share Repurchases" / "Approximately $1.0 billion (subject
+    to available cash ...)"); neither line alone is a candidate. The pair
+    is, cut before a parenthetical after the figures, and it still has to be
+    an :func:`outlook_line` to be shown.
+    """
+    out = list(spans)
+    for i, ((a, b), (c, d)) in enumerate(zip(spans, spans[1:])):
+        label, value = text[a:b].strip(), text[c:d].strip()
+        after = (
+            text[spans[i + 2][0] : spans[i + 2][1]].strip()
+            if i + 2 < len(spans)
+            else ""
+        )
+        if (
+            # A guidance figure is worded ("$1.9 to $2.1 billion",
+            # "Approximately $1.0 billion"); a bare "$ 6,626" followed by
+            # more bare cells is a results table flattened a cell a line.
+            not re.search(r"[A-Za-z]{2,}", value)
+            or _BARE_CELL.fullmatch(after)
+            or not label
+            or len(label) > LABEL_CHARS
+            or _has_number(_FOOTNOTE.sub("", label))
+            or not any(spec.pattern and spec.matches(label) for spec in kpis)
+            or not _has_number(value)
+            or any(spec.pattern and spec.matches(value) for spec in kpis)
+        ):
+            continue
+        cut = text[c:d].find(" (")
+        end = c + (cut if cut > 0 else len(text[c:d].rstrip()))
+        if outlook_line(text, a, text[a:end].strip()):
+            out.append((a, end))
+    return sorted(set(out))
 
 
 def outlook_line(text: str, at: int, body: str) -> bool:
@@ -502,10 +567,13 @@ def outlook_line(text: str, at: int, body: str) -> bool:
     if is_prose(body) and not is_table_row(body):
         # A sentence says for itself whether it looks ahead.
         return False
+    marks = [m.span() for m in _FOOTNOTE.finditer(body)]
     figures = [
         (s, e, n)
         for s, e, n, scale in number_spans(body)
-        if n and not (1990 <= n <= 2100 and n == int(n))
+        if n
+        and not (1990 <= n <= 2100 and n == int(n))
+        and not any(a <= s < b for a, b in marks)
     ]
     if not 1 <= len(figures) <= 2:
         return False
@@ -539,6 +607,20 @@ def outlook_line(text: str, at: int, body: str) -> bool:
             return True
         if len(line) > OUTLOOK_LINE_CHARS and is_prose(line):
             # A paragraph ends the list.
+            return False
+        if _BARE_CELL.fullmatch(line):
+            # "3,701", "$", "12.1": a table flattened a cell to a line; the
+            # line below is a row of it, not a guidance list's.
+            return False
+        if (
+            sum(
+                1
+                for s_, e_, n, _ in number_spans(line)
+                if n and _is_figure(line, s_, e_, n)
+            )
+            > 4
+        ):
+            # A row of results: the list is above another table.
             return False
     return False
 
@@ -586,7 +668,7 @@ def snippets(
     """
     out: list[Snippet] = []
     seen: set[str] = set()
-    for start, end in sentences(text):
+    for start, end in _with_split_lines(text, sentences(text), kpis):
         pieces = [(start, end)]
         if end - start > SNIPPET_CHARS:
             # No sentence end in 500 characters: cut windows around the

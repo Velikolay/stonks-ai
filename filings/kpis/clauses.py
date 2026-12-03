@@ -272,6 +272,9 @@ HEADING_WORDS = frozenset(
     business performance continued key metrics operating information selected
     and of for the update recent developments other operational corporate
     company consolidated quarterly annual statements statement data platform
+    capital return returns allocation cash flow flows balance sheet liquidity
+    dividend dividends share shares repurchase repurchases buyback buybacks
+    shareholder shareholders stockholder stockholders
     """.split()
 )
 
@@ -607,9 +610,17 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     # The words leading to the number since the last "but", "and" or comma:
     # in "grew 13% QoQ but declined 16% YoY" the QoQ is the 13's.
     lead = re.split(r"\b(?:but|and|while|whereas)\b|[,;]", quote[start:at])[-1]
-    if _SEQUENTIAL.search(lead + quote[at:end]):
+    trail = re.split(r"\b(?:but|and|while|whereas)\b", quote[at:end])[0]
+    if _SEQUENTIAL.search(lead + trail):
         return "a change from the previous quarter"
-    neutral = bool(_NEUTRAL.search(own) or _OPENING_NEUTRAL.match(quote))
+    opening = re.match(r"[^,;\d]*,", quote)
+    neutral = bool(
+        _NEUTRAL.search(own)
+        or _OPENING_NEUTRAL.match(quote)
+        # "Excluding currency, we forecast ... revenue would rise 32%": a
+        # clause that opens the sentence sets the basis of all of it.
+        or (opening and _NEUTRAL.search(opening.group()))
+    )
     if spec.kpi.startswith("organic_") and not neutral:
         return "no organic or constant-currency basis stated"
     if not spec.kpi.startswith("organic_") and neutral and not _REPORTED.search(own):

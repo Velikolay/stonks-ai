@@ -467,7 +467,10 @@ def test_a_change_in_revenue_names_revenue_growth():
         pattern=r"(revenues?|net sales)(?:[^.;]|\.(?=\d)){0,120}?\b(grow|growth|up\b)",
     )
     assert _names_kpi(growth, "change in total company revenue")
-    assert not _names_kpi(growth, "total company revenue")
+    # The measure alone is enough: grounding found the rate printed as a
+    # percentage beside its change ("revenue for 2009 to decline by 7%").
+    assert _names_kpi(growth, "revenue for 2009")
+    assert not _names_kpi(growth, "change in operating income")
 
 
 def test_a_growth_subject_with_a_ticker_or_year_over_year_is_the_whole():

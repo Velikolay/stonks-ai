@@ -1305,3 +1305,32 @@ def test_older_releases_numbers():
     assert value_in_units(Decimal("42"), "units", quote) is None
     quote = "Net sales for the quarter increased eight percent, to $24.34 billion."
     assert value_in_units(Decimal(8), "units", quote, True) == Decimal(8)
+
+
+def test_a_sentence_naming_a_section_sets_no_basis():
+    text = (
+        '(1) For more information see the sections entitled "Reconciliation of '
+        'GAAP to Non-GAAP Results" in this press release.\n'
+        "CFO Outlook Commentary\n"
+        "We expect our fourth quarter tax rate to be between 15-17%.\n"
+    )
+    assert llm.section_basis(text, text.find("We expect")) == ""
+    text = "Non-GAAP Results\nNet income was $152 million.\n"
+    assert llm.section_basis(text, text.find("Net income")) == "non-gaap"
+
+
+def test_a_label_and_its_figures_on_two_lines_are_one_guidance_line():
+    fcf = llm.KpiSpec(
+        "free_cash_flow", "Free Cash Flow", "usd", "flow", pattern=r"free cash flow"
+    )
+    text = (
+        "Moody's Corporation (MCO) Current Guidance\n"
+        "Operating Margin 37% to 39%\nNC\n"
+        "Free Cash Flow (1)\n$1.9 to $2.1 billion\nNC\n"
+    )
+    shown = [s.text for s in llm.snippets(text, [fcf])]
+    assert shown == ["Free Cash Flow (1)\n$1.9 to $2.1 billion"]
+    assert llm.is_listed(text, "Free Cash Flow (1) $1.9 to $2.1 billion")
+    # Outside a guidance list the pair is no candidate.
+    plain = "Cash flows\nFree Cash Flow (1)\n$1.9 to $2.1 billion\n"
+    assert not llm.snippets(plain, [fcf])

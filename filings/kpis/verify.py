@@ -224,6 +224,10 @@ _CHANGE = re.compile(
     r"\bimprovement\b|\brate of\b",
     re.I,
 )
+_BOTH_BASES = re.compile(
+    r"\bgaap and non-gaap\b|\bnon-gaap and gaap\b|\bboth (?:a )?(?:gaap|reported)\b",
+    re.I,
+)
 _NON_GAAP = re.compile(r"non-gaap|adjusted|excluding", re.I)
 _GAAP = re.compile(r"(?<!non-)\bgaap\b|\breported\b", re.I)
 _PERIODS = {
@@ -367,8 +371,10 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
         as_margin = _AS_SHARE.sub("margin", subject)
         if as_margin != subject and spec.matches(as_margin):
             return True
-    if _is_change(spec) and _CHANGE.search(subject):
-        # "year-over-year change in total company revenue" is revenue growth.
+    if _is_change(spec):
+        # "year-over-year change in total company revenue", or just
+        # "revenue for 2009" for a rate grounding already found printed as
+        # a percentage beside the change.
         if spec.matches(f"{subject} growth"):
             return True
     # "net income of Broadcom" under a "Non-GAAP Results" heading.
@@ -459,6 +465,9 @@ def objection(
     if (
         basis == "non-GAAP"
         and spec.kpi in clauses.GAAP_TWINS
+        # "GAAP and non-GAAP tax rates ... are both expected to be 17
+        # percent" is both.
+        and not _BOTH_BASES.search(proposal.quote)
         and (section == "non-gaap" or _NON_GAAP.search(proposal.quote))
         and (
             (section == "non-gaap" and spec.kpi != "revenue")

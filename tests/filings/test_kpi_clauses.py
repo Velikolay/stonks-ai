@@ -846,3 +846,19 @@ def test_organic_growth_is_no_rival_of_revenue_growth():
     assert (
         problem(_fact(quote, "9.5", scale="units"), ORGANIC, "Acme", [GROWTH]) is None
     )
+
+
+def test_an_opening_clause_sets_the_growth_basis():
+    quote = (
+        "Excluding currency, we forecast streaming ARPU and total revenue would "
+        "rise 7% and 32%, respectively in Q2."
+    )
+    assert _why(ORGANIC, quote, "32", scale="units", kind="guidance") is None
+
+
+def test_a_sequential_rate_after_and_is_the_next_numbers():
+    quote = (
+        "At the mid-point of the revenue range, this represents year-over-year "
+        "growth of approximately 66% and sequential growth of approximately 5%."
+    )
+    assert _why(GROWTH, quote, "66", scale="units", kind="guidance") is None
