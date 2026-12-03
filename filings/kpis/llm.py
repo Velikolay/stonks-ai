@@ -429,7 +429,14 @@ def section_basis(text: str, at: int) -> str:
         return ""
     last = marks[-1]
     between = text[last.end() : at].split("\n")[1:-1]
-    if any(is_heading(line) and _RESULTS_HEADING.search(line) for line in between):
+    if any(
+        is_heading(line) and _RESULTS_HEADING.search(line)
+        # A page's running header repeats the document's title ("Avago
+        # Technologies Limited Announces First Quarter Fiscal Year 2013
+        # Financial Results") on every page; it opens no section.
+        and text.count(f"\n{line.strip()}\n") < 2
+        for line in between
+    ):
         return ""
     return last.group(1).lower()
 

@@ -429,7 +429,9 @@ def without_coarser_prints(out: list[Candidate]) -> list[Candidate]:
 
 #: A name printed beside a ticker: "Google Inc. (NASDAQ: GOOG)", "Facebook,
 #: Inc. (Nasdaq: FB)".
-_BESIDE_TICKER = r"([A-Z][\w&.’'-]*(?:,?\s+[A-Z][\w&.’'-]*){0,3}),?\s*\((?:[A-Za-z]+\s*:\s*)?{ticker}\)"
+#: The name stays on its line: a heading above the opening line
+#: ("SUMMARY FINANCIALS", "REVENUE") is no part of it.
+_BESIDE_TICKER = r"([A-Z][\w&.’'-]*(?:,?[ \t\xa0]+[A-Z][\w&.’'-]*){0,3}),?[ \t\xa0]*\((?:[A-Za-z]+\s*:\s*)?{ticker}\)"
 
 
 _LISTED = r"(?:NASDAQ|Nasdaq|NYSE|Euronext)\s*:\s*[A-Z]{1,5}"

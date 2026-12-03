@@ -1319,6 +1319,19 @@ def test_a_sentence_naming_a_section_sets_no_basis():
     assert llm.section_basis(text, text.find("Net income")) == "non-gaap"
 
 
+def test_a_running_header_does_not_end_a_section():
+    header = "Acme Announces First Quarter Fiscal Year 2013 Financial Results"
+    text = (
+        f"Page 1\n{header}\nRevenue was $500 million.\n"
+        f"Non-GAAP Results\nGross margin was 52 percent.\n"
+        f"{header}\nNet income was $152 million.\n"
+    )
+    assert llm.section_basis(text, text.find("Net income")) == "non-gaap"
+    # Printed once, the same heading opens a section of results.
+    once = text[text.find("Non-GAAP") :]
+    assert llm.section_basis(once, once.find("Net income")) == ""
+
+
 def test_a_label_and_its_figures_on_two_lines_are_one_guidance_line():
     fcf = llm.KpiSpec(
         "free_cash_flow", "Free Cash Flow", "usd", "flow", pattern=r"free cash flow"
@@ -1374,6 +1387,10 @@ def test_the_issuer_is_named_beside_its_ticker():
         "Facebook, Inc."
     ]
     assert printed_names("Acme today announced results", ["ACME"]) == []
+    # A heading above the opening line is not part of the name.
+    assert printed_names(
+        "SUMMARY FINANCIALS\nMoody’s Corporation (NYSE:MCO) today announced", ["MCO"]
+    ) == ["Moody’s Corporation", "Moody’s Corporation"]
 
 
 def test_a_label_and_its_bullet_under_a_broken_lead_in_are_a_list_line():
