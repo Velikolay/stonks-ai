@@ -1388,9 +1388,14 @@ Outlook") and whose columns name a basis or a range's end is read too
 (`outlook_cells` in [normalized.py](filings/refresh/stages/kpis/normalized.py)):
 a Non-GAAP or Adjusted column turns a row mapped to a GAAP KPI into its
 `non_gaap_` twin, Low and High columns make one range, and a reconciling
-items column is skipped. Outlook tables whose title names no period, or
-whose columns are the current and the last issue (Moody's "Current
-guidance"), stay with the model.
+items column is skipped. A cell that prints a whole range ("42.5% -
+43.5%", "$285 - $295 million", "$7.20 to $7.40") is stored as its low end
+with the range in its raw text, and the guidance stage reads both ends:
+S&P Global's outlook tables print every row that way under GAAP and
+Adjusted columns, and before the parser read such a cell the whole table
+was text. "~$1.11 billion" is a value. Outlook tables whose title names no
+period, or whose columns are the current and the last issue (Moody's
+"Current guidance"), stay with the model.
 
 **Half years and other spans.** A KPI published twice a year has no
 quarters. An extracted fact states its span in `period_months`: 6 with
