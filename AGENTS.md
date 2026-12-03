@@ -1415,6 +1415,9 @@ before it to the clause that names a measure after it: "revenue growth of
 and on a currency-neutral basis" is both, and "3% sequentially" is neither.
 Adding a global KPI changes every prompt and asks every golden document
 again; label it in the golden documents first, from the documents alone.
+So does editing any KPI's label or description, which every prompt's
+catalog prints: widen a `quote_pattern` instead where that is the fix, which
+only re-asks the documents whose candidate sentences change.
 
 **Churn and engagement.** `churn_rate`, `net_revenue_retention`,
 `renewal_rate`, `daily_active_users`, `monthly_active_users` and

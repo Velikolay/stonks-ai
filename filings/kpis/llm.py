@@ -506,7 +506,8 @@ OUTLOOK_LINE_CHARS = 140
 
 
 #: A line that is a table cell and nothing else: "3,701", "$", "(12.1)%".
-_BARE_CELL = re.compile(r"[\s$€£¥()%,.\d-]*\d[\s$€£¥()%,.\d-]*|[$€£¥%]")
+#: A range ("5% - 7%") is a guidance column's, not a cell of results.
+_BARE_CELL = re.compile(r"[\s$€£¥(-]*\d[\d,.]*[\s%)]*|[$€£¥%]")
 #: A footnote mark after a label: "Free Cash Flow (1)".
 _FOOTNOTE = re.compile(r"\(\d\)|⁽\d⁾")
 #: The longest label a split guidance line prints on its own line.

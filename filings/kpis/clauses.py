@@ -965,10 +965,15 @@ def another_kpis(
     printed_on = set(re.findall(r"[a-z]+", proposal.quote[t_lo:t_hi].lower())[:1])
     mine = _label_words(spec.label)
     for other in others:
-        if _is_growth(spec) and (other.unit != spec.unit or _is_growth(other)):
+        if (other.unit == "percent") != (spec.unit == "percent") or (
+            _is_growth(spec) and _is_growth(other)
+        ):
             # "net revenue increased 14%" names revenue, and the 14 is its
-            # growth: a rate is never an amount's figure. Which growth rate
-            # it is, reported or organic, is :func:`growth_basis`'s to say.
+            # growth; "Gross margin was 56%" names gross profit's words, and
+            # 56 is the margin: a percentage is never an amount's figure,
+            # which grounding already holds to its unit. A per-share amount
+            # beside a dollar one ("$0.18 per share") is still told apart. Which growth rate it is,
+            # reported or organic, is :func:`growth_basis`'s to say.
             continue
         if other.kpi.removeprefix("non_gaap_") == own:
             # "On a non-GAAP basis, ... operating income was $3.9 billion":
