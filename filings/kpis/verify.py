@@ -368,9 +368,16 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
         return True
     if "margin" in spec.label.lower():
         # "operating income as a percentage of net revenue" is operating
-        # margin.
-        as_margin = _AS_SHARE.sub("margin", subject)
-        if as_margin != subject and spec.matches(as_margin):
+        # margin, and "Adjusted EBITDA as a percentage of revenue" is the
+        # adjusted EBITDA margin.
+        for to in ("margin", r"\g<0> margin"):
+            as_margin = _AS_SHARE.sub(to, subject)
+            if as_margin != subject and spec.matches(as_margin):
+                return True
+    elif spec.unit != "percent" and _GROSS_MARGIN.search(subject):
+        # "GAAP gross margin of the company" for "Gross margin was $263
+        # million": an amount called gross margin is gross profit.
+        if spec.matches(_GROSS_MARGIN.sub("gross profit", subject)):
             return True
     if _is_change(spec):
         # "year-over-year change in total company revenue", or just
@@ -381,6 +388,8 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
     # "net income of Broadcom" under a "Non-GAAP Results" heading.
     return llm.is_non_gaap(spec) and spec.matches(f"non-GAAP {subject}")
 
+
+_GROSS_MARGIN = re.compile(r"\bgross margin\b", re.I)
 
 #: An amount named as a share of revenue is a margin.
 _AS_SHARE = re.compile(

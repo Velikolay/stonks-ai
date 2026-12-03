@@ -1334,3 +1334,43 @@ def test_a_label_and_its_figures_on_two_lines_are_one_guidance_line():
     # Outside a guidance list the pair is no candidate.
     plain = "Cash flows\nFree Cash Flow (1)\n$1.9 to $2.1 billion\n"
     assert not llm.snippets(plain, [fcf])
+
+
+def test_a_flow_that_crosses_zero_is_near_its_series():
+    fcf = llm.KpiSpec("free_cash_flow", "Free Cash Flow", "usd", "flow")
+    series = {
+        "free_cash_flow": [
+            (2026 * 4 + 1, Decimal(824e6)),
+            (2025 * 4 + 3, Decimal(1.28e9)),
+        ]
+    }
+
+    def quarter(value):
+        return llm.Proposal(
+            "free_cash_flow",
+            "actual",
+            2026,
+            3,
+            None,
+            Decimal(value),
+            None,
+            None,
+            "u",
+            "q",
+        )
+
+    assert implausible(quarter(-156e6), Decimal(-156e6), fcf, series) is None
+    # The same size on the series' own side is still a part.
+    assert "not near" in implausible(quarter(56e6), Decimal(56e6), fcf, series)
+
+
+def test_the_issuer_is_named_beside_its_ticker():
+    from filings.kpis.proposals import printed_names
+
+    opening = "MOUNTAIN VIEW, Calif. – Google Inc. (NASDAQ: GOOG) today announced"
+    assert "Google Inc." in printed_names(opening, ["GOOG"])
+    # Under a ticker it no longer has: the first listed name is the issuer.
+    assert printed_names("Facebook, Inc. (Nasdaq: FB) today reported", ["META"]) == [
+        "Facebook, Inc."
+    ]
+    assert printed_names("Acme today announced results", ["ACME"]) == []

@@ -507,3 +507,34 @@ def test_a_growth_subject_with_a_ticker_or_year_over_year_is_the_whole():
     assert objection(answer, fact, growth, "ADVANCED MICRO DEVICES INC AMD") is None
     answer["subject"] = "year-over-year change in Data Center revenue"
     assert objection(answer, fact, growth, "ADVANCED MICRO DEVICES INC AMD")
+
+
+def test_an_amount_called_gross_margin_names_gross_profit():
+    from filings.kpis.verify import _names_kpi
+
+    profit = llm.KpiSpec(
+        "gross_profit",
+        "Gross Profit",
+        "usd",
+        "flow",
+        pattern=r"gross profit|gross margin(?:[^.;%$€£¥]|\.(?=\d)){0,40}?[$€£¥]",
+    )
+    assert _names_kpi(profit, "GAAP gross margin of the company")
+    margin = llm.KpiSpec(
+        "gross_margin", "Gross Margin", "percent", "rate", pattern=r"gross margin"
+    )
+    assert _names_kpi(margin, "gross margin of the company")
+
+
+def test_ebitda_as_a_share_of_revenue_names_its_margin():
+    from filings.kpis.verify import _names_kpi
+
+    margin = llm.KpiSpec(
+        "adjusted_ebitda_margin",
+        "Adjusted EBITDA Margin",
+        "percent",
+        "rate",
+        pattern=r"ebitda margin",
+    )
+    assert _names_kpi(margin, "Adjusted EBITDA as a percentage of revenue")
+    assert not _names_kpi(margin, "Adjusted EBITDA")

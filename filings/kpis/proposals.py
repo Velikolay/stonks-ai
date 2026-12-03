@@ -30,6 +30,7 @@ deterministic, and it can only drop.
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from decimal import Decimal
@@ -198,6 +199,11 @@ def implausible(
     ]
     if not near or value == 0:
         return None
+    if any((known < 0) != (value < 0) for known in near):
+        # "Free cash flow was an outflow of $156 million", beside inflows of
+        # $824 million: a flow that crosses zero is small near the crossing.
+        # A part shares its whole's sign.
+        return None
     ratios = [max(abs(value), abs(n)) / min(abs(value), abs(n)) for n in near]
     if min(ratios) > PLAUSIBLE_FACTOR:
         closest = min(near, key=lambda n: abs(abs(n) - abs(value)))
@@ -347,7 +353,7 @@ def candidates(
         covered,
         prior,
     )
-    names = " ".join([company, *aliases])
+    names = " ".join([company, *aliases, *printed_names(full_text, aliases)])
     text_sentences: Optional[list[str]] = None
     out = []
     for p in proposals:
@@ -372,6 +378,35 @@ def candidates(
                 candidate = Candidate(p, None, None, None, why)
         out.append(candidate)
     return out
+
+
+#: A name printed beside a ticker: "Google Inc. (NASDAQ: GOOG)", "Facebook,
+#: Inc. (Nasdaq: FB)".
+_BESIDE_TICKER = r"([A-Z][\w&.’'-]*(?:,?\s+[A-Z][\w&.’'-]*){0,3}),?\s*\((?:[A-Za-z]+\s*:\s*)?{ticker}\)"
+
+
+_LISTED = r"(?:NASDAQ|Nasdaq|NYSE|Euronext)\s*:\s*[A-Z]{1,5}"
+
+
+def printed_names(full_text: str, tickers: Sequence[str]) -> list[str]:
+    """The names the document gives the company beside its tickers.
+
+    A company that filed under another name ("Google reported revenues of
+    $7.29 billion" in Alphabet's history, Facebook in Meta's) names itself
+    in the opening line beside its ticker; that name is the company's own,
+    never a part of it.
+    """
+    opening = full_text[:5000]
+    names = []
+    for ticker in tickers:
+        pattern = re.compile(_BESIDE_TICKER.replace("{ticker}", re.escape(ticker)))
+        names += [m.group(1) for m in pattern.finditer(opening)]
+    # The first name beside an exchange's ticker is the issuer's, under
+    # whatever ticker it had then ("Facebook, Inc. (Nasdaq: FB)").
+    first = re.search(_BESIDE_TICKER.replace("{ticker}", _LISTED), opening)
+    if first:
+        names.append(first.group(1))
+    return names
 
 
 def stated_year_to_date(

@@ -62,6 +62,7 @@ NEUTRAL = frozenset(
     total net gross consolidated overall aggregate average reported record
     gaap non-gaap adjusted company company's group worldwide global combined
     quarterly annual full-year full year fiscal first second third fourth
+    ending
     quarter quarters half q1 q2 q3 q4 h1 h2 fy ytd the our its a an and
     full-time time headcount diluted basic per share all-time best highest
     results highlights summary
@@ -131,6 +132,9 @@ _PAST = re.compile(
 _AS_EXPECTED = re.compile(
     r"\bas (?:we )?(?:had |have )?(?:expected|anticipated|forecast(?:ed)?|"
     r"projected|planned|guided|targeted)\b|"
+    # "Q2 was better-than-expected", "worse than anticipated": an outcome.
+    r"\b(?:better|worse|higher|lower|stronger|weaker)[- ]than[- ]"
+    r"(?:expected|anticipated|forecast(?:ed)?|planned)\b|"
     r"\b(?:than|versus|vs\.?) (?:our |the |a )?(?:[\w-]+ )?(?:forecast|guidance|"
     r"outlook|expectations?|projections?|targets?)\b",
     re.I,
@@ -185,9 +189,17 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
     capitalized word means it is a part ("AWS segment", "Data Center",
     "U.S.", "Lending").
     """
+    if start > 0 and text[start - 1].isalpha():
+        # "Cash Flow and Capital StructureNet cash generated": a run-in
+        # heading glued onto the sentence's first word names no part.
+        return None
     for token in reversed(_tokens_before(text, start)):
         bare = _bare(token)
         if _STOP.search(token):
+            return None
+        if bare == "total":
+            # "Cash Total revenue grew 65%": "total" names the whole, and
+            # what precedes it is a heading run into the sentence.
             return None
         if token[:1].isupper() and bare in _MEASURE_WORDS:
             # "Net Income and EPS GAAP net income was": a run-in heading.
@@ -785,7 +797,8 @@ def _trail(quote: str, at: int) -> tuple[int, int]:
 
 
 _LABEL_HEAD = re.compile(
-    r"^(?:(?:of|for)\s+)?[“\"‘']?(?:(?:the|total|our|gaap|non-gaap|adjusted)\s+)*", re.I
+    r"^(?:(?:of|for|on)\s+)?[“\"‘']?(?:(?:the|total|our|gaap|non-gaap|adjusted)\s+)*",
+    re.I,
 )
 
 
@@ -1278,6 +1291,11 @@ _A_YEAR = re.compile(
 )
 
 
+#: Quarters of several years: "for the fourth quarters of fiscal years 2011
+#: and 2010".
+_QUARTERS_OF = re.compile(r"\bquarters of\b", re.I)
+
+
 #: A heading over a run of bullets that are the year's: "2011 Annual
 #: Results", "Full Year Highlights", "Fiscal Year 2017".
 _YEAR_HEADING = re.compile(r"\b(?:annual|full[- ]year|fiscal year|year[- ]end)\b", re.I)
@@ -1293,7 +1311,7 @@ def year_as_quarter(
     """
     if proposal.fiscal_quarter is None or proposal.kind != "actual":
         return None
-    if _A_QUARTER.search(proposal.quote):
+    if _A_QUARTER.search(proposal.quote) or _QUARTERS_OF.search(proposal.quote):
         return None
     if _A_YEAR.search(proposal.quote):
         return "a full-year figure taken for a quarter"
