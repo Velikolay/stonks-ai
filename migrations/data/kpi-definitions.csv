@@ -65,3 +65,5 @@ company_id,kpi,label,category,unit,aggregation,anchor_label,quote_pattern,descri
 0,gross_merchandise_volume,Gross Merchandise Volume,operating,usd,flow,,gross merchandise (volume|value)|\bGMV\b,Gross merchandise volume or value transacted in the period
 0,net_interest_income,Net Interest Income,operating,usd,flow,,net interest income|\bNII\b,Net interest income in the period
 0,net_interest_margin,Net Interest Margin,operating,percent,rate,,net interest margin|\bNIM\b,Net interest income as a share of average interest-earning assets
+0,dividends_per_share,Dividends Declared per Share,operating,usd_per_share,rate,,,"Cash dividends declared per common share in the period, from each filing's XBRL. Table-only: a release announces a dividend after its period ends, which prose cannot place"
+7,content_spend,Cash Content Spend,operating,usd,flow,,,Cash spent on content: additions to (streaming) content assets in the cash flow statement. Table-only for now

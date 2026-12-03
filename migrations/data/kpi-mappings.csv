@@ -90,3 +90,5 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 89,0,non_gaap_operating_expenses,(non-gaap|adjusted) (total )?operating expenses( \(\d\))?,^(?!.*segment),,,,,,,,,
 90,0,operating_expenses,total operating expenses( \(\d\))?,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,Top-level total operating expenses outside non-GAAP tables
 91,16,ignore,(adjusted )?operating margin( \(\d\))?,,,,,,,,2017-12-31,,"Moody's 2012-2017 releases print operating margins only in segment tables whose title the parser takes from a footnote and whose columns name the segment (MIS, MA): the first column is MIS, not the company"
+92,0,dividends_per_share,us-gaap:CommonStockDividendsPerShareDeclared,,xbrl,,,,,,,,Dividends declared per share as tagged
+93,7,content_spend,additions to (streaming )?content (assets|library),cash flows? from operating,,,,,-1,,,,Printed negative in the cash flow statement's operating section

@@ -179,7 +179,12 @@ def table_results(known: dict[tuple, Decimal]) -> frozenset[tuple[str, int, int]
 async def specs_of(
     conn: asyncpg.Connection, company_id: int, wanted: Optional[set[str]] = None
 ) -> list[llm.KpiSpec]:
-    """The company's KPIs as the model is asked about them."""
+    """The company's KPIs as the model is asked about them.
+
+    A KPI defined without a ``quote_pattern`` is read from tables only
+    (dividends per share, from each filing's XBRL): no sentence is a
+    candidate for it, and the model's catalog leaves it out.
+    """
     defs = await conn.fetch(
         "SELECT DISTINCT ON (kpi) kpi, label, unit, aggregation, description, "
         "quote_pattern FROM kpi_definitions WHERE company_id IN (0, $1) "
@@ -196,7 +201,7 @@ async def specs_of(
             r["quote_pattern"] or "",
         )
         for r in defs
-        if wanted is None or r["kpi"] in wanted
+        if r["quote_pattern"] and (wanted is None or r["kpi"] in wanted)
     ]
 
 
