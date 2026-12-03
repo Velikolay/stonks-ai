@@ -1382,8 +1382,15 @@ whose period had not ended at publication becomes a `kpi_guidance` issue
 with `source` `table`. Accepted model guidance from the same document for
 the same KPI and period is not listed twice, and `kpi-propose` drops the
 model's copy before the verifier, as it does for results a table prints.
-Outlook tables whose columns name no period (Moody's "Current guidance")
-stay with the model.
+An outlook table whose title names
+the period ("Third Quarter Fiscal Year 2018 Business Outlook", "Q2 FY2021
+Outlook") and whose columns name a basis or a range's end is read too
+(`outlook_cells` in [normalized.py](filings/refresh/stages/kpis/normalized.py)):
+a Non-GAAP or Adjusted column turns a row mapped to a GAAP KPI into its
+`non_gaap_` twin, Low and High columns make one range, and a reconciling
+items column is skipped. Outlook tables whose title names no period, or
+whose columns are the current and the last issue (Moody's "Current
+guidance"), stay with the model.
 
 **Half years and other spans.** A KPI published twice a year has no
 quarters. An extracted fact states its span in `period_months`: 6 with

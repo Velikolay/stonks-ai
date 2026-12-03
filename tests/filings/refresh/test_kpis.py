@@ -849,3 +849,96 @@ def test_a_balance_guided_for_the_year_is_resulted_by_its_year_end_print():
     out = guidance.run(data).sort("issued_date")
     assert out["actual"].to_list() == [301, 301]
     assert out["is_latest"].to_list() == [True, False]
+
+
+def _outlook_data(title, headers_values, label="Operating expenses"):
+    defs = [
+        {
+            "company_id": 0,
+            "kpi": kpi,
+            "label": kpi,
+            "category": "operating",
+            "unit": "usd",
+            "aggregation": "flow",
+        }
+        for kpi in ("operating_expenses", "non_gaap_operating_expenses")
+    ]
+    maps = [
+        {
+            "id": 1,
+            "company_id": 0,
+            "kpi": "operating_expenses",
+            "row_pattern": "operating expenses",
+            "path_pattern": "outlook",
+            "weight": 1,
+        }
+    ]
+    cells = [
+        {
+            **_cell(i, 10, label, header, value, scale=1_000_000, column=i),
+            "table_title": title,
+            "column_kind": "other",
+            "row_index": 1,
+        }
+        for i, (header, value) in enumerate(headers_values, start=1)
+    ]
+    return company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_facts=cells,
+        kpi_definitions=defs,
+        kpi_mappings=maps,
+        kpi_extracted_facts=[],
+    )
+
+
+def test_an_outlook_table_is_guidance_for_its_titles_period_on_each_columns_basis():
+    data = _outlook_data(
+        "Fourth Quarter Fiscal Year 2025 Business Outlook",
+        [("GAAP", 1259), ("Reconciling Items", 385), ("Non-GAAP", 874)],
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    out = guidance.run(data).sort("kpi")
+    assert out["kpi"].to_list() == ["non_gaap_operating_expenses", "operating_expenses"]
+    assert out["point"].to_list() == [Decimal(874_000_000), Decimal(1_259_000_000)]
+    assert out["fiscal_quarter"].to_list() == [4, 4]
+    # Nothing of it is a result.
+    assert data.table("kpi_facts_normalized").is_empty()
+
+
+def test_an_outlook_tables_low_and_high_columns_are_one_range():
+    data = _outlook_data("Fiscal Year 2026 Outlook", [("Low", 100), ("High", 120)])
+    data.put("kpi_facts_normalized", normalized.run(data))
+    out = guidance.run(data)
+    assert out["low"].to_list() == [Decimal(100_000_000)]
+    assert out["high"].to_list() == [Decimal(120_000_000)]
+    assert out["fiscal_quarter"].to_list() == [None]
+    # A title that names no period places nothing.
+    data = _outlook_data(
+        "Reconciliation of Non-GAAP Guidance", [("Low", 1), ("High", 2)]
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    assert guidance.run(data).is_empty()
+
+
+def test_a_cell_that_prints_a_range_gives_its_ends_scaled_as_its_value():
+    low, high = guidance._range("$305 - $315 million", Decimal(305_000_000), 305)
+    assert (low, high) == (Decimal(305_000_000), Decimal(315_000_000))
+    assert guidance._range("7.4% to 8.4%", Decimal("7.4"), Decimal("7.4")) == (
+        Decimal("7.4"),
+        Decimal("8.4"),
+    )
+    # A figure with a tolerance is one figure.
+    assert guidance._range("$2.70 billion, plus or minus 2%", 2.7e9, 2.7) == (
+        None,
+        None,
+    )
+
+
+def test_a_table_guidance_amount_a_thousandfold_off_its_result_is_rescaled():
+    issue = {"value": Decimal(416_000), "low": None, "high": None}
+    assert guidance._rescaled(issue, Decimal(420_000_000))["value"] == Decimal(
+        416_000_000
+    )
+    # Within a factor of two of its result, a forecast stands as printed.
+    assert guidance._rescaled(issue, Decimal(500_000))["value"] == Decimal(416_000)
