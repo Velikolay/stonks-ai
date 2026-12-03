@@ -239,6 +239,7 @@ _PERIODS = {
     ),
     "a quarter": re.compile(r"quarter|\bq[1-4]\b|three months", re.I),
 }
+_TRAILING = re.compile(r"trailing|annuali[sz]ed|run[- ]rate|\bttm\b", re.I)
 _FORECAST = re.compile(
     r"expect|forecast|outlook|guidance|target|project|anticipat", re.I
 )
@@ -249,6 +250,78 @@ _HYPOTHETICAL = re.compile(
 
 #: A subject that names a segment is a part, whatever the class beside it.
 _SEGMENT = re.compile(r"\bsegments?\b|\bdivisions?\b", re.I)
+
+
+#: Words a subject uses for the whole of a KPI's figure: whose, which span,
+#: on what basis, which kind. What a subject says besides these and the
+#: KPI's own name says which part or which other measure it is.
+_WHOLE = clauses.stems(
+    "the of for in on at to by from with and its their this that company "
+    "companies corporation consolidated overall entire whole all figure amount "
+    "value number level metric measure quarter quarterly year yearly annual "
+    "annually fiscal full month three six nine twelve week period end ended "
+    "ending first second third fourth half prior previous same last current "
+    "latest january february march april may june july august september october "
+    "november december gaap non adjusted reported basis stated printed result "
+    "guidance forecast outlook expected expectation target range approximately "
+    "about around roughly continuing operation"
+)
+#: What a per-share figure's subject names beside it: the line it divides.
+_PER_SHARE = clauses.stems("earning income loss share diluted basic attributable")
+
+
+def _qualifier(subject: str, spec: llm.KpiSpec) -> set[str]:
+    """The subject's words that are neither the KPI's nor ones for its whole.
+
+    "AI semiconductor revenue" leaves {semiconductor}; "net income of the
+    company for the quarter" leaves nothing.
+    """
+    text = subject
+    for start, end in reversed(spec.spans(subject)):
+        text = f"{text[:start]} {text[end:]}"
+    known = _WHOLE | clauses.stems(f"{spec.label} {spec.description or ''}")
+    if spec.unit == "usd_per_share":
+        known |= _PER_SHARE
+    return clauses.stems(text) - known
+
+
+#: A region named in a subject: the figure is that region's, unless the
+#: subject names the whole as well ("U.S. and international").
+_REGION = re.compile(
+    r"\bU\.S\.(?!\s*GAAP)|\bUS\b(?!\s*(?:GAAP|\$))|\b(?:domestic|international|"
+    r"north america|latin america|emea|apac|asia[- ]pacific|europe|americas)\b",
+    re.I,
+)
+_HOME = {"us": "domestic"}
+_EXCLUDING = re.compile(r"\b(?:excluding|excludes?|before|net of|less)\b", re.I)
+_WORLDWIDE = re.compile(r"\b(?:worldwide|global|globally|combined)\b", re.I)
+
+
+def _region(subject: str, spec: llm.KpiSpec) -> Optional[str]:
+    """The one region the subject names and the KPI does not, or None."""
+    # "excluding the revaluation of the Visa Europe put option": what is
+    # left out of the figure does not make it that region's.
+    subject = _EXCLUDING.split(subject, maxsplit=1)[0]
+    found = {
+        # "U.S. domestic" is one region: the home market.
+        _HOME.get(m.group().lower().replace(".", ""), m.group().lower())
+        for m in _REGION.finditer(subject)
+        # "US" upper case only: "us" is a pronoun.
+        if m.group() != "us"
+    }
+    if len(found) != 1 or _WORLDWIDE.search(subject):
+        return None
+    region = found.pop()
+    own = f"{spec.label} {spec.description or ''}".lower().replace(".", "")
+    return (
+        None
+        if region in own or (region == "domestic" and "us" in own.split())
+        else region
+    )
+
+
+#: Words that make a stock's figure a flow: "new members added in 2024".
+_ADDED = re.compile(r"\badd(?:s|ed|ing|itions?)\b|\bnew\b", re.I)
 
 
 def _without_company(subject: str, company: str) -> str:
@@ -270,8 +343,22 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
     # "API tokens processed by Gemini models per minute".
     if clauses.stems(spec.label) <= clauses.stems(subject):
         return True
+    if "margin" in spec.label.lower():
+        # "operating income as a percentage of net revenue" is operating
+        # margin.
+        as_margin = _AS_SHARE.sub("margin", subject)
+        if as_margin != subject and spec.matches(as_margin):
+            return True
     # "net income of Broadcom" under a "Non-GAAP Results" heading.
     return llm.is_non_gaap(spec) and spec.matches(f"non-GAAP {subject}")
+
+
+#: An amount named as a share of revenue is a margin.
+_AS_SHARE = re.compile(
+    r"\b(?:income|profit|earnings)\b(?=.*\bas an? (?:percentage|percent|share|"
+    r"proportion) of\b)",
+    re.I,
+)
 
 
 #: Words after the KPI's name that say where the KPI itself is booked: "TAC
@@ -318,8 +405,17 @@ def objection(
     # or $3.48 per share".
     if subject and spec.unit != "usd_per_share" and not _names_kpi(spec, subject):
         return f"another measure: {why}"
+    if _region(subject, spec):
+        # "U.S. domestic streaming membership base", whatever the class.
+        return f"a part: {why}"
+    if spec.aggregation == "stock" and _ADDED.search(subject):
+        # A count at the period's end is not what was added during it.
+        return f"a change: {why}"
     what = answer.get("is")
-    if what == "a part" and _PART.search(_where_kpi_sits(spec, subject)):
+    named = _where_kpi_sits(spec, subject)
+    if what == "a part" and (_PART.search(named) or _qualifier(named, spec)):
+        # The class counts when the subject says which part: "AI
+        # semiconductor revenue", "currency impact on adjusted EPS".
         return f"a part: {why}"
     if what == "a change" and not _is_change(spec) and _CHANGE.search(subject):
         return f"a change: {why}"
@@ -329,13 +425,29 @@ def objection(
     if (
         basis == "non-GAAP"
         and spec.kpi in clauses.GAAP_TWINS
-        and _NON_GAAP.search(subject)
         and (section == "non-gaap" or _NON_GAAP.search(proposal.quote))
+        and (
+            (section == "non-gaap" and spec.kpi != "revenue")
+            or _NON_GAAP.search(subject)
+        )
     ):
         # "Operating margin guidance 37% to 39%" printed above "Adjusted
         # Operating Margin guidance 44% to 46%" is described as adjusted
-        # from its neighbour: the sentence or its section must say so.
+        # from its neighbour: the sentence or its section must say so. Under
+        # a "Non-GAAP Results" heading the class is enough, except for
+        # revenue, which is mostly the same on both bases there.
         return f"a non-GAAP figure: {why}"
+    if (
+        llm.is_non_gaap(spec)
+        and basis != "non-GAAP"
+        and section != "non-gaap"
+        and not _NON_GAAP.search(proposal.quote)
+        and not _NON_GAAP.search(subject)
+    ):
+        # "Net income ... was $12,610 million, or $28.44 per diluted share"
+        # is no non-GAAP figure unless something says it is adjusted: the
+        # sentence, its section, or the heading and text the verifier read.
+        return f"no non-GAAP basis stated: {why}"
     period = answer.get("period")
     if (
         spec.aggregation == "flow"
@@ -347,7 +459,12 @@ def objection(
             # The span is the one class the model keeps apart reliably.
             return f"a full year's figure: {why}"
         if said is not None and said.search(subject):
-            if period in ("nine months", "trailing or annualized"):
+            if period == "nine months" or (
+                period == "trailing or annualized"
+                # A fiscal year is twelve months too: only "trailing", a
+                # run rate or "annualized" sets a year's figure apart.
+                and (proposal.fiscal_quarter or _TRAILING.search(subject))
+            ):
                 return f"{period}: {why}"
             if period == "a quarter" and not proposal.fiscal_quarter:
                 return f"a quarter's figure: {why}"

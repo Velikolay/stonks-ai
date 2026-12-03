@@ -253,7 +253,15 @@ def _sentence_problem(
     """The first of checks 1 to 4 the proposal fails, or None."""
     percent = spec.unit == "percent"
     amounts = (proposal.value, proposal.low, proposal.high)
-    why = grounded(proposal.quote, full_text, amounts, proposal.scale, percent)
+    why = grounded(
+        proposal.quote,
+        full_text,
+        amounts,
+        proposal.scale,
+        percent,
+        listed=not llm.is_prose(proposal.quote)
+        and llm.is_listed(full_text, proposal.quote),
+    )
     if why is not None:
         return why
     where = clauses.setting(full_text, proposal.quote)

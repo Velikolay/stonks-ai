@@ -1418,14 +1418,23 @@ document reports on, only its forward-looking sentences are shown: prose can
 add guidance there and nothing else. A bullet looks ahead when the lead-in
 that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of
 $33.0 billion to $34.0 billion"), and so does a line under a short heading
-that ends in outlook, guidance or forecast ("Financial Outlook:").
+that ends in outlook, guidance or forecast ("Financial Outlook:"). A
+guidance table's line has no verb and still reaches the model: a short
+line with one or two figures under an outlook heading or a lead-in ending
+in a colon, with no paragraph between ("Operating Margin 37% to 39%" under
+"2024 Outlook"; `outlook_line` in [llm.py](filings/kpis/llm.py)), and
+grounding accepts it where the document prints it that way. A
+reconciliation of the outlook is not one.
 
 Every proposal then passes the checks in
 [proposals.py](filings/kpis/proposals.py), all deterministic: the number is
 printed in the sentence (the value kept is the sentence's own number and
 scale, "97 billion", since the model is unreliable about scale), the
 sentence matches the KPI's `quote_pattern`, a result's period had ended at
-publication and guidance's had not. What survives is written `proposed`.
+publication and guidance's had not. A figure its own clause calls the
+prior guidance, outlook or range ("higher than the prior guidance range of
+$17.50 to $17.75") is an earlier issue, recorded with the document that
+issued it, and is dropped. What survives is written `proposed`.
 Review a proposed row by opening its `source_url` and finding its quote, then
 set `accepted` or `rejected`. Never accept a row whose quote you did not find.
 

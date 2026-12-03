@@ -51,6 +51,12 @@ def _normalized_document(document: str) -> str:
     return normalize(document)
 
 
+def translated(text: str) -> str:
+    """``text`` with typographic quotes and dashes made plain, character for
+    character, so a position in it is a position in ``text``."""
+    return (text or "").translate(_TRANSLATE)
+
+
 def quote_in_document(quote: str, document: str) -> bool:
     needle = normalize(quote)
     return len(needle) >= 12 and needle in _normalized_document(document)
@@ -168,15 +174,25 @@ def locate(
     within rounding of it: in "57.9 percent and non-GAAP gross margin was
     58.1 percent", 58.1 is the second number, not the first.
     """
+    # A figure in millions or billions is the number printed with its scale
+    # before a bare one: in "In Q3, ... over 3 billion hours", 3 billion is
+    # not the 3 of Q3.
+    scaled_first = not percent and SCALES.get(scale, Decimal(1)) != 1
     for exact in (True, False):
-        found = _locate(value, scale, quote, percent, exact)
-        if found:
-            return found
+        for scaled in (True, False) if scaled_first else (None,):
+            found = _locate(value, scale, quote, percent, exact, scaled)
+            if found:
+                return found
     return None
 
 
 def _locate(
-    value: Decimal, scale: str, quote: str, percent: bool, exact: bool
+    value: Decimal,
+    scale: str,
+    quote: str,
+    percent: bool,
+    exact: bool,
+    scaled: Optional[bool] = None,
 ) -> Optional[tuple[int, Decimal]]:
     def near(a: Decimal, b: Decimal) -> bool:
         return a == b if exact else _close(a, b)
@@ -184,6 +200,10 @@ def _locate(
     sign = -1 if value < 0 else 1
     for start, _, number, printed_scale in number_spans(quote):
         if number == 0:
+            continue
+        if scaled is not None and scaled != (
+            printed_scale is not None and printed_scale is not _PERCENT
+        ):
             continue
         is_percent = printed_scale is _PERCENT
         if is_percent != percent and printed_scale is not None:
@@ -281,9 +301,15 @@ def grounded(
     values: Iterable[Optional[Decimal]],
     scale: str,
     percent: bool = False,
+    listed: bool = False,
 ) -> Optional[str]:
-    """None when grounded, else why not."""
-    if not is_prose(quote):
+    """None when grounded, else why not.
+
+    ``listed`` is a line of a guidance list ("Operating margin 37% to 39%"
+    under "Outlook"), which has no verb and is still a sentence of the
+    document.
+    """
+    if not listed and not is_prose(quote):
         return "quote is not a sentence"
     if not quote_in_document(quote, document):
         return "quote not found in the document"

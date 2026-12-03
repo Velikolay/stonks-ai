@@ -152,6 +152,9 @@ _BASIS_WORDS = {"non-gaap": "non-gaap", "adjusted": "non-gaap", "gaap": "gaap"}
 _STATED_BASIS = re.compile(r"\bon an? (non-)?gaap\b|\((non-)?gaap\)", re.I)
 
 
+_OPENING_BASIS = re.compile(r"\W*on an? (non-)?gaap basis,()", re.I)
+
+
 def _stated(match: re.Match[str]) -> str:
     """The basis a :data:`_STATED_BASIS` match states."""
     return "non-gaap" if match.group(1) or match.group(2) else "gaap"
@@ -509,6 +512,35 @@ def forecast_as_result(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[st
     return "a forecast taken for a result"
 
 
+#: An earlier issue of a forecast, named right before its figure: "higher
+#: than the prior guidance range of $17.50", "compared with our previous
+#: outlook of $2.1 billion".
+_EARLIER_ISSUE = re.compile(
+    r"\b(?:prior|previous|earlier|original|initial)\s+(?:[\w-]+\s+){0,3}?"
+    r"(?:guidance|outlook|forecast|expectations?|estimates?|range)"
+    r"(?:\s+range)?(?:\s+(?:of|was|at|for\s+[\w-]+))?\s*"
+    r"(?:approximately\s+|about\s+|~)?[$€£¥]?\s*$",
+    re.I,
+)
+
+
+def earlier_issue(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why the figure is an earlier issue of a forecast, or None.
+
+    A release that updates its guidance names the range it replaces ("is
+    expected to be higher than the prior guidance range of $17.50 to
+    $17.75"). That range was issued, and is recorded, with the earlier
+    document; here it is neither the new forecast nor a result.
+    """
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    match = _EARLIER_ISSUE.search(
+        proposal.quote[_clause_start(proposal.quote, at) : at]
+    )
+    return f'an earlier forecast: "{match.group().strip()}"' if match else None
+
+
 #: How far from its number a "trailing twelve months" or "run rate" is read.
 _WINDOW = 60
 
@@ -697,6 +729,14 @@ def wrong_basis(
         for match in _STATED_BASIS.finditer(_comma_clause(quote, at)):
             basis.add(_stated(match))
     if not basis:
+        # "• On a GAAP basis, operating income was $82 million compared to
+        # ...": a sentence that opens on its basis states it for all of it.
+        opening = _OPENING_BASIS.match(proposal.quote)
+        if opening and not (_stated(opening) == "non-gaap" and spec.kpi == "revenue"):
+            # Revenue is mostly the same on both bases: "On a non-GAAP basis,
+            # revenue was $3.9 billion" is revenue.
+            basis = {_stated(opening)}
+    if not basis:
         # "• On a non-GAAP basis, operating income was $103 million ... . Net
         # income was $88 million": the bullet's basis holds for its sentences.
         stated = list(_STATED_BASIS.finditer(where.carry))
@@ -729,6 +769,15 @@ def wrong_basis(
         # "Non-GAAP Results" it may be either: revenue is often the same on
         # both.
         basis = {"gaap"}
+    if (
+        not basis
+        and where.section == "non-gaap"
+        and spec.kpi in GAAP_TWINS
+        and spec.kpi != "revenue"
+    ):
+        # And under "Non-GAAP Results" a plain operating income or margin
+        # is non-GAAP; revenue is mostly the same on both bases.
+        basis = {"non-gaap"}
     if len(basis) != 1:
         return None
     if non_gaap_kpi and basis == {"gaap"}:
@@ -754,6 +803,13 @@ def another_kpis(
     $29.6 billion" gives revenue's figure, and "resulted in $13.7 billion of
     free cash flow" is not revenue.
     """
+    at = _number_at(proposal, spec)
+    # The clause up to the number: "Monthly Active Platform Consumers
+    # (MAPCs) reached 137 million" names MAPCs, its phrase only "reached".
+    lead = proposal.quote[_clause_start(proposal.quote, at) : at] if at else ""
+    narrower = narrower_kpi(lead, spec, others) if lead else None
+    if narrower is not None:
+        return f"the number is {narrower.label}, a narrower name than {spec.label}"
     if _RESPECTIVELY.search(proposal.quote):
         # "Operating income, net income and diluted earnings per share ...
         # were $8.17 billion, $6.63 billion and $0.77 per share,
@@ -782,6 +838,35 @@ def another_kpis(
             continue
         if other.pattern and other.matches(phrase):
             return f'the number is {other.label}: "{phrase.strip()}"'
+    return None
+
+
+def narrower_kpi(
+    quote: str, spec: llm.KpiSpec, others: Sequence[llm.KpiSpec]
+) -> Optional[llm.KpiSpec]:
+    """Another KPI of the same unit whose name holds every mention of this one.
+
+    "Monthly Active Platform Consumers (MAPCs) reached 137 million" names
+    Uber's MAPCs; Monthly Active Users matches only its "Monthly Active".
+    """
+    mine = spec.spans(quote) if spec.pattern else []
+    if not mine:
+        return None
+    own = spec.kpi.removeprefix("non_gaap_")
+    for other in others:
+        if (
+            other.kpi == spec.kpi
+            or not other.pattern
+            or other.unit != spec.unit
+            # A GAAP figure and its non-GAAP twin are the basis check's.
+            or other.kpi.removeprefix("non_gaap_") == own
+        ):
+            continue
+        theirs = other.spans(quote)
+        if all(
+            any(a <= s and e <= b and b - a > e - s for a, b in theirs) for s, e in mine
+        ):
+            return other
     return None
 
 
@@ -1060,6 +1145,7 @@ def problem(
     """The first thing the sentence's words, or its setting, rule out, or None."""
     return (
         forecast_as_result(proposal, spec)
+        or earlier_issue(proposal, spec)
         or not_a_period(proposal, spec)
         or year_to_date(proposal, spec)
         or year_as_quarter(proposal, spec, where)

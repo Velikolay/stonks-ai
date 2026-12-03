@@ -56,7 +56,13 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence, TypeVar
 
 from .grounding import BULLETS as _BULLETS
-from .grounding import is_prose, number_in_quote, number_spans, scaled_numbers
+from .grounding import (
+    is_prose,
+    number_in_quote,
+    number_spans,
+    scaled_numbers,
+    translated,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -387,10 +393,28 @@ _SECTION = re.compile(
 SECTION_REACH = 2500
 
 
+#: A heading that starts a sibling section of a basis heading: another
+#: period's or another set's results.
+_RESULTS_HEADING = re.compile(
+    r"\b(?:results|highlights|summary|quarter|fiscal year|full year)\b", re.I
+)
+
+
 def section_basis(text: str, at: int) -> str:
-    """The basis of the section ``at`` sits in: "gaap", "non-gaap" or ""."""
+    """The basis of the section ``at`` sits in: "gaap", "non-gaap" or "".
+
+    A later heading of results that names no basis ends the section: "Fiscal
+    Year 2018 Financial Results From Continuing Operations" after "Fourth
+    Quarter Fiscal Year 2018 Non-GAAP Results" is GAAP and non-GAAP alike.
+    """
     marks = list(_SECTION.finditer(text, max(0, at - SECTION_REACH), at))
-    return marks[-1].group(1).lower() if marks else ""
+    if not marks:
+        return ""
+    last = marks[-1]
+    between = text[last.end() : at].split("\n")[1:-1]
+    if any(is_heading(line) and _RESULTS_HEADING.search(line) for line in between):
+        return ""
+    return last.group(1).lower()
 
 
 def is_non_gaap(spec: KpiSpec) -> bool:
@@ -449,6 +473,99 @@ def lead_in(text: str, at: int) -> str:
     return window[stop : colon + 1]
 
 
+#: Words of a heading or lead-in over a list of guidance.
+_OUTLOOK_WORDS = re.compile(
+    r"\b(?:outlook|guidance|forecast|expectations?|expects?|anticipates?)\b", re.I
+)
+#: How far above a guidance line its heading may sit, in characters and lines.
+OUTLOOK_REACH = 800
+OUTLOOK_LINES = 16
+#: A guidance line: "Operating Income $95m to $120m", "Adjusted EPS $0.72 to
+#: $0.74", "Annual free cash flow: Above $4 billion."
+OUTLOOK_LINE_CHARS = 140
+
+
+def outlook_line(text: str, at: int, body: str) -> bool:
+    """A short line of a guidance list: one or two figures under an outlook
+    heading or lead-in, with no paragraph between.
+
+    Such a line has no verb, so it does not read as prose, yet it is the
+    company's forecast: "Guidance ... Global Q3 2011: Net Income $39m to
+    $58m". A reconciliation of the outlook prints its figures again and is
+    not one.
+    """
+    if len(body) > OUTLOOK_LINE_CHARS:
+        return False
+    if is_prose(body) and not is_table_row(body):
+        # A sentence says for itself whether it looks ahead.
+        return False
+    figures = [
+        (s, e, n)
+        for s, e, n, scale in number_spans(body)
+        if n and not (1990 <= n <= 2100 and n == int(n))
+    ]
+    if not 1 <= len(figures) <= 2:
+        return False
+    if not any(_is_figure(body, s, e, n) for s, e, n in figures):
+        # "Adjusted Diluted EPS (1)", "Table 9 - Free Cash Flow": a footnote
+        # or a table's number is no forecast.
+        return False
+    above = text[max(0, at - OUTLOOK_REACH) : at].split("\n")[-OUTLOOK_LINES:]
+    for line in reversed(above):
+        line = line.strip()
+        if not line:
+            continue
+        if re.search(r"reconcil", line, re.I):
+            return False
+        if _OUTLOOK_WORDS.search(line) and (
+            # A heading ("Q2 2012 Guidance", "Outlook ($ in millions)") or a
+            # lead-in ("For Q4 2021, we anticipate:"), not a highlight that
+            # forecasts something itself above a table.
+            line.endswith(":")
+            or (
+                len(line) <= 90
+                and not re.search(r"[.!?][\"”’']?$", line)
+                and line[0] not in _BULLETS
+                and not any(
+                    _is_figure(line, s_, e_, n)
+                    for s_, e_, n, _ in number_spans(line)
+                    if n and not (1990 <= n <= 2100 and n == int(n))
+                )
+            )
+        ):
+            return True
+        if len(line) > OUTLOOK_LINE_CHARS and is_prose(line):
+            # A paragraph ends the list.
+            return False
+    return False
+
+
+def is_listed(text: str, quote: str) -> bool:
+    """``quote`` is printed in ``text`` as a line of a guidance list
+    (:func:`outlook_line`), the way :func:`snippets` offered it."""
+    words = translated(quote).split()
+    if not words:
+        return False
+    plain = translated(text)
+    pattern = re.compile(r"\s+".join(map(re.escape, words)), re.I)
+    return any(
+        outlook_line(text, match.start(), text[match.start() : match.end()])
+        for match in pattern.finditer(plain)
+    )
+
+
+#: A figure's marks: a currency, a percent, a scale.
+_FIGURE_MARK = re.compile(
+    r"[$€£¥%]|\b(?:bps|basis points|percent|[mbk]n?|million|billion|thousand)\b", re.I
+)
+
+
+def _is_figure(body: str, start: int, end: int, number: Decimal) -> bool:
+    """A number printed as an amount, not a footnote or a table's number."""
+    near = body[max(0, start - 2) : end + 12]
+    return bool(_FIGURE_MARK.search(near)) or "." in body[start:end] or number >= 100
+
+
 def snippets(
     text: str, kpis: Sequence[KpiSpec], forward_only: frozenset[str] = frozenset()
 ) -> list[Snippet]:
@@ -505,13 +622,17 @@ def snippets(
             body = text[a:b].strip()
             if body and not is_prose(body) and body[0] in _BULLETS:
                 body = bullet_head(body) or body
-            if body in seen or not _has_number(body) or not is_prose(body):
+            if body in seen or not _has_number(body):
                 continue
-            if is_heading(body) or is_table_row(body):
+            listed = outlook_line(text, a, body)
+            if not listed and (
+                not is_prose(body) or is_heading(body) or is_table_row(body)
+            ):
                 continue
             heading = heading_before(text, a)
             ahead = (
-                bool(_FORWARD.search(body))
+                listed
+                or bool(_FORWARD.search(body))
                 or (body[:1] in _BULLETS and bool(_FORWARD.search(lead_in(text, a))))
                 or bool(_OUTLOOK_HEADING.match(heading))
             )

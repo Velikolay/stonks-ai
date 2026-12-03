@@ -94,6 +94,34 @@ def test_a_forecast_is_not_a_result_but_a_heading_word_after_is_nothing():
     )
 
 
+def test_the_range_an_update_replaces_is_an_earlier_forecast():
+    for quote, value in [
+        (
+            "Revenue is expected to be higher than the prior guidance range of "
+            "$17.50 to $17.75 billion.",
+            "17.50",
+        ),
+        ("Revenue of $9.2 billion, compared to prior guidance of ~$8.5 billion", "8.5"),
+        (
+            "Revenue of $9.2 billion, up from our previous outlook of $8.5 billion",
+            "8.5",
+        ),
+    ]:
+        assert "an earlier forecast" in _why(
+            REVENUE, quote, value, kind="guidance"
+        ), quote
+    # The new figure beside it is the forecast.
+    assert (
+        _why(
+            REVENUE,
+            "Revenue of $9.2 billion, compared to prior guidance of ~$8.5 billion",
+            "9.2",
+            kind="guidance",
+        )
+        is None
+    )
+
+
 def test_trailing_and_run_rate_figures_belong_to_no_period():
     ttm = (
         "Free cash flow was an outflow of $42.4 billion for the trailing twelve months."
@@ -607,3 +635,105 @@ def test_what_a_percentage_is_of_is_its_base_not_its_measure():
     # A figure in dollars "of" another measure is still that measure's.
     dollars = _fact("resulted in $13.7 billion of free cash flow", "13.7")
     assert "Free Cash Flow" in problem(dollars, REVENUE, "Acme Inc.", [FCF])
+
+
+def test_a_later_results_heading_ends_a_basis_section():
+    text = (
+        "Fourth Quarter Fiscal Year 2018 Non-GAAP Results\nOperations\n"
+        "Operating income was $2,862 million, or 52.5 percent of net revenue.\n"
+        "Fiscal Year 2018 Financial Results From Continuing Operations\n"
+        "Operating income was $5,135 million compared with $2,383 million."
+    )
+    # A sub-heading inside the section keeps its basis.
+    assert llm.section_basis(text, text.find("Operating income was $2,862")) == (
+        "non-gaap"
+    )
+    assert llm.section_basis(text, text.find("Operating income was $5,135")) == ""
+
+
+def test_a_plain_margin_under_a_non_gaap_heading_is_non_gaap():
+    text = (
+        "Fourth Quarter Non-GAAP Results\nOperations\n"
+        "Operating income was $2,862 million, or 52.5 percent of net revenue."
+    )
+    quote = "Operating income was $2,862 million, or 52.5 percent of net revenue."
+    margin = llm.KpiSpec(
+        "operating_margin",
+        "Operating Margin",
+        "percent",
+        "rate",
+        pattern="operating (?:income|margin)",
+    )
+    fact = _fact(quote, "52.5", scale="units")
+    from filings.kpis.clauses import setting
+
+    assert "non-GAAP figure" in problem(
+        fact, margin, "Acme Inc.", (), setting(text, quote)
+    )
+    # Revenue there is mostly the same on both bases.
+    revenue_quote = "Net revenue was $5,444 million."
+    text = f"Fourth Quarter Non-GAAP Results\nOperations\n{revenue_quote}"
+    assert _in_text(REVENUE, text, revenue_quote, "5444") is None
+
+
+def test_a_sentence_that_opens_on_its_basis_states_it():
+    income = llm.KpiSpec(
+        "operating_income",
+        "Operating Income",
+        "usd",
+        "flow",
+        pattern="operating (?:income|loss)",
+    )
+    quote = (
+        "• On a GAAP basis, operating income was $82 million compared to an "
+        "operating loss of $3 million a year ago."
+    )
+    text = f"Q4 Non-GAAP Results\n{quote}"
+    assert _in_text(income, text, quote, "82") is None
+    ng_income = replace(
+        income, kpi="non_gaap_operating_income", label="Non-GAAP Operating Income"
+    )
+    assert "GAAP figure" in _why(ng_income, quote, "82", scale="millions")
+
+
+def test_a_narrower_kpi_named_on_the_number_wins():
+    mau = llm.KpiSpec(
+        "monthly_active_users",
+        "Monthly Active Users",
+        "count",
+        "average",
+        pattern=r"monthly active|\bMAUs?\b",
+    )
+    mapc = llm.KpiSpec(
+        "monthly_active_platform_consumers",
+        "Monthly Active Platform Consumers",
+        "count",
+        "average",
+        pattern=r"\bMAPCs?\b|monthly active platform consumers",
+    )
+    quote = (
+        "•Monthly Active Platform Consumers (“MAPCs”) reached 137 million: MAPCs "
+        "grew 12% YoY."
+    )
+    fact = _fact(quote, "137", scale="millions")
+    assert "Monthly Active Platform Consumers" in problem(fact, mau, "Uber", [mapc])
+    assert problem(replace(fact, kpi=mapc.kpi), mapc, "Uber", [mau]) is None
+    # A KPI of another unit is never a narrower name: EPS beside net income.
+    eps = llm.KpiSpec(
+        "non_gaap_eps_diluted",
+        "Non-GAAP Diluted EPS",
+        "usd_per_share",
+        "rate",
+        pattern=r"non-gaap net income per share",
+    )
+    net = llm.KpiSpec(
+        "non_gaap_net_income",
+        "Non-GAAP Net Income",
+        "usd",
+        "flow",
+        pattern=r"non-gaap net income",
+    )
+    quote = (
+        "Non-GAAP net income per share was $1.10, and non-GAAP net income $400 million."
+    )
+    assert problem(_fact(quote, "400", scale="millions"), net, "Acme", [eps]) is None

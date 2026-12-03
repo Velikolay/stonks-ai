@@ -117,6 +117,7 @@ https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991p
 https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,operating_margin,actual,2026,Q3,47,,,,"GAAP income from operations of $1.085 billion, representing a 47% margin"
 https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,non_gaap_operating_income,actual,2026,Q3,1427000000,,,,Adjusted income from operations of $1.427 billion
 https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,net_income,actual,2026,Q3,1128000000,,,,GAAP net income of $1.128 billion
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,non_gaap_eps_diluted,actual,2026,Q3,0.44,,,,Adjusted EPS of $0.44
 https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,free_cash_flow,actual,2026,Q3,1216000000,,,1,"Adjusted free cash flow of $1.216 billion: an adjusted measure, debatable as the KPI"
 https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,revenue,guidance,2026,Q4,,2649000000,2653000000,,Revenue of between $2.649 - $2.653 billion
 https://www.sec.gov/Archives/edgar/data/1321655/000132165526000045/a2026q3ex991pressrelease.htm,non_gaap_operating_income,guidance,2026,Q4,,1640000000,1644000000,,Adjusted income from operations of between $1.640 - $1.644 billion
@@ -482,6 +483,7 @@ https://www.sec.gov/Archives/edgar/data/64040/000006404025000143/spgi2q2025-earn
 https://www.sec.gov/Archives/edgar/data/64040/000006404025000143/spgi2q2025-earningsrelease.htm,non_gaap_net_income,actual,2025,Q2,1356000000,,,,Adjusted net income for the second quarter increased 7% to $1.356 billion
 https://www.sec.gov/Archives/edgar/data/64040/000006404025000143/spgi2q2025-earningsrelease.htm,non_gaap_eps_diluted,actual,2025,Q2,4.43,,,,adjusted diluted earnings per share increased 10% to $4.43
 https://www.sec.gov/Archives/edgar/data/64040/000006404025000143/spgi2q2025-earningsrelease.htm,non_gaap_eps_diluted,guidance,2025,FY,,17.00,17.25,,adjusted diluted EPS in the range of $17.00 - $17.25
+https://www.sec.gov/Archives/edgar/data/64040/000006404025000143/spgi2q2025-earningsrelease.htm,operating_margin,guidance,2025,FY,,42.5,43.5,,Operating profit margin 42.5% - 43.5%
 https://www.sec.gov/Archives/edgar/data/64040/000006404025000143/spgi2q2025-earningsrelease.htm,operating_margin,actual,2025,Q2,41.3,,,,second-quarter reported operating profit margin increased by 40 basis points to 41.3%
 https://www.sec.gov/Archives/edgar/data/64040/000006404025000143/spgi2q2025-earningsrelease.htm,operating_margin,actual,2025,Q2,41,,,1,"Operating profit margin for the Company was 41% for the three months ended June 30, 2025"
 https://www.sec.gov/Archives/edgar/data/64040/000006404025000143/spgi2q2025-earningsrelease.htm,operating_margin,actual,2025,H1,42,,,,"Operating profit margin for the Company was 42% for the six months ended June 30, 2025"

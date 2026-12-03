@@ -1218,3 +1218,58 @@ def test_a_model_without_a_name_is_refused(monkeypatch):
     monkeypatch.delenv("KPI_LLM_MODEL", raising=False)
     with pytest.raises(ValueError, match="KPI_LLM_MODEL"):
         llm.openai_ask("http://localhost:1/v1")
+
+
+def test_a_guidance_list_line_is_shown_though_it_has_no_verb():
+    text = (
+        "Revenue was $64.60 billion, up 26%.\n"
+        "Q3 2011 Guidance\n"
+        "Global Q3 2011:\n"
+        "Revenue $780m to $805m\n"
+        "Operating Income $95m to $120m\n"
+    )
+    shown = llm.snippets(text, [REVENUE], frozenset({"revenue"}))
+    assert [s.text for s in shown] == ["Revenue $780m to $805m"]
+    # A lead-in ending in a colon opens the list as a heading does.
+    text = (
+        "Visa affirms its financial outlook for the following metrics for 2012:\n"
+        "• Revenue growth: Low double digits\n"
+        "• Annual revenue: About $10 billion;\n"
+    )
+    assert [s.text for s in llm.snippets(text, [REVENUE])] == [
+        "• Annual revenue: About $10 billion;"
+    ]
+
+
+def test_what_is_no_guidance_list_line_stays_out():
+    for text in (
+        # A reconciliation prints the outlook again.
+        "Reconciliation of GAAP to Non-GAAP Outlook\nRevenue $2,700\n",
+        # A footnote mark is no figure.
+        "Current guidance\nRevenue (2)\n",
+        # A highlight that forecasts something is no heading over a table.
+        "• Acme expects Q3 revenue between EUR 2.7 billion and EUR 2.8 billion\n"
+        "Revenue 2,285 1,980\n",
+        # A paragraph ends the list.
+        "Outlook\n"
+        + "We had a good quarter and our customers were happy with it. " * 3
+        + "\nRevenue 2,285\n",
+    ):
+        shown = [s.text for s in llm.snippets(text, [REVENUE])]
+        assert not [
+            s for s in shown if "2,285" in s or "(2)" in s or "$2,700" in s
+        ], text
+
+
+def test_a_guidance_list_line_is_grounded_where_it_is_listed():
+    from filings.kpis.grounding import grounded
+
+    text = "Q3 2011 Guidance\nGlobal Q3 2011:\nOperating Margin 37% – 39%\n"
+    quote = "Operating Margin 37% - 39%"
+    assert llm.is_listed(text, quote)
+    assert grounded(quote, text, [Decimal(37)], "units", True, listed=True) is None
+    # The same line in a table of results is not a sentence.
+    assert not llm.is_listed("Results\nOperating Margin 37% – 39%\n", quote)
+    assert grounded(quote, text, [Decimal(37)], "units", True) == (
+        "quote is not a sentence"
+    )
