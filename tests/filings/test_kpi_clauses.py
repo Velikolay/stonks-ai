@@ -1047,3 +1047,81 @@ def test_a_range_carries_the_basis_printed_after_its_far_end():
         kind="guidance",
     )
     assert problem(glued, organic, "Acme Inc.") is None
+
+
+def test_a_part_named_after_the_mention_or_the_figure():
+    company = "MOODYS CORP /DE/ MCO"
+    named = "Global revenue for Moody’s Investors Service for the quarter was $253.9 million."
+    assert "Investors" in _why(REVENUE, named, "253.9", company, scale="millions")
+    group = (
+        "Revenue in the first quarter increased 3.5% to $219.7 million for the "
+        "Business-to-Business Group, which includes the following brands"
+    )
+    assert "Business-to-Business" in _why(REVENUE, group, "219.7", scale="millions")
+    for quote, value in [
+        # The company's own name, a time, or what a figure was spent on.
+        ("Revenue for Moody’s Corporation was $1.4 billion.", "1.4"),
+        ("Revenue was $9.6 billion for the Christmas quarter.", "9.6"),
+        ("Revenue was $9.6 billion for the Three Months Ended June 30.", "9.6"),
+    ]:
+        assert _why(REVENUE, quote, value, company) is None, quote
+
+
+def test_a_section_name_above_period_column_headings_is_the_heading():
+    from filings.kpis.clauses import setting
+
+    text = (
+        "Foreign currency had an immaterial impact.\n"
+        "Moody’s Analytics (MA)\nFirst Quarter 2024\n"
+        "•Revenue grew 8% from the prior-year period.\n"
+    )
+    assert setting(text, "•Revenue grew 8%").heading == "Moody’s Analytics (MA)"
+    byline = "John Furner\nPresident and CEO, Walmart\nThird Quarter Highlights\n•Revenue of $188.8 billion\n"
+    assert setting(byline, "•Revenue of $188.8").heading != "President and CEO, Walmart"
+    footer = "AMD Q1-12 CFO Commentary\nPage 1\nApril 19, 2012\nFirst Quarter 2012\n•AMD revenue $1.59 billion\n"
+    assert setting(footer, "•AMD revenue").heading != "Page 1"
+
+
+ADJ_MARGIN = llm.KpiSpec(
+    "non_gaap_operating_margin",
+    "Non-GAAP Operating Margin",
+    "percent",
+    "rate",
+    pattern=r"adjusted operating (profit )?margin",
+)
+BUYBACKS = llm.KpiSpec(
+    "share_repurchases", "Share Repurchases", "usd", "flow", pattern=r"repurchas"
+)
+
+
+def test_a_rate_in_points_is_a_change():
+    quote = "Adjusted operating margin is expected to expand 125 - 175 bps."
+    fact = replace(
+        _fact(quote, "125", kind="guidance"),
+        value=None,
+        low=Decimal(125),
+        high=Decimal(175),
+    )
+    assert problem(fact, ADJ_MARGIN, "Acme Inc.") == "a change in points, not the rate"
+    level = "Adjusted operating margin was 51.4%, up 70 basis points."
+    assert _why(ADJ_MARGIN, level, "51.4", scale="units") is None
+
+
+def test_a_long_term_target_is_no_guidance():
+    quote = (
+        "In terms of the long-term margin structure, we would like to keep "
+        "adjusted operating margin between 30% and 35%."
+    )
+    assert _why(ADJ_MARGIN, quote, "30", scale="units", kind="guidance") == (
+        "a long-term target, no period's guidance"
+    )
+
+
+def test_the_kpi_and_dividends_together_are_another_measure():
+    joined = "•Share repurchases and dividends of $5.2B for the quarter."
+    assert _why(BUYBACKS, joined, "5.2") == "the KPI and dividends together"
+    apart = (
+        "The company paid $186 million in cash dividends and repurchased 44.4 "
+        "million shares for $814 million."
+    )
+    assert _why(BUYBACKS, apart, "814", scale="millions") is None

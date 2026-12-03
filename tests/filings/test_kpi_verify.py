@@ -538,3 +538,42 @@ def test_ebitda_as_a_share_of_revenue_names_its_margin():
     )
     assert _names_kpi(margin, "Adjusted EBITDA as a percentage of revenue")
     assert not _names_kpi(margin, "Adjusted EBITDA")
+
+
+def test_a_rate_kpis_own_name_is_no_change():
+    tac = llm.KpiSpec("tac_rate", "TAC Rate", "percent", "rate", pattern=r"\bTAC rate")
+    fact = _fact("The TAC rate decreased from 21.4% to 20.7%.", "20.7", "units")
+    answer = _answer("a change", subject="TAC rate of the company")
+    assert verify.objection(answer, fact, tac) is None
+
+
+def test_a_rate_stated_for_both_bases_is_no_gaap_figure():
+    rate = llm.KpiSpec(
+        "non_gaap_effective_tax_rate",
+        "Non-GAAP Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern=r"non-gaap.{0,40}tax rates?",
+    )
+    fact = _fact(
+        "Our GAAP and non-GAAP effective tax rates were 20 percent.", "20", "units"
+    )
+    answer = _answer(basis="GAAP", subject="GAAP effective tax rate of the company")
+    assert verify.objection(answer, fact, rate) is None
+
+
+def test_a_count_named_in_the_quotes_words_is_the_kpi():
+    members = llm.KpiSpec(
+        "total_memberships",
+        "Total Streaming Memberships",
+        "count",
+        "stock",
+        pattern=r"\d(\.\d+)? ?(million|m) (global |streaming |total )*members(hips)?\b",
+    )
+    fact = _fact("We ended 2013 with over 44 million members.", "44")
+    assert (
+        verify.objection(_answer(subject="members of the company"), fact, members)
+        is None
+    )
+    other = _answer(subject="hours streamed by the company")
+    assert verify.objection(other, fact, members)

@@ -33,7 +33,7 @@ import os
 import re
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Collection, Optional, Sequence
 
 from filings.fiscal_periods import FiscalCalendar
@@ -353,7 +353,8 @@ def candidates(
         covered,
         prior,
     )
-    names = " ".join([company, *aliases, *printed_names(full_text, aliases)])
+    printed_as = printed_names(full_text, aliases)
+    names = " ".join([company, *aliases, *printed_as])
     text_sentences: Optional[list[str]] = None
     out = []
     for p in proposals:
@@ -372,12 +373,58 @@ def candidates(
                 candidate = Candidate(p, None, None, None, why)
         if candidate.dropped is None and asking:
             why = verifier.verify(
-                ask, company, p, spec, full_text, document_period, stats, aliases
+                ask,
+                company,
+                p,
+                spec,
+                full_text,
+                document_period,
+                stats,
+                [*aliases, *printed_as],
             )
             if why:
                 candidate = Candidate(p, None, None, None, why)
         out.append(candidate)
-    return out
+    return without_coarser_prints(out)
+
+
+def _exponent(value: Decimal) -> int:
+    return int(value.normalize().as_tuple().exponent)
+
+
+def without_coarser_prints(out: list[Candidate]) -> list[Candidate]:
+    """Drop a kept figure that is another kept figure of its slot, rounded.
+
+    "Adjusted operating profit margin increased 70 basis points to 51.4%"
+    and "... was 51% for the three months ended June 30" are one margin;
+    the finer print is the figure.
+    """
+    slots: dict[tuple, list[Candidate]] = {}
+    for c in out:
+        if c.dropped is None and c.value is not None:
+            p = c.proposal
+            key = (p.kpi, p.kind, p.fiscal_year, p.fiscal_quarter, p.fiscal_half)
+            slots.setdefault(key, []).append(c)
+    coarse: dict[int, Decimal] = {}
+    for group in slots.values():
+        for a in group:
+            for b in group:
+                if a.value == b.value or _exponent(a.value) <= _exponent(b.value):
+                    continue
+                if len(a.value.normalize().as_tuple().digits) < 2:
+                    # "1 million" beside "1.3 million" may be another figure.
+                    continue
+                step = Decimal(1).scaleb(_exponent(a.value))
+                if b.value.quantize(step, rounding=ROUND_HALF_UP) == a.value:
+                    coarse[id(a)] = b.value
+    return [
+        (
+            replace(c, dropped=f"a rounding of {coarse[id(c)]:,} printed beside it")
+            if id(c) in coarse
+            else c
+        )
+        for c in out
+    ]
 
 
 #: A name printed beside a ticker: "Google Inc. (NASDAQ: GOOG)", "Facebook,

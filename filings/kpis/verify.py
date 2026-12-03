@@ -391,6 +391,38 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
 
 _GROSS_MARGIN = re.compile(r"\bgross margin\b", re.I)
 
+
+def _without_kpi(spec: llm.KpiSpec, subject: str) -> str:
+    """The subject with the KPI's own name taken out."""
+    if not spec.pattern:
+        return subject
+    for start, end in reversed(spec.spans(subject)):
+        subject = f"{subject[:start]} {subject[end:]}"
+    return subject
+
+
+#: Words of a count's mention that say how many, not what.
+_HOW_MANY = clauses.stems(
+    "million millions billion thousand over more than about nearly"
+)
+
+
+def _names_as_quoted(spec: llm.KpiSpec, subject: str, quote: str) -> bool:
+    """The subject uses the words the quote names the KPI with.
+
+    A count's pattern often needs its number ("44 million members"), which
+    a description leaves out: "members of the company" names what the
+    quote's "over 44 million members" does. Each content word of the
+    quote's mention must start a word of the subject ("add" in "added").
+    """
+    said = clauses.stems(subject)
+    for start, end in spec.spans(quote):
+        words = clauses.stems(quote[start:end]) - _HOW_MANY - _WHOLE
+        if words and all(any(w.startswith(word[:4]) for w in said) for word in words):
+            return True
+    return False
+
+
 #: An amount named as a share of revenue is a margin.
 _AS_SHARE = re.compile(
     r"\b(?:income|profit|earnings|ebitda)\b(?=.*\bas an? (?:percentage|percent|share|"
@@ -445,6 +477,7 @@ def objection(
         subject
         and spec.unit != "usd_per_share"
         and not _names_kpi(spec, subject)
+        and not _names_as_quoted(spec, subject, proposal.quote)
         # "year-over-year revenue growth of the company" for a rate the
         # sentence states "on both a reported and constant currency basis":
         # the clause check already found its basis in the sentence.
@@ -479,10 +512,21 @@ def objection(
         # The class counts when the subject says which part: "AI
         # semiconductor revenue", "currency impact on adjusted EPS".
         return f"a part: {why}"
-    if what == "a change" and not _is_change(spec) and _CHANGE.search(subject):
+    if (
+        what == "a change"
+        and not _is_change(spec)
+        and _CHANGE.search(_without_kpi(spec, subject))
+    ):
+        # "TAC rate of the company": the KPI's own "rate of" is no change.
         return f"a change: {why}"
     basis = answer.get("basis")
-    if basis == "GAAP" and llm.is_non_gaap(spec) and _GAAP.search(subject):
+    if (
+        basis == "GAAP"
+        and llm.is_non_gaap(spec)
+        and _GAAP.search(subject)
+        # "our GAAP and non-GAAP effective tax rates were 20 percent".
+        and not _BOTH_BASES.search(proposal.quote)
+    ):
         return f"a GAAP figure: {why}"
     if (
         basis == "non-GAAP"

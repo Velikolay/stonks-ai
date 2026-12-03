@@ -235,7 +235,19 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
 
 #: "of" is left out: after a mention it names the amount ("net income of EUR
 #: 432 million") or what is counted ("3 billion hours of TV shows").
-_AFTER = re.compile(r"^\s+(?:in|from|for)\s+(?:the\s+)?([A-Z][\w.&-]*)")
+_AFTER = re.compile(
+    r"^\s+(?:in|from|for|at)\s+(?:the\s+)?([A-Z][\w.&’'-]*(?:\s+[A-Z][\w.&’'-]*)*)"
+)
+#: A capitalized run after a figure that names whose it is: "$219.7 million
+#: for the Business-to-Business Group", "6% to 8% at McGraw-Hill Education".
+_FOR_NAMED = re.compile(
+    r"\b(?:for|at)\s+(?:the\s+)?([A-Z][\w.&’'-]*(?:\s+[A-Z][\w.&’'-]*)*)"
+)
+#: Words after a capitalized run that make it a time: "the Christmas
+#: quarter", "the Holiday season".
+_A_TIME_AFTER = re.compile(
+    r"^\s+(?:quarter|period|season|year|half|months?|weeks?)\b", re.I
+)
 #: A currency printed before an amount: "EUR 1,529", "NT$546.73", "US$ 1.2".
 _CURRENCY_AHEAD = re.compile(r"^\$?\s?[\d.,]")
 
@@ -245,13 +257,62 @@ def _qualifier_after(text: str, end: int, allowed: frozenset[str]) -> Optional[s
     match = _AFTER.match(text[end:])
     if not match:
         return None
-    word = match.group(1)
-    bare = word.lower().rstrip(".")
-    if bare in NEUTRAL or bare in allowed or _PERIOD_TOKEN.match(bare):
-        return None
     if _CURRENCY_AHEAD.match(text[end + match.end() :]):
         return None
-    return word
+    return _named_part(match.group(1), text[end + match.end() :], allowed)
+
+
+#: Capitalized words of a span or a basis, not of a part: "for the Three
+#: Months Ended", "at Constant Currency".
+_RUN_WORDS = frozenset(
+    """
+    three six nine twelve months month weeks week ended ending period periods
+    year years constant currency currencies basis exchange rates
+    """.split()
+)
+
+
+def _named_part(run: str, after: str, allowed: frozenset[str]) -> Optional[str]:
+    """The first word of a capitalized run that is no part of the company's
+    name or a time: "Moody’s Investors Service" gives "Investors", "Moody’s
+    Corporation" and "Fiscal 2024" nothing."""
+    if _A_TIME_AFTER.match(after):
+        return None
+    for word in run.split():
+        bare = _bare(word)
+        if (
+            bare in NEUTRAL
+            or bare in _RUN_WORDS
+            or bare in allowed
+            or _PERIOD_TOKEN.match(bare)
+            or bare in _OPENERS
+        ):
+            continue
+        return word
+    return None
+
+
+def _named_after_number(quote: str, at: int, allowed: frozenset[str]) -> Optional[str]:
+    """A part named after the number in its clause: "increased 3.5% to
+    $219.7 million for the Business-to-Business Group"."""
+    stop = re.search(r"[,;]\s|\.\s|\.$|\(", quote[at:])
+    clause = quote[at : at + stop.start()] if stop else quote[at:]
+    for match in _FOR_NAMED.finditer(clause):
+        # "for Model S development" says what a figure was spent on; a
+        # part is named as one: "for the Business-to-Business Group".
+        if not _PART_NOUN.search(match.group(1)):
+            continue
+        word = _named_part(match.group(1), clause[match.end() :], allowed)
+        if word:
+            return word
+    return None
+
+
+#: The noun that names a run as a part of the company.
+_PART_NOUN = re.compile(
+    r"\b(?:Group|Segment|Division|Business|Unit)s?$|\b(?:Groups?|Segments?|"
+    r"Divisions?|Business(?:es)?)\b",
+)
 
 
 #: Words of a company's legal name: "Moody’s Corporation revenue" is the
@@ -355,6 +416,10 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
     passed = False
     for b in reversed(starts):
         seg = window[:b].rstrip()
+        above = _above_period_lines(seg)
+        if above:
+            heading = above
+            break
         if not seg or seg[-1] in ".!?;:%)" or seg[-1].isdigit():
             continue
         heading = _heading_run(seg)
@@ -379,6 +444,59 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
     )
 
 
+#: Words of a line that only names a period: "Second Quarter 2022",
+#: "Year-to-Date 2022", "Three Months Ended June 30".
+_PERIOD_LINE_WORDS = frozenset(
+    """
+    year-to-date ytd three six nine twelve months month weeks ended ending
+    first second third fourth quarter quarters half year years fiscal full
+    full-year and to date
+    january february march april may june july august september october
+    november december
+    """.split()
+)
+
+
+def _is_period_line(line: str) -> bool:
+    words = line.split()
+    return bool(words) and all(
+        _bare(w) in _PERIOD_LINE_WORDS
+        or _PERIOD_TOKEN.match(_bare(w))
+        or _bare(w).rstrip(",").isdigit()
+        for w in words
+    )
+
+
+def _above_period_lines(seg: str) -> str:
+    """The heading above column headings that only name periods.
+
+    A two-column layout prints a section's name, then one heading per
+    column ("Moody’s Investors Service (MIS)", "Second Quarter 2022",
+    "Year-to-Date 2022") before the bullets: the section's name is the
+    heading that says whose they are. A page number between is passed over.
+    """
+    lines = seg.split("\n")
+    passed = 0
+    for line in reversed(lines[-5:]):
+        line = line.strip()
+        if not line or line.isdigit():
+            continue
+        if _is_period_line(line) and len(line) <= 40:
+            passed += 1
+            continue
+        if (
+            passed
+            and llm.is_heading(line)
+            and len(line) <= 80
+            # "President and CEO, Walmart", "Page 1": a byline or a footer.
+            and "," not in line
+            and not re.match(r"page\b", line, re.I)
+        ):
+            return line
+        return ""
+    return ""
+
+
 #: Words of a heading that names lines of the statements, not a part of the
 #: company: "OPERATING EXPENSES AND MARGIN", "Free Cash Flow and Capital".
 STATEMENT_WORDS = frozenset(
@@ -392,9 +510,11 @@ STATEMENT_WORDS = frozenset(
 
 def _heading_part(heading: str, allowed: frozenset[str]) -> Optional[str]:
     for word in heading.split():
-        bare = _bare(word)
+        # "Moody’s Corporation (MCO)": a ticker in parentheses is the name.
+        bare = _bare(word.strip("()[]“”\"'"))
         if (
-            bare in NEUTRAL
+            not bare
+            or bare in NEUTRAL
             or bare in allowed
             or bare in HEADING_WORDS
             or bare in STATEMENT_WORDS
@@ -480,6 +600,9 @@ def _part_in_sentence(
         word = _qualifier_after(quote, nearest[1], words)
         if word:
             return f'a part of the KPI: "{quote[nearest[0]:nearest[1]]} ... {word}"'
+        word = _named_after_number(quote, at, words)
+        if word:
+            return f'a part of the KPI: the figure is "for {word}"'
         # "•Revenue of $4.9 billion: Mobility Revenue grew 38% YoY": the
         # colon's elaboration names the part the number is.
         colon = quote.find(":", at)
@@ -1327,6 +1450,72 @@ def year_as_quarter(
     return None
 
 
+#: A target with no period: "the long-term margin structure", "our longer
+#: term model". Long-term debt, assets and incentives are other things.
+_LONG_TERM = re.compile(
+    r"\blong(?:er)?[- ]?term\b(?!\s+(?:debt|borrowings?|notes|investments?|"
+    r"assets?|liabilit|incentive|contracts?|leases?|obligations?))",
+    re.I,
+)
+
+
+def long_term_target(proposal: llm.Proposal) -> Optional[str]:
+    """Why guidance is a long-term target, or None: "in terms of the
+    long-term margin structure, we would like to keep it between 30% and
+    35%" is for no fiscal period."""
+    if proposal.kind != "guidance" or not _LONG_TERM.search(proposal.quote):
+        return None
+    return "a long-term target, no period's guidance"
+
+
+#: A figure printed in points is a change of a rate, not its level.
+_IN_POINTS = re.compile(
+    r"[\d.,]*\d\s*(?:%|percent)?\s*(?:(?:-|–|to)\s*[\d.,]*\d\s*)?"
+    r"(?:bps|basis[- ]points?|percentage[- ]points?|pp|pts|points?)\b",
+    re.I,
+)
+
+
+def in_points(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a rate's figure is a change in points, or None: "Adjusted
+    operating margin is expected to expand 125 - 175 bps"."""
+    if spec.unit != "percent" or _is_growth(spec):
+        return None
+    at = _number_at(proposal, spec)
+    if at is None or not _IN_POINTS.match(proposal.quote, at):
+        return None
+    return "a change in points, not the rate"
+
+
+#: Another measure joined to the KPI's name under one figure.
+_JOINED_AFTER = re.compile(
+    r"^\s*(?:and|&|plus)\s+(?:cash\s+|quarterly\s+)?dividends?\b", re.I
+)
+_JOINED_BEFORE = re.compile(r"\bdividends?\s*(?:and|&|plus)\s*$", re.I)
+
+
+def combined_measure(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why the figure is the KPI and another measure together, or None:
+    "Share repurchases and dividends of $5.2B" is no repurchase figure."""
+    at = _number_at(proposal, spec)
+    if at is None or not spec.pattern:
+        return None
+    quote = proposal.quote
+    before = [m for m in spec.spans(quote) if m[1] <= at]
+    if not before:
+        return None
+    start, end = before[-1]
+    # A pattern may match part of a word: "repurchas" in "repurchases".
+    end += re.match(r"\w*", quote[end:]).end()
+    if re.match(r"\w+ed\b", quote[start:]):
+        # "paid $46 million in cash dividends and repurchased 44.4 million
+        # shares for $814 million": two verbs, two figures.
+        return None
+    if _JOINED_AFTER.match(quote[end:at]) or _JOINED_BEFORE.search(quote[:start]):
+        return "the KPI and dividends together"
+    return None
+
+
 def problem(
     proposal: llm.Proposal,
     spec: llm.KpiSpec,
@@ -1343,6 +1532,9 @@ def problem(
         or year_to_date(proposal, spec)
         or year_as_quarter(proposal, spec, where)
         or a_change(proposal, spec)
+        or long_term_target(proposal)
+        or in_points(proposal, spec)
+        or combined_measure(proposal, spec)
         or restated_measure(proposal, spec)
         or wrong_basis(proposal, spec, where)
         or another_kpis(proposal, spec, others)

@@ -1409,3 +1409,14 @@ def test_a_paragraph_that_ends_its_sentence_closes_the_list():
     )
     at = text.index("Net revenue:")
     assert not llm.outlook_line(text, at, "Net revenue:\n• $3.6 billion")
+
+
+def test_a_rounding_of_a_finer_print_of_the_slot_is_dropped():
+    from filings.kpis.proposals import without_coarser_prints
+
+    finer = _kept("non_gaap_operating_margin", "51.4")
+    coarse = _kept("non_gaap_operating_margin", "51")
+    other = _kept("paid_net_additions", "-1000000")
+    near = _kept("paid_net_additions", "-1300000")
+    out = without_coarser_prints([finer, coarse, other, near])
+    assert [c.dropped is None for c in out] == [True, False, True, True]
