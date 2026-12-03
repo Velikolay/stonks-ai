@@ -737,3 +737,84 @@ def test_a_narrower_kpi_named_on_the_number_wins():
         "Non-GAAP net income per share was $1.10, and non-GAAP net income $400 million."
     )
     assert problem(_fact(quote, "400", scale="millions"), net, "Acme", [eps]) is None
+
+
+def test_a_label_after_a_range_names_it():
+    quote = (
+        "We are affirming our full year 2019 guidance of $7.30 to $7.55 for "
+        "diluted EPS and $7.85 to $8.10 for adjusted diluted EPS."
+    )
+    adjusted = replace(
+        _fact(quote, "7.85", scale="units", kind="guidance"),
+        value=None,
+        low=Decimal("7.85"),
+        high=Decimal("8.10"),
+    )
+    assert problem(adjusted, NG_EPS, "Acme Inc.") is None
+    plain = replace(adjusted, low=Decimal("7.30"), high=Decimal("7.55"))
+    assert "a GAAP figure" in problem(plain, NG_EPS, "Acme Inc.")
+
+
+GROWTH = llm.KpiSpec(
+    "revenue_growth",
+    "Revenue Growth",
+    "percent",
+    "rate",
+    pattern=r"(revenues?|net sales|\bsales\b)[^.;]{0,120}?\b(grow|grew|growth|increas)",
+)
+ORGANIC = llm.KpiSpec(
+    "organic_revenue_growth",
+    "Organic Revenue Growth",
+    "percent",
+    "rate",
+    pattern=r"(organic|constant[- ]currency|f/?x[- ]neutral)[^.;]{0,80}?(revenues?|sales)"
+    r"|(revenues?|sales)[^.;]{0,160}?(organic|constant[- ]currency|f/?x[- ]neutral)",
+)
+
+
+def test_reported_and_constant_currency_growth_are_told_apart():
+    quote = (
+        "For Q3, we expect revenue growth of 12% (or 11% F/X neutral) driven by "
+        "growth in memberships."
+    )
+    for spec, value, ok in [
+        (GROWTH, "12", True),
+        (GROWTH, "11", False),
+        (ORGANIC, "11", True),
+        (ORGANIC, "12", False),
+    ]:
+        why = _why(spec, quote, value, scale="units", kind="guidance")
+        assert (why is None) == ok, (spec.kpi, value, why)
+    both = "Net revenue of $9.8 billion, an increase of 14%, as reported and on a currency-neutral basis"
+    assert _why(GROWTH, both, "14", scale="units") is None
+    assert _why(ORGANIC, both, "14", scale="units") is None
+    opening = "In constant currency, revenue grew 8% year over year."
+    assert _why(ORGANIC, opening, "8", scale="units") is None
+    assert "constant-currency" in _why(GROWTH, opening, "8", scale="units")
+
+
+def test_a_rate_after_a_new_clause_is_the_next_numbers():
+    quote = (
+        "Revenues of $161.9 billion and revenue growth of 18% year over year, "
+        "constant currency revenue growth of 20% year over year"
+    )
+    assert _why(GROWTH, quote, "18", scale="units") is None
+    assert _why(ORGANIC, quote, "20", scale="units") is None
+    assert _why(GROWTH, quote, "20", scale="units") is not None
+
+
+def test_a_growth_rate_is_not_an_amounts_figure():
+    quote = "Net revenue increased 14% to $9.8 billion."
+    assert _why(GROWTH, quote, "14", scale="units") is None
+
+
+def test_a_sequential_change_is_no_growth():
+    assert "previous quarter" in _why(
+        GROWTH,
+        "AMD expects revenue to increase 3% sequentially, +/- 3%.",
+        "3",
+        scale="units",
+        kind="guidance",
+    )
+    quote = "Revenue grew 13% QoQ but declined 16% YoY."
+    assert _why(GROWTH, quote, "-16", scale="units") is None

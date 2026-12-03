@@ -1392,6 +1392,23 @@ viewed, quoted in its letters from its engagement report). Such a series
 lands in `half_yearly_kpis`, and a flow's year is the sum of its halves. A
 series with any three-month figure is quarterly and gets no half rows.
 
+**The global catalog.** Company 0's rows apply to every filer, so a
+measure most companies print belongs there, not in a company's rows: the
+anchors, growth (`revenue_growth` as reported, `organic_revenue_growth` on
+the organic or constant-currency basis, `comparable_sales_growth`), margins
+(`gross_margin`, `non_gaap_operating_margin`, `adjusted_ebitda_margin`),
+`eps_diluted`, operating expenses and tax rates with their `non_gaap_`
+twins, cash flow, capital expenditures, share repurchases, employees, and
+sector measures (ARR, payment volume, GMV, net interest income and margin)
+whose words only appear where they apply. A GAAP KPI and its non-GAAP twin
+share a key but for the `non_gaap_` prefix, which the basis checks rely on.
+A growth rate's basis is read in the number's own words, from the figure
+before it to the clause that names a measure after it: "revenue growth of
+12% (or 11% F/X neutral)" is 12 reported and 11 organic, "14%, as reported
+and on a currency-neutral basis" is both, and "3% sequentially" is neither.
+Adding a global KPI changes every prompt and asks every golden document
+again; label it in the golden documents first, from the documents alone.
+
 **Churn and engagement.** `churn_rate`, `net_revenue_retention`,
 `renewal_rate`, `daily_active_users`, `monthly_active_users` and
 `customer_count` are global, so the model looks for them in every company's

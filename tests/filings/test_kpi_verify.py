@@ -454,3 +454,17 @@ def test_an_amount_as_a_share_of_revenue_names_a_margin():
 def test_a_figure_in_billions_is_not_the_digit_of_a_quarter():
     quote = "In Q3, our 29 million streaming members enjoyed over 3 billion hours."
     assert "[[3 billion]]" in verify.marked(quote, _fact(quote, "3", "billions"), False)
+
+
+def test_a_change_in_revenue_names_revenue_growth():
+    from filings.kpis.verify import _names_kpi
+
+    growth = llm.KpiSpec(
+        "revenue_growth",
+        "Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"(revenues?|net sales)(?:[^.;]|\.(?=\d)){0,120}?\b(grow|growth|up\b)",
+    )
+    assert _names_kpi(growth, "change in total company revenue")
+    assert not _names_kpi(growth, "total company revenue")

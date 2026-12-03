@@ -20,6 +20,7 @@ SCALES = {
     "thousands": Decimal(1_000),
     "millions": Decimal(1_000_000),
     "billions": Decimal(1_000_000_000),
+    "trillions": Decimal(1_000_000_000_000),
 }
 
 _TRANSLATE = str.maketrans(
@@ -34,7 +35,8 @@ _TRANSLATE = str.maketrans(
         "\xa0": " ",
     }
 )
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+#: A number; "$.42 per diluted share" is 0.42, as older releases print it.
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?|(?<![\w.,])\.\d+")
 
 
 #: Marks that open a list item.
@@ -67,7 +69,9 @@ _PERCENT = Decimal(1)
 
 #: A scale printed right after a number: "$51.1B", "301.6 million", "$2,884M".
 _SUFFIX = re.compile(
-    r"\s?(?:(billion|bn|b)\b|(million|mm|m)\b|(thousand|k)\b|(%|percent\b))", re.I
+    r"\s?(?:(billion|bn|b)\b|(million|mm|m)\b|(thousand|k)\b|(%|percent\b)|"
+    r"(trillion|tn|t)\b)",
+    re.I,
 )
 
 
@@ -90,6 +94,19 @@ _WORDS = {
 _WORD_NUMBER = re.compile(
     rf"\b({'|'.join(_WORDS)})\s+(?:(billion)|(million)|(thousand))\b", re.I
 )
+#: A percentage written in words: "net sales increased eight percent".
+_PERCENT_WORDS = {
+    word: n
+    for n, word in enumerate(
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen "
+        "twenty".split(),
+        start=1,
+    )
+}
+_WORD_PERCENT = re.compile(
+    rf"\b({'|'.join(_PERCENT_WORDS)})(?:\s+|-)(?:percent\b|per cent\b|%)", re.I
+)
 
 
 #: A bare four-digit year, and the signs that make such a number an amount.
@@ -108,6 +125,15 @@ def number_spans(text: str) -> list[tuple[int, int, Decimal, Optional[Decimal]]]
         )
         out.append(
             (match.start(), match.end(), Decimal(_WORDS[match.group(1).lower()]), scale)
+        )
+    for match in _WORD_PERCENT.finditer(text or ""):
+        out.append(
+            (
+                match.start(),
+                match.end(),
+                Decimal(_PERCENT_WORDS[match.group(1).lower()]),
+                _PERCENT,
+            )
         )
     for match in _NUMBER.finditer(text or ""):
         try:
@@ -130,7 +156,11 @@ def number_spans(text: str) -> list[tuple[int, int, Decimal, Optional[Decimal]]]
                 else (
                     SCALES["millions"]
                     if suffix.group(2)
-                    else SCALES["thousands"] if suffix.group(3) else _PERCENT
+                    else (
+                        SCALES["thousands"]
+                        if suffix.group(3)
+                        else SCALES["trillions"] if suffix.group(5) else _PERCENT
+                    )
                 )
             )
         out.append((match.start(), match.end(), number, scale))
@@ -186,6 +216,12 @@ def locate(
     return None
 
 
+#: A number printed as a decade ("mid-60s", "high 40s"), and one in cents.
+_DECADE = re.compile(r"[’']?s\b")
+_CENTS = re.compile(r"\s?(?:cents?\b|¢)", re.I)
+_CENT = Decimal("0.01")
+
+
 def _locate(
     value: Decimal,
     scale: str,
@@ -198,9 +234,18 @@ def _locate(
         return a == b if exact else _close(a, b)
 
     sign = -1 if value < 0 else 1
-    for start, _, number, printed_scale in number_spans(quote):
-        if number == 0:
+    for start, end, number, printed_scale in number_spans(quote):
+        if number == 0 or _DECADE.match(quote, end):
+            # "Annual operating margin: Mid-60s": a decade, not 60.
             continue
+        if (
+            printed_scale is None
+            and _CENTS.match(quote, end)
+            and quote[max(0, start - 1) : start] not in _MONEY
+        ):
+            # "adjusted EPS of approximately 60 cents per share" is $0.60;
+            # "$0.37 cents" is $0.37 with a stray word.
+            printed_scale = _CENT
         if scaled is not None and scaled != (
             printed_scale is not None and printed_scale is not _PERCENT
         ):

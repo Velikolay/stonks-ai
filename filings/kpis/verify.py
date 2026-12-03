@@ -349,13 +349,17 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
         as_margin = _AS_SHARE.sub("margin", subject)
         if as_margin != subject and spec.matches(as_margin):
             return True
+    if _is_change(spec) and _CHANGE.search(subject):
+        # "year-over-year change in total company revenue" is revenue growth.
+        if spec.matches(f"{subject} growth"):
+            return True
     # "net income of Broadcom" under a "Non-GAAP Results" heading.
     return llm.is_non_gaap(spec) and spec.matches(f"non-GAAP {subject}")
 
 
 #: An amount named as a share of revenue is a margin.
 _AS_SHARE = re.compile(
-    r"\b(?:income|profit|earnings)\b(?=.*\bas an? (?:percentage|percent|share|"
+    r"\b(?:income|profit|earnings|ebitda)\b(?=.*\bas an? (?:percentage|percent|share|"
     r"proportion) of\b)",
     re.I,
 )
@@ -405,6 +409,16 @@ def objection(
     # or $3.48 per share".
     if subject and spec.unit != "usd_per_share" and not _names_kpi(spec, subject):
         return f"another measure: {why}"
+    if (
+        _is_change(spec)
+        and subject
+        and not spec.matches(subject)
+        and _qualifier(_where_kpi_sits(spec, subject), spec)
+    ):
+        # Named only as "change in ... revenue": the words besides the KPI's
+        # say whose ("change in Moody's Analytics revenue" is a part; "change
+        # in total company revenue" is the whole).
+        return f"a part: {why}"
     if _region(subject, spec):
         # "U.S. domestic streaming membership base", whatever the class.
         return f"a part: {why}"

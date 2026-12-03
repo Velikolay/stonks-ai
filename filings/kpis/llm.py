@@ -433,6 +433,9 @@ def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
     return (
         section == "non-gaap"
         and is_non_gaap(spec)
+        # Revenue is mostly the same on both bases: a plain "Revenue was"
+        # under the heading is revenue, and non-GAAP revenue is named.
+        and spec.kpi != "non_gaap_revenue"
         and spec.matches(f"non-GAAP {sentence}")
     )
 

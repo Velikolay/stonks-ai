@@ -53,7 +53,7 @@ from functools import lru_cache
 from typing import Optional, Sequence
 
 from . import llm
-from .grounding import locate
+from .grounding import locate, number_spans
 
 #: Words that leave a mention of the KPI meaning the whole: "total revenue",
 #: "Q3 net sales", "GAAP income from operations", "record adjusted EBITDA".
@@ -541,6 +541,84 @@ def earlier_issue(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     return f'an earlier forecast: "{match.group().strip()}"' if match else None
 
 
+#: An organic or constant-currency basis: "11% F/X neutral", "organic
+#: revenue growth", "8% in constant currency", "constant-dollar".
+_NEUTRAL = re.compile(
+    r"organic|constant[- ](?:currency|dollars?)|currency[- ](?:neutral|adjusted)|"
+    r"f/?x[- ]neutral|ex-?fx\b|\(cc\)|\bcc\b|"
+    r"excluding (?:the )?(?:impact of )?(?:foreign )?(?:currency|exchange)",
+    re.I,
+)
+#: A change from the previous quarter, not from a year earlier.
+_SEQUENTIAL = re.compile(
+    r"sequential|quarter[- ]over[- ]quarter|\bq/?o?q\b|"
+    r"(?:prior|previous|preceding|last) quarter\b",
+    re.I,
+)
+#: The reported basis named beside it: the figure is both.
+_REPORTED = re.compile(r"\breported\b", re.I)
+#: A sentence that opens on that basis states it for all its figures.
+_OPENING_NEUTRAL = re.compile(
+    r"\W*(?:on an? |in )(?:organic|constant[- ]currency|currency[- ]neutral|"
+    r"f/?x[- ]neutral)(?: basis| terms)?,",
+    re.I,
+)
+
+
+#: A measure's name, which opens a clause of its own.
+_MEASURE_WORD = re.compile(
+    r"\b(?:revenues?|sales|growth|margins?|income|earnings|eps|ebitda|cash)\b",
+    re.I,
+)
+
+
+def _is_growth(spec: llm.KpiSpec) -> bool:
+    return spec.unit == "percent" and "growth" in spec.label.lower()
+
+
+def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a growth rate's basis is not the KPI's, or None.
+
+    A growth KPI is the reported change unless its key says organic: "revenue
+    growth of 12% (or 11% F/X neutral)" gives revenue growth 12 and organic
+    revenue growth 11. The basis is read in the number's own words, from the
+    figure before it to the figure after it, or in a sentence that opens on
+    it ("In constant currency, revenue grew 8%").
+    """
+    if not _is_growth(spec):
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    quote = proposal.quote
+    spans = number_spans(quote)
+    before = [e for s, e, n, _ in spans if e <= at]
+    after = [s for s, e, n, _ in spans if s > at]
+    start = max([_clause_start(quote, at), *before])
+    end = after[0] if after else len(quote)
+    # The words after the number are its own up to a clause that names a
+    # measure of its own: in "growth of 18% year over year, constant
+    # currency revenue growth of 20%" the currency is the 20's.
+    for boundary in re.finditer(r"[,;]\s", quote[at:end]):
+        if _MEASURE_WORD.search(quote[at + boundary.end() : end]):
+            end = at + boundary.start()
+            break
+    own = quote[start:end]
+    # The words leading to the number since the last "but", "and" or comma:
+    # in "grew 13% QoQ but declined 16% YoY" the QoQ is the 13's.
+    lead = re.split(r"\b(?:but|and|while|whereas)\b|[,;]", quote[start:at])[-1]
+    if _SEQUENTIAL.search(lead + quote[at:end]):
+        return "a change from the previous quarter"
+    neutral = bool(_NEUTRAL.search(own) or _OPENING_NEUTRAL.match(quote))
+    if spec.kpi.startswith("organic_") and not neutral:
+        return "no organic or constant-currency basis stated"
+    if not spec.kpi.startswith("organic_") and neutral and not _REPORTED.search(own):
+        # "an increase of 14%, as reported and on a currency-neutral basis"
+        # is both.
+        return "an organic or constant-currency rate"
+    return None
+
+
 #: How far from its number a "trailing twelve months" or "run rate" is read.
 _WINDOW = 60
 
@@ -611,6 +689,12 @@ _MEASURE = re.compile(
     re.I,
 )
 _BASIS = re.compile(r"non-gaap|adjusted|gaap", re.I)
+#: The far end of a range after its first number: " to $8.10", "-$5.6".
+_RANGE_END = re.compile(
+    r"\s*(?:to|-|–|—)\s*[$€£¥]?\s*[\d,]*\.?\d+"
+    r"\s?(?:billion|million|thousand|bn|mm|percent|[bmk%](?![a-z]))?",
+    re.I,
+)
 
 
 #: What follows a growth rate that leads on to its level: "% to", "% YoY
@@ -642,9 +726,16 @@ def _lead(quote: str, at: int) -> tuple[int, int]:
 
 
 def _trail(quote: str, at: int) -> tuple[int, int]:
-    """Where the words after the number at ``at`` are, up to the next stop."""
+    """Where the words after the number at ``at`` are, up to the next stop.
+
+    A range's far end is part of the number: "$7.85 to $8.10 for adjusted
+    diluted EPS" trails "for adjusted diluted EPS".
+    """
     printed = _PRINTED.match(quote, at)
     begin = printed.end() if printed else at
+    far = _RANGE_END.match(quote, begin)
+    if far:
+        begin = far.end()
     start = end = begin
     found = False
     for token in _TOKEN.finditer(quote, begin):
@@ -657,7 +748,7 @@ def _trail(quote: str, at: int) -> tuple[int, int]:
 
 
 _LABEL_HEAD = re.compile(
-    r"^(?:of\s+)?[“\"‘']?(?:(?:the|total|our|gaap|non-gaap|adjusted)\s+)*", re.I
+    r"^(?:(?:of|for)\s+)?[“\"‘']?(?:(?:the|total|our|gaap|non-gaap|adjusted)\s+)*", re.I
 )
 
 
@@ -789,7 +880,16 @@ def wrong_basis(
 
 #: KPIs that are GAAP lines with a non-GAAP twin in the catalog.
 GAAP_TWINS = frozenset(
-    {"revenue", "operating_income", "net_income", "operating_margin"}
+    {
+        "revenue",
+        "operating_income",
+        "net_income",
+        "operating_margin",
+        "gross_margin",
+        "eps_diluted",
+        "operating_expenses",
+        "effective_tax_rate",
+    }
 )
 
 
@@ -828,6 +928,10 @@ def another_kpis(
     printed_on = set(re.findall(r"[a-z]+", proposal.quote[t_lo:t_hi].lower())[:1])
     mine = _label_words(spec.label)
     for other in others:
+        if _is_growth(spec) and other.unit != spec.unit:
+            # "net revenue increased 14%" names revenue, and the 14 is its
+            # growth: a rate is never an amount's figure.
+            continue
         if other.kpi.removeprefix("non_gaap_") == own:
             # "On a non-GAAP basis, ... operating income was $3.9 billion":
             # a twin's name is the basis check's to judge.
@@ -1084,7 +1188,8 @@ def restated_measure(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]
     number's own words count: "revenue of $10.1 billion, up 12% in constant
     currency" is revenue, and the currency qualifies its growth.
     """
-    if _RESTATED.search(f"{spec.label} {spec.pattern}"):
+    if _RESTATED.search(f"{spec.label} {spec.pattern}") or _is_growth(spec):
+        # A growth rate's basis is :func:`growth_basis`'s to judge.
         return None
     at = _number_at(proposal, spec)
     if at is None:
@@ -1146,6 +1251,7 @@ def problem(
     return (
         forecast_as_result(proposal, spec)
         or earlier_issue(proposal, spec)
+        or growth_basis(proposal, spec)
         or not_a_period(proposal, spec)
         or year_to_date(proposal, spec)
         or year_as_quarter(proposal, spec, where)

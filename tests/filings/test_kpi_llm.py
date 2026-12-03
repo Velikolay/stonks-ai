@@ -1273,3 +1273,35 @@ def test_a_guidance_list_line_is_grounded_where_it_is_listed():
     assert grounded(quote, text, [Decimal(37)], "units", True) == (
         "quote is not a sentence"
     )
+
+
+def test_a_decade_is_no_figure_and_cents_are_dollars():
+    from filings.kpis.grounding import value_in_units
+
+    quote = "Annual operating margin: Mid-60s on a GAAP basis"
+    assert value_in_units(Decimal(60), "units", quote, True) is None
+    quote = (
+        "Lastly, management expects adjusted EPS of approximately 60 cents per share."
+    )
+    assert value_in_units(Decimal("0.6"), "units", quote) == Decimal("0.60")
+    assert value_in_units(Decimal(60), "units", quote) is None
+    # A dollar sign makes "cents" a stray word.
+    quote = "SoFi expects adjusted EPS of approximately $0.37 cents per share."
+    assert value_in_units(Decimal("0.37"), "units", quote) == Decimal("0.37")
+
+
+def test_a_trillion_is_a_scale():
+    from filings.kpis.grounding import value_in_units
+
+    quote = "Payments volume was 11% over the prior year at $1.3 trillion."
+    assert value_in_units(Decimal("1.3"), "billions", quote) == Decimal("1300000000000")
+
+
+def test_older_releases_numbers():
+    from filings.kpis.grounding import value_in_units
+
+    quote = "Net income was $198.7 million, or $.42 per diluted share."
+    assert value_in_units(Decimal("0.42"), "units", quote) == Decimal("0.42")
+    assert value_in_units(Decimal("42"), "units", quote) is None
+    quote = "Net sales for the quarter increased eight percent, to $24.34 billion."
+    assert value_in_units(Decimal(8), "units", quote, True) == Decimal(8)
