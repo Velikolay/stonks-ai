@@ -468,3 +468,39 @@ def test_a_change_in_revenue_names_revenue_growth():
     )
     assert _names_kpi(growth, "change in total company revenue")
     assert not _names_kpi(growth, "total company revenue")
+
+
+def test_a_growth_subject_with_a_ticker_or_year_over_year_is_the_whole():
+    from filings.kpis.verify import objection
+
+    growth = llm.KpiSpec(
+        "revenue_growth",
+        "Revenue Growth",
+        "percent",
+        "rate",
+        "Change in revenue from the same period a year earlier, as reported",
+        r"(revenues?|net sales)(?:[^.;]|\.(?=\d)){0,120}?\b(grow|growth|up\b|down\b)",
+    )
+    fact = llm.Proposal(
+        "x",
+        "actual",
+        2012,
+        3,
+        None,
+        Decimal(-25),
+        None,
+        None,
+        "units",
+        "AMD revenue $1.27 billion, down 10% quarter-over-quarter and 25% year-over-year",
+        "",
+    )
+    answer = {
+        "subject": "year-over-year change in AMD's revenue",
+        "is": "a part",
+        "basis": "unstated",
+        "period": "a quarter",
+        "timing": "result",
+    }
+    assert objection(answer, fact, growth, "ADVANCED MICRO DEVICES INC AMD") is None
+    answer["subject"] = "year-over-year change in Data Center revenue"
+    assert objection(answer, fact, growth, "ADVANCED MICRO DEVICES INC AMD")

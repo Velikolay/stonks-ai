@@ -818,3 +818,31 @@ def test_a_sequential_change_is_no_growth():
     )
     quote = "Revenue grew 13% QoQ but declined 16% YoY."
     assert _why(GROWTH, quote, "-16", scale="units") is None
+
+
+def test_constant_dollar_and_excluding_currency_are_organic():
+    for quote, value in [
+        ("Net revenue increased 13% on a constant-dollar basis.", "13"),
+        (
+            "Excluding the unfavorable impact of foreign currency translation, "
+            "revenue declined 18 percent.",
+            "-18",
+        ),
+        (
+            "Total constant currency revenues, which exclude the effect of hedging, "
+            "increased 15% year over year.",
+            "15",
+        ),
+    ]:
+        assert _why(ORGANIC, quote, value, scale="units") is None, quote
+        assert "constant-currency" in _why(GROWTH, quote, value, scale="units")
+    nominal = "an increase of 12% nominally or 14% on a constant dollar basis"
+    assert _why(GROWTH, nominal, "12", scale="units") is None
+    assert _why(ORGANIC, nominal, "14", scale="units") is None
+
+
+def test_organic_growth_is_no_rival_of_revenue_growth():
+    quote = "On a constant currency basis, net revenue increased 9.5%."
+    assert (
+        problem(_fact(quote, "9.5", scale="units"), ORGANIC, "Acme", [GROWTH]) is None
+    )

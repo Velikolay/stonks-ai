@@ -366,7 +366,7 @@ def candidates(
                 candidate = Candidate(p, None, None, None, why)
         if candidate.dropped is None and asking:
             why = verifier.verify(
-                ask, company, p, spec, full_text, document_period, stats
+                ask, company, p, spec, full_text, document_period, stats, aliases
             )
             if why:
                 candidate = Candidate(p, None, None, None, why)

@@ -546,7 +546,7 @@ def earlier_issue(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
 _NEUTRAL = re.compile(
     r"organic|constant[- ](?:currency|dollars?)|currency[- ](?:neutral|adjusted)|"
     r"f/?x[- ]neutral|ex-?fx\b|\(cc\)|\bcc\b|"
-    r"excluding (?:the )?(?:impact of )?(?:foreign )?(?:currency|exchange)",
+    r"excluding[^.;]{0,80}?\b(?:currency|foreign exchange|exchange rates?)\b",
     re.I,
 )
 #: A change from the previous quarter, not from a year earlier.
@@ -556,7 +556,7 @@ _SEQUENTIAL = re.compile(
     re.I,
 )
 #: The reported basis named beside it: the figure is both.
-_REPORTED = re.compile(r"\breported\b", re.I)
+_REPORTED = re.compile(r"\breported\b|\bnominal(?:ly)?\b", re.I)
 #: A sentence that opens on that basis states it for all its figures.
 _OPENING_NEUTRAL = re.compile(
     r"\W*(?:on an? |in )(?:organic|constant[- ]currency|currency[- ]neutral|"
@@ -603,7 +603,7 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
         if _MEASURE_WORD.search(quote[at + boundary.end() : end]):
             end = at + boundary.start()
             break
-    own = quote[start:end]
+    own = quote[max(before, default=0) : end]
     # The words leading to the number since the last "but", "and" or comma:
     # in "grew 13% QoQ but declined 16% YoY" the QoQ is the 13's.
     lead = re.split(r"\b(?:but|and|while|whereas)\b|[,;]", quote[start:at])[-1]
@@ -928,9 +928,10 @@ def another_kpis(
     printed_on = set(re.findall(r"[a-z]+", proposal.quote[t_lo:t_hi].lower())[:1])
     mine = _label_words(spec.label)
     for other in others:
-        if _is_growth(spec) and other.unit != spec.unit:
+        if _is_growth(spec) and (other.unit != spec.unit or _is_growth(other)):
             # "net revenue increased 14%" names revenue, and the 14 is its
-            # growth: a rate is never an amount's figure.
+            # growth: a rate is never an amount's figure. Which growth rate
+            # it is, reported or organic, is :func:`growth_basis`'s to say.
             continue
         if other.kpi.removeprefix("non_gaap_") == own:
             # "On a non-GAAP basis, ... operating income was $3.9 billion":

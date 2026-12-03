@@ -28,7 +28,7 @@ from __future__ import annotations
 import os
 import re
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from . import clauses, llm
 from .grounding import locate, number_spans
@@ -324,6 +324,24 @@ def _region(subject: str, spec: llm.KpiSpec) -> Optional[str]:
 _ADDED = re.compile(r"\badd(?:s|ed|ing|itions?)\b|\bnew\b", re.I)
 
 
+#: Words a growth rate's subject uses for when and on which basis, and the
+#: name "operating revenue": none says whose revenue it is.
+_GROWTH_WORDS = re.compile(
+    r"\byear[- ]over[- ]year\b|\byoy\b|\by/y\b|\b(?:prior|previous)[- ]year\b|"
+    r"\bfrom (?:a )?year ago\b|\bnominal(?:ly)?\b|\breported\b|\bgaap\b|"
+    r"(?<=\bnet )operating(?= revenues?\b)|(?<=\b)operating(?= revenues?\b)",
+    re.I,
+)
+
+
+def _as_growth(subject: str) -> str:
+    """A growth rate's subject without its timing and basis words: whose
+    figure it is is what is left. Its organic or currency basis is the
+    clause check's, so "excluding currency" is no part either."""
+    subject = clauses._NEUTRAL.sub(" ", _GROWTH_WORDS.sub(" ", subject))
+    return " ".join(subject.split())
+
+
 def _without_company(subject: str, company: str) -> str:
     """The subject with the company's own name taken out.
 
@@ -413,7 +431,7 @@ def objection(
         _is_change(spec)
         and subject
         and not spec.matches(subject)
-        and _qualifier(_where_kpi_sits(spec, subject), spec)
+        and _qualifier(_as_growth(_where_kpi_sits(spec, subject)), spec)
     ):
         # Named only as "change in ... revenue": the words besides the KPI's
         # say whose ("change in Moody's Analytics revenue" is a part; "change
@@ -427,6 +445,8 @@ def objection(
         return f"a change: {why}"
     what = answer.get("is")
     named = _where_kpi_sits(spec, subject)
+    if _is_change(spec):
+        named = _as_growth(named)
     if what == "a part" and (_PART.search(named) or _qualifier(named, spec)):
         # The class counts when the subject says which part: "AI
         # semiconductor revenue", "currency impact on adjusted EPS".
@@ -498,6 +518,7 @@ def verify(
     full_text: str,
     document_period: str,
     stats: Optional[dict[str, int]] = None,
+    aliases: Sequence[str] = (),
 ) -> Optional[str]:
     """Why the model, asked again about this one number, rejects it, or None.
 
@@ -521,5 +542,6 @@ def verify(
         return None
     pos = full_text.find(proposal.quote)
     section = llm.section_basis(full_text, pos) if pos >= 0 else ""
-    why = objection(answer, proposal, spec, company, section)
+    # The company's tickers name it as well as its name: "AMD's revenue".
+    why = objection(answer, proposal, spec, " ".join([company, *aliases]), section)
     return f"verifier: {why}" if why else None
