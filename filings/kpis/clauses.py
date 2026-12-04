@@ -135,7 +135,9 @@ _LAST_TWELVE = re.compile(
 #: A flow's: the last twelve months, an annualized figure, a run rate.
 _NOT_A_PERIOD = re.compile(
     rf"{_LAST_TWELVE.pattern}|annuali[sz]ed|run[ -]rate|"
-    r"since (launch|inception)|cumulative(ly)?\b",
+    r"since (launch|inception)|cumulative(ly)?\b|"
+    # "almost 700 vehicles per week": a rate, not the quarter's count.
+    r"\b(?:per|a|each) (?:week|day)\b",
     re.I,
 )
 #: A retailer's month: "For the four-week reporting month of February, ...
@@ -184,6 +186,12 @@ def _bare(token: str) -> str:
     return token.lower().rstrip(".").removesuffix("'s").removesuffix("’s")
 
 
+#: A short name in parentheses right before a mention: "(RD&A) revenue".
+_ABBREVIATION_BEFORE = re.compile(r"\(([A-Z][A-Z&]{1,5})\)\s*$")
+#: Abbreviations in parentheses that say a basis or a span, not a segment.
+_NOT_SEGMENTS = frozenset("gaap ifrs usd us yoy qoq ytd ltm ttm fx cc eps".split())
+
+
 def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
     """The word that makes the mention starting at ``start`` a part, if any.
 
@@ -198,7 +206,22 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
         # "Cash Flow and Capital StructureNet cash generated": a run-in
         # heading glued onto the sentence's first word names no part.
         return None
-    for token in reversed(_tokens_before(text, start)):
+    tokens = _tokens_before(text, start)
+    abbreviation = _ABBREVIATION_BEFORE.search(text[:start])
+    named = [
+        _bare(t)
+        for t in _tokens_before(text, abbreviation.start() if abbreviation else 0)[-4:]
+    ]
+    if (
+        abbreviation
+        and _bare(abbreviation.group(1)) not in allowed | _NOT_SEGMENTS
+        # "Moody's Corporation (MCO) revenue": a ticker after the company.
+        and not any(w in allowed and w not in NEUTRAL for w in named)
+    ):
+        # "Research, Data and Analytics (RD&A) revenue": the segment's short
+        # name in parentheses right before the line.
+        return abbreviation.group(1)
+    for token in reversed(tokens):
         # "Maestro-branded cards" splits as "Maestro-" before the mention.
         bare = _bare(token).rstrip("-")
         if _STOP.search(token):

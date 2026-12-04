@@ -278,6 +278,10 @@ def _cut_mentions(spec: llm.KpiSpec, text: str) -> str:
     """``text`` with each of the KPI's mentions blanked out. A KPI with no
     pattern is mentioned by all of the text."""
     for start, end in reversed(spec.spans(text)):
+        # A mention ends with its word: "advanced technolog" cuts
+        # "technologies'" whole, not leaving "ies'".
+        while end < len(text) and (text[end].isalnum() or text[end] in "'’"):
+            end += 1
         text = f"{text[:start]} {text[end:]}"
     return text
 
@@ -483,6 +487,21 @@ def _part_is_the_kpi(subject: str, spec: llm.KpiSpec) -> bool:
     return not (_qualifier(subject, spec) - _PART_OF)
 
 
+#: A level a rate's sentence reaches: "grew 13%, on a local currency
+#: basis, to $4.7 trillion".
+_TO_LEVEL = re.compile(
+    r"\d(?:[\d.,]*)\s?(?:%|percent)[^.;]{0,80}?\bto\s*(?:a\s+(?:record\s+)?)?"
+    r"[$€£¥]?\s*$",
+    re.I,
+)
+
+
+def _level_after_rate(proposal: llm.Proposal, spec: llm.KpiSpec) -> bool:
+    """The number is the level a growth rate's sentence reaches, not a change."""
+    at = clauses._number_at(proposal, spec)
+    return at is not None and bool(_TO_LEVEL.search(proposal.quote[:at]))
+
+
 def objection(
     answer: dict[str, Any],
     proposal: llm.Proposal,
@@ -557,6 +576,7 @@ def objection(
         what == "a change"
         and not _is_change(spec)
         and _CHANGE.search(_without_kpi(spec, subject))
+        and not _level_after_rate(proposal, spec)
     ):
         # "TAC rate of the company": the KPI's own "rate of" is no change.
         return f"a change: {why}"

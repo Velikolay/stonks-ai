@@ -420,6 +420,33 @@ def test_a_short_heading_on_its_own_line_after_a_table_is_a_heading():
     assert _in_text(REVENUE, text, quote, "12.3") is None
 
 
+def test_a_segments_abbreviation_before_the_line_makes_it_a_part():
+    # "(RD&A)" right before the line is the segment's short name.
+    quote = "Research, Data and Analytics (RD&A) revenue was $454 million, up 12%."
+    assert "a part" in _why(REVENUE, quote, "454")
+    # A footnote marker in parentheses names nothing.
+    quote = "Total (1) revenue was $454 million, up 12%."
+    assert _why(REVENUE, quote, "454") is None
+    quote = "Net (GAAP) revenue was $454 million, up 12%."
+    assert _why(REVENUE, quote, "454") is None
+    quote = "Acme Inc. (ACM) revenue was $454 million, up 12%."
+    assert _why(REVENUE, quote, "454") is None
+
+
+def test_a_rate_per_week_is_not_the_periods_count():
+    production = llm.KpiSpec(
+        "vehicle_production",
+        "Vehicle Production",
+        "count",
+        "flow",
+        pattern=r"production",
+    )
+    quote = "Production is now at almost 700 vehicles per week, up 15% from the start."
+    assert "not a period" in _why(production, quote, "700")
+    quote = "Production in the quarter was 7,100 vehicles."
+    assert _why(production, quote, "7100") is None
+
+
 def test_a_colon_that_names_the_part_makes_it_one():
     quote = "•Revenue of $4.9 billion: Mobility Revenue grew 38% YoY and 13% QoQ."
     assert "Mobility" in _why(REVENUE, quote, "4.9")
