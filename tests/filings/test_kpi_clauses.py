@@ -431,6 +431,9 @@ def test_a_segments_abbreviation_before_the_line_makes_it_a_part():
     assert _why(REVENUE, quote, "454") is None
     quote = "Acme Inc. (ACM) revenue was $454 million, up 12%."
     assert _why(REVENUE, quote, "454") is None
+    # A segment named with the company's name is still a segment.
+    quote = "Acme Investors Service (AIS) revenue was $454 million, up 12%."
+    assert "a part" in _why(REVENUE, quote, "454")
 
 
 def test_a_rate_per_week_is_not_the_periods_count():
@@ -525,6 +528,18 @@ def test_a_date_does_not_cut_off_the_basis_named_with_the_kpi():
     )
     fact = _fact(quote, "11", "units")
     assert problem(fact, volume, "Acme", [volume]) is None
+
+
+def test_only_a_month_makes_a_number_a_date():
+    from filings.kpis.clauses import _is_date
+
+    quote = "for the quarter ended March 31, 2015, was 11%"
+    assert _is_date(quote, quote.index("31"), quote.index("31") + 2)
+    assert _is_date(quote, quote.index("2015"), quote.index("2015") + 4)
+    # "market" and "decline" are no months.
+    quote = "its market 25% share and a decline 12% in volume"
+    assert not _is_date(quote, quote.index("25"), quote.index("25") + 2)
+    assert not _is_date(quote, quote.index("12"), quote.index("12") + 2)
 
 
 def test_a_basis_in_a_closed_parenthesis_is_its_own_figures():

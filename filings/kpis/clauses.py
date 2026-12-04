@@ -192,6 +192,30 @@ _ABBREVIATION_BEFORE = re.compile(r"\(([A-Z][A-Z&]{1,5})\)\s*$")
 _NOT_SEGMENTS = frozenset("gaap ifrs usd us yoy qoq ytd ltm ttm fx cc eps".split())
 
 
+def _segment_abbreviation(
+    text: str, start: int, allowed: frozenset[str]
+) -> Optional[str]:
+    """A segment's short name in parentheses right before the mention at
+    ``start``, or None.
+
+    A basis or span ("(GAAP)", "(YoY)") is none, and neither is a ticker after
+    the company's own name: in "Moody's Corporation (MCO) revenue" every
+    capitalized word before it is the company's, while "Moody's Investors
+    Service (MIS) revenue" names a segment.
+    """
+    found = _ABBREVIATION_BEFORE.search(text[:start])
+    if found is None or _bare(found.group(1)) in allowed | _NOT_SEGMENTS:
+        return None
+    name = []
+    for token in reversed(_tokens_before(text, found.start())[-4:]):
+        if not token[:1].isupper():
+            break
+        name.append(_bare(token))
+    if name and all(w in allowed for w in name):
+        return None
+    return found.group(1)
+
+
 def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
     """The word that makes the mention starting at ``start`` a part, if any.
 
@@ -206,22 +230,12 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
         # "Cash Flow and Capital StructureNet cash generated": a run-in
         # heading glued onto the sentence's first word names no part.
         return None
-    tokens = _tokens_before(text, start)
-    abbreviation = _ABBREVIATION_BEFORE.search(text[:start])
-    named = [
-        _bare(t)
-        for t in _tokens_before(text, abbreviation.start() if abbreviation else 0)[-4:]
-    ]
-    if (
-        abbreviation
-        and _bare(abbreviation.group(1)) not in allowed | _NOT_SEGMENTS
-        # "Moody's Corporation (MCO) revenue": a ticker after the company.
-        and not any(w in allowed and w not in NEUTRAL for w in named)
-    ):
+    abbreviation = _segment_abbreviation(text, start, allowed)
+    if abbreviation:
         # "Research, Data and Analytics (RD&A) revenue": the segment's short
         # name in parentheses right before the line.
-        return abbreviation.group(1)
-    for token in reversed(tokens):
+        return abbreviation
+    for token in reversed(_tokens_before(text, start)):
         # "Maestro-branded cards" splits as "Maestro-" before the mention.
         bare = _bare(token).rstrip("-")
         if _STOP.search(token):
@@ -473,8 +487,9 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         if above:
             heading = above
             break
-        ends = seg[-1:] in tuple(".!?;:%)") and not _ABBREVIATION_END.search(seg)
-        if not seg or ends or seg[-1].isdigit():
+        if not seg or seg[-1].isdigit():
+            continue
+        if seg[-1] in ".!?;:%)" and not _ABBREVIATION_END.search(seg):
             continue
         heading = _heading_run(seg)
         if (
@@ -669,6 +684,11 @@ _SEGMENT_BULLET = re.compile(
     r"^[•●■]\s*(?:The\s+)?([A-Z][\w&’'-]*(?:\s+(?:and|&)\s+[A-Z][\w&’'-]*|"
     r"\s+[A-Z][\w&’'-]*)*)\s+segment\b"
 )
+
+
+def number_at(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[int]:
+    """Where the quote prints the proposal's number, for other modules."""
+    return _number_at(proposal, spec)
 
 
 def _number_at(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[int]:
@@ -912,7 +932,10 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
 
 
 _MONTH_BEFORE = re.compile(
-    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+$", re.I
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
+    r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+    r"\.?\s+$",
+    re.I,
 )
 _DAY_BEFORE = re.compile(r"\b\d{1,2},\s*$")
 
@@ -1150,18 +1173,16 @@ def number_phrase(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     trail = proposal.quote[t_lo:t_hi]
     head = _LABEL_HEAD.match(trail)
     lead_in = head.end() if head else 0
-    if spec.pattern:
-        own = _label_words(spec.label.replace("-", " "))
-        for s, _ in spec.spans(trail):
-            gap = re.findall(r"[a-z0-9&]+", trail[lead_in:s].lower())
-            if s >= lead_in and all(w in own for w in gap):
-                # The KPI is named right after its number, by its own words:
-                # "customers had issued 3.8 billion Mastercard and
-                # Maestro-branded cards" labels the 3.8 cards, whatever the
-                # words before it name. "$4.0 billion in capital
-                # expenditures" does not: "in" joins a change to its line.
-                return trail
-            break
+    mention = spec.spans(trail)[:1] if spec.pattern else []
+    if mention and mention[0][0] >= lead_in:
+        gap = re.findall(r"[a-z0-9&]+", trail[lead_in : mention[0][0]].lower())
+        if all(w in _label_words(spec.label) for w in gap):
+            # The KPI is named right after its number, by its own words:
+            # "customers had issued 3.8 billion Mastercard and
+            # Maestro-branded cards" labels the 3.8 cards, whatever the
+            # words before it name. "$4.0 billion in capital expenditures"
+            # does not: "in" joins a change to its line.
+            return trail
     return proposal.quote[start:end]
 
 

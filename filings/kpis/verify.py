@@ -498,7 +498,7 @@ _TO_LEVEL = re.compile(
 
 def _level_after_rate(proposal: llm.Proposal, spec: llm.KpiSpec) -> bool:
     """The number is the level a growth rate's sentence reaches, not a change."""
-    at = clauses._number_at(proposal, spec)
+    at = clauses.number_at(proposal, spec)
     return at is not None and bool(_TO_LEVEL.search(proposal.quote[:at]))
 
 
