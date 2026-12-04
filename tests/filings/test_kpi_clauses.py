@@ -1350,3 +1350,11 @@ def test_a_tax_benefit_range_is_negative():
     )
     got = check(fact, rate, quote, date(2026, 7, 1), None)
     assert got.dropped is None and (got.low, got.high) == (Decimal(-7), Decimal(-5))
+
+
+def test_a_nine_month_figure_in_digits_is_no_quarter():
+    fcf = llm.KpiSpec(
+        "free_cash_flow", "Free Cash Flow", "usd", "flow", pattern="free cash flow"
+    )
+    quote = "Free cash flow was $6.8 billion for the 9 months ended October 31."
+    assert "nine-month" in _why(fcf, quote, "6.8")

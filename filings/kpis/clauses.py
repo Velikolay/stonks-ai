@@ -1337,7 +1337,7 @@ def half_not_stated(proposal: llm.Proposal, full_text: str) -> Optional[str]:
     """
     if not proposal.fiscal_half:
         return None
-    if _NINE_MONTHS.search(proposal.quote) and not _A_HALF.search(proposal.quote):
+    if _NINE_MONTH_SPAN.search(proposal.quote) and not _A_HALF.search(proposal.quote):
         # "the effective tax rate was 24.6% and 24.2% for the three and nine
         # months": the sentence names its spans, and none is a half.
         return "a nine-month figure, not a half"
@@ -1346,7 +1346,9 @@ def half_not_stated(proposal: llm.Proposal, full_text: str) -> Optional[str]:
     return "a half year the document never names"
 
 
-_NINE_MONTHS = re.compile(
+#: A nine-month span anywhere in a sentence, as a half-year figure's
+#: sentence names it ("for the three and nine months").
+_NINE_MONTH_SPAN = re.compile(
     r"\bnine[ -]months?\b|\b(?:36|39|40)[ -]weeks?\b|\bthree quarters\b", re.I
 )
 
