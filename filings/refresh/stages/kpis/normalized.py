@@ -156,11 +156,19 @@ def table_rows(
         pl.col("url").alias("source_url"),
     )
     kinds = ["forecast"] if forecast else ["period", "yoy"]
-    facts = (
-        data.table("document_facts")
-        .filter(pl.col("column_kind").is_in(kinds) & pl.col("value").is_not_null())
-        .join(docs, on="document_id", how="inner")
-    )
+    cells = data.table("document_facts").filter(pl.col("value").is_not_null())
+    facts = cells.filter(pl.col("column_kind").is_in(kinds))
+    if forecast:
+        facts = pl.concat(
+            [
+                facts.with_columns(
+                    pl.lit("").alias("_basis"), pl.lit("").alias("_bound")
+                ),
+                outlook_cells(cells),
+            ],
+            how="diagonal_relaxed",
+        )
+    facts = facts.join(docs, on="document_id", how="inner")
     if facts.is_empty() or defs.is_empty():
         return pl.DataFrame()
     mappings = _mappings(data, set(defs["kpi"]))
@@ -243,8 +251,11 @@ def table_rows(
         )
     )
     rows = (
-        in_bounds.sort("_rank")
-        .unique(subset=["id"], keep="first", maintain_order=True)
+        _on_column_basis(
+            in_bounds.sort("_rank").unique(
+                subset=["id"], keep="first", maintain_order=True
+            )
+        )
         .filter(pl.col("kpi") != IGNORE)
         .join(
             defs.select("kpi", "aggregation", pl.col("unit").alias("_kpi_unit")),
@@ -286,6 +297,7 @@ def table_rows(
                 & (pl.col("_kpi_unit") == "usd")
             ).alias("_unscaled"),
             pl.lit("table").alias("source"),
+            pl.col("value").alias("_printed"),
             pl.col("id").alias("document_fact_id"),
             pl.lit(None, dtype=pl.Int32).alias("extracted_fact_id"),
             pl.concat_str(
@@ -394,6 +406,123 @@ def with_anchor_checks(
         )
         .cast(pl.Int32)
         .alias("_miss"),
+    )
+
+
+#: A table that sets out an outlook or guidance: "Third Quarter Fiscal Year
+#: 2018 Business Outlook", "Q2 FY2021 Outlook", "Full-Year 2026 Outlook".
+_OUTLOOK_TITLE = re.compile(r"\b(?:outlook|guidance)\b", re.I)
+#: The columns such a table sets its figures in: a basis, or a range's end.
+#: A reconciling-items column, or the guidance an update replaced, is none.
+_OUTLOOK_COLUMN = re.compile(
+    r"(?:(?P<basis>gaap|non-gaap|adjusted)|(?P<bound>low|high))?\s*(?:\(\d\)|\*)?",
+    re.I,
+)
+
+
+def outlook_cells(cells: pl.DataFrame) -> pl.DataFrame:
+    """The cells of outlook tables whose columns name no period, as
+    forecast cells of the period the title names.
+
+    Broadcom prints "Third Quarter Fiscal Year 2018 Business Outlook" with
+    GAAP, Reconciling Items and Non-GAAP columns: its GAAP and Non-GAAP
+    cells are forecasts of fiscal 2018 Q3 on those bases (``_basis``). A
+    table with Low and High columns gives a range's ends (``_bound``). A
+    title that names no period, or any other column, is left out: which
+    period or which figure it is cannot be told.
+    """
+    from filings.parsers.doc_tables.headers import read_period
+
+    other = cells.filter(
+        (pl.col("column_kind") == "other")
+        & pl.col("table_title").str.contains("(?i)" + _OUTLOOK_TITLE.pattern)
+    )
+    if other.is_empty():
+        return other
+    periods = []
+    for title in other["table_title"].unique().to_list():
+        if not _OUTLOOK_TITLE.search(title or ""):
+            continue
+        label = read_period(title).fiscal_label
+        if label:
+            periods.append((title, label, 3 if label.startswith("Q") else 12))
+    columns = []
+    for header in other["column_header"].unique().to_list():
+        segments = [part.strip() for part in (header or "").split("|")]
+        # The column's basis and range end are its first segments that name
+        # them: a table whose first row the parser took for a header prints
+        # "GAAP | Up 3% to 6%" over its GAAP column, and a header of two rows
+        # names each apart ("Non-GAAP | Low"). A header that names neither
+        # is kept only when its last segment is an outlook column's at all.
+        matches = [_OUTLOOK_COLUMN.fullmatch(part) for part in segments]
+        bases = [m.group("basis") for m in matches if m and m.group("basis")]
+        bounds = [m.group("bound") for m in matches if m and m.group("bound")]
+        if not bases and not bounds and not matches[-1]:
+            continue
+        basis = (bases[0] if bases else "").lower()
+        columns.append(
+            (
+                header,
+                "gaap" if basis == "gaap" else "non-gaap" if basis else "",
+                (bounds[0] if bounds else "").lower(),
+            )
+        )
+    if not periods or not columns:
+        return other.head(0)
+    return (
+        other.join(
+            pl.DataFrame(
+                periods,
+                schema={
+                    "table_title": pl.String,
+                    "_label": pl.String,
+                    "_months": pl.Int32,
+                },
+                orient="row",
+            ),
+            on="table_title",
+            how="inner",
+        )
+        .join(
+            pl.DataFrame(
+                columns,
+                schema={
+                    "column_header": pl.String,
+                    "_basis": pl.String,
+                    "_bound": pl.String,
+                },
+                orient="row",
+            ),
+            on="column_header",
+            how="inner",
+            nulls_equal=True,
+        )
+        .with_columns(
+            pl.lit("forecast").alias("column_kind"),
+            pl.lit(None, dtype=pl.Date).alias("period_end"),
+            pl.col("_months").alias("period_months"),
+            pl.col("_label").alias("fiscal_label"),
+        )
+        .drop("_label", "_months")
+    )
+
+
+def _on_column_basis(rows: pl.DataFrame) -> pl.DataFrame:
+    """An outlook column's basis decides the KPI: a row mapped to a GAAP KPI
+    is its ``non_gaap_`` twin in a Non-GAAP or Adjusted column, and a
+    non-GAAP KPI's row in a GAAP column is no figure of it."""
+    if "_basis" not in rows.columns:
+        return rows
+    non_gaap = pl.col("kpi").str.starts_with("non_gaap_")
+    return rows.with_columns(
+        pl.when(
+            (pl.col("_basis") == "non-gaap") & ~non_gaap & (pl.col("kpi") != IGNORE)
+        )
+        .then(pl.lit("non_gaap_") + pl.col("kpi"))
+        .when((pl.col("_basis") == "gaap") & non_gaap)
+        .then(pl.lit(IGNORE))
+        .otherwise(pl.col("kpi"))
+        .alias("kpi")
     )
 
 

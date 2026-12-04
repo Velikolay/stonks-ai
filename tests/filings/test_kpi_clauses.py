@@ -1,6 +1,7 @@
 """What a sentence's own words rule out about a proposed figure."""
 
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 
 from filings.kpis import llm
@@ -81,16 +82,43 @@ def test_the_models_measure_catches_a_part_the_sentence_hides():
     )
 
 
-def test_a_forecast_is_not_a_result_but_a_heading_word_after_is_nothing():
-    assert "forecast" in _why(
-        REVENUE, "SoFi now expects $5.04 billion of adjusted net revenue.", "5.04"
-    )
+def test_a_forward_word_beside_a_result_drops_nothing():
+    # Whether a number is a forecast is the model's call and the verifier's
+    # (its ``timing``); a forward word in the sentence decides nothing.
     headline = (
         "Acme Reports Record Net Revenue of $1.4 Billion and Raises Full-Year Guidance"
     )
     assert _why(REVENUE, headline, "1.4") is None
     assert (
         _why(REVENUE, "Revenue was $3.0 billion, ahead of our outlook.", "3.0") is None
+    )
+
+
+def test_the_range_an_update_replaces_is_an_earlier_forecast():
+    for quote, value in [
+        (
+            "Revenue is expected to be higher than the prior guidance range of "
+            "$17.50 to $17.75 billion.",
+            "17.50",
+        ),
+        ("Revenue of $9.2 billion, compared to prior guidance of ~$8.5 billion", "8.5"),
+        (
+            "Revenue of $9.2 billion, up from our previous outlook of $8.5 billion",
+            "8.5",
+        ),
+    ]:
+        assert "an earlier forecast" in _why(
+            REVENUE, quote, value, kind="guidance"
+        ), quote
+    # The new figure beside it is the forecast.
+    assert (
+        _why(
+            REVENUE,
+            "Revenue of $9.2 billion, compared to prior guidance of ~$8.5 billion",
+            "9.2",
+            kind="guidance",
+        )
+        is None
     )
 
 
@@ -339,6 +367,10 @@ def test_a_bullets_basis_holds_for_its_later_sentences():
         "net_income", "Net Income", "usd", "flow", pattern="net (income|loss)"
     )
     assert "non-GAAP figure" in _in_text(net_income, text, quote, "88")
+    # However long the bullet: its fourth sentence, 600 characters in.
+    filler = "The increase was primarily due to higher segment revenue. " * 8
+    long = text.replace(" Net income", f" {filler}Net income")
+    assert "non-GAAP figure" in _in_text(net_income, long, quote, "88")
 
 
 def test_a_non_gaap_section_names_its_sentences():
@@ -486,9 +518,12 @@ def test_a_result_compared_with_a_forecast_is_a_result():
     )
     fact = replace(_period_fact(met, "13", None), scale="units")
     assert problem(fact, MARGIN, "Acme") is None
-    assert "forecast" in _why(
-        FCF, "We now expect free cash flow of $1.0 billion.", "1.0"
+    compared = (
+        "We project an operating margin of 33.2% compared with 28.2% in the year "
+        "ago quarter."
     )
+    fact = replace(_period_fact(compared, "28.2", 1), scale="units")
+    assert problem(fact, MARGIN, "Acme") is None
 
 
 def test_a_list_with_respectively_is_read_by_position():
@@ -607,3 +642,719 @@ def test_what_a_percentage_is_of_is_its_base_not_its_measure():
     # A figure in dollars "of" another measure is still that measure's.
     dollars = _fact("resulted in $13.7 billion of free cash flow", "13.7")
     assert "Free Cash Flow" in problem(dollars, REVENUE, "Acme Inc.", [FCF])
+
+
+def test_a_later_results_heading_ends_a_basis_section():
+    text = (
+        "Fourth Quarter Fiscal Year 2018 Non-GAAP Results\nOperations\n"
+        "Operating income was $2,862 million, or 52.5 percent of net revenue.\n"
+        "Fiscal Year 2018 Financial Results From Continuing Operations\n"
+        "Operating income was $5,135 million compared with $2,383 million."
+    )
+    # A sub-heading inside the section keeps its basis.
+    assert llm.section_basis(text, text.find("Operating income was $2,862")) == (
+        "non-gaap"
+    )
+    assert llm.section_basis(text, text.find("Operating income was $5,135")) == ""
+
+
+def test_a_plain_margin_under_a_non_gaap_heading_is_non_gaap():
+    text = (
+        "Fourth Quarter Non-GAAP Results\nOperations\n"
+        "Operating income was $2,862 million, or 52.5 percent of net revenue."
+    )
+    quote = "Operating income was $2,862 million, or 52.5 percent of net revenue."
+    margin = llm.KpiSpec(
+        "operating_margin",
+        "Operating Margin",
+        "percent",
+        "rate",
+        pattern="operating (?:income|margin)",
+    )
+    fact = _fact(quote, "52.5", scale="units")
+    from filings.kpis.clauses import setting
+
+    assert "non-GAAP figure" in problem(
+        fact, margin, "Acme Inc.", (), setting(text, quote)
+    )
+    # Revenue there is mostly the same on both bases.
+    revenue_quote = "Net revenue was $5,444 million."
+    text = f"Fourth Quarter Non-GAAP Results\nOperations\n{revenue_quote}"
+    assert _in_text(REVENUE, text, revenue_quote, "5444") is None
+
+
+def test_a_sentence_that_opens_on_its_basis_states_it():
+    income = llm.KpiSpec(
+        "operating_income",
+        "Operating Income",
+        "usd",
+        "flow",
+        pattern="operating (?:income|loss)",
+    )
+    quote = (
+        "• On a GAAP basis, operating income was $82 million compared to an "
+        "operating loss of $3 million a year ago."
+    )
+    text = f"Q4 Non-GAAP Results\n{quote}"
+    assert _in_text(income, text, quote, "82") is None
+    ng_income = replace(
+        income, kpi="non_gaap_operating_income", label="Non-GAAP Operating Income"
+    )
+    assert "GAAP figure" in _why(ng_income, quote, "82", scale="millions")
+
+
+def test_a_narrower_kpi_named_on_the_number_wins():
+    mau = llm.KpiSpec(
+        "monthly_active_users",
+        "Monthly Active Users",
+        "count",
+        "average",
+        pattern=r"monthly active|\bMAUs?\b",
+    )
+    mapc = llm.KpiSpec(
+        "monthly_active_platform_consumers",
+        "Monthly Active Platform Consumers",
+        "count",
+        "average",
+        pattern=r"\bMAPCs?\b|monthly active platform consumers",
+    )
+    quote = (
+        "•Monthly Active Platform Consumers (“MAPCs”) reached 137 million: MAPCs "
+        "grew 12% YoY."
+    )
+    fact = _fact(quote, "137", scale="millions")
+    assert "Monthly Active Platform Consumers" in problem(fact, mau, "Uber", [mapc])
+    assert problem(replace(fact, kpi=mapc.kpi), mapc, "Uber", [mau]) is None
+    # A KPI of another unit is never a narrower name: EPS beside net income.
+    eps = llm.KpiSpec(
+        "non_gaap_eps_diluted",
+        "Non-GAAP Diluted EPS",
+        "usd_per_share",
+        "rate",
+        pattern=r"non-gaap net income per share",
+    )
+    net = llm.KpiSpec(
+        "non_gaap_net_income",
+        "Non-GAAP Net Income",
+        "usd",
+        "flow",
+        pattern=r"non-gaap net income",
+    )
+    quote = (
+        "Non-GAAP net income per share was $1.10, and non-GAAP net income $400 million."
+    )
+    assert problem(_fact(quote, "400", scale="millions"), net, "Acme", [eps]) is None
+
+
+def test_a_label_after_a_range_names_it():
+    quote = (
+        "We are affirming our full year 2019 guidance of $7.30 to $7.55 for "
+        "diluted EPS and $7.85 to $8.10 for adjusted diluted EPS."
+    )
+    adjusted = replace(
+        _fact(quote, "7.85", scale="units", kind="guidance"),
+        value=None,
+        low=Decimal("7.85"),
+        high=Decimal("8.10"),
+    )
+    assert problem(adjusted, NG_EPS, "Acme Inc.") is None
+    plain = replace(adjusted, low=Decimal("7.30"), high=Decimal("7.55"))
+    assert "a GAAP figure" in problem(plain, NG_EPS, "Acme Inc.")
+
+
+GROWTH = llm.KpiSpec(
+    "revenue_growth",
+    "Revenue Growth",
+    "percent",
+    "rate",
+    pattern=r"(revenues?|net sales|\bsales\b)[^.;]{0,120}?\b(grow|grew|growth|increas)",
+)
+ORGANIC = llm.KpiSpec(
+    "organic_revenue_growth",
+    "Organic Revenue Growth",
+    "percent",
+    "rate",
+    pattern=r"(organic|constant[- ]currency|f/?x[- ]neutral)[^.;]{0,80}?(revenues?|sales)"
+    r"|(revenues?|sales)[^.;]{0,160}?(organic|constant[- ]currency|f/?x[- ]neutral)",
+)
+
+
+def test_reported_and_constant_currency_growth_are_told_apart():
+    quote = (
+        "For Q3, we expect revenue growth of 12% (or 11% F/X neutral) driven by "
+        "growth in memberships."
+    )
+    for spec, value, ok in [
+        (GROWTH, "12", True),
+        (GROWTH, "11", False),
+        (ORGANIC, "11", True),
+        (ORGANIC, "12", False),
+    ]:
+        why = _why(spec, quote, value, scale="units", kind="guidance")
+        assert (why is None) == ok, (spec.kpi, value, why)
+    both = "Net revenue of $9.8 billion, an increase of 14%, as reported and on a currency-neutral basis"
+    assert _why(GROWTH, both, "14", scale="units") is None
+    assert _why(ORGANIC, both, "14", scale="units") is None
+    opening = "In constant currency, revenue grew 8% year over year."
+    assert _why(ORGANIC, opening, "8", scale="units") is None
+    assert "constant-currency" in _why(GROWTH, opening, "8", scale="units")
+
+
+def test_a_rate_after_a_new_clause_is_the_next_numbers():
+    quote = (
+        "Revenues of $161.9 billion and revenue growth of 18% year over year, "
+        "constant currency revenue growth of 20% year over year"
+    )
+    assert _why(GROWTH, quote, "18", scale="units") is None
+    assert _why(ORGANIC, quote, "20", scale="units") is None
+    assert _why(GROWTH, quote, "20", scale="units") is not None
+
+
+def test_a_growth_rate_is_not_an_amounts_figure():
+    quote = "Net revenue increased 14% to $9.8 billion."
+    assert _why(GROWTH, quote, "14", scale="units") is None
+
+
+def test_a_sequential_change_is_no_growth():
+    assert "previous quarter" in _why(
+        GROWTH,
+        "AMD expects revenue to increase 3% sequentially, +/- 3%.",
+        "3",
+        scale="units",
+        kind="guidance",
+    )
+    quote = "Revenue grew 13% QoQ but declined 16% YoY."
+    assert _why(GROWTH, quote, "-16", scale="units") is None
+    for quote, value in [
+        ("Revenue grew 2 percent quarter-on-quarter to $1.0 billion.", "2"),
+        (
+            "Revenue was $1.07 billion, up 4.9 percent from $1.02 billion in the prior quarter.",
+            "4.9",
+        ),
+        (
+            "AMD expects revenue to increase 15 percent, plus or minus 3 percent, sequentially.",
+            "15",
+        ),
+    ]:
+        assert "previous quarter" in _why(GROWTH, quote, value, scale="units"), quote
+    guided = "Revenue is expected to be down 3 to 5 percent from the first quarter."
+    fact = replace(
+        _fact(guided, "3", scale="units", kind="guidance"),
+        value=None,
+        low=Decimal(-5),
+        high=Decimal(-3),
+    )
+    assert "previous quarter" in problem(fact, GROWTH, "Acme")
+    # The same rate printed for both: one of the two is the year's.
+    both = "Revenue of $1.61 billion, 2 percent sequential decrease and 2 percent increase year-over-year."
+    assert _why(GROWTH, both, "2", scale="units") is None
+
+
+def test_currency_wordings_are_organic_and_a_month_is_no_quarter():
+    organic = replace(
+        GROWTH, kpi="organic_revenue_growth", label="Organic Revenue Growth"
+    )
+    for quote, value in [
+        ("Adjusted for currency, net revenue increased 10% compared to 2011.", "10"),
+        (
+            "Net revenue was $4.6 billion, an increase of 2%, or 8% after adjusting for currency.",
+            "8",
+        ),
+        (
+            "Revenue grew 12% year over year, or 13% on a foreign exchange (F/X) neutral basis.",
+            "13",
+        ),
+        (
+            "Excluding currency2, total revenue was $131.7 billion, an increase of 2.9%.",
+            "2.9",
+        ),
+    ]:
+        assert _why(organic, quote, value, scale="units") is None, quote
+        assert "organic" in _why(GROWTH, quote, value, scale="units"), quote
+    month = (
+        "For the four-week reporting month of February, ended March 4, 2018, the "
+        "Company reported net sales of $10.21 billion."
+    )
+    assert "not a period" in _why(REVENUE, month, "10.21")
+    quarter = (
+        "For the four-week reporting month, sales rose; for the twelve-week quarter, "
+        "net sales were $32.3 billion."
+    )
+    assert _why(REVENUE, quarter, "32.3") is None
+
+
+def test_long_term_words_after_the_number_are_not_its_period():
+    quote = (
+        "We expect to invest about $200 billion in capital expenditures in 2026, and "
+        "anticipate strong long-term return on invested capital."
+    )
+    capex = llm.KpiSpec(
+        "capital_expenditures",
+        "Capital Expenditures",
+        "usd",
+        "flow",
+        pattern="capital expenditures",
+    )
+    assert _why(capex, quote, "200", kind="guidance") is None
+
+
+def test_constant_dollar_and_excluding_currency_are_organic():
+    for quote, value in [
+        ("Net revenue increased 13% on a constant-dollar basis.", "13"),
+        (
+            "Excluding the unfavorable impact of foreign currency translation, "
+            "revenue declined 18 percent.",
+            "-18",
+        ),
+        (
+            "Total constant currency revenues, which exclude the effect of hedging, "
+            "increased 15% year over year.",
+            "15",
+        ),
+    ]:
+        assert _why(ORGANIC, quote, value, scale="units") is None, quote
+        assert "constant-currency" in _why(GROWTH, quote, value, scale="units")
+    nominal = "an increase of 12% nominally or 14% on a constant dollar basis"
+    assert _why(GROWTH, nominal, "12", scale="units") is None
+    assert _why(ORGANIC, nominal, "14", scale="units") is None
+
+
+def test_organic_growth_is_no_rival_of_revenue_growth():
+    quote = "On a constant currency basis, net revenue increased 9.5%."
+    assert (
+        problem(_fact(quote, "9.5", scale="units"), ORGANIC, "Acme", [GROWTH]) is None
+    )
+
+
+def test_an_opening_clause_sets_the_growth_basis():
+    quote = (
+        "Excluding currency, we forecast streaming ARPU and total revenue would "
+        "rise 7% and 32%, respectively in Q2."
+    )
+    assert _why(ORGANIC, quote, "32", scale="units", kind="guidance") is None
+
+
+def test_a_sequential_rate_after_and_is_the_next_numbers():
+    quote = (
+        "At the mid-point of the revenue range, this represents year-over-year "
+        "growth of approximately 66% and sequential growth of approximately 5%."
+    )
+    assert _why(GROWTH, quote, "66", scale="units", kind="guidance") is None
+
+
+def test_a_rate_printed_twice_is_the_kpis_on_either_print():
+    quote = (
+        "Revenue grew 10% YoY to $14.8 billion, and 10% on a constant currency basis."
+    )
+    assert _why(ORGANIC, quote, "10", scale="units") is None
+    assert _why(GROWTH, quote, "10", scale="units") is None
+    opening = (
+        "Excluding the $0.9 billion unfavorable impact from year-over-year changes in "
+        "foreign exchange rates throughout the quarter, net sales increased 13%."
+    )
+    assert _why(ORGANIC, opening, "13", scale="units") is None
+
+
+def test_a_basis_printed_after_a_number_is_its_own():
+    quote = (
+        "Our total Q4 operating expenses were $89 million on a GAAP basis and "
+        "$80 million on a non-GAAP basis."
+    )
+    ng_opex = llm.KpiSpec(
+        "non_gaap_operating_expenses",
+        "Non-GAAP Operating Expenses",
+        "usd",
+        "flow",
+        pattern=r"operating expenses.{0,100}non-gaap",
+    )
+    assert _why(ng_opex, quote, "80", scale="millions") is None
+
+
+def test_nine_months_is_no_half():
+    from filings.kpis.clauses import half_not_stated
+
+    quote = (
+        "Adjusted for the above items, the effective tax rate was 24.6% and 24.2% "
+        "for the three and nine months ended October 31, 2026."
+    )
+    fact = replace(
+        _fact(quote, "24.2", scale="units"), fiscal_quarter=None, fiscal_half=1
+    )
+    assert "nine-month" in half_not_stated(fact, "first half of the year. " + quote)
+
+
+def test_a_closing_all_clause_sets_every_figures_basis():
+    quote = (
+        "Net sales for FY27 are expected to grow 4.9% to 5.2% and adjusted "
+        "operating income to grow 8.0% to 8.6%, all in constant currency."
+    )
+    fact = replace(
+        _fact(quote, "4.9", scale="units", kind="guidance"),
+        value=None,
+        low=Decimal("4.9"),
+        high=Decimal("5.2"),
+    )
+    assert problem(fact, ORGANIC, "Acme Inc.") is None
+    assert "constant-currency" in problem(fact, GROWTH, "Acme Inc.")
+
+
+def test_a_heading_run_into_the_sentence_names_no_part():
+    ocf = llm.KpiSpec(
+        "operating_cash_flow",
+        "Operating Cash Flow",
+        "usd",
+        "flow",
+        pattern=r"net cash (?:generated|provided) (?:by|from) operating activities",
+    )
+    quote = (
+        "Cash Flow and Capital StructureNet cash generated by operating "
+        "activities in Q2 was +$103 million vs. -$64 million in the prior year."
+    )
+    assert _why(ocf, quote, "103", scale="millions") is None
+    assert (
+        _why(REVENUE, "Cash Total revenue grew 65% YoY in Q4 to $17.7B.", "17.7")
+        is None
+    )
+
+
+def test_ending_names_the_balance_not_a_part():
+    subscribers = llm.KpiSpec(
+        "subscribers", "Subscribers", "count", "stock", pattern=r"subscribers"
+    )
+    fact = llm.Proposal(
+        "subscribers",
+        "guidance",
+        2026,
+        3,
+        None,
+        None,
+        Decimal("10.4"),
+        Decimal("10.6"),
+        "millions",
+        "• Ending subscribers of 10.4 million to 10.6 million",
+    )
+    assert problem(fact, subscribers, "Acme Inc.") is None
+
+
+def test_better_than_expected_is_an_outcome():
+    quote = (
+        "Q2 was better-than-expected on membership growth, resulting in 9% "
+        "revenue growth (13% constant currency)."
+    )
+    growth = llm.KpiSpec(
+        "revenue_growth", "Revenue Growth", "percent", "rate", pattern=r"revenue growth"
+    )
+    assert _why(growth, quote, "9", scale="units") is None
+
+
+def test_quarters_of_several_years_are_quarters():
+    rate = llm.KpiSpec(
+        "effective_tax_rate",
+        "Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern=r"effective tax rates?",
+    )
+    fact = llm.Proposal(
+        "effective_tax_rate",
+        "actual",
+        2011,
+        4,
+        None,
+        Decimal(7),
+        None,
+        None,
+        "units",
+        "Our effective tax rates for the fourth quarters of fiscal years 2011 and "
+        "2010 were approximately 7% and 25%, respectively.",
+    )
+    assert problem(fact, rate, "Acme Inc.") is None
+
+
+def test_a_label_after_the_number_with_on_names_it():
+    capex = llm.KpiSpec(
+        "capital_expenditures",
+        "Capital Expenditures",
+        "usd",
+        "flow",
+        pattern=r"capital expenditures",
+    )
+    ocf = llm.KpiSpec(
+        "operating_cash_flow",
+        "Operating Cash Flow",
+        "usd",
+        "flow",
+        pattern=r"cash from operations",
+    )
+    quote = (
+        "The Company generated $185 million in cash from operations in the "
+        "first quarter and spent $67 million on capital expenditures."
+    )
+    assert (
+        problem(_fact(quote, "67", "millions"), capex, "Acme Inc.", [capex, ocf])
+        is None
+    )
+
+
+def test_a_range_carries_the_basis_printed_after_its_far_end():
+    organic = llm.KpiSpec(
+        "organic_revenue_growth",
+        "Organic Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"revenue growth",
+    )
+    fact = llm.Proposal(
+        "organic_revenue_growth",
+        "guidance",
+        2016,
+        None,
+        None,
+        None,
+        Decimal(7),
+        Decimal(8),
+        "units",
+        "Annual net revenue growth:\n• 7% to 8% range on a constant dollar basis",
+    )
+    assert problem(fact, organic, "Acme Inc.") is None
+    glued = _fact(
+        "Our Q3 revenue growth forecast of 5% translates into 12% year over year "
+        "revenue growth on a constantcurrency basis.",
+        "12",
+        scale="units",
+        kind="guidance",
+    )
+    assert problem(glued, organic, "Acme Inc.") is None
+
+
+def test_a_part_named_after_the_mention_or_the_figure():
+    company = "MOODYS CORP /DE/ MCO"
+    named = "Global revenue for Moody’s Investors Service for the quarter was $253.9 million."
+    assert "Investors" in _why(REVENUE, named, "253.9", company, scale="millions")
+    group = (
+        "Revenue in the first quarter increased 3.5% to $219.7 million for the "
+        "Business-to-Business Group, which includes the following brands"
+    )
+    assert "Business-to-Business" in _why(REVENUE, group, "219.7", scale="millions")
+    for quote, value in [
+        # The company's own name, a time, or what a figure was spent on.
+        ("Revenue for Moody’s Corporation was $1.4 billion.", "1.4"),
+        ("Revenue was $9.6 billion for the Christmas quarter.", "9.6"),
+        ("Revenue was $9.6 billion for the Three Months Ended June 30.", "9.6"),
+    ]:
+        assert _why(REVENUE, quote, value, company) is None, quote
+
+
+def test_a_section_name_above_period_column_headings_is_the_heading():
+    from filings.kpis.clauses import setting
+
+    text = (
+        "Foreign currency had an immaterial impact.\n"
+        "Moody’s Analytics (MA)\nFirst Quarter 2024\n"
+        "•Revenue grew 8% from the prior-year period.\n"
+    )
+    assert setting(text, "•Revenue grew 8%").heading == "Moody’s Analytics (MA)"
+    byline = "John Furner\nPresident and CEO, Walmart\nThird Quarter Highlights\n•Revenue of $188.8 billion\n"
+    assert setting(byline, "•Revenue of $188.8").heading != "President and CEO, Walmart"
+    footer = "AMD Q1-12 CFO Commentary\nPage 1\nApril 19, 2012\nFirst Quarter 2012\n•AMD revenue $1.59 billion\n"
+    assert setting(footer, "•AMD revenue").heading != "Page 1"
+
+
+ADJ_MARGIN = llm.KpiSpec(
+    "non_gaap_operating_margin",
+    "Non-GAAP Operating Margin",
+    "percent",
+    "rate",
+    pattern=r"adjusted operating (profit )?margin",
+)
+BUYBACKS = llm.KpiSpec(
+    "share_repurchases", "Share Repurchases", "usd", "flow", pattern=r"repurchas"
+)
+
+
+def test_a_rate_in_points_is_a_change():
+    quote = "Adjusted operating margin is expected to expand 125 - 175 bps."
+    fact = replace(
+        _fact(quote, "125", kind="guidance"),
+        value=None,
+        low=Decimal(125),
+        high=Decimal(175),
+    )
+    assert problem(fact, ADJ_MARGIN, "Acme Inc.") == "a change in points, not the rate"
+    level = "Adjusted operating margin was 51.4%, up 70 basis points."
+    assert _why(ADJ_MARGIN, level, "51.4", scale="units") is None
+
+
+def test_a_long_term_target_is_no_guidance():
+    quote = (
+        "In terms of the long-term margin structure, we would like to keep "
+        "adjusted operating margin between 30% and 35%."
+    )
+    assert _why(ADJ_MARGIN, quote, "30", scale="units", kind="guidance") == (
+        "a long-term target, no period's guidance"
+    )
+
+
+def test_the_kpi_and_dividends_together_are_another_measure():
+    joined = "•Share repurchases and dividends of $5.2B for the quarter."
+    assert _why(BUYBACKS, joined, "5.2") == "the KPI and dividends together"
+    apart = (
+        "The company paid $186 million in cash dividends and repurchased 44.4 "
+        "million shares for $814 million."
+    )
+    assert _why(BUYBACKS, apart, "814", scale="millions") is None
+
+
+def test_a_slide_line_after_y_over_y_names_no_part():
+    buybacks = llm.KpiSpec(
+        "share_repurchases", "Share Repurchases", "usd", "flow", pattern="repurchas"
+    )
+    quote = (
+        "Operating Cash Flow of $3.5B, Up 229% Y/Y Repurchased $1.8B in Common Stock"
+    )
+    assert _why(buybacks, quote, "1.8") is None
+    glyph = (
+        "Free cash flow of $736 million \uf0a7 Repurchased $756 million of common stock"
+    )
+    assert _why(buybacks, glyph, "756", scale="millions") is None
+
+
+def test_a_labelled_paragraph_names_its_segment_for_the_paragraphs_under_it():
+    from filings.kpis.clauses import setting
+
+    text = (
+        "Profit Margin: The Company’s operating profit margin increased to 53.6%.\n"
+        "S&P Dow Jones Indices: S&P Dow Jones Indices LLC is a majority-owned subsidiary.\n"
+        "Revenue increased 4% to $270 million in the first quarter of 2021.\n"
+        "Operating profit increased 5% to $191 million.\n"
+        "Note: Operating profit for the Company was $1,078 million.\n"
+    )
+    oi = llm.KpiSpec(
+        "operating_income",
+        "Operating Income",
+        "usd",
+        "flow",
+        pattern="operating (income|profit)",
+    )
+
+    def why(spec, quote, value, scale="millions"):
+        fact = replace(_fact(quote, value), scale=scale)
+        return problem(fact, spec, "S&P Global Inc.", (), setting(text, quote))
+
+    segment = "Operating profit increased 5% to $191 million."
+    assert "S&P Dow Jones Indices" in why(oi, segment, "191")
+    # A topic's label and a note's name no segment.
+    margin = llm.KpiSpec(
+        "operating_margin",
+        "Operating Margin",
+        "percent",
+        "rate",
+        pattern="operating profit margin",
+    )
+    whole = "Profit Margin: The Company’s operating profit margin increased to 53.6%."
+    assert why(margin, whole, "53.6", "units") is None
+    note = "Note: Operating profit for the Company was $1,078 million."
+    assert why(oi, note, "1078") is None
+
+
+def test_a_growth_rate_of_a_named_segment_is_a_part():
+    growth = replace(
+        GROWTH,
+        pattern=r"(revenues?|\bsales\b)(?:[^.;]|\.(?=\s?\d)){0,120}?\b(grew|increas|up\b)",
+    )
+    for quote, value in [
+        (
+            "Global revenue for Moody’s Analytics (MA) for first-quarter 2015 was $263.3 million, up 11% from first-quarter 2014.",
+            "11",
+        ),
+        (
+            "Revenue for MA in the fourth quarter of 2021 was $668 million, up 20% from the prior-year period.",
+            "20",
+        ),
+        ("S&P Dow Jones Indices 2015: Revenue increased 8% to $597 million.", "8"),
+    ]:
+        assert "a part" in _why(
+            growth, quote, value, company="Moody’s Corporation", scale="units"
+        ), quote
+    whole = "Revenue for the fourth quarter of 2021 was $1.5 billion, up 19% from the prior-year period."
+    assert _why(growth, whole, "19", scale="units") is None
+
+
+def test_a_statement_row_is_no_sentence_and_a_tax_benefit_is_negative():
+    from filings.kpis.clauses import bare_row, stated_as_benefit
+
+    assert bare_row("Cash generated by operating activities 3,938")
+    assert bare_row("Net cash provided by operating activities $ 15 $ 606 **")
+    assert not bare_row("Revenue of $5.0 billion")
+    assert not bare_row("• Operating margin 22%")
+    rate = llm.KpiSpec(
+        "effective_tax_rate",
+        "Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern="tax rate",
+    )
+    fact = replace(
+        _period_fact("GAAP effective tax rate was a benefit of 38.0%.", "38.0", 2),
+        scale="units",
+    )
+    assert stated_as_benefit(fact, rate)
+    assert not stated_as_benefit(
+        replace(
+            _period_fact("GAAP effective tax rate was 12.0%.", "12.0", 2), scale="units"
+        ),
+        rate,
+    )
+
+
+def test_a_pdf_page_carries_no_far_bullet_and_names_no_paragraph():
+    from filings.kpis.clauses import _paragraph_label, setting
+
+    filler = "The increase was primarily due to higher segment revenue. " * 30
+    page = (
+        "Results • On a non-GAAP basis, operating income was $103 million. "
+        + filler
+        + "Operating income was $82 million."
+    )
+    assert setting(page, "Operating income was $82 million.").carry == ""
+    labelled = (
+        "Ratings: Revenue increased 23% to $1,017 million. "
+        + filler
+        + "Revenue was $5 billion."
+    )
+    assert _paragraph_label(labelled, labelled.find("Revenue was")) == ""
+
+
+def test_a_tax_benefit_range_is_negative():
+    from filings.kpis.proposals import check
+
+    rate = llm.KpiSpec(
+        "effective_tax_rate",
+        "Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern="tax rate",
+    )
+    quote = "We expect our effective tax rate to be a benefit of 5% to 7% for the fourth quarter."
+    fact = llm.Proposal(
+        "effective_tax_rate",
+        "guidance",
+        2026,
+        4,
+        None,
+        None,
+        Decimal(5),
+        Decimal(7),
+        "units",
+        quote,
+    )
+    got = check(fact, rate, quote, date(2026, 7, 1), None)
+    assert got.dropped is None and (got.low, got.high) == (Decimal(-7), Decimal(-5))
+
+
+def test_a_nine_month_figure_in_digits_is_no_quarter():
+    fcf = llm.KpiSpec(
+        "free_cash_flow", "Free Cash Flow", "usd", "flow", pattern="free cash flow"
+    )
+    quote = "Free cash flow was $6.8 billion for the 9 months ended October 31."
+    assert "nine-month" in _why(fcf, quote, "6.8")

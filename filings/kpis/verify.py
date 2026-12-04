@@ -28,7 +28,7 @@ from __future__ import annotations
 import os
 import re
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Optional, Sequence
 
 from . import clauses, llm
 from .grounding import locate, number_spans
@@ -224,6 +224,10 @@ _CHANGE = re.compile(
     r"\bimprovement\b|\brate of\b",
     re.I,
 )
+_BOTH_BASES = re.compile(
+    r"\bgaap and non-gaap\b|\bnon-gaap and gaap\b|\bboth (?:a )?(?:gaap|reported)\b",
+    re.I,
+)
 _NON_GAAP = re.compile(r"non-gaap|adjusted|excluding", re.I)
 _GAAP = re.compile(r"(?<!non-)\bgaap\b|\breported\b", re.I)
 _PERIODS = {
@@ -239,6 +243,7 @@ _PERIODS = {
     ),
     "a quarter": re.compile(r"quarter|\bq[1-4]\b|three months", re.I),
 }
+_TRAILING = re.compile(r"trailing|annuali[sz]ed|run[- ]rate|\bttm\b", re.I)
 _FORECAST = re.compile(
     r"expect|forecast|outlook|guidance|target|project|anticipat", re.I
 )
@@ -249,6 +254,105 @@ _HYPOTHETICAL = re.compile(
 
 #: A subject that names a segment is a part, whatever the class beside it.
 _SEGMENT = re.compile(r"\bsegments?\b|\bdivisions?\b", re.I)
+
+
+#: Words a subject uses for the whole of a KPI's figure: whose, which span,
+#: on what basis, which kind. What a subject says besides these and the
+#: KPI's own name says which part or which other measure it is.
+_WHOLE = clauses.stems(
+    "the of for in on at to by from with and its their this that company "
+    "companies corporation consolidated overall entire whole all figure amount "
+    "value number level metric measure quarter quarterly year yearly annual "
+    "annually fiscal full month three six nine twelve week period end ended "
+    "ending first second third fourth half prior previous same last current "
+    "latest january february march april may june july august september october "
+    "november december gaap non adjusted reported basis stated printed result "
+    "guidance forecast outlook expected expectation target range approximately "
+    "about around roughly continuing operation"
+)
+#: What a per-share figure's subject names beside it: the line it divides.
+_PER_SHARE = clauses.stems("earning income loss share diluted basic attributable")
+
+
+def _cut_mentions(spec: llm.KpiSpec, text: str) -> str:
+    """``text`` with each of the KPI's mentions blanked out. A KPI with no
+    pattern is mentioned by all of the text."""
+    for start, end in reversed(spec.spans(text)):
+        text = f"{text[:start]} {text[end:]}"
+    return text
+
+
+def _qualifier(subject: str, spec: llm.KpiSpec) -> set[str]:
+    """The subject's words that are neither the KPI's nor ones for its whole.
+
+    "AI semiconductor revenue" leaves {semiconductor}; "net income of the
+    company for the quarter" leaves nothing.
+    """
+    text = _cut_mentions(spec, subject)
+    known = _WHOLE | clauses.stems(f"{spec.label} {spec.description or ''}")
+    if spec.unit == "usd_per_share":
+        known |= _PER_SHARE
+    return clauses.stems(text) - known
+
+
+#: A region named in a subject: the figure is that region's, unless the
+#: subject names the whole as well ("U.S. and international").
+_REGION = re.compile(
+    # "U.S. GAAP", "US$", "in U.S. dollars" name a basis or a currency.
+    r"\bU\.S\.(?!\s*(?:GAAP|dollars?\b|dollar terms))|"
+    r"\bUS\b(?!\s*(?:GAAP|\$|dollars?\b|dollar terms))|\b(?:domestic|international|"
+    r"north america|latin america|emea|apac|asia[- ]pacific|europe|americas)\b",
+    re.I,
+)
+_HOME = {"us": "domestic"}
+_EXCLUDING = re.compile(r"\b(?:excluding|excludes?|before|net of|less)\b", re.I)
+_WORLDWIDE = re.compile(r"\b(?:worldwide|global|globally|combined)\b", re.I)
+
+
+def _region(subject: str, spec: llm.KpiSpec) -> Optional[str]:
+    """The one region the subject names and the KPI does not, or None."""
+    # "excluding the revaluation of the Visa Europe put option": what is
+    # left out of the figure does not make it that region's.
+    subject = _EXCLUDING.split(subject, maxsplit=1)[0]
+    found = {
+        # "U.S. domestic" is one region: the home market.
+        _HOME.get(m.group().lower().replace(".", ""), m.group().lower())
+        for m in _REGION.finditer(subject)
+        # "US" upper case only: "us" is a pronoun.
+        if m.group() != "us"
+    }
+    if len(found) != 1 or _WORLDWIDE.search(subject):
+        return None
+    region = found.pop()
+    own = f"{spec.label} {spec.description or ''}".lower().replace(".", "")
+    return (
+        None
+        if region in own or (region == "domestic" and "us" in own.split())
+        else region
+    )
+
+
+#: Words that make a stock's figure a flow: "new members added in 2024".
+_ADDED = re.compile(r"\badd(?:s|ed|ing|itions?)\b|\bnew\b", re.I)
+
+
+#: Words a growth rate's subject uses for when and on which basis, and the
+#: name "operating revenue": none says whose revenue it is.
+_GROWTH_WORDS = re.compile(
+    r"\b(?:change|growth|increase|decrease|decline|rise|fall|grew)\b|"
+    r"\byear[- ]over[- ]year\b|\byoy\b|\by/y\b|\b(?:prior|previous)[- ]year\b|"
+    r"\bfrom (?:a )?year ago\b|\bnominal(?:ly)?\b|\breported\b|\bgaap\b|"
+    r"\boperating(?= revenues?\b)",
+    re.I,
+)
+
+
+def _as_growth(subject: str) -> str:
+    """A growth rate's subject without its timing and basis words: whose
+    figure it is is what is left. Its organic or currency basis is the
+    clause check's, so "excluding currency" is no part either."""
+    subject = clauses.ORGANIC_BASIS.sub(" ", _GROWTH_WORDS.sub(" ", subject))
+    return " ".join(subject.split())
 
 
 def _without_company(subject: str, company: str) -> str:
@@ -270,8 +374,67 @@ def _names_kpi(spec: llm.KpiSpec, subject: str) -> bool:
     # "API tokens processed by Gemini models per minute".
     if clauses.stems(spec.label) <= clauses.stems(subject):
         return True
+    if "margin" in spec.label.lower():
+        # "operating income as a percentage of net revenue" is operating
+        # margin, and "Adjusted EBITDA as a percentage of revenue" is the
+        # adjusted EBITDA margin.
+        for to in ("margin", r"\g<0> margin"):
+            as_margin = _AS_SHARE.sub(to, subject)
+            if as_margin != subject and spec.matches(as_margin):
+                return True
+    elif spec.unit != "percent" and _GROSS_MARGIN.search(subject):
+        # "GAAP gross margin of the company" for "Gross margin was $263
+        # million": an amount called gross margin is gross profit.
+        if spec.matches(_GROSS_MARGIN.sub("gross profit", subject)):
+            return True
+    if _is_change(spec):
+        # "year-over-year change in total company revenue", or just
+        # "revenue for 2009" for a rate grounding already found printed as
+        # a percentage beside the change.
+        if spec.matches(f"{subject} growth"):
+            return True
     # "net income of Broadcom" under a "Non-GAAP Results" heading.
     return llm.is_non_gaap(spec) and spec.matches(f"non-GAAP {subject}")
+
+
+_GROSS_MARGIN = re.compile(r"\bgross margin\b", re.I)
+
+
+def _without_kpi(spec: llm.KpiSpec, subject: str) -> str:
+    """The subject with the KPI's own name taken out: its label ("TAC rate
+    of the company" is no "rate of" change) and its pattern's words."""
+    subject = re.sub(re.escape(spec.label), " ", subject, flags=re.I)
+    return _cut_mentions(spec, subject) if spec.pattern else subject
+
+
+#: Words of a count's mention that say how many, not what.
+_HOW_MANY = clauses.stems(
+    "million millions billion thousand over more than about nearly"
+)
+
+
+def _names_as_quoted(spec: llm.KpiSpec, subject: str, quote: str) -> bool:
+    """The subject uses the words the quote names the KPI with.
+
+    A count's pattern often needs its number ("44 million members"), which
+    a description leaves out: "members of the company" names what the
+    quote's "over 44 million members" does. Each content word of the
+    quote's mention must start a word of the subject ("add" in "added").
+    """
+    said = clauses.stems(subject)
+    for start, end in spec.spans(quote):
+        words = clauses.stems(quote[start:end]) - _HOW_MANY - _WHOLE
+        if words and all(any(w.startswith(word[:4]) for w in said) for word in words):
+            return True
+    return False
+
+
+#: An amount named as a share of revenue is a margin.
+_AS_SHARE = re.compile(
+    r"\b(?:income|profit|earnings|ebitda)\b(?=.*\bas an? (?:percentage|percent|share|"
+    r"proportion) of\b)",
+    re.I,
+)
 
 
 #: Words after the KPI's name that say where the KPI itself is booked: "TAC
@@ -316,26 +479,96 @@ def objection(
     # A per-share figure is told apart by its unit, and its subject is
     # often the line it is "per share" of: "non-GAAP net income of $6.6B
     # or $3.48 per share".
-    if subject and spec.unit != "usd_per_share" and not _names_kpi(spec, subject):
+    if (
+        subject
+        and spec.unit != "usd_per_share"
+        and not _names_kpi(spec, subject)
+        and not _names_as_quoted(spec, subject, proposal.quote)
+        # "year-over-year revenue growth of the company" for a rate the
+        # sentence states "on both a reported and constant currency basis":
+        # the clause check already found its basis in the sentence.
+        and not (
+            spec.kpi.startswith("organic_")
+            and clauses.ORGANIC_BASIS.search(proposal.quote)
+            and _names_kpi(spec, f"constant currency {subject}")
+        )
+    ):
         return f"another measure: {why}"
-    what = answer.get("is")
-    if what == "a part" and _PART.search(_where_kpi_sits(spec, subject)):
+    # The subject without the words that say where the KPI is booked, and,
+    # for a growth rate, its timing and basis.
+    named = _where_kpi_sits(spec, subject)
+    if _is_change(spec):
+        named = _as_growth(named)
+    if (
+        _is_change(spec)
+        and subject
+        and not spec.matches(subject)
+        and _qualifier(named, spec)
+    ):
+        # Named only as "change in ... revenue": the words besides the KPI's
+        # say whose ("change in Moody's Analytics revenue" is a part; "change
+        # in total company revenue" is the whole).
         return f"a part: {why}"
-    if what == "a change" and not _is_change(spec) and _CHANGE.search(subject):
+    if _region(subject, spec):
+        # "U.S. domestic streaming membership base", whatever the class.
+        return f"a part: {why}"
+    if spec.aggregation == "stock" and _ADDED.search(subject):
+        # A count at the period's end is not what was added during it.
+        return f"a change: {why}"
+    what = answer.get("is")
+    if what == "a part" and (_PART.search(named) or _qualifier(named, spec)):
+        # The class counts when the subject says which part: "AI
+        # semiconductor revenue", "currency impact on adjusted EPS".
+        return f"a part: {why}"
+    if (
+        what == "a change"
+        and not _is_change(spec)
+        and _CHANGE.search(_without_kpi(spec, subject))
+    ):
+        # "TAC rate of the company": the KPI's own "rate of" is no change.
         return f"a change: {why}"
     basis = answer.get("basis")
-    if basis == "GAAP" and llm.is_non_gaap(spec) and _GAAP.search(subject):
+    if (
+        basis == "GAAP"
+        and llm.is_non_gaap(spec)
+        and _GAAP.search(subject)
+        # "our GAAP and non-GAAP effective tax rates were 20 percent".
+        and not _BOTH_BASES.search(proposal.quote)
+    ):
         return f"a GAAP figure: {why}"
     if (
         basis == "non-GAAP"
         and spec.kpi in clauses.GAAP_TWINS
-        and _NON_GAAP.search(subject)
+        # "GAAP and non-GAAP tax rates ... are both expected to be 17
+        # percent" is both.
+        and not _BOTH_BASES.search(proposal.quote)
         and (section == "non-gaap" or _NON_GAAP.search(proposal.quote))
+        and (
+            (section == "non-gaap" and spec.kpi != "revenue")
+            or _NON_GAAP.search(subject)
+        )
     ):
         # "Operating margin guidance 37% to 39%" printed above "Adjusted
         # Operating Margin guidance 44% to 46%" is described as adjusted
-        # from its neighbour: the sentence or its section must say so.
+        # from its neighbour: the sentence or its section must say so. Under
+        # a "Non-GAAP Results" heading the class is enough, except for
+        # revenue, which is mostly the same on both bases there.
         return f"a non-GAAP figure: {why}"
+    if (
+        llm.is_non_gaap(spec)
+        and basis != "non-GAAP"
+        and section != "non-gaap"
+        and not _NON_GAAP.search(proposal.quote)
+        and not _NON_GAAP.search(subject)
+        # "Operating income before special items": the wordings that name a
+        # non-GAAP KPI in a sentence state its basis too.
+        and not llm.BASIS_CLAUSE.search(proposal.quote)
+        and not llm.BASIS_CLAUSE.search(subject)
+    ):
+        # "Net income ... was $12,610 million, or $28.44 per diluted share"
+        # is no non-GAAP figure unless something says it is adjusted: the
+        # sentence, its section, or the heading and text the verifier read.
+        return f"no non-GAAP basis stated: {why}"
     period = answer.get("period")
     if (
         spec.aggregation == "flow"
@@ -347,7 +580,12 @@ def objection(
             # The span is the one class the model keeps apart reliably.
             return f"a full year's figure: {why}"
         if said is not None and said.search(subject):
-            if period in ("nine months", "trailing or annualized"):
+            if period == "nine months" or (
+                period == "trailing or annualized"
+                # A fiscal year is twelve months too: only "trailing", a
+                # run rate or "annualized" sets a year's figure apart.
+                and (proposal.fiscal_quarter or _TRAILING.search(subject))
+            ):
                 return f"{period}: {why}"
             if period == "a quarter" and not proposal.fiscal_quarter:
                 return f"a quarter's figure: {why}"
@@ -367,6 +605,7 @@ def verify(
     full_text: str,
     document_period: str,
     stats: Optional[dict[str, int]] = None,
+    aliases: Sequence[str] = (),
 ) -> Optional[str]:
     """Why the model, asked again about this one number, rejects it, or None.
 
@@ -390,5 +629,6 @@ def verify(
         return None
     pos = full_text.find(proposal.quote)
     section = llm.section_basis(full_text, pos) if pos >= 0 else ""
-    why = objection(answer, proposal, spec, company, section)
+    # The company's tickers name it as well as its name: "AMD's revenue".
+    why = objection(answer, proposal, spec, " ".join([company, *aliases]), section)
     return f"verifier: {why}" if why else None

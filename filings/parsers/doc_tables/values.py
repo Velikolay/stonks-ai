@@ -145,11 +145,58 @@ def is_year(text: str) -> bool:
 _ZERO_PERCENT = {"—%", "-%", "–%", "−%", "— %", "- %", "– %"}
 
 
+#: Where a range's two ends meet: "5% - 7%", "$285 - $295 million", "7.4% to
+#: 8.4%".
+_RANGE_SEPARATOR = re.compile(r"\s*(?:-|–|—|\bto\b)\s*")
+#: "~$1.11 billion": approximately, as an outlook table prints it.
+_ABOUT = re.compile(r"^(?:~|≈|approx(?:imately|\.)?\s+)\s*", re.I)
+
+
 def parse_value(text: str) -> Optional[Parsed]:
-    """The number a cell prints, or None when the cell is not a number."""
+    """The number a cell prints, or None when the cell is not a number.
+
+    A cell that prints a range ("42.5% - 43.5%", "$285 - $295 million")
+    reads as its low end, with the unit, currency and scale either end
+    prints; the guidance stage reads both ends from the cell's raw text.
+    """
     raw = normalize(text)
     if not raw:
         return None
+    raw = _ABOUT.sub("", raw)
+    single = _parse_single(raw)
+    return single if single is not None else _parse_range(raw)
+
+
+def _parse_range(raw: str) -> Optional[Parsed]:
+    for sep in _RANGE_SEPARATOR.finditer(raw):
+        if sep.start() == 0 or sep.end() == len(raw):
+            continue
+        low = _parse_single(raw[: sep.start()])
+        high = _parse_single(raw[sep.end() :])
+        if low is None or high is None or low.value is None or high.value is None:
+            continue
+        if is_year(raw[: sep.start()]) and is_year(raw[sep.end() :]):
+            # "2024 - 2025": a span of years, not a range of values.
+            return None
+        if low.unit != high.unit and (
+            (low.unit and high.unit) or low.currency or high.currency
+        ):
+            # "5% - $7": two measures, not one range.
+            continue
+        scale = low.scale or high.scale
+        if (low.value * (scale or 1)) > (high.value * (high.scale or scale or 1)):
+            continue
+        return Parsed(
+            value=low.value,
+            unit=low.unit or high.unit,
+            currency=low.currency or high.currency,
+            scale=scale,
+            footnote=high.footnote,
+        )
+    return None
+
+
+def _parse_single(raw: str) -> Optional[Parsed]:
     if raw in _ZERO_PERCENT:
         # "—%" in a percentage column is a change that rounds to nothing
         # (Alphabet's cost-per-click change for Q2 2022), not a missing value.

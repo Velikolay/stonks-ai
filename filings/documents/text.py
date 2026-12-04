@@ -125,12 +125,40 @@ def _continues(before: str, line: str) -> bool:
     return bool(_RUNS_ON.search(before))
 
 
+#: A page whose layout pass finds this many times the words of the plain
+#: pass lost its spaces in the plain one.
+GLUED_WORDS = 1.05
+
+
+def _page_text(page: Any) -> str:
+    """A PDF page's text, its words apart.
+
+    A PDF that sets each word at a position and prints no space between
+    them comes out of the plain pass glued ("a 10percentage point jump in
+    our operatingmargin", two words in three of Netflix's April 2024
+    letter). The layout pass places text by position and keeps them apart,
+    but splits words of its own ("execu tive"), so it is used only for a
+    page where it finds clearly more words than the plain pass.
+    """
+    plain = collapse(page.extract_text() or "")
+    if not plain:
+        return plain
+    try:
+        layout = collapse(page.extract_text(extraction_mode="layout") or "")
+    except Exception:  # noqa: BLE001
+        # The layout pass is newer and fails on pages the plain one reads.
+        return plain
+    if len(layout.split()) > GLUED_WORDS * len(plain.split()):
+        return layout
+    return plain
+
+
 def pdf_text(data: bytes) -> list[str]:
     """Text of each page of a PDF; an image-only page reads as empty."""
     from pypdf import PdfReader
 
     reader = PdfReader(io.BytesIO(data))
-    return [collapse(page.extract_text() or "") for page in reader.pages]
+    return [_page_text(page) for page in reader.pages]
 
 
 def document_text(data: bytes, content_type: str) -> str:

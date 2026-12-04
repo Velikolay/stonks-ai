@@ -1382,8 +1382,20 @@ whose period had not ended at publication becomes a `kpi_guidance` issue
 with `source` `table`. Accepted model guidance from the same document for
 the same KPI and period is not listed twice, and `kpi-propose` drops the
 model's copy before the verifier, as it does for results a table prints.
-Outlook tables whose columns name no period (Moody's "Current guidance")
-stay with the model.
+An outlook table whose title names
+the period ("Third Quarter Fiscal Year 2018 Business Outlook", "Q2 FY2021
+Outlook") and whose columns name a basis or a range's end is read too
+(`outlook_cells` in [normalized.py](filings/refresh/stages/kpis/normalized.py)):
+a Non-GAAP or Adjusted column turns a row mapped to a GAAP KPI into its
+`non_gaap_` twin, Low and High columns make one range, and a reconciling
+items column is skipped. A cell that prints a whole range ("42.5% -
+43.5%", "$285 - $295 million", "$7.20 to $7.40") is stored as its low end
+with the range in its raw text, and the guidance stage reads both ends:
+S&P Global's outlook tables print every row that way under GAAP and
+Adjusted columns, and before the parser read such a cell the whole table
+was text. "~$1.11 billion" is a value. Outlook tables whose title names no
+period, or whose columns are the current and the last issue (Moody's
+"Current guidance"), stay with the model.
 
 **Half years and other spans.** A KPI published twice a year has no
 quarters. An extracted fact states its span in `period_months`: 6 with
@@ -1391,6 +1403,26 @@ quarters. An extracted fact states its span in `period_months`: 6 with
 viewed, quoted in its letters from its engagement report). Such a series
 lands in `half_yearly_kpis`, and a flow's year is the sum of its halves. A
 series with any three-month figure is quarterly and gets no half rows.
+
+**The global catalog.** Company 0's rows apply to every filer, so a
+measure most companies print belongs there, not in a company's rows: the
+anchors, growth (`revenue_growth` as reported, `organic_revenue_growth` on
+the organic or constant-currency basis, `comparable_sales_growth`), margins
+(`gross_margin`, `non_gaap_operating_margin`, `adjusted_ebitda_margin`),
+`eps_diluted`, operating expenses and tax rates with their `non_gaap_`
+twins, cash flow, capital expenditures, share repurchases, employees, and
+sector measures (ARR, payment volume, GMV, net interest income and margin)
+whose words only appear where they apply. A GAAP KPI and its non-GAAP twin
+share a key but for the `non_gaap_` prefix, which the basis checks rely on.
+A growth rate's basis is read in the number's own words, from the figure
+before it to the clause that names a measure after it: "revenue growth of
+12% (or 11% F/X neutral)" is 12 reported and 11 organic, "14%, as reported
+and on a currency-neutral basis" is both, and "3% sequentially" is neither.
+Adding a global KPI changes every prompt and asks every golden document
+again; label it in the golden documents first, from the documents alone.
+So does editing any KPI's label or description, which every prompt's
+catalog prints: widen a `quote_pattern` instead where that is the fix, which
+only re-asks the documents whose candidate sentences change.
 
 **Churn and engagement.** `churn_rate`, `net_revenue_retention`,
 `renewal_rate`, `daily_active_users`, `monthly_active_users` and
@@ -1413,19 +1445,39 @@ transcripts, remarks, letters, commentary, releases and report pages.
 uses for it), print a number and read as prose, and the model is shown those,
 numbered, each with its candidate KPIs. It answers with a sentence number,
 the KPI, the period and the number; the quote is the sentence itself, so it
-cannot be misquoted. Where a table already prints a KPI for the quarter a
+cannot be misquoted. A non-GAAP KPI is also a candidate where the sentence
+names its GAAP line in a clause put on another basis ("operating income,
+excluding restructuring charges, was", "before special items", "pro
+forma"; `names_kpi` in [llm.py](filings/kpis/llm.py)), whatever words the
+KPI's own pattern lists; "adjusted" and "non-GAAP" stay with the pattern,
+since near another line they are mostly not about it. Where a table already prints a KPI for the quarter a
 document reports on, only its forward-looking sentences are shown: prose can
 add guidance there and nothing else. A bullet looks ahead when the lead-in
 that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of
 $33.0 billion to $34.0 billion"), and so does a line under a short heading
-that ends in outlook, guidance or forecast ("Financial Outlook:").
+that ends in outlook, guidance or forecast ("Financial Outlook:"). A
+guidance table's line has no verb and still reaches the model: a short
+line with one or two figures under an outlook heading or a lead-in ending
+in a colon, with no paragraph between ("Operating Margin 37% to 39%" under
+"2024 Outlook"; `outlook_line` in [llm.py](filings/kpis/llm.py)), and
+grounding accepts it where the document prints it that way. A
+reconciliation of the outlook is not one.
 
 Every proposal then passes the checks in
 [proposals.py](filings/kpis/proposals.py), all deterministic: the number is
 printed in the sentence (the value kept is the sentence's own number and
 scale, "97 billion", since the model is unreliable about scale), the
 sentence matches the KPI's `quote_pattern`, a result's period had ended at
-publication and guidance's had not. What survives is written `proposed`.
+publication and guidance's had not. A figure its own clause calls the
+prior guidance, outlook or range ("higher than the prior guidance range of
+$17.50 to $17.75") is an earlier issue, recorded with the document that
+issued it, and is dropped. No check reads a forward-looking word as a
+forecast: a rule that did dropped the prior-year figure beside every
+forecast ("We project an operating margin of 33.2% compared with 28.2% in
+the year ago quarter") and, on the test set, six right results and no
+wrong one. The model says result or guidance, the publication date rules
+out a result for a period not yet ended, and the verifier's `timing` is
+the last word. What survives is written `proposed`.
 Review a proposed row by opening its `source_url` and finding its quote, then
 set `accepted` or `rejected`. Never accept a row whose quote you did not find.
 
@@ -1454,12 +1506,26 @@ written from them.
 
 **Draw a test set, do not pick it.** The full run reads every year from
 2002 and every prose type, so a test set of recent releases says little
-about it. The current one (`draw4-*`) is a seeded random draw of 25 unseen
-documents, at most one per company within a type; its two from 2004 went to
-`dev`, which leaves fourteen releases, four letters, three CFO commentaries,
-one transcript and one MD&A, from 2008 to 2026. It includes documents with
-no fact at all (a deliveries release, a supplier award, a letter with no
-figures), where anything kept is wrong. `SINCE=2008` (and `UNTIL=`) scores
+about it. The current one (`draw7-*`) is a seeded random draw of 90 unseen
+documents from 2008 to 2026, stratified by type and era (2008-14, 2015-20,
+2021-26), each company once in a stratum before any company twice: 66
+releases and six each of CFO commentaries, letters, transcripts and MD&A
+sections, from all 21 companies. It holds 931 required facts, so a gain of
+a point or two shows. It includes documents with no fact at all
+(deliveries releases, a product announcement), where anything kept is
+wrong. Every KPI of the catalog is labelled in one pass, with the rules
+the labelling agents were given: outlook table rows, headline-only figures
+and prior-year revenue in a company's boilerplate are `optional`, lines
+under a lead-in sentence are required. Its predecessor, `draw6`, moved to
+dev once its errors were read, and so did `draw5` before it.
+
+**Label twice to know the ceiling.** 18 of draw7's documents, drawn at
+random, were labelled a second time by agents that never saw the first
+labels. Every required fact of either labelling was in the other (193 of
+193, 190 of 190), and the two disagreed on required against optional for
+nine: bullets under a lead-in, which of Google's paid-click series is the
+KPI, boilerplate revenue. Those were settled by the rules above. A miss on
+the test set is therefore the system's, not the labels'. `SINCE=2008` (and `UNTIL=`) scores
 only documents published in those years; the runs below use it. Score a change against the code before it on the same test set
 (a worktree of the last commit): dev rose six points in the round that added
 the verifier while test stayed level, which only that comparison showed. Label it from the
@@ -1495,6 +1561,14 @@ times the model time. Showing the model last quarter's figures
 (`KPI_LLM_PRIOR=1`) kept three more right facts on dev, none on test, and
 seven more wrong ones, so it is off.
 
+**An empty answer is asked again.** The model sometimes stops reading: a
+batch of twelve sentences comes back with no fact, or with facts for its
+first sentences only. On the test set, batches of four or more sentences
+that returned nothing held 18 of the 43 facts the model passed over. Such
+a batch is asked again in two halves (`SPLIT_EMPTY` in
+[llm.py](filings/kpis/llm.py)), which found 17 of them and no wrong fact.
+The same request again would only return the cached answer.
+
 **Checks cost no model time.** Every answer is cached, so a change to a
 check, a `quote_pattern` the model is not shown, or the golden set re-scores
 in a minute from the cache. Only a change to the prompt, the examples or the
@@ -1508,7 +1582,7 @@ cheapest layer that can, in this order:
 | `missed: not shown` | No candidate sentence held the fact | The KPI's `quote_pattern` is too narrow, or a sentence rule (a bullet, an abbreviation, the prose test) cut it wrong |
 | `missed: dropped` | The model proposed it and a check dropped it | That check, with a unit test of the sentence |
 | `wrong: other kpi` | The number is another KPI's fact | A `quote_pattern` too broad |
-| `wrong: second value`, `not a fact` | A part of the KPI ("AWS segment sales"), a forecast taken for a result, a trailing or run-rate figure, the other GAAP basis | A rule in [clauses.py](filings/kpis/clauses.py) when the sentence's words can tell, else an example |
+| `wrong: second value`, `not a fact` | A part of the KPI ("AWS segment sales"), a trailing or run-rate figure, the other GAAP basis | A rule in [clauses.py](filings/kpis/clauses.py) when the sentence's words can tell, else an example |
 | `wrong: period`, `kind`, `sign` | The model misread the sentence | An example |
 | `missed: skipped` | The model saw the sentence and passed | An example, or the KPI's `description` |
 

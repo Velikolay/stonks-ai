@@ -13,13 +13,14 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Sequence
 
 SCALES = {
     "units": Decimal(1),
     "thousands": Decimal(1_000),
     "millions": Decimal(1_000_000),
     "billions": Decimal(1_000_000_000),
+    "trillions": Decimal(1_000_000_000_000),
 }
 
 _TRANSLATE = str.maketrans(
@@ -34,11 +35,14 @@ _TRANSLATE = str.maketrans(
         "\xa0": " ",
     }
 )
-_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?")
+#: A number; "$.42 per diluted share" is 0.42, as older releases print it.
+_NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?|(?<![\w.,])\.\d+")
 
 
-#: Marks that open a list item.
-BULLETS = "•●○▪■◦"
+#: Marks that open a list item. The last four are the private-use glyphs a
+#: slide deck or a PDF sets its bullets in (Symbol and Wingdings: a dot, a
+#: square, an arrow, a tick), which reach the text as they are.
+BULLETS = "•●○▪■◦\uf0b7\uf0a7\uf0d8\uf0fc"
 
 
 def normalize(text: str) -> str:
@@ -51,6 +55,12 @@ def _normalized_document(document: str) -> str:
     return normalize(document)
 
 
+def translated(text: str) -> str:
+    """``text`` with typographic quotes and dashes made plain, character for
+    character, so a position in it is a position in ``text``."""
+    return (text or "").translate(_TRANSLATE)
+
+
 def quote_in_document(quote: str, document: str) -> bool:
     needle = normalize(quote)
     return len(needle) >= 12 and needle in _normalized_document(document)
@@ -61,7 +71,9 @@ _PERCENT = Decimal(1)
 
 #: A scale printed right after a number: "$51.1B", "301.6 million", "$2,884M".
 _SUFFIX = re.compile(
-    r"\s?(?:(billion|bn|b)\b|(million|mm|m)\b|(thousand|k)\b|(%|percent\b))", re.I
+    r"\s?(?:(billion|bn|b)\b|(million|mm|m)\b|(thousand|k)\b|(%|percent\b)|"
+    r"(trillion|tn|t)\b)",
+    re.I,
 )
 
 
@@ -84,6 +96,21 @@ _WORDS = {
 _WORD_NUMBER = re.compile(
     rf"\b({'|'.join(_WORDS)})\s+(?:(billion)|(million)|(thousand))\b", re.I
 )
+#: A percentage written in words: "net sales increased eight percent".
+_PERCENT_WORDS = {
+    word: n
+    for n, word in enumerate(
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen "
+        "twenty".split(),
+        start=1,
+    )
+}
+_WORD_PERCENT = re.compile(
+    rf"\b({'|'.join(_PERCENT_WORDS)})(?:\s+|-)(?:percent\b|per cent\b|%)", re.I
+)
+#: What every :data:`_WORD_PERCENT` match ends on.
+_PERCENT_AFTER = re.compile(r"(?:\s|-)(?:percent\b|per cent\b|%)", re.I)
 
 
 #: A bare four-digit year, and the signs that make such a number an amount.
@@ -102,6 +129,19 @@ def number_spans(text: str) -> list[tuple[int, int, Decimal, Optional[Decimal]]]
         )
         out.append(
             (match.start(), match.end(), Decimal(_WORDS[match.group(1).lower()]), scale)
+        )
+    # The spelled-out form is rare: a cheap test for its ending first.
+    spelled = (
+        _WORD_PERCENT.finditer(text) if text and _PERCENT_AFTER.search(text) else ()
+    )
+    for match in spelled:
+        out.append(
+            (
+                match.start(),
+                match.end(),
+                Decimal(_PERCENT_WORDS[match.group(1).lower()]),
+                _PERCENT,
+            )
         )
     for match in _NUMBER.finditer(text or ""):
         try:
@@ -124,7 +164,11 @@ def number_spans(text: str) -> list[tuple[int, int, Decimal, Optional[Decimal]]]
                 else (
                     SCALES["millions"]
                     if suffix.group(2)
-                    else SCALES["thousands"] if suffix.group(3) else _PERCENT
+                    else (
+                        SCALES["thousands"]
+                        if suffix.group(3)
+                        else SCALES["trillions"] if suffix.group(5) else _PERCENT
+                    )
                 )
             )
         out.append((match.start(), match.end(), number, scale))
@@ -168,22 +212,51 @@ def locate(
     within rounding of it: in "57.9 percent and non-GAAP gross margin was
     58.1 percent", 58.1 is the second number, not the first.
     """
+    # A figure in millions or billions is the number printed with its scale
+    # before a bare one: in "In Q3, ... over 3 billion hours", 3 billion is
+    # not the 3 of Q3.
+    scaled_first = not percent and SCALES.get(scale, Decimal(1)) != 1
     for exact in (True, False):
-        found = _locate(value, scale, quote, percent, exact)
-        if found:
-            return found
+        for scaled in (True, False) if scaled_first else (None,):
+            found = _locate(value, scale, quote, percent, exact, scaled)
+            if found:
+                return found
     return None
 
 
+#: A number printed as a decade ("mid-60s", "high 40s"), and one in cents.
+_DECADE = re.compile(r"[’']?s\b")
+_CENTS = re.compile(r"\s?(?:cents?\b|¢)", re.I)
+_CENT = Decimal("0.01")
+
+
 def _locate(
-    value: Decimal, scale: str, quote: str, percent: bool, exact: bool
+    value: Decimal,
+    scale: str,
+    quote: str,
+    percent: bool,
+    exact: bool,
+    scaled: Optional[bool] = None,
 ) -> Optional[tuple[int, Decimal]]:
     def near(a: Decimal, b: Decimal) -> bool:
         return a == b if exact else _close(a, b)
 
     sign = -1 if value < 0 else 1
-    for start, _, number, printed_scale in number_spans(quote):
-        if number == 0:
+    for start, end, number, printed_scale in number_spans(quote):
+        if number == 0 or _DECADE.match(quote, end):
+            # "Annual operating margin: Mid-60s": a decade, not 60.
+            continue
+        if (
+            printed_scale is None
+            and _CENTS.match(quote, end)
+            and quote[max(0, start - 1) : start] not in _MONEY
+        ):
+            # "adjusted EPS of approximately 60 cents per share" is $0.60;
+            # "$0.37 cents" is $0.37 with a stray word.
+            printed_scale = _CENT
+        if scaled is not None and scaled != (
+            printed_scale is not None and printed_scale is not _PERCENT
+        ):
             continue
         is_percent = printed_scale is _PERCENT
         if is_percent != percent and printed_scale is not None:
@@ -221,13 +294,34 @@ _TABLE_RUN = 4
 _SHORT_BULLET = 16
 #: A token that names a period: "Q2", "H1", "2011", "FY2014", "Q3'26", and
 #: Moody's "2Q18".
-_PERIOD = re.compile(
+PERIOD = re.compile(
     r"Q[1-4]|H[12]|(?:FY|CY)?(?:19|20)\d\d|(?:Q[1-4]|H[12]|FY|CY)['’]?\d\d|"
     r"[1-4][QH]['’]?\d\d",
     re.I,
 )
 
 
+_MONTH = re.compile(
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?$", re.I
+)
+
+
+def _date_tokens(tokens: Sequence[str]) -> set[int]:
+    """The positions of a date's day and year: "May 2, 2010", "Sept. 30"."""
+    found: set[int] = set()
+    for at, token in enumerate(tokens[:-1]):
+        if not _MONTH.fullmatch(token):
+            continue
+        after = tokens[at + 1].strip(".,;:()")
+        if re.fullmatch(r"\d{1,2}|(?:19|20)\d\d", after):
+            found.add(at + 1)
+            if len(after) <= 2 and at + 2 < len(tokens):
+                if re.fullmatch(r"(?:19|20)\d\d", tokens[at + 2].strip(".,;:()")):
+                    found.add(at + 2)
+    return found
+
+
+@lru_cache(maxsize=4096)
 def is_prose(quote: str) -> bool:
     """A sentence, not rows lifted from a table.
 
@@ -238,7 +332,8 @@ def is_prose(quote: str) -> bool:
     Operating Margin 33.5 %") has a label for every number and still no
     sentence, whatever footnote is stuck to its end. Prose has four words or
     more, more words than numbers, the small words of a sentence (at least
-    one in eight), and never four numbers in a row without one between them.
+    one in eight), and never four numbers in a row without one, or the end
+    of a clause, between them.
     """
     tokens = (quote or "").split()
     words = [t for t in tokens if re.search(r"[A-Za-z]{2,}", t)]
@@ -247,7 +342,7 @@ def is_prose(quote: str) -> bool:
     # Q2 2011 net sales of EUR 1,529 million versus Q1 2011 net sales of EUR
     # 1,452 million" has two figures, not six. A run of them is still a
     # table's header row.
-    figures = [t for t in numbers if not _PERIOD.fullmatch(t.strip(".,;:()[]\"'"))]
+    figures = [t for t in numbers if not PERIOD.fullmatch(t.strip(".,;:()[]\"'"))]
     bullet = (quote or "").lstrip()[:1] in BULLETS
     # A bullet under a heading may be a figure and a word or two: "•
     # $418 million in revenue." beneath "For Q4 2021, we expect:".
@@ -259,7 +354,12 @@ def is_prose(quote: str) -> bool:
         return False
     small = run = 0
     counted = set(numbers)
-    for token in tokens:
+    dated = _date_tokens(tokens)
+    for at, token in enumerate(tokens):
+        if at in dated:
+            # "for the first quarter of fiscal 2011 ended May 2, 2010, up 2
+            # percent": a date's day and year are no figures of a table.
+            continue
         if token.strip(".,;:()\"'").lower() in _SMALL_WORDS:
             small += 1
             run = 0
@@ -267,6 +367,13 @@ def is_prose(quote: str) -> bool:
             run += 1
             if run >= _TABLE_RUN:
                 return False
+            if token.endswith(";"):
+                run = 0
+        elif token[-1] in ",;":
+            # A word that ends a clause: a headline's figures are set apart
+            # by commas ("Revenue of $363 Million, Up 57%; Adjusted Net
+            # Revenue of $356 Million, Up 50%"), a table's cells by nothing.
+            run = 0
     if small >= max(1, len(words) // 8):
         return True
     # A short bullet is set as a label and its figures, with no small word:
@@ -281,9 +388,15 @@ def grounded(
     values: Iterable[Optional[Decimal]],
     scale: str,
     percent: bool = False,
+    listed: bool = False,
 ) -> Optional[str]:
-    """None when grounded, else why not."""
-    if not is_prose(quote):
+    """None when grounded, else why not.
+
+    ``listed`` is a line of a guidance list ("Operating margin 37% to 39%"
+    under "Outlook"), which has no verb and is still a sentence of the
+    document.
+    """
+    if not listed and not is_prose(quote):
         return "quote is not a sentence"
     if not quote_in_document(quote, document):
         return "quote not found in the document"

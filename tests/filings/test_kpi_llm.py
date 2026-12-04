@@ -215,6 +215,58 @@ def test_propose_sends_candidate_sentences_and_the_cache_answers_repeats(tmp_pat
     assert "Thank you." not in calls[0].split("Sentences:")[1].split("[1]")[0]
 
 
+def test_a_long_batch_with_no_fact_is_asked_again_in_halves():
+    text = "\n".join(
+        f"Revenue for the {word} quarter was ${n}.0 billion."
+        for n, word in enumerate(("first", "second", "third", "fourth"), start=1)
+    )
+    calls = []
+
+    def stops_reading(prompt, schema):
+        calls.append(prompt)
+        shown = prompt.split("Sentences:")[-1]
+        if "[3] candidates" in shown:
+            return {"facts": []}
+        number = 1 if 'sentence: "Revenue for the first' in shown else 3
+        return {"facts": [_fact(n=1, amount=[number], scale="billions")]}
+
+    stats = {}
+    args = ("Meta", [REVENUE], "Q4 2026", "2027-01-21", text)
+    found = list(llm.propose(stops_reading, *args, stats))
+    assert [p.value for p in found] == [1, 3]
+    assert len(calls) == 3 and stats["requests"] == 3
+    # A short batch with no fact is taken at its word.
+    short = "\n".join(text.split("\n")[:3])
+    calls.clear()
+    assert list(llm.propose(lambda p, s: {"facts": []}, *args[:4], short)) == []
+
+
+def test_the_verifier_has_its_own_model_and_settings_keyed_apart(tmp_path, monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", '{"reasoning": {"effort": "none"}}')
+    monkeypatch.delenv("KPI_LLM_VERIFY_MODEL", raising=False)
+    monkeypatch.delenv("KPI_LLM_VERIFY_EXTRA_BODY", raising=False)
+    ask = llm.CachedAsk(lambda p, s: {}, "flash", root=tmp_path)
+    # The extractor's answers keep the keys they were cached under.
+    old_key = hashlib.sha256(
+        f'{llm.PROMPT_VERSION}|flash|{{"reasoning": {{"effort": "none"}}}}|'
+        f"{json.dumps({}, sort_keys=True)}|text".encode()
+    ).hexdigest()
+    assert ask.path("text", {}).name == f"{old_key}.json"
+    # Unset, the verifier asks the extractor's model.
+    assert llm.verifier_ask(ask) is ask
+    monkeypatch.setenv("KPI_LLM_VERIFY_EXTRA_BODY", '{"reasoning": {"effort": "low"}}')
+    monkeypatch.setenv("KPI_LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    verifier = llm.verifier_ask(ask)
+    assert verifier is not ask and verifier.model == "flash"
+    assert verifier.path("text", {}) != ask.path("text", {})
+    # Its settings key its answers whatever KPI_LLM_EXTRA_BODY says later.
+    before = verifier.path("text", {})
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", "{}")
+    assert verifier.path("text", {}) == before
+
+
 def test_a_document_with_no_candidate_sentence_costs_nothing():
     def never(prompt, schema):
         raise AssertionError("asked")
@@ -511,6 +563,89 @@ def test_a_period_is_not_a_figure_and_a_bullet_may_be_short():
         "Margins moved with F/X.",
         "Revenue of $5 billion was noted by J. Smith today.",
     ]
+
+
+def test_a_slide_glyph_opens_a_bullet_and_a_date_is_no_figure():
+    deck = (
+        "Q4 2021 \uf0b7 Record revenue $4.8 billion, up 49% y/y \uf0b7 Gross margin 50%"
+    )
+    starts = [deck[a:b] for a, b in llm.sentences(deck)]
+    assert "\uf0b7 Record revenue $4.8 billion, up 49% y/y" in starts
+    dated = (
+        "NVIDIA today reported revenue of $1.0 billion for the first quarter of "
+        "fiscal 2011 ended May 2, 2010, up 2 percent from the prior quarter."
+    )
+    assert is_prose(dated)
+
+
+def test_a_sentence_that_opens_on_its_basis_names_the_twin_throughout():
+    margin = llm.KpiSpec(
+        "operating_margin",
+        "Operating Margin",
+        "percent",
+        "rate",
+        "",
+        "operating margin",
+    )
+    adjusted = llm.KpiSpec(
+        "non_gaap_operating_margin",
+        "Non-GAAP Operating Margin",
+        "percent",
+        "rate",
+        "",
+        "non-gaap operating margin",
+    )
+    _, twin = llm.with_twins([margin, adjusted])
+    quote = (
+        "Excluding the special item, operating income of $2.7 billion was essentially "
+        "unchanged versus the first half of 2014 or increased 7% adjusted for currency, "
+        "resulting in an operating margin of 57.7%."
+    )
+    assert llm.names_kpi(twin, quote)
+
+
+def test_a_clause_end_breaks_a_run_of_numbers():
+    headline = (
+        "GAAP Net Revenue of $363 Million, Up 57%; Adjusted Net Revenue of $356 "
+        "Million, Up 50% Year-over-Year"
+    )
+    assert is_prose(headline)
+    # Figures listed one after another are still a table's.
+    assert not is_prose(
+        "Cost of revenues (including stock-based compensation expense of $9,363, "
+        "$13,592, $18,511, $26,129)"
+    )
+    assert not is_prose(
+        "Revenue Organic, Constant Currency 2025 2024 % Change 2025 2024"
+    )
+
+
+def test_a_gaap_line_with_a_basis_word_beside_it_names_its_non_gaap_twin():
+    oi = llm.KpiSpec(
+        "operating_income", "Operating Income", "usd", "flow", "", "operating income"
+    )
+    adjusted = llm.KpiSpec(
+        "non_gaap_operating_income",
+        "Non-GAAP Operating Income",
+        "usd",
+        "flow",
+        "",
+        "non-gaap operating income",
+    )
+    _, twin = llm.with_twins([oi, adjusted])
+    assert twin.twin == "operating income"
+    excluding = "Operating income, excluding restructuring charges, was $1.2 billion."
+    assert not llm.names_kpi(adjusted, excluding)
+    assert llm.names_kpi(twin, excluding)
+    assert llm.names_kpi(
+        twin, "Before special items, operating income was $1.2 billion."
+    )
+    assert not llm.names_kpi(twin, "Operating income was $1.2 billion.")
+    # An adjective beside another line says nothing about this one.
+    assert not llm.names_kpi(
+        twin, "Adjusted EBITDA was $2.0 billion, with operating income of $1.2 billion."
+    )
+    assert not llm.names_kpi(oi, "Adjusted EBITDA was $2.0 billion.")
 
 
 def test_a_short_bullet_of_a_label_and_figures_is_prose():
@@ -1218,3 +1353,317 @@ def test_a_model_without_a_name_is_refused(monkeypatch):
     monkeypatch.delenv("KPI_LLM_MODEL", raising=False)
     with pytest.raises(ValueError, match="KPI_LLM_MODEL"):
         llm.openai_ask("http://localhost:1/v1")
+
+
+def test_a_guidance_list_line_is_shown_though_it_has_no_verb():
+    text = (
+        "Revenue was $64.60 billion, up 26%.\n"
+        "Q3 2011 Guidance\n"
+        "Global Q3 2011:\n"
+        "Revenue $780m to $805m\n"
+        "Operating Income $95m to $120m\n"
+    )
+    shown = llm.snippets(text, [REVENUE], frozenset({"revenue"}))
+    assert [s.text for s in shown] == ["Revenue $780m to $805m"]
+    # A lead-in ending in a colon opens the list as a heading does.
+    text = (
+        "Visa affirms its financial outlook for the following metrics for 2012:\n"
+        "• Revenue growth: Low double digits\n"
+        "• Annual revenue: About $10 billion;\n"
+    )
+    assert [s.text for s in llm.snippets(text, [REVENUE])] == [
+        "• Annual revenue: About $10 billion;"
+    ]
+
+
+def test_what_is_no_guidance_list_line_stays_out():
+    for text in (
+        # A reconciliation prints the outlook again.
+        "Reconciliation of GAAP to Non-GAAP Outlook\nRevenue $2,700\n",
+        # A footnote mark is no figure.
+        "Current guidance\nRevenue (2)\n",
+        # A highlight that forecasts something is no heading over a table.
+        "• Acme expects Q3 revenue between EUR 2.7 billion and EUR 2.8 billion\n"
+        "Revenue 2,285 1,980\n",
+        # A paragraph ends the list.
+        "Outlook\n"
+        + "We had a good quarter and our customers were happy with it. " * 3
+        + "\nRevenue 2,285\n",
+    ):
+        shown = [s.text for s in llm.snippets(text, [REVENUE])]
+        assert not [
+            s for s in shown if "2,285" in s or "(2)" in s or "$2,700" in s
+        ], text
+
+
+def test_a_guidance_list_line_is_grounded_where_it_is_listed():
+    from filings.kpis.grounding import grounded
+
+    text = "Q3 2011 Guidance\nGlobal Q3 2011:\nOperating Margin 37% – 39%\n"
+    quote = "Operating Margin 37% - 39%"
+    assert llm.is_listed(text, quote)
+    assert grounded(quote, text, [Decimal(37)], "units", True, listed=True) is None
+    # The same line in a table of results is not a sentence.
+    assert not llm.is_listed("Results\nOperating Margin 37% – 39%\n", quote)
+    assert grounded(quote, text, [Decimal(37)], "units", True) == (
+        "quote is not a sentence"
+    )
+
+
+def test_a_decade_is_no_figure_and_cents_are_dollars():
+    from filings.kpis.grounding import value_in_units
+
+    quote = "Annual operating margin: Mid-60s on a GAAP basis"
+    assert value_in_units(Decimal(60), "units", quote, True) is None
+    quote = (
+        "Lastly, management expects adjusted EPS of approximately 60 cents per share."
+    )
+    assert value_in_units(Decimal("0.6"), "units", quote) == Decimal("0.60")
+    assert value_in_units(Decimal(60), "units", quote) is None
+    # A dollar sign makes "cents" a stray word.
+    quote = "SoFi expects adjusted EPS of approximately $0.37 cents per share."
+    assert value_in_units(Decimal("0.37"), "units", quote) == Decimal("0.37")
+
+
+def test_a_trillion_is_a_scale():
+    from filings.kpis.grounding import value_in_units
+
+    quote = "Payments volume was 11% over the prior year at $1.3 trillion."
+    assert value_in_units(Decimal("1.3"), "billions", quote) == Decimal("1300000000000")
+
+
+def test_older_releases_numbers():
+    from filings.kpis.grounding import value_in_units
+
+    quote = "Net income was $198.7 million, or $.42 per diluted share."
+    assert value_in_units(Decimal("0.42"), "units", quote) == Decimal("0.42")
+    assert value_in_units(Decimal("42"), "units", quote) is None
+    quote = "Net sales for the quarter increased eight percent, to $24.34 billion."
+    assert value_in_units(Decimal(8), "units", quote, True) == Decimal(8)
+
+
+def test_a_sentence_naming_a_section_sets_no_basis():
+    text = (
+        '(1) For more information see the sections entitled "Reconciliation of '
+        'GAAP to Non-GAAP Results" in this press release.\n'
+        "CFO Outlook Commentary\n"
+        "We expect our fourth quarter tax rate to be between 15-17%.\n"
+    )
+    assert llm.section_basis(text, text.find("We expect")) == ""
+    text = "Non-GAAP Results\nNet income was $152 million.\n"
+    assert llm.section_basis(text, text.find("Net income")) == "non-gaap"
+
+
+def test_a_heading_that_names_its_period_in_short_ends_a_section():
+    text = (
+        "Non-GAAP Financial Results\nOperating income $103M\n"
+        "Q4 2017 Results\nDiluted earnings per share was $0.06.\n"
+    )
+    assert llm.section_basis(text, text.find("Diluted")) == ""
+
+
+def test_a_heading_in_capitals_may_carry_its_figure():
+    assert llm.is_heading("FULL YEAR OPERATING EXPENSES UP 13%")
+    assert not llm.is_heading("Full year operating expenses were up 13%")
+    assert not llm.is_heading("REVENUE 1,234 1,100 UP 12%")
+    text = (
+        "FOURTH QUARTER REVENUE UP 19%\nRevenue was $1.5 billion.\n"
+        "FULL YEAR OPERATING EXPENSES UP 13%\nOperating income of $2.8 billion was up 19%.\n"
+    )
+    at = text.find("Operating income")
+    assert llm.heading_before(text, at) == "FULL YEAR OPERATING EXPENSES UP 13%"
+
+
+def test_a_running_header_does_not_end_a_section():
+    header = "Acme Announces First Quarter Fiscal Year 2013 Financial Results"
+    text = (
+        f"Page 1\n{header}\nRevenue was $500 million.\n"
+        f"Non-GAAP Results\nGross margin was 52 percent.\n"
+        f"{header}\nNet income was $152 million.\n"
+    )
+    assert llm.section_basis(text, text.find("Net income")) == "non-gaap"
+    # Printed once, the same heading opens a section of results.
+    once = text[text.find("Non-GAAP") :]
+    assert llm.section_basis(once, once.find("Net income")) == ""
+
+
+def test_a_label_and_its_figures_on_two_lines_are_one_guidance_line():
+    fcf = llm.KpiSpec(
+        "free_cash_flow", "Free Cash Flow", "usd", "flow", pattern=r"free cash flow"
+    )
+    text = (
+        "Moody's Corporation (MCO) Current Guidance\n"
+        "Operating Margin 37% to 39%\nNC\n"
+        "Free Cash Flow (1)\n$1.9 to $2.1 billion\nNC\n"
+    )
+    shown = [s.text for s in llm.snippets(text, [fcf])]
+    assert shown == ["Free Cash Flow (1)\n$1.9 to $2.1 billion"]
+    assert llm.is_listed(text, "Free Cash Flow (1) $1.9 to $2.1 billion")
+    # Outside a guidance list the pair is no candidate.
+    plain = "Cash flows\nFree Cash Flow (1)\n$1.9 to $2.1 billion\n"
+    assert not llm.snippets(plain, [fcf])
+
+
+def test_a_flow_that_crosses_zero_is_near_its_series():
+    fcf = llm.KpiSpec("free_cash_flow", "Free Cash Flow", "usd", "flow")
+    series = {
+        "free_cash_flow": [
+            (2026 * 4 + 1, Decimal(824e6)),
+            (2025 * 4 + 3, Decimal(1.28e9)),
+        ]
+    }
+
+    def quarter(value):
+        return llm.Proposal(
+            "free_cash_flow",
+            "actual",
+            2026,
+            3,
+            None,
+            Decimal(value),
+            None,
+            None,
+            "u",
+            "q",
+        )
+
+    assert implausible(quarter(-156e6), Decimal(-156e6), fcf, series) is None
+    # The same size on the series' own side is still a part.
+    assert "not near" in implausible(quarter(56e6), Decimal(56e6), fcf, series)
+
+
+def test_the_issuer_is_named_beside_its_ticker():
+    from filings.kpis.proposals import printed_names
+
+    opening = "MOUNTAIN VIEW, Calif. – Google Inc. (NASDAQ: GOOG) today announced"
+    assert "Google Inc." in printed_names(opening, ["GOOG"])
+    # Under a ticker it no longer has: the first listed name is the issuer.
+    assert printed_names("Facebook, Inc. (Nasdaq: FB) today reported", ["META"]) == [
+        "Facebook, Inc."
+    ]
+    assert printed_names("Acme today announced results", ["ACME"]) == []
+    # A heading above the opening line is not part of the name.
+    assert printed_names(
+        "SUMMARY FINANCIALS\nMoody’s Corporation (NYSE:MCO) today announced", ["MCO"]
+    ) == ["Moody’s Corporation", "Moody’s Corporation"]
+
+
+def test_a_label_and_its_bullet_under_a_broken_lead_in_are_a_list_line():
+    text = (
+        "Financial Outlook for Fiscal Full-Year 2016:\n"
+        "Visa Inc. updates its financial outlook for the following metrics for "
+        "fiscal full-year 2016 to include Visa Europe. In addition, Visa Inc. "
+        "provides the impact from Visa\n"
+        "Europe on net revenue growth and earnings per share for the fiscal "
+        "fourth quarter 2016:\n"
+        "Financial Metric\nU.S. GAAP\nAdjusted*\n"
+        "Annual net revenue growth:\n"
+        "• 7% to 8% range on a constant dollar basis (excluding Europe)\n"
+        "• 7% to 8% range on a constant dollar basis (excluding Europe)\n"
+        "Annual adjusted free cash flow:\n• About $7 billion\n• About $7 billion\n"
+    )
+    fcf = llm.KpiSpec(
+        "free_cash_flow", "Free Cash Flow", "usd", "flow", pattern="free cash flow"
+    )
+    growth = llm.KpiSpec(
+        "revenue_growth", "Revenue Growth", "percent", "rate", pattern="revenue growth"
+    )
+    shown = [s.text for s in llm.snippets(text, [fcf, growth])]
+    assert "Annual adjusted free cash flow:\n• About $7 billion" in shown
+    assert any(s.startswith("Annual net revenue growth:\n• 7% to 8%") for s in shown)
+
+
+def test_a_paragraph_that_ends_its_sentence_closes_the_list():
+    text = (
+        "Our results exceeded expectations in every region this quarter, and we "
+        "thank our teams and partners for an outstanding performance overall.\n"
+        "Net revenue:\n• $3.6 billion\n"
+    )
+    at = text.index("Net revenue:")
+    assert not llm.outlook_line(text, at, "Net revenue:\n• $3.6 billion")
+
+
+def test_a_rounding_of_a_finer_print_of_the_slot_is_dropped():
+    from filings.kpis.proposals import without_coarser_prints
+
+    finer = _kept("non_gaap_operating_margin", "51.4")
+    coarse = _kept("non_gaap_operating_margin", "51")
+    other = _kept("paid_net_additions", "-1000000")
+    near = _kept("paid_net_additions", "-1300000")
+    out = without_coarser_prints([finer, coarse, other, near])
+    assert [c.dropped is None for c in out] == [True, False, True, True]
+
+
+def test_a_basis_word_in_another_figures_clause_names_no_twin():
+    oi = llm.KpiSpec(
+        "operating_income", "Operating Income", "usd", "flow", "", "operating income"
+    )
+    adjusted = llm.KpiSpec(
+        "non_gaap_operating_income",
+        "Non-GAAP Operating Income",
+        "usd",
+        "flow",
+        "",
+        "non-gaap operating income",
+    )
+    _, twin = llm.with_twins([oi, adjusted])
+    other = (
+        "Net revenues excluding pass-through costs were $2.1 billion, and operating "
+        "income was $450 million."
+    )
+    assert not llm.names_kpi(twin, other)
+    assert llm.names_kpi(
+        twin, "Operating income, excluding restructuring charges, was $1.2 billion."
+    )
+    # A list's "and" is no clause of its own.
+    listed = (
+        "Operating income, excluding stock-based compensation, amortization of "
+        "intangible assets, and other acquisition-related costs, was $90 million."
+    )
+    assert llm.names_kpi(twin, listed)
+
+
+def test_documents_of_two_companies_asked_at_once_keep_their_openings(tmp_path):
+    primed = []
+
+    class Server:
+        def __call__(self, text, schema):
+            return {}
+
+        def warm(self, opening):
+            primed.append(opening)
+
+    cached = llm.CachedAsk(Server(), "m", root=tmp_path)
+    cached.warm("ACME OPENING")
+    cached.warm("GLOBEX OPENING")
+    cached("ACME OPENING rest", {})
+    cached("GLOBEX OPENING rest", {})
+    assert primed == ["ACME OPENING", "GLOBEX OPENING"]
+
+
+def test_a_flow_that_crosses_zero_is_judged_against_its_own_sign():
+    income = llm.KpiSpec("net_income", "Net Income", "usd", "flow")
+    series = {
+        "net_income": [(2025 * 4 + 0, Decimal(-50e6)), (2025 * 4 + 1, Decimal(120e6))]
+    }
+
+    def quarter(value):
+        return llm.Proposal(
+            "net_income", "actual", 2025, 3, None, Decimal(value), None, None, "u", "q"
+        )
+
+    assert implausible(quarter(130e6), Decimal(130e6), income, series) is None
+    # A thousandfold misread is caught, a loss beside it or not.
+    assert "not near" in implausible(quarter(1.2e12), Decimal(1.2e12), income, series)
+    # Small near the crossing is no misread.
+    assert implausible(quarter(13e6), Decimal(13e6), income, series) is None
+    # Of its own sign there is nothing: not judged.
+    assert (
+        implausible(
+            quarter(-20e6),
+            Decimal(-20e6),
+            income,
+            {"net_income": [(8101, Decimal(1e8))]},
+        )
+        is None
+    )

@@ -49,14 +49,21 @@ import threading
 import time
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence, TypeVar
 
 from .grounding import BULLETS as _BULLETS
-from .grounding import is_prose, number_in_quote, number_spans, scaled_numbers
+from .grounding import (
+    PERIOD,
+    is_prose,
+    number_in_quote,
+    number_spans,
+    scaled_numbers,
+    translated,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +98,11 @@ CONTEXT_CHARS = 160
 #: change that adds a candidate sentence anywhere moves facts elsewhere; one
 #: sentence a request makes every answer depend on its own sentence only.
 SNIPPETS_PER_REQUEST = 12
+
+
+#: A batch of at least this many sentences that yields no fact is asked
+#: again in two halves.
+SPLIT_EMPTY = 4
 
 
 def batch_size() -> int:
@@ -141,6 +153,10 @@ class KpiSpec:
     #: shown to the model for the KPI, and a quote must match to be kept.
     #: Empty matches every sentence.
     pattern: str = ""
+    #: For a non-GAAP KPI, the pattern of the GAAP line it restates
+    #: (:func:`with_twins`): non-GAAP operating income's is operating
+    #: income's.
+    twin: str = ""
 
     def matches(self, text: str) -> bool:
         return not self.pattern or bool(_compiled(self.pattern).search(text))
@@ -194,7 +210,9 @@ class Proposal:
 #: or a currency sign. A list item starts a sentence of its own, full stop
 #: before it or not: releases set their headline figures as bullets with none.
 _SENTENCE_END = re.compile(
-    r"\s*\n\s*|(?<=[.!?])[\"”’)\]]*[^\S\n]+(?=[A-Z0-9\"“‘(\[$€£])|[^\S\n]*(?=[•●○▪■◦])"
+    r"\s*\n\s*|(?<=[.!?])[\"”’)\]]*[^\S\n]+(?=[A-Z0-9\"“‘(\[$€£])|[^\S\n]*(?=["
+    + _BULLETS
+    + "])"
 )
 #: Words whose full stop does not end a sentence.
 _ABBREVIATION = re.compile(
@@ -232,7 +250,7 @@ def sentences(text: str) -> list[tuple[int, int]]:
 #: Words of a sentence that looks ahead.
 _FORWARD = re.compile(
     r"expect|outlook|guidance|guide|forecast|anticipat|project|target|will be|"
-    r"plan to|intend",
+    r"plan to|intend|going to|\bwill\b",
     re.I,
 )
 
@@ -290,7 +308,9 @@ def is_heading(line: str) -> bool:
         return False
     if line[0] in _BULLETS or line[0] in "&(%$-–—":
         return False
-    if _COLUMN_HEADER.search(line):
+    # A heading set in capitals may carry its headline figure ("FULL YEAR
+    # OPERATING EXPENSES UP 13%"): its percent sign heads no column.
+    if _COLUMN_HEADER.search(line.replace("%", "") if line.isupper() else line):
         return False
     words = _HEADING_WORD.findall(line)
     if not 1 <= len(words) <= 16:
@@ -301,7 +321,7 @@ def is_heading(line: str) -> bool:
         if re.search(r"\d", t) and not re.fullmatch(r"(?:19|20)\d\d|\d", t)
     ]
     if figures:
-        return False
+        return len(figures) == 1 and len(words) >= 3 and line.isupper()
     long_words = [w for w in words if len(w) >= 4]
     if not long_words:
         return False
@@ -387,10 +407,63 @@ _SECTION = re.compile(
 SECTION_REACH = 2500
 
 
+#: A heading that starts a sibling section of a basis heading: another
+#: period's or another set's results.
+_RESULTS_HEADING = re.compile(
+    r"\b(?:results|highlights|summary|quarter|fiscal year|full year|outlook|"
+    r"guidance|forecast|commentary)\b",
+    re.I,
+)
+
+
+#: Words that cite a section rather than open one, up to the mark.
+_CITED = re.compile(
+    r"(?:\bentitled|\bsee\b|\brefer(?:s|red)? to|\bsections?\b|\bunder\b)"
+    r"[^.\n]*[\"“'‘]?[^.\n]*$|[\"“‘]\s*[^\"“”\n]*$",
+    re.I,
+)
+
+
+def _is_period_heading(line: str) -> bool:
+    """A heading, its period written any way: "Q4 2017 Results" as much as
+    "Fourth Quarter 2017 Results", whose "Q4" is no figure."""
+    return is_heading(
+        " ".join(
+            "Period" if PERIOD.fullmatch(token.strip(".,;:()[]\"'")) else token
+            for token in line.split()
+        )
+    )
+
+
 def section_basis(text: str, at: int) -> str:
-    """The basis of the section ``at`` sits in: "gaap", "non-gaap" or ""."""
-    marks = list(_SECTION.finditer(text, max(0, at - SECTION_REACH), at))
-    return marks[-1].group(1).lower() if marks else ""
+    """The basis of the section ``at`` sits in: "gaap", "non-gaap" or "".
+
+    A later heading of results that names no basis ends the section: "Fiscal
+    Year 2018 Financial Results From Continuing Operations" after "Fourth
+    Quarter Fiscal Year 2018 Non-GAAP Results" is GAAP and non-GAAP alike.
+    """
+    marks = [
+        mark
+        for mark in _SECTION.finditer(text, max(0, at - SECTION_REACH), at)
+        # A heading sets a basis; a sentence that cites a section ("see
+        # the sections entitled ... Reconciliation of GAAP to Non-GAAP
+        # Results") does not.
+        if not _CITED.search(text[max(0, mark.start() - 120) : mark.start()])
+    ]
+    if not marks:
+        return ""
+    last = marks[-1]
+    between = text[last.end() : at].split("\n")[1:-1]
+    if any(
+        _RESULTS_HEADING.search(line) and _is_period_heading(line)
+        # A page's running header repeats the document's title ("Avago
+        # Technologies Limited Announces First Quarter Fiscal Year 2013
+        # Financial Results") on every page; it opens no section.
+        and text.count(f"\n{line.strip()}\n") < 2
+        for line in between
+    ):
+        return ""
+    return last.group(1).lower()
 
 
 def is_non_gaap(spec: KpiSpec) -> bool:
@@ -398,19 +471,110 @@ def is_non_gaap(spec: KpiSpec) -> bool:
     return "non-gaap" in label or "adjusted" in label
 
 
+#: Words that put a whole clause on another basis than GAAP, whatever the
+#: measure: "operating income, excluding restructuring charges, was",
+#: "earnings per share before special items", "pro forma net income".
+BASIS_CLAUSE = re.compile(
+    r"\bexclud(?:es?|ed|ing)\b|\bexclusive of\b|\badjusting for\b|"
+    r"\bbefore (?:the )?(?:special|certain|one-time|non-recurring|unusual|"
+    r"restructuring|impact|effect)\b|\bpro[- ]forma\b|"
+    r"\bwithout (?:the )?(?:impact|effect)\b",
+    re.I,
+)
+#: How far from the line's name such a clause is still about it, before and
+#: after: the reach the non-GAAP patterns give "non-GAAP".
+BASIS_BEFORE = 200
+BASIS_AFTER = 200
+#: A sentence that opens on such a clause is on that basis to its end:
+#: "Excluding the special item, operating income of $2.7 billion was
+#: essentially unchanged ..., resulting in an operating margin of 57.7%".
+#: What may come before the clause: a bullet, a quote mark, a space.
+_LEAD = " \t-–—\"“‘'" + _BULLETS
+
+
+def with_twins(specs: Sequence[KpiSpec]) -> list[KpiSpec]:
+    """``specs``, each non-GAAP KPI knowing the pattern of its GAAP line."""
+    patterns = {spec.kpi: spec.pattern for spec in specs}
+    return [
+        (
+            replace(spec, twin=patterns.get(spec.kpi.removeprefix("non_gaap_"), ""))
+            if spec.kpi.startswith("non_gaap_")
+            else spec
+        )
+        for spec in specs
+    ]
+
+
+#: Where one figure's clause ends and another's begins: "..., and
+#: operating income was", "; net income".
+_CLAUSE_BREAK = re.compile(r";\s|\.\s|,\s+(?:and|while|but|whereas)\s", re.I)
+
+
+def _on_another_basis(spec: KpiSpec, sentence: str) -> bool:
+    """The sentence names the KPI's GAAP line with a basis word beside it,
+    in the line's own clause: "Net revenues excluding pass-through costs
+    were $2.1 billion, and operating income was $450 million" puts only
+    revenue on another basis."""
+    lines = list(_compiled(spec.twin).finditer(sentence))
+    if not lines:
+        return False
+    opens = bool(
+        BASIS_CLAUSE.match(sentence, len(sentence) - len(sentence.lstrip(_LEAD)))
+    )
+    breaks: list[tuple[int, int]] = []
+    for m in _CLAUSE_BREAK.finditer(sentence):
+        # ", and" ends a clause that has stated its figure; in a list ("...,
+        # amortization of intangible assets, and other costs, was $32.8
+        # million") it ends nothing.
+        since = breaks[-1][1] if breaks else 0
+        if m.group().startswith(",") and not re.search(
+            r"\d", sentence[since : m.start()]
+        ):
+            continue
+        breaks.append(m.span())
+    for m in lines:
+        lo = max([end for _, end in breaks if end <= m.start()], default=0)
+        hi = min(
+            [start for start, _ in breaks if start >= m.end()], default=len(sentence)
+        )
+        if (
+            opens
+            or BASIS_CLAUSE.search(
+                sentence, max(lo, m.start() - BASIS_BEFORE), m.start()
+            )
+            or BASIS_CLAUSE.search(sentence, m.end(), min(hi, m.end() + BASIS_AFTER))
+        ):
+            return True
+    return False
+
+
 def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
     """The sentence names the KPI, read in its section.
 
     Under a "Non-GAAP Results" heading, "Net income was $152 million" names
     non-GAAP net income: the heading's basis is read as the sentence's own.
+    A non-GAAP KPI is also named by its GAAP line in a clause put on
+    another basis, in any of the words filers use: "operating income,
+    excluding restructuring charges, was $1.2 billion" names non-GAAP
+    operating income. "Adjusted" and "non-GAAP" are left to the KPI's own
+    pattern: an adjective is about the line it stands before, and near
+    another line it is mostly not about that one ("Adjusted net income of
+    $243 million, with $0.18 EPS").
     """
     if spec.matches(sentence):
         return True
-    return (
+    if spec.kpi == "non_gaap_revenue":
+        # Revenue is mostly the same on both bases: a plain "Revenue was"
+        # under a non-GAAP heading or beside a basis clause is revenue, and
+        # non-GAAP revenue is named as such.
+        return False
+    if (
         section == "non-gaap"
         and is_non_gaap(spec)
         and spec.matches(f"non-GAAP {sentence}")
-    )
+    ):
+        return True
+    return bool(spec.twin) and _on_another_basis(spec, sentence)
 
 
 #: A month name just before a number: the number is a date's day or year
@@ -449,6 +613,179 @@ def lead_in(text: str, at: int) -> str:
     return window[stop : colon + 1]
 
 
+#: Words of a heading or lead-in over a list of guidance.
+_OUTLOOK_WORDS = re.compile(
+    r"\b(?:outlook|guidance|forecast|expectations?|expects?|anticipates?)\b", re.I
+)
+#: A label line and the bullet under it: "Annual adjusted free cash flow:
+#: • About $7 billion". Its marks are those such lists print, a subset of
+#: :data:`_BULLETS` with the dash.
+_LABELLED = re.compile(r"^[^\n:•]{3,80}:\s*\n\s*[•●▪■◦-]")
+#: How far above a guidance line its heading may sit, in characters and lines.
+OUTLOOK_REACH = 2500
+OUTLOOK_LINES = 40
+#: A guidance line: "Operating Income $95m to $120m", "Adjusted EPS $0.72 to
+#: $0.74", "Annual free cash flow: Above $4 billion."
+OUTLOOK_LINE_CHARS = 140
+
+
+#: A line that is a table cell and nothing else: "3,701", "$", "(12.1)%".
+#: A range ("5% - 7%") is a guidance column's, not a cell of results.
+_BARE_CELL = re.compile(r"[\s$€£¥(-]*\d[\d,.]*[\s%)]*|[$€£¥%]")
+#: A footnote mark after a label: "Free Cash Flow (1)".
+_FOOTNOTE = re.compile(r"\(\d\)|⁽\d⁾")
+#: The longest label a split guidance line prints on its own line.
+LABEL_CHARS = 60
+
+
+def _with_split_lines(
+    text: str, spans: Sequence[tuple[int, int]], kpis: Sequence[KpiSpec]
+) -> list[tuple[int, int]]:
+    """``spans``, with a label and the figures on the line after it joined.
+
+    A guidance table flattened into text can set a label and its figures on
+    two lines ("Share Repurchases" / "Approximately $1.0 billion (subject
+    to available cash ...)"); neither line alone is a candidate. The pair
+    is, cut before a parenthetical after the figures, and it still has to be
+    an :func:`outlook_line` to be shown.
+    """
+    out = list(spans)
+    for i, ((a, b), (c, d)) in enumerate(zip(spans, spans[1:])):
+        label, value = text[a:b].strip(), text[c:d].strip()
+        after = (
+            text[spans[i + 2][0] : spans[i + 2][1]].strip()
+            if i + 2 < len(spans)
+            else ""
+        )
+        if (
+            # A guidance figure is worded ("$1.9 to $2.1 billion",
+            # "Approximately $1.0 billion"); a bare "$ 6,626" followed by
+            # more bare cells is a results table flattened a cell a line.
+            not re.search(r"[A-Za-z]{2,}", value)
+            or _BARE_CELL.fullmatch(after)
+            or not label
+            or len(label) > LABEL_CHARS
+            or _has_number(_FOOTNOTE.sub("", label))
+            or not any(spec.pattern and spec.matches(label) for spec in kpis)
+            or not _has_number(value)
+            or any(spec.pattern and spec.matches(value) for spec in kpis)
+        ):
+            continue
+        cut = text[c:d].find(" (")
+        end = c + (cut if cut > 0 else len(text[c:d].rstrip()))
+        if outlook_line(text, a, text[a:end].strip()):
+            out.append((a, end))
+    return sorted(set(out))
+
+
+def outlook_line(text: str, at: int, body: str) -> bool:
+    """A short line of a guidance list: one or two figures under an outlook
+    heading or lead-in, with no paragraph between.
+
+    Such a line has no verb, so it does not read as prose, yet it is the
+    company's forecast: "Guidance ... Global Q3 2011: Net Income $39m to
+    $58m". A reconciliation of the outlook prints its figures again and is
+    not one.
+    """
+    if len(body) > OUTLOOK_LINE_CHARS:
+        return False
+    if is_prose(body) and not is_table_row(body) and not _LABELLED.match(body):
+        # A sentence says for itself whether it looks ahead. A label and
+        # its bullet ("Annual net revenue growth: • 7% to 8% range on a
+        # constant dollar basis") is a line of a list, worded or not.
+        return False
+    marks = [m.span() for m in _FOOTNOTE.finditer(body)]
+    figures = [
+        (s, e, n)
+        for s, e, n, scale in number_spans(body)
+        if n
+        and not (1990 <= n <= 2100 and n == int(n))
+        and not any(a <= s < b for a, b in marks)
+    ]
+    if not 1 <= len(figures) <= 2:
+        return False
+    if not any(_is_figure(body, s, e, n) for s, e, n in figures):
+        # "Adjusted Diluted EPS (1)", "Table 9 - Free Cash Flow": a footnote
+        # or a table's number is no forecast.
+        return False
+    above = text[max(0, at - OUTLOOK_REACH) : at].split("\n")[-OUTLOOK_LINES:]
+    lead_in = False
+    for line in reversed(above):
+        line = line.strip()
+        if not line:
+            continue
+        if re.search(r"reconcil", line, re.I):
+            return False
+        if _OUTLOOK_WORDS.search(line) and (
+            # A heading ("Q2 2012 Guidance", "Outlook ($ in millions)") or a
+            # lead-in ("For Q4 2021, we anticipate:"), not a highlight that
+            # forecasts something itself above a table.
+            line.endswith(":")
+            or (
+                len(line) <= 90
+                and not re.search(r"[.!?][\"”’']?$", line)
+                and line[0] not in _BULLETS
+                and not any(
+                    _is_figure(line, s_, e_, n)
+                    for s_, e_, n, _ in number_spans(line)
+                    if n and not (1990 <= n <= 2100 and n == int(n))
+                )
+            )
+        ):
+            return True
+        if len(line) > OUTLOOK_LINE_CHARS and is_prose(line):
+            # A paragraph ends the list, unless it is the lead-in, broken
+            # over two lines: "Visa Inc. updates its financial outlook for
+            # the following metrics ..." / "... fiscal fourth quarter 2016:".
+            return (
+                lead_in
+                and bool(_OUTLOOK_WORDS.search(line))
+                and not re.search(r"[.!?][\"”’')]?$", line)
+            )
+        lead_in = line.endswith(":") and line[0] not in _BULLETS
+        if _BARE_CELL.fullmatch(line):
+            # "3,701", "$", "12.1": a table flattened a cell to a line; the
+            # line below is a row of it, not a guidance list's.
+            return False
+        if (
+            sum(
+                1
+                for s_, e_, n, _ in number_spans(line)
+                if n and _is_figure(line, s_, e_, n)
+            )
+            > 4
+        ):
+            # A row of results: the list is above another table.
+            return False
+    return False
+
+
+def is_listed(text: str, quote: str) -> bool:
+    """``quote`` is printed in ``text`` as a line of a guidance list
+    (:func:`outlook_line`), the way :func:`snippets` offered it."""
+    words = translated(quote).split()
+    if not words:
+        return False
+    plain = translated(text)
+    pattern = re.compile(r"\s+".join(map(re.escape, words)), re.I)
+    return any(
+        outlook_line(text, match.start(), text[match.start() : match.end()])
+        for match in pattern.finditer(plain)
+    )
+
+
+#: A figure's marks: a currency, a percent, a scale.
+_FIGURE_MARK = re.compile(
+    r"[$€£¥%]|\b(?:bps|basis points|percent|[mbk]n?|million|billion|thousand)\b", re.I
+)
+
+
+def _is_figure(body: str, start: int, end: int, number: Decimal) -> bool:
+    """A number printed as an amount, not a footnote or a table's number."""
+    near = body[max(0, start - 2) : end + 12]
+    return bool(_FIGURE_MARK.search(near)) or "." in body[start:end] or number >= 100
+
+
 def snippets(
     text: str, kpis: Sequence[KpiSpec], forward_only: frozenset[str] = frozenset()
 ) -> list[Snippet]:
@@ -466,7 +803,7 @@ def snippets(
     """
     out: list[Snippet] = []
     seen: set[str] = set()
-    for start, end in sentences(text):
+    for start, end in _with_split_lines(text, sentences(text), kpis):
         pieces = [(start, end)]
         if end - start > SNIPPET_CHARS:
             # No sentence end in 500 characters: cut windows around the
@@ -505,13 +842,17 @@ def snippets(
             body = text[a:b].strip()
             if body and not is_prose(body) and body[0] in _BULLETS:
                 body = bullet_head(body) or body
-            if body in seen or not _has_number(body) or not is_prose(body):
+            if body in seen or not _has_number(body):
                 continue
-            if is_heading(body) or is_table_row(body):
+            listed = outlook_line(text, a, body)
+            if not listed and (
+                not is_prose(body) or is_heading(body) or is_table_row(body)
+            ):
                 continue
             heading = heading_before(text, a)
             ahead = (
-                bool(_FORWARD.search(body))
+                listed
+                or bool(_FORWARD.search(body))
                 or (body[:1] in _BULLETS and bool(_FORWARD.search(lead_in(text, a))))
                 or bool(_OUTLOOK_HEADING.match(heading))
             )
@@ -937,17 +1278,18 @@ class ServerAsk:
         return answer
 
 
-def _extra_body() -> Optional[dict[str, Any]]:
-    """``KPI_LLM_EXTRA_BODY``: a JSON object merged into every request."""
-    raw = os.getenv("KPI_LLM_EXTRA_BODY")
+def _extra_body(name: str = "KPI_LLM_EXTRA_BODY") -> Optional[dict[str, Any]]:
+    """The JSON object a setting (``KPI_LLM_EXTRA_BODY`` by default) merges
+    into every request."""
+    raw = os.getenv(name)
     if not raw:
         return None
     try:
         body = json.loads(raw)
     except ValueError as e:
-        raise ValueError(f"KPI_LLM_EXTRA_BODY is not JSON: {e}") from e
+        raise ValueError(f"{name} is not JSON: {e}") from e
     if body is not None and not isinstance(body, dict):
-        raise ValueError(f"KPI_LLM_EXTRA_BODY is not a JSON object: {raw}")
+        raise ValueError(f"{name} is not a JSON object: {raw}")
     return body
 
 
@@ -1008,11 +1350,13 @@ def openai_ask(
     base_url: Optional[str] = None,
     model: Optional[str] = None,
     http_client: Any = None,
+    extra_body_from: str = "KPI_LLM_EXTRA_BODY",
 ) -> ServerAsk:
     """An :data:`Ask` over an OpenAI-compatible server with JSON-schema output.
 
     ``http_client`` is an ``httpx.Client`` to send requests through, for a
-    test; by default the ``openai`` client makes its own.
+    test; by default the ``openai`` client makes its own. ``extra_body_from``
+    names the setting whose JSON is merged into every request.
     """
     from openai import AuthenticationError, NotFoundError, OpenAI, PermissionDeniedError
 
@@ -1024,7 +1368,7 @@ def openai_ask(
         # The name keys the answer cache: two models under one name would
         # share answers.
         raise ValueError("Set KPI_LLM_MODEL (or --model) to the model's name")
-    extra_body = _extra_body()
+    extra_body = _extra_body(extra_body_from)
     max_tokens = _setting("KPI_LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, int)
     client = OpenAI(
         base_url=url,
@@ -1108,6 +1452,15 @@ def usage_line(ask: Any) -> str:
     return line
 
 
+def usage_lines(ask: Any, verify_ask: Any) -> list[str]:
+    """The usage lines a run prints: the extractor's, then the verifier's
+    when it has a model or settings of its own."""
+    lines = [usage_line(ask)]
+    if verify_ask is not ask and usage_line(verify_ask):
+        lines.append(f"verifier ({verify_ask.model}): {usage_line(verify_ask)}")
+    return [line for line in lines if line]
+
+
 def _count(n: int) -> str:
     if n >= 1_000_000:
         return f"{n / 1_000_000:.1f}M"
@@ -1122,9 +1475,18 @@ class CachedAsk:
     cached answer that cannot be read is asked again and replaced.
     """
 
-    def __init__(self, ask: Ask, model: str, root: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        ask: Ask,
+        model: str,
+        root: Optional[Path] = None,
+        extra_body: Optional[str] = None,
+    ) -> None:
         self.ask = ask
         self.model = model
+        #: The request settings that key the answers with the model: by
+        #: default ``KPI_LLM_EXTRA_BODY`` as it is when a prompt is asked.
+        self.extra_body = extra_body
         configured = os.getenv("KPI_LLM_CACHE")
         self.root = root or (Path(configured) if configured else DEFAULT_CACHE)
         #: Answers read from disk, answers asked for, and the seconds those
@@ -1132,22 +1494,30 @@ class CachedAsk:
         self.hits = 0
         self.misses = 0
         self.seconds = 0.0
-        self.opening = ""
+        #: The openings prompts share, one a company; documents of several
+        #: companies are asked about at once (``kpi-eval --jobs``).
+        self.openings: set[str] = set()
         self._lock = threading.Lock()
 
     def warm(self, opening: str) -> None:
-        """The opening the next prompts share; the server is primed with it
+        """An opening the next prompts share; the server is primed with it
         only when one of them is not answered from the cache."""
-        self.opening = opening
+        with self._lock:
+            self.openings.add(opening)
 
     def path(self, text: str, json_schema: dict[str, Any]) -> Path:
         """Where the answer to a prompt is kept."""
         key = hashlib.sha256(
-            f"{PROMPT_VERSION}|{self.model}|{os.getenv('KPI_LLM_EXTRA_BODY') or ''}|"
+            f"{PROMPT_VERSION}|{self.model}|{self._settings()}|"
             f"{json.dumps(json_schema, sort_keys=True)}|"
             f"{text}".encode()
         ).hexdigest()
         return self.root / key[:2] / f"{key}.json"
+
+    def _settings(self) -> str:
+        if self.extra_body is not None:
+            return self.extra_body
+        return os.getenv("KPI_LLM_EXTRA_BODY") or ""
 
     def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
         path = self.path(text, json_schema)
@@ -1158,14 +1528,39 @@ class CachedAsk:
             return cached
         started = time.monotonic()
         warm = getattr(self.ask, "warm", None)
-        if warm and self.opening and text.startswith(self.opening):
-            warm(self.opening)
+        with self._lock:
+            openings = tuple(self.openings)
+        opening = next((o for o in openings if text.startswith(o)), "")
+        if warm and opening:
+            warm(opening)
         answer = self.ask(text, json_schema)
         with self._lock:
             self.seconds += time.monotonic() - started
             self.misses += 1
         _write_answer(path, answer)
         return answer
+
+
+def verifier_ask(ask: CachedAsk, base_url: Optional[str] = None) -> CachedAsk:
+    """The :data:`Ask` the verifier puts its question to.
+
+    The extractor's own, unless ``KPI_LLM_VERIFY_MODEL`` or
+    ``KPI_LLM_VERIFY_EXTRA_BODY`` gives the verifier a model or request
+    settings of its own (a larger model, reasoning turned on). Its answers
+    are then keyed by those, and the extractor's stay cached as they were.
+    """
+    model = os.getenv("KPI_LLM_VERIFY_MODEL") or ""
+    raw = os.getenv("KPI_LLM_VERIFY_EXTRA_BODY")
+    if not model and raw is None:
+        return ask
+    name = model or ask.model
+    body_from = "KPI_LLM_VERIFY_EXTRA_BODY" if raw is not None else "KPI_LLM_EXTRA_BODY"
+    return CachedAsk(
+        openai_ask(base_url, name, extra_body_from=body_from),
+        name,
+        ask.root,
+        extra_body=os.getenv(body_from) or "",
+    )
 
 
 def _read_answer(path: Path) -> Optional[dict[str, Any]]:
@@ -1196,6 +1591,10 @@ def _write_answer(path: Path, answer: dict[str, Any]) -> None:
         raise
 
 
+#: A request that failed; ``None`` is an answer a server may give.
+_FAILED = object()
+
+
 def propose(
     ask: Ask,
     company: str,
@@ -1220,47 +1619,72 @@ def propose(
     counts["sentences"] += len(found)
     names = {k.kpi for k in kpis}
     size = batch_size()
-    batches = [found[i : i + size] for i in range(0, len(found), size)]
-    asked = [
-        (
+
+    def request(batch: Sequence[Snippet]) -> tuple[Sequence[Snippet], str, dict]:
+        kpis_shown = sorted({k for s in batch for k in s.kpis})
+        return (
             batch,
             prompt(company, kpis, document_period, published, batch, prior),
-            schema(len(batch), sorted({k for s in batch for k in s.kpis})),
+            schema(len(batch), kpis_shown),
         )
-        for batch in batches
-    ]
+
+    asked = [request(found[i : i + size]) for i in range(0, len(found), size)]
     counts["requests"] += len(asked)
     warm = getattr(ask, "warm", None)
     if warm and asked:
         warm(instructions(company, kpis))
     workers = max(1, _setting("KPI_LLM_PARALLEL", DEFAULT_PARALLEL, int))
 
-    def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Optional[dict]:
+    def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Any:
+        """The answer, or :data:`_FAILED`; a rejected key stops the run."""
         try:
             return ask(item[1], item[2])
         except ConfigError:
             raise
         except Exception as e:  # noqa: BLE001
-            logger.info("Request failed, to be retried: %s", e)
-            return None
+            logger.info("Request failed: %s", e)
+            return _FAILED
 
-    # The answers come back in sentence order whatever order they finish in.
     with ThreadPoolExecutor(max_workers=workers) as pool:
+        # The answers come back in sentence order whatever order they
+        # finish in.
         answers = list(pool.map(answer_of, asked))
-    for (batch, text_, json_schema), answer in zip(asked, answers):
-        if answer is None:
-            # A request that fails again costs its sentences, not the
-            # document; failures are not cached, so a re-run tries again.
-            try:
-                answer = ask(text_, json_schema)
-            except ConfigError:
-                raise
-            except Exception as e:  # noqa: BLE001
+        # A request that fails again costs its sentences, not the document;
+        # failures are not cached, so a re-run tries again.
+        answers = [
+            answer_of(item) if answer is _FAILED else answer
+            for item, answer in zip(asked, answers)
+        ]
+        # No fact in a batch this long is more often a model that stopped
+        # reading than sentences that hold none: on the test set such
+        # batches held four in ten of the facts the model passed over. Each
+        # half is asked again; an answer is cached, so the same request
+        # would only return the same nothing.
+        halves = {
+            i: [
+                request(batch[: (len(batch) + 1) // 2]),
+                request(batch[(len(batch) + 1) // 2 :]),
+            ]
+            for i, ((batch, _, _), answer) in enumerate(zip(asked, answers))
+            if answer is not _FAILED
+            and len(batch) >= SPLIT_EMPTY
+            and not (isinstance(answer, dict) and answer.get("facts"))
+        }
+        flat = [half for pair in halves.values() for half in pair]
+        counts["requests"] += len(flat)
+        half_answers = iter(list(pool.map(answer_of, flat)))
+    for i, ((batch, _, _), answer) in enumerate(zip(asked, answers)):
+        if i in halves:
+            parts = [(half[0], next(half_answers)) for half in halves[i]]
+        else:
+            parts = [(batch, answer)]
+        for part, part_answer in parts:
+            if part_answer is _FAILED:
                 counts["failed"] += 1
-                logger.warning("Request skipped: %s", e)
+                logger.warning("Request skipped: %d sentences", len(part))
                 continue
-        unusable: list[str] = []
-        yield from parse_answer(answer, batch, names, unusable)
-        counts["unusable"] += len(unusable)
-        for reason in unusable:
-            logger.info("Unusable fact: %s", reason)
+            unusable: list[str] = []
+            yield from parse_answer(part_answer, part, names, unusable)
+            counts["unusable"] += len(unusable)
+            for reason in unusable:
+                logger.info("Unusable fact: %s", reason)

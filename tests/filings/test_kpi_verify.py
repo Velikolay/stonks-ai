@@ -316,3 +316,293 @@ def test_where_the_kpi_is_booked_does_not_make_it_a_part():
     # A part named before the KPI is still one.
     one_time = _answer("a part", subject="one-time TAC included in cost of revenues")
     assert verify.objection(one_time, fact, tac).startswith("a part")
+
+
+def test_a_part_the_subject_names_counts_whatever_its_words():
+    fact = _fact("q", "1")
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    for subject in (
+        "AI semiconductor revenue",
+        "global revenue of Moody's Analytics",
+        "currency impact on revenue",
+    ):
+        assert verify.objection(
+            _answer("a part", subject=subject), fact, revenue, "Moody's Corp"
+        ).startswith("a part"), subject
+    # The whole, in any words: no part is named.
+    for subject in (
+        "total company revenue for the third quarter",
+        "net revenue from continuing operations",
+        "consolidated revenue of the company",
+    ):
+        assert (
+            verify.objection(_answer("a part", subject=subject), fact, revenue) is None
+        ), subject
+    # A part is not the class "another measure", which needs no part.
+    tokens = _answer(
+        "another measure", subject="revenue processed by the Gemini models"
+    )
+    assert verify.objection(tokens, fact, revenue) is None
+
+
+def test_a_region_is_a_part_unless_it_is_left_out():
+    fact = _fact("q", "1")
+    members = llm.KpiSpec(
+        "total_memberships",
+        "Total Streaming Memberships",
+        "count",
+        "stock",
+        pattern="membership",
+    )
+    for subject in ("U.S. domestic streaming membership base", "membership in the US"):
+        assert verify.objection(_answer(subject=subject), fact, members).startswith(
+            "a part"
+        ), subject
+    for subject in (
+        "worldwide membership, U.S. and international",
+        "membership excluding international",
+        "membership reported under U.S. GAAP",
+        "membership that grew for us",
+    ):
+        assert (
+            verify.objection(_answer(subject=subject), fact, members) is None
+        ), subject
+
+
+def test_what_was_added_is_no_count_at_the_end():
+    fact = _fact("q", "1")
+    customers = llm.KpiSpec(
+        "customer_count", "Customers", "count", "stock", pattern="customers?"
+    )
+    for subject in ("net new customers added in Q3", "new customers in the quarter"):
+        assert verify.objection(_answer(subject=subject), fact, customers).startswith(
+            "a change"
+        )
+    assert (
+        verify.objection(_answer(subject="customers at quarter end"), fact, customers)
+        is None
+    )
+
+
+def test_a_non_gaap_kpi_needs_a_non_gaap_word_somewhere():
+    eps = llm.KpiSpec(
+        "non_gaap_eps_diluted",
+        "Non-GAAP Diluted EPS",
+        "usd_per_share",
+        "rate",
+        pattern="per share",
+    )
+    fact = _fact(
+        "Net income was $12,610 million, or $28.44 per diluted share.", "28.44", "units"
+    )
+    plain = _answer(subject="net income per diluted share of the company")
+    assert verify.objection(plain, fact, eps).startswith("no non-GAAP basis")
+    # Said by the verifier, the section, or the sentence: kept.
+    assert verify.objection({**plain, "basis": "non-GAAP"}, fact, eps) is None
+    assert verify.objection(plain, fact, eps, section="non-gaap") is None
+    adjusted = _fact("Adjusted EPS of $0.44", "0.44", "units")
+    assert verify.objection(plain, adjusted, eps) is None
+
+
+def test_a_twin_under_a_non_gaap_heading_needs_only_the_class():
+    income = llm.KpiSpec(
+        "operating_income",
+        "Operating Income",
+        "usd",
+        "flow",
+        pattern="operating income",
+    )
+    fact = _fact("Operating income was $2,862 million.", "2862")
+    answer = _answer(basis="non-GAAP", subject="operating income of the company")
+    assert verify.objection(answer, fact, income, section="non-gaap").startswith(
+        "a non-GAAP figure"
+    )
+    assert verify.objection(answer, fact, income) is None
+    # Revenue is mostly the same on both bases.
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    answer = _answer(basis="non-GAAP", subject="net revenue of the company")
+    assert verify.objection(answer, fact, revenue, section="non-gaap") is None
+
+
+def test_a_fiscal_year_is_twelve_months():
+    fact = _fact("q", "3.4", "billions", quarter=None)
+    answer = _answer(
+        period="trailing or annualized", subject="company revenue for the twelve months"
+    )
+    assert verify.objection(answer, fact, REVENUE) is None
+    trailing = {**answer, "subject": "trailing twelve months revenue"}
+    assert verify.objection(trailing, fact, REVENUE).startswith("trailing")
+    assert verify.objection(answer, _fact("q", "3.4", "billions"), REVENUE).startswith(
+        "trailing"
+    )
+
+
+def test_an_amount_as_a_share_of_revenue_names_a_margin():
+    margin = llm.KpiSpec(
+        "operating_margin",
+        "Operating Margin",
+        "percent",
+        "rate",
+        pattern="operating margin",
+    )
+    fact = _fact("q", "30.3", "units")
+    answer = _answer(subject="operating income as a percentage of net revenue")
+    assert verify.objection(answer, fact, margin) is None
+    assert verify.objection(_answer(subject="operating income"), fact, margin)
+
+
+def test_a_figure_in_billions_is_not_the_digit_of_a_quarter():
+    quote = "In Q3, our 29 million streaming members enjoyed over 3 billion hours."
+    assert "[[3 billion]]" in verify.marked(quote, _fact(quote, "3", "billions"), False)
+
+
+def test_a_change_in_revenue_names_revenue_growth():
+    from filings.kpis.verify import _names_kpi
+
+    growth = llm.KpiSpec(
+        "revenue_growth",
+        "Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"(revenues?|net sales)(?:[^.;]|\.(?=\d)){0,120}?\b(grow|growth|up\b)",
+    )
+    assert _names_kpi(growth, "change in total company revenue")
+    # The measure alone is enough: grounding found the rate printed as a
+    # percentage beside its change ("revenue for 2009 to decline by 7%").
+    assert _names_kpi(growth, "revenue for 2009")
+    assert not _names_kpi(growth, "change in operating income")
+
+
+def test_a_growth_subject_with_a_ticker_or_year_over_year_is_the_whole():
+    from filings.kpis.verify import objection
+
+    growth = llm.KpiSpec(
+        "revenue_growth",
+        "Revenue Growth",
+        "percent",
+        "rate",
+        "Change in revenue from the same period a year earlier, as reported",
+        r"(revenues?|net sales)(?:[^.;]|\.(?=\d)){0,120}?\b(grow|growth|up\b|down\b)",
+    )
+    fact = llm.Proposal(
+        "x",
+        "actual",
+        2012,
+        3,
+        None,
+        Decimal(-25),
+        None,
+        None,
+        "units",
+        "AMD revenue $1.27 billion, down 10% quarter-over-quarter and 25% year-over-year",
+        "",
+    )
+    answer = {
+        "subject": "year-over-year change in AMD's revenue",
+        "is": "a part",
+        "basis": "unstated",
+        "period": "a quarter",
+        "timing": "result",
+    }
+    assert objection(answer, fact, growth, "ADVANCED MICRO DEVICES INC AMD") is None
+    answer["subject"] = "year-over-year change in Data Center revenue"
+    assert objection(answer, fact, growth, "ADVANCED MICRO DEVICES INC AMD")
+
+
+def test_an_amount_called_gross_margin_names_gross_profit():
+    from filings.kpis.verify import _names_kpi
+
+    profit = llm.KpiSpec(
+        "gross_profit",
+        "Gross Profit",
+        "usd",
+        "flow",
+        pattern=r"gross profit|gross margin(?:[^.;%$€£¥]|\.(?=\d)){0,40}?[$€£¥]",
+    )
+    assert _names_kpi(profit, "GAAP gross margin of the company")
+    margin = llm.KpiSpec(
+        "gross_margin", "Gross Margin", "percent", "rate", pattern=r"gross margin"
+    )
+    assert _names_kpi(margin, "gross margin of the company")
+
+
+def test_ebitda_as_a_share_of_revenue_names_its_margin():
+    from filings.kpis.verify import _names_kpi
+
+    margin = llm.KpiSpec(
+        "adjusted_ebitda_margin",
+        "Adjusted EBITDA Margin",
+        "percent",
+        "rate",
+        pattern=r"ebitda margin",
+    )
+    assert _names_kpi(margin, "Adjusted EBITDA as a percentage of revenue")
+    assert not _names_kpi(margin, "Adjusted EBITDA")
+
+
+def test_a_rate_kpis_own_name_is_no_change():
+    # The pattern as the catalog has it: the label holds the word "rate".
+    tac = llm.KpiSpec("tac_rate", "TAC Rate", "percent", "rate", pattern=r"\bTAC\b")
+    fact = _fact("The TAC rate decreased from 21.4% to 20.7%.", "20.7", "units")
+    answer = _answer("a change", subject="TAC rate of the company")
+    assert verify.objection(answer, fact, tac) is None
+
+
+def test_a_rate_stated_for_both_bases_is_no_gaap_figure():
+    rate = llm.KpiSpec(
+        "non_gaap_effective_tax_rate",
+        "Non-GAAP Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern=r"non-gaap.{0,40}tax rates?",
+    )
+    fact = _fact(
+        "Our GAAP and non-GAAP effective tax rates were 20 percent.", "20", "units"
+    )
+    answer = _answer(basis="GAAP", subject="GAAP effective tax rate of the company")
+    assert verify.objection(answer, fact, rate) is None
+
+
+def test_a_count_named_in_the_quotes_words_is_the_kpi():
+    members = llm.KpiSpec(
+        "total_memberships",
+        "Total Streaming Memberships",
+        "count",
+        "stock",
+        pattern=r"\d(\.\d+)? ?(million|m) (global |streaming |total )*members(hips)?\b",
+    )
+    fact = _fact("We ended 2013 with over 44 million members.", "44")
+    assert (
+        verify.objection(_answer(subject="members of the company"), fact, members)
+        is None
+    )
+    other = _answer(subject="hours streamed by the company")
+    assert verify.objection(other, fact, members)
+
+
+def test_a_basis_clause_states_the_non_gaap_basis():
+    twin = llm.KpiSpec(
+        "non_gaap_operating_income",
+        "Non-GAAP Operating Income",
+        "usd",
+        "flow",
+        pattern="non-gaap operating income",
+    )
+    fact = _fact(
+        "Operating income before special items was $1.2 billion.", "1.2", "billions"
+    )
+    answer = _answer(subject="operating income of the company before special items")
+    assert verify.objection(answer, fact, twin) is None
+
+
+def test_a_currency_names_no_region():
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    fact = _fact("Fourth quarter revenue was US$26.0 billion.", "26.0", "billions")
+    for subject in (
+        "fourth quarter revenue in US dollars",
+        "revenue in U.S. dollar terms",
+    ):
+        assert (
+            verify.objection(_answer(subject=subject), fact, revenue) is None
+        ), subject
+    assert "a part" in verify.objection(_answer(subject="U.S. revenue"), fact, revenue)

@@ -50,7 +50,7 @@ help:
 	@echo "  documents-extract - Parse stored documents' tables into document_facts (COMPANY_IDS=, FORCE=1)"
 	@echo "  documents-backup  - Copy the document blob store to DEST= (rsync)"
 	@echo "  kpi-propose       - Propose KPI facts and guidance from prose with the model (COMPANY_IDS=, TYPES=, SINCE=, KPIS=)"
-	@echo "  kpi-eval          - Score the model against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, PRODUCTION=1, SINCE=, UNTIL=, OUT=run.json, BASE=earlier.json, V=1)"
+	@echo "  kpi-eval          - Score the model against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, PRODUCTION=1, SINCE=, UNTIL=, JOBS=8, OUT=run.json, BASE=earlier.json, V=1)"
 	@echo "  doc-tables        - Print one document's parsed tables (DOC=url-or-path)"
 	@echo "  psql            - Open an interactive psql shell"
 	@echo ""
@@ -232,7 +232,7 @@ kpi-eval:
 	python -m filings.scripts.kpi_eval $(if $(SPLIT),--split $(SPLIT)) $(if $(ONLY),--only $(ONLY)) \
 		$(if $(OUT),--out $(OUT)) $(if $(BASE),--base $(BASE)) $(if $(V),-v) \
 		$(if $(PRODUCTION),--production) $(if $(SINCE),--since $(SINCE)) \
-		$(if $(UNTIL),--until $(UNTIL))
+		$(if $(UNTIL),--until $(UNTIL)) $(if $(JOBS),--jobs $(JOBS))
 
 doc-tables:
 	python -m filings.scripts.doc_tables_preview $(DOC)

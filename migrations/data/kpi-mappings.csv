@@ -36,7 +36,7 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 35,6,net_income,net (income|loss|income \(loss\)) including non-controlling interests,,,,,,,,,,"XBRL Net Income for Uber includes non-controlling interests, so the anchor is this line, not the attributable one"
 36,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-03-31,,Letter summary tables for Q1 2012 to Q1 2014 print Domestic streaming revenue first with no section row; total revenue comes from the statements table (Revenues)
 37,15,ignore,net sales,,,,,,,,,,Walmart prints each segment's net sales in its own table with no section row; the anchor is Total revenues
-38,0,operating_margin,(gaap )?operating margin,^ >,,,,,,,,,Top-level rows only
+38,0,operating_margin,(gaap )?operating margin,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,Top-level operating margin outside non-GAAP tables; a non-GAAP summary's plain row is non_gaap_operating_margin
 39,7,churn_rate,(domestic )?churn,,,,,,,,,,Monthly churn as Netflix printed it from 2004 to 2012; Domestic churn in 2011 and 2012 is the same measure after international launched
 40,21,members,members,^ >,,,,1,,,,,Printed in full; the table's '$ in thousands' is for its dollar rows
 41,21,total_products,total products,^ >,,,,1,,,,,"Printed in full, like members"
@@ -72,3 +72,29 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 71,2,cost_per_impression_growth,cost-per-impression change,,mdna,,,,,,,,MD&A from 2018: Google Network
 72,2,employees,number of employees|headcount,,,,,1,,,,,Printed in full; the table's 'in millions' is for its dollar rows. Headcount until 2017
 73,2,capital_expenditures,(less:? )?purchases of property and equipment,,,,,,-1,,,,Printed as an outflow in the cash flow statement and the free cash flow reconciliation
+74,0,eps_diluted,us-gaap:EarningsPerShareDiluted,,xbrl,,,,,,,,GAAP diluted EPS as each 10-Q and 10-K tags it
+75,0,operating_cash_flow,us-gaap:NetCashProvidedByUsedInOperatingActivities,,xbrl,,,,,,,,"Net cash from operating activities as tagged; year-to-date in 10-Qs, the quarters are derived"
+76,0,capital_expenditures,us-gaap:PaymentsToAcquirePropertyPlantAndEquipment,,xbrl,,,,,,,,Purchases of property and equipment as tagged
+77,0,share_repurchases,us-gaap:PaymentsForRepurchaseOfCommonStock,,xbrl,,,,,,,,Cash paid for share repurchases as tagged
+78,0,gross_profit,us-gaap:GrossProfit,,xbrl,,,,,,,,Gross profit as tagged
+79,0,operating_expenses,us-gaap:OperatingExpenses,,xbrl,,,,,,,,Total operating expenses as tagged; us-gaap:CostsAndExpenses includes cost of revenue and is not mapped
+80,0,gross_margin,gaap gross margin( %| percentage)?( \(\d\))?,^(gaap)? >(?!.*segment),,,,,,,,,A gross margin row that says GAAP itself
+81,0,gross_margin,gross margin( %| percentage)?( \(\d\))?,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,"A plain gross margin row, top-level, in a table whose title is not non-GAAP or adjusted"
+82,0,non_gaap_gross_margin,gross margin( %| percentage)?( \(\d\))?,^non-gaap >|^ >(?!.*(segment|reconcil)).*non-gaap,,,,,,,,,"A plain gross margin row in a non-GAAP table (NVIDIA's and AMD's non-GAAP summaries); a table titled adjusted holds both bases, so only a non-GAAP title counts"
+83,0,effective_tax_rate,(gaap )?effective (income )?tax rate( \(\d\))?,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,Effective tax rate in a GAAP table or section
+84,0,non_gaap_effective_tax_rate,(non-gaap|adjusted) effective (income )?tax rate( \(\d\))?,^(?!.*segment),,,,,,,,,An effective tax rate row named non-GAAP or adjusted
+85,0,non_gaap_effective_tax_rate,effective (income )?tax rate( \(\d\))?,^non-gaap >|^ >(?!.*(segment|reconcil)).*non-gaap,,,,,,,,,"A plain effective tax rate row in a non-GAAP table or section; a table titled adjusted holds both bases, so only a non-GAAP title counts"
+86,0,non_gaap_operating_margin,(non-gaap|adjusted) operating (profit )?margin( %)?( \(\d\))?,^(?!.*segment),,,,,,,,,An operating margin row named non-GAAP or adjusted
+87,0,non_gaap_operating_margin,operating (profit )?margin( %)?( \(\d\))?,^non-gaap >|^ >(?!.*(segment|reconcil)).*non-gaap,,,,,,,,,"A plain operating margin row in a non-GAAP table or section; a table titled adjusted holds both bases, so only a non-GAAP title counts"
+88,0,adjusted_ebitda_margin,adjusted ebitda margin( \(non-gaap\))?( \(\d\))?,^(?!.*segment),,,,,,,,,
+89,0,non_gaap_operating_expenses,(non-gaap|adjusted) (total )?operating expenses( \(\d\))?,^(?!.*segment),,,,,,,,,
+90,0,operating_expenses,total operating expenses( \(\d\))?,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,Top-level total operating expenses outside non-GAAP tables
+91,16,ignore,(adjusted )?operating margin( \(\d\))?,,,,,,,,2017-12-31,,"Moody's 2012-2017 releases print operating margins only in segment tables whose title the parser takes from a footnote and whose columns name the segment (MIS, MA): the first column is MIS, not the company"
+92,0,dividends_per_share,us-gaap:CommonStockDividendsPerShareDeclared,,xbrl,,,,,,,,Dividends declared per share as tagged
+93,7,content_spend,additions to (streaming )?content (assets|library),cash flows? from operating,,,,,-1,,,,Printed negative in the cash flow statement's operating section
+94,0,operating_expenses,(gaap )?(total )?operating expenses( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"
+95,0,effective_tax_rate,(gaap )?(provision for income taxes|(effective )?(income )?tax rate)( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"
+96,0,revenue_growth,(total |net )?revenues? growth( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"
+97,0,operating_margin,(gaap )?operating profit margin( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"
+98,0,eps_diluted,(gaap )?diluted (eps|earnings per share)( from continuing operations)?( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"
+99,0,capital_expenditures,capital expenditures( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"

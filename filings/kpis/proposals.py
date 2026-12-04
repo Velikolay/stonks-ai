@@ -8,7 +8,7 @@ reviewer, while a kept fact that was wrong becomes a number on a chart.
 The checks, in order:
 
 1. **Grounding** (:mod:`filings.kpis.grounding`): the quote is a sentence of
-   the document and prints the number.
+   the document, not a table's row lifted as one, and prints the number.
 2. **The quote names the KPI.** A KPI's ``quote_pattern`` is the words a
    document uses for it; a quote that matches none of them is about
    something else ("150 million YouTube Music and Premium subscribers" is
@@ -16,23 +16,27 @@ The checks, in order:
 3. **The period is possible.** A result's period had ended when the
    document came out, and guidance is for a period that had not.
 4. **The sentence allows it** (:mod:`filings.kpis.clauses`): the number is
-   not a part of the KPI, a forecast taken for a result, a trailing or
-   run-rate figure, or a figure on the other GAAP basis.
+   not a part of the KPI, a trailing or run-rate figure, an earlier issue
+   of a forecast, a long-term target, a change in points, or a figure on
+   the other GAAP basis. Whether it is a forecast is left to the model and
+   the verifier.
 5. **The amount fits the series.** A result is within a factor of five of
    some value its KPI holds within two years, when it holds any.
 
 What every check keeps is then put to the model once more, one number at a
 time (:mod:`filings.kpis.verify`): what the number is, read with the text and
 heading before its sentence. That is the one judgement here that is not
-deterministic, and it can only drop.
+deterministic, and it can only drop. Last, a figure printed beside a finer
+print of the same fact ("51%" beside "51.4%") is dropped as its rounding.
 """
 
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, replace
 from datetime import date, timedelta
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Collection, Optional, Sequence
 
 from filings.fiscal_periods import FiscalCalendar
@@ -198,6 +202,14 @@ def implausible(
     ]
     if not near or value == 0:
         return None
+    if any((known < 0) != (value < 0) for known in near):
+        # "Free cash flow was an outflow of $156 million", beside inflows of
+        # $824 million: a flow that crosses zero is small near the crossing.
+        # Only a figure far above every value of its own sign is misread.
+        same = [abs(known) for known in near if (known < 0) == (value < 0)]
+        if same and abs(value) > PLAUSIBLE_FACTOR * max(same):
+            return f"{value:,} is not near the series ({max(same):,} nearby)"
+        return None
     ratios = [max(abs(value), abs(n)) / min(abs(value), abs(n)) for n in near]
     if min(ratios) > PLAUSIBLE_FACTOR:
         closest = min(near, key=lambda n: abs(abs(n) - abs(value)))
@@ -235,6 +247,12 @@ def check(
         )
         for amount in amounts
     )
+    if clauses.stated_as_benefit(proposal, spec):
+        # "GAAP effective tax rate was a benefit of 38.0%" is -38.0, and "a
+        # benefit of 5% to 7%" is -7 to -5.
+        value = -value if value is not None and value > 0 else value
+        if low is not None and high is not None and low > 0:
+            low, high = -high, -low
     why = implausible(proposal, value, spec, series or {})
     if why is not None:
         return Candidate(proposal, None, None, None, why)
@@ -253,9 +271,19 @@ def _sentence_problem(
     """The first of checks 1 to 4 the proposal fails, or None."""
     percent = spec.unit == "percent"
     amounts = (proposal.value, proposal.low, proposal.high)
-    why = grounded(proposal.quote, full_text, amounts, proposal.scale, percent)
+    why = grounded(
+        proposal.quote,
+        full_text,
+        amounts,
+        proposal.scale,
+        percent,
+        listed=not llm.is_prose(proposal.quote)
+        and llm.is_listed(full_text, proposal.quote),
+    )
     if why is not None:
         return why
+    if proposal.kind == "actual" and clauses.bare_row(proposal.quote):
+        return "quote is a table's row"
     where = clauses.setting(full_text, proposal.quote)
     if not llm.names_kpi(spec, proposal.quote, where.section):
         return f"quote does not name the KPI ({spec.pattern})"
@@ -289,6 +317,7 @@ def candidates(
     verify: Optional[bool] = None,
     printed: Collection[tuple[str, int, Optional[int]]] = frozenset(),
     forecast: Collection[tuple[str, int, Optional[int]]] = frozenset(),
+    verify_ask: Optional[llm.Ask] = None,
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 
@@ -304,6 +333,8 @@ def candidates(
     ``aliases`` are other names of the company, its tickers: "MCO revenue"
     is Moody's revenue, not a part of it. ``verify`` asks the model again
     about each proposal the checks kept; None reads ``KPI_LLM_VERIFY``.
+    ``verify_ask`` puts that question to another model or with other
+    settings (:func:`~filings.kpis.llm.verifier_ask`); by default ``ask``.
     """
     asking = verifier.enabled() if verify is None else verify
     reported = reported_period(calendar, published)
@@ -339,7 +370,8 @@ def candidates(
         covered,
         prior,
     )
-    names = " ".join([company, *aliases])
+    printed_as = printed_names(full_text, aliases)
+    names = " ".join([company, *aliases, *printed_as])
     text_sentences: Optional[list[str]] = None
     out = []
     for p in proposals:
@@ -358,12 +390,89 @@ def candidates(
                 candidate = Candidate(p, None, None, None, why)
         if candidate.dropped is None and asking:
             why = verifier.verify(
-                ask, company, p, spec, full_text, document_period, stats
+                verify_ask or ask,
+                company,
+                p,
+                spec,
+                full_text,
+                document_period,
+                stats,
+                [*aliases, *printed_as],
             )
             if why:
                 candidate = Candidate(p, None, None, None, why)
         out.append(candidate)
-    return out
+    return without_coarser_prints(out)
+
+
+def _exponent(value: Decimal) -> int:
+    return int(value.normalize().as_tuple().exponent)
+
+
+def without_coarser_prints(out: list[Candidate]) -> list[Candidate]:
+    """Drop a kept figure that is another kept figure of its slot, rounded.
+
+    "Adjusted operating profit margin increased 70 basis points to 51.4%"
+    and "... was 51% for the three months ended June 30" are one margin;
+    the finer print is the figure.
+    """
+    slots: dict[tuple, list[Candidate]] = {}
+    for c in out:
+        if c.dropped is None and c.value is not None:
+            p = c.proposal
+            key = (p.kpi, p.kind, p.fiscal_year, p.fiscal_quarter, p.fiscal_half)
+            slots.setdefault(key, []).append(c)
+    coarse: dict[int, Decimal] = {}
+    for group in slots.values():
+        for a in group:
+            for b in group:
+                if a.value == b.value or _exponent(a.value) <= _exponent(b.value):
+                    continue
+                if len(a.value.normalize().as_tuple().digits) < 2:
+                    # "1 million" beside "1.3 million" may be another figure.
+                    continue
+                step = Decimal(1).scaleb(_exponent(a.value))
+                if b.value.quantize(step, rounding=ROUND_HALF_UP) == a.value:
+                    coarse[id(a)] = b.value
+    return [
+        (
+            replace(c, dropped=f"a rounding of {coarse[id(c)]:,} printed beside it")
+            if id(c) in coarse
+            else c
+        )
+        for c in out
+    ]
+
+
+#: A name printed beside a ticker: "Google Inc. (NASDAQ: GOOG)", "Facebook,
+#: Inc. (Nasdaq: FB)".
+#: The name stays on its line: a heading above the opening line
+#: ("SUMMARY FINANCIALS", "REVENUE") is no part of it.
+_BESIDE_TICKER = r"([A-Z][\w&.’'-]*(?:,?[ \t\xa0]+[A-Z][\w&.’'-]*){0,3}),?[ \t\xa0]*\((?:[A-Za-z]+\s*:\s*)?{ticker}\)"
+
+
+_LISTED = r"(?:NASDAQ|Nasdaq|NYSE|Euronext)\s*:\s*[A-Z]{1,5}"
+
+
+def printed_names(full_text: str, tickers: Sequence[str]) -> list[str]:
+    """The names the document gives the company beside its tickers.
+
+    A company that filed under another name ("Google reported revenues of
+    $7.29 billion" in Alphabet's history, Facebook in Meta's) names itself
+    in the opening line beside its ticker; that name is the company's own,
+    never a part of it.
+    """
+    opening = full_text[:5000]
+    names = []
+    for ticker in tickers:
+        pattern = re.compile(_BESIDE_TICKER.replace("{ticker}", re.escape(ticker)))
+        names += [m.group(1) for m in pattern.finditer(opening)]
+    # The first name beside an exchange's ticker is the issuer's, under
+    # whatever ticker it had then ("Facebook, Inc. (Nasdaq: FB)").
+    first = re.search(_BESIDE_TICKER.replace("{ticker}", _LISTED), opening)
+    if first:
+        names.append(first.group(1))
+    return names
 
 
 def stated_year_to_date(

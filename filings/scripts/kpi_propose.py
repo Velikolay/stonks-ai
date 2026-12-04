@@ -179,14 +179,19 @@ def table_results(known: dict[tuple, Decimal]) -> frozenset[tuple[str, int, int]
 async def specs_of(
     conn: asyncpg.Connection, company_id: int, wanted: Optional[set[str]] = None
 ) -> list[llm.KpiSpec]:
-    """The company's KPIs as the model is asked about them."""
+    """The company's KPIs as the model is asked about them.
+
+    A KPI defined without a ``quote_pattern`` is read from tables only
+    (dividends per share, from each filing's XBRL): no sentence is a
+    candidate for it, and the model's catalog leaves it out.
+    """
     defs = await conn.fetch(
         "SELECT DISTINCT ON (kpi) kpi, label, unit, aggregation, description, "
         "quote_pattern FROM kpi_definitions WHERE company_id IN (0, $1) "
         "ORDER BY kpi, company_id DESC",
         company_id,
     )
-    return [
+    specs = [
         llm.KpiSpec(
             r["kpi"],
             r["label"],
@@ -196,7 +201,12 @@ async def specs_of(
             r["quote_pattern"] or "",
         )
         for r in defs
-        if wanted is None or r["kpi"] in wanted
+        if r["quote_pattern"]
+    ]
+    # A non-GAAP KPI's GAAP line gives its pattern even when only the
+    # non-GAAP one is wanted.
+    return [
+        spec for spec in llm.with_twins(specs) if wanted is None or spec.kpi in wanted
     ]
 
 
@@ -274,6 +284,7 @@ async def run(args: argparse.Namespace) -> int:
     model = args.model or os.getenv("KPI_LLM_MODEL") or ""
     method = f"llm:{model}:v{llm.PROMPT_VERSION}"
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
+    verify_ask = llm.verifier_ask(ask, args.base_url)
     existing = read_rows()
     keys = {_key(r) for r in existing}
     next_id = max((int(r["id"]) for r in existing if r.get("id")), default=0) + 1
@@ -332,6 +343,7 @@ async def run(args: argparse.Namespace) -> int:
                     # not asked about them.
                     printed=known.keys(),
                     forecast=forecasts.get(doc["url"], frozenset()),
+                    verify_ask=verify_ask,
                 )
                 for c in found:
                     if c.dropped == TABLE_PRINTS:
@@ -365,8 +377,8 @@ async def run(args: argparse.Namespace) -> int:
         f"{stats.get('unusable', 0)} unusable facts, "
         f"{stats.get('failed', 0)} requests failed"
     )
-    if llm.usage_line(ask):
-        print(llm.usage_line(ask))
+    for line in llm.usage_lines(ask, verify_ask):
+        print(line)
     if args.dry_run:
         _print_rows(added)
     elif added:

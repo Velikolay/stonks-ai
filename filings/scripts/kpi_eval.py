@@ -79,11 +79,12 @@ import logging
 import os
 import sys
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Collection, Optional, Sequence
+from typing import Any, Collection, NamedTuple, Optional, Sequence
 
 import asyncpg
 from dotenv import load_dotenv
@@ -339,6 +340,21 @@ class Company:
     forecasts: dict[str, frozenset[tuple[str, int, Optional[int]]]]
 
 
+class Loaded(NamedTuple):
+    """A golden document read for scoring, with what its company knows."""
+
+    doc: dict[str, str]
+    row: Any
+    company: Company
+    specs: list[llm.KpiSpec]
+    published: date
+    full_text: str
+    tables: frozenset
+    covered: frozenset
+    printed: Collection[tuple] = frozenset()
+    forecast: Collection[tuple] = frozenset()
+
+
 async def company_of(conn: asyncpg.Connection, company_id: int) -> Company:
     name, aliases = await names_of(conn, company_id)
     categories = {
@@ -394,6 +410,7 @@ async def run(args: argparse.Namespace) -> int:
     store = BlobStore()
     model = args.model or os.getenv("KPI_LLM_MODEL") or ""
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
+    verify_ask = llm.verifier_ask(ask, args.base_url)
     totals: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     sliced: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     errors: dict[str, Counter[str]] = defaultdict(Counter)
@@ -402,6 +419,7 @@ async def run(args: argparse.Namespace) -> int:
     companies: dict[int, Company] = {}
     conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     try:
+        loaded = []
         for doc in documents:
             company_id = int(doc["company_id"])
             row = await conn.fetchrow(
@@ -421,10 +439,8 @@ async def run(args: argparse.Namespace) -> int:
             if company_id not in companies:
                 companies[company_id] = await company_of(conn, company_id)
             company = companies[company_id]
-            categories = company.categories
             wanted = set(doc["kpis"].split(";")) if doc["kpis"] else None
             specs = [s for s in company.specs if wanted is None or s.kpi in wanted]
-            units = {spec.kpi: spec.unit for spec in specs}
             published: date = row["published_date"]
             tables: frozenset[tuple[str, int, int]] = frozenset()
             covered: frozenset[str] = frozenset()
@@ -436,125 +452,161 @@ async def run(args: argparse.Namespace) -> int:
                 tables = table_results(company.known)
                 covered = covered_kpis(company.calendar, published, tables)
             full_text = document_text(data, row["content_type"])
+            loaded.append(
+                Loaded(
+                    doc,
+                    row,
+                    company,
+                    specs,
+                    published,
+                    full_text,
+                    tables,
+                    covered,
+                    printed,
+                    forecast,
+                )
+            )
+    finally:
+        await conn.close()
+
+    # Documents are asked about several at a time (--jobs): a hosted model
+    # answers many requests at once, and one document holds only a few.
+    # Each keeps its own counts, and all are scored in order below, so the
+    # result is the same as one at a time.
+    jobs = max(1, args.jobs)
+    gate = asyncio.Semaphore(jobs)
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(jobs))
+
+    async def ask_about(item: Loaded) -> tuple[list, dict[str, int]]:
+        counts: dict[str, int] = {}
+        async with gate:
             found = await asyncio.to_thread(
                 candidates,
                 ask,
-                company.name,
-                specs,
-                published,
-                full_text,
-                company.calendar,
-                stats,
-                tables,
-                company.series,
-                aliases=company.aliases,
+                item.company.name,
+                item.specs,
+                item.published,
+                item.full_text,
+                item.company.calendar,
+                counts,
+                item.tables,
+                item.company.series,
+                aliases=item.company.aliases,
                 verify=not args.no_verify,
-                printed=printed,
-                forecast=forecast,
+                printed=item.printed,
+                forecast=item.forecast,
+                verify_ask=verify_ask,
             )
-            shown = llm.snippets(full_text, specs, covered)
-            kept = [c for c in found if not c.dropped]
-            stocks = {spec.kpi for spec in specs if spec.aggregation == "stock"}
-            flagged = [
-                {**f, "stock": "1" if f["kpi"] in stocks else ""}
-                for f in facts_by_url.get(doc["source_url"], [])
-            ]
-            # A result a table prints is the table's: production never asks
-            # for it, or drops it before the verifier. So is guidance the
-            # document's own forecast column prints.
-            facts = [f for f in flagged if not _excluded(f, covered, printed, forecast)]
-            right, wrong, missed = score(kept, facts)
-            why_missed = [
-                missed_kind(f, found, shown, units.get(f["kpi"]) == "percent")
-                for f in missed
-            ]
-            url = doc["source_url"]
-            doc_type = f"type: {row['document_type']}"
-            slices: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
-            for c in kept:
-                group = group_of(c.proposal.kpi, c.proposal.kind, categories)
-                slices[group]["kept"] += 1
-                slices[group]["wrong"] += c in wrong
-                if corroborated(c, company.known):
-                    slices[group]["auto"] += 1
-                    slices[group]["auto_wrong"] += c in wrong
-            for c in wrong:
+        return found, counts
+
+    answered = await asyncio.gather(*(ask_about(item) for item in loaded))
+    for item, (found, counts) in zip(loaded, answered):
+        doc, row, company, specs = item.doc, item.row, item.company, item.specs
+        covered, printed, forecast = item.covered, item.printed, item.forecast
+        categories = company.categories
+        units = {spec.kpi: spec.unit for spec in specs}
+        for name, n in counts.items():
+            stats[name] = stats.get(name, 0) + n
+        kept = [c for c in found if not c.dropped]
+        stocks = {spec.kpi for spec in specs if spec.aggregation == "stock"}
+        flagged = [
+            {**f, "stock": "1" if f["kpi"] in stocks else ""}
+            for f in facts_by_url.get(doc["source_url"], [])
+        ]
+        # A result a table prints is the table's: production never asks
+        # for it, or drops it before the verifier. So is guidance the
+        # document's own forecast column prints.
+        facts = [f for f in flagged if not _excluded(f, covered, printed, forecast)]
+        right, wrong, missed = score(kept, facts)
+        # What the model was shown, read only to tell why a fact was missed.
+        shown = llm.snippets(item.full_text, specs, covered) if missed else []
+        why_missed = [
+            missed_kind(f, found, shown, units.get(f["kpi"]) == "percent")
+            for f in missed
+        ]
+        url = doc["source_url"]
+        doc_type = f"type: {row['document_type']}"
+        slices: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
+        for c in kept:
+            group = group_of(c.proposal.kpi, c.proposal.kind, categories)
+            slices[group]["kept"] += 1
+            slices[group]["wrong"] += c in wrong
+            if corroborated(c, company.known):
+                slices[group]["auto"] += 1
+                slices[group]["auto_wrong"] += c in wrong
+        for c in wrong:
+            p = c.proposal
+            kind = wrong_kind(c, facts)
+            errors[doc["split"]][f"wrong: {kind}"] += 1
+            outcomes.append(
+                {
+                    "url": url,
+                    "key": _key(p.kpi, p.kind, p.fiscal_year, period_of(c), _amount(c)),
+                    "status": f"wrong: {kind}",
+                    "group": group_of(p.kpi, p.kind, categories),
+                    "type": row["document_type"],
+                }
+            )
+        for f in facts:
+            if f.get("optional"):
+                continue
+            key = _key(
+                f["kpi"], f["kind"], f["fiscal_year"], f["period"], _fact_amount(f)
+            )
+            status = "right"
+            group = group_of(f["kpi"], f["kind"], categories)
+            slices[group]["golden"] += 1
+            if f in missed:
+                kind = why_missed[missed.index(f)]
+                errors[doc["split"]][f"missed: {kind.split(':')[0]}"] += 1
+                status = f"missed: {kind}"
+                slices[group]["unshown"] += kind == "not shown"
+            else:
+                slices[group]["right"] += 1
+            outcomes.append(
+                {
+                    "url": url,
+                    "key": key,
+                    "status": status,
+                    "group": group,
+                    "type": row["document_type"],
+                }
+            )
+        for key in (doc["set"], f"ALL {doc['split']}", "ALL"):
+            t = totals[key]
+            t["documents"] += 1
+            t["proposed"] += len(found)
+            t["kept"] += len(kept)
+            t["wrong"] += len(wrong)
+            t["right"] += right
+            t["golden"] += right + len(missed)
+        sliced[doc_type]["documents"] += 1
+        for group, counts in slices.items():
+            names = [group, doc_type]
+            if group != "GAAP results":
+                names.append("all but GAAP results")
+            for name in names:
+                for field, n in counts.items():
+                    sliced[name][field] += n
+        if args.verbose:
+            print(f"\n{row['published_date']} {doc['set']} {url}")
+            for c in found:
                 p = c.proposal
-                kind = wrong_kind(c, facts)
-                errors[doc["split"]][f"wrong: {kind}"] += 1
-                outcomes.append(
-                    {
-                        "url": url,
-                        "key": _key(
-                            p.kpi, p.kind, p.fiscal_year, period_of(c), _amount(c)
-                        ),
-                        "status": f"wrong: {kind}",
-                        "group": group_of(p.kpi, p.kind, categories),
-                        "type": row["document_type"],
-                    }
+                mark = (
+                    f"DROP {c.dropped}"
+                    if c.dropped
+                    else (f"WRONG: {wrong_kind(c, facts)}" if c in wrong else "ok")
                 )
-            for f in facts:
-                if f.get("optional"):
-                    continue
-                key = _key(
-                    f["kpi"], f["kind"], f["fiscal_year"], f["period"], _fact_amount(f)
+                amount = _amount(c) if not c.dropped else str(p.value or p.low)
+                print(
+                    f"   [{mark}] {p.kind} {p.kpi} FY{p.fiscal_year} "
+                    f'{period_of(c)} {amount} <{p.measure}> "{p.quote[:100]}"'
                 )
-                status = "right"
-                group = group_of(f["kpi"], f["kind"], categories)
-                slices[group]["golden"] += 1
-                if f in missed:
-                    kind = why_missed[missed.index(f)]
-                    errors[doc["split"]][f"missed: {kind.split(':')[0]}"] += 1
-                    status = f"missed: {kind}"
-                    slices[group]["unshown"] += kind == "not shown"
-                else:
-                    slices[group]["right"] += 1
-                outcomes.append(
-                    {
-                        "url": url,
-                        "key": key,
-                        "status": status,
-                        "group": group,
-                        "type": row["document_type"],
-                    }
+            for f, kind in zip(missed, why_missed):
+                print(
+                    f"   [MISSED: {kind}] {f['kind']} {f['kpi']} "
+                    f"FY{f['fiscal_year']} {f['period']} {_fact_amount(f)}"
                 )
-            for key in (doc["set"], f"ALL {doc['split']}", "ALL"):
-                t = totals[key]
-                t["documents"] += 1
-                t["proposed"] += len(found)
-                t["kept"] += len(kept)
-                t["wrong"] += len(wrong)
-                t["right"] += right
-                t["golden"] += right + len(missed)
-            sliced[doc_type]["documents"] += 1
-            for group, counts in slices.items():
-                names = [group, doc_type]
-                if group != "GAAP results":
-                    names.append("all but GAAP results")
-                for name in names:
-                    for field, n in counts.items():
-                        sliced[name][field] += n
-            if args.verbose:
-                print(f"\n{row['published_date']} {doc['set']} {url}")
-                for c in found:
-                    p = c.proposal
-                    mark = (
-                        f"DROP {c.dropped}"
-                        if c.dropped
-                        else (f"WRONG: {wrong_kind(c, facts)}" if c in wrong else "ok")
-                    )
-                    amount = _amount(c) if not c.dropped else str(p.value or p.low)
-                    print(
-                        f"   [{mark}] {p.kind} {p.kpi} FY{p.fiscal_year} "
-                        f'{period_of(c)} {amount} <{p.measure}> "{p.quote[:100]}"'
-                    )
-                for f, kind in zip(missed, why_missed):
-                    print(
-                        f"   [MISSED: {kind}] {f['kind']} {f['kpi']} "
-                        f"FY{f['fiscal_year']} {f['period']} {_fact_amount(f)}"
-                    )
-    finally:
-        await conn.close()
 
     examples = os.getenv("KPI_LLM_EXAMPLES") or llm.EXAMPLES_CSV.name
     mode = "production" if args.production else "model only"
@@ -574,8 +626,8 @@ async def run(args: argparse.Namespace) -> int:
         )
     else:
         print(f"all {ask.hits} answers from the cache (no timing)")
-    if llm.usage_line(ask):
-        print(llm.usage_line(ask))
+    for line in llm.usage_lines(ask, verify_ask):
+        print(line)
     print(
         f"{'set':<22}{'docs':>5}{'proposed':>9}{'kept':>6}{'right':>6}"
         f"{'wrong':>6}{'golden':>7}{'precision':>10}{'recall':>8}"
@@ -656,6 +708,13 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--no-verify",
         action="store_true",
         help="Skip the second question about each kept proposal",
+    )
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=int(os.getenv("KPI_EVAL_JOBS") or 1),
+        help="Documents asked about at once (KPI_EVAL_JOBS); each also sends "
+        "KPI_LLM_PARALLEL requests at once",
     )
     parser.add_argument("--out", help="Save this run's outcome, fact by fact")
     parser.add_argument("--base", help="An earlier --out file to compare with")

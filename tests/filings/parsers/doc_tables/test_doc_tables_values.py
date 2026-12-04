@@ -89,3 +89,31 @@ def test_a_dash_percentage_is_zero(text):
     parsed = parse_value(text)
     assert parsed is not None
     assert (parsed.value, parsed.unit) == (Decimal("0"), "percent")
+
+
+@pytest.mark.parametrize(
+    "text, value, unit, currency, scale",
+    [
+        # An outlook table prints a range in one cell: its low end is the
+        # cell's value, and the guidance stage reads both ends from the text.
+        ("42.5% - 43.5%", Decimal("42.5"), "percent", None, None),
+        ("$285 - $295 million", Decimal("285"), None, "usd", Decimal(10**6)),
+        ("$7.20 to $7.40", Decimal("7.20"), None, "usd", None),
+        ("71.0% – 72.0%", Decimal("71.0"), "percent", None, None),
+        ("~$1.11 billion", Decimal("1.11"), None, "usd", Decimal(10**9)),
+        ("$(20) - $0", Decimal("-20"), None, "usd", None),
+    ],
+)
+def test_a_range_reads_as_its_low_end(text, value, unit, currency, scale):
+    parsed = parse_value(text)
+    assert (parsed.value, parsed.unit, parsed.currency, parsed.scale) == (
+        value,
+        unit,
+        currency,
+        scale,
+    )
+
+
+@pytest.mark.parametrize("text", ["2024 - 2025", "3 - 1", "Up 3% to 6%", "5% - $7"])
+def test_what_is_no_range_stays_text(text):
+    assert parse_value(text) is None

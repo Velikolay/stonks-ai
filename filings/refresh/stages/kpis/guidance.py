@@ -13,7 +13,9 @@ result was first published, or the last issue of all while no result exists.
 
 from __future__ import annotations
 
+import re
 from datetime import date
+from decimal import Decimal
 from typing import Any, Optional
 
 import polars as pl
@@ -84,28 +86,128 @@ def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
     return out
 
 
+#: A scale word printed on a range's end.
+_SCALES = {
+    "thousand": Decimal(10**3),
+    "million": Decimal(10**6),
+    "billion": Decimal(10**9),
+    "bn": Decimal(10**9),
+    "trillion": Decimal(10**12),
+}
+_SCALE = "(?:" + "|".join(_SCALES) + ")"
+#: A range printed in one cell: "7.4% to 8.4%", "$305 - $315 million",
+#: "$285 million - $295 million", "$950 million to $1.1 billion".
+_RANGE = re.compile(
+    rf"(?P<low>\d[\d,]*(?:\.\d+)?)\s*%?\s*(?P<low_scale>{_SCALE})?\s*"
+    r"(?:to|-|–|—)\s*[$€£¥]?\s*"
+    rf"(?P<high>\d[\d,]*(?:\.\d+)?)\s*(?P<high_scale>{_SCALE})?",
+    re.I,
+)
+
+
+def _range(raw: str, value: Any, printed: Any) -> tuple[Any, Any]:
+    """The low and high of a cell that prints a range, scaled as its value
+    is, else (None, None). An end with a scale word of its own is scaled by
+    it: "$950 million to $1.1 billion" is 950 million to 1.1 billion."""
+    match = _RANGE.search(raw or "")
+    if not match or value is None or not printed:
+        return None, None
+    low, high = (Decimal(match.group(g).replace(",", "")) for g in ("low", "high"))
+    if Decimal(str(printed)) != low:
+        return None, None
+    factor = Decimal(str(value)) / Decimal(str(printed))
+    low_scale, high_scale = (
+        _SCALES.get((match.group(g) or "").lower()) for g in ("low_scale", "high_scale")
+    )
+    high_factor = factor
+    if low_scale and high_scale:
+        high_factor = factor * high_scale / low_scale
+    ends = (low * factor, high * high_factor)
+    if abs(ends[0]) > abs(ends[1]):
+        return None, None
+    # A weight of -1 turns the ends around: "-285 to -295" is -295 to -285.
+    return min(ends), max(ends)
+
+
+def _rescaled(issue: dict[str, Any], actual: Any) -> dict[str, Any]:
+    """A table's amount set a thousand times off its result, rescaled.
+
+    An outlook table placed among reconciliations in thousands takes their
+    scale though it prints millions (NVIDIA's "Non-GAAP operating expenses
+    $416" for $416 million): a forecast cannot miss its result a
+    thousandfold.
+    """
+    figure = issue["value"] if issue["value"] is not None else issue["low"]
+    if not actual or not figure:
+        return issue
+    ratio = abs(Decimal(str(actual)) / Decimal(str(figure)))
+    for factor in (Decimal(1000), Decimal("0.001")):
+        if factor / 2 <= ratio <= factor * 2:
+            return {
+                **issue,
+                **{
+                    k: issue[k] * factor
+                    for k in ("value", "low", "high")
+                    if issue[k] is not None
+                },
+            }
+    return issue
+
+
 def _table_issues(data: CompanyData, defs: pl.DataFrame) -> list[dict[str, Any]]:
-    """Forecast cells of mapped tables, as guidance issues."""
+    """Forecast cells of mapped tables, as guidance issues.
+
+    An outlook table's Low and High columns are one issue, a range, and so
+    is a cell that prints one ("7.4% to 8.4%").
+    """
     cells = table_rows(data, defs, forecast=True)
     if cells.is_empty():
         return []
+    issues: dict[tuple, dict[str, Any]] = {}
+    for r in cells.sort("document_fact_id").iter_rows(named=True):
+        end = r.get("_bound") or ""
+        quarter = None if r["period_months"] == 12 else r["fiscal_quarter"]
+        key = (
+            (
+                r["source_url"],
+                r.get("table_index"),
+                r.get("row_index"),
+                r["kpi"],
+                r["fiscal_year"],
+                quarter,
+            )
+            if end
+            else (r["document_fact_id"],)
+        )
+        issue = issues.setdefault(
+            key,
+            {
+                "id": f"kpi-guidance-table|{r['document_fact_id']}",
+                "kpi": r["kpi"],
+                "axis": r["axis"],
+                "member": r["member"],
+                "fiscal_year": r["fiscal_year"],
+                "fiscal_quarter": quarter,
+                "issued_date": r["published_date"],
+                "low": None,
+                "high": None,
+                "value": None,
+                "source_url": r["source_url"],
+                "quote": r["source_quote"],
+                "source": "table",
+            },
+        )
+        if end:
+            issue[end] = r["value"]
+            if end == "high":
+                issue["quote"] = f"{issue['quote']} | {r['raw_text']}"
+        else:
+            low, high = _range(r["raw_text"], r["value"], r.get("_printed"))
+            issue.update(
+                low=low, high=high, value=None if low is not None else r["value"]
+            )
     return [
-        {
-            "id": f"kpi-guidance-table|{r['document_fact_id']}",
-            "kpi": r["kpi"],
-            "axis": r["axis"],
-            "member": r["member"],
-            "fiscal_year": r["fiscal_year"],
-            "fiscal_quarter": None if r["period_months"] == 12 else r["fiscal_quarter"],
-            "issued_date": r["published_date"],
-            "low": None,
-            "high": None,
-            "value": r["value"],
-            "source_url": r["source_url"],
-            "quote": r["source_quote"],
-            "source": "table",
-        }
-        for r in cells.sort("document_fact_id").iter_rows(named=True)
+        i for i in issues.values() if i["value"] is not None or i["low"] is not None
     ]
 
 
@@ -161,6 +263,8 @@ def run(data: CompanyData) -> pl.DataFrame:
             r["fiscal_quarter"],
         )
         actual, published = actuals.get(key, (None, None))
+        if r["source"] == "table" and meta[r["kpi"]]["unit"] == "usd":
+            r = _rescaled(r, actual)
         rows.append(
             {
                 "id": positive_hash(r["id"]),
