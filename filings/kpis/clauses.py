@@ -351,6 +351,7 @@ _BULLET_REACH = 400
 HEADING_WORDS = frozenset(
     """
     results highlights financial financials summary outlook overview guidance
+    table contents
     business performance continued key metrics operating information selected
     and of for the update recent developments other operational corporate
     company consolidated quarterly annual statements statement data platform
@@ -407,6 +408,17 @@ def _starts_section(seg: str, heading: str) -> bool:
     return not before or before[-1] in ".!?:"
 
 
+#: A period that ends an abbreviation, not a sentence: "Walmart U.S.".
+_ABBREVIATION_END = re.compile(r"(?:\b[A-Z]\.){2,}$|\b(?:Inc|Corp|Co|Ltd)\.$")
+
+
+def _own_short_line(seg: str, heading: str) -> bool:
+    """The heading is a short line of its own: "Sam's Club U.S." between a
+    segment's table and its bullets, which no title is."""
+    before = seg[: len(seg) - len(heading)]
+    return len(heading.split()) <= 4 and before.rstrip(" \t").endswith("\n")
+
+
 def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
     """The heading and the bullet a quoted sentence sits in."""
     pos = full_text.find(quote)
@@ -438,10 +450,16 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         if above:
             heading = above
             break
-        if not seg or seg[-1] in ".!?;:%)" or seg[-1].isdigit():
+        ends = seg[-1:] in tuple(".!?;:%)") and not _ABBREVIATION_END.search(seg)
+        if not seg or ends or seg[-1].isdigit():
             continue
         heading = _heading_run(seg)
-        if heading and passed and not _starts_section(seg, heading):
+        if (
+            heading
+            and passed
+            and not _starts_section(seg, heading)
+            and not _own_short_line(seg, heading)
+        ):
             # Past a run of bullets, a capitalized tail is more often the
             # document's title ("... Announces Third Quarter Fiscal Year
             # 2026 Financial Results and Quarterly Dividend") than a heading.
@@ -870,10 +888,25 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     return None
 
 
+_MONTH_BEFORE = re.compile(
+    r"\b(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+$", re.I
+)
+_DAY_BEFORE = re.compile(r"\b\d{1,2},\s*$")
+
+
+def _is_date(quote: str, start: int, end: int) -> bool:
+    """The number at ``start:end`` is a date's day or year: "March 31, 2015"."""
+    head = quote[max(0, start - 12) : start]
+    return bool(_MONTH_BEFORE.search(head) or _DAY_BEFORE.search(head))
+
+
 def _growth_basis_at(quote: str, spans: list, at: int) -> str:
     """``sequential``, ``organic``, ``both`` or ``reported``: the basis the
     words around the number at ``at`` give it."""
-    before = [e for s, e, n, _ in spans if e <= at]
+    # A date's day and year are no figure: "growth, on a constant dollar
+    # basis, for the three months ended March 31, 2015, was 11%" keeps the
+    # basis named with the KPI.
+    before = [e for s, e, n, _ in spans if e <= at and not _is_date(quote, s, e)]
     # A range's far end is the same figure's: in "7% to 8% range on a
     # constant dollar basis" the basis follows the 8.
     here = next((e for s, e, n, _ in spans if s == at), at)
@@ -1280,8 +1313,27 @@ def another_kpis(
             # total": the word printed on the number tells the two apart.
             continue
         if other.pattern and other.matches(phrase):
+            if _variant_named_apart(proposal.quote, spec, other):
+                continue
             return f'the number is {other.label}: "{phrase.strip()}"'
     return None
+
+
+def _variant_named_apart(quote: str, spec: llm.KpiSpec, other: llm.KpiSpec) -> bool:
+    """The KPI is the other's variant, and the sentence names what sets it apart.
+
+    "In US dollars, third quarter revenue was $17.28 billion" is Revenue
+    (US$): the sentence names the currency apart from "revenue". A mention
+    of the KPI that holds the other's name ("advertising revenue") names
+    the other as much as this one, so it sets nothing apart.
+    """
+    mine, theirs = _label_words(spec.label), _label_words(other.label)
+    if not theirs or not theirs < mine or not spec.pattern:
+        return False
+    others = other.spans(quote)
+    return any(
+        not any(a < e and s < b for a, b in others) for s, e in spec.spans(quote)
+    )
 
 
 def narrower_kpi(

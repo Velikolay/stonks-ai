@@ -159,6 +159,15 @@ examples to confirm and extend (never a list to copy).
   keyed `organic_*`: the basis check drops a constant-currency figure for any
   other key, so Visa's headline growth rates were all dropped until they
   became `organic_payments_volume_growth` and the cross-border pair.
+- Adding words to a label is not free. Relabelling Netflix's ARM growth as
+  "Streaming ARM (ARPU, ASP) Growth" and Tesla's deliveries with their model
+  names fixed four facts each and broke five and nine on dev: the new words
+  drew per-model and per-region figures. Add a printed word to a label only
+  where a check drops right facts for its absence, and measure it.
+- A company key that takes over words of a global key (ASML's system backlog
+  against the global RPO's "backlog") needs a company row of the global key
+  without those words, with its label and description unchanged so the
+  prompt stays the same.
 - A KPI that is a part by definition (EUV bookings, U.S. commercial revenue,
   Loan Platform originations) is fine as one key: the verifier's "a part of
   total ..." is not an objection when every word of the KPI's label is in

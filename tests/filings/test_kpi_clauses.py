@@ -397,6 +397,29 @@ def test_a_bullet_under_a_segment_heading_is_a_part():
     assert 'heading "Mobility"' in _in_text(REVENUE, text, quote, "4.9")
 
 
+def test_a_short_heading_on_its_own_line_after_a_table_is_a_heading():
+    from filings.kpis.clauses import setting
+
+    # The segment's table ends in "(15.8%)", its heading "Zentra Club U.S." on
+    # its own line ends in an abbreviation's period, and its bullets follow.
+    text = (
+        "Operating income $0.5 $0.7 $(0.1) (15.8%)\n"
+        "Zentra Club U.S.\n"
+        "•Comp sales driven by transactions and unit volumes\n"
+        "•eCommerce sales up 31% with strong growth in pickup & delivery\n"
+    )
+    quote = "•eCommerce sales up 31% with strong growth in pickup & delivery"
+    assert setting(text, quote).heading == "Zentra Club U.S."
+    # A filing's page link on its own line names no part.
+    text = (
+        "Operating income $0.5 $0.7 $(0.1) (15.8%)\n"
+        "Table of Contents\n"
+        "•Revenues were $12.3 billion, an increase of 23%\n"
+    )
+    quote = "•Revenues were $12.3 billion, an increase of 23%"
+    assert _in_text(REVENUE, text, quote, "12.3") is None
+
+
 def test_a_colon_that_names_the_part_makes_it_one():
     quote = "•Revenue of $4.9 billion: Mobility Revenue grew 38% YoY and 13% QoQ."
     assert "Mobility" in _why(REVENUE, quote, "4.9")
@@ -434,6 +457,47 @@ def test_a_non_gaap_section_names_its_sentences():
     sentence = "Net income was $152 million, or $0.61 per diluted share."
     assert llm.names_kpi(ng_net, sentence, llm.section_basis(text, text.find(sentence)))
     assert not llm.names_kpi(ng_net, sentence, "")
+
+
+def test_a_variant_named_apart_in_the_sentence_keeps_its_figure():
+    usd = llm.KpiSpec(
+        "revenue_usd",
+        "Revenue (US$)",
+        "usd",
+        "flow",
+        pattern=r"in us dollars|revenue.{0,60}\bus\$|\bus\$.{0,40}revenue",
+    )
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern=r"revenues?")
+    quote = "In US dollars, third quarter revenue was $12.40 billion."
+    assert problem(_fact(quote, "12.40"), usd, "Acme", [usd, revenue]) is None
+    # A mention of the variant that holds the other's name names that one:
+    # total revenue's figure is not advertising revenue's.
+    ads = llm.KpiSpec(
+        "advertising_revenue",
+        "Advertising Revenue",
+        "usd",
+        "flow",
+        pattern=r"advertising revenue",
+    )
+    quote = "Advertising revenue rose, and total revenue was $12.40 billion."
+    assert problem(_fact(quote, "12.40"), ads, "Acme", [ads, revenue])
+
+
+def test_a_date_does_not_cut_off_the_basis_named_with_the_kpi():
+    # The basis set off after the KPI's name holds across the period's date.
+    quote = (
+        "Payments volume growth, on a constant dollar basis, for the three months "
+        "ended March 31, 2031, was 11% over the prior year."
+    )
+    volume = llm.KpiSpec(
+        "organic_payments_volume_growth",
+        "Payments Volume Growth (Constant Dollar)",
+        "percent",
+        "rate",
+        pattern=r"payments volume",
+    )
+    fact = _fact(quote, "11", "units")
+    assert problem(fact, volume, "Acme", [volume]) is None
 
 
 def test_a_basis_printed_after_the_number_is_its_own():
