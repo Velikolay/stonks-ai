@@ -168,6 +168,12 @@ examples to confirm and extend (never a list to copy).
   against the global RPO's "backlog") needs a company row of the global key
   without those words, with its label and description unchanged so the
   prompt stays the same.
+- A KPI the company prints only per segment in prose (Walmart's comparable
+  sales, transactions and average ticket: "Walmart U.S. comp sales ...")
+  is table-only for that company: leave `quote_pattern` empty. The model
+  cannot put a prose figure on a member, and the golden set labels segment
+  figures as parts, so every figure it keeps is wrong. Removing them took
+  test production precision from 93.7% to 94.5%.
 - A KPI that is a part by definition (EUV bookings, U.S. commercial revenue,
   Loan Platform originations) is fine as one key: the verifier's "a part of
   total ..." is not an objection when every word of the KPI's label is in

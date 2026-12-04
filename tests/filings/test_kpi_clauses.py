@@ -527,6 +527,30 @@ def test_a_date_does_not_cut_off_the_basis_named_with_the_kpi():
     assert problem(fact, volume, "Acme", [volume]) is None
 
 
+def test_a_basis_in_a_closed_parenthesis_is_its_own_figures():
+    growth = llm.KpiSpec(
+        "azure_revenue_growth",
+        "Azure Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"azure",
+    )
+    quote = (
+        "Server revenue increased 30% (up 32% in constant currency) driven by "
+        "Azure revenue growth of 62%."
+    )
+    assert _why(growth, quote, "62") is None
+    organic = llm.KpiSpec(
+        "organic_revenue_growth",
+        "Organic Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"revenue",
+    )
+    quote = "Revenue (in constant currency) increased 8% from the prior year."
+    assert _why(organic, quote, "8") is None
+
+
 def test_a_basis_printed_after_the_number_is_its_own():
     quote = "•Revenue was $20.5 billion GAAP, and $22.1 billion non-GAAP"
     assert _why(REVENUE, quote, "20.5") is None

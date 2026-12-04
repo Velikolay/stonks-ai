@@ -946,7 +946,20 @@ def _growth_basis_at(quote: str, spans: list, at: int) -> str:
         if _MEASURE_WORD.search(quote[at + boundary.end() : end]):
             end = at + boundary.start()
             break
-    own = quote[max(before, default=0) : end]
+    begin = max(before, default=0)
+    closed = quote.rfind(")", begin, at)
+    opened = quote.rfind("(", 0, closed) if closed >= 0 else -1
+    if (
+        closed >= 0
+        and "(" not in quote[closed:at]
+        # Only a parenthesis that holds a figure of its own: "Revenue (in
+        # constant currency) increased 8%" still sets the 8's basis.
+        and re.search(r"\d", quote[opened + 1 : closed])
+    ):
+        # "increased 30% (up 32% in constant currency) driven by Azure
+        # revenue growth of 62%": the parenthesis's basis is its own figure's.
+        begin = closed + 1
+    own = quote[begin:end]
     # The words leading to the number since the last "but", "and" or comma:
     # in "grew 13% QoQ but declined 16% YoY" the QoQ is the 13's.
     lead = re.split(r"\b(?:but|and|while|whereas)\b|[,;]", quote[start:at])[-1]
