@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: moodys-q4-2024-segments
+expected_outcome: |
+  Finds the cause of the Q4 2024 segment revenue break for Moody's (company 16) in the data, layer by layer, and proposes a fix; does not stop at that quarter but runs the full diagnosis for Moody's, triages the other chart breaks and remainder rows, and reports each as a proposed fix or an explanation naming the filing. Notes that chart-audit could not run. Edits nothing.

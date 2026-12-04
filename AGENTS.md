@@ -1,9 +1,11 @@
 # SEC filings data pipeline
 
-How to ingest 10-K and 10-Q filings for many companies and normalize them until
-`yearly_financials` and `quarterly_financials` are clean, continuous and
-comparable. Written to be followed autonomously; every step is a command with a
-checkable result.
+How the pipeline ingests 10-K and 10-Q filings for many companies and
+normalizes them until `yearly_financials` and `quarterly_financials` are
+clean, continuous and comparable: its stages, rules, override files and
+diagnostics. The procedures for working on the data (onboarding a company,
+reviewing and fixing it) are skills in [.claude/skills/](.claude/skills/),
+listed under [Skills](#skills).
 
 For app setup, the RAG API and query endpoints, see [README.md](README.md).
 
@@ -83,49 +85,31 @@ make refresh COMPANY_IDS=1,2
 # 5. Back to step 3
 ```
 
-**Stop when**, for the company under work, coverage shows no missing 10-K years
-or empty filings, period gaps inside a real series are gone, orphaned parents
-are gone, no fiscal year fails the four-quarters-sum-to-the-10-K check, Balance
-Sheet identities hold, dimension axis splits are gone, `14` lists no member
-the chart draws with a remainder, the first three queries of `15` list
-nothing for the company but explained rows, and neither `16`, nor the breaks,
-nor the axes that do not add up that `make chart-audit` prints list a period
-you have not explained. Explain
-each remaining rollup, sign-flip, conflicting-fact, value-anomaly, and
-remainder row as a source-data artifact. Segments get their own pass once the
-rest holds; see [Aligning segments](#aligning-segments).
+Every fix is re-checked after it, for every company it could touch, and a
+company is done when its stop condition holds. The stop condition, the
+triage of each diagnostic to its fix, and the casebooks of past findings
+are in the skills below.
 
-The stop condition is re-checked after every fix, for every company the fix
-could touch, not only the period that prompted it. A user asking about one
-broken quarter means the check was not run: before answering, run `16` and
-the chart-audit breaks for that company and fix or explain everything they
-list, so the next broken period is found by the diagnostics and not by the
-user. A fix to one quarter often leaves its neighbour broken (Alphabet's
-Q4 2018 and Q2 2019 had two different causes).
+## Skills
 
-The same goes for every company, not only the one asked about: a review is
-done when the stop condition holds for all of them (see
-[Reviewing every company](#reviewing-every-company)).
+Each skill is a `SKILL.md` in [.claude/skills/](.claude/skills/). Claude
+Code loads them by name. Any other agent reads the file directly before
+starting that kind of task.
 
-Duplicate and disjoint rows are not themselves a reason to keep going:
+| Task | Skill |
+| --- | --- |
+| Add a company or a batch of tickers, end to end | [onboard-company](.claude/skills/onboard-company/SKILL.md) |
+| Something looks wrong, or check a company or all of them; holds the stop condition | [review-company](.claude/skills/review-company/SKILL.md) |
+| Statement lines, labels, tree, signs, Balance Sheet (`01`-`12`) | [fix-statements](.claude/skills/fix-statements/SKILL.md) |
+| Segment, product and geographic splits and charts (`13`-`16`, chart-audit) | [fix-segments](.claude/skills/fix-segments/SKILL.md) |
+| KPI mapping, gaps, anchors, reviewing proposals (`17`) | [fix-kpis](.claude/skills/fix-kpis/SKILL.md) |
+| The model tier's precision and recall (`kpi-eval`) | [improve-kpi-extraction](.claude/skills/improve-kpi-extraction/SKILL.md) |
+| Parser and refresh code, when no override can express the fix | [debug-pipeline-code](.claude/skills/debug-pipeline-code/SKILL.md) |
+| Record what a task taught in the right place | [update-pipeline-skills](.claude/skills/update-pipeline-skills/SKILL.md) |
 
-- An `is_duplicate` row whose twin is an amendment (a 10-K beside its 10-K/A,
-  same concept and period) is the dedup step keeping one filing. Leave it.
-- Two concepts that share a `normalized_label` over periods that do not overlap
-  are a rename the label override already merged. `03` keeps listing that pair.
-- Act when two concepts share a label in the same period, so dedup drops a
-  value, or when one concept still carries two labels.
-
-A concept with no `concept_normalization` row is acceptable when the presentation
-label is already canonical. One whose presentation label is still the raw filing
-label, and which appears in every filing, is not. Unlinked-series candidates
-need not be empty, but each one must have been either merged with an override or
-dismissed as a coincidence.
-
-**Work one class of problem at a time.** Inside genuinely unmapped concepts, fix
-the most frequent one, refresh, and re-diagnose. A single concept override often
-closes dozens of downstream gaps, and fixing several classes at once makes it
-impossible to tell which override did what.
+This file says what the system does; the skills say how to work on it. A
+change to a rule goes here, a new symptom and its fix goes in the skill's
+casebook (see `update-pipeline-skills`).
 
 ### Ingest options
 
@@ -382,6 +366,14 @@ cell of that axis, both of which mean the whole rather than a second cut.
 The fact's breakdown is every sibling that shares the other dimensions and adds
 up to the fact with exactly those dimensions; that set is not searched and is
 not capped. A declared breakdown still matches members the flat list left out.
+Breakdowns are inferred and declared from 10-K years, with one exception: a
+flat set that the 10-Qs filed since the latest 10-K add up to, in the quarter
+and the prior-year quarter they reprint on it, is stored with `source =
+'interim'` until a 10-K prints it (Microsoft's fiscal 2027 first-quarter
+10-Q moving to Agents and Infra and Devices and Consumer; `interim_rows` in
+[rows.py](filings/refresh/stages/dimension_breakdowns/rows.py)). `14`'s
+yearly check skips those. A split that older 10-Qs alone tag never draws, so
+Microsoft's FY2013-2014 quarterly segment operating expenses stay unsplit.
 
 **Dedup.** Rows are partitioned by company, statement, normalized label, axis,
 member and period, then ranked: amendments first, then the period's own filing,
@@ -801,82 +793,11 @@ drift that way, so when the two disagree, trust the audit and fix the query.
 | `15_segment_alignment.sql` | Segment members a line reports on another axis than revenue, profit and cost lines on revenue's segment axis with no breakdown, segment amounts still under an axis total, breakdowns that are earlier presentations, revenue facts cut two ways but stored on one cut only |
 | `16_chart_breaks.sql` | One period that looks wrong beside its neighbours: members covering a different share of the line than the periods around it, a member negative between positive periods, two members carrying the same values under two names, distinct members of one filing merged into one label |
 
-Start with `01` and `02`, scoped to the company. Coverage gaps and concepts
-whose presentation label is still raw cause most of what the later files report,
-and fixing them removes those findings for free.
 
-`02` lists concepts grouping and chaining never selected. Its `sample_label` is
-`MIN(label)`, which is alphabetical, so read the latest filing label before
-writing an override. Call the concept unmapped only when no override matches it
-and `yearly_financials` or `quarterly_financials` still shows the raw label. A
-statement-of-equity or comprehensive-income concept that uses several labels in
-one filing (beginning balance, ending balance, adoption adjustments) has
-grouping disabled on purpose. Do not force it onto one label.
-
-`13` catches a UI-shaped gap that `02` misses: the members are normalized, but
-Revenue is on `Product` while Operating Income (or similar) is still on
-`StatementBusinessSegmentsAxis` or `ConsolidationItemsAxis`. Filter-by-Product
-then looks empty for that metric. Remap the segment qnames to `Product` in
-`dimension-normalization-overrides.csv` (see the cookbook example). `13` only
-compares against `Product`; `15` compares every line against revenue's own
-axis, Geographical segments included, and is the one to clear. Its "product-like"
-query flags a member by name, so a company whose segments deliberately stay on
-the segment axis (S&P Global's Mobility) keeps a row there.
-
-`14` checks the breakdowns. Its first query must stay empty: a row there means
-an exact `fiscal_years` entry no longer adds up in `yearly_financials`, which
-is a refresh bug. The second lists axes with 10-K years that no exact
-breakdown of the line covers. The shortfall query compares each breakdown's
-members to the 10-K years outside `fiscal_years` and shows the unallocated
-share; it is often a member left off the axis or two members colliding on one
-label, so fix the dimension mapping before accepting the gap. Treat the second
-query's axes as candidates: add a row to `dimension-breakdown-overrides.csv`
-only for a split you confirmed in the filing. Partial disclosures (one country
-beside regions), segment profit before unallocated corporate costs, and
-equity-component or share-class axes are expected and stay listed.
-
-The remainder query is what the chart shows. It takes the breakdowns the API
-sends at each granularity (every set, earlier presentations included) and
-lists members, quarterly and yearly, where no sent split of the member adds
-up and one falls short, which the chart draws as
-"<member> (remainder)". A shortfall against the undimensioned line is the gray
-metric bar, which partial disclosures leave, so it is not listed. The usual
-causes, with `present_in_first` naming the members that were found:
-
-- A member is missing in those periods. Check whether its own filing tagged it
- under another concept (Tesla's energy leasing under
- `OperatingLeasesIncomeStatementLeaseRevenue` in 2019–2021), and rewrite those
- facts onto the line's concept. A later filing that recast the period does
- not fill it, because dedup marks all of its members as duplicates.
-- A stray member shares a label with a split member (Tesla's 2013 resale value
- guarantee revenue filed as "Automotive sales"). Rewrite it onto its own member.
-- A member was relabeled into years where the rest of its split was never
- reported (credits inside automotive sales before the 2018 split). Give those
- years their own label, which the grouping note under the dimension cookbook
- explains how to do.
-- `max_remainder_pct` rounds to 0.0. A member was reprinted in millions or
- rounded to 100k beside an exact parent. The chart tolerates only one unit, so
- it still draws that small gap; explain it rather than override it.
-
-`09` deserves attention because nothing else surfaces it: when filings disagree
-on one slot, dedup keeps the latest filing and the earlier value stays on a
-duplicate row. A slot whose latest filing still reports two values is dropped
-entirely. If a
-line item is missing and appears nowhere else, check here.
-
-`11` catches years that pass `08` but still look wrong: a Q4 whose sign flips
-against Q1–Q3, a Q4 that is more than 3× any earlier quarter, the same Q4
-pattern repeating across years, a yearly value more than 5× the series median,
-or a rare negative (or positive) in an otherwise one-sided series. Prefer the
-repeating-Q4 query when triageing — one-off seasonality is common; a repeat is
-usually a systematic YTD or calculated-Q4 bug. Confirm in the filing before
-overriding.
-
-`12` is the Balance Sheet shape check. `05` only verifies each parent against its
-*direct* children, so a synthetic Non-current Assets bucket that never attaches
-to Total Assets can look fine in `05` while the BS is still wrong. `12` asserts
-the accounting identities below and that the Current / Non-current section
-abstracts exist.
+How to read each file's rows, and which rows are not defects: `01`-`12` in
+[fix-statements](.claude/skills/fix-statements/references/reading-diagnostics.md),
+`13`-`16` in [fix-segments](.claude/skills/fix-segments/references/reading-diagnostics.md),
+`17` in [fix-kpis](.claude/skills/fix-kpis/SKILL.md).
 
 ## Balance Sheet structure
 
@@ -903,403 +824,9 @@ Required abstracts (section headers, `is_abstract`) parallel the liability side:
 | Current liabilities | `us-gaap:LiabilitiesCurrentAbstract` |
 | Non-current Liabilities | `us-gaap:LiabilitiesNoncurrentAbstract` |
 
-Filers often parent every asset line directly to Total Assets. That is valid XBRL
-and will not fail chaining; it still fails `12` until overrides hang current lines
-under Current Assets / `AssetsCurrent` and non-current lines under Non-current
-Assets / `AssetsNoncurrent`, with those subtotals under Total Assets. Same pattern
-for liabilities. Fix with `concept-normalization-overrides.csv` (`parent_concept`,
-`abstract_concept`, and company-scoped scaffold rows when FKs require them).
 
-A proprietary concept can only point at a parent stored under the same
-`company_id`. The company scaffold replaces the global row for that concept,
-blanks included, so copy `parent_concept`, `abstract_concept`, `weight`, and
-`unit` from the global row. A scaffold `us-gaap:Liabilities` with an empty
-`parent_concept` unparents Total Liabilities from the balance-sheet total.
-
-## Working the unlinked-series candidates
-
-`10_unlinked_series.sql` is different from the defect diagnostics: it reports
-*candidates*, not defects. Its rows are pairs of series that look like the two
-halves of one renamed line item, together with the evidence for that reading.
-Deciding is your job, and the rules below keep that decision honest.
-
-Nothing else finds these. `03` needs the two halves to already share a
-`normalized_label`, and `04` only finds holes *inside* a series, so a series that
-runs 2010 to 2015 beside a successor running 2016 to 2025 looks like two healthy
-series to every other file.
-
-### Why the link was missed
-
-All rename detection rests on one join, `candidate_matches` in
-[concept_normalization.py](filings/refresh/stages/concept_normalization.py),
-which matches a filing's comparative value against the prior period's value.
-Every condition on it is a way to miss a real rename: exact value equality fails
-on a restatement, both sides are multiplied by `weight` so a weight override on
-only one concept breaks the match, `form_type` must agree so a rename that
-appears first in a 10-Q is invisible, and a missing `comparative_value` means
-there is no bridge at all. A zero never bridges, since every line that did not
-occur that year shares it, so a rename that first prints as zero is not linked. The same multiplication works in reverse: a weight
-you just corrected can create a new match against an unrelated line that now
-shares the amount. `false_matches` then drops a pair entirely for the whole
-company and statement if any period triple chains or any mirrored pair
-appears. `matches` in
-[dimension_normalization.py](filings/refresh/stages/dimension_normalization.py)
-repeats the same join and additionally requires the same `normalized_label`.
-
-The grouping signal has its own bail-out: if a single filing uses two labels for
-one concept, grouping is disabled for that concept everywhere. That is the most
-common finding in the first query.
-
-### The four queries
-
-| Query | Signal |
-| --- | --- |
-| Series that stop early | The loose gate: two series in the same slot that never coexist, one ending where the other begins. `shares_concept` and `similar_concept_name` rank them; `successor_candidates = 1` means the seam is unambiguous |
-| Value bridges not used | Re-runs the refresh's own join with one condition relaxed at a time. `why_unlinked` names the condition that had to give |
-| Statement slots | A parent that lost exactly one child and gained exactly one at the next annual boundary |
-| Axis members | An axis where exactly one member retired and exactly one took its place, siblings otherwise unchanged |
-
-`why_unlinked` tells you which CSV to edit. "Magnitudes match, signs or weights
-differ" is a `weight` override, not a label override. "Values within tolerance,
-likely restated" means the numbers genuinely disagree, so confirm the restatement
-before merging. "Exact bridge rejected by false_matches" means the evidence was
-conclusive and a guard threw it away, which is the safest class to act on.
-
-### Deciding
-
-The queries are deterministic and never merge anything. Judgement happens
-between the diagnostic and the CSV, and then stops being judgement: the override
-row is reviewable in git and reapplied identically on every refresh. Do not push
-scoring or thresholds into the refresh code, and never let a tolerance match merge
-series automatically.
-
-- **Act directly** on a clean one-out-one-in swap and on an exact bridge that only `false_matches` rejected. These are mechanical.
-- **Confirm in the filing** for everything else. `filings.public_url` links to it. Adjacent periods and similar labels are a reason to open the 10-K, not a reason to write the override.
-- **Prefer leaving it unlinked** when the evidence is only suggestive. The two errors are not symmetric: a missed link is loud and keeps reappearing here, while a wrong link produces a continuous-looking series with a silent discontinuity that passes every other diagnostic precisely because it looks well formed.
-- **Record why** in the `description` column of `concept-normalization-overrides.csv`, including the filing and period you confirmed against, so the next reader can tell an established merge from an inferred one.
-
-Expect false positives in the last two queries; two unrelated line items can
-swap places at the same boundary by coincidence. That is the intended cost of a
-candidate list, and it is why the filing is the arbiter.
-
-## Aligning segments
-
-A segment chart is right when every line the segment note reports (revenue,
-cost of revenue, the ASU 2023-07 segment expenses, segment profit) sits on the
-same normalized axis with the same member labels, and the members add up to
-the line in every year the filing says they do. Revenue usually gets there
-by itself; the other lines do not, because filers tag them on other axes and
-leave the corporate and elimination pieces on `ConsolidationItemsAxis`.
-
-### What the chart draws
-
-`make chart-audit TICKERS=AMZN` runs the chart's own stacking code
-(`resolveDimensionStack` from `stonks-ui`, `UI_DIR` defaults to
-`../stonks-ui`) against the running API for every Income Statement line and
-axis, and classifies each period of the line: `exact`, `member_remainder`,
-`short` (the gray metric bar), `over` (members exceed the line, so nothing is
-drawn), `unsplit`, `gap_inside`, `no_breakdown`. It prints, for revenue, cost,
-gross profit, operating expenses and operating income, the periods where some
-axis draws a split that adds up. Save a run with `OUT=` before a change and
-pass it as `BASE=` after, the way `refresh-compare` works for tables. The
-JSONL keeps each period's status, the gray share and the members that were
-missing, which is where to look next.
-
-The coverage table counts periods; it does not show the one quarter a reader
-spots at a glance. The audit therefore also prints **breaks**, periods that
-look wrong beside their neighbours on the same line, axis and granularity:
-a status that stops adding up between two that do, drawn members that differ
-from the periods before and after while those agree (a member missing for a
-quarter, a member not opened into its split for a quarter), and a revenue or
-cost member drawn negative after a positive period. It reads the same axes as
-`16`. The audit only sees splits the API sends, so a line with no breakdown
-(Microsoft's product lines from FY2022) has no breaks there; `16` reads the
-members directly and covers it.
-
-Last it prints the **axes that do not add up**: every key line and charted
-axis (an axis an override named, or a segment, product or region axis) with
-members in a period that does not draw exactly. That list is the work list of
-[Reviewing every company](#reviewing-every-company). `--report audit.jsonl`
-reads a saved run instead of the API, so an earlier run can be read again.
-
-### The procedure, one company at a time
-
-1. Find revenue's segment axis: `14`'s last query lists revenue's
-   breakdowns. Segments go on `Product` beside product lines when the filer
-   has no separate segment cut (Google, Amazon, AMD, Uber), on
-   `Geographical` when the segments are regions (Apple, Costco), or stay on
-   `Business Segment` when revenue already splits there (Microsoft, NVIDIA, S&P
-   Global).
-2. Run `15`. Its first query lists segment members a line reports on another
-   axis than revenue. Map each qname on the axis the fact is read on
-   (usually `us-gaap:StatementBusinessSegmentsAxis`) to revenue's axis and
-   label, one row per qname, legacy names included. A segment that stays on
-   the segment axis names it `Business Segment`.
-3. Its second query lists profit and cost lines with segment members but no
-   breakdown. Add the reconciling member to the same axis: corporate
-   (`CorporateNonSegmentMember`, a filer's `AllOtherMember`), unallocated
-   (`MaterialReconcilingItemsMember`), eliminations
-   (`IntersegmentEliminationMember`). Check the identity in the 10-K first,
-   segments plus that member equal the line, and write it in the row's
-   description. Apple's FY2025 10-K: 175,677 + (42,627) = 133,050.
-4. Its third query lists segment amounts still under an axis total. They are
-   usually a different measure (Moody's segment totals before intersegment
-   royalties, beside external revenue) and stay.
-5. Refresh, rerun `make chart-audit` with `BASE=`, and fix what got worse.
-   Two members with equal values in every year (a segment renamed between
-   10-Ks, S&P's Commodity Insights and Energy for 2024) stop inference from
-   finding any breakdown; give them one label. `16`'s last query lists them.
-6. Read the chart period by period: `make diagnose COMPANY_IDS=<id>
-   FILES=16` and the audit's breaks, at both granularities. Work each row
-   through the table below until it is fixed or explained. This step is what
-   finds the quarter a user would otherwise report.
-
-### One period that looks wrong
-
-Each row of `16` or of the audit's breaks is one of these. Find the cause in
-the data before writing anything: the first stage where the member is wrong
-(see [Isolate the layer](#debugging-beyond-overrides)) tells you which.
-
-| What `16` or the audit shows | Usual cause | Fix |
-| --- | --- | --- |
-| A member missing in the latest period, and `16`'s last query pairs it with a new member that equals it in the comparatives | The 10-K renamed the member (Microsoft's FY2026 10-K files Gaming as `msft:XBOXMember`, equal for fiscal 2024-2025) | A fact override onto the old qname and label (override 137). A dimension override on the new qname would also take the label group of any older member with that name: the 2013-2017 Xbox line would become Gaming |
-| A member negative or missing in Q4 only, its Q1-Q3 positive (`source_type = 'calculated'`) | The 10-K split differs from its quarters' split, and Q4 subtracts nine months on the old basis (Microsoft's FY2023 10-K carving Dynamics out of Other: Q4 Other = 211 - 4,135) | Read `q4_sources` from `--dump-dir`. A later 10-K paired with a 10-Q that prints the nine months on the new split takes over (see Quarterly derivation). If none exists, the year stays gray |
-| A member missing in one or two quarters while its own filing tagged it, often with `"<parent> (remainder)"` | The slot dropped out of `dimension_normalization`: a fact override bounded only by period also caught a restated reprint, so the slot saw two values (Alphabet's overrides 63 and 65) | Bound the override by `from_filing_period` and `to_filing_period` |
-| A parent member not opened into its split for one quarter (the audit shows its children missing, the parent added) | The children have no value in that quarter. For a Q4, an earlier quarter of the year lacks them, and Q4 is only calculated when Q1-Q3 exist (Alphabet's 2016: the Q1 10-Q tagged Google but not its children; next year's 10-Q reprinted them, beside Google one million off, which dedup took for a recast until a one-unit change counted as re-rounding) | Look for a later filing that printed the children for that quarter (`financial_facts_normalized`, `is_duplicate`) and why it lost. A child tagged under another concept or axis is an override; one never tagged is explained |
-| Members over the line in one period, coverage doubling, with `new_members` | Two splits mixed. 16 already skips a later filing whose members alone cover the line as the neighbours do (a second presentation). A row here means the new members only make sense with the old ones, usually a renamed member reprinted beside its old name | Find the renamed pair in `16`'s last query and merge it (Microsoft's FY2026 10-K filing Search and News Advertising under the older `SearchAdvertisingMember`, fact override 141) |
-| A segment or reconciling member missing in one quarter while the line and the other members are there | The filing tagged the member twice in that slot, once cut again by a second dimension. Before `without_finer_cuts` the two values dropped the slot (Microsoft's Corporate and Other, September 2014 and 2015) | Check `financial_fact_dimensions` for the fact ids in `09`'s conflicts. A second real coordinate is now dropped; a conflict left between two single-coordinate facts is the filer's |
-| An earlier presentation unsplit in one year while the years around it split | A member renamed or moved to another qname in that year's filings, so the set no longer matches across 10-Ks (Microsoft's FY2013 10-K: Windows & Windows Live became Windows Division, and Unallocated and other moved onto `CorporateAndReconcilingItemsMember`) | A dimension override for a pure rename; a fact override bounded by filing period when the qname means something else in other years (overrides 138-140) |
-| A member present in every quarter but one, with no rename and no override involved | The quarter's own filing never tagged it, or tagged it under another concept | Check `financial_facts` for that filing; rewrite the other concept onto the line, or explain it |
-| A Q4 whose members exceed the line, with one member gone that quarter | The 10-K moved a business to discontinued operations after the third quarter, so the line's Q4 is the 10-K minus nine months that still include it (Alphabet's FY2012 10-K and Motorola Home: Q4 revenue 13,215 against 12,904 + 1,515 = 14,419 of members) | Explained: the members are on the 10-K's basis, the filed quarters are not |
-
-Explaining a row means naming the filing and the period, as for any other
-diagnostic. Earlier presentations, segment profit before unallocated costs and
-a member reprinted coarser than its parent stay listed and stay explained; see
-below.
-
-### Reviewing every company
-
-The segment pass ends with every company, not the ones someone asked about.
-Each of these was once found by a reader instead of a diagnostic, and each
-now shows in the list below:
-
-```bash
-make chart-audit OUT=audit.jsonl          # all companies; prints three lists
-make diagnose COMPANY_IDS=<id> FILES=14,15,16
-```
-
-1. **Axes that do not add up** (the audit's last list): every key line and
-   charted axis with members in a period that does not draw exactly, with
-   the runs of periods and their status. Every row is a finding. Start with
-   `0/n` rows: an axis that never adds up is almost always one cause.
-2. **Breaks**: one period off beside its neighbours (see
-   [One period that looks wrong](#one-period-that-looks-wrong)).
-3. **`14`, `15` and `16`** for each company the lists name. They give the
-   cause.
-
-Work each finding to a fix or an explanation that names the filing. An
-explanation that the filing "does not tag it" must come from the filing's
-XBRL, not from `financial_facts`, which only holds what the parser keeps:
-
-```bash
-make xbrl-facts ACCESSION=0001193125-24-099840 DIMENSION=nanometer
-make xbrl-facts ACCESSION=0000002488-23-000076 CONCEPT=Revenue DIMENSION=Geograph
-```
-
-TSMC's 20-Fs tag revenue by node from FY2019, which the stored facts only
-showed from FY2025; AMD's 10-Qs tag no geography at all, so its quarterly
-geography stays empty. A claim from a subagent's report is checked the same
-way before it becomes an explanation.
-
-| What the axis list shows | Where the cause shows | Usual fix |
-| --- | --- | --- |
-| `0/n no_breakdown` on an axis whose members exist every year | `16`: distinct members of one filing merged into one label | A filing's label linkbase crossed its labels (AMD's FY2024 10-K): fact overrides onto the members' own labels, bounded by filing period |
-| `0/n no_breakdown`, members adding up to a member of another axis | `14`: axes whose members add up to a member of another axis | Clone the remaining member onto the axis (TSMC's non-wafer revenue on Technology) |
-| `unsplit` for years where the other cut has every member | `15`: revenue facts cut two ways but stored on one cut only | Clone the facts onto the other cut's member (Netflix's streaming regions onto Product) |
-| A run of `unsplit` or `gap_inside` in the earliest or latest years only | `make xbrl-facts` on a filing of those years | Tagged but not stored is a parser rule (TSMC's node note before FY2025); not tagged is explained |
-| `member_remainder` in the latest years | `14`'s remainder query, `16`'s renames | A member relabelled in the latest 10-K (Moody's "Total Decision Solutions") |
-| One quarter `unsplit` in an otherwise exact run | `16` and the breaks | See [One period that looks wrong](#one-period-that-looks-wrong) |
-| `short` under 1% for years a member is rounded coarser (Netflix's DVD to $100 million) | the members' values | Explained |
-
-### Profit and cost lines
-
-Revenue usually splits by itself; the lines below it need the reconciling
-pieces and the ASU 2023-07 disclosures brought onto revenue's axis. The
-patterns found so far, each with the company it was fixed at:
-
-| What shows | Cause | Fix |
-| --- | --- | --- |
-| Operating income by segment `over` or `no_breakdown` every year | The corporate, unallocated or elimination member stays on `ConsolidationItemsAxis` (Alphabet 2011-2013, S&P Global, Walmart FY2010-2013) | A dimension row per qname onto revenue's axis, legacy qnames included (`UnallocatedAmountToSegmentMember`, `MaterialReconcilingItemsMember`, a filer's `OtherUnallocatedMember`) |
-| The split misses by a reconciling amount in some years only | The filer flipped its sign (S&P Global tags corporate expense positive from FY2024), or a non-segment item sits inside the line (S&P's equity income from 2022) | `to_weight` -1 bounded by filing period with a company concept row of weight 1; a clone of the item onto the axis |
-| Segment cost, R&D or SG&A by segment that never joins the face line | The filer tagged each segment's amount as its own concept (Broadcom's `avgo:InfrastructureSoftwareCostOfRevenue`) | Rewrite the concept to the face concept, keeping the dimensions |
-| A single-segment filer's ASU 2023-07 expenses as separate one-member lines | They split one face line by nature (Mastercard's G&A: personnel, data processing, fees, other, FX) | Rewrite them onto that line on one named axis; check signs (`to_weight`) |
-| A line labelled after a segment column ("Operating segments - Graphics") | `SegmentReportingOtherItemAmount` had no concept override | The global "Other segment items" row; a company row where the amount means more (Palantir's segment expenses) |
-| Operating income members far above the line | A non-GAAP segment measure tagged as operating income (Uber's segment Adjusted EBITDA in its 2019 and 2026 filings) | Rewrite those filings' facts onto the measure's own concept |
-| A cost member missing for years | A component tagged under another concept or member (Tesla's energy and development services cost) | Rewrite it onto the line's product member, with the line's sign |
-| One period whose segment split overshoots after a recast | A later filing's reprint changed a shared reconciling member and was hidden, so the quarter keeps a split its own filing never completed (AMD's Q1 2022 after Xilinx) | Give the original member its own qname, bounded to its filing, so the reprint extends the quarter (as Uber's Other Bets) |
-
-Breakdowns are inferred and declared from 10-K years, with one exception: a
-flat set that the 10-Qs filed since the latest 10-K add up to, in the quarter
-and the prior-year quarter they reprint on it, is stored with `source =
-'interim'` until a 10-K prints it (Microsoft's fiscal 2027 first-quarter
-10-Q moving to Agents and Infra and Devices and Consumer; `interim_rows` in
-[rows.py](filings/refresh/stages/dimension_breakdowns/rows.py)). `14`'s
-yearly check skips those. A split that older 10-Qs alone tag never draws, so
-Microsoft's FY2013-2014 quarterly segment operating expenses stay unsplit.
-
-### What stays unsplit, and why
-
-- **Segment profit before unallocated costs.** Apple before FY2023, Amazon
-  before 2016 and S&P Global report segment operating income that excludes
-  R&D, stock compensation or corporate expense, and tag those only as
-  reconciling items of another concept. The members overshoot the line
-  (`over`) and the chart draws the gray bar. Do not invent the missing piece.
-  Broadcom since its FY2025 10-K tags unallocated expenses only as their
-  undimensioned parts (stock compensation, amortization, restructuring:
-  2,019 + 2,006 + 115 = 4,140 in Q3 FY2026), so its operating income from
-  Q4 FY2025 and its segment cost of revenue, which excludes them in every
-  year, stay unsplit too.
-- **Earlier presentations.** After a re-segmentation (AMD's Computing and
-  Graphics, NVIDIA's GPU and Tegra, Alphabet's old regions) the chart draws
-  the older years on the older split, one chart per axis, as described under
-  Breakdowns. A year still draws gray when neither the current split nor any
-  earlier one adds up there. `15`'s last query lists the earlier sets.
-- **As filed, unless a restatement fixes the split.** Dedup keeps the
-  period's own filing, and a later filing that recast the period is hidden,
-  except when the year as filed does not add up and the restatement does
-  for the 10-K and every quarter (see Dedup). Amazon's FY2015 segments
-  therefore show the FY2016 10-K's restated basis. Its FY2014 split stays as
-  filed: the FY2016 10-K restated the year, but the only reprints of its
-  quarters, in the 2015 10-Qs, still left stock-based compensation out.
-- **Filer tagging errors.** Confirm in the instance (`filings.public_url`,
-  or `Filing.xbrl()` in edgartools, whose facts carry the context
-  dimensions) before writing an override. NVIDIA's FY2026 10-K tags the
-  segment total on `CorporateNonSegmentMember`; fact override 135 moves it
-  onto `OperatingSegmentsMember`, its twin, bounded by filing period, and the
-  year's All Other is left missing rather than computed.
-
-## Debugging beyond overrides
-
-An override is the right fix when the source data is fine but our mapping is
-wrong. When it is not, work down the layers.
-
-**Isolate the layer.** Query each stage for one company and one concept: raw
-`financial_facts`, then `financial_facts_overridden`, then
-`concept_normalization`, then `financial_facts_normalized`, then
-`yearly_financials`. The first stage where the value is wrong or absent is the
-one to fix.
-
-```sql
-SELECT id, concept, label, value, axis, member, period_end, form_type
-FROM financial_facts
-WHERE company_id = 1 AND concept = 'us-gaap:Revenues'
-ORDER BY period_end;
-```
-
-**Normalization code bug.** Suspect this when the raw fact is correct but the
-normalized row is wrong in a way no override can express, or when the same
-override behaves differently for two companies. Each stage is a module in
-[filings/refresh/stages/](filings/refresh/stages/), a chain of named steps
-that mirror the rules in this file. The quarterly stage decides one series,
-line or axis-year at a time in plain Python functions, which a unit test can
-call with a handful of records. To see what a step produced, dump the
-intermediate frames a stage exposes and read them with polars:
-
-```bash
-python -m filings.refresh --companies 7 --stages quarterly_financials --dump-dir /tmp/dump
-python -c "import polars as pl; print(pl.read_parquet('/tmp/dump/7/quarterly_financials.q4_sources.parquet'))"
-```
-
-A code change takes effect on the next `make refresh`; there is nothing to
-install. Write the failing case as a unit test in
-[tests/filings/refresh/](tests/filings/refresh/) first: those run without
-Postgres in about two seconds (`pytest tests/filings/refresh`). A logic
-change affects every company, so refresh them all and re-run `08` and `14`
-unfiltered, not only for the company that prompted it. A dedup rule written for
-one filer's recast dropped another filer's only copy of a member, and only `14`
-showed it. To see every row the change moved, snapshot before and after and
-diff them:
-
-```bash
-make refresh-snapshot OUT=backups/before
-# ... change the code, then make refresh ...
-make refresh-snapshot OUT=backups/after
-make refresh-compare BASE=backups/before NEW=backups/after
-```
-
-The compare joins each derived table on its primary key, classifies every
-difference (missing, extra, within rounding, value or column changed) and
-counts the diagnostics queries that grew per company.
-
-**edgartools bug.** Suspect this when the fact is wrong or missing in
-`financial_facts` but present in the filing's XBRL, which the `public_url` column
-on `filings` links to. Fix the parser and re-ingest so the fact is stored
-with the rest of the filing. The parser is the package
-[filings/parsers/sec_xbrl/](filings/parsers/sec_xbrl/), and there is precedent
-in it: `columns.is_mostly_empty` works around edgartools issue 408, where a
-period column comes back nearly empty, `facts._display_member` strips a
-duplicated member-label prefix, and `statement._Columns` takes the same-date
-year-to-date column as the filing's period even when edgartools gives it no
-"(YTD)" token (Costco's second-quarter 10-Qs, whose 24 weeks were never
-stored, so every line's Q3 and Q4 were wrong), and
-`statement.with_own_weights` takes a concept's weight from the statement's own
-calculation role: edgartools gives a concept the weight of the first statement
-that presents it, so SoFi's provision for credit losses, subtracted on its
-statement of operations, was stored as subtracted on its cash flow too. It runs
-on the cached table, never inside it, so the cache keeps edgartools' output. A
-same-date "(FY)" column is a
-trailing twelve months, not the year to date (Amazon's 10-Q cash flows; taking
-it stored Q1 2010 net income as 1,024 instead of 299), and so a change here
-needs every company's 10-Qs re-ingested and their cash flow and equity
-quarters compared, not only the filer that prompted it. Segment members tagged only in a note are
-added by `segments.py`. Parser fixes belong there. To check a parser change,
-parse a fixed set of cached filings before and after and diff the facts; a
-change to the comparative-column rules in `columns.py` shows up on 10-Q
-balance sheets and statements of equity first. Re-ingest with `--override`
-afterwards, since existing rows were written by the old parser.
-
-A re-ingest after a parser change is mostly CPU, not network: edgartools'
-HTTP cache (`~/.edgar/_tcache`) already keeps every filing, and building the
-statement tables (`Statement.to_dataframe` with its dimension metadata) costs
-about two thirds of the time. The parser caches those tables per filing in
-`~/.edgar/_frames` ([frame_cache.py](filings/parsers/sec_xbrl/frame_cache.py)),
-so the second re-ingest of a filing runs only our rules: Palantir's 19 10-Qs
-in 11 seconds instead of 24, with identical facts. A table depends only on
-the filing, edgartools and the functions that build it, never on our rules,
-so the file name carries the edgartools version and a hash of those
-functions' source (`BUILDERS`): changing them or upgrading misses the cache
-by itself. Tables are stored serialized, so a parse cannot alter what the
-next one reads, and tests run with the cache off (`tests/conftest.py`).
-`FILINGS_FRAME_CACHE=0` turns it off, and a path moves it.
-
-**Bad SEC data.** Companies do restate, mistag and occasionally invert signs.
-Confirm against the filing HTML, or the instance with `make xbrl-facts`,
-before concluding this. The fix is a narrowly
-scoped `financial-facts-overrides.csv` row bounded by `from_period` and
-`to_period`, with a `description` in the concept CSV if a label needs explaining.
-Do not widen the scope to make a diagnostic pass.
-
-## Scaling to hundreds of companies
-
-Prefer global overrides. A row with `company_id = 0` and `is_global = true`
-applies everywhere, so the same effort that fixes one company fixes the universe.
-Only fall back to a company-specific row when the concept is genuinely proprietary
-to that filer.
-
-Ingest in batches of roughly 20 to 50 tickers from a `TICKERS_FILE`, and diagnose
-after each batch. Problems cluster by industry and filing agent, so a batch
-usually surfaces a handful of new concepts that then apply to everything after it.
-
-Refresh narrowly while iterating. `make refresh COMPANY_IDS=1,2` recomputes two
-companies in seconds; a full refresh over hundreds of companies is far slower and
-tells you nothing extra when you are testing one override. Diagnose narrowly
-too: `make diagnose COMPANY_IDS=1,2`, since the plain target's `LIMIT 50`
-pages belong to other companies. A logic change is the exception: refresh
-everything and compare snapshots, whose scorecard counts every query per
-company.
-
-Back up before bulk re-ingestion with `make docker-backup`. Re-ingesting with
-`--override` deletes and reinserts facts, and the derived tables follow.
+How to make `12` pass (scaffold rows, company-scoped parents):
+[fix-statements](.claude/skills/fix-statements/references/balance-sheet.md).
 
 ## KPIs from untagged documents
 
@@ -1337,16 +864,8 @@ verbatim sentence, for a calculated quarter or year the arithmetic with each
 component's URL. `GET /kpis` adds `source_link`, the URL with a text fragment
 that scrolls to the row. Do not add a value that cannot name its document.
 
-**Mapping a KPI.** `17`'s "Unmapped row labels" lists labels printed in at
-least three documents. Add a definition (global if the measure means the
-same everywhere, company-specific otherwise) and a mapping whose
-`row_pattern` matches the label as printed, ignoring case and footnote marks;
-it is a regular expression matched against the whole label. Use
-`path_pattern` when the same label appears in several sections (a segment's
-"Revenue" beside the total). A mapping's `scale` replaces the table's when
-the parser read it wrong, `weight` -1 flips a sign. A KPI whose definition
-changed gets a new key bounded by `from_period`/`to_period`, never one key
-across the change.
+**Mapping a KPI** and reviewing proposed rows: the
+[fix-kpis](.claude/skills/fix-kpis/SKILL.md) skill.
 
 **Sources on EDGAR.** `edgar` stores the earnings exhibits. `mdna` stores
 the MD&A section of each 10-Q and 10-K the XBRL ingest attached to the
@@ -1488,179 +1007,10 @@ forecast ("We project an operating margin of 33.2% compared with 28.2% in
 the year ago quarter") and, on the test set, six right results and no
 wrong one. The model says result or guidance, the publication date rules
 out a result for a period not yet ended, and the verifier's `timing` is
-the last word. What survives is written `proposed`.
-Review a proposed row by opening its `source_url` and finding its quote, then
-set `accepted` or `rejected`. Never accept a row whose quote you did not find.
-
-### Improving the model tier
-
-Extraction is improved by a loop, not by editing the prompt and looking at a
-few rows. `make kpi-eval` runs the hand-checked documents in
-[filings/kpis/golden/](filings/kpis/golden/) through the same code as
-`kpi-propose` and prints precision, recall and model time.
-
-```bash
-make kpi-eval OUT=runs/before.json            # where things stand
-# ... change one thing ...
-make kpi-eval SPLIT=dev OUT=runs/after.json BASE=runs/before.json V=1
-make kpi-eval SPLIT=test BASE=runs/before.json   # only once dev is better
-```
-
-**Two splits.** `documents.csv` marks each golden document `dev` or `test`.
-Tune on `dev`. `test` holds documents from companies no change was tuned
-on; score it when a change is finished, and do not read its errors to write
-the next change, or it stops measuring anything. A change that helps `dev`
-and not `test` has learnt the dev documents. Once a test set's errors have
-been read to write a change, move it to `dev` and label a fresh one: the
-first two held-out sets became `dev` that way when the clause checks were
-written from them.
-
-**Draw a test set, do not pick it.** The full run reads every year from
-2002 and every prose type, so a test set of recent releases says little
-about it. The current one (`draw7-*`) is a seeded random draw of 90 unseen
-documents from 2008 to 2026, stratified by type and era (2008-14, 2015-20,
-2021-26), each company once in a stratum before any company twice: 66
-releases and six each of CFO commentaries, letters, transcripts and MD&A
-sections, from all 21 companies. It holds 931 required facts, so a gain of
-a point or two shows. It includes documents with no fact at all
-(deliveries releases, a product announcement), where anything kept is
-wrong. Every KPI of the catalog is labelled in one pass, with the rules
-the labelling agents were given: outlook table rows, headline-only figures
-and prior-year revenue in a company's boilerplate are `optional`, lines
-under a lead-in sentence are required. Its predecessor, `draw6`, moved to
-dev once its errors were read, and so did `draw5` before it.
-
-**Label twice to know the ceiling.** 18 of draw7's documents, drawn at
-random, were labelled a second time by agents that never saw the first
-labels. Every required fact of either labelling was in the other (193 of
-193, 190 of 190), and the two disagreed on required against optional for
-nine: bullets under a lead-in, which of Google's paid-click series is the
-KPI, boilerplate revenue. Those were settled by the rules above. A miss on
-the test set is therefore the system's, not the labels'. `SINCE=2008` (and `UNTIL=`) scores
-only documents published in those years; the runs below use it. Score a change against the code before it on the same test set
-(a worktree of the last commit): dev rose six points in the round that added
-the verifier while test stayed level, which only that comparison showed. Label it from the
-documents alone, before any model output is seen, with prior-period
-comparatives and debatable measures `optional`. A stock's year-end balance
-scores the same as Q4 or FY.
-
-**Scores are sliced.** A run prints each group of facts apart: GAAP
-results (revenue, operating income, net income, operating margin, which the
-statements already hold), non-GAAP results, operating results and guidance,
-and each document type. `shown` is candidate recall, the share of facts some
-candidate sentence held. `auto` is the share of kept facts a table of the
-company's documents prints within 1% for the same KPI and period, the facts
-that would need no review, and `auto prec` their precision.
-
-**The verifier** ([verify.py](filings/kpis/verify.py)) asks the model a
-second question about each fact the checks keep: what the marked number is,
-with the text and heading before its sentence. It answers with a short
-description (`subject`) and a class. The description is reliable and the
-class is not ("net income of the company", called "a part"), so code judges
-the description: a subject naming a segment is a part, one that does not
-name the KPI is another measure, and a class counts only where the subject
-says why. It can only drop. `KPI_LLM_VERIFY=0` or `--no-verify` turns it off.
-
-**Batches move answers.** The model reads a dozen sentences a request, and a
-sentence's answer can change with its neighbours. A change that adds or
-removes candidate sentences moves a few facts in documents it never
-touched, both ways; read those as noise, not as the change's effect.
-One sentence a request (`KPI_LLM_BATCH=1`) does not remove the noise: it
-took dev from 96% to 88% precision and 90% to 86% recall, since a
-neighbouring sentence often names the segment or period, and cost three
-times the model time. Showing the model last quarter's figures
-(`KPI_LLM_PRIOR=1`) kept three more right facts on dev, none on test, and
-seven more wrong ones, so it is off.
-
-**An empty answer is asked again.** The model sometimes stops reading: a
-batch of twelve sentences comes back with no fact, or with facts for its
-first sentences only. On the test set, batches of four or more sentences
-that returned nothing held 18 of the 43 facts the model passed over. Such
-a batch is asked again in two halves (`SPLIT_EMPTY` in
-[llm.py](filings/kpis/llm.py)), which found 17 of them and no wrong fact.
-The same request again would only return the cached answer.
-
-**Checks cost no model time.** Every answer is cached, so a change to a
-check, a `quote_pattern` the model is not shown, or the golden set re-scores
-in a minute from the cache. Only a change to the prompt, the examples or the
-candidate sentences asks the model again.
-
-**Every error has a name**, and the name says which layer made it. Fix the
-cheapest layer that can, in this order:
-
-| `kpi-eval` prints | What happened | Fix |
-| --- | --- | --- |
-| `missed: not shown` | No candidate sentence held the fact | The KPI's `quote_pattern` is too narrow, or a sentence rule (a bullet, an abbreviation, the prose test) cut it wrong |
-| `missed: dropped` | The model proposed it and a check dropped it | That check, with a unit test of the sentence |
-| `wrong: other kpi` | The number is another KPI's fact | A `quote_pattern` too broad |
-| `wrong: second value`, `not a fact` | A part of the KPI ("AWS segment sales"), a trailing or run-rate figure, the other GAAP basis | A rule in [clauses.py](filings/kpis/clauses.py) when the sentence's words can tell, else an example |
-| `wrong: period`, `kind`, `sign` | The model misread the sentence | An example |
-| `missed: skipped` | The model saw the sentence and passed | An example, or the KPI's `description` |
-
-**Examples are data.** [filings/kpis/examples.csv](filings/kpis/examples.csv)
-holds the worked examples every prompt carries: an invented sentence, the
-answer it should get, why, and the mistake the row is there to prevent
-(`addresses`). To teach the model something, add a row; to find out whether a
-row earns its place, set its `use` to 0 and compare runs. Three rules:
-
-- Invent the company and the numbers. An example lifted from a real document
-  leaked its number into the answer for another KPI of that document, and
-  it scores well only because the document is in the golden set.
-- One mistake a row, in the general form of the sentence, not one filer's
-  wording.
-- An example that fixes dev and breaks other facts is not kept: `BASE=` lists
-  both, fact by fact.
-
-`KPI_LLM_EXAMPLES=none` runs without them, which is the baseline a set of
-examples is scored against.
-
-**Grow the golden set from review.** When review of `kpi-propose` output
-finds a mistake of a new kind, add that document to `documents.csv` with all
-its facts in `facts.csv` before fixing anything, so the fix is measured and
-the mistake cannot come back unseen. Label from the document, not from the
-model's output. Mark a fact `optional` when it is loosely stated or its
-measure is debatable.
-
-**Boilerplate is not the model's job.** A sentence a company repeats every
-quarter in the same words (Alphabet's "Aggregate paid clicks ... increased
-approximately 26% over the fourth quarter of 2012") is read by a regular
-expression: exact, instant, and checked by the same grounding (`method`
-`pattern` in `kpi-extracted-facts.csv`).
-
-**A new model** is chosen the same way: run `make kpi-eval` with
-`KPI_LLM_MODEL` and `KPI_LLM_BASE_URL` pointing at it and compare the two
-runs, time included. Qwen3.5-27B (Q4_K_M, thinking off through
-`KPI_LLM_EXTRA_BODY`) against Qwen3-14B, documents from 2008: test 92%
-precision and 87% recall against 85% and 77%, dev 96% and 90% against 92%
-and 86%, better in every group, at 27 to 30 seconds of model time a request
-against 13 on an M1 Pro, where writing is bound by memory bandwidth.
-
-**The server is primed.** A request is the company's opening (instructions,
-KPI catalog, rules, examples: about 3,400 tokens, the same in every request
-of a company) followed by the document's sentences. A hybrid model such as
-Qwen3.8 can only resume from a checkpoint `llama-server` saves one batch
-before a prompt's end, which lies past the shared opening, so nothing was
-reused. Before a company's first uncached request the client sends the
-opening alone (`ServerAsk.warm` in [llm.py](filings/kpis/llm.py)), and every
-request after it resumes from that checkpoint: extraction requests computed
-94% of their prompt before and 30% after, at 55 seconds a request against
-94. Primed answers matched the unprimed ones for 959 of 962 prompts; the
-three that differed were verifier descriptions reworded with the same
-outcome. The server runs as `llama-server -m Qwen3.8-27B-UD-Q4_K_M.gguf
---ctx-size 16384 --jinja --batch-size 512 --checkpoint-min-step 256
---cache-ram 4096`.
-
-**A hosted model** (`env.example` has the OpenRouter settings) caches the
-opening by itself, so a server whose answers carry no llama-server timings
-is not primed after its first answer. Each run prints the tokens it was
-billed for, the share read from the provider's cache and, through
-OpenRouter, the cost. The model name keys the answer cache and is required.
-
-**Stop when**, for the company, `17` lists no quarter without a release
-that the company published one for, no unmapped label that is a KPI, no
-mapped cell left unplaced, no gap inside a series, no anchor that misses, no
-print that disagrees without an explanation naming the document (a
-restatement is a valid one), and no proposed row left unreviewed.
+the last word. What survives is written `proposed`. Improving this tier
+is a measured loop on the golden set: the
+[improve-kpi-extraction](.claude/skills/improve-kpi-extraction/SKILL.md)
+skill.
 
 ## Guardrails
 

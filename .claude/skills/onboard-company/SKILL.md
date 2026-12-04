@@ -1,0 +1,132 @@
+---
+name: onboard-company
+description: Add a new company (or a batch of tickers) to the SEC filings pipeline end to end. It covers pinning its id, ingesting its full 10-K/10-Q/20-F XBRL history, normalizing statements, aligning segments, and ingesting documents to extract and review KPIs, until every stop condition holds. Use it whenever the user wants to add, onboard, load, backfill or "bring in" a ticker or a list of tickers, mentions a company that isn't in migrations/data/company-ids.csv yet, or asks how to get a new company to clean charts and KPIs, even if they only say "ingest XYZ".
+---
+
+# Onboard a company
+
+Takes a ticker that isn't in the database yet to clean statements, segment
+charts and KPIs. This skill orders the phases and holds the checkpoints. The
+specialist skills do the fixing. AGENTS.md describes what ingest, the parser
+and each refresh stage do. Paths are relative to the repository root.
+
+## Before you start
+
+- `.env` has `DATABASE_URL` and `EDGAR_IDENTITY` ("Name email"). SEC
+  fair-access rules reject unidentified traffic. `make docker-up` (or
+  `make db-start`) and `make db-init` on a fresh database.
+- Back up before a bulk load: `make docker-backup`.
+- Check that the ticker isn't already there:
+  `grep -i ',<TICKER>,' migrations/data/company-ids.csv`.
+
+## Phase 1: Pin the id and ingest the full history
+
+1. Add a row to `migrations/data/company-ids.csv` (`company_id,ticker,name`)
+   with the next free id. Overrides key on that id, and ingest and migration
+   0002 both read this file, so a fresh database lands the company on the
+   same id. Add every ticker that shares the CIK (Alphabet's GOOGL, GOOG)
+   under the same id.
+2. Ingest **without** `LIMIT`:
+
+   ```bash
+   make ingest TICKERS=<T>                 # FORMS=20-F for a foreign private issuer
+   ```
+
+   A partial history breaks comparative-value chaining and invents gaps and
+   disjoint series that look like normalization bugs. A foreign private
+   issuer files a 20-F annual report and no 10-Qs (TSMC and ASML do), so its
+   quarters come only from the KPI documents.
+3. Read the ingest summary. The process exits non-zero if a ticker failed.
+   Check what the log says about:
+   - fiscal periods corrected against the year ends (normal, but read them);
+   - an earlier CIK attached (Alphabet picks up Google Inc.);
+   - shell filings (`filings.is_shell`, a de-SPAC like SoFi). The refresh
+     skips them; confirm the company's own history starts where you expect.
+4. `make diagnose COMPANY_IDS=<id> FILES=01` and confirm there are no
+   missing 10-K years and no filings without facts. EDGAR carries XBRL from
+   about 2009, so "full history" means everything tagged.
+
+## Phase 2: Statements
+
+Follow `fix-statements` until its stop condition holds. Start with `01` and
+`02`. Most of a new company's findings are raw labels and false chains, and
+a global concept row written now also fixes the next company.
+
+## Phase 3: Segments
+
+Once the statements hold, follow `fix-segments` for the company: find
+revenue's segment axis, bring profit and cost lines onto it, then read the
+chart period by period with `16` and `make chart-audit TICKERS=<T>`
+(start the API first; see `review-company`, step 1).
+
+## Phase 4: Documents and KPIs
+
+```bash
+make documents-ingest COMPANY_IDS=<id>     # SOURCES=edgar,mdna,xbrl,ir
+make documents-extract COMPANY_IDS=<id>
+make overrides-load && make refresh COMPANY_IDS=<id> STAGES=kpi
+make diagnose COMPANY_IDS=<id> FILES=17
+```
+
+1. If the company publishes IR documents beyond EDGAR, add its source to
+   `migrations/data/ir-sources.csv`.
+2. `17`'s coverage shows which quarters have a release, letter, MD&A or
+   transcript. Map the table KPIs first (`fix-kpis`): table cells are exact
+   and need no model.
+3. Before the bulk model run, label three to five of the company's
+   documents, spread across eras, into the golden set's `dev` split and score
+   them (`improve-kpi-extraction`). That way, its first errors are measured
+   rather than guessed.
+4. Bulk extraction: `make kpi-propose COMPANY_IDS=<id>`. It can run for
+   hours on the local model. Confirm with the user before starting it, and on
+   a laptop run it under `caffeinate -ims` on AC power.
+5. Review the proposed rows (`fix-kpis`). Send errors of a new kind through
+   `improve-kpi-extraction`.
+
+## Checkpoints with the user
+
+Stop and ask before:
+
+- a global override (`company_id = 0`) that changes rows of companies
+  already clean;
+- what a KPI means (paid vs total memberships, whether table guidance
+  counts, adjusted variants). These decisions are the user's, and they go
+  in the catalog for good;
+- a multi-hour model run, or a re-ingest with `--override` of companies
+  already done.
+
+## Done
+
+The company is done when `review-company`'s stop condition holds for it and
+`fix-kpis`'s stop condition holds for it. Report it in the same form as
+`review-company` step 7: fixed (override ids) and explained (filing and
+period).
+
+## Batches
+
+Prefer global overrides. A row with `company_id = 0` and `is_global = true`
+applies everywhere, so the same effort that fixes one company fixes them
+all. Fall back to a company-specific row only when the concept is genuinely
+proprietary to that filer.
+
+Ingest in batches of roughly 20 to 50 tickers from a `TICKERS_FILE`, and
+diagnose after each batch. Problems cluster by industry and filing agent, so
+a batch usually turns up a handful of new concepts that then apply to every
+company after it.
+
+Refresh and diagnose narrowly while iterating: `make refresh COMPANY_IDS=1,2`
+and `make diagnose COMPANY_IDS=1,2`. A full refresh tells you nothing extra
+when you are testing one override, and the plain target's `LIMIT 50` pages
+belong to other companies. A logic change is the exception: refresh
+everything and compare snapshots, whose scorecard counts every query per
+company.
+
+Back up before bulk re-ingestion with `make docker-backup`. Re-ingesting
+with `--override` deletes and reinserts facts, and the derived tables
+follow.
+
+## Keep this skill current
+
+If onboarding needed a step this skill doesn't list (a new filer type, a
+form, a source, a checkpoint the user wanted), invoke `update-pipeline-skills`
+before closing the task.
