@@ -8,7 +8,12 @@ Overrides, loaded from ``migrations/data`` by ``make overrides-load``:
 ``kpi_definitions``, ``kpi_mappings`` and ``kpi_extracted_facts``.
 
 Derived, written by the refresh: ``kpi_facts_normalized``, ``quarterly_kpis``,
-``yearly_kpis`` and ``kpi_guidance``.
+``half_yearly_kpis``, ``yearly_kpis`` and ``kpi_guidance``.
+
+Columns added after the tables were first created (a definition's
+``quote_pattern``, a mapping's ``column_kind``, an extracted fact's
+``period_months``, a guidance issue's ``source``) sit at the end of their
+tables, where the migrations that once added them put them.
 
 Revision ID: 0010
 Revises: 0009
@@ -126,6 +131,7 @@ def upgrade() -> None:
         sa.Column("anchor_label", sa.String(), nullable=True),
         sa.Column("description", sa.String(), nullable=True),
         *_timestamps(),
+        sa.Column("quote_pattern", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("company_id", "kpi"),
         sa.ForeignKeyConstraint(
             ["company_id"], ["companies.id"], name="fk_kpi_definitions_company_id"
@@ -135,7 +141,8 @@ def upgrade() -> None:
             name="ck_kpi_definitions_aggregation",
         ),
         sa.CheckConstraint(
-            "category IN ('operating', 'non_gaap', 'anchor')",
+            "category IN ('operating', 'engagement', 'retention', 'non_gaap', "
+            "'anchor')",
             name="ck_kpi_definitions_category",
         ),
     )
@@ -156,9 +163,13 @@ def upgrade() -> None:
         sa.Column("to_period", sa.Date(), nullable=True),
         sa.Column("description", sa.String(), nullable=True),
         *_timestamps(),
+        sa.Column("column_kind", sa.String(), nullable=False, server_default="period"),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"], ["companies.id"], name="fk_kpi_mappings_company_id"
+        ),
+        sa.CheckConstraint(
+            "column_kind IN ('period', 'yoy')", name="ck_kpi_mappings_column_kind"
         ),
     )
 
@@ -181,6 +192,7 @@ def upgrade() -> None:
         sa.Column("status", sa.String(), nullable=False),
         sa.Column("method", sa.String(), nullable=False),
         *_timestamps(),
+        sa.Column("period_months", sa.Integer(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"], ["companies.id"], name="fk_kpi_extracted_facts_company_id"
@@ -235,7 +247,11 @@ def upgrade() -> None:
         "ix_kpi_facts_normalized_company_id", "kpi_facts_normalized", ["company_id"]
     )
 
-    for name, quarterly in (("quarterly_kpis", True), ("yearly_kpis", False)):
+    for name, period in (
+        ("quarterly_kpis", "fiscal_quarter"),
+        ("yearly_kpis", None),
+        ("half_yearly_kpis", "fiscal_half"),
+    ):
         columns = [
             sa.Column("id", sa.BigInteger(), nullable=False),
             sa.Column("company_id", sa.Integer(), nullable=False),
@@ -249,8 +265,8 @@ def upgrade() -> None:
             sa.Column("period_end", sa.Date(), nullable=True),
             sa.Column("fiscal_year", sa.Integer(), nullable=False),
         ]
-        if quarterly:
-            columns.append(sa.Column("fiscal_quarter", sa.Integer(), nullable=False))
+        if period:
+            columns.append(sa.Column(period, sa.Integer(), nullable=False))
         columns += [
             sa.Column("source_type", sa.String(), nullable=False),
             sa.Column("document_id", sa.Integer(), nullable=True),
@@ -280,6 +296,7 @@ def upgrade() -> None:
         sa.Column("is_latest", sa.Boolean(), nullable=False),
         sa.Column("source_url", sa.String(), nullable=False),
         sa.Column("source_quote", sa.String(), nullable=False),
+        sa.Column("source", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
     )
     op.create_index("ix_kpi_guidance_company_id", "kpi_guidance", ["company_id"])
@@ -288,6 +305,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     for table in (
         "kpi_guidance",
+        "half_yearly_kpis",
         "yearly_kpis",
         "quarterly_kpis",
         "kpi_facts_normalized",
