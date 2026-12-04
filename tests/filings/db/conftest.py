@@ -102,21 +102,27 @@ def test_engine(test_db_url: str) -> Engine:
     # Cleanup - truncate all tables (don't drop views/tables since they're managed by migrations)
     try:
         with engine.connect() as conn:
-            conn.execute(text("TRUNCATE TABLE yearly_financials CASCADE"))
-            conn.execute(text("TRUNCATE TABLE quarterly_financials CASCADE"))
-            conn.execute(text("TRUNCATE TABLE financial_facts_normalized CASCADE"))
-            conn.execute(text("TRUNCATE TABLE dimension_breakdowns CASCADE"))
-            conn.execute(text("TRUNCATE TABLE dimension_normalization CASCADE"))
-            conn.execute(text("TRUNCATE TABLE hierarchy_normalization CASCADE"))
-            conn.execute(text("TRUNCATE TABLE concept_normalization CASCADE"))
-            conn.execute(text("TRUNCATE TABLE financial_facts_overridden CASCADE"))
-            conn.execute(text("TRUNCATE TABLE financial_facts CASCADE"))
-            conn.execute(text("TRUNCATE TABLE filings CASCADE"))
-            conn.execute(text("TRUNCATE TABLE filing_entities CASCADE"))
-            conn.execute(text("TRUNCATE TABLE tickers CASCADE"))
-            conn.execute(text("TRUNCATE TABLE companies RESTART IDENTITY CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.yearly_financials CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.quarterly_financials CASCADE"))
+            conn.execute(
+                text("TRUNCATE TABLE derived.financial_facts_normalized CASCADE")
+            )
+            conn.execute(text("TRUNCATE TABLE derived.dimension_breakdowns CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.dimension_normalization CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.hierarchy_normalization CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.concept_normalization CASCADE"))
+            conn.execute(
+                text("TRUNCATE TABLE derived.financial_facts_overridden CASCADE")
+            )
+            conn.execute(text("TRUNCATE TABLE sec.financial_facts CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.filings CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.filing_entities CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.tickers CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.companies RESTART IDENTITY CASCADE"))
             conn.execute(text("TRUNCATE TABLE documents CASCADE"))
-            conn.execute(text("TRUNCATE TABLE concept_normalization_overrides CASCADE"))
+            conn.execute(
+                text("TRUNCATE TABLE config.concept_normalization_overrides CASCADE")
+            )
             conn.commit()
     except Exception as e:
         # Tables might not exist yet, which is fine
@@ -131,28 +137,36 @@ def clean_tables(test_engine: Engine):
     # Clean tables before each test
     try:
         with test_engine.connect() as conn:
-            conn.execute(text("TRUNCATE TABLE yearly_financials CASCADE"))
-            conn.execute(text("TRUNCATE TABLE quarterly_financials CASCADE"))
-            conn.execute(text("TRUNCATE TABLE financial_facts_normalized CASCADE"))
-            conn.execute(text("TRUNCATE TABLE dimension_breakdowns CASCADE"))
-            conn.execute(text("TRUNCATE TABLE dimension_normalization CASCADE"))
-            conn.execute(text("TRUNCATE TABLE hierarchy_normalization CASCADE"))
-            conn.execute(text("TRUNCATE TABLE concept_normalization CASCADE"))
-            conn.execute(text("TRUNCATE TABLE financial_facts_overridden CASCADE"))
-            conn.execute(text("TRUNCATE TABLE financial_facts CASCADE"))
-            conn.execute(text("TRUNCATE TABLE filings CASCADE"))
-            conn.execute(text("TRUNCATE TABLE filing_entities CASCADE"))
-            conn.execute(text("TRUNCATE TABLE tickers CASCADE"))
-            conn.execute(text("TRUNCATE TABLE companies RESTART IDENTITY CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.yearly_financials CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.quarterly_financials CASCADE"))
+            conn.execute(
+                text("TRUNCATE TABLE derived.financial_facts_normalized CASCADE")
+            )
+            conn.execute(text("TRUNCATE TABLE derived.dimension_breakdowns CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.dimension_normalization CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.hierarchy_normalization CASCADE"))
+            conn.execute(text("TRUNCATE TABLE derived.concept_normalization CASCADE"))
+            conn.execute(
+                text("TRUNCATE TABLE derived.financial_facts_overridden CASCADE")
+            )
+            conn.execute(text("TRUNCATE TABLE sec.financial_facts CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.filings CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.filing_entities CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.tickers CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.companies RESTART IDENTITY CASCADE"))
             conn.execute(text("TRUNCATE TABLE documents CASCADE"))
-            conn.execute(text("TRUNCATE TABLE concept_normalization_overrides CASCADE"))
-            conn.execute(text("TRUNCATE TABLE financial_facts_overrides CASCADE"))
+            conn.execute(
+                text("TRUNCATE TABLE config.concept_normalization_overrides CASCADE")
+            )
+            conn.execute(
+                text("TRUNCATE TABLE config.financial_facts_overrides CASCADE")
+            )
             # Recreate company rows that migrations and override CSVs reference.
             # company_id=0: global overrides
             for cid, name in [(0, "0")]:
                 conn.execute(
                     text(
-                        "INSERT INTO companies (id, name, industry) "
+                        "INSERT INTO core.companies (id, name, industry) "
                         f"VALUES ({cid}, '{name}', NULL) "
                         "ON CONFLICT (id) DO NOTHING"
                     )

@@ -54,10 +54,11 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["fact_id"],
-            ["financial_facts.id"],
+            ["sec.financial_facts.id"],
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("fact_id", "ordinal"),
+        schema="sec",
     )
 
     # Create rewrite rules table
@@ -103,7 +104,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"],
-            ["companies.id"],
+            ["core.companies.id"],
             name="fk_financial_facts_overrides_company_id",
         ),
         sa.CheckConstraint(
@@ -121,6 +122,7 @@ def upgrade() -> None:
             "AND to_member_label IS NOT NULL)",
             name="ck_financial_facts_overrides_clone_target",
         ),
+        schema="config",
     )
 
     op.create_index(
@@ -137,13 +139,14 @@ def upgrade() -> None:
             "from_period",
             "to_period",
         ],
+        schema="config",
     )
 
     # Create trigger to update updated_at timestamp
     op.execute(
         """
         CREATE TRIGGER update_financial_facts_overrides_updated_at
-        BEFORE UPDATE ON financial_facts_overrides
+        BEFORE UPDATE ON config.financial_facts_overrides
         FOR EACH ROW
         EXECUTE FUNCTION update_updated_at_column();
     """
@@ -210,11 +213,13 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("financial_fact_dimensions")
+    op.drop_table("financial_fact_dimensions", schema="sec")
     op.execute(
-        "DROP TRIGGER IF EXISTS update_financial_facts_overrides_updated_at ON financial_facts_overrides"
+        "DROP TRIGGER IF EXISTS update_financial_facts_overrides_updated_at ON config.financial_facts_overrides"
     )
     op.drop_index(
-        "ix_financial_facts_overrides_match", table_name="financial_facts_overrides"
+        "ix_financial_facts_overrides_match",
+        table_name="financial_facts_overrides",
+        schema="config",
     )
-    op.drop_table("financial_facts_overrides")
+    op.drop_table("financial_facts_overrides", schema="config")

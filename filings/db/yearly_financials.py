@@ -3,11 +3,13 @@
 import logging
 from typing import List, Optional
 
-from sqlalchemy import MetaData, and_, func, or_, select
+from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from filings.models.yearly_financials import YearlyFinancial, YearlyFinancialsFilter
+
+from ..pg_schemas import Reflected
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +17,7 @@ logger = logging.getLogger(__name__)
 class YearlyFinancialsOperationsAsync:
     """Async yearly financial metrics database operations."""
 
-    def __init__(self, engine: AsyncEngine, metadata: MetaData):
+    def __init__(self, engine: AsyncEngine, metadata: Reflected):
         """Initialize with async engine and metadata."""
         self.engine = engine
         self.yearly_financials_view = metadata.tables["yearly_financials"]

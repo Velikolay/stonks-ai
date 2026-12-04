@@ -16,10 +16,12 @@ def test_revenue_header_does_not_block_ytd_subtraction(
     negative.
     """
     with test_engine.begin() as conn:
-        conn.execute(text("INSERT INTO companies (id, name) VALUES (1, 'Test Co')"))
+        conn.execute(
+            text("INSERT INTO core.companies (id, name) VALUES (1, 'Test Co')")
+        )
         conn.execute(
             text(
-                "INSERT INTO filing_entities (id, registry, number, status, "
+                "INSERT INTO core.filing_entities (id, registry, number, status, "
                 "company_id) VALUES (1, 'SEC', '1', 'active', 1)"
             )
         )
@@ -32,7 +34,7 @@ def test_revenue_header_does_not_block_ytd_subtraction(
         for filing_id, form, period_end, year, quarter in filings:
             conn.execute(
                 text(
-                    "INSERT INTO filings (id, company_id, filing_entity_id, "
+                    "INSERT INTO core.filings (id, company_id, filing_entity_id, "
                     "registry, number, form_type, filing_date, fiscal_period_end, "
                     "fiscal_year, fiscal_quarter) VALUES (:id, 1, 1, 'SEC', "
                     ":number, :form, :period_end, :period_end, :year, :quarter)"
@@ -66,14 +68,14 @@ def test_revenue_header_does_not_block_ytd_subtraction(
         ) in facts:
             conn.execute(
                 text(
-                    "INSERT INTO financial_facts_normalized (id, company_id, "
+                    "INSERT INTO derived.financial_facts_normalized (id, company_id, "
                     "filing_id, fiscal_filing_id, form_type, concept, label, "
                     "normalized_label, is_abstract, value, unit, axis, member, "
                     "statement, period_end, period, is_synthetic, is_duplicate) "
                     "SELECT :id, 1, :filing_id, :filing_id, form_type, :concept, "
                     "'Revenue', 'Revenue', :is_abstract, :value, 'usd', '', '', "
                     "'Income Statement', :period_end, :period, false, false "
-                    "FROM filings WHERE id = :filing_id"
+                    "FROM core.filings WHERE id = :filing_id"
                 ),
                 {
                     "id": fact_id,
@@ -89,7 +91,7 @@ def test_revenue_header_does_not_block_ytd_subtraction(
     with test_engine.connect() as conn:
         rows = conn.execute(
             text(
-                "SELECT period_end, value, source_type FROM quarterly_financials "
+                "SELECT period_end, value, source_type FROM derived.quarterly_financials "
                 "WHERE company_id = 1 AND NOT is_abstract "
                 "ORDER BY period_end"
             )

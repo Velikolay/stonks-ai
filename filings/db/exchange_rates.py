@@ -5,12 +5,14 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Dict, Iterable, List, Sequence, Tuple
 
-from sqlalchemy import MetaData, func, select
+from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from filings.exchange_rates import LOOKBACK_DAYS
+
+from ..pg_schemas import Reflected
 
 logger = logging.getLogger(__name__)
 # asyncpg rejects a statement with more than 32767 parameters. Three columns
@@ -21,7 +23,7 @@ _UPSERT_BATCH = 5000
 class ExchangeRateOperationsAsync:
     """Read daily rates from ``usd_exchange_rates``."""
 
-    def __init__(self, engine: AsyncEngine, metadata: MetaData):
+    def __init__(self, engine: AsyncEngine, metadata: Reflected):
         """Initialize with the async engine and reflected metadata."""
         self.engine = engine
         self.rates_table = metadata.tables["usd_exchange_rates"]

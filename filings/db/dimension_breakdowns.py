@@ -3,9 +3,11 @@
 import logging
 from typing import Any, Dict, List, Set, Tuple
 
-from sqlalchemy import MetaData, select
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from ..pg_schemas import Reflected
 
 logger = logging.getLogger(__name__)
 
@@ -17,7 +19,7 @@ SeriesKey = Tuple[str, str, str, str]
 class DimensionBreakdownsOperationsAsync:
     """Read the breakdowns written by refresh_dimension_breakdowns."""
 
-    def __init__(self, engine: AsyncEngine, metadata: MetaData):
+    def __init__(self, engine: AsyncEngine, metadata: Reflected):
         """Initialize with async engine and metadata."""
         self.engine = engine
         self.dimension_breakdowns = metadata.tables["dimension_breakdowns"]

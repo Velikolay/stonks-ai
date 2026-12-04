@@ -54,7 +54,7 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"],
-            ["companies.id"],
+            ["core.companies.id"],
             name="fk_financial_rewrites_company_id",
         ),
         sa.UniqueConstraint(
@@ -80,12 +80,13 @@ def upgrade() -> None:
             "OR (action IN ('set', 'add') AND value IS NOT NULL)",
             name="ck_financial_rewrites_value",
         ),
+        schema="config",
     )
 
     op.execute(
         """
         CREATE TRIGGER update_financial_rewrites_updated_at
-        BEFORE UPDATE ON financial_rewrites
+        BEFORE UPDATE ON config.financial_rewrites
         FOR EACH ROW
         EXECUTE FUNCTION update_updated_at_column();
         """
@@ -133,6 +134,6 @@ def downgrade() -> None:
     """Drop financial_rewrites."""
     op.execute(
         "DROP TRIGGER IF EXISTS update_financial_rewrites_updated_at "
-        "ON financial_rewrites"
+        "ON config.financial_rewrites"
     )
-    op.drop_table("financial_rewrites")
+    op.drop_table("financial_rewrites", schema="config")

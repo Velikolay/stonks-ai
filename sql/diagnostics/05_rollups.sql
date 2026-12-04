@@ -15,7 +15,7 @@ WITH children AS (
         parent_id,
         SUM(value * COALESCE(weight, 1)) AS child_total,
         COUNT(*) AS child_count
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE parent_id IS NOT NULL
       AND NOT is_abstract
       AND value IS NOT NULL
@@ -30,7 +30,7 @@ SELECT
     c.child_total,
     p.value - c.child_total AS difference,
     c.child_count
-FROM yearly_financials p
+FROM derived.yearly_financials p
 JOIN children c ON c.parent_id = p.id
 WHERE NOT p.is_abstract
   AND p.value IS NOT NULL
@@ -45,7 +45,7 @@ SELECT
     normalized_label,
     fiscal_year,
     value
-FROM yearly_financials
+FROM derived.yearly_financials
 WHERE is_synthetic
   AND NOT is_abstract
   AND COALESCE(value, 0) = 0

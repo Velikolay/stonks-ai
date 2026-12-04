@@ -360,7 +360,7 @@ async def company_of(conn: asyncpg.Connection, company_id: int) -> Company:
     categories = {
         r["kpi"]: r["category"]
         for r in await conn.fetch(
-            "SELECT DISTINCT ON (kpi) kpi, category FROM kpi_definitions "
+            "SELECT DISTINCT ON (kpi) kpi, category FROM config.kpi_definitions "
             "WHERE company_id IN (0, $1) ORDER BY kpi, company_id DESC",
             company_id,
         )
@@ -424,7 +424,7 @@ async def run(args: argparse.Namespace) -> int:
             company_id = int(doc["company_id"])
             row = await conn.fetchrow(
                 "SELECT sha256, content_type, published_date, document_type "
-                "FROM source_documents WHERE company_id = $1 AND url = $2",
+                "FROM docs.source_documents WHERE company_id = $1 AND url = $2",
                 company_id,
                 doc["source_url"],
             )

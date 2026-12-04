@@ -10,10 +10,10 @@ SELECT
     ff.normalized_label,
     ff.period_end,
     ff.parent_id
-FROM financial_facts_normalized ff
+FROM derived.financial_facts_normalized ff
 WHERE ff.parent_id IS NOT NULL
   AND NOT EXISTS (
-      SELECT 1 FROM financial_facts_normalized p WHERE p.id = ff.parent_id
+      SELECT 1 FROM derived.financial_facts_normalized p WHERE p.id = ff.parent_id
   )
 ORDER BY ff.company_id, ff.statement, ff.period_end
 LIMIT 50;
@@ -26,10 +26,10 @@ SELECT
     ff.normalized_label,
     ff.period_end,
     ff.abstract_id
-FROM financial_facts_normalized ff
+FROM derived.financial_facts_normalized ff
 WHERE ff.abstract_id IS NOT NULL
   AND NOT EXISTS (
-      SELECT 1 FROM financial_facts_normalized a WHERE a.id = ff.abstract_id
+      SELECT 1 FROM derived.financial_facts_normalized a WHERE a.id = ff.abstract_id
   )
 ORDER BY ff.company_id, ff.statement, ff.period_end
 LIMIT 50;
@@ -41,9 +41,9 @@ SELECT
     yf.normalized_label,
     yf.fiscal_year,
     yf.parent_id
-FROM yearly_financials yf
+FROM derived.yearly_financials yf
 WHERE yf.parent_id IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM yearly_financials p WHERE p.id = yf.parent_id)
+  AND NOT EXISTS (SELECT 1 FROM derived.yearly_financials p WHERE p.id = yf.parent_id)
 ORDER BY yf.company_id, yf.statement, yf.fiscal_year
 LIMIT 50;
 
@@ -55,8 +55,8 @@ SELECT
     qf.fiscal_year,
     qf.fiscal_quarter,
     qf.parent_id
-FROM quarterly_financials qf
+FROM derived.quarterly_financials qf
 WHERE qf.parent_id IS NOT NULL
-  AND NOT EXISTS (SELECT 1 FROM quarterly_financials p WHERE p.id = qf.parent_id)
+  AND NOT EXISTS (SELECT 1 FROM derived.quarterly_financials p WHERE p.id = qf.parent_id)
 ORDER BY qf.company_id, qf.statement, qf.fiscal_year, qf.fiscal_quarter
 LIMIT 50;

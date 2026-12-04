@@ -3,7 +3,7 @@
 import logging
 from typing import List, Optional
 
-from sqlalchemy import MetaData, delete, func, insert, literal, select, text, update
+from sqlalchemy import delete, func, insert, literal, select, text, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.sql import union_all
@@ -21,13 +21,15 @@ from filings.models import (
     TickerUpdate,
 )
 
+from ..pg_schemas import Reflected
+
 logger = logging.getLogger(__name__)
 
 
 class CompanyOperationsAsync:
     """Async company database operations."""
 
-    def __init__(self, engine: AsyncEngine, metadata: MetaData):
+    def __init__(self, engine: AsyncEngine, metadata: Reflected):
         """Initialize with async engine and metadata."""
         self.engine = engine
         self.companies_table = metadata.tables["companies"]
@@ -62,8 +64,8 @@ class CompanyOperationsAsync:
                 if company_id is not None:
                     await conn.execute(
                         text(
-                            "SELECT setval('companies_id_seq', "
-                            "(SELECT MAX(id) FROM companies))"
+                            "SELECT setval('core.companies_id_seq', "
+                            "(SELECT MAX(id) FROM core.companies))"
                         )
                     )
                 await conn.commit()

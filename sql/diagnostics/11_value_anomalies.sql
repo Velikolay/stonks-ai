@@ -32,8 +32,8 @@ WITH year_quarters AS (
             WHERE q.fiscal_quarter < 4 AND q.value < 0
         ) OVER w AS negative_early,
         COUNT(*) FILTER (WHERE q.fiscal_quarter < 4) OVER w AS early_count
-    FROM quarterly_financials q
-    JOIN financial_facts_normalized ff ON ff.id = q.id
+    FROM derived.quarterly_financials q
+    JOIN derived.financial_facts_normalized ff ON ff.id = q.id
     WHERE NOT q.is_abstract
       AND q.value IS NOT NULL
       AND q.value <> 0
@@ -87,8 +87,8 @@ WITH pivoted AS (
         MAX(q.value) FILTER (WHERE q.fiscal_quarter = 3) AS q3,
         MAX(q.value) FILTER (WHERE q.fiscal_quarter = 4) AS q4,
         MAX(q.source_type) FILTER (WHERE q.fiscal_quarter = 4) AS q4_source
-    FROM quarterly_financials q
-    JOIN financial_facts_normalized ff ON ff.id = q.id
+    FROM derived.quarterly_financials q
+    JOIN derived.financial_facts_normalized ff ON ff.id = q.id
     WHERE NOT q.is_abstract
       AND q.value IS NOT NULL
       AND q.statement <> 'Balance Sheet'
@@ -149,8 +149,8 @@ WITH year_quarters AS (
         ) AS negative_early,
         COUNT(*) FILTER (WHERE q.fiscal_quarter < 4) AS early_count,
         COUNT(*) AS quarter_count
-    FROM quarterly_financials q
-    JOIN financial_facts_normalized ff ON ff.id = q.id
+    FROM derived.quarterly_financials q
+    JOIN derived.financial_facts_normalized ff ON ff.id = q.id
     WHERE NOT q.is_abstract
       AND q.value IS NOT NULL
       AND q.statement <> 'Balance Sheet'
@@ -218,7 +218,7 @@ WITH base AS (
         member,
         fiscal_year,
         value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE NOT is_abstract
       AND value IS NOT NULL
       AND value <> 0
@@ -279,7 +279,7 @@ WITH signed AS (
         COUNT(*) FILTER (WHERE value < 0) OVER (
             PARTITION BY company_id, statement, normalized_label, axis, member
         ) AS negative_years
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE NOT is_abstract
       AND value IS NOT NULL
       AND value <> 0

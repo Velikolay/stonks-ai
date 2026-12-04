@@ -22,11 +22,11 @@ WITH base AS (
         ff.period,
         ff.filing_id,
         ff.value
-    FROM financial_facts ff
-    LEFT JOIN financial_facts_overridden ffo
+    FROM sec.financial_facts ff
+    LEFT JOIN derived.financial_facts_overridden ffo
         ON ffo.id = ff.id
         AND ffo.company_id = ff.company_id
-    WHERE ff.filing_id NOT IN (SELECT id FROM filings WHERE is_shell)
+    WHERE ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
 )
 SELECT
     company_id,
@@ -65,7 +65,7 @@ LIMIT 50;
 -- listed.
 WITH coordinates AS (
     SELECT fact_id, COUNT(*) AS n
-    FROM financial_fact_dimensions
+    FROM sec.financial_fact_dimensions
     WHERE NOT is_default
     GROUP BY fact_id
 )
@@ -76,15 +76,15 @@ SELECT
     ff.label,
     ff.period_end,
     COUNT(*) AS facts
-FROM financial_facts ff
+FROM sec.financial_facts ff
 LEFT JOIN coordinates c ON c.fact_id = ff.id
 WHERE NOT EXISTS (
-    SELECT 1 FROM financial_facts_normalized n WHERE n.id = ff.id
+    SELECT 1 FROM derived.financial_facts_normalized n WHERE n.id = ff.id
 )
-  AND ff.filing_id NOT IN (SELECT id FROM filings WHERE is_shell)
+  AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
   AND NOT EXISTS (
     SELECT 1
-    FROM financial_facts twin
+    FROM sec.financial_facts twin
     LEFT JOIN coordinates tc ON tc.fact_id = twin.id
     WHERE twin.filing_id = ff.filing_id
       AND twin.statement = ff.statement
