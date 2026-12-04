@@ -15,7 +15,7 @@ Columns added after the tables were first created (a definition's
 ``period_months``, a guidance issue's ``source``) sit at the end of their
 tables, where the migrations that once added them put them.
 
-Revision ID: 0010
+Revision ID: 0009
 Revises: 0008
 Create Date: 2026-11-28 00:00:00.000000
 """
@@ -25,7 +25,7 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision = "0010"
+revision = "0009"
 down_revision = "0008"
 branch_labels = None
 depends_on = None
