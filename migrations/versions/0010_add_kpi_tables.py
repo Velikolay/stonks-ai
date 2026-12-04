@@ -16,7 +16,7 @@ Columns added after the tables were first created (a definition's
 tables, where the migrations that once added them put them.
 
 Revision ID: 0010
-Revises: 0009
+Revises: 0008
 Create Date: 2026-11-28 00:00:00.000000
 """
 
@@ -26,7 +26,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "0010"
-down_revision = "0009"
+down_revision = "0008"
 branch_labels = None
 depends_on = None
 
