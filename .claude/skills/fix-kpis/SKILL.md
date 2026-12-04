@@ -1,6 +1,6 @@
 ---
 name: fix-kpis
-description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources), mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and reviewing proposed rows from the model. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-extracted-facts.csv, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
+description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources) and taking it to high precision and recall, mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and reviewing proposed rows from the model. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-extracted-facts.csv, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
 ---
 
 # Fix KPIs
@@ -91,7 +91,9 @@ document, owner decisions in one round, then
 and golden labels, a load and refresh, and a series comparison before and
 after. It also lists the decisions the owner has already made (the
 company's headline basis goes on a global key; golden labels follow the
-keys), so they are not asked again.
+keys), so they are not asked again. Step 10 of that file is tuning the
+new catalog to high precision and recall, in rounds measured on the
+golden set (`improve-kpi-extraction`, `references/tuning-rounds.md`).
 
 Before writing a mapping, check [references/casebook.md](references/casebook.md):
 many KPI tables cannot be mapped yet for a parser or schema reason, and

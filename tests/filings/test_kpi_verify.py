@@ -79,6 +79,77 @@ def test_the_prompt_shows_the_text_before_and_the_claim():
     assert asked.startswith(verify.INSTRUCTIONS)
 
 
+def test_the_level_a_growth_sentence_reaches_is_no_change():
+    volume = llm.KpiSpec(
+        "gross_dollar_volume",
+        "Gross Dollar Volume",
+        "usd",
+        "flow",
+        pattern=r"gross dollar volume",
+    )
+    quote = "A 13% increase in gross dollar volume, on a local currency basis, to $4.7 trillion."
+    fact = _fact(quote, "4.7", "trillions")
+    answer = _answer(
+        "a change", subject="gross dollar volume growth on a local currency basis"
+    )
+    assert verify.objection(answer, fact, volume) is None
+    # The rate itself is a change.
+    fact = _fact(quote, "13", "units")
+    assert verify.objection(answer, fact, volume)
+
+
+def test_a_kpi_that_is_a_part_by_name_is_not_a_part_of_itself():
+    # The KPI is itself a part of a larger total; a subject naming it as
+    # such describes this KPI, not a part of it.
+    fact = _fact("q", "1")
+    euv = llm.KpiSpec(
+        "euv_bookings", "EUV Net Bookings", "usd", "flow", pattern=r"\beuv\b"
+    )
+    subject = "EUV portion of quarterly net bookings"
+    assert verify.objection(_answer("a part", subject=subject), fact, euv) is None
+    platform = llm.KpiSpec(
+        "loan_platform_volume",
+        "Loan Platform Business Originations",
+        "usd",
+        "flow",
+        pattern=r"loan platform",
+    )
+    subject = "Loan Platform Business originations included in total loan originations"
+    assert verify.objection(_answer("a part", subject=subject), fact, platform) is None
+    us = llm.KpiSpec(
+        "us_commercial_revenue",
+        "U.S. Commercial Revenue",
+        "usd",
+        "flow",
+        pattern=r"u\.s\. commercial revenue",
+    )
+    subject = "U.S. commercial revenue"
+    assert verify.objection(_answer("a part", subject=subject), fact, us) is None
+    # A part the KPI's name does not hold is still a part.
+    share = llm.KpiSpec(
+        "advanced_share",
+        "Advanced Technologies (7nm and below) Share of Wafer Revenue",
+        "percent",
+        "rate",
+        pattern=r"advanced technolog",
+    )
+    subject = "advanced technologies' share of total wafer revenue"
+    assert verify.objection(_answer("a part", subject=subject), fact, share) is None
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern=r"revenues?")
+    comps = llm.KpiSpec(
+        "comparable_sales_growth",
+        "Comparable Sales Growth",
+        "percent",
+        "rate",
+        "Comparable sales growth excluding fuel, for Zentra U.S. and Zentra Club",
+        pattern=r"comp(?:arable)? sales",
+    )
+    subject = "Zentra U.S. comparable sales growth"
+    assert verify.objection(_answer("a part", subject=subject), fact, comps)
+    subject = "AI semiconductor revenue"
+    assert verify.objection(_answer("a part", subject=subject), fact, revenue)
+
+
 def test_a_part_counts_only_when_the_subject_names_one():
     fact = _fact("q", "1")
     assert verify.objection(_answer("a part"), fact, REVENUE).startswith("a part")

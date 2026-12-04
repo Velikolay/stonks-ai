@@ -50,6 +50,15 @@ Contents: [Process](#process) · [Brief for a researcher](#brief-for-a-researche
 8. **Run `17`** for every company touched and work it as the skill says.
 9. **Record** parser and schema limits the researchers hit in
    [casebook.md](casebook.md), and new decisions in this file.
+10. **Tune to high precision and recall.** A new catalog lowers both at
+    first: the new KPIs come in below the established ones, and every
+    prompt changes, which moves facts in documents the catalog never
+    touched. Score it against a faithful baseline and tune it in rounds
+    with the `improve-kpi-extraction` skill,
+    `references/tuning-rounds.md`. Many of the fixes are catalog rows,
+    listed there by symptom. The December 2026 catalog went from 93.2% /
+    88.2% to 94.5% / 89.4% test production in four rounds, above the
+    93.9% / 89.3% before it, with 65 more right facts.
 
 ## Brief for a researcher
 
@@ -147,3 +156,34 @@ examples to confirm and extend (never a list to copy).
   2021). Narrow `path_pattern` to the table that prints the company total.
 - A company row under a global key replaces the global definition for that
   company, quote pattern included: copy what still applies.
+
+- A KPI's label must carry the words the company prints for it, old names
+  and brand qualifiers included. The checks read any word before a mention
+  that is not in the label as naming a part: "Office 365 consumer
+  subscribers" was dropped as a part of "Microsoft 365 Consumer
+  Subscribers", and "Mastercard and Maestro-branded cards" as a part of
+  "Cards", until the labels read "Microsoft 365 (Office 365) Consumer
+  Subscribers" and "Mastercard and Maestro-branded Cards".
+- A company KPI defined on a constant-currency or constant-dollar basis is
+  keyed `organic_*`: the basis check drops a constant-currency figure for any
+  other key, so Visa's headline growth rates were all dropped until they
+  became `organic_payments_volume_growth` and the cross-border pair.
+- Adding words to a label is not free. Relabelling Netflix's ARM growth as
+  "Streaming ARM (ARPU, ASP) Growth" and Tesla's deliveries with their model
+  names fixed four facts each and broke five and nine on dev: the new words
+  drew per-model and per-region figures. Add a printed word to a label only
+  where a check drops right facts for its absence, and measure it.
+- A company key that takes over words of a global key (ASML's system backlog
+  against the global RPO's "backlog") needs a company row of the global key
+  without those words, with its label and description unchanged so the
+  prompt stays the same.
+- A KPI the company prints only per segment in prose (Walmart's comparable
+  sales, transactions and average ticket: "Walmart U.S. comp sales ...")
+  is table-only for that company: leave `quote_pattern` empty. The model
+  cannot put a prose figure on a member, and the golden set labels segment
+  figures as parts, so every figure it keeps is wrong. Removing them took
+  test production precision from 93.7% to 94.5%.
+- A KPI that is a part by definition (EUV bookings, U.S. commercial revenue,
+  Loan Platform originations) is fine as one key: the verifier's "a part of
+  total ..." is not an objection when every word of the KPI's label is in
+  its description of the number (`verify._part_is_the_kpi`).
