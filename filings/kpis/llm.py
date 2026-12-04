@@ -490,7 +490,8 @@ BASIS_AFTER = 200
 #: A sentence that opens on such a clause is on that basis to its end:
 #: "Excluding the special item, operating income of $2.7 billion was
 #: essentially unchanged ..., resulting in an operating margin of 57.7%".
-BASIS_OPENING = 40
+#: What may come before the clause: a bullet, a quote mark, a space.
+_LEAD = " \t-–—\"“‘'" + _BULLETS
 
 
 def with_twins(specs: Sequence[KpiSpec]) -> list[KpiSpec]:
@@ -506,15 +507,44 @@ def with_twins(specs: Sequence[KpiSpec]) -> list[KpiSpec]:
     ]
 
 
+#: Where one figure's clause ends and another's begins: "..., and
+#: operating income was", "; net income".
+_CLAUSE_BREAK = re.compile(r";\s|\.\s|,\s+(?:and|while|but|whereas)\s", re.I)
+
+
 def _on_another_basis(spec: KpiSpec, sentence: str) -> bool:
-    """The sentence names the KPI's GAAP line with a basis word beside it."""
-    opens = bool(_BASIS_CLAUSE.search(sentence, 0, BASIS_OPENING))
-    return any(
-        opens
-        or _BASIS_CLAUSE.search(sentence, max(0, m.start() - BASIS_BEFORE), m.start())
-        or _BASIS_CLAUSE.search(sentence, m.end(), m.end() + BASIS_AFTER)
-        for m in _compiled(spec.twin).finditer(sentence)
+    """The sentence names the KPI's GAAP line with a basis word beside it,
+    in the line's own clause: "Net revenues excluding pass-through costs
+    were $2.1 billion, and operating income was $450 million" puts only
+    revenue on another basis."""
+    opens = bool(
+        _BASIS_CLAUSE.match(sentence, len(sentence) - len(sentence.lstrip(_LEAD)))
     )
+    breaks: list[tuple[int, int]] = []
+    for m in _CLAUSE_BREAK.finditer(sentence):
+        # ", and" ends a clause that has stated its figure; in a list ("...,
+        # amortization of intangible assets, and other costs, was $32.8
+        # million") it ends nothing.
+        since = breaks[-1][1] if breaks else 0
+        if m.group().startswith(",") and not re.search(
+            r"\d", sentence[since : m.start()]
+        ):
+            continue
+        breaks.append(m.span())
+    for m in _compiled(spec.twin).finditer(sentence):
+        lo = max([end for _, end in breaks if end <= m.start()], default=0)
+        hi = min(
+            [start for start, _ in breaks if start >= m.end()], default=len(sentence)
+        )
+        if (
+            opens
+            or _BASIS_CLAUSE.search(
+                sentence, max(lo, m.start() - BASIS_BEFORE), m.start()
+            )
+            or _BASIS_CLAUSE.search(sentence, m.end(), min(hi, m.end() + BASIS_AFTER))
+        ):
+            return True
+    return False
 
 
 def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
@@ -1454,13 +1484,16 @@ class CachedAsk:
         self.hits = 0
         self.misses = 0
         self.seconds = 0.0
-        self.opening = ""
+        #: The openings prompts share, one a company; documents of several
+        #: companies are asked about at once (``kpi-eval --jobs``).
+        self.openings: set[str] = set()
         self._lock = threading.Lock()
 
     def warm(self, opening: str) -> None:
-        """The opening the next prompts share; the server is primed with it
+        """An opening the next prompts share; the server is primed with it
         only when one of them is not answered from the cache."""
-        self.opening = opening
+        with self._lock:
+            self.openings.add(opening)
 
     def path(self, text: str, json_schema: dict[str, Any]) -> Path:
         """Where the answer to a prompt is kept."""
@@ -1485,8 +1518,9 @@ class CachedAsk:
             return cached
         started = time.monotonic()
         warm = getattr(self.ask, "warm", None)
-        if warm and self.opening and text.startswith(self.opening):
-            warm(self.opening)
+        opening = next((o for o in self.openings if text.startswith(o)), "")
+        if warm and opening:
+            warm(opening)
         answer = self.ask(text, json_schema)
         with self._lock:
             self.seconds += time.monotonic() - started

@@ -292,7 +292,9 @@ def _qualifier(subject: str, spec: llm.KpiSpec) -> set[str]:
 #: A region named in a subject: the figure is that region's, unless the
 #: subject names the whole as well ("U.S. and international").
 _REGION = re.compile(
-    r"\bU\.S\.(?!\s*GAAP)|\bUS\b(?!\s*(?:GAAP|\$))|\b(?:domestic|international|"
+    # "U.S. GAAP", "US$", "in U.S. dollars" name a basis or a currency.
+    r"\bU\.S\.(?!\s*(?:GAAP|dollars?\b|dollar terms))|"
+    r"\bUS\b(?!\s*(?:GAAP|\$|dollars?\b|dollar terms))|\b(?:domestic|international|"
     r"north america|latin america|emea|apac|asia[- ]pacific|europe|americas)\b",
     re.I,
 )
@@ -554,6 +556,10 @@ def objection(
         and section != "non-gaap"
         and not _NON_GAAP.search(proposal.quote)
         and not _NON_GAAP.search(subject)
+        # "Operating income before special items": the wordings that name a
+        # non-GAAP KPI in a sentence state its basis too.
+        and not llm._BASIS_CLAUSE.search(proposal.quote)
+        and not llm._BASIS_CLAUSE.search(subject)
     ):
         # "Net income ... was $12,610 million, or $28.44 per diluted share"
         # is no non-GAAP figure unless something says it is adjusted: the

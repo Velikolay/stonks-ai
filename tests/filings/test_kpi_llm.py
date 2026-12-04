@@ -1592,3 +1592,78 @@ def test_a_rounding_of_a_finer_print_of_the_slot_is_dropped():
     near = _kept("paid_net_additions", "-1300000")
     out = without_coarser_prints([finer, coarse, other, near])
     assert [c.dropped is None for c in out] == [True, False, True, True]
+
+
+def test_a_basis_word_in_another_figures_clause_names_no_twin():
+    oi = llm.KpiSpec(
+        "operating_income", "Operating Income", "usd", "flow", "", "operating income"
+    )
+    adjusted = llm.KpiSpec(
+        "non_gaap_operating_income",
+        "Non-GAAP Operating Income",
+        "usd",
+        "flow",
+        "",
+        "non-gaap operating income",
+    )
+    _, twin = llm.with_twins([oi, adjusted])
+    other = (
+        "Net revenues excluding pass-through costs were $2.1 billion, and operating "
+        "income was $450 million."
+    )
+    assert not llm.names_kpi(twin, other)
+    assert llm.names_kpi(
+        twin, "Operating income, excluding restructuring charges, was $1.2 billion."
+    )
+    # A list's "and" is no clause of its own.
+    listed = (
+        "Operating income, excluding stock-based compensation, amortization of "
+        "intangible assets, and other acquisition-related costs, was $90 million."
+    )
+    assert llm.names_kpi(twin, listed)
+
+
+def test_documents_of_two_companies_asked_at_once_keep_their_openings(tmp_path):
+    primed = []
+
+    class Server:
+        def __call__(self, text, schema):
+            return {}
+
+        def warm(self, opening):
+            primed.append(opening)
+
+    cached = llm.CachedAsk(Server(), "m", root=tmp_path)
+    cached.warm("ACME OPENING")
+    cached.warm("GLOBEX OPENING")
+    cached("ACME OPENING rest", {})
+    cached("GLOBEX OPENING rest", {})
+    assert primed == ["ACME OPENING", "GLOBEX OPENING"]
+
+
+def test_a_flow_that_crosses_zero_is_judged_against_its_own_sign():
+    income = llm.KpiSpec("net_income", "Net Income", "usd", "flow")
+    series = {
+        "net_income": [(2025 * 4 + 0, Decimal(-50e6)), (2025 * 4 + 1, Decimal(120e6))]
+    }
+
+    def quarter(value):
+        return llm.Proposal(
+            "net_income", "actual", 2025, 3, None, Decimal(value), None, None, "u", "q"
+        )
+
+    assert implausible(quarter(130e6), Decimal(130e6), income, series) is None
+    # A thousandfold misread is caught, a loss beside it or not.
+    assert "not near" in implausible(quarter(1.2e12), Decimal(1.2e12), income, series)
+    # Small near the crossing is no misread.
+    assert implausible(quarter(13e6), Decimal(13e6), income, series) is None
+    # Of its own sign there is nothing: not judged.
+    assert (
+        implausible(
+            quarter(-20e6),
+            Decimal(-20e6),
+            income,
+            {"net_income": [(8101, Decimal(1e8))]},
+        )
+        is None
+    )

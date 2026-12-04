@@ -1,6 +1,7 @@
 """What a sentence's own words rule out about a proposed figure."""
 
 from dataclasses import replace
+from datetime import date
 from decimal import Decimal
 
 from filings.kpis import llm
@@ -1304,3 +1305,48 @@ def test_a_statement_row_is_no_sentence_and_a_tax_benefit_is_negative():
         ),
         rate,
     )
+
+
+def test_a_pdf_page_carries_no_far_bullet_and_names_no_paragraph():
+    from filings.kpis.clauses import _paragraph_label, setting
+
+    filler = "The increase was primarily due to higher segment revenue. " * 30
+    page = (
+        "Results • On a non-GAAP basis, operating income was $103 million. "
+        + filler
+        + "Operating income was $82 million."
+    )
+    assert setting(page, "Operating income was $82 million.").carry == ""
+    labelled = (
+        "Ratings: Revenue increased 23% to $1,017 million. "
+        + filler
+        + "Revenue was $5 billion."
+    )
+    assert _paragraph_label(labelled, labelled.find("Revenue was")) == ""
+
+
+def test_a_tax_benefit_range_is_negative():
+    from filings.kpis.proposals import check
+
+    rate = llm.KpiSpec(
+        "effective_tax_rate",
+        "Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern="tax rate",
+    )
+    quote = "We expect our effective tax rate to be a benefit of 5% to 7% for the fourth quarter."
+    fact = llm.Proposal(
+        "effective_tax_rate",
+        "guidance",
+        2026,
+        4,
+        None,
+        None,
+        Decimal(5),
+        Decimal(7),
+        "units",
+        quote,
+    )
+    got = check(fact, rate, quote, date(2026, 7, 1), None)
+    assert got.dropped is None and (got.low, got.high) == (Decimal(-7), Decimal(-5))

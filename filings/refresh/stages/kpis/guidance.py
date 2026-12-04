@@ -86,24 +86,48 @@ def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
     return out
 
 
-#: A range printed in one cell: "7.4% to 8.4%", "$305 - $315 million".
+#: A scale word printed on a range's end.
+_SCALE = r"(?:thousand|million|billion|trillion|bn)"
+_SCALES = {
+    "thousand": Decimal(10**3),
+    "million": Decimal(10**6),
+    "billion": Decimal(10**9),
+    "bn": Decimal(10**9),
+    "trillion": Decimal(10**12),
+}
+#: A range printed in one cell: "7.4% to 8.4%", "$305 - $315 million",
+#: "$285 million - $295 million", "$950 million to $1.1 billion".
 _RANGE = re.compile(
-    r"(?P<low>\d[\d,]*(?:\.\d+)?)\s*%?\s*(?:to|-|–|—)\s*[$€£¥]?\s*"
-    r"(?P<high>\d[\d,]*(?:\.\d+)?)"
+    rf"(?P<low>\d[\d,]*(?:\.\d+)?)\s*%?\s*(?P<low_scale>{_SCALE})?\s*"
+    r"(?:to|-|–|—)\s*[$€£¥]?\s*"
+    rf"(?P<high>\d[\d,]*(?:\.\d+)?)\s*(?P<high_scale>{_SCALE})?",
+    re.I,
 )
 
 
 def _range(raw: str, value: Any, printed: Any) -> tuple[Any, Any]:
     """The low and high of a cell that prints a range, scaled as its value
-    is, else (None, None)."""
+    is, else (None, None). An end with a scale word of its own is scaled by
+    it: "$950 million to $1.1 billion" is 950 million to 1.1 billion."""
     match = _RANGE.search(raw or "")
     if not match or value is None or not printed:
         return None, None
     low, high = (Decimal(match.group(g).replace(",", "")) for g in ("low", "high"))
-    if low > high or Decimal(str(printed)) != low:
+    if Decimal(str(printed)) != low:
         return None, None
     factor = Decimal(str(value)) / Decimal(str(printed))
-    return low * factor, high * factor
+    low_scale, high_scale = (
+        _SCALES.get((match.group(g) or "").lower()) for g in ("low_scale", "high_scale")
+    )
+    high_factor = factor
+    if low_scale and high_scale:
+        high_factor = factor * high_scale / low_scale
+    ends = (low * factor, high * high_factor)
+    # A weight of -1 turns the ends around: "-285 to -295" is -295 to -285.
+    low_end, high_end = min(ends), max(ends)
+    if abs(low * factor) > abs(high * high_factor):
+        return None, None
+    return low_end, high_end
 
 
 def _rescaled(issue: dict[str, Any], actual: Any) -> dict[str, Any]:

@@ -452,21 +452,23 @@ def outlook_cells(cells: pl.DataFrame) -> pl.DataFrame:
         # The column's own name is its first segment that names a basis or a
         # range's end, or its last: a table whose first row the parser took
         # for a header prints "GAAP | Up 3% to 6%" over its GAAP column.
-        named = [
-            m
-            for m in (_OUTLOOK_COLUMN.fullmatch(part) for part in segments)
-            if m and (m.group("basis") or m.group("bound"))
-        ]
-        match = named[0] if named else _OUTLOOK_COLUMN.fullmatch(segments[-1])
-        if match:
-            basis = (match.group("basis") or "").lower()
-            columns.append(
-                (
-                    header,
-                    "gaap" if basis == "gaap" else "non-gaap" if basis else "",
-                    (match.group("bound") or "").lower(),
-                )
+        # A header of two rows names each apart: "Non-GAAP | Low".
+        matches = [_OUTLOOK_COLUMN.fullmatch(part) for part in segments]
+        bases = [m.group("basis") for m in matches if m and m.group("basis")]
+        bounds = [m.group("bound") for m in matches if m and m.group("bound")]
+        if not bases and not bounds:
+            last = _OUTLOOK_COLUMN.fullmatch(segments[-1])
+            if not last:
+                continue
+            bases = [last.group("basis")] if last.group("basis") else []
+        basis = (bases[0] if bases else "").lower()
+        columns.append(
+            (
+                header,
+                "gaap" if basis == "gaap" else "non-gaap" if basis else "",
+                (bounds[0] if bounds else "").lower(),
             )
+        )
     if not periods or not columns:
         return other.head(0)
     return (

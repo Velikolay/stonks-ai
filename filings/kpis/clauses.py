@@ -405,9 +405,11 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
     elif first not in _BULLETS and marks:
         # A bullet's sentences run on one line, however long: its fourth
         # ("Diluted earnings per share was $0.08") is as much "On a non-GAAP
-        # basis" as its second. Past a line break only a near bullet counts.
+        # basis" as its second. That needs a bullet that opens its line: a
+        # PDF page is one line, and there only a near bullet counts.
         bullet = window[marks[-1] :]
-        if len(bullet) <= 400 or "\n" not in bullet:
+        opens_line = marks[-1] == 0 or window[marks[-1] - 1] == "\n"
+        if len(bullet) <= 400 or (opens_line and "\n" not in bullet):
             carry = bullet
     heading = ""
     starts = marks[-8:] + ([len(window)] if first in _BULLETS else [])
@@ -452,6 +454,8 @@ _RUN_IN_LABEL = re.compile(
 #: How far back a paragraph's label is looked for: a few paragraphs.
 LABEL_REACH = 3000
 LABEL_LINES = 6
+#: The longest line read as a paragraph.
+PARAGRAPH_CHARS = 1500
 
 
 def _paragraph_label(full_text: str, pos: int) -> str:
@@ -464,12 +468,17 @@ def _paragraph_label(full_text: str, pos: int) -> str:
     A sentence that opens its paragraph is judged by its own words.
     """
     start = full_text.rfind("\n", 0, pos) + 1
+    if pos - start > PARAGRAPH_CHARS:
+        # No paragraph this long: a PDF page, whose text is one line.
+        return ""
     own = _RUN_IN_LABEL.match(full_text, start)
     if own:
         # Its own paragraph's label, whatever it names, ends an earlier one.
         return own.group(1) if own.end(1) < pos else ""
     lines = full_text[max(0, start - LABEL_REACH) : start].split("\n")[1:]
     for line in reversed([line for line in lines if line.strip()][-LABEL_LINES:]):
+        if len(line) > PARAGRAPH_CHARS:
+            return ""
         if llm.is_heading(line) or line.lstrip()[0] in _BULLETS:
             return ""
         match = _RUN_IN_LABEL.match(line)

@@ -942,3 +942,34 @@ def test_a_table_guidance_amount_a_thousandfold_off_its_result_is_rescaled():
     )
     # Within a factor of two of its result, a forecast stands as printed.
     assert guidance._rescaled(issue, Decimal(500_000))["value"] == Decimal(416_000)
+
+
+def test_a_two_row_outlook_header_names_the_basis_and_the_range_end():
+    data = _outlook_data(
+        "Fiscal Year 2026 Outlook", [("Non-GAAP | Low", 100), ("Non-GAAP | High", 120)]
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    out = guidance.run(data)
+    assert out["kpi"].to_list() == ["non_gaap_operating_expenses"]
+    assert out["low"].to_list() == [Decimal(100_000_000)]
+    assert out["high"].to_list() == [Decimal(120_000_000)]
+
+
+def test_a_range_with_a_scale_word_on_each_end_is_scaled_end_by_end():
+    assert guidance._range(
+        "$285 million - $295 million", Decimal(285_000_000), 285
+    ) == (
+        Decimal(285_000_000),
+        Decimal(295_000_000),
+    )
+    assert guidance._range(
+        "$950 million to $1.1 billion", Decimal(950_000_000), 950
+    ) == (
+        Decimal(950_000_000),
+        Decimal(1_100_000_000),
+    )
+    # A mapping's weight of -1 keeps the ends in order.
+    assert guidance._range("$285 - $295 million", Decimal(-285_000_000), 285) == (
+        Decimal(-295_000_000),
+        Decimal(-285_000_000),
+    )

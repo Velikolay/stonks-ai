@@ -203,7 +203,10 @@ def implausible(
     if any((known < 0) != (value < 0) for known in near):
         # "Free cash flow was an outflow of $156 million", beside inflows of
         # $824 million: a flow that crosses zero is small near the crossing.
-        # A part shares its whole's sign.
+        # Only a figure far above every value of its own sign is misread.
+        same = [abs(known) for known in near if (known < 0) == (value < 0)]
+        if same and abs(value) > PLAUSIBLE_FACTOR * max(same):
+            return f"{value:,} is not near the series ({max(same):,} nearby)"
         return None
     ratios = [max(abs(value), abs(n)) / min(abs(value), abs(n)) for n in near]
     if min(ratios) > PLAUSIBLE_FACTOR:
@@ -242,9 +245,12 @@ def check(
         )
         for amount in amounts
     )
-    if value is not None and value > 0 and clauses.stated_as_benefit(proposal, spec):
-        # "GAAP effective tax rate was a benefit of 38.0%" is -38.0.
-        value = -value
+    if clauses.stated_as_benefit(proposal, spec):
+        # "GAAP effective tax rate was a benefit of 38.0%" is -38.0, and "a
+        # benefit of 5% to 7%" is -7 to -5.
+        value = -value if value is not None and value > 0 else value
+        if low is not None and high is not None and low > 0:
+            low, high = -high, -low
     why = implausible(proposal, value, spec, series or {})
     if why is not None:
         return Candidate(proposal, None, None, None, why)

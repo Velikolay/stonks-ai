@@ -578,3 +578,31 @@ def test_a_count_named_in_the_quotes_words_is_the_kpi():
     )
     other = _answer(subject="hours streamed by the company")
     assert verify.objection(other, fact, members)
+
+
+def test_a_basis_clause_states_the_non_gaap_basis():
+    twin = llm.KpiSpec(
+        "non_gaap_operating_income",
+        "Non-GAAP Operating Income",
+        "usd",
+        "flow",
+        pattern="non-gaap operating income",
+    )
+    fact = _fact(
+        "Operating income before special items was $1.2 billion.", "1.2", "billions"
+    )
+    answer = _answer(subject="operating income of the company before special items")
+    assert verify.objection(answer, fact, twin) is None
+
+
+def test_a_currency_names_no_region():
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    fact = _fact("Fourth quarter revenue was US$26.0 billion.", "26.0", "billions")
+    for subject in (
+        "fourth quarter revenue in US dollars",
+        "revenue in U.S. dollar terms",
+    ):
+        assert (
+            verify.objection(_answer(subject=subject), fact, revenue) is None
+        ), subject
+    assert "a part" in verify.objection(_answer(subject="U.S. revenue"), fact, revenue)
