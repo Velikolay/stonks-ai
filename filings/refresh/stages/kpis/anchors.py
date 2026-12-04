@@ -40,8 +40,10 @@ SOURCES = (("quarterly_financials", 3), ("yearly_financials", 12))
 
 def anchor_values(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
     """Each anchor KPI's XBRL value: ``kpi``, ``fiscal_year``,
-    ``fiscal_quarter`` (4 for a year), ``period_months`` (3 or 12) and
-    ``value``."""
+    ``fiscal_quarter`` (4 for a year), ``period_months`` (3 or 12),
+    ``value`` and ``calculated``: true for a quarter the statements derive
+    (a fourth quarter as the year less nine months), which a restatement of
+    an earlier quarter moves away from the quarter as filed."""
     anchors = defs.filter(pl.col("anchor_label").is_not_null()).select(
         "kpi", "anchor_label"
     )
@@ -56,10 +58,14 @@ def anchor_values(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
             & ~pl.col("is_abstract")
         )
         if "fiscal_quarter" not in lines.columns:
+            # A year closes the fourth quarter, as the KPI tables key it.
             lines = lines.with_columns(pl.lit(4).alias("fiscal_quarter"))
+        lines = lines.with_columns(
+            (pl.col("source_type") == "calculated").fill_null(False).alias("calculated")
+        )
         by_label = (
             lines.join(anchors, left_on="normalized_label", right_on="anchor_label")
-            .select("kpi", "fiscal_year", "fiscal_quarter", "value")
+            .select("kpi", "fiscal_year", "fiscal_quarter", "value", "calculated")
             .unique(subset=["kpi", "fiscal_year", "fiscal_quarter"], keep="first")
         )
         if NET_INCOME in anchors["kpi"].to_list():
@@ -82,6 +88,7 @@ def anchor_values(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "fiscal_year": pl.Int64,
                 "fiscal_quarter": pl.Int64,
                 "value": pl.Float64,
+                "calculated": pl.Boolean,
                 "period_months": pl.Int32,
             }
         )
@@ -96,14 +103,22 @@ def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
     concepts = (TO_PARENT, CONSOLIDATED, *TO_NONCONTROLLING)
     picked = (
         lines.filter(pl.col("concept").is_in(concepts))
-        .select(*keys, "concept", "value")
+        .select(*keys, "concept", "value", "calculated")
         .unique(subset=[*keys, "concept"], keep="first")
     )
     if picked.is_empty():
         return pl.DataFrame(
-            schema={**lines.select(keys).schema, "kpi": pl.String, "value": pl.Float64}
+            schema={
+                **lines.select(keys).schema,
+                "kpi": pl.String,
+                "value": pl.Float64,
+                "calculated": pl.Boolean,
+            }
         )
-    wide = picked.pivot(on="concept", index=keys, values="value")
+    calculated = picked.group_by(keys).agg(pl.col("calculated").any())
+    wide = picked.pivot(on="concept", index=keys, values="value").join(
+        calculated, on=keys
+    )
     for concept in concepts:
         if concept not in wide.columns:
             wide = wide.with_columns(pl.lit(None, dtype=pl.Float64).alias(concept))
@@ -117,5 +132,5 @@ def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
     return (
         wide.with_columns(value.alias("value"), pl.lit(NET_INCOME).alias("kpi"))
         .filter(pl.col("value").is_not_null())
-        .select("kpi", *keys, "value")
+        .select("kpi", *keys, "value", "calculated")
     )

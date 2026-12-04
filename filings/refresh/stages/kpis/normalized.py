@@ -16,9 +16,10 @@ overrides; writes one row per KPI value printed anywhere:
 6. Dedup per KPI, cut and period: a table cell before an extracted fact,
    then the earliest document (the period's own release), then the release
    before letters, commentary, supplements and decks, then the finer scale,
-   then position in the document. An anchor print that contradicts XBRL
-   (:mod:`.anchors`) ranks last and is never the value. Later prints are
-   kept as duplicates, so ``17`` can compare them.
+   then position in the document. An anchor print that misses XBRL
+   (:mod:`.anchors`) ranks after one that matches, and one far off a
+   reported figure is never the value. Later prints are kept as duplicates,
+   so ``17`` can compare them.
 
 A mapping bounded by ``from_period``/``to_period`` applies only inside its
 bounds, and a cell outside them falls through to the next mapping. A mapping
@@ -315,6 +316,11 @@ def table_rows(
 
 #: A release figure within this share of the XBRL value is the same figure.
 ANCHOR_TOLERANCE = 0.005
+#: A miss this share of the XBRL value or more is another line, not the
+#: same one restated or rounded (Apple's fiscal 2008 revenue, restated by
+#: 13% in its 2009 10-K, is still its own; S&P Global's segment revenue at
+#: 75% of the company's is not).
+WRONG_LINE_SHARE = 0.2
 #: Scales a table may be printed in without saying so.
 UNSTATED_SCALES = (1, 1_000, 1_000_000, 1_000_000_000)
 
@@ -333,29 +339,28 @@ def with_anchor_checks(
       a document's unscaled anchors match XBRL at exactly one of thousands,
       millions or billions, every unscaled currency cell of that document is
       read at that scale (Alphabet's and Moody's releases, Walmart's).
-    - **``_miss``.** 1 for an anchor cell that does not match XBRL. It is
-      kept only as a duplicate: a segment's "Revenue" row, an "as adjusted"
-      column or a non-GAAP summary table's "Net income" is not the line, and
-      a print of the period that does match takes the slot. Net income is
-      the parent's share, so "Net income" before noncontrolling interests
-      misses and "Net income attributable to ..." matches.
+    - **``_miss``.** 1 for an anchor cell that does not match XBRL. A print
+      of the period that does match takes the slot, whichever document
+      printed it. Net income is the parent's share, so "Net income" before
+      noncontrolling interests misses and "Net income attributable to ..."
+      matches. A miss can still stand when nothing matches: a first print
+      the 10-K later restated, a rounding, an IFRS release.
+    - **``_wrong_line``.** 1 for a miss of more than
+      :data:`WRONG_LINE_SHARE` against a figure XBRL reports (not one it
+      calculates): a segment's "Revenue", a non-GAAP summary table's "Net
+      income", a quarter in the year's column. It is never the value.
 
     A period XBRL does not have yet is not checked; a later refresh does.
     """
-    xbrl = anchor_values(data, defs).select(
-        "kpi",
-        pl.col("fiscal_year").cast(pl.Int32),
-        pl.col("fiscal_quarter").cast(pl.Int32),
-        pl.col("period_months").cast(pl.Int32),
-        pl.col("value").cast(pl.Float64).alias("_xbrl"),
-    )
     keys = ["kpi", "fiscal_year", "fiscal_quarter", "period_months"]
-    rows = rows.join(
-        xbrl,
-        left_on=[pl.col(k).cast(pl.Int32) if k != "kpi" else pl.col(k) for k in keys],
-        right_on=keys,
-        how="left",
-    ).with_columns(pl.col("value").cast(pl.Float64).alias("_value"))
+    xbrl = anchor_values(data, defs).select(
+        *[pl.col(k).cast(rows.schema[k]) for k in keys],
+        pl.col("value").cast(pl.Float64).alias("_xbrl"),
+        pl.col("calculated").alias("_xbrl_calculated"),
+    )
+    rows = rows.join(xbrl, on=keys, how="left").with_columns(
+        pl.col("value").cast(pl.Float64).alias("_value")
+    )
 
     def matches(factor: int) -> pl.Expr:
         return (pl.col("_value") * factor - pl.col("_xbrl")).abs() <= (
@@ -399,6 +404,16 @@ def with_anchor_checks(
         )
         .cast(pl.Int32)
         .alias("_miss"),
+        (
+            pl.col("_xbrl").is_not_null()
+            & ~pl.col("_xbrl_calculated").fill_null(False)
+            & (
+                (pl.col("_value") * pl.col("_apply") - pl.col("_xbrl")).abs()
+                > WRONG_LINE_SHARE * pl.col("_xbrl").abs()
+            )
+        )
+        .cast(pl.Int32)
+        .alias("_wrong_line"),
     )
 
 
@@ -613,6 +628,7 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         pl.lit(9, dtype=pl.Int32).alias("_doc_rank"),
         pl.lit(1.0).alias("_scale"),
         pl.lit(0, dtype=pl.Int32).alias("_miss"),
+        pl.lit(0, dtype=pl.Int32).alias("_wrong_line"),
     )
 
 
@@ -636,6 +652,7 @@ _COMMON = [
     "_doc_rank",
     "_scale",
     "_miss",
+    "_wrong_line",
 ]
 
 
@@ -705,8 +722,8 @@ def run(data: CompanyData) -> pl.DataFrame:
     ).with_columns(
         (
             (pl.int_range(pl.len()).over(slot) > 0)
-            # An anchor print that contradicts XBRL is never the value.
-            | (pl.col("_miss").fill_null(0) == 1)
+            # An anchor print of another line is never the value.
+            | (pl.col("_wrong_line").fill_null(0) == 1)
         ).alias("is_duplicate"),
         abs_hash_expr(
             "kpi-fact",

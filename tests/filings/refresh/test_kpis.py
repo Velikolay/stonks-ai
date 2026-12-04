@@ -600,6 +600,24 @@ def test_an_anchor_print_that_contradicts_xbrl_is_never_the_value():
     assert out["is_duplicate"].to_list() == [True]
 
 
+def test_a_print_near_xbrl_or_against_a_calculated_quarter_still_stands():
+    # Restated later, or rounded: 2% off, and nothing else printed.
+    out = _anchored(
+        [_cell(1, 10, "Revenues", "Q3'25", 8_800, fiscal="Q3 2025", scale=1_000_000)]
+    )
+    assert out["is_duplicate"].to_list() == [False]
+    # A fourth quarter XBRL calculates as the year less nine months moves
+    # with any restated quarter: it settles nothing.
+    data = _data(
+        [_cell(1, 10, "Revenue", "Q3'25", 5_500, fiscal="Q3 2025", scale=1_000_000)]
+    )
+    data.put("kpi_definitions", frame("kpi_definitions", ANCHOR_DEFS))
+    data.put("kpi_mappings", frame("kpi_mappings", ANCHOR_MAPPINGS))
+    calculated = [{**XBRL_REVENUE[0], "source_type": "calculated"}]
+    data.put("quarterly_financials", frame("quarterly_financials", calculated))
+    assert normalized.run(data)["is_duplicate"].to_list() == [False]
+
+
 def test_net_income_is_the_parents_share():
     from filings.refresh.inputs import CompanyData
     from filings.refresh.stages.kpis.anchors import anchor_values
