@@ -260,7 +260,7 @@ Stop when, for a company, every query is empty or each remaining row is explaine
 | Playwright, only for pages marked in `ir-sources.csv` | IR sites that block plain HTTP or render lists in JavaScript |
 | Whisper, local | Calls with no posted transcript |
 
-Everything else is reused: edgartools and its HTTP cache, polars and the refresh framework, the override loader, hashed ids ([ids.py](../filings/refresh/rules/ids.py)), unit and rounding rules, snapshot and compare, the diagnostics runner, Alembic (migration `0010`), FastAPI, and the `openai` client.
+Everything else is reused: edgartools and its HTTP cache, polars and the refresh framework, the override loader, hashed ids ([ids.py](../filings/refresh/rules/ids.py)), unit and rounding rules, snapshot and compare, the diagnostics runner, Alembic (migration `0009`), FastAPI, and the `openai` client.
 
 Not added: a paid data provider, a general crawler, a PDF table parser, a job queue, a vector store. Playwright and Whisper are built only for the companies phase 0 shows need them. The RAG code is not involved.
 
@@ -271,7 +271,7 @@ The first milestone is 8-K release tables through to `quarterly_kpis` for Netfli
 | # | Step | Size |
 | --- | --- | --- |
 | 0 | `documents-audit`: per company and quarter, which exhibits exist, HTML or images; per company, whether guidance is written, whether the IR site posts transcripts and how far back, and whether it answers a plain HTTP client; score candidate models on a small golden set | S |
-| 1 | Migration `0010`, schemas, `source_documents`, blob store, EDGAR discovery and fetch | M |
+| 1 | Migration `0009`, schemas, `source_documents`, blob store, EDGAR discovery and fetch | M |
 | 2 | `doc_tables` parser with golden fixtures, `extract-snapshot`/`extract-compare` | L, the main risk |
 | 3 | `period_of`, `document_columns` | M |
 | 4 | KPI CSVs and loader, `kpi_facts_normalized`, `quarterly_kpis`, `yearly_kpis` | M |

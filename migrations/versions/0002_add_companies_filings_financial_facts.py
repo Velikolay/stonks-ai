@@ -114,6 +114,10 @@ def upgrade() -> None:
         sa.Column("fiscal_year", sa.Integer(), nullable=False),
         sa.Column("fiscal_quarter", sa.Integer(), nullable=False),
         sa.Column("public_url", sa.String(), nullable=True),
+        # A filing whose cover declares a shell company: a SPAC files as a
+        # shell until its merger closes, and the operating company then
+        # reports under the SPAC's CIK. The refresh leaves shell filings out.
+        sa.Column("is_shell", sa.Boolean(), nullable=False, server_default=sa.false()),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"],
