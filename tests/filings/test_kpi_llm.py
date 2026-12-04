@@ -1462,6 +1462,18 @@ def test_a_heading_that_names_its_period_in_short_ends_a_section():
     assert llm.section_basis(text, text.find("Diluted")) == ""
 
 
+def test_a_heading_in_capitals_may_carry_its_figure():
+    assert llm.is_heading("FULL YEAR OPERATING EXPENSES UP 13%")
+    assert not llm.is_heading("Full year operating expenses were up 13%")
+    assert not llm.is_heading("REVENUE 1,234 1,100 UP 12%")
+    text = (
+        "FOURTH QUARTER REVENUE UP 19%\nRevenue was $1.5 billion.\n"
+        "FULL YEAR OPERATING EXPENSES UP 13%\nOperating income of $2.8 billion was up 19%.\n"
+    )
+    at = text.find("Operating income")
+    assert llm.heading_before(text, at) == "FULL YEAR OPERATING EXPENSES UP 13%"
+
+
 def test_a_running_header_does_not_end_a_section():
     header = "Acme Announces First Quarter Fiscal Year 2013 Financial Results"
     text = (

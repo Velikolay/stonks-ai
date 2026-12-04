@@ -310,7 +310,9 @@ def is_heading(line: str) -> bool:
         return False
     if line[0] in _BULLETS or line[0] in "&(%$-–—":
         return False
-    if _COLUMN_HEADER.search(line):
+    # A heading set in capitals may carry its headline figure ("FULL YEAR
+    # OPERATING EXPENSES UP 13%"): its percent sign heads no column.
+    if _COLUMN_HEADER.search(line.replace("%", "") if line.isupper() else line):
         return False
     words = _HEADING_WORD.findall(line)
     if not 1 <= len(words) <= 16:
@@ -321,7 +323,7 @@ def is_heading(line: str) -> bool:
         if re.search(r"\d", t) and not re.fullmatch(r"(?:19|20)\d\d|\d", t)
     ]
     if figures:
-        return False
+        return len(figures) == 1 and len(words) >= 3 and line.isupper()
     long_words = [w for w in words if len(w) >= 4]
     if not long_words:
         return False
