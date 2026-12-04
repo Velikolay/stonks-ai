@@ -1,6 +1,6 @@
 ---
 name: fix-kpis
-description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and reviewing proposed rows from the model. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-extracted-facts.csv, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
+description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources), mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and reviewing proposed rows from the model. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-extracted-facts.csv, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
 ---
 
 # Fix KPIs
@@ -80,6 +80,23 @@ should be labelled for it first (`improve-kpi-extraction`). What a KPI
 *means* (paid vs total memberships, adjusted variants) is the user's
 decision. Ask.
 
+## Building a company's catalog
+
+To give a company (or all of them) the full set of KPIs it reports, follow
+[references/catalog-building.md](references/catalog-building.md):
+evidence from printed table labels (`scripts/label_evidence.sh`),
+researchers with a shared brief confirming every KPI in a company
+document, owner decisions in one round, then
+`scripts/merge_proposals.py` to validate and merge definitions, mappings
+and golden labels, a load and refresh, and a series comparison before and
+after. It also lists the decisions the owner has already made (the
+company's headline basis goes on a global key; golden labels follow the
+keys), so they are not asked again.
+
+Before writing a mapping, check [references/casebook.md](references/casebook.md):
+many KPI tables cannot be mapped yet for a parser or schema reason, and
+the casebook says which.
+
 ## Reviewing proposed rows
 
 Proposed rows are in `migrations/data/kpi-extracted-facts.csv` with
@@ -105,5 +122,6 @@ restatement is a valid one), and no proposed row left unreviewed.
 
 If a `17` row needed a fix this skill doesn't describe, or a review turned
 up a new kind of wrong proposal, invoke `update-pipeline-skills` before
-closing the task. Put the case under a "Casebook" section here, or in
-`references/casebook.md` once it outgrows a few rows.
+closing the task. Cases go in `references/casebook.md`; a new owner
+decision or a step of the catalog process goes in
+`references/catalog-building.md`.

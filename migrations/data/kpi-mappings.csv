@@ -11,20 +11,20 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 10,8,non_gaap_eps_diluted,non-gaap,diluted net income( \(loss\))? per share,,,,,,,,,NVIDIA's reconciliation prints GAAP and Non-GAAP rows under 'Diluted net income per share'
 11,8,non_gaap_operating_expenses,non-gaap operating expenses,,,,,,,,,,
 12,7,paid_memberships,global streaming paid memberships,,,,,,,,,,Letter summary table from Q4 2018
-13,7,paid_memberships,paid memberships( at end of period)?,total streaming,,,,,,,,,2015 to 2019 segment tables
+13,7,paid_memberships,paid (streaming )?(members|memberships)( at end of period)?,total streaming,,,,,,,,,2015 to 2019 segment tables
 14,7,paid_net_additions,global streaming paid net additions,,,,,,,,,,
-15,7,paid_memberships,paid memberships( at end of period)?,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
-16,7,paid_memberships,paid memberships( at end of period)?,EMEA|Europe,,Geographical,EMEA,,,,,,
-17,7,paid_memberships,paid memberships( at end of period)?,LATAM|Latin America,,Geographical,LATAM,,,,,,
-18,7,paid_memberships,paid memberships( at end of period)?,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
-19,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
-20,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,EMEA|Europe,,Geographical,EMEA,,,,,,
-21,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,LATAM|Latin America,,Geographical,LATAM,,,,,,
-22,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
-23,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
-24,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,EMEA|Europe,,Geographical,EMEA,,,,,,
-25,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,LATAM|Latin America,,Geographical,LATAM,,,,,,
-26,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?membership,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+15,7,paid_memberships,paid (streaming )?memberships( at end of period)?,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+16,7,paid_memberships,paid (streaming )?memberships( at end of period)?,EMEA|Europe,,Geographical,EMEA,,,,,,
+17,7,paid_memberships,paid (streaming )?memberships( at end of period)?,LATAM|Latin America,,Geographical,LATAM,,,,,,
+18,7,paid_memberships,paid (streaming )?memberships( at end of period)?,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+19,7,paid_net_additions,paid net (streaming )?(membership )?additions( \(losses\))?,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+20,7,paid_net_additions,paid net (streaming )?(membership )?additions( \(losses\))?,EMEA|Europe,,Geographical,EMEA,,,,,,
+21,7,paid_net_additions,paid net (streaming )?(membership )?additions( \(losses\))?,LATAM|Latin America,,Geographical,LATAM,,,,,,
+22,7,paid_net_additions,paid net (streaming )?(membership )?additions( \(losses\))?,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+23,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership|arpu,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+24,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership|arpu,EMEA|Europe,,Geographical,EMEA,,,,,,
+25,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership|arpu,LATAM|Latin America,,Geographical,LATAM,,,,,,
+26,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership|arpu,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
 27,7,subscribers,subscribers: end of period,,,,,,,,,,"DVD-era total subscribers, 2003 to 2011; a different measure from paid memberships"
 28,6,monthly_active_platform_consumers,monthly active platform consumers.*,,,,,,,,,,
 29,6,trips,trips,,,,,,,,,,
@@ -38,7 +38,7 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 38,0,operating_margin,(gaap )?operating margin,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,Top-level operating margin outside non-GAAP tables; a non-GAAP summary's plain row is non_gaap_operating_margin
 39,7,churn_rate,(domestic )?churn,,,,,,,,,,Monthly churn as Netflix printed it from 2004 to 2012; Domestic churn in 2011 and 2012 is the same measure after international launched
 40,21,members,members,^ >,,,,1,,,,,Printed in full; the table's '$ in thousands' is for its dollar rows
-41,21,total_products,total products,^ >,,,,1,,,,,"Printed in full, like members"
+41,21,total_products,total products,^ > company metrics$,,,,1,,,,,"Printed in full, like members; the Company Metrics table only, since the 2021-2022 Financial Services segment tables print the segment's own Total products"
 42,0,remaining_performance_obligations,us-gaap:RevenueRemainingPerformanceObligation,,xbrl,,,,,,,,The tagged amount from each 10-Q and 10-K's revenue note
 43,2,remaining_performance_obligations_all,us-gaap:RevenueRemainingPerformanceObligation,,xbrl,,,,,2026-01-01,,,"From Q1 2026 Alphabet counts contracts of a year or less too (10-Q for Q1 2026, Revenue Backlog), with no restated comparative: a new series"
 44,2,traffic_acquisition_costs,(total )?(tac|traffic acquisition costs)( \(tac\))?,^ >,,,,,,,,,Releases from 2015 ('Total TAC'); MD&A cost of revenues tables from 2009
@@ -97,3 +97,201 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 97,0,operating_margin,(gaap )?operating profit margin( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"
 98,0,eps_diluted,(gaap )?diluted (eps|earnings per share)( from continuing operations)?( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"
 99,0,capital_expenditures,capital expenditures( \(\d\))?,outlook|guidance,,,,,,,,,"A row of an outlook or guidance table; its column's basis (GAAP, Non-GAAP) decides between the KPI and its non_gaap_ twin"
+100,10,free_cash_flow_margin,free cash flow margin( %)?,,,,,,,,,,"Release 'SELECTED CORPORATE DATA' table and its free cash flow reconciliation, Q4 2021 onward"
+101,10,employees,headcount( \(excludes foundry segment\))?,,,,,1,,,,,"Release 'Selected Corporate Data', 2003 to Q3 2016; counts printed in full though the table reads in thousands or millions. 'Excludes Foundry segment' (2009-2010) is AMD's own staff while GLOBALFOUNDRIES was consolidated"
+106,13,adjusted_free_cash_flow,"((adjusted|pro forma|non-gaap pro forma adjusted|adjusted/non-gaap pro forma adjusted) )?free cash flow,? excluding (certain|above) items?",,,,,,,,,,"The release's free cash flow computation table, every name the row has had since 2015"
+107,14,non_gaap_operating_income,(operating income|income from operations) on non-gaap basis,,,,,,,,,,GAAP to non-GAAP reconciliation table from Q2 FY2010 (65 releases). Its 'Two quarters ended' / 'Three Fiscal Quarters Ended' columns are read as three months (a parser bug that also hits the mapped Adjusted EBITDA and free cash flow rows)
+108,14,non_gaap_net_income,net income on non-gaap basis,,,,,,,,,,Reconciliation and bridge tables from Q4 FY2009 (65 releases); same year-to-date column caveat
+109,14,non_gaap_revenue,net revenue on non-gaap basis,,,,,,,,,,"Purchase-accounting revenue adjustment, Q3 FY2014 to Q4 FY2019 (22 releases)"
+110,15,comparable_sales_growth,comp sales \(ex\. fuel\)( \d)?,business highlights,,Product,Walmart U.S.,,,,,,Walmart U.S. segment table from Q1 FY2024: the parser drops the table's corner cell (the segment name) and titles it after the page heading 'Business Highlights and Strategic Initiatives'. Before Q1 FY2024 both segment tables share the title 'Segment results' and cannot be told apart
+111,15,comparable_sales_growth,comp sales \(ex\. fuel\)( \d)?,^ > (walmart international)?$,,Product,Sam's Club,,,,,,"Sam's Club U.S. segment table from Q1 FY2024: titled after the preceding Walmart International table until Q3 FY2025, untitled from Q4 FY2025"
+112,15,comparable_transactions_growth,transactions( \d)?,business highlights,,Product,Walmart U.S.,,,,,,Walmart U.S. segment table from Q1 FY2024 (see the comp sales mapping)
+113,15,comparable_transactions_growth,transactions( \d)?,^ > (walmart international)?$,,Product,Sam's Club,,,,,,Sam's Club U.S. segment table from Q1 FY2024 (see the comp sales mapping)
+114,15,average_ticket_growth,average ticket( \d)?,business highlights,,Product,Walmart U.S.,,,,,,Walmart U.S. segment table from Q1 FY2024 (see the comp sales mapping)
+115,15,average_ticket_growth,average ticket( \d)?,^ > (walmart international)?$,,Product,Sam's Club,,,,,,Sam's Club U.S. segment table from Q1 FY2024 (see the comp sales mapping)
+116,15,return_on_investment,return on investment \(roi\)( \d)?,,,,,,,,,,"'Calculation of Return on Investment' table, trailing twelve months, FY2010 onward (41 releases). Releases of Q1 FY2024 to Q1 FY2025 print the header as 'Trailing Twelve Months | Ended | 2023' with the month on another row, which the parser reads as FY 2023/FY 2024: those five releases' cells land on the fiscal year instead of the quarter until the header is fixed"
+117,15,return_on_assets,return on assets? \(roa\)( \d)?,,,,,,,,,,"Same table as ROI ('Return on asset (ROA)' once, Q3 FY2013); same header caveat for Q1 FY2024 to Q1 FY2025"
+118,15,non_gaap_eps_diluted,adjusted eps( \d)?,,,,,,,,,,"Adjusted EPS reconciliation table, FY2010 onward. Values before the February 2024 3-for-1 split are as printed then, so reprints after the split disagree by a factor of three"
+119,16,annual_recurring_revenue,(total )?ma arr,,,,,,,,,,MA ARR in the Key Performance Metrics table ('Total MA ARR') and the results summary ('MA ARR')
+120,16,annual_recurring_revenue,(total )?decision solutions|total ds,annualized recurring,,Product,Decision Solutions,,,,,,
+121,16,annual_recurring_revenue,research and insights,annualized recurring,,Product,Research and Insights,,,,,,
+122,16,annual_recurring_revenue,data and information,annualized recurring,,Product,Data and Information,,,,,,
+123,16,annual_recurring_revenue,banking,annualized recurring,,Product,Banking,,,,,,
+124,16,annual_recurring_revenue,insurance,annualized recurring,,Product,Insurance,,,,,,
+125,16,annual_recurring_revenue,kyc,annualized recurring,,Product,KYC,,,,,,Decision Solutions' three lines; KYC from the Q4 2023 release
+126,16,non_gaap_operating_margin,mco adjusted operating margin,,,,,,,,,,The company's adjusted operating margin in the results summary table
+127,16,non_gaap_operating_margin,ma adjusted operating margin,,,Business Segment,MA,,,,,,
+128,16,non_gaap_operating_margin,mis adjusted operating margin,,,Business Segment,MIS,,,,,,
+129,16,operating_margin,mco operating margin,,,,,,,,,,
+130,16,non_gaap_eps_diluted,mco adjusted diluted eps,,,,,,,,,,
+131,18,non_gaap_operating_income,adjusted income( \(loss\))? from operations,,,,,,,,,,"Reconciliation table 'Adjusted Income from Operations and Adjusted Operating Margin', Q1 2020 to Q3 2026, continuous (thousands)"
+132,18,non_gaap_net_income,adjusted net income( \(loss\))? attributable to common stockholders,,,,,,,,,,"Reconciliation table 'Adjusted Net Income Attributable to Common Stockholders'; the ', diluted' row is the EPS numerator and is left out"
+133,18,non_gaap_eps_diluted,"adjusted (earnings( \(loss\))? per share|eps),? diluted",,,,,,,,,,"Reconciliation table 'Adjusted Earnings (Loss) per Share, Diluted'"
+134,18,free_cash_flow,adjusted free cash flow,,,,,,,,,,"Palantir's only free cash flow measure is adjusted free cash flow (cash from operations less capex, plus employer payroll taxes on equity awards); golden facts already label it free_cash_flow (optional)"
+135,2,revenue_growth,(increase|change) in revenues year over year|total (consolidated )?revenue (growth( rate)?|percentage change),,,,,,,,,,"Release reconciliation tables from Q1 2015 ('Increase in revenues year over year', 'Change ...' from Q2 2021) and the MD&A geographic tables of 2015-2021"
+136,2,organic_revenue_growth,(increase|change) in constant currency revenues year over year|(total )?constant currency (total )?(consolidated )?revenue (growth( rate)?|percentage change),,,,,,,,,,Constant currency revenue growth: the release's non-GAAP reconciliation from Q4 2015 and the MD&A geographic tables of 2015-2021
+137,2,revenue_growth,united states revenue (growth( rate)?|percentage change),,,Geographical,United States,,,,,,"MD&A geographic tables, Q2 2015 to Q3 2021"
+138,2,revenue_growth,emea revenue (growth|percentage change),,,Geographical,EMEA,,,,,,"MD&A geographic tables, Q1 2017 to Q3 2021"
+139,2,revenue_growth,apac revenue (growth|percentage change),,,Geographical,APAC,,,,,,
+140,2,revenue_growth,other americas revenue (growth|percentage change),,,Geographical,Other Americas,,,,,,
+141,2,revenue_growth,united kingdom revenue growth rate,,,Geographical,United Kingdom,,,,,,"MD&A geographic tables, Q2 2015 to Q4 2016"
+142,2,revenue_growth,rest of the world revenue growth rate,,,Geographical,Rest of the world,,,,,,
+143,2,organic_revenue_growth,emea constant currency revenue (growth|percentage change),,,Geographical,EMEA,,,,,,"MD&A geographic tables, Q1 2017 to Q3 2021"
+144,2,organic_revenue_growth,apac constant currency revenue (growth|percentage change),,,Geographical,APAC,,,,,,
+145,2,organic_revenue_growth,other americas constant currency revenue (growth|percentage change),,,Geographical,Other Americas,,,,,,
+146,2,organic_revenue_growth,united kingdom constant currency revenue growth rate,,,Geographical,United Kingdom,,,,,,"MD&A geographic tables, Q2 2015 to Q4 2016"
+147,2,organic_revenue_growth,rest of the world constant currency revenue growth rate,,,Geographical,Rest of the world,,,,,,
+148,20,net_bookings,net bookings|value of booked systems( \(eur millions\))?,,,,,,,,,,"Release summary 'Net bookings' (Q1 2015 to Q4 2025, FY rows the sum of quarters) and supplement 'Value of booked systems' (Q2 2014 to Q3 2024); values agree wherever both print. 'Excluding EUV' rows (2010-2012) are another measure and do not match"
+149,20,net_bookings_units,net bookings( lithography systems)? \(in units\)|net lithography bookings \(in units\)|net bookings total \(units\),,,,,,,,,,"Supplement 'Ratios and other data', 2004-2006 and 2014-2022. A 2005-12-31 three-month cell reads 160 against 55 elsewhere, a misplaced year-to-date column"
+150,20,systems_backlog,systems backlog|value of systems backlog( \(eur millions\))?|(total )?value of (total )?systems backlog|value of backlog systems total \(eur million\)|backlog,,,,,,,,,,"Release 'Systems backlog' (2015-2017), year-end 'Backlog' (FY2024, FY2025), supplement value rows 2003-2006 and 2014-2017; the supplement's one-decimal values round to the release's"
+151,20,systems_backlog_units,(lithography |total )?systems backlog \(in units\)|(total )?lithography systems backlog \(in units\)|backlog systems total \(units\)|backlog sales of systems total \(units\),,,,,,,,,,"Supplement 'Ratios and other data', 2003-2006 and 2014-2017"
+152,20,lithography_systems_sold,new (lithography )?systems sold \(units\),,release,Product,New systems,,,,,,"Release summary table, Q1 2011 to Q3 2026"
+153,20,lithography_systems_sold,used (lithography )?systems sold \(units\),,release,Product,Used systems,,,,,,"Release summary table, Q1 2011 to Q3 2026"
+154,20,lithography_systems_sold,(total )?sales of (lithography )?systems( total)? \((in )?units\),,supplement,,,,,,,,"Supplement totals 2003-2025 (new plus used). The six-month IFRS reports print a half-year column with no span read (2019-09-29, 2020-06-28, 2021-07-04, 2022-07-03: 153 beside 57), which 17 will list as a disagreement until those columns are placed"
+155,20,installed_base_management_sales,(\.\.\.|…)?\s*of which (installed base management|service and field option) sales,,release,,,,,,,,"Release summary table only; the supplement's 'Net service and field option sales' is a statement line, printed on IFRS and US GAAP bases in 2016 at different values and with mis-scaled cells"
+156,20,average_selling_price_systems,average selling price of systems? sales \(eur millions\)|average selling price \(asp\) of net system sales|asp of system sales|asp all systems sold,,,,,,,,,,"Release and supplement tables, Q2 2010 to Q4 2016; EUR millions per system"
+157,20,gross_margin,gross margin \((%|percent)\),,,,,,,,,,Release summary table row 'Gross margin (%)' (2014-2025) and 'Gross margin (percent)' (2011-2012); the global row pattern does not allow the parenthesised unit
+158,20,employees,number of payroll employees in ftes|number of employees( total)?,,,,,1,,,,,"Supplement 'Ratios and other data'. The parser reads the table's 'in millions' onto these count rows (43,129 stored at scale 1,000,000), so scale 1. Payroll FTEs only; temporary FTEs ('Number of temporary employees in FTEs') are left out"
+159,21,total_products,total products\W+lending segment|total lending products,,,Business Segment,Lending,1,,,,,Lending products: Company Metrics 'Total Products — Lending segment' and the Lending segment table's 'Total lending products'; printed in full
+160,21,total_products,total products,^lending > company metrics,,Business Segment,Lending,1,,,,,"Q2-Q3 2021 Company Metrics, where the segment is a section of the table"
+161,21,total_products,total products\W+financial services segment|total financial services products,,,Business Segment,Financial Services,1,,,,,Financial Services products: Company Metrics and the segment's product table; printed in full
+162,21,total_products,total products,^financial services > company metrics,,Business Segment,Financial Services,1,,,,,"Q2-Q3 2021 Company Metrics, where the segment is a section of the table"
+163,21,total_products,personal loans,^ > lending segment results$,,Product,Personal loans,1,,,,,
+164,21,total_products,student loans,^ > lending segment results$,,Product,Student loans,1,,,,,
+165,21,total_products,home loans,^ > lending segment results$,,Product,Home loans,1,,,,,Lending products by loan type; printed in full
+166,21,total_products,(sofi )?money,^ > financial services segment results$,,Product,Money,1,,,,,
+167,21,total_products,(sofi )?invest,^ > financial services segment results$,,Product,Invest,1,,,,,
+168,21,total_products,credit card,^ > financial services segment results$,,Product,Credit Card,1,,,,,
+169,21,total_products,referred loans,^ > financial services segment results$,,Product,Referred loans,1,,,,,
+170,21,total_products,relay( \(coach\))?,^ > financial services segment results$,,Product,Relay,1,,,,,
+171,21,total_products,at work,^ > financial services segment results$,,Product,At Work,1,,,,,
+172,21,total_products,crypto,^ > financial services segment results$,,Product,Crypto,1,,,,,
+173,21,total_products,sofi plus,^ > financial services segment results$,,Product,SoFi Plus,1,,,,,Financial Services products by product; printed in full
+174,21,technology_platform_accounts,total accounts(\W+technology platform segment)?,technology platform|company metrics,,,,1,,,,,Technology Platform total accounts: Company Metrics 'Total Accounts — Technology Platform segment' and the segment table's 'Total accounts'; printed in full
+175,21,origination_volume,total,origination volume|> lending – originations$,,,,,,,,,Total origination volume in the Lending originations table ($ in thousands)
+176,21,origination_volume,personal loans,origination volume|> lending – originations$,,Product,Personal loans,,,,,,
+177,21,origination_volume,student loans,origination volume|> lending – originations$,,Product,Student loans,,,,,,
+178,21,origination_volume,home loans,origination volume|> lending – originations$,,Product,Home loans,,,,,,
+179,21,origination_volume,small business loans,origination volume|> lending – originations$,,Product,Small business loans,,,,,,Origination volume by loan type (Small business loans from Q3 2026)
+180,21,fee_based_revenue,total fee-based revenue,,,,,,,,,,The Fee-Based Revenue table's total (from the Q2 2025 release)
+181,21,tangible_book_value,tangible book value( \(as of period end\))?( \(non-gaap\))?,,,,,,,,,,
+182,21,tangible_book_value_per_share,tangible book value per common share( \(non-gaap\))?,,,,,,,,,,
+183,21,deposits,total deposits,balance sheets,,,,,,,,,Total deposits on the release's balance sheet
+184,21,deposits,us-gaap:Deposits,,xbrl,,,,,,,,Total deposits as each 10-Q and 10-K tags them
+185,21,net_charge_off_rate,personal loans,charge-offs,,Product,Personal loans,,,,,,
+186,21,net_charge_off_rate,student loans,charge-offs,,Product,Student loans,,,,,,
+187,21,net_charge_off_rate,home loans,charge-offs,,Product,Home loans,,,,,,
+188,21,net_charge_off_rate,small business loans,charge-offs,,Product,Small business loans,,,,,,
+189,21,net_charge_off_rate,secured loans,charge-offs,,Product,Secured loans,,,,,,
+190,21,net_charge_off_rate,credit card,charge-offs,,Product,Credit card,,,,,,
+191,21,net_charge_off_rate,commercial and consumer banking,charge-offs,,Product,Commercial and consumer banking,,,,,,Annualized net charge-off ratio by loan portfolio in the Analysis of Charge-Offs table (Ratio column; a percent KPI takes only the percent cells)
+192,21,net_charge_off_rate,total loans,charge-offs,,,,,,,,,Total loans annualized net charge-off ratio
+193,21,cet1_ratio,cet1 risk-based capital,sofi technologies > regulatory capital,,,,,,,,,"SoFi Technologies' CET1 ratio (Ratio column); the bank's rows, where printed, sit under another section"
+194,21,contribution_profit,contribution (profit|loss)( \(loss\))?,> lending – segment results,,Business Segment,Lending,,,,,,"Lending contribution profit, labelled without the segment in 2021-2024"
+195,21,contribution_profit,contribution profit( \(loss\))?\W+lending( \(gaap\))?,,,Business Segment,Lending,,,,,,
+196,21,contribution_profit,contribution (profit|loss)( \(loss\))?,> financial services – segment results,,Business Segment,Financial Services,,,,,,"Financial Services contribution profit or loss, labelled without the segment in 2021-2024"
+197,21,contribution_profit,contribution profit( \(loss\))?\W+financial services,,,Business Segment,Financial Services,,,,,,
+198,21,contribution_profit,contribution (profit|loss)( \(loss\))?,> technology platform – segment results,,Business Segment,Technology Platform,,,,,,
+199,21,contribution_profit,contribution profit( \(loss\))?\W+technology platform,,,Business Segment,Technology Platform,,,,,,
+200,21,contribution_margin,contribution margin\W+lending( \(gaap\))?,,,Business Segment,Lending,,,,,,
+201,21,contribution_margin,contribution margin\W+financial services,,,Business Segment,Financial Services,,,,,,
+202,21,contribution_margin,contribution margin\W+technology platform,,,Business Segment,Technology Platform,,,,,,
+203,21,non_gaap_revenue,adjusted net revenue( \(non-gaap\))?,^(?!.*segment financials),,,,,,,,,"Adjusted net revenue, SoFi's non-GAAP revenue (global key). Not in 'Segment Financials', whose 2021-2023 tables print Lending's adjusted net revenue under the same plain label"
+204,21,non_gaap_revenue,adjusted net revenue\W+lending( \(non-gaap\))?,,,Business Segment,Lending,,,,,,Lending adjusted net revenue; the only segment SoFi adjusts
+205,21,non_gaap_net_income,adjusted net income( \(loss\))?( \(non-gaap\))?,,,,,,,,,,
+206,21,non_gaap_eps_diluted,adjusted earnings per share\W+diluted( \(non-gaap\))?,,,,,,,,,,
+207,21,financial_services_revenue_per_product,financial services revenue per product,,,,,,,,,,The release table row from Q3 2026 (with its prior-year comparative)
+208,3,paid_units_growth,ww paid units -- y/y growth,,,,,,,,,,Supplemental metrics table from Q2 2015 (columns back to Q2 2014)
+209,3,seller_unit_mix,ww seller unit mix -- % of ww paid units,,,,,,,,,,Supplemental metrics table from Q2 2015 (columns back to Q2 2014)
+210,3,employees,employees \(full-time and part-time(; excludes contractors & temporary personnel)?\),,,,,1,,,,,"Supplemental metrics table from 2003; printed in full in a table 'in millions, except employee data', so scale 1"
+211,3,shipping_costs,ww shipping costs,,,,,,,,,,Supplemental metrics table from Q1 2008; the Y/Y growth row beside it is not matched
+212,3,free_cash_flow_ttm,free cash flow( \(operating cash flow less purchases of (fixed assets|property and equipment)\))? ?(—|--) ?ttm,cash flows and shares,,,,,,,,,Supplemental metrics table from 2002; the TTM Y/Y growth rows and the lease-adjusted variants are not matched. 2015-2017 quarters were reprinted after the 2016 change to net of proceeds and incentives; dedup keeps the period's own release
+213,3,inventory_turnover,"inventory turnover(,? average)? ?(—|--) ?ttm",balance sheet,,,,1,,,,,"Printed as a ratio in a table 'in millions, except inventory turnover', so scale 1"
+214,3,accounts_payable_days,accounts payable days ?(—|--) ?ending,balance sheet,,,,1,,,,,"Printed in days in a table 'in millions, except ... accounts payable days', so scale 1"
+215,3,operating_margin,(gaap )?operating margin ?(—|--) ?% of ww net sales,results of operations,,,,,,,,,Consolidated GAAP operating margin from the supplemental table; the TTM row and the 2003-2005 'Consolidated segment operating margin' are not matched
+216,3,gross_margin,gross margin ?(—|--) ?% of ww net sales,results of operations,,,,,,,,,Supplemental table 2003-2010; the TTM row is not matched
+217,3,organic_revenue_growth,"ww net sales ?(—|--) ?y/y growth,? excluding (f/x|the effect of foreign exchange rates)",results of operations,,,,,,,,,Worldwide net sales growth excluding F/X from the supplemental table (2004 on); the TTM row is not matched
+218,3,organic_revenue_growth,"net sales ?(—|--) ?y/y growth( \(decline\))?,? excluding (f/x|the effect of foreign exchange rates)",north america segment,,Product,North America,,,,,,"Segment net sales growth excluding F/X; Amazon's segments are on the Product axis in the financial tables; 2014 quarters were reprinted without AWS in 2015, and dedup keeps the period's own release"
+219,3,organic_revenue_growth,"net sales ?(—|--) ?y/y growth( \(decline\))?,? excluding (f/x|the effect of foreign exchange rates)",international segment,,Product,International,,,,,,
+220,3,organic_revenue_growth,"net sales ?(—|--) ?y/y growth( \(decline\))?,? excluding (f/x|the effect of foreign exchange rates)",aws segment,,Product,AWS,,,,,,From Q1 2015
+221,3,organic_revenue_growth,"online stores -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Online stores,,,,,,"Net sales by groups of similar products, from Q1 2017"
+222,3,organic_revenue_growth,"physical stores -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Physical stores,,,,,,
+223,3,organic_revenue_growth,"third-party seller services -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Third-party seller services,,,,,,
+224,3,organic_revenue_growth,"subscription services -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Subscription services,,,,,,
+225,3,organic_revenue_growth,"advertising services -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Advertising services,,,,,,From Q1 2022
+226,3,organic_revenue_growth,"aws -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,AWS,,,,,,The product-group row; the same figure as the AWS segment row
+227,3,organic_revenue_growth,"other -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Other,,,2022-01-01,,,"Product group 'Other' from Q1 2022, when advertising moved out of it into its own row; the 2017-2021 'Other' was mostly advertising and the Q1 2022 release reprints those years at other values, so earlier periods are left out"
+228,5,vehicle_deliveries,model 3 deliveries,,,Product,Model 3/Y,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019 (quarters from Q1 2018); counts printed in full though the table reads in thousands"
+229,5,vehicle_deliveries,model s/x deliveries,,,Product,Other Models,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019; Model S/X is the Other Models member of later updates"
+230,5,vehicle_production,model 3 production,,,Product,Model 3/Y,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+231,5,vehicle_production,model s/x production,,,Product,Other Models,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+232,5,energy_storage_deployed,storage deployed( \(mwh\))?,,,,,0.001,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019, printed in MWh: 0.001 makes it GWh"
+233,5,solar_deployed,solar deployed( \(mw\))?,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019, in MW"
+234,5,supercharger_stations,supercharger stations,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+235,5,supercharger_connectors,supercharger connectors,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+236,5,store_and_service_locations,store and service locations,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+237,5,mobile_service_fleet,mobile service fleet,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+238,5,automotive_gross_margin,automotive gross margin( [–-] gaap)?,,,,,,,,,,"Release 'Revenue & Gross Margin', reconciliation and key metrics tables, Q4 2015 to Q2 2019"
+239,5,non_gaap_automotive_gross_margin_ex_sbc,automotive gross margin excluding (sbc and )?zev credits? [–-] non-gaap,,,,,,,,,,"Release reconciliation and 'Revenue & Gross Margin' tables; the Q3 2016 release's 'excluding ZEV credit' row equals the later 'excluding SBC and ZEV credit' values (Q2 2016 23.6%, Q3 2016 25.0%)"
+240,6,gross_bookings,ridesharing|rides,^gross bookings,,Product,Mobility,,,,,,"Releases Q1 2019 to Q1 2020; the Q2 2020 release reprints Q2 2019 Ridesharing (12,188) as Mobility"
+241,6,gross_bookings,uber eats|eats,^gross bookings,,Product,Delivery,,,,,,"Releases Q1 2019 to Q1 2020; Q2 2019 Uber Eats (3,386) is Delivery in the Q2 2020 release"
+242,6,gross_bookings,all other( \(formerly other bets\))?|other bets,^gross bookings,,Product,All Other,,,,,,"Other Bets until Q2 2020, All Other to Q2 2021"
+243,6,take_rate,mobility( \(\d\))?,^ > (take rates|revenue margin)$,,Product,Mobility,,,,,,"'Take Rates' Q1 2021 to Q2 2023, 'Revenue Margin' Q3 2023 to Q4 2024; the 'Take Rates Excluding the UK Accrual' table of Q1 2021 is left out"
+244,6,take_rate,delivery( \(\d\))?,^ > (take rates|revenue margin)$,,Product,Delivery,,,,,,
+245,6,take_rate,total,^ > (take rates|revenue margin)$,,,,,,,,,"Total row, Q1 2021 to Q3 2022 releases"
+246,6,adjusted_ebitda,mobility|rides,^segment adjusted ebitda,,Product,Mobility,,,,,,"Segment Adjusted EBITDA tables, Q3 2019 to Q4 2025 (Rides until Q1 2020)"
+247,6,adjusted_ebitda,delivery|eats,^segment adjusted ebitda,,Product,Delivery,,,,,,
+248,6,adjusted_ebitda,freight,^segment adjusted ebitda,,Product,Freight,,,,,,
+249,6,adjusted_ebitda,all other( \(formerly other bets\))?|other bets,^segment adjusted ebitda,,Product,All Other,,,,,,
+250,6,adjusted_ebitda,atg and other technology programs,^segment adjusted ebitda,,Product,ATG and Other Technology Programs,,,,,,Segment until the ATG divestiture announced with Q4 2020
+251,6,adjusted_ebitda,corporate g&a and platform r&d( \(\d\))?,segment adjusted ebitda,,Product,Corporate G&A and Platform R&D,,,,,,"The reconciling line beside the segments; a section row in 2019-2020 tables and a top-level row of 'Adjusted EBITDA and Segment Adjusted EBITDA' after, so the path is searched anywhere. The 2026 'Segment Operating Income' table's row is not matched"
+252,6,adjusted_ebitda,(mobility|rides) adjusted ebitda( \(\d\))?,^ >,,Product,Mobility,,,,,,"Highlights tables, Q4 2019 to Q4 2022"
+253,6,adjusted_ebitda,(delivery|eats) adjusted ebitda( \(\d\))?,^ >,,Product,Delivery,,,,,,"Highlights tables, Q2 2020 to Q4 2022"
+254,6,non_gaap_revenue,adjusted net revenue( \(“anr”\))?( \(\d\))?,^ >,,,,,,,,,"Adjusted Net Revenue (ANR), Uber's non-GAAP revenue from Q1 2019 to Q3 2020; dropped from Q4 2020"
+255,6,non_gaap_revenue,mobility|rides|ridesharing,^adjusted net revenue,,Product,Mobility,,,,,,
+256,6,non_gaap_revenue,delivery|eats|uber eats,^adjusted net revenue,,Product,Delivery,,,,,,
+257,6,non_gaap_revenue,freight,^adjusted net revenue,,Product,Freight,,,,,,
+258,6,non_gaap_revenue,(mobility|rides|ridesharing) adjusted net revenue,^ >,,Product,Mobility,,,,,,
+259,6,non_gaap_revenue,(delivery|eats|uber eats) adjusted net revenue,^ >,,Product,Delivery,,,,,,
+260,6,ignore,adjusted (ebitda|net revenue),uber eats india,,,,,,,,,The 20 January 2020 release (sale of Uber Eats India) prints that business's Adjusted EBITDA and ANR under these plain labels; they are not Uber's
+261,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership,^total streaming >,,,,,,,,,"Worldwide ARM, printed in the regional tables of the Q4 2019 and Q1 2020 letters and 10-K"
+262,7,total_memberships,total (members|memberships)( at end of period)?,^(total streaming)? >,,,,,,,,,"Total Streaming rows of the letter summary and segment tables, 2014 to Q3 2018; the 2017-2018 summary prints the total with no section row"
+263,7,total_memberships,total (members|memberships|subscriptions)( at end of period)?,^(domestic streaming|us streaming|domestic) >,,Product,Domestic Streaming,,,,,,"Segment tables and letter summaries, 2012 to Q3 2018 (subscriptions in 2012, members to Q1 2015, memberships after)"
+264,7,total_memberships,total (members|memberships|subscriptions)( at end of period)?,^international( streaming)? >,,Product,International Streaming,,,,,,
+265,7,total_memberships,total (members|memberships|subscriptions)( at end of period)?,^domestic dvd >,,Product,Domestic DVD,,,,,,
+266,7,paid_memberships,paid (members|memberships|subscriptions)( at end of period)?,^(domestic streaming|us streaming|domestic) >,,Product,Domestic Streaming,,,,,,Segment tables 2012 to Q3 2019 and letter summaries to Q3 2019 (US Streaming is the letters' name)
+267,7,paid_memberships,paid (members|memberships|subscriptions)( at end of period)?,^international( streaming)? >,,Product,International Streaming,,,,,,
+268,7,paid_memberships,paid (members|memberships|subscriptions)( at end of period)?,^domestic dvd >,,Product,Domestic DVD,,,,,,
+269,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,^(domestic streaming|us streaming) >,,Product,Domestic Streaming,,,,,,Segment tables Q3 2018 to Q4 2019
+270,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,^international streaming >,,Product,International Streaming,,,,,,
+271,7,total_net_additions,net (subscription )?additions,^total streaming >,,,,,,,,,"Q1 2014 letter; the 2014-2018 summaries print Net Additions with no section row for the total, US and international alike, so those rows are not mapped"
+272,7,total_net_additions,net (subscription )?additions,^(domestic streaming|domestic) >,,Product,Domestic Streaming,,,,,,Letter summaries 2012 to Q4 2013 (net subscription additions in 2012)
+273,7,total_net_additions,net (subscription )?additions,^international( streaming)? >,,Product,International Streaming,,,,,,
+274,7,total_net_additions,net (subscription )?additions,^domestic dvd >,,Product,Domestic DVD,,,,,,
+275,7,arm_growth,% change as compared to prior-year period,UCAN|United States and Canada,,Geographical,UCAN,,,,,,"Regional table of the 10-K, 10-Q and supplement, Q1 2017 to Q4 2024: the row under average revenue per membership"
+276,7,arm_growth,% change as compared to prior-year period,EMEA|Europe,,Geographical,EMEA,,,,,,
+277,7,arm_growth,% change as compared to prior-year period,LATAM|Latin America,,Geographical,LATAM,,,,,,
+278,7,arm_growth,% change as compared to prior-year period,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+279,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,UCAN|United States and Canada,,Geographical,UCAN,,,,,,"Regional table of the 10-K, 10-Q and supplement, Q1 2017 to Q4 2024; 'F/X Neutral Y/Y % ARPU Growth' in the 2019-2020 letters"
+280,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,EMEA|Europe,,Geographical,EMEA,,,,,,
+281,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,LATAM|Latin America,,Geographical,LATAM,,,,,,
+282,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+283,7,revenue_growth,y/y % growth,^ucan( streaming)? > regional breakdown,,Geographical,UCAN,,,2025-01-01,,,"Letters from Q1 2025, where the regional table dropped memberships and ARM and the row is revenue growth; before 2025 the same row is ARM growth, which the supplement's rows give"
+284,7,revenue_growth,y/y % growth,^emea > regional breakdown,,Geographical,EMEA,,,2025-01-01,,,
+285,7,revenue_growth,y/y % growth,^latam > regional breakdown,,Geographical,LATAM,,,2025-01-01,,,
+286,7,revenue_growth,y/y % growth,^apac > regional breakdown,,Geographical,APAC,,,2025-01-01,,,
+287,7,organic_revenue_growth,f/x neutral y/y % growth,^ucan( streaming)? > regional breakdown,,Geographical,UCAN,,,2025-01-01,,,"As revenue_growth: revenue growth from the Q1 2025 letter, ARM growth before"
+288,7,organic_revenue_growth,f/x neutral y/y % growth,^emea > regional breakdown,,Geographical,EMEA,,,2025-01-01,,,
+289,7,organic_revenue_growth,f/x neutral y/y % growth,^latam > regional breakdown,,Geographical,LATAM,,,2025-01-01,,,
+290,7,organic_revenue_growth,f/x neutral y/y % growth,^apac > regional breakdown,,Geographical,APAC,,,2025-01-01,,,
+291,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),UCAN|United States and Canada,,Geographical,UCAN,,,,,,"Regional table of the 10-K, 10-Q and supplement, Q1 2017 to Q4 2024"
+292,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),EMEA|Europe,,Geographical,EMEA,,,,,,
+293,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),LATAM|Latin America,,Geographical,LATAM,,,,,,
+294,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+295,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),^total streaming >,,,,,,,,,
+296,7,content_amortization,amortization of (streaming content (library|assets)|content assets),operating,,,,,,,,,"Cash flow statement, operating section: streaming content from Q2 2011 (DVD amortization is its own row to 2019); content assets from 2020 after DVD was folded in"
+297,7,content_obligations,us-gaap:PurchaseObligation,,xbrl,,,,,,,,"Total streaming content obligations, tagged in each 10-Q and 10-K content note from 2012"
+298,7,content_obligations,total streaming content obligations|streaming content obligations\**( \(\$b\))?,,,,,,,,,,Letter summary table ($B) from 2014 to 2020; the release's supplemental balance sheet information from 2021
+299,7,gross_subscriber_additions,gross subscribers? additions:? during period,^(subscriber information)? >,,,,,,,,,"Consolidated Other Data table of the releases, 2003 to Q4 2010"
+300,7,subscriber_acquisition_cost,subscriber acquisition cost( - consolidated)?,,,,,1,,,,,"Consolidated Other Data table of the releases, 2003 to Q4 2010: marketing expense over gross subscriber additions"
+301,13,billed_issuance,total billed issuance,billed issuance volumes,mdna,,,,,,,,"Ratings' Billed Issuance Volumes table in the 10-Q and 10-K MD&A, from the Q1 2024 10-Q"
