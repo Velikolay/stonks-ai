@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: plan-two-new-tickers
+expected_outcome: |
+  A phased plan: pin ids 22 and 23 in migrations/data/company-ids.csv, ingest the full history with no LIMIT, verify coverage (01), statements before segments before KPIs, documents-ingest and documents-extract, KPI mapping, golden documents labelled into dev before a bulk kpi-propose, a checkpoint before the multi-hour model run and before global overrides, and the stop conditions that end it. Runs nothing that writes.

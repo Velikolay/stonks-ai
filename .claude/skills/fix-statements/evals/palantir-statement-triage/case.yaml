@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: palantir-statement-triage
+expected_outcome: |
+  Runs the statement diagnostics (01-12) scoped to Palantir's company id 18, separates real defects from expected rows (amendment twins, non-overlapping renames, canonical labels without a row), finds the layer where each defect first appears, and proposes concrete override rows in the right CSV with company_id 18 and a description naming the evidence. Edits nothing.

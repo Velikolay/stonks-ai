@@ -1,0 +1,124 @@
+---
+name: debug-pipeline-code
+description: Debug and fix code in the SEC filings pipeline when no override can express the fix. That covers the XBRL parser (filings/parsers/sec_xbrl), edgartools quirks, and refresh stages (dedup, quarterly derivation, breakdowns, normalization). It also covers isolating the stage where a value goes wrong, writing a failing unit test, re-ingesting with --override, and comparing refresh snapshots across all companies. Use it whenever a fact is in a filing's XBRL but missing from financial_facts, a raw fact is right but its normalized or quarterly value is wrong, an override behaves differently for two companies, or a user asks to change a refresh rule or the parser.
+---
+
+# Debug pipeline code
+
+An override is the right fix when the source data is fine and our mapping is
+wrong. This skill is for when it is not. A logic change affects every
+company, so the gate is broader than for an override: unit test first, then
+refresh everything and compare snapshots. Paths are relative to the
+repository root.
+
+When the change alters a rule AGENTS.md states (dedup, quarterly
+derivation, breakdowns, the parser), update that paragraph of AGENTS.md in
+the same commit. A diagnostic query that mirrors a display rule changes in
+the same commit as the rule.
+
+An override is the right fix when the source data is fine but our mapping is
+wrong. When it is not, work down the layers.
+
+**Isolate the layer.** Query each stage for one company and one concept: raw
+`financial_facts`, then `financial_facts_overridden`, then
+`concept_normalization`, then `financial_facts_normalized`, then
+`yearly_financials`. The first stage where the value is wrong or absent is the
+one to fix.
+
+```sql
+SELECT id, concept, label, value, axis, member, period_end, form_type
+FROM financial_facts
+WHERE company_id = 1 AND concept = 'us-gaap:Revenues'
+ORDER BY period_end;
+```
+
+**Normalization code bug.** Suspect this when the raw fact is correct but the
+normalized row is wrong in a way no override can express, or when the same
+override behaves differently for two companies. Each stage is a module in
+[filings/refresh/stages/](../../../filings/refresh/stages/), a chain of named steps
+that mirror the rules in this file. The quarterly stage decides one series,
+line or axis-year at a time in plain Python functions, which a unit test can
+call with a handful of records. To see what a step produced, dump the
+intermediate frames a stage exposes and read them with polars. The dump is a
+full refresh of those stages: it writes their tables, then the frames.
+
+```bash
+python -m filings.refresh --companies 7 --stages quarterly_financials --dump-dir /tmp/dump
+python -c "import polars as pl; print(pl.read_parquet('/tmp/dump/7/quarterly_financials.q4_sources.parquet'))"
+```
+
+A code change takes effect on the next `make refresh`; there is nothing to
+install. Write the failing case as a unit test in
+[tests/filings/refresh/](../../../tests/filings/refresh/) first: those run without
+Postgres in about two seconds (`pytest tests/filings/refresh`). A logic
+change affects every company, so refresh them all and re-run `08` and `14`
+unfiltered, not only for the company that prompted it. A dedup rule written for
+one filer's recast dropped another filer's only copy of a member, and only `14`
+showed it. To see every row the change moved, snapshot before and after and
+diff them:
+
+```bash
+make refresh-snapshot OUT=backups/before
+# ... change the code, then make refresh ...
+make refresh-snapshot OUT=backups/after
+make refresh-compare BASE=backups/before NEW=backups/after
+```
+
+The compare joins each derived table on its primary key, classifies every
+difference (missing, extra, within rounding, value or column changed) and
+counts the diagnostics queries that grew per company.
+
+**edgartools bug.** Suspect this when the fact is wrong or missing in
+`financial_facts` but present in the filing's XBRL, which the `public_url` column
+on `filings` links to. Fix the parser and re-ingest so the fact is stored
+with the rest of the filing. The parser is the package
+[filings/parsers/sec_xbrl/](../../../filings/parsers/sec_xbrl/), and there is precedent
+in it: `columns.is_mostly_empty` works around edgartools issue 408, where a
+period column comes back nearly empty, `facts._display_member` strips a
+duplicated member-label prefix, and `statement._Columns` takes the same-date
+year-to-date column as the filing's period even when edgartools gives it no
+"(YTD)" token (Costco's second-quarter 10-Qs, whose 24 weeks were never
+stored, so every line's Q3 and Q4 were wrong), and
+`statement.with_own_weights` takes a concept's weight from the statement's own
+calculation role: edgartools gives a concept the weight of the first statement
+that presents it, so SoFi's provision for credit losses, subtracted on its
+statement of operations, was stored as subtracted on its cash flow too. It runs
+on the cached table, never inside it, so the cache keeps edgartools' output. A
+same-date "(FY)" column is a
+trailing twelve months, not the year to date (Amazon's 10-Q cash flows; taking
+it stored Q1 2010 net income as 1,024 instead of 299), and so a change here
+needs every company's 10-Qs re-ingested and their cash flow and equity
+quarters compared, not only the filer that prompted it. Segment members tagged only in a note are
+added by `segments.py`. Parser fixes belong there. To check a parser change,
+parse a fixed set of cached filings before and after and diff the facts; a
+change to the comparative-column rules in `columns.py` shows up on 10-Q
+balance sheets and statements of equity first. Re-ingest with `--override`
+afterwards, since existing rows were written by the old parser.
+
+A re-ingest after a parser change is mostly CPU, not network: edgartools'
+HTTP cache (`~/.edgar/_tcache`) already keeps every filing, and building the
+statement tables (`Statement.to_dataframe` with its dimension metadata) costs
+about two thirds of the time. The parser caches those tables per filing in
+`~/.edgar/_frames` ([frame_cache.py](../../../filings/parsers/sec_xbrl/frame_cache.py)),
+so the second re-ingest of a filing runs only our rules: Palantir's 19 10-Qs
+in 11 seconds instead of 24, with identical facts. A table depends only on
+the filing, edgartools and the functions that build it, never on our rules,
+so the file name carries the edgartools version and a hash of those
+functions' source (`BUILDERS`): changing them or upgrading misses the cache
+by itself. Tables are stored serialized, so a parse cannot alter what the
+next one reads, and tests run with the cache off (`tests/conftest.py`).
+`FILINGS_FRAME_CACHE=0` turns it off, and a path moves it.
+
+**Bad SEC data.** Companies do restate, mistag and occasionally invert signs.
+Confirm against the filing HTML, or the instance with `make xbrl-facts`,
+before concluding this. The fix is a narrowly
+scoped `financial-facts-overrides.csv` row bounded by `from_period` and
+`to_period`, with a `description` in the concept CSV if a label needs explaining.
+Do not widen the scope to make a diagnostic pass.
+
+## Keep this skill current
+
+When a bug's class is new (a new edgartools quirk, a stage rule that broke
+for a filer pattern), invoke `update-pipeline-skills`. The rule itself goes
+in AGENTS.md beside the stage it changes. How it was found, and how to find
+the next one, goes here.

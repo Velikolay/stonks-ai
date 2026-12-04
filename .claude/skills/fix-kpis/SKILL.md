@@ -1,0 +1,109 @@
+---
+name: fix-kpis
+description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and reviewing proposed rows from the model. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-extracted-facts.csv, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
+---
+
+# Fix KPIs
+
+The KPI tables (`quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis`,
+`kpi_guidance`) are filled from table cells mapped by `kpi-mappings.csv` and
+from prose facts the model proposed and a reviewer accepted. AGENTS.md (KPIs
+from untagged documents) describes the pieces, how columns and periods are
+placed, the global catalog, anchors and the model tier. Design and
+decisions: `docs/kpi-pipeline.md` and `docs/kpi-at-scale.md`. Paths are
+relative to the repository root.
+
+Hand off to `improve-kpi-extraction` when the model's mistakes have a
+pattern (a kind of error, not one value), and to `debug-pipeline-code` for a
+table the parser reads wrong.
+
+## Every value names its source
+
+Each KPI row carries `source_url` and `source_quote`. Do not add a value
+that cannot name its document. That is the reason the tiers exist, and the
+user relies on it.
+
+## Procedure
+
+```bash
+make documents-ingest COMPANY_IDS=<id>       # only when documents are missing
+make documents-extract COMPANY_IDS=<id>
+make overrides-load
+make refresh COMPANY_IDS=<id> STAGES=kpi
+make diagnose COMPANY_IDS=<id> FILES=17
+```
+
+Work `17`'s sections in this order, since each one's fix changes the next
+(section titles as `17` prints them):
+
+1. **KPI quarters with no stored earnings release** and **Documents not
+   extracted**: a source is missing or unread. Check
+   `migrations/data/ir-sources.csv`, then
+   `make documents-ingest COMPANY_IDS=<id> SOURCES=...` and
+   `make documents-extract`.
+2. **Anchor KPIs that do not tie to XBRL** (`revenue`, `operating_income`,
+   `net_income`). One means a column was placed in the wrong period or read
+   at the wrong scale, and every KPI from that table is suspect. Fix the
+   placement or the mapping's `scale` before mapping more from it.
+3. **Unmapped row labels by frequency**: map the ones that are KPIs; see
+   below.
+4. **Mapped rows whose columns were never placed in a period**: the
+   column's period or kind wasn't read. Look at the column header and the
+   section path in `document_facts`.
+5. **Missing quarters, halves or years inside a series**, and **Flow KPIs
+   whose four quarters do not sum to the year**: a missing document, a label
+   printed differently that quarter (widen `row_pattern`), or a figure only
+   in prose (`make kpi-propose COMPANY_IDS=<id> KPIS=<key>`).
+6. **KPI prints that disagree** and **One KPI quarter off beside its
+   neighbours**: a restatement (explain it, naming both documents) or a
+   wrong placement or scale.
+7. **Extracted facts awaiting review**: review them (below). **Guidance with
+   no result** usually means the result's period hasn't been extracted yet.
+
+## Mapping a KPI
+
+**Mapping a KPI.** `17`'s "Unmapped row labels" lists labels printed in at
+least three documents. Add a definition (global if the measure means the
+same everywhere, company-specific otherwise) and a mapping whose
+`row_pattern` matches the label as printed, ignoring case and footnote
+marks; it is a regular expression matched against the whole label. Use
+`path_pattern` when the same label appears in several sections (a segment's
+"Revenue" beside the total). A mapping's `scale` replaces the table's when
+the parser read it wrong, `weight` -1 flips a sign. A KPI whose definition
+changed gets a new key bounded by `from_period`/`to_period`, never one key
+across the change.
+
+Before adding a definition, check the global catalog (`company_id = 0` in
+`kpi-definitions.csv`): a measure most companies print belongs there. Adding
+or editing a global KPI changes every prompt, and the golden documents
+should be labelled for it first (`improve-kpi-extraction`). What a KPI
+*means* (paid vs total memberships, adjusted variants) is the user's
+decision. Ask.
+
+## Reviewing proposed rows
+
+Proposed rows are in `migrations/data/kpi-extracted-facts.csv` with
+`status` `proposed`. Review a proposed row by opening its `source_url` and
+finding its quote, then set `accepted` or `rejected`. Never accept a row
+whose quote you did not find.
+
+Read the quote's sentence in its paragraph, not alone. The common wrong
+proposals are a segment's figure taken for the company's, the other GAAP
+basis, a prior-year comparative, and a prior guidance range quoted in a
+result. When a rejection has a pattern, it belongs to
+`improve-kpi-extraction`: label the document into `dev` first, then fix.
+
+## Stop condition
+
+**Stop when**, for the company, `17` lists no quarter without a release
+that the company published one for, no unmapped label that is a KPI, no
+mapped cell left unplaced, no gap inside a series, no anchor that misses, no
+print that disagrees without an explanation naming the document (a
+restatement is a valid one), and no proposed row left unreviewed.
+
+## Keep this skill current
+
+If a `17` row needed a fix this skill doesn't describe, or a review turned
+up a new kind of wrong proposal, invoke `update-pipeline-skills` before
+closing the task. Put the case under a "Casebook" section here, or in
+`references/casebook.md` once it outgrows a few rows.

@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: sofi-kpi-gaps
+expected_outcome: |
+  Runs diagnostic 17 for SoFi (company 21) against rag_db_kpi, works its sections in a sensible order (sources, anchors, unmapped labels, unplaced columns, gaps, disagreements), explains the causes of the gaps and disagreements with document evidence, and proposes concrete mapping or definition rows or explanations. Edits nothing.
