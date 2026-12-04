@@ -1202,3 +1202,17 @@ def test_the_kpi_and_dividends_together_are_another_measure():
         "million shares for $814 million."
     )
     assert _why(BUYBACKS, apart, "814", scale="millions") is None
+
+
+def test_a_slide_line_after_y_over_y_names_no_part():
+    buybacks = llm.KpiSpec(
+        "share_repurchases", "Share Repurchases", "usd", "flow", pattern="repurchas"
+    )
+    quote = (
+        "Operating Cash Flow of $3.5B, Up 229% Y/Y Repurchased $1.8B in Common Stock"
+    )
+    assert _why(buybacks, quote, "1.8") is None
+    glyph = (
+        "Free cash flow of $736 million \uf0a7 Repurchased $756 million of common stock"
+    )
+    assert _why(buybacks, glyph, "756", scale="millions") is None

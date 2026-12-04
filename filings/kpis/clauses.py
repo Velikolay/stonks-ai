@@ -50,7 +50,7 @@ from decimal import Decimal
 from functools import lru_cache
 from typing import Optional, Sequence
 
-from . import llm
+from . import grounding, llm
 from .grounding import locate, number_spans
 
 #: Words that leave a mention of the KPI meaning the whole: "total revenue",
@@ -65,7 +65,7 @@ NEUTRAL = frozenset(
     full-time time headcount diluted basic per share all-time best highest
     actual family
     results highlights summary
-    year-to-date year-over-year
+    year-to-date year-over-year y/y yoy q/q
     january february march april may june july august september october
     november december
     """.split()
@@ -94,10 +94,12 @@ _MEASURE_WORDS = frozenset(
 #: "bringing revenue" is a verb.
 _COMPOUND = re.compile(r"(?:ions?|al)$")
 _SCALE_WORDS = frozenset({"million", "billion", "trillion", "thousand"})
-_TOKEN = re.compile(r"[\w$€£%][\w.'’&$€£%-]*|[•●○▪■◦,;:()–—]|\s-\s")
+_TOKEN = re.compile(
+    r"[\w$€£%][\w.'’&$€£%/-]*|[" + grounding.BULLETS + r",;:()–—]|\s-\s"
+)
 #: Where a noun phrase ends, walking back: a bullet, punctuation, a dash
 #: (a heading such as "Revenue – Revenue was" ends at it), a number.
-_STOP = re.compile(r"^[•●○▪■◦,;:()–—]$|^\s-\s$|^[\d$€£]")
+_STOP = re.compile(r"^[" + grounding.BULLETS + r",;:()–—]$|^\s-\s$|^[\d$€£]")
 #: A period named as one word: "Q3", "Q3'26", "FY2026", "H1'26", "2026".
 _PERIOD_TOKEN = re.compile(
     r"^(?:q[1-4]|h[12]|fy)(?:['’]?\d{2,4})?$|^(?:19|20)\d\d$", re.I
@@ -321,7 +323,7 @@ def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     )
 
 
-_BULLETS = "•●○▪■◦"
+_BULLETS = llm._BULLETS
 _SUB_BULLETS = "○▪◦"
 #: The longest bullet the heading search passes over.
 _BULLET_REACH = 400
@@ -659,7 +661,7 @@ _NEUTRAL = re.compile(
     r"foreign exchange (?:\(f/?x\) )?neutral|"
     r"adjust(?:ed|ing) for (?:currency|foreign exchange|f/?x)|"
     # A footnote mark can follow the word: "Excluding currency2, ...".
-    r"excluding(?:[^.;]|\.(?=\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)",
+    r"excluding(?:[^.;]|\.(?=\s?\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)",
     re.I,
 )
 #: A change from the previous quarter, not from a year earlier.

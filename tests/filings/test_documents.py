@@ -9,7 +9,7 @@ from filings.documents.edgar import (
     candidate_filings,
     exhibits_of,
 )
-from filings.documents.text import is_image_only
+from filings.documents.text import _page_text, is_image_only
 from filings.scripts.documents import published_date
 
 
@@ -453,3 +453,28 @@ def test_a_document_already_stored_is_not_counted(tmp_path):
 
     assert asyncio.run(insert("INSERT 0 1")) is True
     assert asyncio.run(insert("INSERT 0 0")) is False
+
+
+class _Page:
+    def __init__(self, plain, layout):
+        self.plain, self.layout = plain, layout
+
+    def extract_text(self, extraction_mode="plain"):
+        return self.layout if extraction_mode == "layout" else self.plain
+
+
+def test_a_pdf_page_that_lost_its_spaces_is_read_by_layout():
+    glued = "The result was a 10percentage point jump in our operatingmargin to 27%."
+    spaced = (
+        "The result was a 10 percentage point jump in our operating   margin to 27%."
+    )
+    assert _page_text(_Page(glued, spaced)) == (
+        "The result was a 10 percentage point jump in our operating margin to 27%."
+    )
+    # Layout splits words of its own: a page plain reads whole stays plain.
+    plain = (
+        "Revenue grew 12% and operating income rose, said the chief executive officer. "
+        * 5
+    )
+    split = plain.replace("executive", "execu tive", 1)
+    assert _page_text(_Page(plain, split)) == plain.strip()

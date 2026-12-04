@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
-from typing import Iterable, Optional
+from typing import Iterable, Optional, Sequence
 
 SCALES = {
     "units": Decimal(1),
@@ -39,8 +39,10 @@ _TRANSLATE = str.maketrans(
 _NUMBER = re.compile(r"\d[\d,]*(?:\.\d+)?|(?<![\w.,])\.\d+")
 
 
-#: Marks that open a list item.
-BULLETS = "•●○▪■◦"
+#: Marks that open a list item. The last four are the private-use glyphs a
+#: slide deck or a PDF sets its bullets in (Symbol and Wingdings: a dot, a
+#: square, an arrow, a tick), which reach the text as they are.
+BULLETS = "•●○▪■◦\uf0b7\uf0a7\uf0d8\uf0fc"
 
 
 def normalize(text: str) -> str:
@@ -293,6 +295,26 @@ _PERIOD = re.compile(
 )
 
 
+_MONTH = re.compile(
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?$", re.I
+)
+
+
+def _date_tokens(tokens: Sequence[str]) -> set[int]:
+    """The positions of a date's day and year: "May 2, 2010", "Sept. 30"."""
+    found: set[int] = set()
+    for at, token in enumerate(tokens[:-1]):
+        if not _MONTH.fullmatch(token):
+            continue
+        after = tokens[at + 1].strip(".,;:()")
+        if re.fullmatch(r"\d{1,2}|(?:19|20)\d\d", after):
+            found.add(at + 1)
+            if len(after) <= 2 and at + 2 < len(tokens):
+                if re.fullmatch(r"(?:19|20)\d\d", tokens[at + 2].strip(".,;:()")):
+                    found.add(at + 2)
+    return found
+
+
 def is_prose(quote: str) -> bool:
     """A sentence, not rows lifted from a table.
 
@@ -325,7 +347,12 @@ def is_prose(quote: str) -> bool:
         return False
     small = run = 0
     counted = set(numbers)
-    for token in tokens:
+    dated = _date_tokens(tokens)
+    for at, token in enumerate(tokens):
+        if at in dated:
+            # "for the first quarter of fiscal 2011 ended May 2, 2010, up 2
+            # percent": a date's day and year are no figures of a table.
+            continue
         if token.strip(".,;:()\"'").lower() in _SMALL_WORDS:
             small += 1
             run = 0

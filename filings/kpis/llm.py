@@ -212,7 +212,9 @@ class Proposal:
 #: or a currency sign. A list item starts a sentence of its own, full stop
 #: before it or not: releases set their headline figures as bullets with none.
 _SENTENCE_END = re.compile(
-    r"\s*\n\s*|(?<=[.!?])[\"”’)\]]*[^\S\n]+(?=[A-Z0-9\"“‘(\[$€£])|[^\S\n]*(?=[•●○▪■◦])"
+    r"\s*\n\s*|(?<=[.!?])[\"”’)\]]*[^\S\n]+(?=[A-Z0-9\"“‘(\[$€£])|[^\S\n]*(?=["
+    + _BULLETS
+    + "])"
 )
 #: Words whose full stop does not end a sentence.
 _ABBREVIATION = re.compile(
@@ -481,8 +483,12 @@ _BASIS_CLAUSE = re.compile(
 )
 #: How far from the line's name such a clause is still about it, before and
 #: after: the reach the non-GAAP patterns give "non-GAAP".
-BASIS_BEFORE = 120
+BASIS_BEFORE = 200
 BASIS_AFTER = 200
+#: A sentence that opens on such a clause is on that basis to its end:
+#: "Excluding the special item, operating income of $2.7 billion was
+#: essentially unchanged ..., resulting in an operating margin of 57.7%".
+BASIS_OPENING = 40
 
 
 def with_twins(specs: Sequence[KpiSpec]) -> list[KpiSpec]:
@@ -500,8 +506,10 @@ def with_twins(specs: Sequence[KpiSpec]) -> list[KpiSpec]:
 
 def _on_another_basis(spec: KpiSpec, sentence: str) -> bool:
     """The sentence names the KPI's GAAP line with a basis word beside it."""
+    opens = bool(_BASIS_CLAUSE.search(sentence, 0, BASIS_OPENING))
     return any(
-        _BASIS_CLAUSE.search(sentence, max(0, m.start() - BASIS_BEFORE), m.start())
+        opens
+        or _BASIS_CLAUSE.search(sentence, max(0, m.start() - BASIS_BEFORE), m.start())
         or _BASIS_CLAUSE.search(sentence, m.end(), m.end() + BASIS_AFTER)
         for m in _compiled(spec.twin).finditer(sentence)
     )

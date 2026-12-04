@@ -539,6 +539,45 @@ def test_a_period_is_not_a_figure_and_a_bullet_may_be_short():
     ]
 
 
+def test_a_slide_glyph_opens_a_bullet_and_a_date_is_no_figure():
+    deck = (
+        "Q4 2021 \uf0b7 Record revenue $4.8 billion, up 49% y/y \uf0b7 Gross margin 50%"
+    )
+    starts = [deck[a:b] for a, b in llm.sentences(deck)]
+    assert "\uf0b7 Record revenue $4.8 billion, up 49% y/y" in starts
+    dated = (
+        "NVIDIA today reported revenue of $1.0 billion for the first quarter of "
+        "fiscal 2011 ended May 2, 2010, up 2 percent from the prior quarter."
+    )
+    assert is_prose(dated)
+
+
+def test_a_sentence_that_opens_on_its_basis_names_the_twin_throughout():
+    margin = llm.KpiSpec(
+        "operating_margin",
+        "Operating Margin",
+        "percent",
+        "rate",
+        "",
+        "operating margin",
+    )
+    adjusted = llm.KpiSpec(
+        "non_gaap_operating_margin",
+        "Non-GAAP Operating Margin",
+        "percent",
+        "rate",
+        "",
+        "non-gaap operating margin",
+    )
+    _, twin = llm.with_twins([margin, adjusted])
+    quote = (
+        "Excluding the special item, operating income of $2.7 billion was essentially "
+        "unchanged versus the first half of 2014 or increased 7% adjusted for currency, "
+        "resulting in an operating margin of 57.7%."
+    )
+    assert llm.names_kpi(twin, quote)
+
+
 def test_a_clause_end_breaks_a_run_of_numbers():
     headline = (
         "GAAP Net Revenue of $363 Million, Up 57%; Adjusted Net Revenue of $356 "
