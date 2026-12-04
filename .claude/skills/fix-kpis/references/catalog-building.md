@@ -147,3 +147,19 @@ examples to confirm and extend (never a list to copy).
   2021). Narrow `path_pattern` to the table that prints the company total.
 - A company row under a global key replaces the global definition for that
   company, quote pattern included: copy what still applies.
+
+- A KPI's label must carry the words the company prints for it, old names
+  and brand qualifiers included. The checks read any word before a mention
+  that is not in the label as naming a part: "Office 365 consumer
+  subscribers" was dropped as a part of "Microsoft 365 Consumer
+  Subscribers", and "Mastercard and Maestro-branded cards" as a part of
+  "Cards", until the labels read "Microsoft 365 (Office 365) Consumer
+  Subscribers" and "Mastercard and Maestro-branded Cards".
+- A company KPI defined on a constant-currency or constant-dollar basis is
+  keyed `organic_*`: the basis check drops a constant-currency figure for any
+  other key, so Visa's headline growth rates were all dropped until they
+  became `organic_payments_volume_growth` and the cross-border pair.
+- A KPI that is a part by definition (EUV bookings, U.S. commercial revenue,
+  Loan Platform originations) is fine as one key: the verifier's "a part of
+  total ..." is not an objection when every word of the KPI's label is in
+  its description of the number (`verify._part_is_the_kpi`).

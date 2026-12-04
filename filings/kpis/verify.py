@@ -454,6 +454,35 @@ def _where_kpi_sits(spec: llm.KpiSpec, subject: str) -> str:
     return subject
 
 
+#: Words that say a figure is part of a larger total, not which part.
+_PART_OF = clauses.stems("included includes portion part share total")
+
+
+def _part_is_the_kpi(subject: str, spec: llm.KpiSpec) -> bool:
+    """The subject names the KPI itself, a part of a larger total by name.
+
+    "EUV portion of quarterly net bookings" for EUV Net Bookings, or "Loan
+    Platform Business originations included in total loan originations":
+    the part words are the KPI's own, and the rest only says it is a part
+    of something. "AI semiconductor revenue" for Revenue keeps its part.
+    """
+    label = clauses.stems(re.sub(r"\([^)]*\)", " ", spec.label))
+    words = clauses.stems(subject)
+    if not label or not label <= words:
+        return False
+    own = clauses.stems(spec.label)
+    plain = spec.label.lower().replace(".", "")
+    for m in _PART.finditer(subject):
+        stems = clauses.stems(m.group())
+        if not stems:
+            # "U.S." stems to nothing: it must be in the KPI's own name.
+            if m.group().lower().replace(".", "") not in plain.split():
+                return False
+        elif not stems <= own | _PART_OF:
+            return False
+    return not (_qualifier(subject, spec) - _PART_OF)
+
+
 def objection(
     answer: dict[str, Any],
     proposal: llm.Proposal,
@@ -516,7 +545,11 @@ def objection(
         # A count at the period's end is not what was added during it.
         return f"a change: {why}"
     what = answer.get("is")
-    if what == "a part" and (_PART.search(named) or _qualifier(named, spec)):
+    if (
+        what == "a part"
+        and (_PART.search(named) or _qualifier(named, spec))
+        and not _part_is_the_kpi(subject, spec)
+    ):
         # The class counts when the subject says which part: "AI
         # semiconductor revenue", "currency impact on adjusted EPS".
         return f"a part: {why}"

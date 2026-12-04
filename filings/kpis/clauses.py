@@ -199,7 +199,8 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
         # heading glued onto the sentence's first word names no part.
         return None
     for token in reversed(_tokens_before(text, start)):
-        bare = _bare(token)
+        # "Maestro-branded cards" splits as "Maestro-" before the mention.
+        bare = _bare(token).rstrip("-")
         if _STOP.search(token):
             return None
         if bare == "total":
@@ -333,6 +334,9 @@ def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     words = re.findall(r"[a-z0-9&]+(?:-[a-z0-9]+)*", f"{company} {spec.label}".lower())
     generic = {"inc", "corp", "co", "ltd", "the", "llc", "plc", "nv", "de", "new"}
     kept = {w for w in words if w not in generic}
+    # "Maestro-branded Cards" also allows "Maestro" and "branded", as a
+    # sentence splits them.
+    kept |= {part for w in kept if "-" in w for part in w.split("-") if part}
     return frozenset(
         kept | {w[:-1] for w in kept if w.endswith("s") and len(w) > 3} | _LEGAL_FORMS
     )
@@ -1073,6 +1077,22 @@ def number_phrase(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     if at is None:
         return None
     start, end = _phrase_span(proposal.quote, at)
+    t_lo, t_hi = _trail(proposal.quote, at)
+    trail = proposal.quote[t_lo:t_hi]
+    head = _LABEL_HEAD.match(trail)
+    lead_in = head.end() if head else 0
+    if spec.pattern:
+        own = _label_words(spec.label.replace("-", " "))
+        for s, _ in spec.spans(trail):
+            gap = re.findall(r"[a-z0-9&]+", trail[lead_in:s].lower())
+            if s >= lead_in and all(w in own for w in gap):
+                # The KPI is named right after its number, by its own words:
+                # "customers had issued 3.8 billion Mastercard and
+                # Maestro-branded cards" labels the 3.8 cards, whatever the
+                # words before it name. "$4.0 billion in capital
+                # expenditures" does not: "in" joins a change to its line.
+                return trail
+            break
     return proposal.quote[start:end]
 
 

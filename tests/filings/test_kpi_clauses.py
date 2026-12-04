@@ -225,6 +225,52 @@ def test_a_number_in_another_kpis_phrase_is_that_kpis():
     assert "Free Cash Flow" in problem(fact, REVENUE, "Acme", [REVENUE, FCF])
 
 
+CARDS = llm.KpiSpec(
+    "cards",
+    "Zentra and Orbix-branded Cards",
+    "count",
+    "stock",
+    pattern=r"branded cards|network cards",
+)
+CUSTOMERS = llm.KpiSpec(
+    "customer_count", "Customers", "count", "stock", pattern=r"customers?\b"
+)
+
+
+def test_a_measure_named_right_after_the_number_is_its_label():
+    # The words before the number name another KPI, the words after it
+    # name this one: "customers had issued 2.4 billion ... branded cards".
+    quote = (
+        "As of March 31, 2031, the company's customers had issued 2.4 billion "
+        "Zentra and Orbix-branded cards."
+    )
+    fact = _fact(quote, "2.4")
+    assert problem(fact, CARDS, "Zentra", [CARDS, CUSTOMERS]) is None
+    # Nothing after the number names cards: the customers' figure stays theirs.
+    quote = "The company's customers grew to 2.4 billion in the quarter."
+    fact = _fact(quote, "2.4")
+    assert "the number is Customers" in problem(
+        fact, CARDS, "Zentra", [CARDS, CUSTOMERS]
+    )
+    # A change joined to its line by "in" is not labelled by the line.
+    capex = llm.KpiSpec(
+        "capital_expenditures",
+        "Capital Expenditures",
+        "usd",
+        "flow",
+        pattern=r"capital expenditures",
+    )
+    fcf = llm.KpiSpec(
+        "free_cash_flow", "Free Cash Flow", "usd", "flow", pattern=r"free cash flow"
+    )
+    quote = (
+        "The decrease in free cash flow was due to an increase of $1.2 billion in "
+        "capital expenditures."
+    )
+    fact = _fact(quote, "1.2")
+    assert problem(fact, capex, "Zentra", [capex, fcf]) is not None
+
+
 PAID = llm.KpiSpec(
     "paid_memberships",
     "Paid Memberships",
