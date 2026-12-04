@@ -147,6 +147,7 @@ _STATED_BASIS = re.compile(r"\bon an? (non-)?gaap\b|\((non-)?gaap\)", re.I)
 
 _BASIS_AFTER = re.compile(r"on an? (non-)?gaap basis\b()", re.I)
 _OPENING_BASIS = re.compile(r"\W*on an? (non-)?gaap basis,()", re.I)
+_OPENING_ADJUSTED = re.compile(r"\W*(?:after )?adding back\b[^,.;]*,", re.I)
 
 
 def _stated(match: re.Match[str]) -> str:
@@ -359,6 +360,10 @@ class Setting:
     #: The basis a section heading sets ("Non-GAAP Results"): "gaap",
     #: "non-gaap" or "".
     section: str = ""
+    #: The label that opens the sentence's paragraph, or the paragraph
+    #: before it: "S&P Dow Jones Indices" in "S&P Dow Jones Indices: ... .
+    #: / Revenue increased 4% to $270 million".
+    label: str = ""
 
 
 def _heading_run(text: str) -> str:
@@ -434,7 +439,43 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         carry,
         first in _SUB_BULLETS and bool(carry),
         llm.section_basis(full_text, pos),
+        _paragraph_label(full_text, pos),
     )
+
+
+#: A paragraph that opens on a label: "Ratings: Revenue increased 23%",
+#: "Standard & Poor’s Ratings Services 2015: Revenue decreased 1%".
+_RUN_IN_LABEL = re.compile(
+    r"([A-Z][\w&’'.-]*(?:\s+(?:[A-Z&][\w&’'.-]*|and|of|the|\([A-Z]+\))){0,6}?)"
+    r"(?:\s+(?:19|20)\d\d)?:\s+\S"
+)
+#: How far back a paragraph's label is looked for: a few paragraphs.
+LABEL_REACH = 3000
+LABEL_LINES = 6
+
+
+def _paragraph_label(full_text: str, pos: int) -> str:
+    """The label the paragraph at ``pos`` sits under, or "".
+
+    A release that sets its segments as labelled paragraphs ("Ratings:
+    Revenue increased 23% ...", then paragraphs with no label of their own)
+    names the segment once. The label of the sentence's own paragraph
+    counts, else that of the nearest paragraph before it, up to a heading.
+    A sentence that opens its paragraph is judged by its own words.
+    """
+    start = full_text.rfind("\n", 0, pos) + 1
+    own = _RUN_IN_LABEL.match(full_text, start)
+    if own:
+        # Its own paragraph's label, whatever it names, ends an earlier one.
+        return own.group(1) if own.end(1) < pos else ""
+    lines = full_text[max(0, start - LABEL_REACH) : start].split("\n")[1:]
+    for line in reversed([line for line in lines if line.strip()][-LABEL_LINES:]):
+        if llm.is_heading(line) or line.lstrip()[0] in _BULLETS:
+            return ""
+        match = _RUN_IN_LABEL.match(line)
+        if match:
+            return match.group(1)
+    return ""
 
 
 #: Words of a line that only names a period: "Second Quarter 2022",
@@ -501,6 +542,41 @@ STATEMENT_WORDS = frozenset(
 )
 
 
+#: First words of a label that is a document's furniture, not a segment:
+#: "Note:", "Less:", "About The McGraw-Hill Companies:", "Client Id:".
+_FURNITURE = frozenset(
+    """
+    note notes less add plus source sources contact contacts about client media
+    investor investors conference webcast see total where date time phone email
+    tel website web important forward-looking safe use non-gaap gaap definitions
+    nyse nasdaq euronext tsx lse otc passcode dial-in replay pin id code call
+    """.split()
+)
+
+
+def _names_segment(label: str, allowed: frozenset[str]) -> bool:
+    """A paragraph's label names a segment: "Ratings", "S&P Dow Jones
+    Indices", "Market Intelligence".
+
+    A label that names a topic does not ("Profit Margin", "Return of
+    Capital", "Margin Improvement"), nor does a line of capitals ("FOR
+    IMMEDIATE RELEASE IR CONTACT").
+    """
+    tokens = label.split()
+    if not tokens or (len(tokens) >= 3 and label.isupper()):
+        return False
+    if _bare(tokens[0]) in _FURNITURE:
+        return False
+    bare = [_bare(t.strip("()[]“”\"'")) for t in tokens]
+    if any(
+        b in STATEMENT_WORDS or b in HEADING_WORDS or b in _MEASURE_WORDS
+        for b in bare
+        if b not in ("and", "of", "the", "for")
+    ):
+        return False
+    return _heading_part(label, allowed) is not None
+
+
 def _heading_part(heading: str, allowed: frozenset[str]) -> Optional[str]:
     for word in heading.split():
         # "Moody’s Corporation (MCO)": a ticker in parentheses is the name.
@@ -565,6 +641,8 @@ def part_of_kpi(
     word = _heading_part(where.heading, words)
     if word:
         return f'a part of the KPI: under the heading "{where.heading}"'
+    if _names_segment(where.label, words):
+        return f'a part of the KPI: in the paragraph labelled "{where.label}"'
     segment = _SEGMENT_BULLET.match(where.carry) if where.parent else None
     if segment and _heading_part(segment.group(1), words):
         return f'a part of the KPI: in the "{segment.group(0)}" bullet'
@@ -587,9 +665,24 @@ def _part_in_sentence(
             m for m in mentions if m[0] < at and not _closed_before(quote, m[0], at)
         ]
         nearest = before[-1] if before else mentions[0]
+        if _is_growth(spec):
+            # A growth rate's mention runs from the line to its verb
+            # ("revenue for Moody’s Analytics was $263.3 million, up"):
+            # whose line it is follows the line's own word.
+            noun = _GROWTH_NOUN.match(quote, nearest[0])
+            if noun:
+                nearest = (nearest[0], noun.end())
         word = _qualifier(quote, nearest[0], words)
         if word:
             return f'a part of the KPI: "{word} {quote[nearest[0]:nearest[1]]}"'
+        label = _RUN_IN_LABEL.match(quote)
+        if (
+            label
+            and label.end(1) < nearest[0]
+            and _names_segment(label.group(1), words)
+        ):
+            # "S&P Dow Jones Indices 2015: Revenue increased 8%".
+            return f'a part of the KPI: labelled "{label.group(1)}"'
         word = _qualifier_after(quote, nearest[1], words)
         if word:
             return f'a part of the KPI: "{quote[nearest[0]:nearest[1]]} ... {word}"'
@@ -702,6 +795,9 @@ _MEASURE_WORD = re.compile(
     r"\b(?:revenues?|sales|growth|margins?|income|earnings|eps|ebitda|cash)\b",
     re.I,
 )
+
+
+_GROWTH_NOUN = re.compile(r"(?:net |total )?(?:revenues?|sales)\b", re.I)
 
 
 def _is_growth(spec: llm.KpiSpec) -> bool:
@@ -1014,6 +1110,10 @@ def wrong_basis(
             # Revenue is mostly the same on both bases: "On a non-GAAP basis,
             # revenue was $3.9 billion" is revenue.
             basis = {_stated(opening)}
+        elif _OPENING_ADJUSTED.match(proposal.quote):
+            # "Adding back the deferred revenue, revenue totaled $14.39
+            # billion ... and EPS totaled $0.52": every figure is adjusted.
+            basis = {"non-gaap"}
     if not basis:
         # "• On a non-GAAP basis, operating income was $103 million ... . Net
         # income was $88 million": the bullet's basis holds for its sentences.
@@ -1073,6 +1173,7 @@ GAAP_TWINS = frozenset(
         "net_income",
         "operating_margin",
         "gross_margin",
+        "gross_profit",
         "eps_diluted",
         "operating_expenses",
         "effective_tax_rate",
@@ -1520,6 +1621,41 @@ def combined_measure(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]
     if _JOINED_AFTER.match(quote[end:at]) or _JOINED_BEFORE.search(quote[:start]):
         return "the KPI and dividends together"
     return None
+
+
+#: A statement's row lifted as a sentence: a label, then bare figures, with
+#: no word that states them. "Cash generated by operating activities
+#: 3,938", "Net cash provided by operating activities $ 15 $ 606 **".
+_BARE_ROW = re.compile(
+    r"^[A-Z][A-Za-z ,&/()’'-]*?(?:\s+[$€£]?\s?\(?[\d,]+(?:\.\d+)?\)?%?)+"
+    r"(?:\s*(?:\*+|[†‡]))*$"
+)
+_ROW_VERB = re.compile(
+    r"\b(?:was|were|is|are|grew|rose|fell|increased|decreased|declined|reached|"
+    r"totaled|totalled|of|to|at)\b",
+    re.I,
+)
+
+
+def bare_row(quote: str) -> bool:
+    """The quote is a table's row, not a sentence."""
+    quote = " ".join(quote.split())
+    if quote[:1] in _BULLETS or not _BARE_ROW.match(quote):
+        return False
+    label = re.match(r"[^\d$€£(]*", quote).group()
+    return not _ROW_VERB.search(label)
+
+
+_BENEFIT_BEFORE = re.compile(r"\bbenefit of\s*\(?$", re.I)
+
+
+def stated_as_benefit(proposal: llm.Proposal, spec: llm.KpiSpec) -> bool:
+    """A tax rate stated as a benefit is negative: "was a benefit of 3.7
+    percent"."""
+    if not spec.kpi.endswith("effective_tax_rate"):
+        return False
+    at = _number_at(proposal, spec)
+    return at is not None and bool(_BENEFIT_BEFORE.search(proposal.quote[:at]))
 
 
 def problem(

@@ -242,6 +242,9 @@ def check(
         )
         for amount in amounts
     )
+    if value is not None and value > 0 and clauses.stated_as_benefit(proposal, spec):
+        # "GAAP effective tax rate was a benefit of 38.0%" is -38.0.
+        value = -value
     why = implausible(proposal, value, spec, series or {})
     if why is not None:
         return Candidate(proposal, None, None, None, why)
@@ -271,6 +274,8 @@ def _sentence_problem(
     )
     if why is not None:
         return why
+    if proposal.kind == "actual" and clauses.bare_row(proposal.quote):
+        return "quote is a table's row"
     where = clauses.setting(full_text, proposal.quote)
     if not llm.names_kpi(spec, proposal.quote, where.section):
         return f"quote does not name the KPI ({spec.pattern})"
