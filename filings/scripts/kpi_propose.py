@@ -377,10 +377,8 @@ async def run(args: argparse.Namespace) -> int:
         f"{stats.get('unusable', 0)} unusable facts, "
         f"{stats.get('failed', 0)} requests failed"
     )
-    if llm.usage_line(ask):
-        print(llm.usage_line(ask))
-    if verify_ask is not ask and llm.usage_line(verify_ask):
-        print(f"verifier ({verify_ask.model}): {llm.usage_line(verify_ask)}")
+    for line in llm.usage_lines(ask, verify_ask):
+        print(line)
     if args.dry_run:
         _print_rows(added)
     elif added:

@@ -109,6 +109,8 @@ _PERCENT_WORDS = {
 _WORD_PERCENT = re.compile(
     rf"\b({'|'.join(_PERCENT_WORDS)})(?:\s+|-)(?:percent\b|per cent\b|%)", re.I
 )
+#: What every :data:`_WORD_PERCENT` match ends on.
+_PERCENT_AFTER = re.compile(r"(?:\s|-)(?:percent\b|per cent\b|%)", re.I)
 
 
 #: A bare four-digit year, and the signs that make such a number an amount.
@@ -128,7 +130,11 @@ def number_spans(text: str) -> list[tuple[int, int, Decimal, Optional[Decimal]]]
         out.append(
             (match.start(), match.end(), Decimal(_WORDS[match.group(1).lower()]), scale)
         )
-    for match in _WORD_PERCENT.finditer(text or ""):
+    # The spelled-out form is rare: a cheap test for its ending first.
+    spelled = (
+        _WORD_PERCENT.finditer(text) if text and _PERCENT_AFTER.search(text) else ()
+    )
+    for match in spelled:
         out.append(
             (
                 match.start(),
@@ -288,7 +294,7 @@ _TABLE_RUN = 4
 _SHORT_BULLET = 16
 #: A token that names a period: "Q2", "H1", "2011", "FY2014", "Q3'26", and
 #: Moody's "2Q18".
-_PERIOD = re.compile(
+PERIOD = re.compile(
     r"Q[1-4]|H[12]|(?:FY|CY)?(?:19|20)\d\d|(?:Q[1-4]|H[12]|FY|CY)['’]?\d\d|"
     r"[1-4][QH]['’]?\d\d",
     re.I,
@@ -315,6 +321,7 @@ def _date_tokens(tokens: Sequence[str]) -> set[int]:
     return found
 
 
+@lru_cache(maxsize=4096)
 def is_prose(quote: str) -> bool:
     """A sentence, not rows lifted from a table.
 
@@ -335,7 +342,7 @@ def is_prose(quote: str) -> bool:
     # Q2 2011 net sales of EUR 1,529 million versus Q1 2011 net sales of EUR
     # 1,452 million" has two figures, not six. A run of them is still a
     # table's header row.
-    figures = [t for t in numbers if not _PERIOD.fullmatch(t.strip(".,;:()[]\"'"))]
+    figures = [t for t in numbers if not PERIOD.fullmatch(t.strip(".,;:()[]\"'"))]
     bullet = (quote or "").lstrip()[:1] in BULLETS
     # A bullet under a heading may be a figure and a word or two: "•
     # $418 million in revenue." beneath "For Q4 2021, we expect:".

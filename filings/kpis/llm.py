@@ -55,11 +55,9 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Iterable, Optional, Sequence, TypeVar
 
-from .grounding import (
-    _PERIOD,
-)
 from .grounding import BULLETS as _BULLETS
 from .grounding import (
+    PERIOD,
     is_prose,
     number_in_quote,
     number_spans,
@@ -431,7 +429,7 @@ def _is_period_heading(line: str) -> bool:
     "Fourth Quarter 2017 Results", whose "Q4" is no figure."""
     return is_heading(
         " ".join(
-            "Period" if _PERIOD.fullmatch(token.strip(".,;:()[]\"'")) else token
+            "Period" if PERIOD.fullmatch(token.strip(".,;:()[]\"'")) else token
             for token in line.split()
         )
     )
@@ -476,7 +474,7 @@ def is_non_gaap(spec: KpiSpec) -> bool:
 #: Words that put a whole clause on another basis than GAAP, whatever the
 #: measure: "operating income, excluding restructuring charges, was",
 #: "earnings per share before special items", "pro forma net income".
-_BASIS_CLAUSE = re.compile(
+BASIS_CLAUSE = re.compile(
     r"\bexclud(?:es?|ed|ing)\b|\bexclusive of\b|\badjusting for\b|"
     r"\bbefore (?:the )?(?:special|certain|one-time|non-recurring|unusual|"
     r"restructuring|impact|effect)\b|\bpro[- ]forma\b|"
@@ -517,8 +515,11 @@ def _on_another_basis(spec: KpiSpec, sentence: str) -> bool:
     in the line's own clause: "Net revenues excluding pass-through costs
     were $2.1 billion, and operating income was $450 million" puts only
     revenue on another basis."""
+    lines = list(_compiled(spec.twin).finditer(sentence))
+    if not lines:
+        return False
     opens = bool(
-        _BASIS_CLAUSE.match(sentence, len(sentence) - len(sentence.lstrip(_LEAD)))
+        BASIS_CLAUSE.match(sentence, len(sentence) - len(sentence.lstrip(_LEAD)))
     )
     breaks: list[tuple[int, int]] = []
     for m in _CLAUSE_BREAK.finditer(sentence):
@@ -531,17 +532,17 @@ def _on_another_basis(spec: KpiSpec, sentence: str) -> bool:
         ):
             continue
         breaks.append(m.span())
-    for m in _compiled(spec.twin).finditer(sentence):
+    for m in lines:
         lo = max([end for _, end in breaks if end <= m.start()], default=0)
         hi = min(
             [start for start, _ in breaks if start >= m.end()], default=len(sentence)
         )
         if (
             opens
-            or _BASIS_CLAUSE.search(
+            or BASIS_CLAUSE.search(
                 sentence, max(lo, m.start() - BASIS_BEFORE), m.start()
             )
-            or _BASIS_CLAUSE.search(sentence, m.end(), min(hi, m.end() + BASIS_AFTER))
+            or BASIS_CLAUSE.search(sentence, m.end(), min(hi, m.end() + BASIS_AFTER))
         ):
             return True
     return False
@@ -562,20 +563,18 @@ def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
     """
     if spec.matches(sentence):
         return True
+    if spec.kpi == "non_gaap_revenue":
+        # Revenue is mostly the same on both bases: a plain "Revenue was"
+        # under a non-GAAP heading or beside a basis clause is revenue, and
+        # non-GAAP revenue is named as such.
+        return False
     if (
         section == "non-gaap"
         and is_non_gaap(spec)
-        # Revenue is mostly the same on both bases: a plain "Revenue was"
-        # under the heading is revenue, and non-GAAP revenue is named.
-        and spec.kpi != "non_gaap_revenue"
         and spec.matches(f"non-GAAP {sentence}")
     ):
         return True
-    return (
-        bool(spec.twin)
-        and spec.kpi != "non_gaap_revenue"
-        and _on_another_basis(spec, sentence)
-    )
+    return bool(spec.twin) and _on_another_basis(spec, sentence)
 
 
 #: A month name just before a number: the number is a date's day or year
@@ -619,7 +618,8 @@ _OUTLOOK_WORDS = re.compile(
     r"\b(?:outlook|guidance|forecast|expectations?|expects?|anticipates?)\b", re.I
 )
 #: A label line and the bullet under it: "Annual adjusted free cash flow:
-#: • About $7 billion".
+#: • About $7 billion". Its marks are those such lists print, a subset of
+#: :data:`_BULLETS` with the dash.
 _LABELLED = re.compile(r"^[^\n:•]{3,80}:\s*\n\s*[•●▪■◦-]")
 #: How far above a guidance line its heading may sit, in characters and lines.
 OUTLOOK_REACH = 2500
@@ -1279,7 +1279,8 @@ class ServerAsk:
 
 
 def _extra_body(name: str = "KPI_LLM_EXTRA_BODY") -> Optional[dict[str, Any]]:
-    """``KPI_LLM_EXTRA_BODY``: a JSON object merged into every request."""
+    """The JSON object a setting (``KPI_LLM_EXTRA_BODY`` by default) merges
+    into every request."""
     raw = os.getenv(name)
     if not raw:
         return None
@@ -1451,6 +1452,15 @@ def usage_line(ask: Any) -> str:
     return line
 
 
+def usage_lines(ask: Any, verify_ask: Any) -> list[str]:
+    """The usage lines a run prints: the extractor's, then the verifier's
+    when it has a model or settings of its own."""
+    lines = [usage_line(ask)]
+    if verify_ask is not ask and usage_line(verify_ask):
+        lines.append(f"verifier ({verify_ask.model}): {usage_line(verify_ask)}")
+    return [line for line in lines if line]
+
+
 def _count(n: int) -> str:
     if n >= 1_000_000:
         return f"{n / 1_000_000:.1f}M"
@@ -1518,7 +1528,9 @@ class CachedAsk:
             return cached
         started = time.monotonic()
         warm = getattr(self.ask, "warm", None)
-        opening = next((o for o in self.openings if text.startswith(o)), "")
+        with self._lock:
+            openings = tuple(self.openings)
+        opening = next((o for o in openings if text.startswith(o)), "")
         if warm and opening:
             warm(opening)
         answer = self.ask(text, json_schema)
@@ -1529,7 +1541,7 @@ class CachedAsk:
         return answer
 
 
-def verifier_ask(ask: "CachedAsk", base_url: Optional[str] = None) -> "CachedAsk":
+def verifier_ask(ask: CachedAsk, base_url: Optional[str] = None) -> CachedAsk:
     """The :data:`Ask` the verifier puts its question to.
 
     The extractor's own, unless ``KPI_LLM_VERIFY_MODEL`` or
@@ -1542,16 +1554,12 @@ def verifier_ask(ask: "CachedAsk", base_url: Optional[str] = None) -> "CachedAsk
     if not model and raw is None:
         return ask
     name = model or ask.model
-    if raw is None:
-        raw = os.getenv("KPI_LLM_EXTRA_BODY") or ""
-        body_from = "KPI_LLM_EXTRA_BODY"
-    else:
-        body_from = "KPI_LLM_VERIFY_EXTRA_BODY"
+    body_from = "KPI_LLM_VERIFY_EXTRA_BODY" if raw is not None else "KPI_LLM_EXTRA_BODY"
     return CachedAsk(
         openai_ask(base_url, name, extra_body_from=body_from),
         name,
         ask.root,
-        extra_body=raw,
+        extra_body=os.getenv(body_from) or "",
     )
 
 
@@ -1583,6 +1591,10 @@ def _write_answer(path: Path, answer: dict[str, Any]) -> None:
         raise
 
 
+#: A request that failed; ``None`` is an answer a server may give.
+_FAILED = object()
+
+
 def propose(
     ask: Ask,
     company: str,
@@ -1607,71 +1619,70 @@ def propose(
     counts["sentences"] += len(found)
     names = {k.kpi for k in kpis}
     size = batch_size()
-    batches = [found[i : i + size] for i in range(0, len(found), size)]
-    asked = [
-        (
+
+    def request(batch: Sequence[Snippet]) -> tuple[Sequence[Snippet], str, dict]:
+        kpis_shown = sorted({k for s in batch for k in s.kpis})
+        return (
             batch,
             prompt(company, kpis, document_period, published, batch, prior),
-            schema(len(batch), sorted({k for s in batch for k in s.kpis})),
+            schema(len(batch), kpis_shown),
         )
-        for batch in batches
-    ]
+
+    asked = [request(found[i : i + size]) for i in range(0, len(found), size)]
     counts["requests"] += len(asked)
     warm = getattr(ask, "warm", None)
     if warm and asked:
         warm(instructions(company, kpis))
     workers = max(1, _setting("KPI_LLM_PARALLEL", DEFAULT_PARALLEL, int))
 
-    def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Optional[dict]:
+    def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Any:
+        """The answer, or :data:`_FAILED`; a rejected key stops the run."""
         try:
             return ask(item[1], item[2])
         except ConfigError:
             raise
         except Exception as e:  # noqa: BLE001
-            logger.info("Request failed, to be retried: %s", e)
-            return None
+            logger.info("Request failed: %s", e)
+            return _FAILED
 
-    # The answers come back in sentence order whatever order they finish in.
     with ThreadPoolExecutor(max_workers=workers) as pool:
+        # The answers come back in sentence order whatever order they
+        # finish in.
         answers = list(pool.map(answer_of, asked))
-    for (batch, text_, json_schema), answer in zip(asked, answers):
-        if answer is None:
-            # A request that fails again costs its sentences, not the
-            # document; failures are not cached, so a re-run tries again.
-            try:
-                answer = ask(text_, json_schema)
-            except ConfigError:
-                raise
-            except Exception as e:  # noqa: BLE001
-                counts["failed"] += 1
-                logger.warning("Request skipped: %s", e)
-                continue
-        parts = [(batch, answer)]
-        if len(batch) >= SPLIT_EMPTY and not (
-            isinstance(answer, dict) and answer.get("facts")
-        ):
-            # No fact in a batch this long is more often a model that
-            # stopped reading than sentences that hold none: on the test
-            # set such batches held four in ten of the facts the model
-            # passed over. Each half is asked again; an answer is cached,
-            # so the same request would only return the same nothing.
-            parts = []
-            middle = (len(batch) + 1) // 2
-            for half in (batch[:middle], batch[middle:]):
-                counts["requests"] += 1
-                try:
-                    again = ask(
-                        prompt(company, kpis, document_period, published, half, prior),
-                        schema(len(half), sorted({k for s in half for k in s.kpis})),
-                    )
-                except ConfigError:
-                    raise
-                except Exception as e:  # noqa: BLE001
-                    counts["failed"] += 1
-                    logger.warning("Request skipped: %s", e)
-                    continue
-                parts.append((half, again))
+        # A request that fails again costs its sentences, not the document;
+        # failures are not cached, so a re-run tries again.
+        answers = [
+            answer_of(item) if answer is _FAILED else answer
+            for item, answer in zip(asked, answers)
+        ]
+        # No fact in a batch this long is more often a model that stopped
+        # reading than sentences that hold none: on the test set such
+        # batches held four in ten of the facts the model passed over. Each
+        # half is asked again; an answer is cached, so the same request
+        # would only return the same nothing.
+        halves = {
+            i: [
+                request(batch[: (len(batch) + 1) // 2]),
+                request(batch[(len(batch) + 1) // 2 :]),
+            ]
+            for i, ((batch, _, _), answer) in enumerate(zip(asked, answers))
+            if answer is not _FAILED
+            and len(batch) >= SPLIT_EMPTY
+            and not (isinstance(answer, dict) and answer.get("facts"))
+        }
+        flat = [half for pair in halves.values() for half in pair]
+        counts["requests"] += len(flat)
+        half_answers = iter(list(pool.map(answer_of, flat)))
+    for i, ((batch, _, _), answer) in enumerate(zip(asked, answers)):
+        if i in halves:
+            parts = [(half[0], next(half_answers)) for half in halves[i]]
+        else:
+            parts = [(batch, answer)]
         for part, part_answer in parts:
+            if part_answer is _FAILED:
+                counts["failed"] += 1
+                logger.warning("Request skipped: %d sentences", len(part))
+                continue
             unusable: list[str] = []
             yield from parse_answer(part_answer, part, names, unusable)
             counts["unusable"] += len(unusable)

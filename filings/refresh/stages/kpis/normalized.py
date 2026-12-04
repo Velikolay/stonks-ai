@@ -435,7 +435,7 @@ def outlook_cells(cells: pl.DataFrame) -> pl.DataFrame:
 
     other = cells.filter(
         (pl.col("column_kind") == "other")
-        & pl.col("table_title").str.contains(r"(?i)\b(?:outlook|guidance)\b")
+        & pl.col("table_title").str.contains("(?i)" + _OUTLOOK_TITLE.pattern)
     )
     if other.is_empty():
         return other
@@ -449,18 +449,16 @@ def outlook_cells(cells: pl.DataFrame) -> pl.DataFrame:
     columns = []
     for header in other["column_header"].unique().to_list():
         segments = [part.strip() for part in (header or "").split("|")]
-        # The column's own name is its first segment that names a basis or a
-        # range's end, or its last: a table whose first row the parser took
-        # for a header prints "GAAP | Up 3% to 6%" over its GAAP column.
-        # A header of two rows names each apart: "Non-GAAP | Low".
+        # The column's basis and range end are its first segments that name
+        # them: a table whose first row the parser took for a header prints
+        # "GAAP | Up 3% to 6%" over its GAAP column, and a header of two rows
+        # names each apart ("Non-GAAP | Low"). A header that names neither
+        # is kept only when its last segment is an outlook column's at all.
         matches = [_OUTLOOK_COLUMN.fullmatch(part) for part in segments]
         bases = [m.group("basis") for m in matches if m and m.group("basis")]
         bounds = [m.group("bound") for m in matches if m and m.group("bound")]
-        if not bases and not bounds:
-            last = _OUTLOOK_COLUMN.fullmatch(segments[-1])
-            if not last:
-                continue
-            bases = [last.group("basis")] if last.group("basis") else []
+        if not bases and not bounds and not matches[-1]:
+            continue
         basis = (bases[0] if bases else "").lower()
         columns.append(
             (

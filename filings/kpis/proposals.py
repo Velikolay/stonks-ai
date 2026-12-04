@@ -8,7 +8,7 @@ reviewer, while a kept fact that was wrong becomes a number on a chart.
 The checks, in order:
 
 1. **Grounding** (:mod:`filings.kpis.grounding`): the quote is a sentence of
-   the document and prints the number.
+   the document, not a table's row lifted as one, and prints the number.
 2. **The quote names the KPI.** A KPI's ``quote_pattern`` is the words a
    document uses for it; a quote that matches none of them is about
    something else ("150 million YouTube Music and Premium subscribers" is
@@ -16,7 +16,8 @@ The checks, in order:
 3. **The period is possible.** A result's period had ended when the
    document came out, and guidance is for a period that had not.
 4. **The sentence allows it** (:mod:`filings.kpis.clauses`): the number is
-   not a part of the KPI, a trailing or run-rate figure, or a figure on
+   not a part of the KPI, a trailing or run-rate figure, an earlier issue
+   of a forecast, a long-term target, a change in points, or a figure on
    the other GAAP basis. Whether it is a forecast is left to the model and
    the verifier.
 5. **The amount fits the series.** A result is within a factor of five of
@@ -25,7 +26,8 @@ The checks, in order:
 What every check keeps is then put to the model once more, one number at a
 time (:mod:`filings.kpis.verify`): what the number is, read with the text and
 heading before its sentence. That is the one judgement here that is not
-deterministic, and it can only drop.
+deterministic, and it can only drop. Last, a figure printed beside a finer
+print of the same fact ("51%" beside "51.4%") is dropped as its rounding.
 """
 
 from __future__ import annotations

@@ -184,9 +184,7 @@ def _parse_range(raw: str) -> Optional[Parsed]:
             # "5% - $7": two measures, not one range.
             continue
         scale = low.scale or high.scale
-        if (low.value * (low.scale or scale or 1)) > (
-            high.value * (high.scale or scale or 1)
-        ):
+        if (low.value * (scale or 1)) > (high.value * (high.scale or scale or 1)):
             continue
         return Parsed(
             value=low.value,

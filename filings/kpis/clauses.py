@@ -26,12 +26,24 @@ figure:
   excluding hedging effect" restate the KPI another way.
 - :func:`year_as_quarter`: a sentence that names a year and no quarter
   ("During the year ended December 31, 2019") is no quarter's figure.
+- :func:`earlier_issue`: "higher than the prior guidance range of ..." is a
+  forecast issued before, not this document's.
+- :func:`growth_basis`: a growth rate's own words say reported, organic or
+  sequential.
+- :func:`long_term_target`, :func:`in_points`, :func:`combined_measure`: a
+  target for no period, a rate's change in points, the KPI and dividends
+  quoted as one figure.
+
+Two helpers read a quote apart from :func:`problem`: :func:`bare_row` (a
+table's row lifted as a sentence) and :func:`stated_as_benefit` (a tax rate
+stated as a benefit is negative).
 
 A sentence is also read in its :class:`Setting`: the heading above its run
 of bullets ("Mobility" makes every bullet under it a part), the bullet it
 continues ("• On a non-GAAP basis, ... . Net income was $88 million" is
 non-GAAP), a sub-bullet's parent ("• Computing and Graphics segment
-revenue ...") and a section heading's basis ("Non-GAAP Results").
+revenue ..."), a section heading's basis ("Non-GAAP Results") and the label
+its paragraph sits under ("Ratings: Revenue increased 23% ...").
 
 A number's own phrase (:func:`number_phrase`) is the measure printed right
 after it ("$1.7B non-GAAP net income", "$13.7 billion of free cash flow"),
@@ -143,16 +155,20 @@ _LONGER_PERIOD = re.compile(
 _BASIS_WORDS = {"non-gaap": "non-gaap", "adjusted": "non-gaap", "gaap": "gaap"}
 #: A basis stated for the whole clause: "on a GAAP basis", "(non-GAAP)".
 _STATED_BASIS = re.compile(r"\bon an? (non-)?gaap\b|\((non-)?gaap\)", re.I)
-
-
-_BASIS_AFTER = re.compile(r"on an? (non-)?gaap basis\b()", re.I)
-_OPENING_BASIS = re.compile(r"\W*on an? (non-)?gaap basis,()", re.I)
+_ON_BASIS = r"on an? (non-)?gaap basis"
+#: The basis printed right after a number: "$89 million on a GAAP basis".
+_BASIS_AFTER = re.compile(_ON_BASIS + r"\b", re.I)
+#: A sentence that opens on its basis: "On a non-GAAP basis, ...".
+_OPENING_BASIS = re.compile(r"\W*" + _ON_BASIS + ",", re.I)
+#: A sentence that opens on an adjustment: "Adding back the deferred
+#: revenue, ...".
 _OPENING_ADJUSTED = re.compile(r"\W*(?:after )?adding back\b[^,.;]*,", re.I)
 
 
 def _stated(match: re.Match[str]) -> str:
-    """The basis a :data:`_STATED_BASIS` match states."""
-    return "non-gaap" if match.group(1) or match.group(2) else "gaap"
+    """The basis a match of one of the patterns above states: its
+    "non-" group matched or not."""
+    return "non-gaap" if any(match.groups()) else "gaap"
 
 
 #: A verb with a hyphenated prefix: "over-forecasted", "under-delivered".
@@ -224,14 +240,12 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
 
 #: "of" is left out: after a mention it names the amount ("net income of EUR
 #: 432 million") or what is counted ("3 billion hours of TV shows").
-_AFTER = re.compile(
-    r"^\s+(?:in|from|for|at)\s+(?:the\s+)?([A-Z][\w.&’'-]*(?:\s+[A-Z][\w.&’'-]*)*)"
-)
+#: A run of capitalized words: "Agents and Infra" stops at "and".
+_CAPITALIZED_RUN = r"([A-Z][\w.&’'-]*(?:\s+[A-Z][\w.&’'-]*)*)"
+_AFTER = re.compile(r"^\s+(?:in|from|for|at)\s+(?:the\s+)?" + _CAPITALIZED_RUN)
 #: A capitalized run after a figure that names whose it is: "$219.7 million
 #: for the Business-to-Business Group", "6% to 8% at McGraw-Hill Education".
-_FOR_NAMED = re.compile(
-    r"\b(?:for|at)\s+(?:the\s+)?([A-Z][\w.&’'-]*(?:\s+[A-Z][\w.&’'-]*)*)"
-)
+_FOR_NAMED = re.compile(r"\b(?:for|at)\s+(?:the\s+)?" + _CAPITALIZED_RUN)
 #: Words after a capitalized run that make it a time: "the Christmas
 #: quarter", "the Holiday season".
 _A_TIME_AFTER = re.compile(
@@ -324,7 +338,7 @@ def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     )
 
 
-_BULLETS = llm._BULLETS
+_BULLETS = grounding.BULLETS
 _SUB_BULLETS = "○▪◦"
 #: The longest bullet the heading search passes over.
 _BULLET_REACH = 400
@@ -755,7 +769,7 @@ def earlier_issue(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
 
 #: An organic or constant-currency basis: "11% F/X neutral", "organic
 #: revenue growth", "8% in constant currency", "constant-dollar".
-_NEUTRAL = re.compile(
+ORGANIC_BASIS = re.compile(
     r"organic|constant[- ]?(?:currency|dollars?)|currency[- ](?:neutral|adjusted)|"
     r"f/?x[- ]neutral|ex-?fx\b|\(cc\)|\bcc\b|"
     # "on a foreign exchange (F/X) neutral basis", "adjusted for currency",
@@ -884,14 +898,14 @@ def _growth_basis_at(quote: str, spans: list, at: int) -> str:
         opening = None
     closing = _CLOSING.search(quote)
     neutral = bool(
-        _NEUTRAL.search(own)
+        ORGANIC_BASIS.search(own)
         or _OPENING_NEUTRAL.match(quote)
         # "... and operating income to grow 8.0% to 8.6%, all in constant
         # currency": a closing clause that says "all" sets every figure's.
-        or (closing and _NEUTRAL.search(closing.group()))
+        or (closing and ORGANIC_BASIS.search(closing.group()))
         # "Excluding currency, we forecast ... revenue would rise 32%": a
         # clause that opens the sentence sets the basis of all of it.
-        or (opening and _NEUTRAL.search(opening.group()))
+        or (opening and ORGANIC_BASIS.search(opening.group()))
     )
     if not neutral:
         return "reported"
@@ -1084,9 +1098,11 @@ def wrong_basis(
     4. what the KPI's mention nearest the number says ("On a non-GAAP basis,
        ... net income was $3.5 billion").
 
-    A KPI is non-GAAP when its label says non-GAAP or adjusted; only a KPI
-    with a GAAP twin (revenue, operating income, net income, margin) is held
-    to GAAP. Nothing said, nothing judged.
+    Before step 4 come a sentence that opens on its basis ("On a GAAP basis,
+    ...", "Adding back ..."), the bullet the sentence continues and the
+    heading above it; after it, the section's basis. A KPI is non-GAAP when
+    its label says non-GAAP or adjusted; only a statement line
+    (:data:`GAAP_TWINS`) is held to GAAP. Nothing said, nothing judged.
     """
     at = _number_at(proposal, spec)
     if at is None:
@@ -1152,9 +1168,7 @@ def wrong_basis(
         basis = _phrase_basis(quote, start, min(end, start + 40))
     if not basis and where.section == "gaap" and non_gaap_kpi:
         # Under "GAAP Results" a plain figure is GAAP; a sentence that says
-        # "Non-GAAP gross margin was ..." there names its own basis. Under
-        # "Non-GAAP Results" it may be either: revenue is often the same on
-        # both.
+        # "Non-GAAP gross margin was ..." there names its own basis.
         basis = {"gaap"}
     if (
         not basis
@@ -1174,7 +1188,8 @@ def wrong_basis(
     return None
 
 
-#: KPIs that are GAAP lines with a non-GAAP twin in the catalog.
+#: KPIs that are statement lines, held to GAAP: those with a non-GAAP twin
+#: in the catalog, and gross profit, whose adjusted figure is no KPI.
 GAAP_TWINS = frozenset(
     {
         "revenue",
@@ -1232,8 +1247,9 @@ def another_kpis(
             # growth; "Gross margin was 56%" names gross profit's words, and
             # 56 is the margin: a percentage is never an amount's figure,
             # which grounding already holds to its unit. A per-share amount
-            # beside a dollar one ("$0.18 per share") is still told apart. Which growth rate it is,
-            # reported or organic, is :func:`growth_basis`'s to say.
+            # beside a dollar one ("$0.18 per share") is still told apart.
+            # Which growth rate it is, reported or organic, is
+            # :func:`growth_basis`'s to say.
             continue
         if other.kpi.removeprefix("non_gaap_") == own:
             # "On a non-GAAP basis, ... operating income was $3.9 billion":

@@ -87,7 +87,6 @@ def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
 
 
 #: A scale word printed on a range's end.
-_SCALE = r"(?:thousand|million|billion|trillion|bn)"
 _SCALES = {
     "thousand": Decimal(10**3),
     "million": Decimal(10**6),
@@ -95,6 +94,7 @@ _SCALES = {
     "bn": Decimal(10**9),
     "trillion": Decimal(10**12),
 }
+_SCALE = "(?:" + "|".join(_SCALES) + ")"
 #: A range printed in one cell: "7.4% to 8.4%", "$305 - $315 million",
 #: "$285 million - $295 million", "$950 million to $1.1 billion".
 _RANGE = re.compile(
@@ -123,11 +123,10 @@ def _range(raw: str, value: Any, printed: Any) -> tuple[Any, Any]:
     if low_scale and high_scale:
         high_factor = factor * high_scale / low_scale
     ends = (low * factor, high * high_factor)
-    # A weight of -1 turns the ends around: "-285 to -295" is -295 to -285.
-    low_end, high_end = min(ends), max(ends)
-    if abs(low * factor) > abs(high * high_factor):
+    if abs(ends[0]) > abs(ends[1]):
         return None, None
-    return low_end, high_end
+    # A weight of -1 turns the ends around: "-285 to -295" is -295 to -285.
+    return min(ends), max(ends)
 
 
 def _rescaled(issue: dict[str, Any], actual: Any) -> dict[str, Any]:

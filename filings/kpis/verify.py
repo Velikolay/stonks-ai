@@ -274,15 +274,21 @@ _WHOLE = clauses.stems(
 _PER_SHARE = clauses.stems("earning income loss share diluted basic attributable")
 
 
+def _cut_mentions(spec: llm.KpiSpec, text: str) -> str:
+    """``text`` with each of the KPI's mentions blanked out. A KPI with no
+    pattern is mentioned by all of the text."""
+    for start, end in reversed(spec.spans(text)):
+        text = f"{text[:start]} {text[end:]}"
+    return text
+
+
 def _qualifier(subject: str, spec: llm.KpiSpec) -> set[str]:
     """The subject's words that are neither the KPI's nor ones for its whole.
 
     "AI semiconductor revenue" leaves {semiconductor}; "net income of the
     company for the quarter" leaves nothing.
     """
-    text = subject
-    for start, end in reversed(spec.spans(subject)):
-        text = f"{text[:start]} {text[end:]}"
+    text = _cut_mentions(spec, subject)
     known = _WHOLE | clauses.stems(f"{spec.label} {spec.description or ''}")
     if spec.unit == "usd_per_share":
         known |= _PER_SHARE
@@ -336,7 +342,7 @@ _GROWTH_WORDS = re.compile(
     r"\b(?:change|growth|increase|decrease|decline|rise|fall|grew)\b|"
     r"\byear[- ]over[- ]year\b|\byoy\b|\by/y\b|\b(?:prior|previous)[- ]year\b|"
     r"\bfrom (?:a )?year ago\b|\bnominal(?:ly)?\b|\breported\b|\bgaap\b|"
-    r"(?<=\bnet )operating(?= revenues?\b)|(?<=\b)operating(?= revenues?\b)",
+    r"\boperating(?= revenues?\b)",
     re.I,
 )
 
@@ -345,7 +351,7 @@ def _as_growth(subject: str) -> str:
     """A growth rate's subject without its timing and basis words: whose
     figure it is is what is left. Its organic or currency basis is the
     clause check's, so "excluding currency" is no part either."""
-    subject = clauses._NEUTRAL.sub(" ", _GROWTH_WORDS.sub(" ", subject))
+    subject = clauses.ORGANIC_BASIS.sub(" ", _GROWTH_WORDS.sub(" ", subject))
     return " ".join(subject.split())
 
 
@@ -398,11 +404,7 @@ def _without_kpi(spec: llm.KpiSpec, subject: str) -> str:
     """The subject with the KPI's own name taken out: its label ("TAC rate
     of the company" is no "rate of" change) and its pattern's words."""
     subject = re.sub(re.escape(spec.label), " ", subject, flags=re.I)
-    if not spec.pattern:
-        return subject
-    for start, end in reversed(spec.spans(subject)):
-        subject = f"{subject[:start]} {subject[end:]}"
-    return subject
+    return _cut_mentions(spec, subject) if spec.pattern else subject
 
 
 #: Words of a count's mention that say how many, not what.
@@ -487,16 +489,21 @@ def objection(
         # the clause check already found its basis in the sentence.
         and not (
             spec.kpi.startswith("organic_")
-            and clauses._NEUTRAL.search(proposal.quote)
+            and clauses.ORGANIC_BASIS.search(proposal.quote)
             and _names_kpi(spec, f"constant currency {subject}")
         )
     ):
         return f"another measure: {why}"
+    # The subject without the words that say where the KPI is booked, and,
+    # for a growth rate, its timing and basis.
+    named = _where_kpi_sits(spec, subject)
+    if _is_change(spec):
+        named = _as_growth(named)
     if (
         _is_change(spec)
         and subject
         and not spec.matches(subject)
-        and _qualifier(_as_growth(_where_kpi_sits(spec, subject)), spec)
+        and _qualifier(named, spec)
     ):
         # Named only as "change in ... revenue": the words besides the KPI's
         # say whose ("change in Moody's Analytics revenue" is a part; "change
@@ -509,9 +516,6 @@ def objection(
         # A count at the period's end is not what was added during it.
         return f"a change: {why}"
     what = answer.get("is")
-    named = _where_kpi_sits(spec, subject)
-    if _is_change(spec):
-        named = _as_growth(named)
     if what == "a part" and (_PART.search(named) or _qualifier(named, spec)):
         # The class counts when the subject says which part: "AI
         # semiconductor revenue", "currency impact on adjusted EPS".
@@ -558,8 +562,8 @@ def objection(
         and not _NON_GAAP.search(subject)
         # "Operating income before special items": the wordings that name a
         # non-GAAP KPI in a sentence state its basis too.
-        and not llm._BASIS_CLAUSE.search(proposal.quote)
-        and not llm._BASIS_CLAUSE.search(subject)
+        and not llm.BASIS_CLAUSE.search(proposal.quote)
+        and not llm.BASIS_CLAUSE.search(subject)
     ):
         # "Net income ... was $12,610 million, or $28.44 per diluted share"
         # is no non-GAAP figure unless something says it is adjusted: the

@@ -84,7 +84,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Collection, Optional, Sequence
+from typing import Any, Collection, NamedTuple, Optional, Sequence
 
 import asyncpg
 from dotenv import load_dotenv
@@ -340,6 +340,21 @@ class Company:
     forecasts: dict[str, frozenset[tuple[str, int, Optional[int]]]]
 
 
+class Loaded(NamedTuple):
+    """A golden document read for scoring, with what its company knows."""
+
+    doc: dict[str, str]
+    row: Any
+    company: Company
+    specs: list[llm.KpiSpec]
+    published: date
+    full_text: str
+    tables: frozenset
+    covered: frozenset
+    printed: Collection[tuple] = frozenset()
+    forecast: Collection[tuple] = frozenset()
+
+
 async def company_of(conn: asyncpg.Connection, company_id: int) -> Company:
     name, aliases = await names_of(conn, company_id)
     categories = {
@@ -424,10 +439,8 @@ async def run(args: argparse.Namespace) -> int:
             if company_id not in companies:
                 companies[company_id] = await company_of(conn, company_id)
             company = companies[company_id]
-            categories = company.categories
             wanted = set(doc["kpis"].split(";")) if doc["kpis"] else None
             specs = [s for s in company.specs if wanted is None or s.kpi in wanted]
-            units = {spec.kpi: spec.unit for spec in specs}
             published: date = row["published_date"]
             tables: frozenset[tuple[str, int, int]] = frozenset()
             covered: frozenset[str] = frozenset()
@@ -440,8 +453,18 @@ async def run(args: argparse.Namespace) -> int:
                 covered = covered_kpis(company.calendar, published, tables)
             full_text = document_text(data, row["content_type"])
             loaded.append(
-                (doc, row, company, specs, published, full_text)
-                + (tables, covered, printed, forecast)
+                Loaded(
+                    doc,
+                    row,
+                    company,
+                    specs,
+                    published,
+                    full_text,
+                    tables,
+                    covered,
+                    printed,
+                    forecast,
+                )
             )
     finally:
         await conn.close()
@@ -454,38 +477,36 @@ async def run(args: argparse.Namespace) -> int:
     gate = asyncio.Semaphore(jobs)
     asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(jobs))
 
-    async def ask_about(item: tuple) -> tuple[list, dict[str, int]]:
-        _, _, company, specs, published, full_text, tables, _, printed, forecast = item
+    async def ask_about(item: Loaded) -> tuple[list, dict[str, int]]:
         counts: dict[str, int] = {}
         async with gate:
             found = await asyncio.to_thread(
                 candidates,
                 ask,
-                company.name,
-                specs,
-                published,
-                full_text,
-                company.calendar,
+                item.company.name,
+                item.specs,
+                item.published,
+                item.full_text,
+                item.company.calendar,
                 counts,
-                tables,
-                company.series,
-                aliases=company.aliases,
+                item.tables,
+                item.company.series,
+                aliases=item.company.aliases,
                 verify=not args.no_verify,
-                printed=printed,
-                forecast=forecast,
+                printed=item.printed,
+                forecast=item.forecast,
                 verify_ask=verify_ask,
             )
         return found, counts
 
     answered = await asyncio.gather(*(ask_about(item) for item in loaded))
     for item, (found, counts) in zip(loaded, answered):
-        doc, row, company, specs, published, full_text = item[:6]
-        covered, printed, forecast = item[7:]
+        doc, row, company, specs = item.doc, item.row, item.company, item.specs
+        covered, printed, forecast = item.covered, item.printed, item.forecast
         categories = company.categories
         units = {spec.kpi: spec.unit for spec in specs}
         for name, n in counts.items():
             stats[name] = stats.get(name, 0) + n
-        shown = llm.snippets(full_text, specs, covered)
         kept = [c for c in found if not c.dropped]
         stocks = {spec.kpi for spec in specs if spec.aggregation == "stock"}
         flagged = [
@@ -497,6 +518,8 @@ async def run(args: argparse.Namespace) -> int:
         # document's own forecast column prints.
         facts = [f for f in flagged if not _excluded(f, covered, printed, forecast)]
         right, wrong, missed = score(kept, facts)
+        # What the model was shown, read only to tell why a fact was missed.
+        shown = llm.snippets(item.full_text, specs, covered) if missed else []
         why_missed = [
             missed_kind(f, found, shown, units.get(f["kpi"]) == "percent")
             for f in missed
@@ -603,10 +626,8 @@ async def run(args: argparse.Namespace) -> int:
         )
     else:
         print(f"all {ask.hits} answers from the cache (no timing)")
-    if llm.usage_line(ask):
-        print(llm.usage_line(ask))
-    if verify_ask is not ask and llm.usage_line(verify_ask):
-        print(f"verifier ({verify_ask.model}): {llm.usage_line(verify_ask)}")
+    for line in llm.usage_lines(ask, verify_ask):
+        print(line)
     print(
         f"{'set':<22}{'docs':>5}{'proposed':>9}{'kept':>6}{'right':>6}"
         f"{'wrong':>6}{'golden':>7}{'precision':>10}{'recall':>8}"
