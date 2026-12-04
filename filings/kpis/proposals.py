@@ -304,6 +304,7 @@ def candidates(
     verify: Optional[bool] = None,
     printed: Collection[tuple[str, int, Optional[int]]] = frozenset(),
     forecast: Collection[tuple[str, int, Optional[int]]] = frozenset(),
+    verify_ask: Optional[llm.Ask] = None,
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 
@@ -319,6 +320,8 @@ def candidates(
     ``aliases`` are other names of the company, its tickers: "MCO revenue"
     is Moody's revenue, not a part of it. ``verify`` asks the model again
     about each proposal the checks kept; None reads ``KPI_LLM_VERIFY``.
+    ``verify_ask`` puts that question to another model or with other
+    settings (:func:`~filings.kpis.llm.verifier_ask`); by default ``ask``.
     """
     asking = verifier.enabled() if verify is None else verify
     reported = reported_period(calendar, published)
@@ -374,7 +377,7 @@ def candidates(
                 candidate = Candidate(p, None, None, None, why)
         if candidate.dropped is None and asking:
             why = verifier.verify(
-                ask,
+                verify_ask or ask,
                 company,
                 p,
                 spec,

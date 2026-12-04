@@ -284,6 +284,7 @@ async def run(args: argparse.Namespace) -> int:
     model = args.model or os.getenv("KPI_LLM_MODEL") or ""
     method = f"llm:{model}:v{llm.PROMPT_VERSION}"
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
+    verify_ask = llm.verifier_ask(ask, args.base_url)
     existing = read_rows()
     keys = {_key(r) for r in existing}
     next_id = max((int(r["id"]) for r in existing if r.get("id")), default=0) + 1
@@ -342,6 +343,7 @@ async def run(args: argparse.Namespace) -> int:
                     # not asked about them.
                     printed=known.keys(),
                     forecast=forecasts.get(doc["url"], frozenset()),
+                    verify_ask=verify_ask,
                 )
                 for c in found:
                     if c.dropped == TABLE_PRINTS:
@@ -377,6 +379,8 @@ async def run(args: argparse.Namespace) -> int:
     )
     if llm.usage_line(ask):
         print(llm.usage_line(ask))
+    if verify_ask is not ask and llm.usage_line(verify_ask):
+        print(f"verifier ({verify_ask.model}): {llm.usage_line(verify_ask)}")
     if args.dry_run:
         _print_rows(added)
     elif added:

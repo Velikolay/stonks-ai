@@ -1246,17 +1246,17 @@ class ServerAsk:
         return answer
 
 
-def _extra_body() -> Optional[dict[str, Any]]:
+def _extra_body(name: str = "KPI_LLM_EXTRA_BODY") -> Optional[dict[str, Any]]:
     """``KPI_LLM_EXTRA_BODY``: a JSON object merged into every request."""
-    raw = os.getenv("KPI_LLM_EXTRA_BODY")
+    raw = os.getenv(name)
     if not raw:
         return None
     try:
         body = json.loads(raw)
     except ValueError as e:
-        raise ValueError(f"KPI_LLM_EXTRA_BODY is not JSON: {e}") from e
+        raise ValueError(f"{name} is not JSON: {e}") from e
     if body is not None and not isinstance(body, dict):
-        raise ValueError(f"KPI_LLM_EXTRA_BODY is not a JSON object: {raw}")
+        raise ValueError(f"{name} is not a JSON object: {raw}")
     return body
 
 
@@ -1317,11 +1317,13 @@ def openai_ask(
     base_url: Optional[str] = None,
     model: Optional[str] = None,
     http_client: Any = None,
+    extra_body_from: str = "KPI_LLM_EXTRA_BODY",
 ) -> ServerAsk:
     """An :data:`Ask` over an OpenAI-compatible server with JSON-schema output.
 
     ``http_client`` is an ``httpx.Client`` to send requests through, for a
-    test; by default the ``openai`` client makes its own.
+    test; by default the ``openai`` client makes its own. ``extra_body_from``
+    names the setting whose JSON is merged into every request.
     """
     from openai import AuthenticationError, NotFoundError, OpenAI, PermissionDeniedError
 
@@ -1333,7 +1335,7 @@ def openai_ask(
         # The name keys the answer cache: two models under one name would
         # share answers.
         raise ValueError("Set KPI_LLM_MODEL (or --model) to the model's name")
-    extra_body = _extra_body()
+    extra_body = _extra_body(extra_body_from)
     max_tokens = _setting("KPI_LLM_MAX_TOKENS", DEFAULT_MAX_TOKENS, int)
     client = OpenAI(
         base_url=url,
@@ -1431,9 +1433,18 @@ class CachedAsk:
     cached answer that cannot be read is asked again and replaced.
     """
 
-    def __init__(self, ask: Ask, model: str, root: Optional[Path] = None) -> None:
+    def __init__(
+        self,
+        ask: Ask,
+        model: str,
+        root: Optional[Path] = None,
+        extra_body: Optional[str] = None,
+    ) -> None:
         self.ask = ask
         self.model = model
+        #: The request settings that key the answers with the model: by
+        #: default ``KPI_LLM_EXTRA_BODY`` as it is when a prompt is asked.
+        self.extra_body = extra_body
         configured = os.getenv("KPI_LLM_CACHE")
         self.root = root or (Path(configured) if configured else DEFAULT_CACHE)
         #: Answers read from disk, answers asked for, and the seconds those
@@ -1452,11 +1463,16 @@ class CachedAsk:
     def path(self, text: str, json_schema: dict[str, Any]) -> Path:
         """Where the answer to a prompt is kept."""
         key = hashlib.sha256(
-            f"{PROMPT_VERSION}|{self.model}|{os.getenv('KPI_LLM_EXTRA_BODY') or ''}|"
+            f"{PROMPT_VERSION}|{self.model}|{self._settings()}|"
             f"{json.dumps(json_schema, sort_keys=True)}|"
             f"{text}".encode()
         ).hexdigest()
         return self.root / key[:2] / f"{key}.json"
+
+    def _settings(self) -> str:
+        if self.extra_body is not None:
+            return self.extra_body
+        return os.getenv("KPI_LLM_EXTRA_BODY") or ""
 
     def __call__(self, text: str, json_schema: dict[str, Any]) -> dict[str, Any]:
         path = self.path(text, json_schema)
@@ -1475,6 +1491,32 @@ class CachedAsk:
             self.misses += 1
         _write_answer(path, answer)
         return answer
+
+
+def verifier_ask(ask: "CachedAsk", base_url: Optional[str] = None) -> "CachedAsk":
+    """The :data:`Ask` the verifier puts its question to.
+
+    The extractor's own, unless ``KPI_LLM_VERIFY_MODEL`` or
+    ``KPI_LLM_VERIFY_EXTRA_BODY`` gives the verifier a model or request
+    settings of its own (a larger model, reasoning turned on). Its answers
+    are then keyed by those, and the extractor's stay cached as they were.
+    """
+    model = os.getenv("KPI_LLM_VERIFY_MODEL") or ""
+    raw = os.getenv("KPI_LLM_VERIFY_EXTRA_BODY")
+    if not model and raw is None:
+        return ask
+    name = model or ask.model
+    if raw is None:
+        raw = os.getenv("KPI_LLM_EXTRA_BODY") or ""
+        body_from = "KPI_LLM_EXTRA_BODY"
+    else:
+        body_from = "KPI_LLM_VERIFY_EXTRA_BODY"
+    return CachedAsk(
+        openai_ask(base_url, name, extra_body_from=body_from),
+        name,
+        ask.root,
+        extra_body=raw,
+    )
 
 
 def _read_answer(path: Path) -> Optional[dict[str, Any]]:

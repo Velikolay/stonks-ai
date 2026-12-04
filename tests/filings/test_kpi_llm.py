@@ -241,6 +241,32 @@ def test_a_long_batch_with_no_fact_is_asked_again_in_halves():
     assert list(llm.propose(lambda p, s: {"facts": []}, *args[:4], short)) == []
 
 
+def test_the_verifier_has_its_own_model_and_settings_keyed_apart(tmp_path, monkeypatch):
+    import hashlib
+
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", '{"reasoning": {"effort": "none"}}')
+    monkeypatch.delenv("KPI_LLM_VERIFY_MODEL", raising=False)
+    monkeypatch.delenv("KPI_LLM_VERIFY_EXTRA_BODY", raising=False)
+    ask = llm.CachedAsk(lambda p, s: {}, "flash", root=tmp_path)
+    # The extractor's answers keep the keys they were cached under.
+    old_key = hashlib.sha256(
+        f'{llm.PROMPT_VERSION}|flash|{{"reasoning": {{"effort": "none"}}}}|'
+        f"{json.dumps({}, sort_keys=True)}|text".encode()
+    ).hexdigest()
+    assert ask.path("text", {}).name == f"{old_key}.json"
+    # Unset, the verifier asks the extractor's model.
+    assert llm.verifier_ask(ask) is ask
+    monkeypatch.setenv("KPI_LLM_VERIFY_EXTRA_BODY", '{"reasoning": {"effort": "low"}}')
+    monkeypatch.setenv("KPI_LLM_BASE_URL", "http://127.0.0.1:9/v1")
+    verifier = llm.verifier_ask(ask)
+    assert verifier is not ask and verifier.model == "flash"
+    assert verifier.path("text", {}) != ask.path("text", {})
+    # Its settings key its answers whatever KPI_LLM_EXTRA_BODY says later.
+    before = verifier.path("text", {})
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", "{}")
+    assert verifier.path("text", {}) == before
+
+
 def test_a_document_with_no_candidate_sentence_costs_nothing():
     def never(prompt, schema):
         raise AssertionError("asked")

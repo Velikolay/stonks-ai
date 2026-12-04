@@ -395,6 +395,7 @@ async def run(args: argparse.Namespace) -> int:
     store = BlobStore()
     model = args.model or os.getenv("KPI_LLM_MODEL") or ""
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
+    verify_ask = llm.verifier_ask(ask, args.base_url)
     totals: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     sliced: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
     errors: dict[str, Counter[str]] = defaultdict(Counter)
@@ -472,6 +473,7 @@ async def run(args: argparse.Namespace) -> int:
                 verify=not args.no_verify,
                 printed=printed,
                 forecast=forecast,
+                verify_ask=verify_ask,
             )
         return found, counts
 
@@ -603,6 +605,8 @@ async def run(args: argparse.Namespace) -> int:
         print(f"all {ask.hits} answers from the cache (no timing)")
     if llm.usage_line(ask):
         print(llm.usage_line(ask))
+    if verify_ask is not ask and llm.usage_line(verify_ask):
+        print(f"verifier ({verify_ask.model}): {llm.usage_line(verify_ask)}")
     print(
         f"{'set':<22}{'docs':>5}{'proposed':>9}{'kept':>6}{'right':>6}"
         f"{'wrong':>6}{'golden':>7}{'precision':>10}{'recall':>8}"
