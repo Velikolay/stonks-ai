@@ -941,7 +941,10 @@ Adding a global KPI changes every prompt and asks every golden document
 again; label it in the golden documents first, from the documents alone.
 So does editing any KPI's label or description, which every prompt's
 catalog prints: widen a `quote_pattern` instead where that is the fix, which
-only re-asks the documents whose candidate sentences change.
+only re-asks the documents whose candidate sentences change. A company
+KPI does the same to that company's prompts, and golden documents with an
+empty `kpis` column are scored for every KPI, so label it in the company's
+golden documents in the same change.
 
 **Churn and engagement.** `churn_rate`, `net_revenue_retention`,
 `renewal_rate`, `daily_active_users`, `monthly_active_users` and

@@ -1,0 +1,149 @@
+# Building a company's KPI catalog
+
+How to give a company (or all of them) the complete set of KPIs it reports:
+definitions in `migrations/data/kpi-definitions.csv`, mappings in
+`kpi-mappings.csv` where a stored table prints them, and golden labels so
+`kpi-eval` keeps measuring honestly. First done for all 21 companies in
+December 2026: about 175 definitions, 200 mappings and 660 golden labels,
+researched by seven parallel agents with the brief below.
+
+Contents: [Process](#process) · [Brief for a researcher](#brief-for-a-researcher) ·
+[Owner decisions](#owner-decisions-already-made) · [Lessons](#lessons)
+
+## Process
+
+1. **Evidence.** Dump every company's printed table labels:
+   `.claude/skills/fix-kpis/scripts/label_evidence.sh <dir> <ids>`.
+   Check which document types each company has stored
+   (`SELECT company_id, document_type, count(*) FROM source_documents GROUP BY 1,2`).
+   A company with no `mdna` documents is missing the 10-K/10-Q key-metrics
+   text that many KPIs live in: `make documents-ingest COMPANY_IDS=<ids> SOURCES=mdna`
+   before research, or plan it.
+2. **Research**, one researcher per three or four companies, in parallel,
+   with the brief below. Each writes CSVs per company as soon as that
+   company is done (a usage limit can stop all of them at once; finished
+   companies then survive). Subagents cannot write `.md` report files, so
+   the report is their final message; CSVs and `.txt` are fine.
+3. **Decisions.** Collect every "decision for the owner" across companies
+   and put the cross-cutting ones to the user in one round (see the
+   decisions already made below; do not re-ask those).
+4. **Merge**:
+   `python3 .claude/skills/fix-kpis/scripts/merge_proposals.py <dir> check`, then
+   `write`. It validates enums, regexes, keys, mappings against defined
+   keys, golden facts against golden documents, applies edits and
+   removals, and refuses a set already merged. Then apply by hand what the
+   files cannot express: `optional` flags to flip, `documents.csv` scopes
+   (`kpis`) and notes that the new keys make untrue ("no KPI; anything kept
+   is wrong").
+5. **Check the diff**: rows removed from the repo CSVs must be exactly the
+   intended replacements, edits and removals
+   (`comm -23 <(git show HEAD:<f> | sort) <(sort <f>)`).
+6. **Load and refresh** into the database (`rag_db`, from `.env`):
+   `python -m filings.scripts.seed_overrides --tables kpi_definitions,kpi_mappings --dry-run`,
+   then without `--dry-run`, then
+   `python -m filings.refresh --companies <ids> --stages kpi`.
+7. **Compare series** before and after (`company, kpi, axis, member,
+   count, first and last year` from `quarterly_kpis`): no series may
+   disappear, an existing one may only extend, and spot-check new series
+   against figures you know (the company's headline numbers). The
+   undimensioned line has an empty `member`, not null.
+8. **Run `17`** for every company touched and work it as the skill says.
+9. **Record** parser and schema limits the researchers hit in
+   [casebook.md](casebook.md), and new decisions in this file.
+
+## Brief for a researcher
+
+Give each researcher this, the company ids, and a few company-specific
+examples to confirm and extend (never a list to copy).
+
+> Propose the complete set of company-specific operating KPIs the company
+> itself reports. Do not edit the repository or write to a database; write
+> CSVs to the proposals directory.
+>
+> **Sources**, in this order: the evidence file of printed table labels;
+> the stored documents (`source_documents`, bytes in
+> `~/.edgar/_documents/<sha256[:2]>/<sha256>`): releases, supplements,
+> letters, decks, MD&A; the IR site (`ir-sources.csv`); the 10-K/10-Q
+> key-metrics sections on EDGAR (send a generic User-Agent); then outside
+> knowledge and reputable sources to find gaps. A KPI goes in only with a
+> company document that prints it, cited by URL with a verbatim snippet;
+> where sources disagree on meaning or start, cross-check a second company
+> document.
+>
+> **In**: operating KPIs from key-metrics sections, release and supplement
+> tables, letters and decks; company-specific non-GAAP measures the global
+> catalog lacks. **Out**: statement lines and segment revenue or profit
+> (XBRL has them), one-off mentions, measures printed for under two years
+> unless current and headlined, the long tail.
+>
+> **Definitions**: reuse a global key when the meaning fits (then only
+> mappings); a company row under a global key when the company's headline
+> basis differs (see owner decisions). New keys are snake_case, no
+> company prefix. Category `operating`, `engagement`, `retention`,
+> `non_gaap`; unit `usd`, `percent`, `count`, `usd_per_share`, `hours`, or
+> a physical unit if needed; aggregation `flow`, `stock`, `rate`,
+> `average`. Splits printed in tables are one key with mapping axis and
+> member (`Product`, `Geographical`, `Business Segment`); splits printed
+> only in prose are separate keys, since the model cannot assign a member
+> and the verifier drops a segment's figure as a part. A changed
+> definition is a new key with the break in both descriptions; a rename
+> on the same basis is one key. `quote_pattern` is the words prose uses,
+> specific enough not to catch a segment's figure; leave it empty for a
+> table-only KPI. `description`: the company's words, basis, unit and
+> currency, years, breaks, and where it is printed.
+>
+> **Mappings**: only for a stored table, tested before proposing:
+> `row_pattern` must fullmatch the label; `path_pattern` is searched in
+> `row_path > table_title`; the first matching mapping wins (company rows
+> before global, then by id); percent KPIs take percent cells only. Check
+> every matched row is the KPI, values are continuous, scale right.
+>
+> **Golden labels**: for each golden document of the company whose `kpis`
+> column is empty, add facts for each new company key the document
+> states, following `facts.csv` (verbatim quote with the number; optional
+> for comparatives, headline-only, loose and debatable figures). List
+> existing facts whose key the new definitions change in a
+> `-golden-facts-remove.csv`, adding them under the new key.
+>
+> **Report**: per company the keys, mapped or prose-only, what was left
+> out and why, parser or schema limits met, and decisions for the owner
+> with a default.
+
+## Owner decisions already made
+
+- **Headline basis wins on a global key** (2026-12-04). When a company's
+  headline version of a global KPI differs from the plain one, the global
+  key holds the headline for that company and the other basis gets a
+  company key: Walmart comparable sales excluding fuel by segment (with
+  fuel is `comparable_sales_growth_with_fuel`), Uber adjusted EBITDA margin
+  as a share of Gross Bookings, Mastercard purchase volume as
+  `total_payment_volume` (gross dollar volume, which includes cash, is its
+  own key), Moody's MA ARR as `annual_recurring_revenue`, Meta Family
+  DAP/MAP as the user keys (Facebook app counts are their own keys).
+- **Golden labels follow the keys** (2026-12-04): when a definition moves
+  a measure to another key, its golden facts move too, even though scores
+  then stop comparing exactly with earlier runs.
+- **Ingest missing sources** a catalog needs (MD&A first); parser and
+  schema limits are recorded, not fixed, in a catalog pass.
+- **Currency**: values stay in the company's reporting currency under
+  unit `usd`; the description names the currency (TSMC NT$, ASML EUR).
+  A company's US$ figure that differs from its reporting currency is its
+  own key (`revenue_usd`).
+- **No three-year cap**: discontinued KPIs a company headlined for years
+  stay (Facebook DAU, Tesla operating leases), since tables already stored
+  give their history for free.
+
+## Lessons
+
+- Most of the work is confirming, not finding: a researcher's own list of
+  what investors track is a good gap check, but half of it turns out to be
+  said only on calls (Broadcom's backlog and VMware ARR) or never printed.
+- Where a company's KPI tables exist, they usually cannot be mapped for a
+  reason in the parser or the mapping schema, not the catalog. Those
+  limits are in [casebook.md](casebook.md); check there before spending
+  time on a mapping.
+- An existing mapping can quietly read a segment's row as the company's
+  (SoFi's `total_products` took the Financial Services segment's total in
+  2021). Narrow `path_pattern` to the table that prints the company total.
+- A company row under a global key replaces the global definition for that
+  company, quote pattern included: copy what still applies.
