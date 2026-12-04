@@ -50,6 +50,15 @@ Contents: [Process](#process) · [Brief for a researcher](#brief-for-a-researche
 8. **Run `17`** for every company touched and work it as the skill says.
 9. **Record** parser and schema limits the researchers hit in
    [casebook.md](casebook.md), and new decisions in this file.
+10. **Tune to high precision and recall.** A new catalog lowers both at
+    first: the new KPIs come in below the established ones, and every
+    prompt changes, which moves facts in documents the catalog never
+    touched. Score it against a faithful baseline and tune it in rounds
+    with the `improve-kpi-extraction` skill,
+    `references/tuning-rounds.md`. Many of the fixes are catalog rows,
+    listed there by symptom. The December 2026 catalog went from 93.2% /
+    88.2% to 94.5% / 89.4% test production in four rounds, above the
+    93.9% / 89.3% before it, with 65 more right facts.
 
 ## Brief for a researcher
 

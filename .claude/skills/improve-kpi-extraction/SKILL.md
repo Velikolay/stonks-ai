@@ -1,6 +1,6 @@
 ---
 name: improve-kpi-extraction
-description: Improve the model tier that extracts KPIs and guidance from prose (earnings releases, letters, transcripts, MD&A) in this pipeline, measured on the golden set with `make kpi-eval`. It covers precision and recall, missed or wrong facts, quote_patterns, the checks in clauses.py and proposals.py, the verifier, examples.csv, labelling golden documents, dev and test splits, and comparing local or hosted models. Use it whenever a user wants extraction to be more accurate, asks why the model missed or invented a KPI, wants to change the prompt, examples, checks or model, or wants to label or draw a test set, even if they only say "the KPI model keeps getting X wrong".
+description: Improve the model tier that extracts KPIs and guidance from prose (earnings releases, letters, transcripts, MD&A) in this pipeline, measured on the golden set with `make kpi-eval`. It covers tuning a new KPI catalog to high precision and recall in measured rounds, precision and recall, missed or wrong facts, quote_patterns, the checks in clauses.py and proposals.py, the verifier, examples.csv, labelling golden documents, dev and test splits, and comparing local or hosted models. Use it whenever a user wants extraction to be more accurate, asks why the model missed or invented a KPI, wants to change the prompt, examples, checks or model, or wants to label or draw a test set, even if they only say "the KPI model keeps getting X wrong".
 ---
 
 # Improve KPI extraction
@@ -186,6 +186,18 @@ opening by itself, so a server whose answers carry no llama-server timings
 is not primed after its first answer. Each run prints the tokens it was
 billed for, the share read from the provider's cache and, through
 OpenRouter, the cost. The model name keys the answer cache and is required.
+
+## Tuning a catalog in rounds
+
+After KPI definitions are added, or when a change moved the scores, work in
+rounds: [references/tuning-rounds.md](references/tuning-rounds.md). It
+covers measuring against a faithful baseline (`kpi-eval`'s own totals, a
+baseline replayed entirely from the cache), counting a batch's requests
+before asking for it, fixing on dev with a fact-by-fact diff, scoring test
+once a round, catalog fixes by symptom, and counting test's errors by stage
+without reading them when dev fixes stop moving test.
+`scripts/eval_compare.py` does the comparisons (`totals`, `diff`, `split`,
+`stages`).
 
 ## Keep this skill current
 
