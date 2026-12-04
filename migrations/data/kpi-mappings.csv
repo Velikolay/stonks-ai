@@ -1,7 +1,7 @@
 id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description
 1,0,revenue,(total )?(net )?(revenues?|sales),^ >,,,,,,,,,Top-level rows only (path_pattern '^ >' is an empty section path): a segment's Revenue row sits under its segment
 2,0,operating_income,(gaap )?(operating income|income from operations)( \(loss\))?|(operating )?income \(loss\)( from operations)?|loss from operations,^ >,,,,,,,,,Top-level rows only
-3,0,net_income,(gaap )?net (income|loss|income \(loss\)),^ >,,,,,,,,,Top-level rows only; the cash flow statement repeats net income under operating activities
+3,0,net_income,(gaap )?net (income|loss|earnings)( \(loss\))?( attributable to (?!non-?controlling|minority|participating|redeemable)[^|]+)?,^ >,,,,,,,,,Top-level rows only; the cash flow statement repeats net income under operating activities. The parent's share wins: a line before noncontrolling interests misses the XBRL anchor (see stages/kpis/anchors.py)
 4,0,free_cash_flow,(non-gaap )?free cash flow( \(\d\))?,,,,,,,,,,
 5,0,adjusted_ebitda,adjusted ebitda( \(\d\))?,,,,,,,,,,
 6,0,non_gaap_operating_income,non-gaap (operating income|income from operations),,,,,,,,,,
@@ -33,7 +33,6 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 32,6,gross_bookings,delivery,^gross bookings,,Product,Delivery,,,,,,
 33,6,gross_bookings,freight,^gross bookings,,Product,Freight,,,,,,
 34,6,operating_income,(gaap )?(income|loss|income \(loss\)) from operations,,,,,,,,,,"Uber's statement of operations prints it under 'Costs and expenses', so not top-level"
-35,6,net_income,net (income|loss|income \(loss\)) including non-controlling interests,,,,,,,,,,"XBRL Net Income for Uber includes non-controlling interests, so the anchor is this line, not the attributable one"
 36,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-03-31,,Letter summary tables for Q1 2012 to Q1 2014 print Domestic streaming revenue first with no section row; total revenue comes from the statements table (Revenues)
 37,15,ignore,net sales,,,,,,,,,,Walmart prints each segment's net sales in its own table with no section row; the anchor is Total revenues
 38,0,operating_margin,(gaap )?operating margin,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,Top-level operating margin outside non-GAAP tables; a non-GAAP summary's plain row is non_gaap_operating_margin

@@ -23,6 +23,7 @@ import polars as pl
 from ...inputs import CompanyData
 from ...io.schemas import KPI_GUIDANCE
 from ...rules.ids import positive_hash
+from .anchors import anchor_values
 from .normalized import definitions, table_rows
 from .periods import frame_of
 
@@ -60,29 +61,10 @@ def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
                 r["fiscal_quarter"] if quarterly else None,
             )
             out[key] = (r["value"], published.get(key))
-    anchors = {
-        a: k for k, a in defs.select("kpi", "anchor_label").iter_rows() if a is not None
-    }
-    for name, quarterly in (
-        ("quarterly_financials", True),
-        ("yearly_financials", False),
-    ):
-        lines = data.table(name).filter(
-            pl.col("normalized_label").is_in(list(anchors))
-            & (pl.col("statement") == "Income Statement")
-            & (pl.col("axis") == "")
-            & ~pl.col("is_abstract")
-        )
-        for r in lines.iter_rows(named=True):
-            kpi = anchors[r["normalized_label"]]
-            key = (
-                kpi,
-                "",
-                "",
-                r["fiscal_year"],
-                r["fiscal_quarter"] if quarterly else None,
-            )
-            out.setdefault(key, (r["value"], None))
+    for r in anchor_values(data, defs).iter_rows(named=True):
+        quarter = r["fiscal_quarter"] if r["period_months"] == 3 else None
+        key = (r["kpi"], "", "", r["fiscal_year"], quarter)
+        out.setdefault(key, (r["value"], None))
     return out
 
 

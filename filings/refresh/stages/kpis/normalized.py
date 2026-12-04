@@ -15,9 +15,11 @@ overrides; writes one row per KPI value printed anywhere:
 5. Accepted actuals from ``kpi_extracted_facts`` join as further prints.
 6. Dedup per KPI, cut and period: a table cell before an extracted fact,
    then the earliest document (the period's own release), then the release
-   before letters, commentary, supplements and decks, then an anchor that
-   matches XBRL, then the finer scale, then position in the document. Later prints are kept as duplicates, so
-   ``17`` can compare them.
+   before letters, commentary, supplements and decks, then the finer scale,
+   then position in the document. An anchor print that misses XBRL
+   (:mod:`.anchors`) ranks after one that matches, and one far off a
+   reported figure is never the value. Later prints are kept as duplicates,
+   so ``17`` can compare them.
 
 A mapping bounded by ``from_period``/``to_period`` applies only inside its
 bounds, and a cell outside them falls through to the next mapping. A mapping
@@ -36,6 +38,7 @@ import polars as pl
 from ...inputs import CompanyData
 from ...io.schemas import KPI_FACTS_NORMALIZED
 from ...rules.ids import abs_hash_expr
+from .anchors import anchor_values
 from .calendar import calendar_of, resolve
 
 #: Document types in the order a tie on date is broken.
@@ -313,6 +316,11 @@ def table_rows(
 
 #: A release figure within this share of the XBRL value is the same figure.
 ANCHOR_TOLERANCE = 0.005
+#: A miss this share of the XBRL value or more is another line, not the
+#: same one restated or rounded (Apple's fiscal 2008 revenue, restated by
+#: 13% in its 2009 10-K, is still its own; S&P Global's segment revenue at
+#: 75% of the company's is not).
+WRONG_LINE_SHARE = 0.2
 #: Scales a table may be printed in without saying so.
 UNSTATED_SCALES = (1, 1_000, 1_000_000, 1_000_000_000)
 
@@ -320,48 +328,38 @@ UNSTATED_SCALES = (1, 1_000, 1_000_000, 1_000_000_000)
 def with_anchor_checks(
     data: CompanyData, defs: pl.DataFrame, rows: pl.DataFrame
 ) -> pl.DataFrame:
-    """Use the XBRL quarters to settle what a document leaves unsaid.
+    """Use the XBRL statements to settle what a document leaves unsaid.
 
     An anchor KPI (revenue, operating income, net income) is also a line of
-    ``quarterly_financials``, so a release's three-month anchor cells can be
-    checked against it. Two things follow:
+    ``quarterly_financials`` and ``yearly_financials`` (:mod:`.anchors`), so
+    a release's three-month and twelve-month anchor cells can be checked
+    against it. Two things follow:
 
     - **Unstated scale.** A table that prints no scale reads at scale 1. When
       a document's unscaled anchors match XBRL at exactly one of thousands,
       millions or billions, every unscaled currency cell of that document is
       read at that scale (Alphabet's and Moody's releases, Walmart's).
-    - **``_miss``.** 1 for an anchor cell that does not match XBRL. Dedup
-      ranks it after a cell of the same document that does, so a segment's
-      "Revenue" row or an "as adjusted" column loses to the reported total.
+    - **``_miss``.** 1 for an anchor cell that does not match XBRL. A print
+      of the period that does match takes the slot, whichever document
+      printed it. Net income is the parent's share, so "Net income" before
+      noncontrolling interests misses and "Net income attributable to ..."
+      matches. A miss can still stand when nothing matches: a first print
+      the 10-K later restated, a rounding, an IFRS release.
+    - **``_wrong_line``.** 1 for a miss of more than
+      :data:`WRONG_LINE_SHARE` against a figure XBRL reports (not one it
+      calculates): a segment's "Revenue", a non-GAAP summary table's "Net
+      income", a quarter in the year's column. It is never the value.
 
-    A quarter XBRL does not have yet is not checked; a later refresh does.
+    A period XBRL does not have yet is not checked; a later refresh does.
     """
-    anchors = defs.filter(pl.col("anchor_label").is_not_null()).select(
-        "kpi", "anchor_label"
+    keys = ["kpi", "fiscal_year", "fiscal_quarter", "period_months"]
+    xbrl = anchor_values(data, defs).select(
+        *[pl.col(k).cast(rows.schema[k]) for k in keys],
+        pl.col("value").cast(pl.Float64).alias("_xbrl"),
+        pl.col("calculated").alias("_xbrl_calculated"),
     )
-    xbrl = (
-        data.table("quarterly_financials")
-        .filter(
-            (pl.col("statement") == "Income Statement")
-            & (pl.col("axis") == "")
-            & ~pl.col("is_abstract")
-            & pl.col("normalized_label").is_in(anchors["anchor_label"].to_list())
-        )
-        .select(
-            pl.col("normalized_label").alias("anchor_label"),
-            "fiscal_year",
-            "fiscal_quarter",
-            pl.col("value").cast(pl.Float64).alias("_xbrl"),
-        )
-        .unique(subset=["anchor_label", "fiscal_year", "fiscal_quarter"], keep="first")
-    )
-    rows = (
-        rows.join(anchors, on="kpi", how="left")
-        .join(xbrl, on=["anchor_label", "fiscal_year", "fiscal_quarter"], how="left")
-        .with_columns(
-            pl.when(pl.col("period_months") == 3).then(pl.col("_xbrl")).alias("_xbrl"),
-            pl.col("value").cast(pl.Float64).alias("_value"),
-        )
+    rows = rows.join(xbrl, on=keys, how="left").with_columns(
+        pl.col("value").cast(pl.Float64).alias("_value")
     )
 
     def matches(factor: int) -> pl.Expr:
@@ -406,6 +404,16 @@ def with_anchor_checks(
         )
         .cast(pl.Int32)
         .alias("_miss"),
+        (
+            pl.col("_xbrl").is_not_null()
+            & ~pl.col("_xbrl_calculated").fill_null(False)
+            & (
+                (pl.col("_value") * pl.col("_apply") - pl.col("_xbrl")).abs()
+                > WRONG_LINE_SHARE * pl.col("_xbrl").abs()
+            )
+        )
+        .cast(pl.Int32)
+        .alias("_wrong_line"),
     )
 
 
@@ -620,6 +628,7 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         pl.lit(9, dtype=pl.Int32).alias("_doc_rank"),
         pl.lit(1.0).alias("_scale"),
         pl.lit(0, dtype=pl.Int32).alias("_miss"),
+        pl.lit(0, dtype=pl.Int32).alias("_wrong_line"),
     )
 
 
@@ -643,6 +652,7 @@ _COMMON = [
     "_doc_rank",
     "_scale",
     "_miss",
+    "_wrong_line",
 ]
 
 
@@ -695,14 +705,14 @@ def run(data: CompanyData) -> pl.DataFrame:
     ranked = rows.sort(
         [
             pl.col("source") != "table",
+            # An anchor that matches XBRL beats one that does not, whichever
+            # document printed it first (see with_anchor_checks).
+            "_miss",
             "published_date",
             "_doc_rank",
             pl.col("document_id").fill_null(1 << 30),
-            # Within one document an anchor that matches XBRL beats one that
-            # does not (see with_anchor_checks), and then the finer print
-            # wins: a statement in thousands before the summary table's
-            # rounded millions.
-            "_miss",
+            # Within one document the finer print wins: a statement in
+            # thousands before the summary table's rounded millions.
             "_scale",
             # Then position: table, row and column (an extracted fact's id).
             "_table",
@@ -710,7 +720,11 @@ def run(data: CompanyData) -> pl.DataFrame:
             "_column",
         ]
     ).with_columns(
-        (pl.int_range(pl.len()).over(slot) > 0).alias("is_duplicate"),
+        (
+            (pl.int_range(pl.len()).over(slot) > 0)
+            # An anchor print of another line is never the value.
+            | (pl.col("_wrong_line").fill_null(0) == 1)
+        ).alias("is_duplicate"),
         abs_hash_expr(
             "kpi-fact",
             pl.col("source"),
