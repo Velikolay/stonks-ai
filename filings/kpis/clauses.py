@@ -63,6 +63,7 @@ NEUTRAL = frozenset(
     ending
     quarter quarters half q1 q2 q3 q4 h1 h2 fy ytd the our its a an and
     full-time time headcount diluted basic per share all-time best highest
+    actual family
     results highlights summary
     year-to-date year-over-year
     january february march april may june july august september october
@@ -121,6 +122,19 @@ _LAST_TWELVE = re.compile(
 _NOT_A_PERIOD = re.compile(
     rf"{_LAST_TWELVE.pattern}|annuali[sz]ed|run[ -]rate|"
     r"since (launch|inception)|cumulative(ly)?\b",
+    re.I,
+)
+#: A retailer's month: "For the four-week reporting month of February, ...
+#: the Company reported net sales of $10.21 billion" is no quarter's figure.
+_REPORTING_MONTH = re.compile(
+    r"\b(?:four|five|4|5)[- ]week (?:reporting |retail )?month\b|"
+    r"\b(?:reporting|retail) month\b|\bfor the month of\b",
+    re.I,
+)
+#: A longer period named after it takes the figure back.
+_LONGER_PERIOD = re.compile(
+    r"\bquarter\b|\bfiscal year\b|\byear[- ]to[- ]date\b|"
+    r"\b\w+(?:-\w+)?[- ]weeks?\b(?! (?:reporting |retail )?month)",
     re.I,
 )
 #: Words of a mention's own phrase that set its basis.
@@ -640,13 +654,32 @@ def earlier_issue(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
 _NEUTRAL = re.compile(
     r"organic|constant[- ]?(?:currency|dollars?)|currency[- ](?:neutral|adjusted)|"
     r"f/?x[- ]neutral|ex-?fx\b|\(cc\)|\bcc\b|"
-    r"excluding(?:[^.;]|\.(?=\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)\b",
+    # "on a foreign exchange (F/X) neutral basis", "adjusted for currency",
+    # "8% after adjusting for currency".
+    r"foreign exchange (?:\(f/?x\) )?neutral|"
+    r"adjust(?:ed|ing) for (?:currency|foreign exchange|f/?x)|"
+    # A footnote mark can follow the word: "Excluding currency2, ...".
+    r"excluding(?:[^.;]|\.(?=\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)",
     re.I,
 )
 #: A change from the previous quarter, not from a year earlier.
 _SEQUENTIAL = re.compile(
-    r"sequential|quarter[- ]over[- ]quarter|\bq/?o?q\b|"
-    r"(?:prior|previous|preceding|last) quarter\b",
+    r"sequential|quarter[- ]o(?:ver|n)[- ]quarter|\bq/?o?q\b|"
+    r"(?:prior|previous|preceding|last) quarter\b|"
+    # Guidance for the next quarter: "down 3 to 5 percent from the first
+    # quarter".
+    r"from the (?:first|second|third|fourth) quarter\b",
+    re.I,
+)
+#: After a rate, the figure it is measured from or its tolerance, then the
+#: quarter before: "up 4.9 percent from $1.02 billion in the prior quarter",
+#: "increase 15 percent, plus or minus 3 percent, sequentially".
+_THEN_SEQUENTIAL = re.compile(
+    r"\s*(?:from|versus|vs\.?|compared (?:to|with)|over)\s+[$€£]?[\d.,]*\d"
+    r"(?:\s+(?:million|billion|thousand))?\s+(?:in|for|of)?\s*(?:the\s+)?"
+    r"(?:prior|previous|preceding) quarter\b|"
+    r",?\s*(?:plus or minus|\+/-|±)\s*[\d.,]*\d\s*(?:%|percent|percentage points?)?"
+    r",?\s*(?:sequential|quarter[- ]o(?:ver|n)[- ]quarter)",
     re.I,
 )
 #: A clause that closes a sentence on all its figures: ", all in constant
@@ -656,8 +689,8 @@ _CLOSING = re.compile(r",\s*(?:all|both|each)\b[^,;]*$", re.I)
 _REPORTED = re.compile(r"\breported\b|\bnominal(?:ly)?\b", re.I)
 #: A sentence that opens on that basis states it for all its figures.
 _OPENING_NEUTRAL = re.compile(
-    r"\W*(?:on an? |in )(?:organic|constant[- ]currency|currency[- ]neutral|"
-    r"f/?x[- ]neutral)(?: basis| terms)?,",
+    r"\W*(?:(?:on an? |in )(?:organic|constant[- ]currency|currency[- ]neutral|"
+    r"f/?x[- ]neutral)(?: basis| terms)?|adjust(?:ed|ing) for currency),",
     re.I,
 )
 
@@ -692,10 +725,18 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     quote = proposal.quote
     spans = number_spans(quote)
     printed = next((n for s, _, n, _ in spans if s == at), None)
-    prints = [s for s, _, n, _ in spans if n == printed] or [at]
-    if _growth_basis_at(quote, spans, at) == "sequential":
-        return "a change from the previous quarter"
+    prints = [
+        s
+        for s, _, n, _ in spans
+        # A tolerance repeats no rate: "increase 3% sequentially, +/- 3%".
+        if n == printed and not re.search(r"(?:\+/-|±|plus or minus)\s*$", quote[:s])
+    ] or [at]
     found = [_growth_basis_at(quote, spans, p) for p in prints]
+    if all(basis == "sequential" for basis in found):
+        # "2 percent sequential decrease and 2 percent increase
+        # year-over-year": one of the two prints is the year's.
+        return "a change from the previous quarter"
+    found = [basis for basis in found if basis != "sequential"]
     organic = spec.kpi.startswith("organic_")
     if organic and not any(basis in ("organic", "both") for basis in found):
         return "no organic or constant-currency basis stated"
@@ -729,7 +770,7 @@ def _growth_basis_at(quote: str, spans: list, at: int) -> str:
     # in "grew 13% QoQ but declined 16% YoY" the QoQ is the 13's.
     lead = re.split(r"\b(?:but|and|while|whereas)\b|[,;]", quote[start:at])[-1]
     trail = re.split(r"\b(?:but|and|while|whereas)\b", quote[at:end])[0]
-    if _SEQUENTIAL.search(lead + trail):
+    if _SEQUENTIAL.search(lead + trail) or _THEN_SEQUENTIAL.match(quote, here):
         return "sequential"
     opening = re.match(r"[^,;]*,", quote)
     if opening and opening.end() > at:
@@ -774,6 +815,10 @@ def not_a_period(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     window = clause[lo:hi]
     pattern = _NOT_A_PERIOD if spec.aggregation == "flow" else _LAST_TWELVE
     match = pattern.search(window)
+    if match is None and spec.aggregation != "stock":
+        months = list(_REPORTING_MONTH.finditer(quote[:at]))
+        if months and not _LONGER_PERIOD.search(quote[months[-1].end() : at]):
+            match = months[-1]
     return f'not a period\'s figure: "{match.group()}"' if match else None
 
 
@@ -1413,11 +1458,16 @@ _LONG_TERM = re.compile(
 )
 
 
-def long_term_target(proposal: llm.Proposal) -> Optional[str]:
+def long_term_target(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     """Why guidance is a long-term target, or None: "in terms of the
     long-term margin structure, we would like to keep it between 30% and
-    35%" is for no fiscal period."""
-    if proposal.kind != "guidance" or not _LONG_TERM.search(proposal.quote):
+    35%" is for no fiscal period. The words lead to the number: "we expect
+    to invest about $200 billion ... in 2026, and anticipate strong
+    long-term return" is the year's."""
+    if proposal.kind != "guidance":
+        return None
+    at = _number_at(proposal, spec)
+    if not _LONG_TERM.search(proposal.quote[: at if at is not None else None]):
         return None
     return "a long-term target, no period's guidance"
 
@@ -1485,7 +1535,7 @@ def problem(
         or year_to_date(proposal, spec)
         or year_as_quarter(proposal, spec, where)
         or a_change(proposal, spec)
-        or long_term_target(proposal)
+        or long_term_target(proposal, spec)
         or in_points(proposal, spec)
         or combined_measure(proposal, spec)
         or restated_measure(proposal, spec)

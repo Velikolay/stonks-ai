@@ -824,6 +824,77 @@ def test_a_sequential_change_is_no_growth():
     )
     quote = "Revenue grew 13% QoQ but declined 16% YoY."
     assert _why(GROWTH, quote, "-16", scale="units") is None
+    for quote, value in [
+        ("Revenue grew 2 percent quarter-on-quarter to $1.0 billion.", "2"),
+        (
+            "Revenue was $1.07 billion, up 4.9 percent from $1.02 billion in the prior quarter.",
+            "4.9",
+        ),
+        (
+            "AMD expects revenue to increase 15 percent, plus or minus 3 percent, sequentially.",
+            "15",
+        ),
+    ]:
+        assert "previous quarter" in _why(GROWTH, quote, value, scale="units"), quote
+    guided = "Revenue is expected to be down 3 to 5 percent from the first quarter."
+    fact = replace(
+        _fact(guided, "3", scale="units", kind="guidance"),
+        value=None,
+        low=Decimal(-5),
+        high=Decimal(-3),
+    )
+    assert "previous quarter" in problem(fact, GROWTH, "Acme")
+    # The same rate printed for both: one of the two is the year's.
+    both = "Revenue of $1.61 billion, 2 percent sequential decrease and 2 percent increase year-over-year."
+    assert _why(GROWTH, both, "2", scale="units") is None
+
+
+def test_currency_wordings_are_organic_and_a_month_is_no_quarter():
+    organic = replace(
+        GROWTH, kpi="organic_revenue_growth", label="Organic Revenue Growth"
+    )
+    for quote, value in [
+        ("Adjusted for currency, net revenue increased 10% compared to 2011.", "10"),
+        (
+            "Net revenue was $4.6 billion, an increase of 2%, or 8% after adjusting for currency.",
+            "8",
+        ),
+        (
+            "Revenue grew 12% year over year, or 13% on a foreign exchange (F/X) neutral basis.",
+            "13",
+        ),
+        (
+            "Excluding currency2, total revenue was $131.7 billion, an increase of 2.9%.",
+            "2.9",
+        ),
+    ]:
+        assert _why(organic, quote, value, scale="units") is None, quote
+        assert "organic" in _why(GROWTH, quote, value, scale="units"), quote
+    month = (
+        "For the four-week reporting month of February, ended March 4, 2018, the "
+        "Company reported net sales of $10.21 billion."
+    )
+    assert "not a period" in _why(REVENUE, month, "10.21")
+    quarter = (
+        "For the four-week reporting month, sales rose; for the twelve-week quarter, "
+        "net sales were $32.3 billion."
+    )
+    assert _why(REVENUE, quarter, "32.3") is None
+
+
+def test_long_term_words_after_the_number_are_not_its_period():
+    quote = (
+        "We expect to invest about $200 billion in capital expenditures in 2026, and "
+        "anticipate strong long-term return on invested capital."
+    )
+    capex = llm.KpiSpec(
+        "capital_expenditures",
+        "Capital Expenditures",
+        "usd",
+        "flow",
+        pattern="capital expenditures",
+    )
+    assert _why(capex, quote, "200", kind="guidance") is None
 
 
 def test_constant_dollar_and_excluding_currency_are_organic():
