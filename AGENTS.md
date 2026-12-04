@@ -1432,9 +1432,16 @@ comparable across companies. Where a table prints one (Netflix's churn to
 2012, SoFi's members), map the row.
 
 **Anchors.** `revenue`, `operating_income` and `net_income` are mapped like
-any KPI but compared with `quarterly_financials` in `17`. An anchor that
-misses means a column in that document was placed in the wrong period or
-read at the wrong scale, and every KPI from the same table is suspect.
+any KPI but checked against the XBRL statements, quarters and years
+([anchors.py](filings/refresh/stages/kpis/anchors.py)). A print that
+contradicts XBRL is never the value: a segment's "Revenue", a non-GAAP
+summary table's "Net income". Net income is the parent's share, the figure
+a release headlines and EPS divides: `NetIncomeLoss`, else `ProfitLoss`
+less the noncontrolling interests' line, since filers that print both put
+`ProfitLoss` on the statement's "Net Income" line (S&P Global's second
+quarter of 2025: 1,160 less 88 is its 1,072 million). `17` lists anchors
+that still miss; one means a column was placed in the wrong period or read
+at the wrong scale, and every KPI from the same table is suspect.
 
 **The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over

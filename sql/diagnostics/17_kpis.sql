@@ -268,14 +268,46 @@ JOIN LATERAL (
     ORDER BY d.company_id DESC
     LIMIT 1
 ) def ON def.anchor_label IS NOT NULL
-JOIN quarterly_financials q
-  ON q.company_id = k.company_id
- AND q.statement = 'Income Statement'
- AND q.normalized_label = def.anchor_label
- AND q.axis = ''
- AND NOT q.is_abstract
- AND q.fiscal_year = k.fiscal_year
- AND q.fiscal_quarter = k.fiscal_quarter
+-- The anchor's XBRL value, as filings/refresh/stages/kpis/anchors.py reads
+-- it: net income is the parent's share, NetIncomeLoss where the statement
+-- has it, else ProfitLoss less the noncontrolling interests' line.
+JOIN LATERAL (
+    SELECT COALESCE(
+        CASE WHEN k.kpi = 'net_income' THEN (
+            SELECT COALESCE(
+                MAX(n.value) FILTER (WHERE n.concept = 'us-gaap:NetIncomeLoss'),
+                MAX(n.value) FILTER (WHERE n.concept = 'us-gaap:ProfitLoss')
+                - COALESCE(
+                    MAX(n.value) FILTER (
+                        WHERE n.concept = 'us-gaap:NetIncomeLossAttributableToNoncontrollingInterest'
+                    ),
+                    MAX(n.value) FILTER (
+                        WHERE n.concept = 'us-gaap:IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity'
+                    )
+                )
+            )
+            FROM quarterly_financials n
+            WHERE n.company_id = k.company_id
+              AND n.statement = 'Income Statement'
+              AND n.axis = ''
+              AND NOT n.is_abstract
+              AND n.fiscal_year = k.fiscal_year
+              AND n.fiscal_quarter = k.fiscal_quarter
+        ) END,
+        (
+            SELECT a.value
+            FROM quarterly_financials a
+            WHERE a.company_id = k.company_id
+              AND a.statement = 'Income Statement'
+              AND a.normalized_label = def.anchor_label
+              AND a.axis = ''
+              AND NOT a.is_abstract
+              AND a.fiscal_year = k.fiscal_year
+              AND a.fiscal_quarter = k.fiscal_quarter
+            LIMIT 1
+        )
+    ) AS value
+) q ON q.value IS NOT NULL
 WHERE k.axis = ''
   AND abs(k.value - q.value) > 0.005 * greatest(abs(q.value), 1)
 ORDER BY k.company_id, k.kpi, k.fiscal_year, k.fiscal_quarter

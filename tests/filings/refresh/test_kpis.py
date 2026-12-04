@@ -592,6 +592,77 @@ def test_the_anchor_that_matches_xbrl_wins_inside_one_document():
     assert out["value"].to_list() == [Decimal(9_000_000_000), Decimal(5_500_000_000)]
 
 
+def test_an_anchor_print_that_contradicts_xbrl_is_never_the_value():
+    # A segment's or a non-GAAP table's "Revenue", alone in its slot.
+    out = _anchored(
+        [_cell(1, 10, "Revenue", "Q3'25", 5_500, fiscal="Q3 2025", scale=1_000_000)]
+    )
+    assert out["is_duplicate"].to_list() == [True]
+
+
+def test_net_income_is_the_parents_share():
+    from filings.refresh.inputs import CompanyData
+    from filings.refresh.stages.kpis.anchors import anchor_values
+
+    defs = pl.DataFrame({"kpi": ["net_income"], "anchor_label": ["Net Income"]})
+    data = CompanyData(1)
+    data.put(
+        "quarterly_financials",
+        frame(
+            "quarterly_financials",
+            [
+                # Q2: the statement's "Net Income" includes noncontrolling
+                # interests, which it deducts on a line of their own.
+                {
+                    "id": 1,
+                    "concept": "us-gaap:ProfitLoss",
+                    "normalized_label": "Net Income",
+                    "fiscal_year": 2025,
+                    "fiscal_quarter": 2,
+                    "value": 1_160,
+                },
+                {
+                    "id": 2,
+                    "concept": "us-gaap:IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity",
+                    "normalized_label": "Less: net income attributable to noncontrolling interests",
+                    "fiscal_year": 2025,
+                    "fiscal_quarter": 2,
+                    "value": 88,
+                },
+                # Q3: the parent's share is tagged.
+                {
+                    "id": 3,
+                    "concept": "us-gaap:ProfitLoss",
+                    "normalized_label": "Net Income",
+                    "fiscal_year": 2025,
+                    "fiscal_quarter": 3,
+                    "value": 1_300,
+                },
+                {
+                    "id": 4,
+                    "concept": "us-gaap:NetIncomeLoss",
+                    "normalized_label": "Net income attributable to the company",
+                    "fiscal_year": 2025,
+                    "fiscal_quarter": 3,
+                    "value": 1_250,
+                },
+                # Q4: no split at all, so the line is read by its label.
+                {
+                    "id": 5,
+                    "concept": "us-gaap:ProfitLoss",
+                    "normalized_label": "Net Income",
+                    "fiscal_year": 2025,
+                    "fiscal_quarter": 4,
+                    "value": 1_400,
+                },
+            ],
+        ),
+    )
+    out = anchor_values(data, defs).sort("fiscal_quarter")
+    assert [float(v) for v in out["value"]] == [1_072, 1_250, 1_400]
+    assert out["period_months"].to_list() == [3, 3, 3]
+
+
 def test_a_percent_cell_never_feeds_a_currency_kpi():
     cell = _cell(1, 10, "Revenues", "Q3'25", 100, fiscal="Q3 2025")
     cell["unit"] = "percent"
