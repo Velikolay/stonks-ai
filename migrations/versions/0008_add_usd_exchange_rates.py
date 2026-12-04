@@ -23,8 +23,9 @@ def upgrade() -> None:
         sa.Column("rate_date", sa.Date(), nullable=False),
         sa.Column("units_per_usd", sa.Numeric(precision=20, scale=8), nullable=False),
         sa.PrimaryKeyConstraint("currency", "rate_date"),
+        schema="core",
     )
 
 
 def downgrade() -> None:
-    op.drop_table("usd_exchange_rates")
+    op.drop_table("usd_exchange_rates", schema="core")

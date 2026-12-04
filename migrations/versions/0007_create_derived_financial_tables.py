@@ -34,11 +34,13 @@ def upgrade() -> None:
         sa.Column("fact_override_id", sa.Integer(), nullable=False),
         sa.Column("source_fact_id", sa.BigInteger(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
+        schema="derived",
     )
     op.create_index(
         "ix_financial_facts_overridden_company_id",
         "financial_facts_overridden",
         ["company_id"],
+        schema="derived",
     )
 
     op.create_table(
@@ -53,11 +55,13 @@ def upgrade() -> None:
         sa.Column("source", sa.String(), nullable=False),
         sa.Column("overridden", sa.Boolean(), nullable=False),
         sa.PrimaryKeyConstraint("company_id", "statement", "concept"),
+        schema="derived",
     )
     op.create_index(
         "ix_concept_normalization_company_statement_group_id",
         "concept_normalization",
         ["company_id", "statement", "group_id"],
+        schema="derived",
     )
 
     op.create_table(
@@ -69,6 +73,7 @@ def upgrade() -> None:
         sa.Column("concept_source", sa.String(), nullable=False),
         sa.Column("parent_concept_source", sa.String(), nullable=False),
         sa.PrimaryKeyConstraint("company_id", "statement", "concept", "parent_concept"),
+        schema="derived",
     )
 
     op.create_table(
@@ -94,6 +99,7 @@ def upgrade() -> None:
             "member",
             "member_label",
         ),
+        schema="derived",
     )
 
     op.create_table(
@@ -126,16 +132,19 @@ def upgrade() -> None:
         sa.Column("is_synthetic", sa.Boolean(), nullable=False),
         sa.Column("is_duplicate", sa.Boolean(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
+        schema="derived",
     )
     op.create_index(
         "ix_ff_normalized_co_stmt_lbl_ax_mb_per",
         "financial_facts_normalized",
         ["company_id", "statement", "normalized_label", "axis", "member", "period_end"],
+        schema="derived",
     )
     op.create_index(
         "ix_financial_facts_normalized_company_filing_id",
         "financial_facts_normalized",
         ["company_id", "filing_id"],
+        schema="derived",
     )
 
     op.create_table(
@@ -163,11 +172,12 @@ def upgrade() -> None:
         sa.Column("is_synthetic", sa.Boolean(), nullable=False),
         sa.Column("source_type", sa.String(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
+        schema="derived",
     )
     op.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS idx_quarterly_financials_unique_composite
-        ON quarterly_financials (
+        ON derived.quarterly_financials (
             company_id,
             statement,
             concept,
@@ -181,7 +191,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_quarterly_financials_order
-        ON quarterly_financials (
+        ON derived.quarterly_financials (
             company_id,
             statement,
             position,
@@ -214,11 +224,12 @@ def upgrade() -> None:
         sa.Column("is_synthetic", sa.Boolean(), nullable=False),
         sa.Column("source_type", sa.String(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
+        schema="derived",
     )
     op.execute(
         """
         CREATE UNIQUE INDEX IF NOT EXISTS idx_yearly_financials_unique_composite
-        ON yearly_financials (
+        ON derived.yearly_financials (
             company_id,
             statement,
             concept,
@@ -232,7 +243,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE INDEX IF NOT EXISTS idx_yearly_financials_order
-        ON yearly_financials (
+        ON derived.yearly_financials (
             company_id,
             statement,
             position,
@@ -243,14 +254,15 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("yearly_financials")
-    op.drop_table("quarterly_financials")
-    op.drop_table("financial_facts_normalized")
-    op.drop_table("dimension_normalization")
-    op.drop_table("hierarchy_normalization")
-    op.drop_table("concept_normalization")
+    op.drop_table("yearly_financials", schema="derived")
+    op.drop_table("quarterly_financials", schema="derived")
+    op.drop_table("financial_facts_normalized", schema="derived")
+    op.drop_table("dimension_normalization", schema="derived")
+    op.drop_table("hierarchy_normalization", schema="derived")
+    op.drop_table("concept_normalization", schema="derived")
     op.drop_index(
         "ix_financial_facts_overridden_company_id",
         table_name="financial_facts_overridden",
+        schema="derived",
     )
-    op.drop_table("financial_facts_overridden")
+    op.drop_table("financial_facts_overridden", schema="derived")

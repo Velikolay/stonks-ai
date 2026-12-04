@@ -4,7 +4,7 @@ import logging
 from decimal import Decimal
 from typing import List, Optional
 
-from sqlalchemy import MetaData, and_, delete, insert, select, update
+from sqlalchemy import and_, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -13,6 +13,8 @@ from filings.models.concept_normalization_override import (
     ConceptNormalizationOverrideCreate,
     ConceptNormalizationOverrideUpdate,
 )
+
+from ..pg_schemas import Reflected
 
 logger = logging.getLogger(__name__)
 
@@ -59,7 +61,7 @@ def validate_override_constraints(
 class ConceptNormalizationOverridesOperationsAsync:
     """Concept normalization overrides async database operations."""
 
-    def __init__(self, engine: AsyncEngine, metadata: MetaData):
+    def __init__(self, engine: AsyncEngine, metadata: Reflected):
         """Initialize with async engine and metadata."""
         self.engine = engine
         self.overrides_table = metadata.tables["concept_normalization_overrides"]

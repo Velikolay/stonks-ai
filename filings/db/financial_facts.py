@@ -3,11 +3,13 @@
 import logging
 from typing import Optional
 
-from sqlalchemy import MetaData, insert, select, update
+from sqlalchemy import insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from filings.models import FinancialFact, FinancialFactCreate, PeriodType
+
+from ..pg_schemas import Reflected
 
 logger = logging.getLogger(__name__)
 
@@ -15,7 +17,7 @@ logger = logging.getLogger(__name__)
 class FinancialFactOperationsAsync:
     """Async financial facts database operations."""
 
-    def __init__(self, engine: AsyncEngine, metadata: MetaData):
+    def __init__(self, engine: AsyncEngine, metadata: Reflected):
         """Initialize with async engine and metadata."""
         self.engine = engine
         self.financial_facts_table = metadata.tables["financial_facts"]

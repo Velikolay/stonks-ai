@@ -19,7 +19,7 @@ WITH yearly AS (
         fiscal_year,
         normalized_label,
         value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE statement = 'Balance Sheet'
       AND axis = ''
       AND NOT is_abstract
@@ -77,7 +77,7 @@ WITH yearly AS (
         fiscal_year,
         normalized_label,
         value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE statement = 'Balance Sheet'
       AND axis = ''
       AND NOT is_abstract
@@ -148,7 +148,7 @@ WITH yearly AS (
         fiscal_year,
         normalized_label,
         value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE statement = 'Balance Sheet'
       AND axis = ''
       AND NOT is_abstract
@@ -225,7 +225,7 @@ LIMIT 50;
 \echo '--- Required Balance Sheet section abstracts missing ---'
 WITH companies AS (
     SELECT DISTINCT company_id, fiscal_year
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE statement = 'Balance Sheet'
       AND NOT is_abstract
       AND normalized_label = 'Total Assets'
@@ -239,7 +239,7 @@ required(abstract_label) AS (
 ),
 present AS (
     SELECT DISTINCT company_id, fiscal_year, normalized_label
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE statement = 'Balance Sheet'
       AND is_abstract
       AND normalized_label IN (

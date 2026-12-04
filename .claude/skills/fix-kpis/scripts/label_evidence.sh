@@ -18,12 +18,12 @@ WITH labels AS (
          MIN(f.row_path) AS sample_path, MIN(f.table_title) AS sample_table,
          MIN(f.unit) AS unit,
          (array_agg(f.value ORDER BY d.published_date DESC))[1] AS latest_value
-  FROM document_facts f JOIN source_documents d ON d.id = f.document_id
+  FROM docs.document_facts f JOIN docs.source_documents d ON d.id = f.document_id
   WHERE d.company_id = $c AND f.column_kind = 'period' AND f.value IS NOT NULL
     AND length(f.row_label) BETWEEN 3 AND 120
   GROUP BY f.row_label)
 SELECT l.*, EXISTS (
-  SELECT 1 FROM kpi_mappings m
+  SELECT 1 FROM config.kpi_mappings m
   WHERE m.company_id IN (0, $c)
     AND btrim(l.row_label) ~* ('^(' || m.row_pattern || ')$')) AS mapped
 FROM labels l WHERE l.docs >= 3

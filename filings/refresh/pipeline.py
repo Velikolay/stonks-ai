@@ -337,7 +337,9 @@ async def all_company_ids(database_url: Optional[str] = None) -> list[int]:
     dsn = db.to_dsn(database_url or db.database_url_from_env())
     conn = await asyncpg.connect(dsn)
     try:
-        rows = await conn.fetch("SELECT id FROM companies WHERE id > 0 ORDER BY id")
+        rows = await conn.fetch(
+            "SELECT id FROM core.companies WHERE id > 0 ORDER BY id"
+        )
     finally:
         await conn.close()
     return [r["id"] for r in rows]

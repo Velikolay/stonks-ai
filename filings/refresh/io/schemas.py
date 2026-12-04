@@ -12,6 +12,8 @@ from typing import Any, Mapping, Optional
 
 import polars as pl
 
+from ...pg_schemas import qualified, schema_of
+
 DECIMAL = pl.Decimal(38, 10)
 STR = pl.String()
 INT = pl.Int32()
@@ -35,6 +37,16 @@ class Table:
     company_column: Optional[str] = "company_id"
     company_filter: Optional[str] = None
     scope: Optional[str] = None
+
+    @property
+    def schema_name(self) -> str:
+        """The Postgres schema the table lives in."""
+        return schema_of(self.name)
+
+    @property
+    def qualified(self) -> str:
+        """``schema.table``, for SQL."""
+        return qualified(self.name)
 
     @property
     def columns(self) -> list[str]:
@@ -71,7 +83,7 @@ def _table(
 #: read: they describe the trust, not the business that later files under
 #: the same CIK. Every raw table keyed by filing drops them on load.
 NOT_SHELL = "NOT is_shell"
-NOT_SHELL_FACT = "filing_id NOT IN (SELECT id FROM filings WHERE is_shell)"
+NOT_SHELL_FACT = "filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)"
 
 
 # --- Raw inputs -------------------------------------------------------------
@@ -135,8 +147,10 @@ FINANCIAL_FACT_DIMENSIONS = Table(
         }
     ),
     company_column=None,
-    company_filter="fact_id IN (SELECT id FROM financial_facts WHERE company_id = $1)",
-    scope=("fact_id IN (SELECT id FROM financial_facts WHERE " + NOT_SHELL_FACT + ")"),
+    company_filter="fact_id IN (SELECT id FROM sec.financial_facts WHERE company_id = $1)",
+    scope=(
+        "fact_id IN (SELECT id FROM sec.financial_facts WHERE " + NOT_SHELL_FACT + ")"
+    ),
 )
 
 SOURCE_DOCUMENTS = _table(

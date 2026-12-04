@@ -8,6 +8,7 @@ from typing import List
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from ..pg_schemas import Reflected, reflect
 from ..refresh import refresh_companies
 from .companies import CompanyOperationsAsync
 from .concept_normalization_overrides import (
@@ -45,42 +46,42 @@ class AsyncFilingsDatabase:
         async_url = _to_async_url(database_url)
         self._engine: AsyncEngine = create_async_engine(async_url)
         self._metadata = MetaData()
+        self._tables = Reflected({})
 
     async def _reflect_metadata(self) -> None:
-        """Reflect database schema into metadata."""
+        """Reflect the pipeline tables of every schema, by bare name."""
         async with self._engine.connect() as conn:
-            await conn.run_sync(
-                lambda sync_conn: self._metadata.reflect(bind=sync_conn)
+            tables = await conn.run_sync(
+                lambda sync_conn: reflect(sync_conn, self._metadata)
             )
+        self._tables = Reflected(tables)
 
     async def initialize(self) -> None:
         """Reflect metadata and create operation instances. Call after construction."""
         await self._reflect_metadata()
-        self.companies = CompanyOperationsAsync(self._engine, self._metadata)
-        self.filings = FilingOperationsAsync(self._engine, self._metadata)
-        self.financial_facts = FinancialFactOperationsAsync(
-            self._engine, self._metadata
-        )
+        self.companies = CompanyOperationsAsync(self._engine, self._tables)
+        self.filings = FilingOperationsAsync(self._engine, self._tables)
+        self.financial_facts = FinancialFactOperationsAsync(self._engine, self._tables)
         self.quarterly_financials = QuarterlyFinancialsOperationsAsync(
-            self._engine, self._metadata
+            self._engine, self._tables
         )
         self.yearly_financials = YearlyFinancialsOperationsAsync(
-            self._engine, self._metadata
+            self._engine, self._tables
         )
         self.dimension_breakdowns = DimensionBreakdownsOperationsAsync(
-            self._engine, self._metadata
+            self._engine, self._tables
         )
         self.concept_normalization_overrides = (
-            ConceptNormalizationOverridesOperationsAsync(self._engine, self._metadata)
+            ConceptNormalizationOverridesOperationsAsync(self._engine, self._tables)
         )
         self.dimension_normalization_overrides = (
-            DimensionNormalizationOverridesOperationsAsync(self._engine, self._metadata)
+            DimensionNormalizationOverridesOperationsAsync(self._engine, self._tables)
         )
         self.financial_facts_overrides = FinancialFactsOverridesOperationsAsync(
-            self._engine, self._metadata
+            self._engine, self._tables
         )
-        self.exchange_rates = ExchangeRateOperationsAsync(self._engine, self._metadata)
-        self.kpis = KpisOperationsAsync(self._engine, self._metadata)
+        self.exchange_rates = ExchangeRateOperationsAsync(self._engine, self._tables)
+        self.kpis = KpisOperationsAsync(self._engine, self._tables)
 
     async def refresh_financials_for_companies(self, company_ids: List[int]) -> None:
         """Recompute normalization + quarterly/yearly financials for companies."""

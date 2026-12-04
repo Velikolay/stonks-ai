@@ -128,7 +128,7 @@ async def table_values(
     the year), with its value."""
     rows = await conn.fetch(
         "SELECT kpi, fiscal_year, fiscal_quarter, period_months, value "
-        "FROM kpi_facts_normalized WHERE company_id = $1 AND NOT is_duplicate "
+        "FROM derived.kpi_facts_normalized WHERE company_id = $1 AND NOT is_duplicate "
         "AND source = 'table'",
         company_id,
     )
@@ -144,7 +144,7 @@ async def table_forecasts(
 ) -> dict[str, frozenset[tuple[str, int, Optional[int]]]]:
     """Per document URL, the guidance its forecast columns print."""
     rows = await conn.fetch(
-        "SELECT source_url, kpi, fiscal_year, fiscal_quarter FROM kpi_guidance "
+        "SELECT source_url, kpi, fiscal_year, fiscal_quarter FROM derived.kpi_guidance "
         "WHERE company_id = $1 AND source = 'table' AND axis = ''",
         company_id,
     )
@@ -160,9 +160,9 @@ async def series_of(conn: asyncpg.Connection, company_id: int) -> Series:
     """Each KPI's values by quarter order, undimensioned, for the plausibility check."""
     rows = await conn.fetch(
         "SELECT kpi, fiscal_year * 4 + fiscal_quarter - 1 AS at, value "
-        "FROM quarterly_kpis WHERE company_id = $1 AND axis = '' "
+        "FROM derived.quarterly_kpis WHERE company_id = $1 AND axis = '' "
         "UNION ALL SELECT kpi, fiscal_year * 4 + fiscal_half * 2 - 1, value "
-        "FROM half_yearly_kpis WHERE company_id = $1 AND axis = ''",
+        "FROM derived.half_yearly_kpis WHERE company_id = $1 AND axis = ''",
         company_id,
     )
     out: Series = {}
@@ -187,7 +187,7 @@ async def specs_of(
     """
     defs = await conn.fetch(
         "SELECT DISTINCT ON (kpi) kpi, label, unit, aggregation, description, "
-        "quote_pattern FROM kpi_definitions WHERE company_id IN (0, $1) "
+        "quote_pattern FROM config.kpi_definitions WHERE company_id IN (0, $1) "
         "ORDER BY kpi, company_id DESC",
         company_id,
     )
@@ -215,7 +215,7 @@ async def calendar_of(
 ) -> Optional[FiscalCalendar]:
     rows = await conn.fetch(
         "SELECT id, form_type, fiscal_period_end, fiscal_year, fiscal_quarter "
-        "FROM filings WHERE company_id = $1 AND form_type = ANY($2::text[])",
+        "FROM core.filings WHERE company_id = $1 AND form_type = ANY($2::text[])",
         company_id,
         list(PERIODIC_FORMS),
     )
@@ -227,9 +227,11 @@ async def names_of(
 ) -> tuple[Optional[str], list[str]]:
     """The company's name, None when there is no such company, and its
     tickers ("MCO revenue" is Moody's own)."""
-    name = await conn.fetchval("SELECT name FROM companies WHERE id = $1", company_id)
+    name = await conn.fetchval(
+        "SELECT name FROM core.companies WHERE id = $1", company_id
+    )
     tickers = await conn.fetch(
-        "SELECT ticker FROM tickers WHERE company_id = $1", company_id
+        "SELECT ticker FROM core.tickers WHERE company_id = $1", company_id
     )
     return name, [r["ticker"] for r in tickers]
 
@@ -311,7 +313,7 @@ async def run(args: argparse.Namespace) -> int:
             series = await series_of(conn, company_id)
             documents = await conn.fetch(
                 "SELECT id, url, sha256, content_type, document_type, published_date, "
-                "fiscal_year, fiscal_quarter FROM source_documents "
+                "fiscal_year, fiscal_quarter FROM docs.source_documents "
                 "WHERE company_id = $1 AND document_type = ANY($2::text[]) "
                 "AND NOT is_image_only AND content_type IN ('html', 'pdf', 'text') "
                 "AND published_date >= $3 AND published_date <= $4 "

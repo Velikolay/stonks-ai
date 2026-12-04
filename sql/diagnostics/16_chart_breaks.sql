@@ -44,12 +44,12 @@
 WITH layers AS (
     SELECT 'quarterly' AS granularity, company_id, statement, normalized_label,
            axis, member, period_end, value
-    FROM quarterly_financials
+    FROM derived.quarterly_financials
     WHERE value IS NOT NULL
     UNION ALL
     SELECT 'yearly', company_id, statement, normalized_label,
            axis, member, period_end, value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE value IS NOT NULL
 ),
 scoped AS (
@@ -172,7 +172,7 @@ WHERE f.turned_negative
       SELECT 1
       FROM (
           SELECT DISTINCT n.filing_id, n.period, n.member, n.value
-          FROM financial_facts_normalized n
+          FROM derived.financial_facts_normalized n
           WHERE n.company_id = f.company_id
             AND n.statement = f.statement
             AND n.normalized_label = f.normalized_label
@@ -196,12 +196,12 @@ LIMIT 50;
 WITH series AS (
     SELECT 'quarterly' AS granularity, company_id, statement, normalized_label,
            axis, member, period_end, value, source_type
-    FROM quarterly_financials
+    FROM derived.quarterly_financials
     WHERE value IS NOT NULL
     UNION ALL
     SELECT 'yearly', company_id, statement, normalized_label, axis, member,
            period_end, value, NULL
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE value IS NOT NULL
 ),
 scoped AS (
@@ -263,7 +263,7 @@ LIMIT 50;
 WITH yearly AS (
     SELECT company_id, statement, normalized_label, axis, member, fiscal_year,
            MAX(value) AS value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE axis <> ''
       AND value IS NOT NULL
       AND value <> 0
@@ -331,9 +331,9 @@ WITH printed AS (
     SELECT n.company_id, n.statement, n.normalized_label, n.axis, n.member,
            n.period_end, n.period, n.filing_id,
            COALESCE(o.member, ff.member) AS qname, n.value
-    FROM financial_facts_normalized n
-    JOIN financial_facts ff ON ff.id = n.id
-    LEFT JOIN financial_facts_overridden o
+    FROM derived.financial_facts_normalized n
+    JOIN sec.financial_facts ff ON ff.id = n.id
+    LEFT JOIN derived.financial_facts_overridden o
         ON o.id = n.id AND o.source_fact_id IS NULL
     WHERE n.axis <> ''
       AND NOT n.is_abstract

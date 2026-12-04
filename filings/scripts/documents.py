@@ -45,7 +45,7 @@ EARNINGS_WITHIN_DAYS = 100
 SOURCES = ("edgar", "mdna", "xbrl", "ir")
 
 _INSERT = """
-INSERT INTO source_documents (company_id, source, accession, url, form_type, items,
+INSERT INTO docs.source_documents (company_id, source, accession, url, form_type, items,
     exhibit_type, document_type, title, published_date, fiscal_year, fiscal_quarter,
     content_type, sha256, size, is_image_only)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16)
@@ -102,7 +102,7 @@ async def _insert_document(
 
 async def _company_ciks(conn: asyncpg.Connection, company_id: int) -> list[int]:
     rows = await conn.fetch(
-        "SELECT number FROM filing_entities WHERE company_id = $1 "
+        "SELECT number FROM core.filing_entities WHERE company_id = $1 "
         "AND registry = 'SEC' ORDER BY id",
         company_id,
     )
@@ -115,7 +115,7 @@ async def ingest_edgar(
     known = {
         r["accession"]
         for r in await conn.fetch(
-            "SELECT DISTINCT accession FROM source_documents "
+            "SELECT DISTINCT accession FROM docs.source_documents "
             "WHERE company_id = $1 AND accession IS NOT NULL "
             "AND document_type NOT IN ('mdna', 'xbrl')",
             company_id,
@@ -155,7 +155,7 @@ async def _periodic_filings(
     """The company's own 10-Qs and 10-Ks by accession, as the XBRL ingest
     attached them (an earlier CIK only up to this company's first period)."""
     rows = await conn.fetch(
-        "SELECT number, fiscal_year, fiscal_quarter FROM filings "
+        "SELECT number, fiscal_year, fiscal_quarter FROM core.filings "
         "WHERE company_id = $1 AND registry = 'SEC' AND NOT is_shell",
         company_id,
     )
@@ -166,7 +166,7 @@ async def _stored_accessions(
     conn: asyncpg.Connection, company_id: int, document_type: str
 ) -> set[str]:
     rows = await conn.fetch(
-        "SELECT accession FROM source_documents WHERE company_id = $1 "
+        "SELECT accession FROM docs.source_documents WHERE company_id = $1 "
         "AND document_type = $2 AND accession IS NOT NULL",
         company_id,
         document_type,
@@ -251,7 +251,7 @@ async def _earnings_dates(conn: asyncpg.Connection, company_id: int) -> list[dat
     # Any exhibit of an earnings filing: Netflix furnishes a letter, Tesla a
     # deck, where others furnish a release.
     rows = await conn.fetch(
-        "SELECT DISTINCT published_date FROM source_documents WHERE company_id = $1 "
+        "SELECT DISTINCT published_date FROM docs.source_documents WHERE company_id = $1 "
         "AND source = 'edgar' AND form_type LIKE '8-K%' ORDER BY 1",
         company_id,
     )
@@ -286,7 +286,7 @@ async def _period_ends(
 ) -> dict[tuple[int, int], date]:
     rows = await conn.fetch(
         "SELECT fiscal_year, fiscal_quarter, MAX(fiscal_period_end) AS period_end "
-        "FROM filings WHERE company_id = $1 AND NOT is_shell GROUP BY 1, 2",
+        "FROM core.filings WHERE company_id = $1 AND NOT is_shell GROUP BY 1, 2",
         company_id,
     )
     return {(r["fiscal_year"], r["fiscal_quarter"]): r["period_end"] for r in rows}
@@ -305,7 +305,7 @@ async def ingest_ir(
     known = {
         r["url"]: r["published_date"]
         for r in await conn.fetch(
-            "SELECT url, published_date FROM source_documents WHERE company_id = $1",
+            "SELECT url, published_date FROM docs.source_documents WHERE company_id = $1",
             company_id,
         )
     }
@@ -322,7 +322,7 @@ async def ingest_ir(
                 # The date rule changed or the feed did: a stored document
                 # keeps its bytes and takes the corrected date.
                 await conn.execute(
-                    "UPDATE source_documents SET published_date = $1, "
+                    "UPDATE docs.source_documents SET published_date = $1, "
                     "updated_at = CURRENT_TIMESTAMP WHERE company_id = $2 AND url = $3",
                     published,
                     company_id,
@@ -360,7 +360,7 @@ async def extract(
 ) -> tuple[int, int]:
     """Re-extract a company's documents; returns (documents, cells) written."""
     documents = await conn.fetch(
-        "SELECT id, url, sha256, content_type FROM source_documents "
+        "SELECT id, url, sha256, content_type FROM docs.source_documents "
         "WHERE company_id = $1 AND content_type = ANY($4::text[]) "
         "AND NOT is_image_only "
         "AND ($2 OR extracted_version IS DISTINCT FROM $3) ORDER BY id",
@@ -389,16 +389,17 @@ async def extract(
             continue
         async with conn.transaction():
             await conn.execute(
-                "DELETE FROM document_facts WHERE document_id = $1", doc["id"]
+                "DELETE FROM docs.document_facts WHERE document_id = $1", doc["id"]
             )
             if rows:
                 await conn.copy_records_to_table(
                     "document_facts",
+                    schema_name="docs",
                     records=[tuple(r[c] for c in DOCUMENT_FACTS.columns) for r in rows],
                     columns=DOCUMENT_FACTS.columns,
                 )
             await conn.execute(
-                "UPDATE source_documents SET extracted_version = $2 WHERE id = $1",
+                "UPDATE docs.source_documents SET extracted_version = $2 WHERE id = $1",
                 doc["id"],
                 PARSER_VERSION,
             )
@@ -441,7 +442,7 @@ async def _run(args: argparse.Namespace) -> int:
             ids = [
                 r["id"]
                 for r in await conn.fetch(
-                    "SELECT id FROM companies WHERE id > 0 ORDER BY id"
+                    "SELECT id FROM core.companies WHERE id > 0 ORDER BY id"
                 )
             ]
         sources: set[str] = args.sources if args.command == "ingest" else set()

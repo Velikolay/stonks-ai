@@ -21,7 +21,7 @@ WITH signed AS (
             PARTITION BY company_id, statement, normalized_label, axis, member
             ORDER BY fiscal_year
         ) AS previous_fiscal_year
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE NOT is_abstract
       AND value IS NOT NULL
       AND value <> 0
@@ -51,7 +51,7 @@ SELECT
     COUNT(DISTINCT weight) AS distinct_weights,
     array_agg(DISTINCT weight) AS weights,
     array_agg(DISTINCT concept) AS concepts
-FROM financial_facts_normalized
+FROM derived.financial_facts_normalized
 WHERE NOT is_duplicate
   AND weight IS NOT NULL
 GROUP BY company_id, statement, normalized_label

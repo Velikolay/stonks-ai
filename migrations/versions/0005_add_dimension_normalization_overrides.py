@@ -50,22 +50,24 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"],
-            ["companies.id"],
+            ["core.companies.id"],
             name="fk_dimension_normalization_overrides_company_id",
         ),
+        schema="config",
     )
 
     op.create_index(
         "ix_dimension_normalization_overrides_match",
         "dimension_normalization_overrides",
         ["company_id", "axis", "member", "member_label"],
+        schema="config",
     )
 
     # Create trigger to update updated_at timestamp
     op.execute(
         """
         CREATE TRIGGER update_dimension_normalization_overrides_updated_at
-        BEFORE UPDATE ON dimension_normalization_overrides
+        BEFORE UPDATE ON config.dimension_normalization_overrides
         FOR EACH ROW
         EXECUTE FUNCTION update_updated_at_column();
     """
@@ -136,9 +138,10 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"],
-            ["companies.id"],
+            ["core.companies.id"],
             name="fk_dimension_breakdown_overrides_company_id",
         ),
+        schema="config",
     )
 
     csv_path = migration_dir.parent / "data" / "dimension-breakdown-overrides.csv"
@@ -179,22 +182,24 @@ def upgrade() -> None:
             "parent_member",
             "members",
         ),
+        schema="derived",
     )
 
 
 def downgrade() -> None:
-    op.drop_table("dimension_breakdowns")
-    op.drop_table("dimension_breakdown_overrides")
+    op.drop_table("dimension_breakdowns", schema="derived")
+    op.drop_table("dimension_breakdown_overrides", schema="config")
 
     # Drop triggers
     op.execute(
-        "DROP TRIGGER IF EXISTS update_dimension_normalization_overrides_updated_at ON dimension_normalization_overrides"
+        "DROP TRIGGER IF EXISTS update_dimension_normalization_overrides_updated_at ON config.dimension_normalization_overrides"
     )
 
     op.drop_index(
         "ix_dimension_normalization_overrides_match",
         table_name="dimension_normalization_overrides",
+        schema="config",
     )
 
     # Drop dimension_normalization_overrides table
-    op.drop_table("dimension_normalization_overrides")
+    op.drop_table("dimension_normalization_overrides", schema="config")

@@ -35,7 +35,7 @@ WITH ranked AS (
            row_number() OVER (PARTITION BY company_id, form_type
                               ORDER BY fiscal_period_end DESC) AS last_n,
            count(*) OVER (PARTITION BY company_id, form_type) AS n
-    FROM filings
+    FROM core.filings
     WINDOW w AS (PARTITION BY company_id, form_type ORDER BY fiscal_period_end)
 )
 SELECT number FROM ranked

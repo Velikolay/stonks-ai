@@ -18,7 +18,7 @@
 -- which yearly_financials does not have yet.
 WITH breakdown_years AS (
     SELECT b.*, fy AS fiscal_year
-    FROM dimension_breakdowns b
+    FROM derived.dimension_breakdowns b
     CROSS JOIN LATERAL unnest(b.fiscal_years) AS fy
     WHERE b.source <> 'interim'
 ),
@@ -31,7 +31,7 @@ rounded AS (
             WHEN y.value % 1000 = 0 THEN 1000
             ELSE 1
         END AS rounding
-    FROM yearly_financials y
+    FROM derived.yearly_financials y
 ),
 checked AS (
     SELECT
@@ -88,7 +88,7 @@ LIMIT 50;
 \echo '--- Axes with 10-K years where no exact breakdown covers the line ---'
 WITH axis_years AS (
     SELECT company_id, statement, normalized_label, axis, fiscal_year
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE axis <> ''
       AND value IS NOT NULL
     GROUP BY company_id, statement, normalized_label, axis, fiscal_year
@@ -99,7 +99,7 @@ covered AS (
         a.*,
         EXISTS (
             SELECT 1
-            FROM dimension_breakdowns b
+            FROM derived.dimension_breakdowns b
             WHERE b.company_id = a.company_id
               AND b.statement = a.statement
               AND b.normalized_label = a.normalized_label
@@ -126,11 +126,11 @@ LIMIT 50;
 
 \echo '--- Override breakdowns that never add up in any 10-K ---'
 SELECT o.company_id, o.normalized_label, o.axis, o.parent_member, o.members
-FROM dimension_breakdown_overrides o
+FROM config.dimension_breakdown_overrides o
 WHERE cardinality(o.members) >= 2
   AND NOT EXISTS (
       SELECT 1
-      FROM dimension_breakdowns b
+      FROM derived.dimension_breakdowns b
       WHERE b.company_id = o.company_id
         AND (o.normalized_label IS NULL OR b.normalized_label = o.normalized_label)
         AND b.parent_member = o.parent_member
@@ -153,7 +153,7 @@ WITH parents AS (
         member,
         fiscal_year,
         MAX(value) AS value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE value IS NOT NULL
     GROUP BY company_id, statement, normalized_label, axis, member, fiscal_year
 ),
@@ -166,7 +166,7 @@ member_totals AS (
         fiscal_year,
         member,
         MAX(value) AS value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE axis <> '' AND value IS NOT NULL
     GROUP BY company_id, statement, normalized_label, axis, fiscal_year, member
 )
@@ -180,7 +180,7 @@ SELECT
     p.fiscal_year,
     p.value AS parent_value,
     round((100 * (1 - s.total / p.value))::numeric, 1) AS unallocated_pct
-FROM dimension_breakdowns b
+FROM derived.dimension_breakdowns b
 JOIN parents p
     ON p.company_id = b.company_id
     AND p.statement = b.statement
@@ -217,18 +217,18 @@ LIMIT 50;
 WITH layers AS (
     SELECT 'quarterly' AS granularity, company_id, statement, normalized_label,
            axis, member, period_end, value
-    FROM quarterly_financials
+    FROM derived.quarterly_financials
     WHERE value IS NOT NULL
     UNION ALL
     SELECT 'yearly', company_id, statement, normalized_label,
            axis, member, period_end, value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE value IS NOT NULL
 ),
 member_rows AS (
     SELECT b.company_id, b.statement, b.normalized_label, b.axis, b.parent_member,
            b.members, m.granularity, m.period_end, m.member, m.value
-    FROM dimension_breakdowns b
+    FROM derived.dimension_breakdowns b
     JOIN layers m
         ON m.company_id = b.company_id
         AND m.statement = b.statement
@@ -318,7 +318,7 @@ SELECT
     members,
     source,
     fiscal_years
-FROM dimension_breakdowns
+FROM derived.dimension_breakdowns
 ORDER BY company_id, statement, normalized_label, axis, parent_member, fiscal_years
 LIMIT 50;
 
@@ -331,7 +331,7 @@ LIMIT 50;
 WITH yearly AS (
     SELECT company_id, statement, normalized_label, axis, member, fiscal_year,
            MAX(value) AS value
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE value IS NOT NULL AND statement <> 'Balance Sheet'
     GROUP BY company_id, statement, normalized_label, axis, member, fiscal_year
 ),

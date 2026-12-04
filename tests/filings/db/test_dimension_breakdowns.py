@@ -35,17 +35,17 @@ Breakdown = Tuple[str, Tuple[str, ...], Tuple[int, ...], str]
 
 def _seed(conn: Connection, revenue: Dict[int, Dict[str, int]]) -> None:
     """Insert one company with a 10-K of segmented revenue per fiscal year."""
-    conn.execute(text("INSERT INTO companies (id, name) VALUES (1, 'Test Co')"))
+    conn.execute(text("INSERT INTO core.companies (id, name) VALUES (1, 'Test Co')"))
     conn.execute(
         text(
-            "INSERT INTO filing_entities (id, registry, number, status, company_id) "
+            "INSERT INTO core.filing_entities (id, registry, number, status, company_id) "
             "VALUES (1, 'SEC', '1', 'active', 1)"
         )
     )
     for year, members in revenue.items():
         conn.execute(
             text(
-                "INSERT INTO filings (id, company_id, filing_entity_id, registry, "
+                "INSERT INTO core.filings (id, company_id, filing_entity_id, registry, "
                 "number, form_type, filing_date, fiscal_period_end, fiscal_year, "
                 "fiscal_quarter) VALUES (:id, 1, 1, 'SEC', :number, '10-K', "
                 ":period_end, :period_end, :year, 4)"
@@ -60,7 +60,7 @@ def _seed(conn: Connection, revenue: Dict[int, Dict[str, int]]) -> None:
         for member, value in members.items():
             conn.execute(
                 text(
-                    "INSERT INTO financial_facts (filing_id, company_id, form_type, "
+                    "INSERT INTO sec.financial_facts (filing_id, company_id, form_type, "
                     "concept, label, is_abstract, value, unit, axis, member, "
                     "member_label, statement, period_end, period) VALUES (:filing, "
                     "1, '10-K', 'test:Revenue', 'Revenue', false, :value, 'usd', "
@@ -83,7 +83,7 @@ def _breakdowns(conn: Connection) -> List[Breakdown]:
     rows = conn.execute(
         text(
             "SELECT parent_member, members, fiscal_years, source "
-            "FROM dimension_breakdowns WHERE company_id = 1 "
+            "FROM derived.dimension_breakdowns WHERE company_id = 1 "
             "ORDER BY parent_member, members"
         )
     ).all()
@@ -172,7 +172,7 @@ def test_overrides_replace_inferred_breakdowns(
         _seed(conn, REVENUE)
         conn.execute(
             text(
-                "INSERT INTO dimension_breakdown_overrides (company_id, "
+                "INSERT INTO config.dimension_breakdown_overrides (company_id, "
                 "normalized_label, axis, parent_member, members) VALUES "
                 "(1, NULL, :axis, '', ARRAY['Services', 'Products']), "
                 "(1, 'Revenue', :axis, '', ARRAY['Services', 'iPhone', 'iPad']), "
@@ -226,19 +226,19 @@ def _mark_line_context(conn: Connection, lines: List[str]) -> None:
     """Store Products as one dimension and each line as Products plus itself."""
     conn.execute(
         text(
-            "INSERT INTO financial_fact_dimensions (fact_id, ordinal, axis, member, "
+            "INSERT INTO sec.financial_fact_dimensions (fact_id, ordinal, axis, member, "
             "member_label) SELECT id, 0, axis, member, member_label "
-            "FROM financial_facts WHERE member_label = 'Products'"
+            "FROM sec.financial_facts WHERE member_label = 'Products'"
         )
     )
     for line in lines:
         conn.execute(
             text(
-                "INSERT INTO financial_fact_dimensions (fact_id, ordinal, axis, "
+                "INSERT INTO sec.financial_fact_dimensions (fact_id, ordinal, axis, "
                 "member, member_label) SELECT id, 0, :axis, 'test:ProductsMember', "
-                "'Products' FROM financial_facts WHERE member_label = :line "
+                "'Products' FROM sec.financial_facts WHERE member_label = :line "
                 "UNION ALL SELECT id, 1, 'test:LineAxis', member, member_label "
-                "FROM financial_facts WHERE member_label = :line"
+                "FROM sec.financial_facts WHERE member_label = :line"
             ),
             {"axis": AXIS, "line": line},
         )
@@ -271,14 +271,14 @@ def test_axis_default_stays_on_the_flat_list(
         _seed(conn, REVENUE)
         conn.execute(
             text(
-                "INSERT INTO financial_fact_dimensions (fact_id, ordinal, axis, "
+                "INSERT INTO sec.financial_fact_dimensions (fact_id, ordinal, axis, "
                 "member, member_label, is_default) "
                 "SELECT id, 0, axis, member, member_label, false "
-                "FROM financial_facts WHERE member_label IN "
+                "FROM sec.financial_facts WHERE member_label IN "
                 "('Domestic', 'International') "
                 "UNION ALL SELECT id, 1, 'srt:ConsolidationItemsAxis', "
                 "'us-gaap:OperatingSegmentsMember', 'Operating segments', true "
-                "FROM financial_facts WHERE member_label IN "
+                "FROM sec.financial_facts WHERE member_label IN "
                 "('Domestic', 'International')"
             )
         )
@@ -301,13 +301,13 @@ def test_companion_on_every_member_stays_on_the_flat_list(
         _seed(conn, REVENUE)
         conn.execute(
             text(
-                "INSERT INTO financial_fact_dimensions (fact_id, ordinal, axis, "
+                "INSERT INTO sec.financial_fact_dimensions (fact_id, ordinal, axis, "
                 "member, member_label, is_default) "
                 "SELECT id, 0, 'srt:ProductOrServiceAxis', 'test:StreamingMember', "
-                "'Streaming', false FROM financial_facts WHERE member_label IN "
+                "'Streaming', false FROM sec.financial_facts WHERE member_label IN "
                 "('Domestic', 'International') "
                 "UNION ALL SELECT id, 1, axis, member, member_label, false "
-                "FROM financial_facts WHERE member_label IN "
+                "FROM sec.financial_facts WHERE member_label IN "
                 "('Domestic', 'International')"
             )
         )
