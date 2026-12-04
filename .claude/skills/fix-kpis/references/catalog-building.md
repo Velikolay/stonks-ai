@@ -15,7 +15,7 @@ Contents: [Process](#process) · [Brief for a researcher](#brief-for-a-researche
 1. **Evidence.** Dump every company's printed table labels:
    `.claude/skills/fix-kpis/scripts/label_evidence.sh <dir> <ids>`.
    Check which document types each company has stored
-   (`SELECT company_id, document_type, count(*) FROM source_documents GROUP BY 1,2`).
+   (`SELECT company_id, document_type, count(*) FROM docs.source_documents GROUP BY 1,2`).
    A company with no `mdna` documents is missing the 10-K/10-Q key-metrics
    text that many KPIs live in: `make documents-ingest COMPANY_IDS=<ids> SOURCES=mdna`
    before research, or plan it.

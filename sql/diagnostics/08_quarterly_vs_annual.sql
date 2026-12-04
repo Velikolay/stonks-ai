@@ -18,8 +18,8 @@ WITH quarters AS (
         SUM(q.value) AS quarterly_total,
         COUNT(*) AS quarter_count,
         array_agg(DISTINCT q.source_type) AS source_types
-    FROM quarterly_financials q
-    JOIN financial_facts_normalized ff ON ff.id = q.id
+    FROM derived.quarterly_financials q
+    JOIN derived.financial_facts_normalized ff ON ff.id = q.id
     WHERE NOT q.is_abstract
       AND q.value IS NOT NULL
       AND q.statement <> 'Balance Sheet'
@@ -42,7 +42,7 @@ SELECT
     q.quarterly_total,
     y.value - q.quarterly_total AS difference,
     q.source_types
-FROM yearly_financials y
+FROM derived.yearly_financials y
 JOIN quarters q
     USING (company_id, statement, normalized_label, axis, member, fiscal_year)
 WHERE NOT y.is_abstract
@@ -71,7 +71,7 @@ SELECT
     fiscal_year,
     COUNT(*) AS quarter_count,
     array_agg(fiscal_quarter ORDER BY fiscal_quarter) AS quarters
-FROM quarterly_financials
+FROM derived.quarterly_financials
 WHERE NOT is_abstract
   AND statement <> 'Balance Sheet'
 GROUP BY company_id, statement, normalized_label, axis, member, fiscal_year

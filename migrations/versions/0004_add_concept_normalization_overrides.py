@@ -53,44 +53,45 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["abstract_concept", "statement", "company_id"],
             [
-                "concept_normalization_overrides.concept",
-                "concept_normalization_overrides.statement",
-                "concept_normalization_overrides.company_id",
+                "config.concept_normalization_overrides.concept",
+                "config.concept_normalization_overrides.statement",
+                "config.concept_normalization_overrides.company_id",
             ],
             name="fk_concept_normalization_overrides_abstract_concept",
         ),
         sa.ForeignKeyConstraint(
             ["parent_concept", "statement", "company_id"],
             [
-                "concept_normalization_overrides.concept",
-                "concept_normalization_overrides.statement",
-                "concept_normalization_overrides.company_id",
+                "config.concept_normalization_overrides.concept",
+                "config.concept_normalization_overrides.statement",
+                "config.concept_normalization_overrides.company_id",
             ],
             name="fk_concept_normalization_overrides_parent_concept",
         ),
         sa.ForeignKeyConstraint(
             ["company_id"],
-            ["companies.id"],
+            ["core.companies.id"],
             name="fk_concept_normalization_overrides_company_id",
         ),
+        schema="config",
     )
 
     # Create indexes for parent_concept and abstract_concept
     op.execute(
         """
-        CREATE INDEX idx_concept_normalization_overrides_parent_concept ON concept_normalization_overrides (parent_concept, statement, company_id);
+        CREATE INDEX idx_concept_normalization_overrides_parent_concept ON config.concept_normalization_overrides (parent_concept, statement, company_id);
     """
     )
 
     op.execute(
         """
-        CREATE INDEX idx_concept_normalization_overrides_abstract_concept ON concept_normalization_overrides (abstract_concept, statement, company_id);
+        CREATE INDEX idx_concept_normalization_overrides_abstract_concept ON config.concept_normalization_overrides (abstract_concept, statement, company_id);
     """
     )
 
     op.execute(
         """
-        CREATE INDEX idx_concept_normalization_overrides_concept_statement ON concept_normalization_overrides (concept, statement);
+        CREATE INDEX idx_concept_normalization_overrides_concept_statement ON config.concept_normalization_overrides (concept, statement);
     """
     )
 
@@ -98,7 +99,7 @@ def upgrade() -> None:
     op.execute(
         """
         CREATE TRIGGER update_concept_normalization_overrides_updated_at
-        BEFORE UPDATE ON concept_normalization_overrides
+        BEFORE UPDATE ON config.concept_normalization_overrides
         FOR EACH ROW
         EXECUTE FUNCTION update_updated_at_column();
     """
@@ -171,19 +172,19 @@ def upgrade() -> None:
 def downgrade() -> None:
     # Drop triggers
     op.execute(
-        "DROP TRIGGER IF EXISTS update_concept_normalization_overrides_updated_at ON concept_normalization_overrides"
+        "DROP TRIGGER IF EXISTS update_concept_normalization_overrides_updated_at ON config.concept_normalization_overrides"
     )
 
     # Drop indexes for parent_concept and abstract_concept
     op.execute(
-        "DROP INDEX IF EXISTS idx_concept_normalization_overrides_parent_concept"
+        "DROP INDEX IF EXISTS config.idx_concept_normalization_overrides_parent_concept"
     )
     op.execute(
-        "DROP INDEX IF EXISTS idx_concept_normalization_overrides_abstract_concept"
+        "DROP INDEX IF EXISTS config.idx_concept_normalization_overrides_abstract_concept"
     )
     op.execute(
-        "DROP INDEX IF EXISTS idx_concept_normalization_overrides_concept_statement"
+        "DROP INDEX IF EXISTS config.idx_concept_normalization_overrides_concept_statement"
     )
 
     # Drop concept_normalization_overrides table
-    op.drop_table("concept_normalization_overrides")
+    op.drop_table("concept_normalization_overrides", schema="config")

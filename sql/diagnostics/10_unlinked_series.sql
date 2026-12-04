@@ -26,13 +26,13 @@ WITH series AS (
         MAX(fiscal_year) AS last_year,
         COUNT(*) AS years,
         array_agg(DISTINCT concept) AS concepts
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE NOT is_abstract
     GROUP BY company_id, statement, normalized_label, axis, member
 ),
 company_span AS (
     SELECT company_id, MAX(fiscal_year) AS latest_year
-    FROM yearly_financials
+    FROM derived.yearly_financials
     GROUP BY company_id
 )
 SELECT
@@ -94,13 +94,13 @@ WITH base AS (
         ff.comparative_value,
         ff.period_end,
         ff.comparative_period_end
-    FROM financial_facts ff
+    FROM sec.financial_facts ff
     WHERE ff.axis = ''
       AND NOT ff.is_abstract
-      AND ff.filing_id NOT IN (SELECT id FROM filings WHERE is_shell)
+      AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
       AND NOT EXISTS (
           SELECT 1
-          FROM financial_facts_overridden ffo
+          FROM derived.financial_facts_overridden ffo
           WHERE ffo.id = ff.id
             AND ffo.company_id = ff.company_id
       )
@@ -114,13 +114,13 @@ WITH base AS (
         ff.comparative_value,
         ff.period_end,
         ff.comparative_period_end
-    FROM financial_facts ff
-    JOIN financial_facts_overridden ffo
+    FROM sec.financial_facts ff
+    JOIN derived.financial_facts_overridden ffo
         ON ffo.id = ff.id
         AND ffo.company_id = ff.company_id
     WHERE COALESCE(ffo.axis, ff.axis) = ''
       AND NOT ff.is_abstract
-      AND ff.filing_id NOT IN (SELECT id FROM filings WHERE is_shell)
+      AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
 ),
 bridge AS (
     SELECT *
@@ -136,7 +136,7 @@ labels AS (
         statement,
         concept,
         normalized_label
-    FROM financial_facts_normalized
+    FROM derived.financial_facts_normalized
     WHERE NOT is_duplicate
       AND axis = ''
     ORDER BY company_id, statement, concept, period_end DESC, normalized_label
@@ -218,8 +218,8 @@ WITH slots AS (
         f.normalized_label,
         MIN(f.period_end) AS first_period,
         MAX(f.period_end) AS last_period
-    FROM financial_facts_normalized f
-    JOIN financial_facts_normalized p ON p.id = f.parent_id
+    FROM derived.financial_facts_normalized f
+    JOIN derived.financial_facts_normalized p ON p.id = f.parent_id
     WHERE NOT f.is_duplicate
       AND NOT f.is_abstract
       AND f.axis = ''
@@ -299,10 +299,10 @@ WITH dims AS (
         MIN(ff.period_end) AS first_period,
         MAX(ff.period_end) AS last_period,
         COUNT(*) AS facts
-    FROM financial_facts ff
+    FROM sec.financial_facts ff
     WHERE ff.axis <> ''
       AND ff.form_type IN ('10-K', '20-F')
-      AND ff.filing_id NOT IN (SELECT id FROM filings WHERE is_shell)
+      AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
     GROUP BY ff.company_id, ff.statement, ff.axis, ff.member, ff.member_label
 ),
 labeled AS (
@@ -311,7 +311,7 @@ labeled AS (
         COALESCE(
             (
                 SELECT MAX(dn.normalized_member_label)
-                FROM dimension_normalization dn
+                FROM derived.dimension_normalization dn
                 WHERE dn.company_id = d.company_id
                   AND dn.statement = d.statement
                   AND dn.axis = d.axis

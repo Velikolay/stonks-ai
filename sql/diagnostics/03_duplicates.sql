@@ -13,7 +13,7 @@ SELECT
     period_end,
     COUNT(*) AS duplicate_rows,
     array_agg(DISTINCT concept) AS concepts
-FROM financial_facts_normalized
+FROM derived.financial_facts_normalized
 WHERE is_duplicate
 GROUP BY company_id, statement, normalized_label, axis, member, period_end
 ORDER BY duplicate_rows DESC, company_id, statement, normalized_label
@@ -30,7 +30,7 @@ WITH segments AS (
         concept,
         MIN(period_end) AS first_period,
         MAX(period_end) AS last_period
-    FROM financial_facts_normalized
+    FROM derived.financial_facts_normalized
     WHERE NOT is_duplicate
       AND NOT is_abstract
     GROUP BY company_id, statement, normalized_label, axis, member, concept
@@ -61,7 +61,7 @@ SELECT
     member,
     COUNT(DISTINCT normalized_label) AS label_count,
     array_agg(DISTINCT normalized_label) AS labels
-FROM financial_facts_normalized
+FROM derived.financial_facts_normalized
 WHERE NOT is_duplicate
 GROUP BY company_id, statement, concept, axis, member
 HAVING COUNT(DISTINCT normalized_label) > 1

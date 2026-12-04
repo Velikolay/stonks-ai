@@ -8,7 +8,7 @@
 -- where no EDGAR release was filed within 100 days after its period end.
 WITH first_release AS (
     SELECT company_id, MIN(published_date) AS first_published
-    FROM source_documents
+    FROM docs.source_documents
     WHERE source = 'edgar' AND document_type IN ('release', 'letter')
     GROUP BY company_id
 )
@@ -18,14 +18,14 @@ SELECT
     f.fiscal_quarter,
     f.form_type,
     f.fiscal_period_end
-FROM filings f
+FROM core.filings f
 JOIN first_release r ON r.company_id = f.company_id
 WHERE f.form_type IN ('10-K', '10-Q', '20-F')
   AND NOT f.is_shell
   AND f.fiscal_period_end >= r.first_published - INTERVAL '100 days'
   AND NOT EXISTS (
       SELECT 1
-      FROM source_documents d
+      FROM docs.source_documents d
       WHERE d.company_id = f.company_id
         AND d.source = 'edgar'
         AND d.document_type IN ('release', 'letter')
@@ -48,7 +48,7 @@ SELECT
     COUNT(*) AS documents,
     MIN(published_date) AS first_published,
     MAX(published_date) AS last_published
-FROM source_documents
+FROM docs.source_documents
 WHERE (content_type IN ('html', 'xlsx', 'text', 'json')
        AND extracted_version IS NULL)
    OR is_image_only
@@ -68,8 +68,8 @@ WITH labels AS (
         MAX(d.published_date) AS last_published,
         MIN(f.row_path) AS sample_path,
         MIN(f.unit) AS sample_unit
-    FROM document_facts f
-    JOIN source_documents d ON d.id = f.document_id
+    FROM docs.document_facts f
+    JOIN docs.source_documents d ON d.id = f.document_id
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
       AND length(f.row_label) BETWEEN 3 AND 120
@@ -80,7 +80,7 @@ FROM labels l
 WHERE l.documents >= 3
   AND NOT EXISTS (
       SELECT 1
-      FROM kpi_mappings m
+      FROM config.kpi_mappings m
       WHERE m.company_id IN (0, l.company_id)
         AND btrim(l.row_label) ~* ('^(' || m.row_pattern || ')$')
   )
@@ -99,9 +99,9 @@ SELECT
     f.column_header,
     COUNT(*) AS cells,
     MIN(d.url) AS sample_url
-FROM document_facts f
-JOIN source_documents d ON d.id = f.document_id
-JOIN kpi_mappings m
+FROM docs.document_facts f
+JOIN docs.source_documents d ON d.id = f.document_id
+JOIN config.kpi_mappings m
   ON m.company_id IN (0, f.company_id)
  AND m.kpi <> 'ignore'
  AND btrim(f.row_label) ~* ('^(' || m.row_pattern || ')$')
@@ -112,7 +112,7 @@ JOIN kpi_mappings m
 -- The company's definition, else the global one.
 JOIN LATERAL (
     SELECT d2.unit
-    FROM kpi_definitions d2
+    FROM config.kpi_definitions d2
     WHERE d2.kpi = m.kpi AND d2.company_id IN (0, f.company_id)
     ORDER BY d2.company_id DESC
     LIMIT 1
@@ -124,7 +124,7 @@ WHERE f.value IS NOT NULL
   -- A period that had not ended at publication is dropped on purpose.
   AND (f.period_end IS NULL OR f.period_end <= d.published_date)
   AND NOT EXISTS (
-      SELECT 1 FROM kpi_facts_normalized k WHERE k.document_fact_id = f.id
+      SELECT 1 FROM derived.kpi_facts_normalized k WHERE k.document_fact_id = f.id
   )
 GROUP BY f.company_id, m.kpi, f.column_header
 ORDER BY f.company_id, cells DESC
@@ -136,7 +136,7 @@ WITH series AS (
         company_id, kpi, axis, member,
         MIN(fiscal_year * 4 + fiscal_quarter - 1) AS first_q,
         MAX(fiscal_year * 4 + fiscal_quarter - 1) AS last_q
-    FROM quarterly_kpis
+    FROM derived.quarterly_kpis
     GROUP BY company_id, kpi, axis, member
 )
 SELECT
@@ -150,7 +150,7 @@ FROM series s
 CROSS JOIN LATERAL generate_series(s.first_q, s.last_q) AS q(n)
 WHERE NOT EXISTS (
     SELECT 1
-    FROM quarterly_kpis k
+    FROM derived.quarterly_kpis k
     WHERE k.company_id = s.company_id
       AND k.kpi = s.kpi
       AND k.axis = s.axis
@@ -169,7 +169,7 @@ WITH series AS (
         company_id, kpi, axis, member,
         MIN(fiscal_year * 2 + fiscal_half - 1) AS first_h,
         MAX(fiscal_year * 2 + fiscal_half - 1) AS last_h
-    FROM half_yearly_kpis
+    FROM derived.half_yearly_kpis
     GROUP BY company_id, kpi, axis, member
 )
 SELECT
@@ -183,7 +183,7 @@ FROM series s
 CROSS JOIN LATERAL generate_series(s.first_h, s.last_h) AS h(n)
 WHERE NOT EXISTS (
     SELECT 1
-    FROM half_yearly_kpis k
+    FROM derived.half_yearly_kpis k
     WHERE k.company_id = s.company_id
       AND k.kpi = s.kpi
       AND k.axis = s.axis
@@ -197,14 +197,14 @@ LIMIT 200;
 WITH series AS (
     SELECT company_id, kpi, axis, member,
            MIN(fiscal_year) AS first_year, MAX(fiscal_year) AS last_year
-    FROM yearly_kpis
+    FROM derived.yearly_kpis
     GROUP BY company_id, kpi, axis, member
 )
 SELECT s.company_id, s.kpi, s.axis, s.member, y.fiscal_year
 FROM series s
 CROSS JOIN LATERAL generate_series(s.first_year, s.last_year) AS y(fiscal_year)
 WHERE NOT EXISTS (
-    SELECT 1 FROM yearly_kpis k
+    SELECT 1 FROM derived.yearly_kpis k
     WHERE k.company_id = s.company_id AND k.kpi = s.kpi AND k.axis = s.axis
       AND k.member = s.member AND k.fiscal_year = y.fiscal_year
 )
@@ -230,8 +230,8 @@ SELECT
     k.source_url AS kept_url,
     d.source_url AS other_url,
     d.source_quote AS other_quote
-FROM kpi_facts_normalized d
-JOIN kpi_facts_normalized k
+FROM derived.kpi_facts_normalized d
+JOIN derived.kpi_facts_normalized k
   ON k.company_id = d.company_id
  AND k.kpi = d.kpi
  AND k.axis = d.axis
@@ -259,11 +259,11 @@ SELECT
     q.value AS xbrl_value,
     k.source_type,
     k.source_url
-FROM quarterly_kpis k
+FROM derived.quarterly_kpis k
 -- The company's definition, else the global one: both would list a row twice.
 JOIN LATERAL (
     SELECT d.anchor_label
-    FROM kpi_definitions d
+    FROM config.kpi_definitions d
     WHERE d.kpi = k.kpi AND d.company_id IN (0, k.company_id)
     ORDER BY d.company_id DESC
     LIMIT 1
@@ -286,7 +286,7 @@ JOIN LATERAL (
                     )
                 )
             )
-            FROM quarterly_financials n
+            FROM derived.quarterly_financials n
             WHERE n.company_id = k.company_id
               AND n.statement = 'Income Statement'
               AND n.axis = ''
@@ -296,7 +296,7 @@ JOIN LATERAL (
         ) END,
         (
             SELECT a.value
-            FROM quarterly_financials a
+            FROM derived.quarterly_financials a
             WHERE a.company_id = k.company_id
               AND a.statement = 'Income Statement'
               AND a.normalized_label = def.anchor_label
@@ -323,14 +323,14 @@ SELECT
     y.value AS year_value,
     SUM(q.value) AS quarters_sum,
     COUNT(*) AS quarters
-FROM yearly_kpis y
-JOIN kpi_facts_normalized f
+FROM derived.yearly_kpis y
+JOIN derived.kpi_facts_normalized f
   ON f.company_id = y.company_id AND f.kpi = y.kpi AND NOT f.is_duplicate
  AND f.aggregation = 'flow' AND f.fiscal_year = y.fiscal_year
  -- The year's own print; a trailing twelve months closes another quarter.
  AND f.fiscal_quarter = 4
  AND f.period_months = 12 AND f.axis = y.axis AND f.member = y.member
-JOIN quarterly_kpis q
+JOIN derived.quarterly_kpis q
   ON q.company_id = y.company_id AND q.kpi = y.kpi AND q.axis = y.axis
  AND q.member = y.member AND q.fiscal_year = y.fiscal_year
 WHERE y.source_type = 'reported'
@@ -349,7 +349,7 @@ WITH ordered AS (
         source_url,
         LAG(value) OVER w AS previous_value,
         LEAD(value) OVER w AS next_value
-    FROM quarterly_kpis
+    FROM derived.quarterly_kpis
     WINDOW w AS (
         PARTITION BY company_id, kpi, axis, member
         ORDER BY fiscal_year, fiscal_quarter
@@ -370,7 +370,7 @@ LIMIT 200;
 -- status to accepted after checking the quote at its source_url, or rejected.
 SELECT company_id, kpi, kind, fiscal_year, fiscal_quarter, value, low, high,
        issued_date, method, source_url, quote
-FROM kpi_extracted_facts
+FROM config.kpi_extracted_facts
 WHERE status = 'proposed'
 ORDER BY company_id, kpi, fiscal_year, fiscal_quarter
 LIMIT 200;
@@ -379,7 +379,7 @@ LIMIT 200;
 -- Accepted guidance for a period that has ended, with no actual to compare.
 SELECT company_id, kpi, fiscal_year, fiscal_quarter, issued_date, low, high,
        point, source_url
-FROM kpi_guidance
+FROM derived.kpi_guidance
 WHERE actual IS NULL
   AND issued_date < CURRENT_DATE - INTERVAL '120 days'
 ORDER BY company_id, kpi, fiscal_year, fiscal_quarter

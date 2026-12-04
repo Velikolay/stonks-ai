@@ -12,7 +12,7 @@ WITH span AS (
         MIN(fiscal_year) AS first_year,
         MAX(fiscal_year) AS last_year,
         COUNT(*) AS years
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE NOT is_abstract
     GROUP BY company_id, statement, normalized_label, axis, member
 )
@@ -28,7 +28,7 @@ CROSS JOIN LATERAL generate_series(s.first_year, s.last_year) AS y(fiscal_year)
 WHERE s.years > 1
   AND NOT EXISTS (
       SELECT 1
-      FROM yearly_financials yf
+      FROM derived.yearly_financials yf
       WHERE yf.company_id = s.company_id
         AND yf.statement = s.statement
         AND yf.normalized_label = s.normalized_label
@@ -48,7 +48,7 @@ WITH indexed AS (
         axis,
         member,
         fiscal_year * 4 + fiscal_quarter - 1 AS quarter_index
-    FROM quarterly_financials
+    FROM derived.quarterly_financials
     WHERE NOT is_abstract
 ),
 span AS (

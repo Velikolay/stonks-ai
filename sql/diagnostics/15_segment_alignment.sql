@@ -18,7 +18,7 @@
 -- authorities reuse member names without being the segment cut.
 WITH dimmed AS (
     SELECT DISTINCT company_id, normalized_label, axis, member
-    FROM yearly_financials
+    FROM derived.yearly_financials
     WHERE statement = 'Income Statement' AND axis <> '' AND member <> ''
       AND (
           axis IN ('Product', 'Geographical', 'Business Segment')
@@ -56,7 +56,7 @@ LIMIT 50;
 -- before unallocated costs (expected; explain it).
 WITH revenue_axes AS (
     SELECT DISTINCT company_id, axis
-    FROM dimension_breakdowns
+    FROM derived.dimension_breakdowns
     WHERE statement = 'Income Statement' AND normalized_label = 'Revenue'
       AND parent_member = ''
       AND (
@@ -70,7 +70,7 @@ lines AS (
            COUNT(DISTINCT y.fiscal_year) AS years,
            MIN(y.fiscal_year) AS first_year,
            MAX(y.fiscal_year) AS last_year
-    FROM yearly_financials y
+    FROM derived.yearly_financials y
     JOIN revenue_axes ra ON ra.company_id = y.company_id AND ra.axis = y.axis
     WHERE y.statement = 'Income Statement'
       AND y.normalized_label IN (
@@ -84,7 +84,7 @@ lines AS (
 SELECT l.*
 FROM lines l
 WHERE NOT EXISTS (
-    SELECT 1 FROM dimension_breakdowns b
+    SELECT 1 FROM derived.dimension_breakdowns b
     WHERE b.company_id = l.company_id
       AND b.statement = 'Income Statement'
       AND b.normalized_label = l.normalized_label
@@ -107,7 +107,7 @@ SELECT
     COUNT(*) AS rows,
     MIN(fiscal_year) AS first_year,
     MAX(fiscal_year) AS last_year
-FROM yearly_financials
+FROM derived.yearly_financials
 WHERE statement = 'Income Statement'
   AND axis ILIKE '%ConsolidationItemsAxis'
   AND member ~* '^operating segments? - '
@@ -127,7 +127,7 @@ WITH sets AS (
     SELECT company_id, statement, normalized_label, axis, members, fiscal_years,
            (SELECT MIN(y) FROM unnest(fiscal_years) AS y) AS first_year,
            (SELECT MAX(y) FROM unnest(fiscal_years) AS y) AS last_year
-    FROM dimension_breakdowns
+    FROM derived.dimension_breakdowns
     WHERE parent_member = '' AND cardinality(fiscal_years) > 0
 ),
 latest AS (
@@ -175,7 +175,7 @@ LIMIT 50;
 -- cut's member).
 WITH coordinates AS (
     SELECT d.fact_id, d.axis, d.member
-    FROM financial_fact_dimensions d
+    FROM sec.financial_fact_dimensions d
     WHERE NOT d.is_default
       AND d.axis ~* 'ProductOrService|Geographical|BusinessSegments|SegmentsAxis|GeographicalAreas|ProductsAndServices'
 ),
@@ -183,14 +183,14 @@ two_way AS (
     SELECT ff.id, ff.company_id, ff.filing_id, ff.concept, ff.axis AS stored_axis,
            other.axis AS other_axis, other.member AS other_member,
            ff.period_end, ff.period, ff.value
-    FROM financial_facts ff
+    FROM sec.financial_facts ff
     JOIN coordinates mine ON mine.fact_id = ff.id AND mine.axis = ff.axis
     JOIN coordinates other ON other.fact_id = ff.id AND other.axis <> ff.axis
     WHERE ff.statement = 'Income Statement'
       AND ff.concept ~* 'revenue|sales'
       AND ff.value IS NOT NULL
-      AND ff.filing_id NOT IN (SELECT id FROM filings WHERE is_shell)
-      AND (SELECT COUNT(*) FROM financial_fact_dimensions x
+      AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
+      AND (SELECT COUNT(*) FROM sec.financial_fact_dimensions x
            WHERE x.fact_id = ff.id AND NOT x.is_default) = 2
 )
 SELECT
@@ -199,7 +199,7 @@ SELECT
     t.other_axis,
     COUNT(*) AS facts,
     COUNT(*) FILTER (WHERE EXISTS (
-        SELECT 1 FROM financial_facts twin
+        SELECT 1 FROM sec.financial_facts twin
         WHERE twin.filing_id = t.filing_id
           AND twin.axis = t.other_axis
           AND twin.period_end = t.period_end

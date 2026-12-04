@@ -28,6 +28,7 @@ from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from filings.db import _to_async_url
+from filings.pg_schemas import qualified, reflect
 
 logger = logging.getLogger(__name__)
 
@@ -573,7 +574,7 @@ async def _sync_concept(conn: AsyncConnection, table: Table, rows: List[dict]) -
     if links:
         await conn.execute(
             sa_text(
-                f"UPDATE {CONCEPT_TABLE} SET parent_concept = :parent_concept, "
+                f"UPDATE {qualified(CONCEPT_TABLE)} SET parent_concept = :parent_concept, "
                 "abstract_concept = :abstract_concept "
                 "WHERE company_id = :key_company_id AND concept = :key_concept "
                 "AND statement = :key_statement"
@@ -593,9 +594,9 @@ async def _reset_sequence(conn: AsyncConnection, table_name: str) -> None:
     """Move the id sequence past any explicitly inserted ids."""
     await conn.execute(
         sa_text(
-            f"SELECT setval(pg_get_serial_sequence('{table_name}', 'id'), "
+            f"SELECT setval(pg_get_serial_sequence('{qualified(table_name)}', 'id'), "
             "COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) "
-            f"FROM {table_name}"
+            f"FROM {qualified(table_name)}"
         )
     )
 
@@ -627,17 +628,17 @@ async def seed(tables: Sequence[str], dry_run: bool) -> None:
         async with engine.begin() as conn:
             metadata = MetaData()
             names = ["companies"] + [table_name for table_name, _ in parsed.values()]
-            await conn.run_sync(
-                lambda sync_conn: metadata.reflect(bind=sync_conn, only=names)
+            reflected = await conn.run_sync(
+                lambda sync_conn: reflect(sync_conn, metadata, only=names)
             )
-            known = await _known_company_ids(conn, metadata.tables["companies"])
+            known = await _known_company_ids(conn, reflected["companies"])
 
             for name, (table_name, rows) in parsed.items():
-                table = metadata.tables[table_name]
+                table = reflected[table_name]
                 rows = _filter_known_companies(rows, known, table_name)
 
                 existing = await conn.execute(
-                    sa_text(f"SELECT COUNT(*) FROM {table_name}")
+                    sa_text(f"SELECT COUNT(*) FROM {qualified(table_name)}")
                 )
                 current = existing.scalar_one()
 

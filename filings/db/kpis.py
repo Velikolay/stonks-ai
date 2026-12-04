@@ -4,15 +4,17 @@ from __future__ import annotations
 
 from typing import Any, Optional
 
-from sqlalchemy import MetaData, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from ..pg_schemas import Reflected, qualified
 
 _PERIOD_COLUMNS = (
     "kpi, label, category, unit, axis, member, value, period_end, fiscal_year, "
     "{quarter} source_type, source_url, source_quote, "
     # The company's definition, else the global one: how the KPI adds up
     # decides how a reader should see it (a flow as bars, a balance as a line).
-    "(SELECT d.aggregation FROM kpi_definitions d WHERE d.kpi = k.kpi "
+    "(SELECT d.aggregation FROM config.kpi_definitions d WHERE d.kpi = k.kpi "
     "AND d.company_id IN (0, k.company_id) ORDER BY d.company_id DESC LIMIT 1"
     ") AS aggregation"
 )
@@ -27,7 +29,7 @@ _PERIOD_OF: dict[str, Optional[str]] = {
 class KpisOperationsAsync:
     """``quarterly_kpis``, ``yearly_kpis`` and ``kpi_guidance`` for one company."""
 
-    def __init__(self, engine: AsyncEngine, metadata: MetaData):
+    def __init__(self, engine: AsyncEngine, metadata: Reflected):
         self.engine = engine
         self.metadata = metadata
 
@@ -43,7 +45,7 @@ class KpisOperationsAsync:
         if granularity not in _PERIOD_OF:
             # The table name is formatted into the SQL, so only a known one.
             raise ValueError(f"granularity must be one of {sorted(_PERIOD_OF)}")
-        table = f"{granularity}_kpis"
+        table = qualified(f"{granularity}_kpis")
         period = _PERIOD_OF[granularity]
         quarter = f"{period}," if period else ""
         clauses = ["company_id = :company_id"]
@@ -74,7 +76,7 @@ class KpisOperationsAsync:
         sql = (
             "SELECT kpi, label, unit, axis, member, fiscal_year, fiscal_quarter, "
             "issued_date, low, high, point, actual, is_latest, source, source_url, "
-            "source_quote FROM kpi_guidance WHERE company_id = :company_id"
+            "source_quote FROM derived.kpi_guidance WHERE company_id = :company_id"
         )
         params: dict[str, Any] = {"company_id": company_id}
         if kpi:

@@ -57,7 +57,7 @@ async def load(
 ) -> pl.DataFrame:
     """Load ``table`` for one company, or whole when ``company_id`` is None."""
     columns = ", ".join(f'"{c}"' for c in table.columns)
-    sql = f"SELECT {columns} FROM {table.name}"
+    sql = f"SELECT {columns} FROM {table.qualified}"
     clauses = []
     args: list[Any] = []
     if company_id is not None and table.company_column:
@@ -110,10 +110,13 @@ async def replace_company_rows(
     """
     frame = frame.select(table.columns)
     await conn.execute(
-        f"DELETE FROM {table.name} WHERE {table.company_column} = $1", company_id
+        f"DELETE FROM {table.qualified} WHERE {table.company_column} = $1", company_id
     )
     if frame.height:
         await conn.copy_records_to_table(
-            table.name, records=_records(frame), columns=table.columns
+            table.name,
+            schema_name=table.schema_name,
+            records=_records(frame),
+            columns=table.columns,
         )
     return frame.height

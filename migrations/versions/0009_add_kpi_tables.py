@@ -50,6 +50,21 @@ def _timestamps() -> list[sa.Column]:
     ]
 
 
+#: The schema of each table here (see filings/pg_schemas.py).
+_SCHEMA = {
+    "source_documents": "docs",
+    "document_facts": "docs",
+    "kpi_definitions": "config",
+    "kpi_mappings": "config",
+    "kpi_extracted_facts": "config",
+    "kpi_facts_normalized": "derived",
+    "quarterly_kpis": "derived",
+    "yearly_kpis": "derived",
+    "half_yearly_kpis": "derived",
+    "kpi_guidance": "derived",
+}
+
+
 def upgrade() -> None:
     op.create_table(
         "source_documents",
@@ -76,15 +91,19 @@ def upgrade() -> None:
         *_timestamps(),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
-            ["company_id"], ["companies.id"], name="fk_source_documents_company_id"
+            ["company_id"], ["core.companies.id"], name="fk_source_documents_company_id"
         ),
         sa.UniqueConstraint("company_id", "url", name="uq_source_documents_url"),
         sa.CheckConstraint(
             "source IN ('edgar', 'ir')", name="ck_source_documents_source"
         ),
+        schema="docs",
     )
     op.create_index(
-        "ix_source_documents_company_id", "source_documents", ["company_id"]
+        "ix_source_documents_company_id",
+        "source_documents",
+        ["company_id"],
+        schema="docs",
     )
 
     op.create_table(
@@ -112,13 +131,21 @@ def upgrade() -> None:
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["document_id"],
-            ["source_documents.id"],
+            ["docs.source_documents.id"],
             name="fk_document_facts_document_id",
             ondelete="CASCADE",
         ),
+        schema="docs",
     )
-    op.create_index("ix_document_facts_company_id", "document_facts", ["company_id"])
-    op.create_index("ix_document_facts_document_id", "document_facts", ["document_id"])
+    op.create_index(
+        "ix_document_facts_company_id", "document_facts", ["company_id"], schema="docs"
+    )
+    op.create_index(
+        "ix_document_facts_document_id",
+        "document_facts",
+        ["document_id"],
+        schema="docs",
+    )
 
     op.create_table(
         "kpi_definitions",
@@ -134,7 +161,7 @@ def upgrade() -> None:
         sa.Column("quote_pattern", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("company_id", "kpi"),
         sa.ForeignKeyConstraint(
-            ["company_id"], ["companies.id"], name="fk_kpi_definitions_company_id"
+            ["company_id"], ["core.companies.id"], name="fk_kpi_definitions_company_id"
         ),
         sa.CheckConstraint(
             "aggregation IN ('flow', 'stock', 'rate', 'average')",
@@ -145,6 +172,7 @@ def upgrade() -> None:
             "'anchor')",
             name="ck_kpi_definitions_category",
         ),
+        schema="config",
     )
 
     op.create_table(
@@ -166,11 +194,12 @@ def upgrade() -> None:
         sa.Column("column_kind", sa.String(), nullable=False, server_default="period"),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
-            ["company_id"], ["companies.id"], name="fk_kpi_mappings_company_id"
+            ["company_id"], ["core.companies.id"], name="fk_kpi_mappings_company_id"
         ),
         sa.CheckConstraint(
             "column_kind IN ('period', 'yoy')", name="ck_kpi_mappings_column_kind"
         ),
+        schema="config",
     )
 
     op.create_table(
@@ -195,7 +224,9 @@ def upgrade() -> None:
         sa.Column("period_months", sa.Integer(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
-            ["company_id"], ["companies.id"], name="fk_kpi_extracted_facts_company_id"
+            ["company_id"],
+            ["core.companies.id"],
+            name="fk_kpi_extracted_facts_company_id",
         ),
         sa.CheckConstraint(
             "kind IN ('actual', 'guidance')", name="ck_kpi_extracted_facts_kind"
@@ -204,13 +235,14 @@ def upgrade() -> None:
             "status IN ('accepted', 'proposed', 'rejected')",
             name="ck_kpi_extracted_facts_status",
         ),
+        schema="config",
     )
 
     for table in ("source_documents", "kpi_definitions", "kpi_mappings"):
         op.execute(
             f"""
             CREATE TRIGGER update_{table}_updated_at
-            BEFORE UPDATE ON {table}
+            BEFORE UPDATE ON {_SCHEMA[table]}.{table}
             FOR EACH ROW
             EXECUTE FUNCTION update_updated_at_column();
             """
@@ -242,9 +274,13 @@ def upgrade() -> None:
         sa.Column("source_quote", sa.String(), nullable=False),
         sa.Column("is_duplicate", sa.Boolean(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
+        schema="derived",
     )
     op.create_index(
-        "ix_kpi_facts_normalized_company_id", "kpi_facts_normalized", ["company_id"]
+        "ix_kpi_facts_normalized_company_id",
+        "kpi_facts_normalized",
+        ["company_id"],
+        schema="derived",
     )
 
     for name, period in (
@@ -274,8 +310,10 @@ def upgrade() -> None:
             sa.Column("source_quote", sa.String(), nullable=False),
             sa.PrimaryKeyConstraint("id"),
         ]
-        op.create_table(name, *columns)
-        op.create_index(f"ix_{name}_company_id", name, ["company_id"])
+        op.create_table(name, *columns, schema=_SCHEMA[name])
+        op.create_index(
+            f"ix_{name}_company_id", name, ["company_id"], schema=_SCHEMA[name]
+        )
 
     op.create_table(
         "kpi_guidance",
@@ -298,8 +336,11 @@ def upgrade() -> None:
         sa.Column("source_quote", sa.String(), nullable=False),
         sa.Column("source", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
+        schema="derived",
     )
-    op.create_index("ix_kpi_guidance_company_id", "kpi_guidance", ["company_id"])
+    op.create_index(
+        "ix_kpi_guidance_company_id", "kpi_guidance", ["company_id"], schema="derived"
+    )
 
 
 def downgrade() -> None:
@@ -310,9 +351,12 @@ def downgrade() -> None:
         "quarterly_kpis",
         "kpi_facts_normalized",
     ):
-        op.drop_table(table)
+        op.drop_table(table, schema=_SCHEMA[table])
     for table in ("source_documents", "kpi_definitions", "kpi_mappings"):
-        op.execute(f"DROP TRIGGER IF EXISTS update_{table}_updated_at ON {table}")
+        op.execute(
+            f"DROP TRIGGER IF EXISTS update_{table}_updated_at "
+            f"ON {_SCHEMA[table]}.{table}"
+        )
     for table in (
         "kpi_extracted_facts",
         "kpi_mappings",
@@ -320,4 +364,4 @@ def downgrade() -> None:
         "document_facts",
         "source_documents",
     ):
-        op.drop_table(table)
+        op.drop_table(table, schema=_SCHEMA[table])

@@ -61,6 +61,28 @@ environment or `.env`, and so does `make diagnose COMPANY_IDS=...`. The
 environment and otherwise default to
 `postgresql://rag_user:rag_password@localhost:5432/rag_db`.
 
+### Where tables live
+
+One database, `rag_db`, holds both pipelines. Its tables are in a schema per
+layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
+
+| Schema | Tables | Rule |
+| --- | --- | --- |
+| `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share |
+| `sec` | `financial_facts`, `financial_fact_dimensions` | Raw XBRL; never edited |
+| `docs` | `source_documents`, `document_facts` | Raw documents and their table cells |
+| `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_extracted_facts` | Replaced from `migrations/data/*.csv` by `make overrides-load` |
+| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables | Rebuilt by `make refresh`; never hand-edited |
+
+`public` keeps `alembic_version`, the RAG `documents` table and the
+extensions. Code and the diagnostics name tables with their schema
+(`derived.yearly_financials`); the Python code goes through
+`pg_schemas.qualified()` or reflects with `pg_schemas.reflect()`. No search
+path is set, so a bare name fails instead of resolving by accident. For ad
+hoc work in `psql`, `SET search_path = core, sec, docs, config, derived,
+public;`. A new table gets its schema in `pg_schemas.py` and `schema=` in
+its migration.
+
 ## The loop
 
 This is the operating procedure. Repeat until the stop condition holds.

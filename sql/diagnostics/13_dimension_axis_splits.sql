@@ -15,7 +15,7 @@ WITH dimmed AS (
         axis,
         member,
         COUNT(*) AS facts
-    FROM financial_facts_normalized
+    FROM derived.financial_facts_normalized
     WHERE NOT is_duplicate
       AND COALESCE(axis, '') <> ''
       AND COALESCE(member, '') <> ''
@@ -57,7 +57,7 @@ SELECT
     COUNT(*) AS facts,
     MIN(period_end) AS first_period,
     MAX(period_end) AS last_period
-FROM financial_facts_normalized
+FROM derived.financial_facts_normalized
 WHERE NOT is_duplicate
   AND COALESCE(axis, '') <> ''
   AND (
@@ -74,7 +74,7 @@ WHERE NOT is_duplicate
   -- Only flag when this company already uses Product somewhere (so a remap target exists).
   AND company_id IN (
       SELECT DISTINCT company_id
-      FROM financial_facts_normalized
+      FROM derived.financial_facts_normalized
       WHERE axis = 'Product' AND NOT is_duplicate
   )
 GROUP BY company_id, normalized_label, axis, member
@@ -88,7 +88,7 @@ SELECT
     array_agg(DISTINCT normalized_axis_label ORDER BY normalized_axis_label) AS normalized_axes,
     array_agg(DISTINCT normalized_label ORDER BY normalized_label) AS metrics,
     COUNT(*) AS dn_rows
-FROM dimension_normalization
+FROM derived.dimension_normalization
 WHERE COALESCE(member, '') <> ''
   AND COALESCE(normalized_axis_label, '') <> ''
 GROUP BY company_id, member

@@ -27,7 +27,7 @@ one to fix.
 
 ```sql
 SELECT id, concept, label, value, axis, member, period_end, form_type
-FROM financial_facts
+FROM sec.financial_facts
 WHERE company_id = 1 AND concept = 'us-gaap:Revenues'
 ORDER BY period_end;
 ```
