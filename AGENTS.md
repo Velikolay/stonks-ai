@@ -1506,17 +1506,26 @@ written from them.
 
 **Draw a test set, do not pick it.** The full run reads every year from
 2002 and every prose type, so a test set of recent releases says little
-about it. The current one (`draw6-*`) is a seeded random draw of 90 unseen
+about it. The current one (`draw7-*`) is a seeded random draw of 90 unseen
 documents from 2008 to 2026, stratified by type and era (2008-14, 2015-20,
 2021-26), each company once in a stratum before any company twice: 66
 releases and six each of CFO commentaries, letters, transcripts and MD&A
-sections, from all 21 companies. It holds about 900 scored facts, three
-times its predecessor, so a gain of a point or two shows. It includes
-documents with no fact at all (deliveries releases, an update deck whose
-text kept no figures), where anything kept is wrong. Every KPI of the
-catalog is labelled in one pass, with the rules the labelling agents were
-given: outlook table rows and headline-only figures are `optional`, lines
-under a lead-in sentence are required. `SINCE=2008` (and `UNTIL=`) scores
+sections, from all 21 companies. It holds 931 required facts, so a gain of
+a point or two shows. It includes documents with no fact at all
+(deliveries releases, a product announcement), where anything kept is
+wrong. Every KPI of the catalog is labelled in one pass, with the rules
+the labelling agents were given: outlook table rows, headline-only figures
+and prior-year revenue in a company's boilerplate are `optional`, lines
+under a lead-in sentence are required. Its predecessor, `draw6`, moved to
+dev once its errors were read, and so did `draw5` before it.
+
+**Label twice to know the ceiling.** 18 of draw7's documents, drawn at
+random, were labelled a second time by agents that never saw the first
+labels. Every required fact of either labelling was in the other (193 of
+193, 190 of 190), and the two disagreed on required against optional for
+nine: bullets under a lead-in, which of Google's paid-click series is the
+KPI, boilerplate revenue. Those were settled by the rules above. A miss on
+the test set is therefore the system's, not the labels'. `SINCE=2008` (and `UNTIL=`) scores
 only documents published in those years; the runs below use it. Score a change against the code before it on the same test set
 (a worktree of the last commit): dev rose six points in the round that added
 the verifier while test stayed level, which only that comparison showed. Label it from the
