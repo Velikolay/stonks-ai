@@ -682,3 +682,24 @@ def test_a_scale_row_under_the_dates_scales_the_table():
     </table>"""
     first, second = _cells(html)
     assert (first.scale, second.value) == (THOUSAND, Decimal("80034"))
+
+
+def test_a_change_row_is_the_line_above_its_change():
+    html = """
+    <table>
+    <tr><td></td><td>Q3'25</td></tr>
+    <tr><td>Revenues</td><td>$ 11,510</td></tr>
+    <tr><td>Y/Y % Growth</td><td>17.2%</td></tr>
+    <tr><td>F/X Neutral Y/Y % Growth</td><td>17.0%</td></tr>
+    <tr><td>Operating income</td><td>$ 3,248</td></tr>
+    <tr><td>Paid memberships</td><td>301.6</td></tr>
+    <tr><td>Y/Y % Growth</td><td>15.9%</td></tr>
+    </table>"""
+    cells = _cells(html)
+    growth = [(c.row_label, c.row_path) for c in cells if "Growth" in c.row_label]
+    assert growth == [
+        ("Y/Y % Growth", "Revenues"),
+        ("F/X Neutral Y/Y % Growth", "Revenues"),
+        ("Y/Y % Growth", "Paid memberships"),
+    ]
+    assert _cell(cells, "Operating income").row_path == ""

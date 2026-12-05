@@ -276,14 +276,14 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 280,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,EMEA|Europe,,Geographical,EMEA,,,,,,
 281,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,LATAM|Latin America,,Geographical,LATAM,,,,,,
 282,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
-283,7,revenue_growth,y/y % growth,^ucan( streaming)? > regional breakdown,,Geographical,UCAN,,,2025-01-01,,,"Letters from Q1 2025, where the regional table dropped memberships and ARM and the row is revenue growth; before 2025 the same row is ARM growth, which the supplement's rows give"
-284,7,revenue_growth,y/y % growth,^emea > regional breakdown,,Geographical,EMEA,,,2025-01-01,,,
-285,7,revenue_growth,y/y % growth,^latam > regional breakdown,,Geographical,LATAM,,,2025-01-01,,,
-286,7,revenue_growth,y/y % growth,^apac > regional breakdown,,Geographical,APAC,,,2025-01-01,,,
-287,7,organic_revenue_growth,f/x neutral y/y % growth,^ucan( streaming)? > regional breakdown,,Geographical,UCAN,,,2025-01-01,,,"As revenue_growth: revenue growth from the Q1 2025 letter, ARM growth before"
-288,7,organic_revenue_growth,f/x neutral y/y % growth,^emea > regional breakdown,,Geographical,EMEA,,,2025-01-01,,,
-289,7,organic_revenue_growth,f/x neutral y/y % growth,^latam > regional breakdown,,Geographical,LATAM,,,2025-01-01,,,
-290,7,organic_revenue_growth,f/x neutral y/y % growth,^apac > regional breakdown,,Geographical,APAC,,,2025-01-01,,,
+283,7,revenue_growth,y/y % growth,^ucan( streaming)? > (streaming )?revenues? > regional breakdown,,Geographical,UCAN,,,,,,"The regional table's growth row under its Revenue line (the parser puts the line in a change row's path); under ARM it is ARM growth, mapped apart"
+284,7,revenue_growth,y/y % growth,^emea > (streaming )?revenues? > regional breakdown,,Geographical,EMEA,,,,,,
+285,7,revenue_growth,y/y % growth,^latam > (streaming )?revenues? > regional breakdown,,Geographical,LATAM,,,,,,
+286,7,revenue_growth,y/y % growth,^apac > (streaming )?revenues? > regional breakdown,,Geographical,APAC,,,,,,
+287,7,organic_revenue_growth,f/x neutral y/y % growth,^ucan( streaming)? > (streaming )?revenues? > regional breakdown,,Geographical,UCAN,,,,,,"The regional table's growth row under its Revenue line (the parser puts the line in a change row's path); under ARM it is ARM growth, mapped apart"
+288,7,organic_revenue_growth,f/x neutral y/y % growth,^emea > (streaming )?revenues? > regional breakdown,,Geographical,EMEA,,,,,,
+289,7,organic_revenue_growth,f/x neutral y/y % growth,^latam > (streaming )?revenues? > regional breakdown,,Geographical,LATAM,,,,,,
+290,7,organic_revenue_growth,f/x neutral y/y % growth,^apac > (streaming )?revenues? > regional breakdown,,Geographical,APAC,,,,,,
 291,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),UCAN|United States and Canada,,Geographical,UCAN,,,,,,"Regional table of the 10-K, 10-Q and supplement, Q1 2017 to Q4 2024"
 292,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),EMEA|Europe,,Geographical,EMEA,,,,,,
 293,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),LATAM|Latin America,,Geographical,LATAM,,,,,,
@@ -314,3 +314,6 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 320,19,eps_diluted,eps ?\(nt\$( per com(mon|\.)? ?(share|shr|sh)\.?)?\),,,,,,,,,,TSMC prints diluted EPS in NT$ as 'EPS (NT$)' in its releases and management reports; it files no quarterly XBRL
 321,17,ignore,net sales( \(\d\))?,,,,,,,,,,"Costco's revenue is total revenue: net sales plus membership fees. 'Net Sales' alone (the 10-Q MD&A's table, in millions with no scale line in the section) is not revenue"
 323,0,revenue,total (net )?(operating )?revenues?( \(\d\))?,^(net |operating )?revenues? >,,,,,,,,,"A statement's total under its own Revenues section (Costco, Tesla, Visa): the company total, which the top-level revenue row does not reach"
+324,0,effective_tax_rate,us-gaap:EffectiveIncomeTaxRateContinuingOperations,,xbrl,,,100,,,,,"GAAP effective tax rate as each 10-Q and 10-K tags it, a ratio (0.40) scaled to percent; the quarters a filing's tables do not print (Netflix 2012-2017)"
+325,0,revenue_growth,(y/y|yoy|year[- ]over[- ]year) (% )?(growth|change)( \(%\))?|% (growth|change),^(total |net |streaming )?revenues? >,,,,,,,,,"A change-only row ('Y/Y % Growth') under the top-level revenue line, which the parser puts in its path (Netflix's letter summary from 2017)"
+326,0,organic_revenue_growth,(f/x neutral|constant currency|fx-neutral) (y/y|yoy|year[- ]over[- ]year) (% )?(growth|change)( \(%\))?|% (growth|change),^(total |net |streaming )?revenues? >,,,,,,,,,The F/X-neutral twin of the change row under the top-level revenue line
