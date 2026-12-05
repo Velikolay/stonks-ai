@@ -1062,3 +1062,42 @@ def test_a_range_with_a_scale_word_on_each_end_is_scaled_end_by_end():
         Decimal(-295_000_000),
         Decimal(-285_000_000),
     )
+
+
+def test_a_ratio_cell_feeds_a_percent_kpi_only_through_a_scaled_mapping():
+    rate = {
+        "company_id": 0,
+        "kpi": "effective_tax_rate",
+        "label": "Effective Tax Rate",
+        "category": "operating",
+        "unit": "percent",
+        "aggregation": "rate",
+    }
+    tagged = {
+        "id": 9,
+        "company_id": 0,
+        "kpi": "effective_tax_rate",
+        "row_pattern": "us-gaap:EffectiveIncomeTaxRateContinuingOperations",
+        "weight": 1,
+    }
+
+    def run(mapping):
+        cell = _cell(
+            1,
+            10,
+            "us-gaap:EffectiveIncomeTaxRateContinuingOperations",
+            "3 months ended September 30, 2025",
+            Decimal("0.40"),
+            end="2025-09-30",
+            months=3,
+        )
+        cell["unit"] = "ratio"
+        data = _data([cell])
+        data.put("kpi_definitions", frame("kpi_definitions", [*DEFINITIONS, rate]))
+        data.put("kpi_mappings", frame("kpi_mappings", [mapping]))
+        return normalized.run(data)
+
+    scaled = run({**tagged, "scale": 100})
+    assert scaled["value"].to_list() == [Decimal("40")]
+    # Unscaled, 0.40 is not a percentage: the cell is left out.
+    assert run(tagged).is_empty()

@@ -72,7 +72,7 @@ def test_netflix_regional_sections():
         for c in cells
         if c.row_label == "Y/Y % Growth"
         and c.fiscal_label == "Q3 2023"
-        and c.row_path == "UCAN Streaming"
+        and c.row_path == "UCAN Streaming > Average Revenue per Membership"
     ]
     assert growth and (growth[0].value, growth[0].unit) == (Decimal("0"), "percent")
 

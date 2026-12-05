@@ -267,10 +267,15 @@ def table_rows(
         )
         # A percent KPI takes percent cells only, and no other KPI takes a
         # percent or basis-point cell: releases print "% of revenue" columns
-        # under the same row labels and period headers as the amounts.
+        # under the same row labels and period headers as the amounts. A
+        # ratio cell (XBRL tags a tax rate as 0.40) is a percent KPI's when
+        # its mapping says how to scale it.
         .filter(
             pl.when(pl.col("_kpi_unit") == "percent")
-            .then(pl.col("unit") == "percent")
+            .then(
+                (pl.col("unit") == "percent")
+                | ((pl.col("unit") == "ratio") & pl.col("mapping_scale").is_not_null())
+            )
             .otherwise(~pl.col("unit").is_in(["percent", "bps"]))
         )
     )
