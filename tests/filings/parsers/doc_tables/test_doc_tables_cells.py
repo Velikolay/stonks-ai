@@ -703,3 +703,18 @@ def test_a_change_row_is_the_line_above_its_change():
         ("Y/Y % Growth", "Paid memberships"),
     ]
     assert _cell(cells, "Operating income").row_path == ""
+
+
+def test_a_change_row_qualifies_only_its_own_section_s_lines():
+    html = """
+    <table>
+    <tr><td></td><td>Q3'25</td></tr>
+    <tr><td>Revenues</td><td>$ 11,510</td></tr>
+    <tr><td><b>Memberships</b></td><td></td></tr>
+    <tr><td>Y/Y % Growth</td><td>15.9%</td></tr>
+    <tr><td>FX-neutral Y/Y growth</td><td>17.0%</td></tr>
+    </table>"""
+    paths = [(c.row_label, c.row_path) for c in _cells(html) if "rowth" in c.row_label]
+    # Under a new section with no line of its own, no line is borrowed.
+    assert paths[0] == ("Y/Y % Growth", "Memberships")
+    assert paths[1][0] == "FX-neutral Y/Y growth"

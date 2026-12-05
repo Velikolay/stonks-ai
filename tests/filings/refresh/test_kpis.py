@@ -1248,3 +1248,31 @@ def test_an_average_count_sums_and_a_per_member_average_is_weighted():
     assert by_kpi["average_paid_memberships"] == Decimal(401)
     # (10 x 101 + 6 x 300) / 401 = 7.007..., to the cent as the regions print.
     assert by_kpi["average_revenue_per_membership"] == Decimal("7.01")
+
+
+def _totals_2023(facts):
+    data = _data([], extracted=facts)
+    data.put("kpi_definitions", frame("kpi_definitions", MEMBERS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    return periods.run_quarterly(data).filter(
+        (pl.col("axis") == "") & (pl.col("fiscal_year") == 2023)
+    )
+
+
+def test_one_quarter_that_contradicts_a_split_rejects_it():
+    facts = _split_years()
+    for f in facts:
+        if f["axis"] == "" and (f["fiscal_year"], f["fiscal_quarter"]) == (2025, 2):
+            f["value"] += 1  # a total the split does not reach
+    assert _totals_2023(facts).is_empty()
+
+
+def test_two_splits_that_fit_equally_fill_nothing():
+    facts = _split_years()
+    n = 5000
+    for year in (2023, 2024, 2025):
+        for q in (1, 2, 3, 4):
+            n += 1
+            # A member that is always zero: the split fits with and without it.
+            facts.append(_member(n, year, q, "Other", 0))
+    assert _totals_2023(facts).is_empty()
