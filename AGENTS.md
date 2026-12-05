@@ -977,8 +977,12 @@ in every quarter both exist, four at least (`totals_from_splits` in
 [periods.py](filings/refresh/stages/kpis/periods.py)). Netflix printed
 domestic and international streaming memberships from Q3 2011 and a global
 total only from Q1 2013, always their sum without DVD; ASML's systems sold
-are new plus used. The quote spells out the sum with each member's URL.
-Rates and averages never sum.
+are new plus used. The average of a count (average paid memberships) sums
+the same way. An average per member (Netflix's ARM) is the members'
+average weighted by a count average on the same split, kept only when that
+weight reproduces the printed totals (Q4 2018 to Q1 2020 for Netflix, so
+its global ARM now runs 2017 to 2024). The quote spells out the sum or the
+weights with each member's URL. Rates never combine.
 
 **Half years and other spans.** A KPI published twice a year has no
 quarters. An extracted fact states its span in `period_months`: 6 with

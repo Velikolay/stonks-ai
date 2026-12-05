@@ -197,76 +197,192 @@ def _adds_up(parts: list[Decimal], total: Decimal) -> bool:
     )
 
 
-def totals_from_splits(
-    rows: list[dict[str, Any]], aggregation: dict[str, str]
-) -> list[dict[str, Any]]:
-    """Totals for quarters that print a split and no total.
+Cut = dict[tuple[int, int], dict[str, dict]]
 
-    For each flow or stock KPI and each axis, the split is the set of the
-    axis's members whose sum equals the printed total in every quarter that
-    prints both, in ``SPLIT_EVIDENCE`` quarters at least. A set no quarter
-    contradicts but that more than one way fits (two sets of equal
-    evidence) is ambiguous and fills nothing.
-    """
+
+def _cuts(
+    rows: list[dict[str, Any]], kpis: set[str]
+) -> tuple[dict[str, dict[tuple[int, int], dict]], dict[tuple[str, str], Cut]]:
+    """The KPIs' printed totals by quarter, and their splits by axis."""
     totals: dict[str, dict[tuple[int, int], dict]] = defaultdict(dict)
-    splits: dict[tuple[str, str], dict[tuple[int, int], dict[str, dict]]] = defaultdict(
-        lambda: defaultdict(dict)
-    )
+    splits: dict[tuple[str, str], Cut] = defaultdict(lambda: defaultdict(dict))
     for r in rows:
-        if aggregation.get(r["kpi"]) not in ("flow", "stock"):
+        if r["kpi"] not in kpis:
             continue
         period = (r["fiscal_year"], r["fiscal_quarter"])
         if r["axis"] == "":
             totals[r["kpi"]][period] = r
         else:
             splits[(r["kpi"], r["axis"])][period][r["member"]] = r
+    return totals, splits
+
+
+def _best(fits: list[tuple[int, Any]]) -> Optional[Any]:
+    """The fit with the most evidence; None when there is none or two tie."""
+    fits = sorted(fits, key=lambda f: f[0], reverse=True)
+    if not fits or (len(fits) > 1 and fits[0][0] == fits[1][0]):
+        return None
+    return fits[0][1]
+
+
+def _evidence(
+    printed: dict[tuple[int, int], dict],
+    combine: Any,
+) -> int:
+    """Quarters where ``combine`` reproduces the printed total; -1 when one
+    quarter contradicts it. ``combine(period)`` is None where it cannot."""
+    evidence = 0
+    for period, total in printed.items():
+        value = combine(period)
+        if value is None:
+            continue
+        if not _adds_up([value], total["value"]):
+            return -1
+        evidence += 1
+    return evidence
+
+
+def totals_from_splits(
+    rows: list[dict[str, Any]],
+    aggregation: dict[str, str],
+    unit: Optional[dict[str, str]] = None,
+) -> list[dict[str, Any]]:
+    """Totals for quarters that print a split and no total.
+
+    A flow, a stock or the average of a count (average paid memberships)
+    adds up: its total is the set of one axis's members whose sum equals
+    the printed total in every quarter that prints both, in
+    ``SPLIT_EVIDENCE`` quarters at least. An average per member (average
+    revenue per membership) does not add up; its total is the members'
+    average weighted by a count average on the same split, when that weight
+    reproduces the printed totals the same way. Two fits of equal evidence
+    are ambiguous and fill nothing. Rates never combine.
+    """
+    unit = unit or {}
+    summed = {
+        k
+        for k, a in aggregation.items()
+        if a in ("flow", "stock") or (a == "average" and unit.get(k) == "count")
+    }
+    weighted = {
+        k
+        for k, a in aggregation.items()
+        if a == "average" and unit.get(k) not in ("count", "percent")
+    }
+    totals, splits = _cuts(rows, summed | weighted)
     out = []
     for (kpi, axis), by_period in splits.items():
         printed = totals.get(kpi, {})
         members = sorted({m for cut in by_period.values() for m in cut})
         if len(members) < 2 or len(members) > 8:
             continue
-        fits = []
-        for size in range(2, len(members) + 1):
-            for subset in combinations(members, size):
-                evidence = 0
-                for period, total in printed.items():
-                    cut = by_period.get(period, {})
-                    if not all(m in cut for m in subset):
-                        continue
-                    if not _adds_up([cut[m]["value"] for m in subset], total["value"]):
-                        break
-                    evidence += 1
-                else:
-                    if evidence >= SPLIT_EVIDENCE:
-                        fits.append((evidence, subset))
-        if not fits:
+        if kpi in summed:
+            out += _summed(kpi, by_period, printed, members)
+        else:
+            weights = {
+                w: splits[(w, axis)]
+                for w in summed
+                if aggregation.get(w) == "average" and (w, axis) in splits
+            }
+            out += _weighted(by_period, printed, members, weights)
+    return out
+
+
+def _summed(
+    kpi: str, by_period: Cut, printed: dict[tuple[int, int], dict], members: list[str]
+) -> list[dict[str, Any]]:
+    fits = []
+    for size in range(2, len(members) + 1):
+        for subset in combinations(members, size):
+
+            def total(period: tuple[int, int], subset=subset) -> Optional[Decimal]:
+                cut = by_period.get(period, {})
+                if not all(m in cut for m in subset):
+                    return None
+                return sum((cut[m]["value"] for m in subset), Decimal(0))
+
+            evidence = _evidence(printed, total)
+            if evidence >= SPLIT_EVIDENCE:
+                fits.append((evidence, subset))
+    subset = _best(fits)
+    if subset is None:
+        return []
+    out = []
+    for period, cut in sorted(by_period.items()):
+        if period in printed or not all(m in cut for m in subset):
             continue
-        fits.sort(reverse=True)
-        if len(fits) > 1 and fits[0][0] == fits[1][0]:
-            continue  # two sets fit equally well: no basis to choose
-        subset = fits[0][1]
-        for period, cut in sorted(by_period.items()):
-            if period in printed or not all(m in cut for m in subset):
-                continue
-            parts = [cut[m] for m in subset]
-            base = {**parts[0], "axis": "", "member": ""}
-            value = sum((p["value"] for p in parts), Decimal(0))
-            quote = "= " + " + ".join(
-                f"{p['member']} {_plain(p['value'])} ({p['source_url']})" for p in parts
-            )
-            year, quarter = period
-            out.append(
-                _output(base, value, year, quarter, "calculated", parts[0], quote)
-            )
+        parts = [cut[m] for m in subset]
+        value = sum((p["value"] for p in parts), Decimal(0))
+        quote = "= " + " + ".join(
+            f"{p['member']} {_plain(p['value'])} ({p['source_url']})" for p in parts
+        )
+        base = {**parts[0], "axis": "", "member": ""}
+        out.append(_output(base, value, *period, "calculated", parts[0], quote))
+    return out
+
+
+def _weighted(
+    by_period: Cut,
+    printed: dict[tuple[int, int], dict],
+    members: list[str],
+    weights: dict[str, Cut],
+) -> list[dict[str, Any]]:
+    def average(period: tuple[int, int], weight: Cut) -> Optional[Decimal]:
+        cut, by = by_period.get(period, {}), weight.get(period, {})
+        if not all(m in cut and m in by for m in members):
+            return None
+        total_weight = sum((by[m]["value"] for m in members), Decimal(0))
+        if total_weight == 0:
+            return None
+        return (
+            sum((cut[m]["value"] * by[m]["value"] for m in members), Decimal(0))
+            / total_weight
+        )
+
+    fits = []
+    for name, weight in weights.items():
+        evidence = _evidence(printed, lambda p, w=weight: average(p, w))
+        if evidence >= SPLIT_EVIDENCE:
+            fits.append((evidence, name))
+    name = _best(fits)
+    if name is None:
+        return []
+    weight = weights[name]
+    # As fine as the series prints anywhere (ARM to the cent): one quarter's
+    # members may all end in zero, which a stored number does not keep.
+    places = max(
+        -int(r["value"].normalize().as_tuple().exponent)
+        for r in [
+            *printed.values(),
+            *(r for c in by_period.values() for r in c.values()),
+        ]
+    )
+    step = Decimal(1).scaleb(-max(places, 0))
+    out = []
+    for period, cut in sorted(by_period.items()):
+        value = average(period, weight)
+        if period in printed or value is None:
+            continue
+        value = value.quantize(step)
+        by = weight[period]
+        quote = f"= weighted by {name}: " + ", ".join(
+            f"{m} {_plain(cut[m]['value'])} x {_plain(by[m]['value'])} "
+            f"({cut[m]['source_url']})"
+            for m in members
+        )
+        parts = [cut[m] for m in members]
+        base = {**parts[0], "axis": "", "member": ""}
+        out.append(_output(base, value, *period, "calculated", parts[0], quote))
     return out
 
 
 def run_quarterly(data: CompanyData) -> pl.DataFrame:
     calendar = calendar_of(data.table("filings"))
     rows = quarterly_rows(data)
-    aggregation = dict(_printed(data).select("kpi", "aggregation").unique().iter_rows())
-    rows += totals_from_splits(rows, aggregation)
+    kinds = _printed(data).select("kpi", "aggregation", "unit").unique()
+    aggregation = dict(kinds.select("kpi", "aggregation").iter_rows())
+    unit = dict(kinds.select("kpi", "unit").iter_rows())
+    rows += totals_from_splits(rows, aggregation, unit)
     if not rows:
         return QUARTERLY_KPIS.empty()
     for r in rows:
