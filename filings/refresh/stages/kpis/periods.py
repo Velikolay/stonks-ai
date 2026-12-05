@@ -21,11 +21,12 @@ series with any three-month figure is quarterly and has no half-year rows,
 so a release's six-month year-to-date column does not make one.
 
 A quarter with a split and no total gets its total from the split when
-the company's own totals show how the split adds up: the set of members on
-one axis whose sum equals the printed total in every quarter both exist,
-four quarters at least (``totals_from_splits``). Netflix printed domestic
-and international streaming paid memberships from Q3 2011 and a global
-total only from Q1 2013, always their sum without DVD.
+the company's own totals show how the split adds up (``totals_from_splits``):
+the set of one axis's members whose sum equals the printed total in every
+quarter both exist, four quarters at least. Netflix printed domestic and
+international streaming paid memberships from Q3 2011 and a global total
+only from Q1 2013, always their sum without DVD. An average per member
+(ARM) is weighted instead, by a count average on the same split.
 
 A derived row is ``source_type = 'calculated'``. Its source is the document
 of the larger figure (the year for a Q4) and its quote spells out the
@@ -37,7 +38,7 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal
 from itertools import combinations
-from typing import Any, Optional
+from typing import Any, Callable, Optional
 
 import polars as pl
 
@@ -227,7 +228,7 @@ def _best(fits: list[tuple[int, Any]]) -> Optional[Any]:
 
 def _evidence(
     printed: dict[tuple[int, int], dict],
-    combine: Any,
+    combine: Callable[[tuple[int, int]], Optional[Decimal]],
 ) -> int:
     """Quarters where ``combine`` reproduces the printed total; -1 when one
     quarter contradicts it. ``combine(period)`` is None where it cannot."""
@@ -277,7 +278,7 @@ def totals_from_splits(
         if len(members) < 2 or len(members) > 8:
             continue
         if kpi in summed:
-            out += _summed(kpi, by_period, printed, members)
+            out += _summed(by_period, printed, members)
         else:
             weights = {
                 w: splits[(w, axis)]
@@ -288,20 +289,25 @@ def totals_from_splits(
     return out
 
 
+def _sum_of(by_period: Cut, subset: tuple[str, ...]) -> Callable:
+    """The subset's sum for a quarter, or None where a member is missing."""
+
+    def total(period: tuple[int, int]) -> Optional[Decimal]:
+        cut = by_period.get(period, {})
+        if not all(m in cut for m in subset):
+            return None
+        return sum((cut[m]["value"] for m in subset), Decimal(0))
+
+    return total
+
+
 def _summed(
-    kpi: str, by_period: Cut, printed: dict[tuple[int, int], dict], members: list[str]
+    by_period: Cut, printed: dict[tuple[int, int], dict], members: list[str]
 ) -> list[dict[str, Any]]:
     fits = []
     for size in range(2, len(members) + 1):
         for subset in combinations(members, size):
-
-            def total(period: tuple[int, int], subset=subset) -> Optional[Decimal]:
-                cut = by_period.get(period, {})
-                if not all(m in cut for m in subset):
-                    return None
-                return sum((cut[m]["value"] for m in subset), Decimal(0))
-
-            evidence = _evidence(printed, total)
+            evidence = _evidence(printed, _sum_of(by_period, subset))
             if evidence >= SPLIT_EVIDENCE:
                 fits.append((evidence, subset))
     subset = _best(fits)

@@ -258,6 +258,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             if sections:
                 sections[-1][2] = True
             sections.append([row.label, row.level, False])
+            # A new section's change row qualifies its own lines only.
+            previous_line = ""
             continue
         if not row.label:
             continue
@@ -271,8 +273,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             sections[-1][2] = True
         path_labels = [s[0] for s in sections]
         if _CHANGE_ROW.match(row.label):
-            # "Revenues" then "Y/Y % Growth": the growth row is the line
-            # above it's, so that line ends its path.
+            # "Revenues" then "Y/Y % Growth": the growth row is a change of
+            # the line above it, so that line ends its path.
             if previous_line:
                 path_labels = [*path_labels, previous_line]
         else:
@@ -459,7 +461,8 @@ def _dated(header: str, day: Optional[str]) -> str:
 #: A row that states only a change of the line above it: "Y/Y % Growth",
 #: "F/X Neutral Y/Y % Growth", "% change", "Y/Y Change" (Netflix's letters).
 _CHANGE_ROW = re.compile(
-    r"^(?:f/x neutral |constant currency )?(?:y/y|yoy|year[- ]over[- ]year)?\s*%?\s*"
+    r"^(?:f/x neutral |fx[- ]neutral |constant currency )?"
+    r"(?:y/y|yoy|year[- ]over[- ]year)?\s*%?\s*"
     r"(?:growth|change)(?:\s*\(%\))?$|^%\s*(?:growth|change)$",
     re.I,
 )
