@@ -227,6 +227,9 @@ def locate(
 #: A number printed as a decade ("mid-60s", "high 40s"), and one in cents.
 _DECADE = re.compile(r"[’']?s\b")
 _CENTS = re.compile(r"\s?(?:cents?\b|¢)", re.I)
+#: A digit that is part of a period's name: "Q1", "H2", "FY26", "3Q24".
+_IN_PERIOD = re.compile(r"(?:\b[QH]|\bFY|\bCY)$")
+_PERIOD_AFTER = re.compile(r"[QH][1-4]?\b|FY\b")
 _CENT = Decimal("0.01")
 
 
@@ -245,6 +248,12 @@ def _locate(
     for start, end, number, printed_scale in number_spans(quote):
         if number == 0 or _DECADE.match(quote, end):
             # "Annual operating margin: Mid-60s": a decade, not 60.
+            continue
+        if _IN_PERIOD.search(quote[max(0, start - 2) : start]) or _PERIOD_AFTER.match(
+            quote, end
+        ):
+            # "Q1 gross margin ... will decrease roughly 1 point": the 1 of
+            # Q1 names the period, it is no figure.
             continue
         if (
             printed_scale is None

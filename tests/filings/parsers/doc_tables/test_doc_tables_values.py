@@ -117,3 +117,13 @@ def test_a_range_reads_as_its_low_end(text, value, unit, currency, scale):
 @pytest.mark.parametrize("text", ["2024 - 2025", "3 - 1", "Up 3% to 6%", "5% - $7"])
 def test_what_is_no_range_stays_text(text):
     assert parse_value(text) is None
+
+
+def test_two_percentages_a_slash_apart_read_as_the_first():
+    parsed = parse_value("24% / 22%")
+    assert parsed is not None and parsed.value == Decimal("24")
+    assert parsed.unit == "percent"
+    assert parse_value("(3)%/(1)%").value == Decimal("-3")
+    assert parse_value("1/2") is None
+    assert parse_value("12/31/2025") is None
+    assert parse_value("$5 / 7%") is None

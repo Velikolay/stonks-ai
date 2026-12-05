@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from filings.documents import classify, ir
+from filings.documents import classify, edgar, ir, mdna
 from filings.documents.edgar import (
     FilingRef,
     IndexDocument,
@@ -478,3 +478,134 @@ def test_a_pdf_page_that_lost_its_spaces_is_read_by_layout():
     )
     split = plain.replace("executive", "execu tive", 1)
     assert _page_text(_Page(plain, split)) == plain.strip()
+
+
+def test_a_6k_body_described_only_as_its_form_is_read_for_results():
+    filing = _filing("t", "2019-01-18", "", form="6-K")
+    body = [IndexDocument("1", "6-K", "FORM 6-K", "d629087d6k.htm", 19000)]
+    (ref,) = exhibits_of(filing, "6-K", body)
+    assert ref.check_text
+    cover = (
+        "FORM 6-K ... has duly caused this report to be signed ... duly authorized. "
+    )
+    assert (
+        edgar.reads_like_results(cover + "2018 Fourth Quarter Earnings Conference")
+        == "deck"
+    )
+    assert (
+        edgar.reads_like_results(cover + "Management Report 4Q18 ...") == "supplement"
+    )
+    assert (
+        edgar.reads_like_results(cover + "TSMC Reports December 2018 Revenue") is None
+    )
+    statements = "ASML - Summary U.S. GAAP Consolidated Statements of Operations 1,2 "
+    assert edgar.reads_like_results(statements + "Three months ended,") == "supplement"
+    assert edgar.reads_like_results("ASML reports Q2 as guided") == "release"
+    assert edgar.reads_like_results("AGENDA for the Annual General Meeting") is None
+    # The cover's own words do not count.
+    assert edgar.reads_like_results("third quarter results " + cover + "AGM") is None
+    # A described exhibit is classified from its description, as before.
+    described = [IndexDocument("2", "EX-99.1", "4Q18 results", "ex.htm", 9)]
+    assert not exhibits_of(filing, "6-K", described)[0].check_text
+    # Exhibits described by their type alone are read too (ASML until 2016).
+    bare = [
+        IndexDocument("2", "EX-99.1", "EX-99.1", "d467050dex991.htm", 9),
+        IndexDocument("3", "EX-99.2", "EXHIBIT 99.2", "d467050dex992.htm", 9),
+    ]
+    assert [r.check_text for r in exhibits_of(filing, "6-K", bare)] == [True, True]
+
+
+def test_link_periods_read_every_label_shape():
+    assert ir.link_period("Earnings_Release_(FY27_Q3).pdf") == (2027, 3)
+    assert ir.link_period("AMD Q2 2026 Earnings Slides") == (2026, 2)
+    assert ir.link_period("AMD2Q26EarningsCallTranscript.pdf") == (2026, 2)
+    assert ir.link_period("english/2002/Q1/02Q1 Conf Call-Transcript.pdf") == (2002, 1)
+    assert ir.link_period("english/2000/Q4/4Q00EarningsRelease.pdf")[1] == 4
+    assert ir.link_period("3Q26 ManagementReport.pdf") == (2026, 3)
+    assert ir.link_period("Earnings Infographic") == (None, None)
+
+
+def test_a_links_page_dates_an_unlabelled_file_by_its_folder():
+    page = """
+    <a href="/_assets/w/db/938/10001/earnings_release/Earnings_Release_(FY27_Q3).pdf">Release</a>
+    <a href="/_assets/w/db/938/10001/transcript_buy_side_follow_up_call/Transcript.pdf">
+      Transcript - Buy Side Follow Up Call</a>
+    <a href="/_assets/w/db/938/10001/earnings_terminology/Terms_(FY27_Q3).pdf">Terms</a>
+    <a href="/_assets/w/db/938/10001/13_week_comparable_sales/Comp_Sales.pdf">Comp</a>
+    <a href="/sec-filings/wmt-20261031.htm">10-Q</a>
+    """
+    source = ir.IrSource(15, "links", "https://stock.walmart.com/q/", "", r"/db/")
+    docs = ir.page_links(source, page)
+    assert [(d.document_type, d.fiscal_year, d.fiscal_quarter) for d in docs] == [
+        ("release", 2027, 3),
+        ("transcript", 2027, 3),
+        ("supplement", 2027, 3),
+    ]
+    assert docs[0].url.startswith("https://stock.walmart.com/_assets/")
+
+
+def test_a_template_source_lists_each_quarter_from_its_first_year():
+    source = ir.IrSource(
+        4,
+        "template",
+        "https://x/fy-{year}-q{quarter}/metrics",
+        "supplement",
+        from_year=2025,
+    )
+    docs = ir.template_documents(source, 2026)
+    assert len(docs) == 8 and docs[0].url == "https://x/fy-2025-q1/metrics"
+    assert all(d.may_be_missing and d.document_type == "supplement" for d in docs)
+
+
+def test_an_archived_file_is_stored_once_under_its_own_url():
+    listing = "\n".join(
+        [
+            "20190101000000 http://abc.xyz/investor/pdf/2018_Q4_Earnings_Transcript.pdf",
+            "20200101000000 https://abc.xyz/investor/static/pdf/2018_Q4_Earnings_Transcript.pdf",
+            "20200101000000 https://abc.xyz/assets/kurian-conference-transcript.pdf",
+            "20200101000000 https://abc.xyz/investor/pdf/2018_Q4_Earnings_Release.pdf",
+        ]
+    )
+    source = ir.IrSource(2, "wayback", "abc.xyz/*", "", r"earnings.?transcript")
+    (doc,) = ir.archived_documents(source, listing)
+    assert doc.url == (
+        "https://abc.xyz/investor/static/pdf/2018_Q4_Earnings_Transcript.pdf"
+    )
+    assert doc.fetch_url == (
+        "https://web.archive.org/web/20200101000000id_/"
+        "https://abc.xyz/investor/static/pdf/2018_Q4_Earnings_Transcript.pdf"
+    )
+    assert (doc.document_type, doc.fiscal_year, doc.fiscal_quarter) == (
+        "transcript",
+        2018,
+        4,
+    )
+
+
+def test_a_20f_operating_review_is_its_mdna():
+    html = b"""<html><body>
+    <p>Item 5. Operating and Financial Review and Prospects</p><p>12</p>
+    <p>Item 6. Directors, Senior Management and Employees</p><p>40</p>
+    <p>ITEM 5. OPERATING AND FINANCIAL REVIEWS AND PROSPECTS</p>
+    <p>Net revenue rose 20% to NT$1,000 billion.</p><p>Gross margin was 50%.</p>
+    <p>ITEM 6. DIRECTORS, SENIOR MANAGEMENT AND EMPLOYEES</p>
+    </body></html>"""
+    section = mdna.section_html(html, "20-F")
+    assert section is not None and b"Net revenue rose 20%" in section
+    assert b"DIRECTORS" not in section
+
+
+def test_a_page_of_figures_is_not_image_only_whatever_its_icons():
+    icons = b'<img src="i.svg">' * 9
+    table = b"<table>" + b"<tr><td>Azure</td><td>39%</td></tr>" * 40 + b"</table>"
+    assert not is_image_only(
+        b"<html><body>" + icons + table + b"</body></html>", "html"
+    )
+    # Slide images with their figures as a text layer are read, not skipped.
+    layer = b"<p>" + b"Gross Dollar Volume $1,141 13% Growth 1Q 16 " * 15 + b"</p>"
+    assert not is_image_only(
+        b"<html><body>" + icons + layer + b"</body></html>", "html"
+    )
+    assert is_image_only(
+        b"<html><body>" + icons + b"<p>Slide 1 of 2</p></body></html>", "html"
+    )

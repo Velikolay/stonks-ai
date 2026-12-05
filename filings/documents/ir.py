@@ -14,6 +14,25 @@ like a browser.
 A ``page`` source is one document at a fixed URL, for what a company
 publishes outside its IR listing: Netflix's half-yearly engagement reports
 on its newsroom. Its date is the first date the page's text prints.
+
+Two kinds read IR sites that are not on Q4's feed:
+
+- ``links``: one page that links every quarter's documents (Walmart's
+  quarterly results page). The documents are the links whose URL matches
+  the source's ``pattern``; each takes its type from the words of its URL
+  and its fiscal period from a label in its URL or link text ("FY27 Q3",
+  "Q3 2025"), or from a sibling link in the same folder that prints one.
+- ``template``: a URL with ``{year}`` and ``{quarter}`` for each fiscal
+  quarter from ``from_year`` (Microsoft's investor metrics and call
+  transcript pages). A quarter whose page does not exist is skipped.
+
+A site that refuses this client (TSMC and Alphabet behind Cloudflare, ASML
+behind Akamai) is read from the Internet Archive's copies instead, which is
+what the walls leave a non-browser: ``wayback`` lists every PDF the archive
+captured under a URL prefix (its CDX API), keeps those whose URL matches
+``pattern`` and prints a fiscal period, and reads each from its raw capture.
+The document keeps the company's own URL, which opens in a browser; one file
+reachable under several URLs (http and https, two folders) is stored once.
 """
 
 from __future__ import annotations
@@ -28,7 +47,7 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterable, Optional
-from urllib.parse import urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
 from .classify import content_type, ir_type
 
@@ -44,6 +63,10 @@ FEED_PATH = (
 DEFAULT_USER_AGENT = "stonks-ai document fetcher (research use)"
 #: Seconds between two requests to the same host.
 REQUEST_INTERVAL = 1.0
+#: Hosts that ask for more room: the Internet Archive throttles a client
+#: that reads faster than about one capture every few seconds.
+HOST_INTERVALS = {"web.archive.org": 4.0}
+WAYBACK_CDX = "https://web.archive.org/cdx/search/cdx"
 
 _QUARTERS = {
     "first quarter": 1,
@@ -63,8 +86,14 @@ class IrSource:
     company_id: int
     kind: str
     base_url: str
-    #: For a ``page`` source: what the document is (``report`` by default).
+    #: For a ``page`` source: what the document is (``report`` by default);
+    #: for a ``template`` source, every document's type.
     document_type: str = ""
+    #: For a ``links`` source: the regular expression a document's URL
+    #: matches.
+    pattern: str = ""
+    #: For a ``template`` source: the first fiscal year to try.
+    from_year: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -81,6 +110,10 @@ class IrDocument:
     report_date: Optional[date]
     #: Date the document by the first date its text prints, not the feed.
     dated_by_text: bool = False
+    #: A guessed URL (a ``template`` quarter) that may not exist.
+    may_be_missing: bool = False
+    #: Where the bytes are read when that is not ``url``: an archived copy.
+    fetch_url: str = ""
 
 
 def read_sources(path: Path = SOURCES_CSV) -> list[IrSource]:
@@ -91,6 +124,8 @@ def read_sources(path: Path = SOURCES_CSV) -> list[IrSource]:
                 row["kind"].strip(),
                 row["url"].strip(),
                 (row.get("document_type") or "").strip(),
+                (row.get("pattern") or "").strip(),
+                int(row["from_year"]) if (row.get("from_year") or "").strip() else None,
             )
             for row in csv.DictReader(handle)
             if (row.get("company_id") or "").strip()
@@ -201,10 +236,15 @@ class Fetcher:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def get(self, url: str) -> Optional[bytes]:
-        """The response body, or None when the site refuses or fails."""
+    def get(self, url: str, missing_ok: bool = False) -> Optional[bytes]:
+        """The response body, or None when the site refuses or fails.
+
+        ``missing_ok`` logs a 404 at debug level: a ``template`` source asks
+        for quarters that were never published.
+        """
         host = urlparse(url).netloc
-        wait = self._last.get(host, 0) + REQUEST_INTERVAL - time.monotonic()
+        interval = HOST_INTERVALS.get(host, REQUEST_INTERVAL)
+        wait = self._last.get(host, 0) + interval - time.monotonic()
         if wait > 0:
             time.sleep(wait)
         try:
@@ -215,9 +255,161 @@ class Fetcher:
         finally:
             self._last[host] = time.monotonic()
         if response.status_code != 200:
-            logger.warning("GET %s returned %s; skipped", url, response.status_code)
+            level = (
+                logging.DEBUG
+                if missing_ok and response.status_code == 404
+                else logging.WARNING
+            )
+            logger.log(level, "GET %s returned %s; skipped", url, response.status_code)
             return None
         return bytes(response.content)
+
+
+_HREF = re.compile(
+    r"""<a\b[^>]*?href\s*=\s*["']([^"']+)["'][^>]*>(.*?)</a>""", re.I | re.S
+)
+_TAG = re.compile(r"<[^>]+>")
+#: A fiscal period as a URL or link text prints it, with the groups that
+#: hold its year and quarter: "FY27 Q3", "Q3 FY2027", "Q3 2025", "2Q26",
+#: "2002/Q1", "02Q1".
+_PERIOD = (
+    (re.compile(r"\bFY\s?(\d{4}|\d{2})\W{0,3}Q([1-4])\b", re.I), 1, 2),
+    (re.compile(r"\bQ([1-4])\W{0,3}(?:FY\s?)?(\d{4}|\d{2})\b", re.I), 2, 1),
+    (re.compile(r"(?<!\d)([1-4])Q(\d{4}|\d{2})(?!\d)", re.I), 2, 1),
+    (re.compile(r"\b((?:19|20)\d{2})\W{1,3}Q([1-4])\b", re.I), 1, 2),
+    (re.compile(r"(?<![A-Za-z0-9])(\d{2})Q([1-4])(?![A-Za-z0-9])", re.I), 1, 2),
+)
+
+
+def _year(text: str) -> int:
+    return int(text) + 2000 if len(text) == 2 else int(text)
+
+
+def link_period(text: str) -> tuple[Optional[int], Optional[int]]:
+    """(fiscal year, quarter) a URL or link text prints, else (None, None)."""
+    words = re.sub(r"[_+]|%20", " ", text)
+    for pattern, year, quarter in _PERIOD:
+        m = pattern.search(words)
+        if m:
+            return _year(m.group(year)), int(m.group(quarter))
+    return None, None
+
+
+def _url_words(url: str) -> str:
+    """A URL's path as words: "earnings_release/Earnings+Release+(FY27+Q2).pdf",
+    "4Q00EarningsRelease.pdf"."""
+    path = unquote(urlparse(url).path)
+    path = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", path)  # "ManagementReport"
+    return re.sub(r"[_+/\-]+", " ", path)
+
+
+def page_links(source: IrSource, page: str) -> list[IrDocument]:
+    """The documents a ``links`` source's page links to.
+
+    A link with no period of its own takes the period of another link in its
+    folder, the URL less its last two parts (Walmart files each quarter
+    under one numbered folder, its buy-side call transcript unlabelled).
+    """
+    pattern = re.compile(source.pattern, re.I) if source.pattern else None
+    found: list[tuple[str, str, Optional[int], Optional[int]]] = []
+    seen = set()
+    for href, inner in _HREF.findall(page):
+        url = urljoin(source.base_url, href.strip())
+        if url in seen or (pattern and not pattern.search(url)):
+            continue
+        if content_type(url) not in ("pdf", "xlsx", "html"):
+            continue
+        seen.add(url)
+        label = re.sub(r"\s+", " ", _TAG.sub(" ", inner)).strip()
+        year, quarter = link_period(f"{unquote(url)} {label}")
+        found.append((url, label, year, quarter))
+    folders: dict[str, tuple[int, int]] = {}
+    for url, _, year, quarter in found:
+        if year and quarter:
+            folders.setdefault(url.rsplit("/", 2)[0], (year, quarter))
+    documents = []
+    for url, label, year, quarter in found:
+        if not (year and quarter):
+            year, quarter = folders.get(url.rsplit("/", 2)[0], (None, None))
+        doc_type = ir_type("", f"{_url_words(url)} {label}")
+        if doc_type is None:
+            continue
+        documents.append(
+            IrDocument(
+                company_id=source.company_id,
+                url=url,
+                title=label,
+                document_type=doc_type,
+                content_type=content_type(url) or "html",
+                fiscal_year=year,
+                fiscal_quarter=quarter,
+                report_date=None,
+            )
+        )
+    return documents
+
+
+def template_documents(source: IrSource, until_year: int) -> list[IrDocument]:
+    """A ``template`` source's URL for each fiscal quarter, from_year on."""
+    first = source.from_year or until_year
+    return [
+        IrDocument(
+            company_id=source.company_id,
+            url=source.base_url.format(year=year, quarter=quarter),
+            title="",
+            document_type=source.document_type or "other",
+            content_type=content_type(source.base_url) or "html",
+            fiscal_year=year,
+            fiscal_quarter=quarter,
+            report_date=None,
+            may_be_missing=True,
+        )
+        for year in range(first, until_year + 1)
+        for quarter in (1, 2, 3, 4)
+    ]
+
+
+def archived_documents(source: IrSource, listing: str) -> list[IrDocument]:
+    """The documents of a ``wayback`` source from its CDX listing.
+
+    ``listing`` is the CDX API's text output, "timestamp original" a line.
+    The latest capture of each file name wins.
+    """
+    pattern = re.compile(source.pattern, re.I) if source.pattern else None
+    latest: dict[str, tuple[str, str]] = {}
+    for line in listing.splitlines():
+        parts = line.split()
+        if len(parts) != 2:
+            continue
+        timestamp, original = parts
+        original = original.split("?")[0]
+        if pattern and not pattern.search(unquote(original)):
+            continue
+        name = unquote(original.rsplit("/", 1)[-1]).lower()
+        if name not in latest or latest[name][0] < timestamp:
+            latest[name] = (timestamp, original)
+    documents = []
+    for timestamp, original in sorted(latest.values(), key=lambda v: v[1]):
+        year, quarter = link_period(unquote(original))
+        if not (year and quarter):
+            continue
+        doc_type = ir_type("", _url_words(original))
+        if doc_type is None:
+            continue
+        documents.append(
+            IrDocument(
+                company_id=source.company_id,
+                url=original.replace("http://", "https://", 1),
+                title=unquote(original.rsplit("/", 1)[-1]),
+                document_type=doc_type,
+                content_type=content_type(original) or "pdf",
+                fiscal_year=year,
+                fiscal_quarter=quarter,
+                report_date=None,
+                fetch_url=f"https://web.archive.org/web/{timestamp}id_/{original}",
+            )
+        )
+    return documents
 
 
 def discover(sources: Iterable[IrSource], fetcher: Fetcher) -> list[IrDocument]:
@@ -238,6 +430,30 @@ def discover(sources: Iterable[IrSource], fetcher: Fetcher) -> list[IrDocument]:
                     dated_by_text=True,
                 )
             )
+            continue
+        if source.kind == "template":
+            documents.extend(template_documents(source, date.today().year + 1))
+            continue
+        if source.kind == "wayback":
+            query = (
+                f"{WAYBACK_CDX}?url={source.base_url}&output=txt&collapse=urlkey"
+                "&filter=statuscode:200&filter=mimetype:application/pdf"
+                "&fl=timestamp,original&limit=50000"
+            )
+            body = fetcher.get(query)
+            if body is None:
+                continue
+            found = archived_documents(source, body.decode("utf-8", "replace"))
+            logger.info("%s: %s archived documents", source.base_url, len(found))
+            documents.extend(found)
+            continue
+        if source.kind == "links":
+            body = fetcher.get(source.base_url)
+            if body is None:
+                continue
+            found = page_links(source, body.decode("utf-8", "replace"))
+            logger.info("%s: %s documents linked", source.base_url, len(found))
+            documents.extend(found)
             continue
         if source.kind != "q4":
             logger.info("IR source kind %r is not supported yet", source.kind)

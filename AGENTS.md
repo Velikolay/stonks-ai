@@ -871,7 +871,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 | Piece | Where | What it does |
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
-| `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed |
+| `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
 | `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path or document type) to KPI, cut, scale, sign, period bounds |
 | `kpi-extracted-facts.csv` | `migrations/data/` | Figures and guidance read from prose, each with its source URL and verbatim quote. Only `accepted` rows reach the refresh |
@@ -889,11 +889,17 @@ that scrolls to the row. Do not add a value that cannot name its document.
 **Mapping a KPI** and reviewing proposed rows: the
 [fix-kpis](.claude/skills/fix-kpis/SKILL.md) skill.
 
-**Sources on EDGAR.** `edgar` stores the earnings exhibits. `mdna` stores
-the MD&A section of each 10-Q and 10-K the XBRL ingest attached to the
-company ([mdna.py](filings/documents/mdna.py)): Item 2 or Item 7 up to the
-next item, the heading followed by the longest section, so the table of
-contents is skipped. Alphabet's paid clicks, impressions and TAC are only
+**Sources on EDGAR.** `edgar` stores the earnings exhibits. A 6-K whose
+only document is its own body, described as nothing but "FORM 6-K", is
+kept when the text after its cover reads like results: TSMC furnished its
+earnings presentation and management report that way until 2023
+(`reads_like_results` in [edgar.py](filings/documents/edgar.py)). `mdna` stores
+the MD&A section of each 10-Q, 10-K and 20-F the XBRL ingest attached to the
+company ([mdna.py](filings/documents/mdna.py)): Item 2, Item 7 or a 20-F's
+Item 5 (Operating and Financial Review) up to the next item, the heading
+followed by the longest section, so the table of contents is skipped.
+ASML's integrated annual reports from about 2020 print no Item 5 heading
+and yield nothing. Alphabet's paid clicks, impressions and TAC are only
 there after its releases stopped printing them in 2020. `xbrl` stores each
 such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
@@ -901,6 +907,22 @@ whose URL is the filing's index; a cell's row label is the concept
 (`us-gaap:RevenueRemainingPerformanceObligation`), which a mapping with
 `document_type` `xbrl` matches exactly. Revenue backlog comes from there for
 every filer that tags it.
+
+**Sources on IR sites.** `ir` reads the rows of
+[ir-sources.csv](migrations/data/ir-sources.csv) by kind
+([ir.py](filings/documents/ir.py)), one request at a time with an
+identifying User-Agent, and nothing follows links beyond the listed page:
+`q4` is Q4 Inc's JSON feed of every quarterly report (most of the
+companies; Costco's pages sit behind Cloudflare, its feed does not);
+`links` is one page that links every quarter's files, each dated by the
+period its URL or link text prints ("FY27 Q3", "2Q26") or by a sibling
+file in its folder (Walmart's and AMD's quarterly results pages); `template`
+is a URL per fiscal quarter (Microsoft's investor metrics and call
+transcript pages, from FY2023 and FY2022); `page` is one fixed document.
+Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
+their results come from EDGAR only. `wayback` (reading a walled site's
+files from the Internet Archive) exists in code, and its rows for
+Alphabet, TSMC and ASML are commented out until the owner decides to use it.
 
 **Columns and periods.** A column is placed by its printed date and span
 ("Three Months Ended September 30, 2026") or its fiscal label ("Q3'26",
@@ -934,7 +956,14 @@ items column is skipped. A cell that prints a whole range ("42.5% -
 with the range in its raw text, and the guidance stage reads both ends:
 S&P Global's outlook tables print every row that way under GAAP and
 Adjusted columns, and before the parser read such a cell the whole table
-was text. "~$1.11 billion" is a value. Outlook tables whose title names no
+was text. "~$1.11 billion" is a value, and "24% / 22%" (Microsoft's
+investor metrics: growth as reported, then in constant currency) is its
+first percentage. A column of "Two Fiscal Quarters Ended" is six months
+(Broadcom's half year), one headed "(As a percentage of net revenue)" holds
+percentages though its cells print no "%", a bare date under a title that
+says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
+"(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
+or "(in billions)" scale a table. Outlook tables whose title names no
 period, or whose columns are the current and the last issue (Moody's
 "Current guidance"), stay with the model.
 

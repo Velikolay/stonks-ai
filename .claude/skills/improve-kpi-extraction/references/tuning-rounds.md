@@ -12,7 +12,8 @@ Contents: [Measure](#1-measure-what-you-think-you-measure) ·
 [Count before asking](#2-count-the-requests-before-asking) ·
 [A round](#3-a-round) · [Catalog fixes](#4-catalog-fixes-by-symptom) ·
 [When dev stops helping](#5-when-dev-stops-moving-test) ·
-[Record](#6-record-the-round)
+[Record](#6-record-the-round) ·
+[Full corpus](#7-precision-on-the-full-corpus-is-not-the-golden-sets)
 
 ## 1. Measure what you think you measure
 
@@ -134,3 +135,29 @@ two or three rounds they stop moving test. Then:
   reference; a new step or pitfall of this loop goes here.
 - The current model, test set and scores go in the owner's memory, which
   changes faster than this file.
+
+## 7. Precision on the full corpus is not the golden set's
+
+The golden set holds few transcripts and CFO commentaries, where each
+speaker covers one segment. A December 2026 pilot of `kpi-propose` on all
+of Microsoft's and Walmart's documents read about 75% precision in a
+hand-checked random sample, against 94-97% on the golden set. Before
+running the whole corpus:
+
+1. Run two companies, sample 40-60 proposals stratified by company and
+   document type, and judge each from its sentence.
+2. Label the documents of the errors into `dev` in full (blind labelling
+   agents, the rules file in the scratchpad), then fix the classes.
+3. What fixed most of them: parts named away from the mention (an opening
+   "in our X business,", a subsidiary as the subject reaching the figure
+   through "with", "users of our X features", "comp sales"), the digit of
+   "Q1" taken for the figure, and the **statement check**: reported revenue
+   growth must sit within a point of what the anchored revenue series
+   implies (the quarter as first printed, the year-ago quarter in any print,
+   so a restatement counts). A segment's growth that only the speaker's
+   introduction names fails it. A global KPI whose figures are all parts
+   for one company (Microsoft's monthly active users: Teams, Copilot,
+   Entra) is made table-only for that company.
+4. Re-sample with a new seed. The pilot went from about 75% to 85-89%
+   (Microsoft 16 of 16); test stayed flat at 94.3% / 91.0%, dev lost 16
+   wrong facts and no right one.

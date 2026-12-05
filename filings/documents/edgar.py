@@ -12,7 +12,12 @@ carry them:
   unreliable for old filings) when one of its Exhibit 99 descriptions reads
   like results;
 - for a foreign filer, every 6-K with an exhibit whose description or file
-  name reads like results (ASML's releases, TSMC's presentations).
+  name reads like results (ASML's releases, TSMC's presentations), and a
+  6-K whose documents are described by nothing but their type, when the
+  text of one reads like results: until 2023 TSMC furnished its earnings
+  presentation as the body of a 6-K described only as "FORM 6-K", and until
+  about 2016 ASML its release and statements as "EX-99.1" to "EX-99.3"
+  (``reads_like_results``, checked once the documents are downloaded).
 
 Each filing's index page gives its documents' types, descriptions and sizes,
 so a filing is classified before any document is downloaded.
@@ -44,6 +49,24 @@ _RESULTS = re.compile(
     r"presentation|guidance",
     re.I,
 )
+#: A results document's own words, read after a 6-K's cover page: the title
+#: of an earnings presentation, management report or release. A monthly
+#: revenue report or a board resolution prints none of them.
+_RESULTS_TEXT = re.compile(
+    r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th)) quarter "
+    r"(?:\d{4} )?(?:earnings|results|eps|financial results)|"
+    r"quarter(?:ly)? earnings conference|management report|"
+    r"\b[1-4]Q\d{2} (?:financial results|earnings)|"
+    r"reports? (?:its )?(?:first|second|third|fourth) quarter|"
+    r"reports? q[1-4]\b|"
+    # A quarter's statements: "Summary U.S. GAAP Consolidated Statements of
+    # Operations ... Three months ended" (ASML's EX-99.3).
+    r"consolidated (?:statements? of (?:operations|income|profit or loss)|"
+    r"income statement)\b.{0,80}three months ended",
+    re.I,
+)
+#: The cover of a 6-K ends at its signature block.
+_COVER_END = re.compile(r"duly authorized", re.I)
 
 
 @dataclass(frozen=True)
@@ -79,6 +102,10 @@ class ExhibitRef:
     size: int
     document_type: str
     content_type: str
+    #: Kept only if the filing's text reads like results
+    #: (``reads_like_results``): a 6-K whose documents' index entries say
+    #: nothing about them. One document that reads like results keeps all.
+    check_text: bool = False
 
     @property
     def url(self) -> str:
@@ -129,15 +156,19 @@ def exhibits_of(
         for d in documents
         if d.type.upper().startswith("EX-99") and content_type(d.name)
     ]
+    check_text = False
     if reason == "6-K" and not exhibits:
         exhibits = [
             d
             for d in documents
             if d.type.upper().startswith("6-K") and content_type(d.name)
         ]
-    if reason in ("legacy", "6-K") and not any(
-        _RESULTS.search(f"{d.description} {d.name}") for d in exhibits
-    ):
+    described = any(_RESULTS.search(f"{d.description} {d.name}") for d in exhibits)
+    if reason == "6-K" and not described:
+        # Exhibits described only as "EX-99.1" (ASML until 2016, TSMC's
+        # bodies until 2023): their text decides, after download.
+        check_text = True
+    elif reason == "legacy" and not described:
         return []
     refs = []
     for d in exhibits:
@@ -152,9 +183,30 @@ def exhibits_of(
                 size=d.size,
                 document_type=exhibit_type(d.type, d.description, d.name),
                 content_type=kind,
+                check_text=check_text,
             )
         )
     return refs
+
+
+def reads_like_results(text: str, within: int = 3000) -> Optional[str]:
+    """The document type of a 6-K body that reads like results, else None.
+
+    Only the text after the cover's signature block is read, where the
+    document's own title is: "2018 Fourth Quarter Earnings Conference" is a
+    deck, "Management Report" a supplement, anything else a release.
+    """
+    cover = _COVER_END.search(text)
+    head = text[cover.end() if cover else 0 :][:within]
+    found = _RESULTS_TEXT.search(head)
+    if found is None:
+        return None
+    title = head[: found.end() + 40].lower()
+    if "earnings conference" in title:
+        return "deck"
+    if "management report" in title or "consolidated" in found.group(0).lower():
+        return "supplement"
+    return "release"
 
 
 def list_filings(cik: int) -> list[FilingRef]:

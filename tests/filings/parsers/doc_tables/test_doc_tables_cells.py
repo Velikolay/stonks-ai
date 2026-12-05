@@ -626,3 +626,59 @@ def test_a_bare_year_under_a_dated_title_is_not_a_fiscal_year():
     <tr><td>Total revenue</td><td>$1,341</td><td>$1,200</td></tr></table>"""
     for c in _cells(html):
         assert c.period_months is None and c.fiscal_label is None
+
+
+def test_bare_dates_under_a_quarterly_title_are_quarters():
+    html = """
+    <p style="font-weight:bold">Quarterly Summary Ratios and other data</p>
+    <table>
+    <tr><td></td><td>Jun 30,</td><td>Sep 29,</td><td>Three Months Ended</td></tr>
+    <tr><td></td><td>2024</td><td>2024</td><td>Dec 31, 2024</td></tr>
+    <tr><td>Net bookings</td><td>5,567</td><td>2,633</td><td>7,088</td></tr>
+    </table>"""
+    cells = _cells(html)
+    assert [(c.period_end, c.period_months) for c in cells] == [
+        (date(2024, 6, 30), 3),
+        (date(2024, 9, 29), 3),
+        (date(2024, 12, 31), 3),
+    ]
+    # Without the title, a bare date says no span.
+    plain = _cells(html.replace("Quarterly Summary", "Summary"))
+    assert plain[0].period_months is None
+
+
+def test_fiscal_quarters_spans_and_percentage_of_revenue_columns():
+    html = """
+    <table>
+    <tr><td></td><td>Fiscal Quarter Ended</td><td>Two Fiscal Quarters Ended</td>
+        <td>Fiscal Quarter Ended</td></tr>
+    <tr><td></td><td>April 29, 2012</td><td>April 29, 2012</td>
+        <td>April 29, 2012</td></tr>
+    <tr><td></td><td>(In millions)</td><td>(In millions)</td>
+        <td>(As a percentage of net revenue)</td></tr>
+    <tr><td>Total operating expenses</td><td>141</td><td>279</td><td>26</td></tr>
+    </table>"""
+    quarter, half, share = _cells(html)
+    assert (quarter.period_months, half.period_months) == (3, 6)
+    assert quarter.unit != "percent" and share.unit == "percent"
+
+
+def test_a_footnote_mark_is_not_a_scale():
+    from filings.parsers.doc_tables.cells import scale_in
+
+    assert scale_in("30,000 (b)") is None and scale_in("Note (m)") is None
+    assert scale_in("Revenue (B)") == Decimal(1_000_000_000)
+    assert scale_in("($m)") == MILLION and scale_in("(in thousands)") == THOUSAND
+
+
+def test_a_scale_row_under_the_dates_scales_the_table():
+    html = """
+    <p>ASML - Summary U.S. GAAP Consolidated Statements of Operations</p>
+    <table>
+    <tr><td></td><td>Three months ended,</td><td>Three months ended,</td></tr>
+    <tr><td></td><td>March 27, 2005</td><td>April 2, 2006</td></tr>
+    <tr><td>(Amounts in thousands EUR except per share data)</td><td></td><td></td></tr>
+    <tr><td>Net income</td><td>100,262</td><td>80,034</td></tr>
+    </table>"""
+    first, second = _cells(html)
+    assert (first.scale, second.value) == (THOUSAND, Decimal("80034"))

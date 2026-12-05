@@ -132,6 +132,12 @@ class ConfigError(Exception):
 #: instructions. A server with GPU room to spare can take more.
 DEFAULT_PARALLEL = 1
 
+
+def parallel() -> int:
+    """Requests sent at once (``KPI_LLM_PARALLEL``, at least 1)."""
+    return max(1, _setting("KPI_LLM_PARALLEL", DEFAULT_PARALLEL, int))
+
+
 DEFAULT_CACHE = Path.home() / ".edgar" / "_kpi_llm"
 #: Worked examples shown in every prompt: one row per mistake worth teaching.
 EXAMPLES_CSV = Path(__file__).with_name("examples.csv")
@@ -1633,7 +1639,7 @@ def propose(
     warm = getattr(ask, "warm", None)
     if warm and asked:
         warm(instructions(company, kpis))
-    workers = max(1, _setting("KPI_LLM_PARALLEL", DEFAULT_PARALLEL, int))
+    workers = parallel()
 
     def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Any:
         """The answer, or :data:`_FAILED`; a rejected key stops the run."""

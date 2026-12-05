@@ -1667,3 +1667,99 @@ def test_a_flow_that_crosses_zero_is_judged_against_its_own_sign():
         )
         is None
     )
+
+
+def test_reported_revenue_growth_must_agree_with_the_statements():
+    from filings.kpis.proposals import off_statements
+
+    # Revenue of 100 a quarter last year; this year's Q1 is 108.6.
+    revenue = [(2025 * 4 + q, Decimal(100)) for q in range(4)]
+    revenue += [(2026 * 4, Decimal("108.6"))] + [
+        (2026 * 4 + q, Decimal(105)) for q in (1, 2, 3)
+    ]
+    series = {"revenue": revenue}
+
+    def growth(value, quarter=1):
+        return llm.Proposal(
+            "revenue_growth",
+            "actual",
+            2026,
+            quarter,
+            None,
+            Decimal(value),
+            None,
+            None,
+            "u",
+            "q",
+        )
+
+    assert off_statements(growth("8.6"), Decimal("8.6"), series) is None
+    assert off_statements(growth("8"), Decimal("8"), series) is None  # rounding
+    # A segment's growth, stated with no segment named.
+    assert "8.6%" in off_statements(growth("5.9"), Decimal("5.9"), series)
+    # The year: 423.6 on 400 is 5.9%.
+    assert off_statements(growth("5.9", None), Decimal("5.9"), series) is None
+    # A quarter the series lacks is not judged.
+    assert (
+        off_statements(growth("3", 2), Decimal("3"), {"revenue": revenue[:4]}) is None
+    )
+
+
+def test_growth_on_a_restated_year_ago_quarter_is_the_companys():
+    from filings.kpis.proposals import PRINTS, off_statements
+
+    # Q2 2017 as first filed (1,222) and as restated (1,148); Q2 2018 1,756.
+    series = {
+        "revenue": [(2017 * 4 + 1, Decimal(1222)), (2018 * 4 + 1, Decimal(1756))],
+        f"revenue{PRINTS}": [
+            (2017 * 4 + 1, Decimal(1222)),
+            (2017 * 4 + 1, Decimal(1148)),
+            (2018 * 4 + 1, Decimal(1756)),
+        ],
+    }
+    growth = llm.Proposal(
+        "revenue_growth", "actual", 2018, 2, None, Decimal(53), None, None, "u", "q"
+    )
+    assert off_statements(growth, Decimal(53), series) is None
+    assert off_statements(growth, Decimal(64), series) is not None
+
+
+def test_a_figure_the_sentence_dates_belongs_to_that_quarter():
+    from filings.kpis.proposals import dated_elsewhere
+
+    # A September year end: the quarter ended September 30, 2015 is FY2015 Q4.
+    calendar = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2015, 9, 30), 2015, 4),
+            FilingPeriod(2, "10-K", date(2016, 9, 30), 2016, 4),
+        ]
+    )
+    spec = llm.KpiSpec(
+        "organic_payments_volume_growth",
+        "Payments Volume Growth",
+        "percent",
+        "rate",
+        pattern="payments volume",
+    )
+    quote = (
+        "Payments volume growth, on a constant dollar basis, for the three months "
+        "ended September 30, 2015, on which fiscal first quarter service revenue is "
+        "recognized, was 12% over the prior year at $1.3 trillion."
+    )
+
+    def growth(year, quarter):
+        return llm.Proposal(
+            spec.kpi, "actual", year, quarter, None, Decimal(12), None, None, "u", quote
+        )
+
+    assert "fiscal 2015 Q4" in dated_elsewhere(calendar, growth(2016, 1), spec)
+    assert dated_elsewhere(calendar, growth(2015, 4), spec) is None
+    # A date after the figure dates a comparison, not the figure.
+    later = "Revenue was $5.1 billion, up 12% from $4.6 billion for the three months ended December 31, 2014."
+    p = llm.Proposal(
+        "revenue_growth", "actual", 2016, 1, None, Decimal(12), None, None, "u", later
+    )
+    growth_spec = llm.KpiSpec(
+        "revenue_growth", "Revenue Growth", "percent", "rate", pattern="revenue"
+    )
+    assert dated_elsewhere(calendar, p, growth_spec) is None

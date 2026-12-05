@@ -27,7 +27,7 @@ _TYPES: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
             r"supplement|operational performance|performance data|data summary|"
             r"financial tables|financial information|fact sheet|trend|metrics|"
             r"non-gaap|management report|financial statements|earnings tables|"
-            r"financials",
+            r"financials|comparable sales|comp sales|unit counts?",
         ),
         ("release", r"press release|news release|earnings release|results|announce"),
     )
@@ -38,7 +38,7 @@ _SPOKEN = re.compile(r"transcript|remarks", re.I)
 #: holds, and media.
 _SKIP = re.compile(
     r"\b(10-?k|10-?q|20-?f|6-?k|8-?k|annual report|proxy|webcast|audio|video|"
-    r"replay|podcast|esg|sustainability|xbrl)\b",
+    r"replay|podcast|esg|sustainability|xbrl|terminology|glossary|infographic)\b",
     re.I,
 )
 

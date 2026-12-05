@@ -94,7 +94,9 @@ QUALIFIERS = frozenset(
     online store stores transaction transactions interest fee fees licensing
     gaming automotive energy mobility delivery freight lending processing
     marketing banking hosting computing networking websites website sites
-    properties search network other
+    properties search network other comp comps comparable same-store
+    ecommerce e-commerce
+    like-for-like
     """.split()
 )
 #: Measure words that, capitalized before a mention, end a run-in heading.
@@ -293,9 +295,14 @@ _A_TIME_AFTER = re.compile(
 _CURRENCY_AHEAD = re.compile(r"^\$?\s?[\d.,]")
 
 
+#: Whose the counted users are, after the mention: "monthly active users of
+#: our AI features" counts a product's users, not the company's.
+_OF_OURS = re.compile(r"^\s+of\s+(?:our|its|their)\s+" + _CAPITALIZED_RUN)
+
+
 def _qualifier_after(text: str, end: int, allowed: frozenset[str]) -> Optional[str]:
     """A part named after the mention: "Revenue in Agents and Infra"."""
-    match = _AFTER.match(text[end:])
+    match = _AFTER.match(text[end:]) or _OF_OURS.match(text[end:])
     if not match:
         return None
     if _CURRENCY_AHEAD.match(text[end + match.end() :]):
@@ -374,6 +381,9 @@ def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     # "Maestro-branded Cards" also allows "Maestro" and "branded", as a
     # sentence splits them.
     kept |= {part for w in kept if "-" in w for part in w.split("-") if part}
+    if "comparable" in kept:
+        # A comparable-sales KPI's own sentences say "comp sales".
+        kept |= {"comp", "comps"}
     return frozenset(
         kept | {w[:-1] for w in kept if w.endswith("s") and len(w) > 3} | _LEGAL_FORMS
     )
@@ -763,6 +773,9 @@ def _part_in_sentence(
         word = _qualifier(quote, nearest[0], words)
         if word:
             return f'a part of the KPI: "{word} {quote[nearest[0]:nearest[1]]}"'
+        word = _opening_part(quote[: nearest[0]], words)
+        if word:
+            return f'a part of the KPI: "{word}" ... "{quote[nearest[0]:nearest[1]]}"'
         label = _RUN_IN_LABEL.match(quote)
         if (
             label
@@ -791,6 +804,44 @@ def _part_in_sentence(
         word = _qualifier(measure, start, words)
         if word:
             return f'a part of the KPI: "{word} {measure[start:end]}"'
+    return None
+
+
+#: "in our hosting business, revenue grew 20 percent": a business named in
+#: the phrase that opens the mention's clause.
+_OPENING_BUSINESS = re.compile(
+    r"\b(?:in|for|within|across|from)\s+(?:our|the|its)\s+"
+    r"((?:[\w&’'-]+\s+){0,3}?)"
+    r"(?:business|segment|division|unit|operations?|portfolio)s?\s*,\s*$",
+    re.I,
+)
+#: "Acmex continued to deliver good results with net sales up 7.2 percent":
+#: the clause's subject, reaching the mention through "with".
+_SUBJECT_WITH = re.compile(
+    r"^\W*" + _CAPITALIZED_RUN + r"\s+(?:also\s+)?"
+    r"(?:continued|delivered|reported|posted|had|saw|generated|grew|achieved|"
+    r"produced|ended|finished|closed|performed|turned in)\b"
+    r"[^,;:]*?\bwith\s+(?:[a-z]+\s+){0,2}$"
+)
+
+
+def _opening_part(before: str, allowed: frozenset[str]) -> Optional[str]:
+    """A part the clause names before the mention, away from it: in an
+    opening phrase ("in our hosting business,") or as the subject that
+    reaches the figure through "with". The company's own name, neutral words
+    ("overall") and pronouns name the whole."""
+    match = _OPENING_BUSINESS.search(before)
+    if match:
+        for word in match.group(1).split():
+            bare = _bare(word)
+            if bare in NEUTRAL or bare in allowed or bare in _OPENERS:
+                continue
+            return word
+        return None
+    start = max(before.rfind(". "), before.rfind("; ")) + 1
+    match = _SUBJECT_WITH.match(before[start:])
+    if match:
+        return _named_part(match.group(1), "", allowed)
     return None
 
 
@@ -1439,11 +1490,13 @@ _PERCENT_OF = re.compile(
 #: and 24 weeks a half.
 _NINE_MONTHS = re.compile(
     r"\bnine[ -]months?\b|\b9[ -]months?\b|\bfirst three quarters\b|"
-    r"\b(?:36|39|40)[ -]weeks?\b",
+    r"\b(?:36|39|40|thirty-six|thirty-nine|forty)[ -]weeks?\b",
     re.I,
 )
+#: "Sales for the twenty-six week period" (Walmart's early releases).
 _SIX_MONTHS = re.compile(
-    r"\bsix[ -]months?\b|\b6[ -]months?\b|\bfirst half\b|\b(?:24|26)[ -]weeks?\b",
+    r"\bsix[ -]months?\b|\b6[ -]months?\b|\bfirst half\b|"
+    r"\b(?:24|26|twenty-four|twenty-six)[ -]weeks?\b",
     re.I,
 )
 #: Words that name a half year somewhere in a document.
@@ -1480,6 +1533,52 @@ def half_not_stated(proposal: llm.Proposal, full_text: str) -> Optional[str]:
 _NINE_MONTH_SPAN = re.compile(
     r"\bnine[ -]months?\b|\b(?:36|39|40)[ -]weeks?\b|\bthree quarters\b", re.I
 )
+
+
+#: "for the three and six months ended", "for the three months and fiscal
+#: year ended": a pair of spans whose figures a "respectively" assigns.
+_SPAN_PAIR = re.compile(
+    r"\bfor\s+(?:both\s+)?the\s+(?:three|3)(?:[ -]months?)?\s+(?:and|&)\s+(?:the\s+)?"
+    r"(?P<long>six|nine|twelve|6|9|12|fiscal year|year)\b",
+    re.I,
+)
+
+
+def respective_span(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why the figure is the other span's of a "respectively" pair, or None.
+
+    "The reported effective tax rate was 25.5% and 25.1% for the three and
+    six months ended July 31, 2020, respectively": 25.5 is the quarter's,
+    25.1 the half's. Only a pair of two figures is read.
+    """
+    quote = proposal.quote
+    pair = _SPAN_PAIR.search(quote)
+    if pair is None or not _RESPECTIVELY.search(quote, pair.end()):
+        return None
+    at = _number_at(proposal, spec)
+    if at is None or at > pair.start():
+        return None
+    head = quote[: pair.start()]
+    clause = head[max(head.rfind(". "), head.rfind("; ")) + 1 :]
+    offset = len(head) - len(clause)
+    figures = [
+        start + offset
+        for start, _, number, _ in number_spans(clause)
+        if number != 0 and clause[start - 1 : start] not in ("Q", "H")
+    ]
+    if len(figures) != 2 or at not in figures:
+        return None
+    first = at == figures[0]
+    long = pair.group("long").lower()
+    span = "year" if "year" in long else f"{_SPAN_WORDS.get(long, long)} months"
+    if proposal.fiscal_quarter and not first:
+        return f"the {span}' figure of the pair, not the quarter's"
+    if not proposal.fiscal_quarter and first:
+        return "the three months' figure of the pair"
+    return None
+
+
+_SPAN_WORDS = {"6": "six", "9": "nine", "12": "twelve"}
 
 
 _YEAR_TO_DATE = re.compile(r"\byear[ -]to[ -]date\b|\bYTD\b", re.I)
@@ -1827,6 +1926,7 @@ def problem(
         or growth_basis(proposal, spec)
         or not_a_period(proposal, spec)
         or year_to_date(proposal, spec)
+        or respective_span(proposal, spec)
         or year_as_quarter(proposal, spec, where)
         or a_change(proposal, spec)
         or long_term_target(proposal, spec)

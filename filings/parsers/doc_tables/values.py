@@ -164,7 +164,31 @@ def parse_value(text: str) -> Optional[Parsed]:
         return None
     raw = _ABOUT.sub("", raw)
     single = _parse_single(raw)
-    return single if single is not None else _parse_range(raw)
+    if single is not None:
+        return single
+    return _parse_range(raw) or _parse_pair(raw)
+
+
+#: Two percentages a slash apart: "24% / 22%" (Microsoft's investor metrics,
+#: growth as reported and in constant currency).
+_PAIR_SEPARATOR = re.compile(r"\s*/\s*")
+
+
+def _parse_pair(raw: str) -> Optional[Parsed]:
+    """The first of two percentages printed as "a% / b%", else None.
+
+    The first is the figure as reported; the raw text keeps both. Only a
+    pair of percentages counts, so "1/2" or a date stays text.
+    """
+    parts = _PAIR_SEPARATOR.split(raw)
+    if len(parts) != 2:
+        return None
+    first, second = (_parse_single(part) for part in parts)
+    if first is None or second is None or first.value is None:
+        return None
+    if first.unit != "percent" or second.unit != "percent":
+        return None
+    return first
 
 
 def _parse_range(raw: str) -> Optional[Parsed]:

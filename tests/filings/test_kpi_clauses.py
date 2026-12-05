@@ -1534,3 +1534,186 @@ def test_a_nine_month_figure_in_digits_is_no_quarter():
     )
     quote = "Free cash flow was $6.8 billion for the 9 months ended October 31."
     assert "nine-month" in _why(fcf, quote, "6.8")
+
+
+# Pilot round (December 2026): parts a clause names away from the mention.
+
+GROWTH = llm.KpiSpec(
+    "revenue_growth",
+    "Revenue Growth",
+    "percent",
+    "rate",
+    pattern=r"(revenues?|net sales|\bsales\b).{0,40}(grew|growth|increase|up|decline)",
+)
+ORGANIC = llm.KpiSpec(
+    "organic_revenue_growth",
+    "Organic Revenue Growth",
+    "percent",
+    "rate",
+    pattern=r"revenues?.{0,60}constant currency|constant currency.{0,60}revenues?",
+)
+MAU = llm.KpiSpec(
+    "monthly_active_users",
+    "Monthly Active Users",
+    "count",
+    "average",
+    pattern=r"monthly active users",
+)
+COMPS = llm.KpiSpec(
+    "comparable_sales_growth",
+    "Comparable Sales Growth",
+    "percent",
+    "rate",
+    pattern=r"comp(arable)? sales",
+)
+
+
+def _pct(spec, quote, value, company="Acme Inc."):
+    return _why(spec, quote, value, company=company, scale="")
+
+
+def test_comparable_sales_are_not_revenue_growth():
+    why = _pct(
+        GROWTH,
+        "Last year, Acme's comp sales declined 0.4 percent for the period.",
+        "-0.4",
+    )
+    assert why and "part" in why
+    assert (
+        _pct(COMPS, "Acme's comp sales rose 3.1 percent in the quarter.", "3.1") is None
+    )
+    assert _pct(GROWTH, "Net sales grew 4.2 percent to $12.1 billion.", "4.2") is None
+
+
+def test_a_business_named_in_an_opening_phrase_is_a_part():
+    why = _pct(
+        ORGANIC,
+        "First, in our hosting business, revenue grew 20 percent on a constant currency basis in H1.",
+        "20",
+    )
+    assert why and "hosting" in why
+    assert (
+        _pct(
+            ORGANIC,
+            "Overall, revenue grew 9 percent on a constant currency basis.",
+            "9",
+        )
+        is None
+    )
+
+
+def test_a_subsidiary_as_the_clause_subject_is_a_part():
+    why = _pct(
+        GROWTH,
+        "Acmex continued to deliver good results with net sales up 7.2 percent.",
+        "7.2",
+    )
+    assert why and "Acmex" in why
+    assert (
+        _pct(
+            GROWTH,
+            "Acme continued to deliver good results with net sales up 7.2 percent.",
+            "7.2",
+        )
+        is None
+    )
+    dso = llm.KpiSpec(
+        "days_sales_outstanding",
+        "Days Sales Outstanding",
+        "days",
+        "stock",
+        pattern=r"days sales outstanding|\bDSO\b",
+    )
+    assert (
+        _why(
+            dso,
+            "Accounts receivable was $11.0 billion with days sales outstanding (DSO) of 42.",
+            "42",
+            scale="",
+        )
+        is None
+    )
+
+
+def test_users_of_a_named_product_are_not_the_company_users():
+    why = _why(
+        MAU,
+        "We now have 900 million monthly active users of our AI features.",
+        "900",
+        scale="millions",
+    )
+    assert why and "part" in why
+    assert (
+        _why(
+            MAU,
+            "We now have 900 million monthly active users across our apps.",
+            "900",
+            scale="millions",
+        )
+        is None
+    )
+
+
+def test_the_digit_of_a_period_name_is_not_the_figure():
+    margin = llm.KpiSpec(
+        "gross_margin", "Gross Margin", "percent", "rate", pattern="gross margin"
+    )
+    p = _fact(
+        "Q1 gross margin percentage will decrease roughly 1 point on mix.",
+        "-1",
+        scale="",
+        kind="guidance",
+    )
+    assert problem(p, margin, "Acme Inc.") == "a change in points, not the rate"
+
+
+# Pilot round 2: spans a sentence pairs, and spelled-out week spans.
+
+TAX = llm.KpiSpec(
+    "effective_tax_rate",
+    "Effective Tax Rate",
+    "percent",
+    "rate",
+    pattern=r"effective tax rate|tax rate",
+)
+
+
+def test_a_respectively_pair_gives_each_span_its_own_figure():
+    quote = (
+        "The reported effective tax rate was 25.5% and 25.1% for the three and six "
+        "months ended July 31, 2020, respectively."
+    )
+    assert _pct(TAX, quote, "25.5") is None
+    assert "six months" in _pct(TAX, quote, "25.1")
+    year = (
+        "Adjusted for the above items, the effective tax rate was 23.7% and 24.3% for "
+        "the three months and fiscal year ended January 31, 2022, respectively."
+    )
+    assert _pct(TAX, year, "23.7") is None
+    assert "year" in _pct(TAX, year, "24.3")
+    # Two dates, not two spans: each figure is its own quarter's.
+    dates = (
+        "The reported effective tax rate was 24.5% and 25.6% for the three months "
+        "ended October 31, 2026 and October 31, 2025, respectively."
+    )
+    assert _pct(TAX, dates, "25.6") is None
+
+
+def test_a_twenty_six_week_figure_is_no_quarter():
+    why = _why(
+        REVENUE,
+        "Sales for the twenty-six week period were $120.587 billion, an increase "
+        "of 10.5 percent over $109.150 billion in the similar period in the prior year.",
+        "109.150",
+    )
+    assert why == "a six-month figure"
+
+
+def test_ecommerce_sales_are_a_part_of_revenue():
+    why = _why(
+        REVENUE,
+        "We expect to grow Global eCommerce sales to over $13 billion this fiscal year.",
+        "13",
+        kind="guidance",
+    )
+    assert why and "part" in why

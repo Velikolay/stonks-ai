@@ -1,21 +1,29 @@
-company_id,kind,url,document_type,note
-1,q4,https://investor.apple.com,,Listings link to Apple Newsroom; no transcripts
-3,q4,https://ir.aboutamazon.com,,Webslides 2020-2025; transcripts intermittent
-6,q4,https://investor.uber.com,,Transcripts and prepared remarks; supplemental data
-7,q4,https://ir.netflix.net,,Transcripts from 2010; financial statements workbook
-8,q4,https://investor.nvidia.com,,CFO commentary; revenue trend; transcripts from FY26
-9,q4,https://investor.atmeta.com,,Transcripts and slides from Q2 2018
-11,q4,https://investor.visa.com,,Transcripts; slides; operational performance data
-12,q4,https://investor.mastercard.com,,Slides; supplemental operational performance data
-13,q4,https://investor.spglobal.com,,Slides; prepared remarks 2011-2017; monthly metrics workbook
-16,q4,https://ir.moodys.com,,Prepared remarks from 2020; revenue workbooks
-17,q4,https://investor.costco.com,,Behind Cloudflare; may refuse a plain client
-18,q4,https://investors.palantir.com,,Business update decks
-21,q4,https://investors.sofi.com,,Transcripts from Q2 2021; investor presentations
-7,page,https://about.netflix.com/en/news/what-we-watched-a-netflix-engagement-report,report,"Engagement report, H1 2023: total hours viewed"
-7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2023,report,"Engagement report, H2 2023, with the 2023 total: total hours viewed"
-7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2024,report,"Engagement report, H1 2024: total hours viewed"
-7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2024,report,"Engagement report, H2 2024: total hours viewed"
-7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2025,report,"Engagement report, H1 2025: total hours viewed"
-7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2025,report,"Engagement report, H2 2025: total hours viewed"
-7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2026,report,"Engagement report, H1 2026: total hours viewed"
+company_id,kind,url,document_type,pattern,from_year,note
+1,q4,https://investor.apple.com,,,,Listings link to Apple Newsroom; no transcripts
+#2,wayback,abc.xyz/*,,earnings.?(call.?)?transcript,,"Earnings call transcripts from 2016; abc.xyz is behind Cloudflare, so read from the Internet Archive"
+3,q4,https://ir.aboutamazon.com,,,,Webslides 2020-2025; transcripts intermittent
+4,template,https://www.microsoft.com/en-us/investor/earnings/fy-{year}-q{quarter}/metrics,supplement,,2023,"Investor metrics table per quarter, from FY2023; the site is not on Q4"
+4,template,https://www.microsoft.com/en-us/investor/events/fy-{year}/earnings-fy-{year}-q{quarter},transcript,,2022,"Earnings call transcript per quarter, from FY2022 Q4"
+6,q4,https://investor.uber.com,,,,Transcripts and prepared remarks; supplemental data
+7,q4,https://ir.netflix.net,,,,Transcripts from 2010; financial statements workbook
+8,q4,https://investor.nvidia.com,,,,CFO commentary; revenue trend; transcripts from FY26
+9,q4,https://investor.atmeta.com,,,,Transcripts and slides from Q2 2018
+10,links,https://ir.amd.com/financial-information/quarterly-results,,/amd/db/,,"Transcripts, slides and earnings tables per quarter"
+11,q4,https://investor.visa.com,,,,Transcripts; slides; operational performance data
+12,q4,https://investor.mastercard.com,,,,Slides; supplemental operational performance data
+13,q4,https://investor.spglobal.com,,,,Slides; prepared remarks 2011-2017; monthly metrics workbook
+15,links,https://stock.walmart.com/financials/quarterly-results/default.aspx,,/walmart/db/,,"Releases, decks, call transcripts, comp sales and unit counts from FY2010"
+16,q4,https://ir.moodys.com,,,,Prepared remarks from 2020; revenue workbooks
+17,q4,https://investor.costco.com,,,,"Feed lists annual reports and proxies only (skipped); results and monthly sales come from EDGAR. Pages behind Cloudflare, feed is not"
+18,q4,https://investors.palantir.com,,,,Business update decks
+#19,wayback,investor.tsmc.com/english/*,,transcript|management.?report|release|presentation,,"Transcripts, management reports, releases and decks from 2000; behind Cloudflare, read from the Internet Archive"
+#20,wayback,www.asml.com/*,,transcript|remarks,,"Investor call transcripts and prepared remarks 2018-2024; behind Akamai, read from the Internet Archive"
+#20,wayback,ourbrand.asml.com/*,,transcript|remarks,,"Investor call transcripts from 2024, read from the Internet Archive"
+21,q4,https://investors.sofi.com,,,,Transcripts from Q2 2021; investor presentations
+7,page,https://about.netflix.com/en/news/what-we-watched-a-netflix-engagement-report,report,,,"Engagement report, H1 2023: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2023,report,,,"Engagement report, H2 2023, with the 2023 total: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2024,report,,,"Engagement report, H1 2024: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2024,report,,,"Engagement report, H2 2024: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2025,report,,,"Engagement report, H1 2025: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2025,report,,,"Engagement report, H2 2025: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2026,report,,,"Engagement report, H1 2026: total hours viewed"
