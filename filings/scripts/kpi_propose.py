@@ -352,11 +352,13 @@ async def run(args: argparse.Namespace) -> int:
                 doc: asyncpg.Record,
             ) -> tuple[list[Candidate], dict[str, int]]:
                 """One document's checked proposals and its own tally."""
-                data = store.get(doc["sha256"])
-                if data is None:
-                    return [], {}
                 tally: dict[str, int] = {}
                 async with gate:
+                    # Read inside the gate: every document's task starts at
+                    # once, and only ``jobs`` of them should hold their bytes.
+                    data = await asyncio.to_thread(store.get, doc["sha256"])
+                    if data is None:
+                        return [], {}
                     full_text = await asyncio.to_thread(
                         document_text, data, doc["content_type"]
                     )

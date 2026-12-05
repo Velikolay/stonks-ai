@@ -1,5 +1,6 @@
 """Which EDGAR filings and IR feed entries are stored, and as what."""
 
+import json
 from datetime import date
 
 from filings.documents import classify, edgar, ir, mdna
@@ -609,3 +610,59 @@ def test_a_page_of_figures_is_not_image_only_whatever_its_icons():
     assert is_image_only(
         b"<html><body>" + icons + b"<p>Slide 1 of 2</p></body></html>", "html"
     )
+
+
+def test_a_rejected_6k_is_remembered_per_rule_version(tmp_path, monkeypatch):
+    from filings.documents.store import BlobStore
+    from filings.scripts import documents
+
+    store = BlobStore(tmp_path)
+    assert documents._rejected_6ks(store, 19) == set()
+    documents._remember_rejected_6k(store, 19, "0001193125-19-018950")
+    documents._remember_rejected_6k(store, 19, "0001193125-19-019669")
+    assert documents._rejected_6ks(store, 19) == {
+        "0001193125-19-018950",
+        "0001193125-19-019669",
+    }
+    assert documents._rejected_6ks(store, 20) == set()
+    # A new results rule reads them all again.
+    monkeypatch.setattr(edgar, "RESULTS_TEXT_VERSION", edgar.RESULTS_TEXT_VERSION + 1)
+    assert documents._rejected_6ks(store, 19) == set()
+
+
+def test_discover_reads_each_kind_of_source():
+    class FakeFetcher:
+        def __init__(self, pages):
+            self.pages = pages
+
+        def get(self, url, missing_ok=False):
+            return self.pages.get(url)
+
+    page = b'<a href="/db/1/10/presentation/Deck_(FY27_Q3).pdf">Deck</a>'
+    fetcher = FakeFetcher(
+        {
+            "https://x.com/q": page,
+            "https://y.com" + ir.FEED_PATH: json.dumps(META_FEED).encode(),
+        }
+    )
+    sources = [
+        ir.IrSource(15, "links", "https://x.com/q", "", "/db/"),
+        ir.IrSource(9, "q4", "https://y.com"),
+        ir.IrSource(7, "page", "https://z.com/report", "report"),
+        ir.IrSource(
+            4,
+            "template",
+            "https://m.com/fy-{year}-q{quarter}",
+            "transcript",
+            from_year=date.today().year + 1,
+        ),
+        ir.IrSource(1, "carrier-pigeon", "https://nowhere"),
+        ir.IrSource(2, "links", "https://down.example"),  # unreachable: nothing
+    ]
+    found = ir.discover(sources, fetcher)
+    kinds = {(d.company_id, d.document_type) for d in found}
+    assert (
+        (15, "deck") in kinds and (7, "report") in kinds and (4, "transcript") in kinds
+    )
+    assert any(d.company_id == 9 for d in found)
+    assert not any(d.company_id in (1, 2) for d in found)

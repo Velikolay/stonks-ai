@@ -1763,3 +1763,20 @@ def test_a_figure_the_sentence_dates_belongs_to_that_quarter():
         "revenue_growth", "Revenue Growth", "percent", "rate", pattern="revenue"
     )
     assert dated_elsewhere(calendar, p, growth_spec) is None
+
+
+def test_a_digit_naming_a_period_is_never_the_figure():
+    from filings.kpis.grounding import locate
+
+    def at(value, quote, percent=True, scale=""):
+        found = locate(Decimal(value), scale, quote, percent)
+        return found[0] if found else None
+
+    quote = "Q1 gross margin percentage will decrease roughly 1 point on mix."
+    assert at("1", quote) == quote.index("1 point")
+    quote = "3Q24 revenue rose 24% on the year."
+    assert at("24", quote) == quote.index("24%")
+    quote = "2H25 outlook: an operating margin of 25%."
+    assert at("25", quote) == quote.index("25%")
+    # Currency and scale prefixes still read as figures.
+    assert at("29.43", "EPS (NT$) 29.43 for the quarter", percent=False) == 10

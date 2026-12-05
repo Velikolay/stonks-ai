@@ -67,6 +67,9 @@ _RESULTS_TEXT = re.compile(
 )
 #: The cover of a 6-K ends at its signature block.
 _COVER_END = re.compile(r"duly authorized", re.I)
+#: Bump when ``reads_like_results`` changes what it keeps: 6-Ks it rejected
+#: are remembered per version, so a new rule reads them again.
+RESULTS_TEXT_VERSION = 1
 
 
 @dataclass(frozen=True)

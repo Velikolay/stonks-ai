@@ -23,6 +23,7 @@ import logging
 import os
 import sys
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Optional, Sequence
 
 import asyncpg
@@ -123,16 +124,16 @@ async def ingest_edgar(
         )
     }
     ciks = await _company_ciks(conn, company_id)
+    rejected = _rejected_6ks(store, company_id)
     stored = 0
-    refs = await asyncio.to_thread(lambda: list(edgar.discover(ciks, known)))
-    for _, group in itertools.groupby(refs, key=lambda r: r.filing.accession):
+    refs = await asyncio.to_thread(lambda: list(edgar.discover(ciks, known | rejected)))
+    for accession, group in itertools.groupby(refs, key=lambda r: r.filing.accession):
         downloaded = []
         for ref in group:
             try:
                 data = await asyncio.to_thread(edgar.download, ref.url)
-            except (
-                Exception
-            ):  # noqa: BLE001 - one document failing must not stop the run
+            # One document failing must not stop the run.
+            except Exception:  # noqa: BLE001
                 logger.warning("Download of %s failed", ref.url, exc_info=True)
                 continue
             document_type: Optional[str] = ref.document_type
@@ -144,7 +145,10 @@ async def ingest_edgar(
         if any(r.check_text for r, _, _ in downloaded) and not any(
             r.check_text and t for r, _, t in downloaded
         ):
-            continue  # no document of this 6-K reads like results
+            # No document of this 6-K reads like results: remembered, so a
+            # re-run does not download it again.
+            _remember_rejected_6k(store, company_id, accession)
+            continue
         for ref, data, document_type in downloaded:
             stored += await _insert_document(
                 conn,
@@ -164,6 +168,29 @@ async def ingest_edgar(
                 image_only=is_image_only(data, ref.content_type),
             )
     return stored
+
+
+def _rejected_path(store: BlobStore, company_id: int) -> Path:
+    return (
+        store.root
+        / "rejected"
+        / f"edgar-6k-v{edgar.RESULTS_TEXT_VERSION}-company-{company_id}.txt"
+    )
+
+
+def _rejected_6ks(store: BlobStore, company_id: int) -> set[str]:
+    """Accessions of 6-Ks whose text was read and is no results document."""
+    path = _rejected_path(store, company_id)
+    if not path.exists():
+        return set()
+    return {line.strip() for line in path.read_text().splitlines() if line.strip()}
+
+
+def _remember_rejected_6k(store: BlobStore, company_id: int, accession: str) -> None:
+    path = _rejected_path(store, company_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(accession + "\n")
 
 
 async def _periodic_filings(

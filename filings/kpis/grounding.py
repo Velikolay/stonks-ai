@@ -227,9 +227,10 @@ def locate(
 #: A number printed as a decade ("mid-60s", "high 40s"), and one in cents.
 _DECADE = re.compile(r"[’']?s\b")
 _CENTS = re.compile(r"\s?(?:cents?\b|¢)", re.I)
-#: A digit that is part of a period's name: "Q1", "H2", "FY26", "3Q24".
-_IN_PERIOD = re.compile(r"(?:\b[QH]|\bFY|\bCY)$")
-_PERIOD_AFTER = re.compile(r"[QH][1-4]?\b|FY\b")
+#: A digit that is part of a period's name: "Q1", "H2", "FY26", and both
+#: numbers of "3Q24" and "2H25".
+_IN_PERIOD = re.compile(r"(?:\b[QH]|\bFY|\bCY|\b[1-4][QH])$")
+_PERIOD_AFTER = re.compile(r"[QH](?:\d{2}|[1-4])?\b|FY\b")
 _CENT = Decimal("0.01")
 
 

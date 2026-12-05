@@ -1690,7 +1690,7 @@ def test_a_respectively_pair_gives_each_span_its_own_figure():
         "the three months and fiscal year ended January 31, 2022, respectively."
     )
     assert _pct(TAX, year, "23.7") is None
-    assert "year" in _pct(TAX, year, "24.3")
+    assert _pct(TAX, year, "24.3") == "the year's figure of the pair, not the quarter's"
     # Two dates, not two spans: each figure is its own quarter's.
     dates = (
         "The reported effective tax rate was 24.5% and 25.6% for the three months "

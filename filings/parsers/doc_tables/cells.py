@@ -204,7 +204,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     lead_text = " ".join(
         r.label
         for r in itertools.takewhile(lambda r: r.kind != "body", rows)
-        if r.kind == "section" and r.label.startswith("(")
+        if _is_scale_row(r)
     )
     header_text = " ".join([header_text, lead_text]).strip()
     table_text = " ".join([header_text, grid.context, grid.title])
@@ -248,8 +248,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         in_header = False
         if row.kind in {"empty", "title"}:
             continue
-        if row.kind == "section" and row.label.startswith("(") and scale_in(row.label):
-            continue  # "(Amounts in thousands EUR ...)": the scale, not a section
+        if _is_scale_row(row):
+            continue  # the table's scale, not a section
         if row.kind == "section":
             while sections and sections[-1][1] >= row.level:
                 sections.pop()
@@ -445,6 +445,17 @@ def _dated(header: str, day: Optional[str]) -> str:
     if not all(is_year(p) or has_period_words(p) for p in parts):
         return header
     return _HEADER_YEAR.sub(lambda m: f"{day}, {m.group(1)}", header, count=1)
+
+
+def _is_scale_row(row: "_Row") -> bool:
+    """A label-only row that states the table's scale, "(Amounts in thousands
+    EUR except per share data)": no section, and the scale of the figures
+    below it."""
+    return (
+        row.kind == "section"
+        and row.label.startswith("(")
+        and bool(scale_in(row.label))
+    )
 
 
 #: A column of shares of a total that prints no "%" in its cells: Broadcom's

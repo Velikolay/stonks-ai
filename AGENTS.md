@@ -893,7 +893,10 @@ that scrolls to the row. Do not add a value that cannot name its document.
 only document is its own body, described as nothing but "FORM 6-K", is
 kept when the text after its cover reads like results: TSMC furnished its
 earnings presentation and management report that way until 2023
-(`reads_like_results` in [edgar.py](filings/documents/edgar.py)). `mdna` stores
+(`reads_like_results` in [edgar.py](filings/documents/edgar.py)). A 6-K read
+and rejected that way is remembered in the document store, per version of
+that rule (`RESULTS_TEXT_VERSION`), so a re-run does not download it again.
+`mdna` stores
 the MD&A section of each 10-Q, 10-K and 20-F the XBRL ingest attached to the
 company ([mdna.py](filings/documents/mdna.py)): Item 2, Item 7 or a 20-F's
 Item 5 (Operating and Financial Review) up to the next item, the heading
@@ -1023,7 +1026,10 @@ at the wrong scale, and every KPI from the same table is suspect.
 **The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
 transcripts, remarks, letters, commentary, releases and report pages.
-`KPIS=` narrows it to some KPIs. The model never reads a whole document
+`KPIS=` narrows it to some KPIs. Documents are asked about four at a time (`JOBS=`), and each
+document's verifier questions `KPI_LLM_PARALLEL` at a time; rows are
+numbered in publication order after, so a run writes what a sequential one
+would. The model never reads a whole document
 ([llm.py](filings/kpis/llm.py)): code picks the sentences that name a KPI
 (`kpi_definitions.quote_pattern`, a regular expression for the words prose
 uses for it), print a number and read as prose, and the model is shown those,

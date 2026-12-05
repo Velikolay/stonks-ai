@@ -1570,9 +1570,9 @@ def respective_span(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
         return None
     first = at == figures[0]
     long = pair.group("long").lower()
-    span = "year" if "year" in long else f"{_SPAN_WORDS.get(long, long)} months"
+    span = "year's" if "year" in long else f"{_SPAN_WORDS.get(long, long)} months'"
     if proposal.fiscal_quarter and not first:
-        return f"the {span}' figure of the pair, not the quarter's"
+        return f"the {span} figure of the pair, not the quarter's"
     if not proposal.fiscal_quarter and first:
         return "the three months' figure of the pair"
     return None

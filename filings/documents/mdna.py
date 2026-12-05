@@ -9,8 +9,9 @@ release parser already reads.
 
 Each filing's primary document is downloaded through edgartools' cache and
 only the section is stored: from its heading to the next item's heading
-(Item 3 or 4 of a 10-Q, Item 7A or 8 of a 10-K, Item 6 of a 20-F). The table of contents names
-the same headings, so the heading followed by the longest section wins.
+(Item 3 or 4 of a 10-Q, Item 7A or 8 of a 10-K, Item 6 of a 20-F). The table
+of contents names the same headings, so the heading followed by the longest
+section wins.
 """
 
 from __future__ import annotations

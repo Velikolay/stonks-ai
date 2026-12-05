@@ -412,61 +412,73 @@ def archived_documents(source: IrSource, listing: str) -> list[IrDocument]:
     return documents
 
 
+def _q4_documents(source: IrSource, fetcher: Fetcher) -> list[IrDocument]:
+    body = fetcher.get(source.base_url.rstrip("/") + FEED_PATH)
+    if body is None:
+        return []
+    try:
+        feed = json.loads(body)
+    except ValueError:
+        logger.warning("%s did not return JSON; skipped", source.base_url)
+        return []
+    return feed_documents(source.company_id, feed)
+
+
+def _page_document(source: IrSource, fetcher: Fetcher) -> list[IrDocument]:
+    return [
+        IrDocument(
+            company_id=source.company_id,
+            url=source.base_url,
+            title="",
+            document_type=source.document_type or "report",
+            content_type=content_type(source.base_url) or "html",
+            fiscal_year=None,
+            fiscal_quarter=None,
+            report_date=None,
+            dated_by_text=True,
+        )
+    ]
+
+
+def _linked_documents(source: IrSource, fetcher: Fetcher) -> list[IrDocument]:
+    body = fetcher.get(source.base_url)
+    return page_links(source, body.decode("utf-8", "replace")) if body else []
+
+
+def _template_quarters(source: IrSource, fetcher: Fetcher) -> list[IrDocument]:
+    return template_documents(source, date.today().year + 1)
+
+
+def _archived(source: IrSource, fetcher: Fetcher) -> list[IrDocument]:
+    query = (
+        f"{WAYBACK_CDX}?url={source.base_url}&output=txt&collapse=urlkey"
+        "&filter=statuscode:200&filter=mimetype:application/pdf"
+        "&fl=timestamp,original&limit=50000"
+    )
+    body = fetcher.get(query)
+    return archived_documents(source, body.decode("utf-8", "replace")) if body else []
+
+
+#: How each kind of ``ir-sources.csv`` row lists its documents.
+_KINDS = {
+    "q4": _q4_documents,
+    "page": _page_document,
+    "links": _linked_documents,
+    "template": _template_quarters,
+    "wayback": _archived,
+}
+
+
 def discover(sources: Iterable[IrSource], fetcher: Fetcher) -> list[IrDocument]:
-    """Every listed document of every Q4 source the fetcher can read."""
+    """Every document the sources list, as each kind reads its source; a
+    source the fetcher cannot read lists nothing."""
     documents = []
     for source in sources:
-        if source.kind == "page":
-            documents.append(
-                IrDocument(
-                    company_id=source.company_id,
-                    url=source.base_url,
-                    title="",
-                    document_type=source.document_type or "report",
-                    content_type=content_type(source.base_url) or "html",
-                    fiscal_year=None,
-                    fiscal_quarter=None,
-                    report_date=None,
-                    dated_by_text=True,
-                )
-            )
-            continue
-        if source.kind == "template":
-            documents.extend(template_documents(source, date.today().year + 1))
-            continue
-        if source.kind == "wayback":
-            query = (
-                f"{WAYBACK_CDX}?url={source.base_url}&output=txt&collapse=urlkey"
-                "&filter=statuscode:200&filter=mimetype:application/pdf"
-                "&fl=timestamp,original&limit=50000"
-            )
-            body = fetcher.get(query)
-            if body is None:
-                continue
-            found = archived_documents(source, body.decode("utf-8", "replace"))
-            logger.info("%s: %s archived documents", source.base_url, len(found))
-            documents.extend(found)
-            continue
-        if source.kind == "links":
-            body = fetcher.get(source.base_url)
-            if body is None:
-                continue
-            found = page_links(source, body.decode("utf-8", "replace"))
-            logger.info("%s: %s documents linked", source.base_url, len(found))
-            documents.extend(found)
-            continue
-        if source.kind != "q4":
+        lister = _KINDS.get(source.kind)
+        if lister is None:
             logger.info("IR source kind %r is not supported yet", source.kind)
             continue
-        body = fetcher.get(source.base_url.rstrip("/") + FEED_PATH)
-        if body is None:
-            continue
-        try:
-            feed = json.loads(body)
-        except ValueError:
-            logger.warning("%s did not return JSON; skipped", source.base_url)
-            continue
-        found = feed_documents(source.company_id, feed)
-        logger.info("%s: %s documents listed", source.base_url, len(found))
+        found = lister(source, fetcher)
+        logger.info("%s (%s): %s documents", source.base_url, source.kind, len(found))
         documents.extend(found)
     return documents
