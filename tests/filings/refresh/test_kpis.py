@@ -1062,3 +1062,189 @@ def test_a_range_with_a_scale_word_on_each_end_is_scaled_end_by_end():
         Decimal(-295_000_000),
         Decimal(-285_000_000),
     )
+
+
+def test_a_ratio_cell_feeds_a_percent_kpi_only_through_a_scaled_mapping():
+    rate = {
+        "company_id": 0,
+        "kpi": "effective_tax_rate",
+        "label": "Effective Tax Rate",
+        "category": "operating",
+        "unit": "percent",
+        "aggregation": "rate",
+    }
+    tagged = {
+        "id": 9,
+        "company_id": 0,
+        "kpi": "effective_tax_rate",
+        "row_pattern": "us-gaap:EffectiveIncomeTaxRateContinuingOperations",
+        "weight": 1,
+    }
+
+    def run(mapping):
+        cell = _cell(
+            1,
+            10,
+            "us-gaap:EffectiveIncomeTaxRateContinuingOperations",
+            "3 months ended September 30, 2025",
+            Decimal("0.40"),
+            end="2025-09-30",
+            months=3,
+        )
+        cell["unit"] = "ratio"
+        data = _data([cell])
+        data.put("kpi_definitions", frame("kpi_definitions", [*DEFINITIONS, rate]))
+        data.put("kpi_mappings", frame("kpi_mappings", [mapping]))
+        return normalized.run(data)
+
+    scaled = run({**tagged, "scale": 100})
+    assert scaled["value"].to_list() == [Decimal("40")]
+    # Unscaled, 0.40 is not a percentage: the cell is left out.
+    assert run(tagged).is_empty()
+
+
+MEMBERS = [
+    *DEFINITIONS,
+    {
+        "company_id": 1,
+        "kpi": "paid_memberships",
+        "label": "Paid Memberships",
+        "category": "engagement",
+        "unit": "count",
+        "aggregation": "stock",
+    },
+]
+
+
+def _member(id, year, quarter, member, value, axis="Product"):
+    return {
+        **_actual(id, "paid_memberships", year, quarter, Decimal(value)),
+        "axis": axis,
+        "member": member,
+    }
+
+
+def _split_years(dvd_counts=True):
+    """Streaming members by segment 2023-2025, a total printed from 2024 on:
+    always domestic plus international, DVD apart."""
+    facts, n = [], 0
+    for year in (2023, 2024, 2025):
+        for q in (1, 2, 3, 4):
+            n += 3
+            domestic, international = 20 + q, 5 + q
+            facts += [
+                _member(n, year, q, "Domestic Streaming", domestic),
+                _member(n + 1, year, q, "International Streaming", international),
+                _member(n + 2, year, q, "Domestic DVD", 8),
+            ]
+            if year >= 2024:
+                facts.append(
+                    _actual(
+                        1000 + n,
+                        "paid_memberships",
+                        year,
+                        q,
+                        Decimal(domestic + international),
+                    )
+                )
+    return facts
+
+
+def test_a_total_is_calculated_from_the_split_its_printed_totals_prove():
+    data = _data([], extracted=_split_years())
+    data.put("kpi_definitions", frame("kpi_definitions", MEMBERS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarters = periods.run_quarterly(data)
+    totals = quarters.filter((pl.col("axis") == "") & (pl.col("fiscal_year") == 2023))
+    # Domestic + international streaming, not DVD: what 2024-2025 printed.
+    assert totals.sort("fiscal_quarter")["value"].to_list() == [
+        Decimal(27),
+        Decimal(29),
+        Decimal(31),
+        Decimal(33),
+    ]
+    assert set(totals["source_type"]) == {"calculated"}
+    assert totals["source_quote"][0].startswith("= Domestic Streaming 21 (")
+    data.put("quarterly_kpis", quarters)
+    years = periods.run_yearly(data).filter(pl.col("axis") == "")
+    assert years.filter(pl.col("fiscal_year") == 2023)["value"].to_list() == [
+        Decimal(33)
+    ]
+
+
+def test_a_split_with_too_little_evidence_fills_nothing():
+    facts = [
+        f for f in _split_years() if not (f["axis"] == "" and f["fiscal_year"] == 2025)
+    ]
+    # Totals printed for 2024 Q1-Q3 only: three quarters of evidence.
+    facts = [f for f in facts if not (f["axis"] == "" and f["fiscal_quarter"] == 4)]
+    data = _data([], extracted=facts)
+    data.put("kpi_definitions", frame("kpi_definitions", MEMBERS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarters = periods.run_quarterly(data)
+    assert quarters.filter(
+        (pl.col("axis") == "") & (pl.col("source_type") == "calculated")
+    ).is_empty()
+
+
+AVERAGES = [
+    *DEFINITIONS,
+    {
+        "company_id": 1,
+        "kpi": "average_paid_memberships",
+        "label": "Average Paid Memberships",
+        "category": "engagement",
+        "unit": "count",
+        "aggregation": "average",
+    },
+    {
+        "company_id": 1,
+        "kpi": "average_revenue_per_membership",
+        "label": "Average Revenue per Membership",
+        "category": "operating",
+        "unit": "usd",
+        "aggregation": "average",
+    },
+]
+
+
+def test_an_average_count_sums_and_a_per_member_average_is_weighted():
+    facts, n = [], 0
+
+    def add(kpi, year, q, member, value):
+        nonlocal n
+        n += 1
+        row = _actual(n, kpi, year, q, Decimal(value))
+        facts.append(
+            {**row, "axis": "Geographical" if member else "", "member": member}
+        )
+
+    for year in (2024, 2025):
+        for q in (1, 2, 3, 4):
+            # Two regions: 100 members at $10 and 300 at $6.
+            add("average_paid_memberships", year, q, "UCAN", 100 + q)
+            add("average_paid_memberships", year, q, "APAC", 300)
+            add("average_revenue_per_membership", year, q, "UCAN", "10.00")
+            add("average_revenue_per_membership", year, q, "APAC", "6.00")
+            if year == 2024:
+                add("average_paid_memberships", year, q, "", 400 + q)
+                weighted = (Decimal(10) * (100 + q) + Decimal(6) * 300) / (400 + q)
+                add(
+                    "average_revenue_per_membership",
+                    year,
+                    q,
+                    "",
+                    weighted.quantize(Decimal("0.01")),
+                )
+    data = _data([], extracted=facts)
+    data.put("kpi_definitions", frame("kpi_definitions", AVERAGES))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarters = periods.run_quarterly(data).filter(
+        (pl.col("axis") == "")
+        & (pl.col("fiscal_year") == 2025)
+        & (pl.col("fiscal_quarter") == 1)
+    )
+    by_kpi = dict(quarters.select("kpi", "value").iter_rows())
+    assert by_kpi["average_paid_memberships"] == Decimal(401)
+    # (10 x 101 + 6 x 300) / 401 = 7.007..., to the cent as the regions print.
+    assert by_kpi["average_revenue_per_membership"] == Decimal("7.01")

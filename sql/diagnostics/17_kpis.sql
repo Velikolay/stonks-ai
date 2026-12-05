@@ -118,6 +118,7 @@ JOIN LATERAL (
     LIMIT 1
 ) def ON CASE
     WHEN def.unit = 'percent' THEN f.unit = 'percent'
+        OR (f.unit = 'ratio' AND m.scale IS NOT NULL)
     ELSE f.unit NOT IN ('percent', 'bps')
 END
 WHERE f.value IS NOT NULL

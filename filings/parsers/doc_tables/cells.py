@@ -235,6 +235,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     columns: dict[int, _Column] = _lead_columns(grid.context, first, width)
     in_header = False
     sections: list[list] = []  # [label, level, saw_deeper_child]
+    # The last line a change-only row ("Y/Y % Growth") qualifies.
+    previous_line = ""
     for row in rows:
         if row.kind == "header":
             if not in_header:
@@ -268,6 +270,13 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         if sections and sections[-1][1] < row.level:
             sections[-1][2] = True
         path_labels = [s[0] for s in sections]
+        if _CHANGE_ROW.match(row.label):
+            # "Revenues" then "Y/Y % Growth": the growth row is the line
+            # above it's, so that line ends its path.
+            if previous_line:
+                path_labels = [*path_labels, previous_line]
+        else:
+            previous_line = row.label
         out.extend(
             _row_cells(
                 grid,
@@ -445,6 +454,15 @@ def _dated(header: str, day: Optional[str]) -> str:
     if not all(is_year(p) or has_period_words(p) for p in parts):
         return header
     return _HEADER_YEAR.sub(lambda m: f"{day}, {m.group(1)}", header, count=1)
+
+
+#: A row that states only a change of the line above it: "Y/Y % Growth",
+#: "F/X Neutral Y/Y % Growth", "% change", "Y/Y Change" (Netflix's letters).
+_CHANGE_ROW = re.compile(
+    r"^(?:f/x neutral |constant currency )?(?:y/y|yoy|year[- ]over[- ]year)?\s*%?\s*"
+    r"(?:growth|change)(?:\s*\(%\))?$|^%\s*(?:growth|change)$",
+    re.I,
+)
 
 
 def _is_scale_row(row: "_Row") -> bool:
