@@ -20,6 +20,13 @@ the year less the other half, and its year the sum of the two halves. A
 series with any three-month figure is quarterly and has no half-year rows,
 so a release's six-month year-to-date column does not make one.
 
+A quarter with a split and no total gets its total from the split when
+the company's own totals show how the split adds up: the set of members on
+one axis whose sum equals the printed total in every quarter both exist,
+four quarters at least (``totals_from_splits``). Netflix printed domestic
+and international streaming paid memberships from Q3 2011 and a global
+total only from Q1 2013, always their sum without DVD.
+
 A derived row is ``source_type = 'calculated'``. Its source is the document
 of the larger figure (the year for a Q4) and its quote spells out the
 arithmetic with every component's URL, so a reader can check each part.
@@ -29,6 +36,7 @@ from __future__ import annotations
 
 from collections import defaultdict
 from decimal import Decimal
+from itertools import combinations
 from typing import Any, Optional
 
 import polars as pl
@@ -177,9 +185,88 @@ def quarterly_rows(data: CompanyData) -> list[dict[str, Any]]:
     return out
 
 
+#: Quarters a split must match its printed total in before it fills one.
+SPLIT_EVIDENCE = 4
+#: Share of the total a split's sum may miss by: members printed rounded.
+SPLIT_TOLERANCE = Decimal("0.001")
+
+
+def _adds_up(parts: list[Decimal], total: Decimal) -> bool:
+    return abs(sum(parts, Decimal(0)) - total) <= SPLIT_TOLERANCE * max(
+        abs(total), Decimal(1)
+    )
+
+
+def totals_from_splits(
+    rows: list[dict[str, Any]], aggregation: dict[str, str]
+) -> list[dict[str, Any]]:
+    """Totals for quarters that print a split and no total.
+
+    For each flow or stock KPI and each axis, the split is the set of the
+    axis's members whose sum equals the printed total in every quarter that
+    prints both, in ``SPLIT_EVIDENCE`` quarters at least. A set no quarter
+    contradicts but that more than one way fits (two sets of equal
+    evidence) is ambiguous and fills nothing.
+    """
+    totals: dict[str, dict[tuple[int, int], dict]] = defaultdict(dict)
+    splits: dict[tuple[str, str], dict[tuple[int, int], dict[str, dict]]] = defaultdict(
+        lambda: defaultdict(dict)
+    )
+    for r in rows:
+        if aggregation.get(r["kpi"]) not in ("flow", "stock"):
+            continue
+        period = (r["fiscal_year"], r["fiscal_quarter"])
+        if r["axis"] == "":
+            totals[r["kpi"]][period] = r
+        else:
+            splits[(r["kpi"], r["axis"])][period][r["member"]] = r
+    out = []
+    for (kpi, axis), by_period in splits.items():
+        printed = totals.get(kpi, {})
+        members = sorted({m for cut in by_period.values() for m in cut})
+        if len(members) < 2 or len(members) > 8:
+            continue
+        fits = []
+        for size in range(2, len(members) + 1):
+            for subset in combinations(members, size):
+                evidence = 0
+                for period, total in printed.items():
+                    cut = by_period.get(period, {})
+                    if not all(m in cut for m in subset):
+                        continue
+                    if not _adds_up([cut[m]["value"] for m in subset], total["value"]):
+                        break
+                    evidence += 1
+                else:
+                    if evidence >= SPLIT_EVIDENCE:
+                        fits.append((evidence, subset))
+        if not fits:
+            continue
+        fits.sort(reverse=True)
+        if len(fits) > 1 and fits[0][0] == fits[1][0]:
+            continue  # two sets fit equally well: no basis to choose
+        subset = fits[0][1]
+        for period, cut in sorted(by_period.items()):
+            if period in printed or not all(m in cut for m in subset):
+                continue
+            parts = [cut[m] for m in subset]
+            base = {**parts[0], "axis": "", "member": ""}
+            value = sum((p["value"] for p in parts), Decimal(0))
+            quote = "= " + " + ".join(
+                f"{p['member']} {_plain(p['value'])} ({p['source_url']})" for p in parts
+            )
+            year, quarter = period
+            out.append(
+                _output(base, value, year, quarter, "calculated", parts[0], quote)
+            )
+    return out
+
+
 def run_quarterly(data: CompanyData) -> pl.DataFrame:
     calendar = calendar_of(data.table("filings"))
     rows = quarterly_rows(data)
+    aggregation = dict(_printed(data).select("kpi", "aggregation").unique().iter_rows())
+    rows += totals_from_splits(rows, aggregation)
     if not rows:
         return QUARTERLY_KPIS.empty()
     for r in rows:
@@ -268,6 +355,14 @@ def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, An
                 out.append(_output(base, row["value"], year, None, "reported", row))
                 continue
             quarters = quarters_of[key].get(year, {})
+            if aggregation == "stock" and 4 in quarters:
+                # A year-end balance the quarters hold but no document
+                # printed: a total calculated from its split.
+                q4 = quarters[4]
+                out.append(
+                    _output(base, q4["value"], year, None, q4["source_type"], q4)
+                )
+                continue
             if aggregation == "flow" and all(q in quarters for q in range(1, 5)):
                 parts = [quarters[q] for q in range(1, 5)]
                 quote = "= " + " + ".join(

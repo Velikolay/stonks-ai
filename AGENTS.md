@@ -970,6 +970,16 @@ or "(in billions)" scale a table. Outlook tables whose title names no
 period, or whose columns are the current and the last issue (Moody's
 "Current guidance"), stay with the model.
 
+**Totals from a split.** A quarter that prints a KPI's split and no total
+gets a calculated total when the company's own totals show how the split
+adds up: the set of one axis's members whose sum equals the printed total
+in every quarter both exist, four at least (`totals_from_splits` in
+[periods.py](filings/refresh/stages/kpis/periods.py)). Netflix printed
+domestic and international streaming memberships from Q3 2011 and a global
+total only from Q1 2013, always their sum without DVD; ASML's systems sold
+are new plus used. The quote spells out the sum with each member's URL.
+Rates and averages never sum.
+
 **Half years and other spans.** A KPI published twice a year has no
 quarters. An extracted fact states its span in `period_months`: 6 with
 `fiscal_quarter` 2 is the first half and with 4 the second (Netflix's hours
