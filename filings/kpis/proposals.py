@@ -21,7 +21,10 @@ The checks, in order:
    the other GAAP basis. Whether it is a forecast is left to the model and
    the verifier.
 5. **The amount fits the series.** A result is within a factor of five of
-   some value its KPI holds within two years, when it holds any.
+   some value its KPI holds within two years, when it holds any, and
+   reported revenue growth is within a point of what the revenue series
+   (anchored to the statements) implies: a segment's growth stated without
+   naming it fails that.
 
 What every check keeps is then put to the model once more, one number at a
 time (:mod:`filings.kpis.verify`): what the number is, read with the text and
@@ -34,8 +37,9 @@ from __future__ import annotations
 
 import os
 import re
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Collection, Optional, Sequence
 
@@ -175,6 +179,63 @@ def period_problem(
     return None
 
 
+#: "for the three months ended September 30, 2015": a quarter the sentence
+#: names by its last day.
+_QUARTER_ENDED = re.compile(
+    r"\b(?:three[ -]months?|quarter|fiscal quarter)\s+ended,?\s+"
+    r"(?P<date>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s+\d{1,2},?\s+\d{4})",
+    re.I,
+)
+
+
+def _parse_day(text: str) -> Optional[date]:
+    cleaned = re.sub(r"\s+", " ", text.replace(",", "").replace(".", "")).strip()
+    cleaned = cleaned.replace("Sept ", "Sep ")
+    for fmt in ("%B %d %Y", "%b %d %Y"):
+        try:
+            return datetime.strptime(cleaned, fmt).date()
+        except ValueError:
+            continue
+    return None
+
+
+def dated_elsewhere(
+    calendar: Optional[FiscalCalendar], proposal: llm.Proposal, spec: llm.KpiSpec
+) -> Optional[str]:
+    """Why a quarter's result is another quarter's, or None.
+
+    "Payments volume growth ... for the three months ended September 30,
+    2015, on which fiscal first quarter service revenue is recognized, was
+    12%": the sentence dates its figure to the quarter ended that day, Visa's
+    fiscal 2015 Q4, not the quarter the release reports on. Read only when
+    the sentence names one such day, before the figure, with no other number
+    between them.
+    """
+    if calendar is None or proposal.kind != "actual" or not proposal.fiscal_quarter:
+        return None
+    found = list(_QUARTER_ENDED.finditer(proposal.quote))
+    days = {m.group("date") for m in found}
+    if len(days) != 1:
+        return None
+    match = found[-1]
+    at = clauses.number_at(proposal, spec)
+    if at is None or at < match.end():
+        return None
+    between = proposal.quote[match.end() : at]
+    if re.search(r"\d", between):
+        return None
+    day = _parse_day(match.group("date"))
+    placed = calendar.period_of(day) if day else None
+    if placed is None or tuple(placed) == (
+        proposal.fiscal_year,
+        proposal.fiscal_quarter,
+    ):
+        return None
+    year, quarter = placed
+    return f"dated to the quarter ended {day}: fiscal {year} Q{quarter}"
+
+
 def quarter_order(proposal: llm.Proposal) -> int:
     """Where the proposal's period ends on the quarterly timeline."""
     return proposal.fiscal_year * 4 + _closing_quarter(proposal) - 1
@@ -217,6 +278,79 @@ def implausible(
     return None
 
 
+#: Growth KPIs the statements decide: the company's reported growth follows
+#: from the anchored line's own series.
+STATEMENT_GROWTH = {"revenue_growth": "revenue"}
+#: A series key suffix holding every print of a line, restatements included.
+PRINTS = "@prints"
+#: Points a print may sit from the statements' growth: "net sales up 1.4%"
+#: beside total revenue up 1.5%, or a figure rounded to the point.
+GROWTH_TOLERANCE = Decimal("1.0")
+
+
+def statement_growth(
+    proposal: llm.Proposal, series: Series
+) -> Optional[tuple[Decimal, Decimal]]:
+    """The range of growth the anchored line's prints allow for the
+    proposal's period, in percent: a quarter on the year-ago quarter, a year
+    on the year before. The period's own quarters as first printed; every
+    print of the year-ago quarters, a restatement included: a company
+    states growth on the year-ago quarter as recast (AMD's fiscal 2018 on
+    2017 restated, S&P Global's 2026 without Mobility). None when a quarter
+    it needs is missing."""
+    line = STATEMENT_GROWTH.get(proposal.kpi)
+    if line is None or proposal.fiscal_half:
+        return None
+    kept: dict[int, list[Decimal]] = {}
+    for order, value in series.get(line, []):
+        kept.setdefault(order, []).append(value)
+    prints: dict[int, list[Decimal]] = {}
+    for order, value in series.get(f"{line}{PRINTS}", series.get(line, [])):
+        prints.setdefault(order, []).append(value)
+    end = quarter_order(proposal)
+    span = range(end, end + 1) if proposal.fiscal_quarter else range(end - 3, end + 1)
+    try:
+        # The period itself as first printed: a later recast (S&P Global's
+        # 2011 reprinted in 2013 without Education) is another basis than
+        # the one the document stated growth on.
+        now = [kept[q] for q in span]
+        then = [prints[q - 4] for q in span]
+    except KeyError:
+        return None
+    low_then = sum((min(v) for v in then), Decimal(0))
+    high_then = sum((max(v) for v in then), Decimal(0))
+    if low_then <= 0:
+        return None
+    low = (sum((min(v) for v in now), Decimal(0)) / high_then - 1) * 100
+    high = (sum((max(v) for v in now), Decimal(0)) / low_then - 1) * 100
+    return low, high
+
+
+def off_statements(
+    proposal: llm.Proposal, value: Optional[Decimal], series: Series
+) -> Optional[str]:
+    """Why a reported growth result is another line's, or None.
+
+    "Net sales were up 5.9 percent to $66.3 billion", said of one segment
+    in a transcript whose speaker introduced it paragraphs before: the
+    sentence names no part, but the company's revenue grew 8.6% that
+    quarter. Constant-currency growth is an ``organic_*`` KPI and is not
+    judged here.
+    """
+    if proposal.kind != "actual" or value is None:
+        return None
+    implied = statement_growth(proposal, series)
+    if implied is None:
+        return None
+    low, high = implied
+    if low - GROWTH_TOLERANCE <= value <= high + GROWTH_TOLERANCE:
+        return None
+    grew = (
+        f"{low:.1f}%" if high - low < Decimal("0.05") else f"{low:.1f}% to {high:.1f}%"
+    )
+    return f"another line's growth: the statements' revenue grew {grew}"
+
+
 def check(
     proposal: llm.Proposal,
     spec: llm.KpiSpec,
@@ -253,7 +387,9 @@ def check(
         value = -value if value is not None and value > 0 else value
         if low is not None and high is not None and low > 0:
             low, high = -high, -low
-    why = implausible(proposal, value, spec, series or {})
+    why = implausible(proposal, value, spec, series or {}) or off_statements(
+        proposal, value, series or {}
+    )
     if why is not None:
         return Candidate(proposal, None, None, None, why)
     return Candidate(proposal, value, low, high, None)
@@ -289,6 +425,7 @@ def _sentence_problem(
         return f"quote does not name the KPI ({spec.pattern})"
     return (
         period_problem(calendar, proposal, published)
+        or dated_elsewhere(calendar, proposal, spec)
         or clauses.half_not_stated(proposal, full_text)
         or clauses.problem(proposal, spec, company, others, where)
     )
@@ -388,21 +525,61 @@ def candidates(
             why = stated_year_to_date(p, spec, text_sentences)
             if why:
                 candidate = Candidate(p, None, None, None, why)
-        if candidate.dropped is None and asking:
-            why = verifier.verify(
-                verify_ask or ask,
-                company,
-                p,
-                spec,
-                full_text,
-                document_period,
-                stats,
-                [*aliases, *printed_as],
-            )
-            if why:
-                candidate = Candidate(p, None, None, None, why)
         out.append(candidate)
+    if asking:
+        out = _verified(
+            out,
+            verify_ask or ask,
+            company,
+            by_kpi,
+            full_text,
+            document_period,
+            stats,
+            [*aliases, *printed_as],
+        )
     return without_coarser_prints(out)
+
+
+def _verified(
+    out: list[Candidate],
+    ask: llm.Ask,
+    company: str,
+    by_kpi: dict[str, llm.KpiSpec],
+    full_text: str,
+    document_period: str,
+    stats: Optional[dict[str, int]],
+    aliases: Sequence[str],
+) -> list[Candidate]:
+    """``out`` with the verifier's rejections applied.
+
+    Each kept proposal is one question, independent of the others, so they
+    are asked ``KPI_LLM_PARALLEL`` at a time; the answers are applied in the
+    proposals' order, and each question counts into its own tally, merged
+    after, so the outcome is the same as asking them one by one.
+    """
+    kept = [i for i, c in enumerate(out) if c.dropped is None]
+    if not kept:
+        return out
+
+    def ask_about(i: int) -> tuple[Optional[str], dict[str, int]]:
+        tally: dict[str, int] = {}
+        p = out[i].proposal
+        why = verifier.verify(
+            ask, company, p, by_kpi[p.kpi], full_text, document_period, tally, aliases
+        )
+        return why, tally
+
+    with ThreadPoolExecutor(max_workers=min(llm.parallel(), len(kept))) as pool:
+        answers = list(pool.map(ask_about, kept))
+    out = list(out)
+    for i, (why, tally) in zip(kept, answers):
+        if stats is not None:
+            for key, n in tally.items():
+                stats[key] = stats.get(key, 0) + n
+        if why:
+            p = out[i].proposal
+            out[i] = Candidate(p, None, None, None, why)
+    return out
 
 
 def _exponent(value: Decimal) -> int:

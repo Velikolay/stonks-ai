@@ -18,10 +18,12 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import itertools
 import logging
 import os
 import sys
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Optional, Sequence
 
 import asyncpg
@@ -122,31 +124,73 @@ async def ingest_edgar(
         )
     }
     ciks = await _company_ciks(conn, company_id)
+    rejected = _rejected_6ks(store, company_id)
     stored = 0
-    for ref in await asyncio.to_thread(lambda: list(edgar.discover(ciks, known))):
-        try:
-            data = await asyncio.to_thread(edgar.download, ref.url)
-        except Exception:  # noqa: BLE001 - one document failing must not stop the run
-            logger.warning("Download of %s failed", ref.url, exc_info=True)
+    refs = await asyncio.to_thread(lambda: list(edgar.discover(ciks, known | rejected)))
+    for accession, group in itertools.groupby(refs, key=lambda r: r.filing.accession):
+        downloaded = []
+        for ref in group:
+            try:
+                data = await asyncio.to_thread(edgar.download, ref.url)
+            # One document failing must not stop the run.
+            except Exception:  # noqa: BLE001
+                logger.warning("Download of %s failed", ref.url, exc_info=True)
+                continue
+            document_type: Optional[str] = ref.document_type
+            if ref.check_text:
+                document_type = edgar.reads_like_results(
+                    document_text(data, ref.content_type)
+                )
+            downloaded.append((ref, data, document_type))
+        if any(r.check_text for r, _, _ in downloaded) and not any(
+            r.check_text and t for r, _, t in downloaded
+        ):
+            # No document of this 6-K reads like results: remembered, so a
+            # re-run does not download it again.
+            _remember_rejected_6k(store, company_id, accession)
             continue
-        stored += await _insert_document(
-            conn,
-            store,
-            data,
-            company_id=company_id,
-            source="edgar",
-            url=ref.url,
-            document_type=ref.document_type,
-            content_type=ref.content_type,
-            published_date=ref.filing.filing_date,
-            accession=ref.filing.accession,
-            form_type=ref.filing.form,
-            items=ref.filing.items or None,
-            exhibit_type=ref.exhibit_type,
-            title=ref.description or None,
-            image_only=is_image_only(data, ref.content_type),
-        )
+        for ref, data, document_type in downloaded:
+            stored += await _insert_document(
+                conn,
+                store,
+                data,
+                company_id=company_id,
+                source="edgar",
+                url=ref.url,
+                document_type=document_type or ref.document_type,
+                content_type=ref.content_type,
+                published_date=ref.filing.filing_date,
+                accession=ref.filing.accession,
+                form_type=ref.filing.form,
+                items=ref.filing.items or None,
+                exhibit_type=ref.exhibit_type,
+                title=ref.description or None,
+                image_only=is_image_only(data, ref.content_type),
+            )
     return stored
+
+
+def _rejected_path(store: BlobStore, company_id: int) -> Path:
+    return (
+        store.root
+        / "rejected"
+        / f"edgar-6k-v{edgar.RESULTS_TEXT_VERSION}-company-{company_id}.txt"
+    )
+
+
+def _rejected_6ks(store: BlobStore, company_id: int) -> set[str]:
+    """Accessions of 6-Ks whose text was read and is no results document."""
+    path = _rejected_path(store, company_id)
+    if not path.exists():
+        return set()
+    return {line.strip() for line in path.read_text().splitlines() if line.strip()}
+
+
+def _remember_rejected_6k(store: BlobStore, company_id: int, accession: str) -> None:
+    path = _rejected_path(store, company_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a") as handle:
+        handle.write(accession + "\n")
 
 
 async def _periodic_filings(
@@ -177,7 +221,7 @@ async def _stored_accessions(
 async def ingest_mdna(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
 ) -> int:
-    """The MD&A section of each 10-Q and 10-K not stored yet."""
+    """The MD&A section of each 10-Q, 10-K and 20-F not stored yet."""
     own = await _periodic_filings(conn, company_id)
     known = await _stored_accessions(conn, company_id, "mdna")
     ciks = await _company_ciks(conn, company_id)
@@ -330,7 +374,11 @@ async def ingest_ir(
                 )
                 logger.info("%s redated %s -> %s", doc.url, known[doc.url], published)
             continue
-        data = await asyncio.to_thread(fetcher.get, doc.url)
+        if doc.may_be_missing and period_end is None:
+            continue  # a quarter the company has not reported yet
+        data = await asyncio.to_thread(
+            fetcher.get, doc.fetch_url or doc.url, doc.may_be_missing
+        )
         if data is None:
             continue
         if doc.dated_by_text:

@@ -16,6 +16,7 @@ header, and the table's header, title and the text just above it.
 
 from __future__ import annotations
 
+import itertools
 import re
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -48,23 +49,34 @@ _SCALE_WORDS = {
 _CUR = r"(?:us\$|nt\$|hk\$|\$|€|£|¥|usd|eur|twd|ntd|rmb|dollars)"
 
 
-def _scale_pattern(word: str, short: str) -> str:
+def _scale_pattern(word: str, short: str, bare: str) -> str:
+    """A scale word or abbreviation. A bare abbreviation in parentheses
+    counts only in capitals ("(B)", "(MM)"): "(b)" is a footnote mark, and
+    "30,000 (b)" in a 2006 Google reconciliation read as billions."""
     return (
         rf"\bin\s+{word}s\b"
         rf"|\(\s*{_CUR}?\s*(?:in\s+)?{word}s?\b"
         rf"|{_CUR}\s*(?:in\s+)?{word}s?\b"
         rf"|\b{word}s\s+of\s+{_CUR}"
-        rf"|\(\s*{_CUR}?\s*{short}\s*\)"
+        rf"|\(\s*{_CUR}\s*{short}\s*\)"
+        rf"|\(\s*(?-i:{bare})\s*\)"
         rf"|\(\s*in\s+{short}\s*\)"
     )
 
 
 _SCALES = [
-    (re.compile(_scale_pattern("billion", r"(?:b|bn)"), re.I), Decimal(1_000_000_000)),
-    (re.compile(_scale_pattern("million", r"(?:m|mm|mn)"), re.I), Decimal(1_000_000)),
+    (
+        re.compile(_scale_pattern("billion", r"(?:b|bn)", r"(?:B|BN|Bn)"), re.I),
+        Decimal(1_000_000_000),
+    ),
+    (
+        re.compile(_scale_pattern("million", r"(?:m|mm|mn)", r"(?:M|MM|MN|Mn)"), re.I),
+        Decimal(1_000_000),
+    ),
     (
         re.compile(
-            _scale_pattern("thousand", r"(?:k|000'?s?)") + r"|\b000'?s\b|\$\s*000s?\b",
+            _scale_pattern("thousand", r"(?:k|000'?s?)", r"(?:K|000'?[sS]?)")
+            + r"|\b000'?s\b|\$\s*000s?\b",
             re.I,
         ),
         Decimal(1_000),
@@ -187,6 +199,14 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         for r in rows
         if r.kind in {"header", "title"}
     )
+    # A label-only row above the first figures can state the scale too:
+    # "(Amounts in thousands EUR except per share data)" under ASML's dates.
+    lead_text = " ".join(
+        r.label
+        for r in itertools.takewhile(lambda r: r.kind != "body", rows)
+        if _is_scale_row(r)
+    )
+    header_text = " ".join([header_text, lead_text]).strip()
     table_text = " ".join([header_text, grid.context, grid.title])
     table_scale = (
         scale_in(header_text) or scale_in(grid.context) or scale_in(grid.title)
@@ -208,6 +228,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     )
     skip = _footnote_cells(rows)
     day = ended_on(f"{grid.title} {grid.context}")
+    quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
 
     out: list[TableCell] = []
     block: list[_Row] = []
@@ -221,10 +242,14 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             block.append(row)
             in_header = True
             columns = _columns(block, width, first, grid.numbers is not None, day)
+            if quarterly:
+                columns = _quarters(columns)
             continue
         in_header = False
         if row.kind in {"empty", "title"}:
             continue
+        if _is_scale_row(row):
+            continue  # the table's scale, not a section
         if row.kind == "section":
             while sections and sections[-1][1] >= row.level:
                 sections.pop()
@@ -420,6 +445,45 @@ def _dated(header: str, day: Optional[str]) -> str:
     if not all(is_year(p) or has_period_words(p) for p in parts):
         return header
     return _HEADER_YEAR.sub(lambda m: f"{day}, {m.group(1)}", header, count=1)
+
+
+def _is_scale_row(row: "_Row") -> bool:
+    """A label-only row that states the table's scale, "(Amounts in thousands
+    EUR except per share data)": no section, and the scale of the figures
+    below it."""
+    return (
+        row.kind == "section"
+        and row.label.startswith("(")
+        and bool(scale_in(row.label))
+    )
+
+
+#: A column of shares of a total that prints no "%" in its cells: Broadcom's
+#: "(As a percentage of net revenue)" beside the dollar columns.
+_AS_PERCENTAGE = re.compile(r"\b(?:as\s+a\s+)?percent(?:age)?\s+of\b", re.I)
+
+#: A table whose title says its columns are quarters: ASML's "Quarterly
+#: Summary Ratios and other data" heads each column with a bare date.
+_QUARTERLY_TITLE = re.compile(r"\bquarterly\b", re.I)
+_SPAN_WORDS = re.compile(
+    r"\b(?:months?|weeks?|quarters?|years?|ytd|fiscal|fy|q[1-4])\b", re.I
+)
+
+
+def _quarters(columns: dict[int, "_Column"]) -> dict[int, "_Column"]:
+    """Under a quarterly title, a column of a bare date is the quarter
+    ending that day; a header that prints its own span keeps it."""
+    out = {}
+    for j, column in columns.items():
+        period = column.period
+        if (
+            period.period_end is not None
+            and period.months is None
+            and not _SPAN_WORDS.search(column.header)
+        ):
+            column = replace(column, period=replace(period, months=3))
+        out[j] = column
+    return out
 
 
 _SPAN = re.compile(
@@ -676,6 +740,8 @@ def _row_cells(
         elif row_unit:
             unit = row_unit
         elif column.percent and column.kind not in ("period", "forecast"):
+            unit = "percent"
+        elif _AS_PERCENTAGE.search(column.header):
             unit = "percent"
         elif p.currency or row_currency or column.currency or table_currency:
             unit = "currency"

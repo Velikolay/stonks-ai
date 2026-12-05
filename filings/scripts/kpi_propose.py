@@ -28,6 +28,7 @@ import csv
 import logging
 import os
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -40,7 +41,14 @@ from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.kpis import llm
-from filings.kpis.proposals import TABLE_PRINTS, Candidate, Series, candidates
+from filings.kpis.proposals import (
+    PRINTS,
+    STATEMENT_GROWTH,
+    TABLE_PRINTS,
+    Candidate,
+    Series,
+    candidates,
+)
 from filings.refresh.io import db
 from filings.refresh.stages.kpis.calendar import PERIODIC_FORMS
 from filings.scripts.seed_overrides import KPI_FACTS_CSV
@@ -168,6 +176,18 @@ async def series_of(conn: asyncpg.Connection, company_id: int) -> Series:
     out: Series = {}
     for r in rows:
         out.setdefault(r["kpi"], []).append((r["at"], r["value"]))
+    # Every print of the lines whose growth the statements decide, a later
+    # filing's restatement included (``statement_growth``).
+    lines = sorted(set(STATEMENT_GROWTH.values()))
+    prints = await conn.fetch(
+        "SELECT kpi, fiscal_year * 4 + fiscal_quarter - 1 AS at, value "
+        "FROM derived.kpi_facts_normalized WHERE company_id = $1 AND axis = '' "
+        "AND period_months = 3 AND kpi = ANY($2::text[])",
+        company_id,
+        lines,
+    )
+    for r in prints:
+        out.setdefault(f"{r['kpi']}{PRINTS}", []).append((r["at"], r["value"]))
     return out
 
 
@@ -296,6 +316,9 @@ async def run(args: argparse.Namespace) -> int:
     # Fewer KPIs make a shorter prompt and a faster, more careful answer.
     wanted = set(args.kpis.split(",")) if args.kpis else None
     companies = [int(c) for c in args.companies.split(",")]
+    # Each document also sends KPI_LLM_PARALLEL requests at once.
+    jobs = max(1, args.jobs)
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(jobs * 2))
     conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     try:
         for company_id in companies:
@@ -323,30 +346,50 @@ async def run(args: argparse.Namespace) -> int:
                 args.since,
                 args.until,
             )
-            for doc in documents:
-                data = store.get(doc["sha256"])
-                if data is None:
-                    continue
-                full_text = document_text(data, doc["content_type"])
-                found = await asyncio.to_thread(
-                    candidates,
-                    ask,
-                    name,
-                    specs,
-                    doc["published_date"],
-                    full_text,
-                    calendar,
-                    stats,
-                    quarters,
-                    series,
-                    aliases=aliases,
-                    # A table already prints these results, exactly; prose
-                    # only repeats them, usually rounded, so the verifier is
-                    # not asked about them.
-                    printed=known.keys(),
-                    forecast=forecasts.get(doc["url"], frozenset()),
-                    verify_ask=verify_ask,
-                )
+            gate = asyncio.Semaphore(jobs)
+
+            async def propose_for(
+                doc: asyncpg.Record,
+            ) -> tuple[list[Candidate], dict[str, int]]:
+                """One document's checked proposals and its own tally."""
+                tally: dict[str, int] = {}
+                async with gate:
+                    # Read inside the gate: every document's task starts at
+                    # once, and only ``jobs`` of them should hold their bytes.
+                    data = await asyncio.to_thread(store.get, doc["sha256"])
+                    if data is None:
+                        return [], {}
+                    full_text = await asyncio.to_thread(
+                        document_text, data, doc["content_type"]
+                    )
+                    found = await asyncio.to_thread(
+                        candidates,
+                        ask,
+                        name,
+                        specs,
+                        doc["published_date"],
+                        full_text,
+                        calendar,
+                        tally,
+                        quarters,
+                        series,
+                        aliases=aliases,
+                        # A table already prints these results, exactly;
+                        # prose only repeats them, usually rounded, so the
+                        # verifier is not asked about them.
+                        printed=known.keys(),
+                        forecast=forecasts.get(doc["url"], frozenset()),
+                        verify_ask=verify_ask,
+                    )
+                return found, tally
+
+            # Documents are asked about ``jobs`` at a time; rows are numbered
+            # after, in publication order, so a run writes what a sequential
+            # one would.
+            results = await asyncio.gather(*(propose_for(doc) for doc in documents))
+            for doc, (found, tally) in zip(documents, results):
+                for key, n in tally.items():
+                    stats[key] = stats.get(key, 0) + n
                 for c in found:
                     if c.dropped == TABLE_PRINTS:
                         covered += 1
@@ -400,6 +443,12 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--base-url", help="Default KPI_LLM_BASE_URL")
     parser.add_argument("--model", help="Default KPI_LLM_MODEL")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--jobs",
+        type=int,
+        default=int(os.getenv("KPI_PROPOSE_JOBS") or 4),
+        help="Documents asked about at once (KPI_PROPOSE_JOBS, default 4)",
+    )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO if args.verbose else logging.WARNING)

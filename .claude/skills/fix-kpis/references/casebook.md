@@ -35,6 +35,10 @@ until fixed.
 | A subsidiary's or acquisition's table read as the company's | An 8-K exhibit about another entity (Uber Eats India, 2020-01-20) | A company `ignore` mapping bounded to that table |
 | An anchor misses XBRL after an MD&A ingest | A later 10-Q's MD&A reprints a prior-year quarter restated, and no earlier print of that quarter is mapped (Microsoft's Q3 FY2017 net income, 5,486 against 4,801 filed: the FY2018 10-Qs recast FY2017 for ASC 606) | Explained as a restatement, naming the 10-Q |
 | Counts 1,000 or 1,000,000 times too large | Printed in full inside a table whose scale line is for dollars (SoFi members, Amazon and AMD headcount, ASML payroll FTEs) | `scale` 1 on the mapping |
+| A series jumps about 1,000x for a quarter or two | A footnote mark "(b)" in a table read as billions, so the table's own "(in thousands)" lead-in, carried from the grid above, was not applied (Google's 2006 non-GAAP reconciliations) | Fixed in the parser: a bare abbreviation scales only in capitals. Find others with a lag query over `quarterly_kpis` for ratios between 300 and 3,000 |
+| Half-year or nine-month totals kept as a quarter | "Two Fiscal Quarters Ended" was read as three months (Broadcom) | Fixed in the parser (`months_of`) |
+| Dollar KPIs of a few dozen | A "(As a percentage of net revenue)" column whose cells print no "%" read as dollars (Broadcom) | Fixed in the parser: the header marks the column percent |
+| A point-in-time ratio or a trailing-twelve-month figure has only year-end values | A `rate` needs a span; a reading at a date (SoFi's CET1 ratio) or a TTM figure at each quarter end (Walmart's ROI and ROA) has none | Define it `stock`: a reading at the period end, whose year is its fourth quarter. The prompt prints aggregation, so this re-asks that company's requests |
 
 ## Sources not stored
 
@@ -42,4 +46,7 @@ until fixed.
 | --- | --- | --- |
 | Key metrics in 10-K/10-Q MD&A (Meta ARPU, Palantir customer count, S&P billed issuance) | `mdna` documents | `make documents-ingest COMPANY_IDS=<ids> SOURCES=mdna` |
 | Said only on earnings calls (Broadcom backlog and VMware ARR, Apple paid subscriptions before 2023) | Transcripts | An IR transcript source, where the company publishes one |
-| TSMC releases before 2023 | 6-K exhibits on EDGAR, described only as "EX-99.1" | `documents-ingest SOURCES=edgar` stores none: `exhibits_of` keeps a 6-K exhibit only when its description or file name reads like results (`_RESULTS` in `filings/documents/edgar.py`), and TSMC's 2002-2022 exhibits have no description. Code: test the exhibit's first lines too. 1,347 6-Ks, about 30 minutes of index reads per run |
+| TSMC releases before 2023 | The body of a 6-K described only as "FORM 6-K", after a cover page | Fixed: a 6-K whose only document is its body is kept when the text after the cover's signature reads like results (`reads_like_results` in `filings/documents/edgar.py`); rejected 6-Ks are downloaded again on every run, about 1,300 for TSMC |
+| A 20-F filer's MD&A | Item 5, Operating and Financial Review | Read since December 2026 (`mdna.py`); ASML's integrated reports from about 2020 have no Item 5 heading and stay out |
+| Transcripts and data files on an IR site not on Q4's feed | A results page that links every quarter's files, or one URL per quarter | An `ir-sources.csv` row of kind `links` (pattern on the file URLs; Walmart, AMD) or `template` (`{year}`, `{quarter}`; Microsoft). Dry-run `ir.page_links` on the saved page first and check every file's type and period |
+| An IR site that refuses an identified client (Alphabet, Tesla, Broadcom, TSMC, ASML) | Cloudflare or Akamai | Nothing that poses as a browser. Check the feed path and the files' CDN host alone first: Costco's pages are walled and its feed is not. The `wayback` kind reads the Internet Archive's copies; its rows are commented out pending the owner's decision |

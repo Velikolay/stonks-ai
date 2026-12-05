@@ -159,6 +159,13 @@ def _safe_date(year: int, month: int, day: int) -> Optional[date]:
         return None
 
 
+_QUARTER_COUNT = {"one": 1, "two": 2, "three": 3, "four": 4}
+_QUARTERS_SPAN = re.compile(
+    r"\b(?:(?P<n>one|two|three|four)\s+)?(?:fiscal\s+)?quarters?\s+(?:ended|ending)\b",
+    re.I,
+)
+
+
 def months_of(header: str) -> Optional[int]:
     """The span a header prints: 3, 6, 9, 12; 0 for a balance "as of"."""
     match = _MONTHS_SPAN.search(header)
@@ -174,8 +181,10 @@ def months_of(header: str) -> Optional[int]:
         return 6
     if _AS_OF.search(header):
         return 0
-    if re.search(r"\bquarters?\s+(?:ended|ending)\b", header, re.I):
-        return 3
+    match = _QUARTERS_SPAN.search(header)
+    if match:
+        # "Two Fiscal Quarters Ended" (Broadcom's half year) is six months.
+        return 3 * _QUARTER_COUNT.get((match.group("n") or "one").lower(), 1)
     return None
 
 

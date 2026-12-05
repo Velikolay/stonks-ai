@@ -19,10 +19,15 @@ from lxml import html as lxml_html
 # pypdf warns once per malformed object of a PDF it still reads correctly.
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
-#: An HTML document with at least this many images and less text than this
-#: is a set of slide images (Mastercard's decks, Costco's 2024 exhibits).
+#: An HTML document with at least this many images whose text prints fewer
+#: than this many numbers is a set of slide images. Mastercard's 2006-2016
+#: decks, Costco's EX-99.2 from 2024 and TSMC's presentations carry their
+#: figures as a text layer beside the slide images (150 to 400 numbers), and
+#: Microsoft's investor metrics page beside nine menu icons, so the text's
+#: length (the rule's first form, under 8,000 characters) hid them all.
 IMAGE_ONLY_MIN_IMAGES = 8
-IMAGE_ONLY_MAX_CHARS = 8000
+IMAGE_ONLY_MAX_NUMBERS = 30
+_NUMBER = re.compile(r"(?<![\w.])[$(]?\d[\d,]*(?:\.\d+)?%?")
 
 _SPACE = re.compile(r"\s+")
 #: lxml refuses a decoded string that keeps its XML encoding declaration,
@@ -170,12 +175,12 @@ def document_text(data: bytes, content_type: str) -> str:
 
 
 def is_image_only(data: bytes, content_type: str) -> bool:
-    """Slides as images: many ``<img>`` and little text, or a PDF with no text."""
+    """Slides as images: many ``<img>`` and few figures in text, or a PDF with no text."""
     if content_type == "html":
         images = len(re.findall(rb"<img\b", data, re.I))
         return (
             images >= IMAGE_ONLY_MIN_IMAGES
-            and len(html_text(data)) < IMAGE_ONLY_MAX_CHARS
+            and len(_NUMBER.findall(html_text(data))) < IMAGE_ONLY_MAX_NUMBERS
         )
     if content_type == "pdf":
         try:

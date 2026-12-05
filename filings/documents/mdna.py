@@ -1,14 +1,17 @@
-"""MD&A sections of 10-Q and 10-K filings.
+"""MD&A sections of 10-Q, 10-K and 20-F filings.
 
-Management's discussion is Part I Item 2 of a 10-Q and Item 7 of a 10-K. It
+Management's discussion is Part I Item 2 of a 10-Q and Item 7 of a 10-K; a
+foreign filer's 20-F calls it Item 5, Operating and Financial Review and
+Prospects, up to Item 6 (TSMC and ASML file no quarterly report). It
 prints the operating metrics a release may leave out (Alphabet's paid clicks
 and TAC from 2020, when its release stopped printing them), in tables the
 release parser already reads.
 
 Each filing's primary document is downloaded through edgartools' cache and
 only the section is stored: from its heading to the next item's heading
-(Item 3 or 4 of a 10-Q, Item 7A or 8 of a 10-K). The table of contents names
-the same headings, so the heading followed by the longest section wins.
+(Item 3 or 4 of a 10-Q, Item 7A or 8 of a 10-K, Item 6 of a 20-F). The table
+of contents names the same headings, so the heading followed by the longest
+section wins.
 """
 
 from __future__ import annotations
@@ -26,7 +29,7 @@ from .text import parse_html
 
 logger = logging.getLogger(__name__)
 
-FORMS = ("10-Q", "10-K")
+FORMS = ("10-Q", "10-K", "20-F")
 
 _APOSTROPHE = r"[’'`]?"
 _STARTS = {
@@ -36,6 +39,12 @@ _STARTS = {
     "10-K": re.compile(
         rf"^item\s*7\s*[.:\-–—]?\s*management{_APOSTROPHE}s?\s+discussion", re.I
     ),
+    "20-F": re.compile(
+        # The item number is often set apart from its title (TSMC from 2019),
+        # so the title alone starts the section too.
+        r"^(?:item\s*5\s*[.:\-–—]?\s*)?operating\s+and\s+financial\s+reviews?",
+        re.I,
+    ),
 }
 _ENDS = {
     "10-Q": re.compile(
@@ -44,6 +53,9 @@ _ENDS = {
     "10-K": re.compile(
         r"^item\s*(?:7a|8)\s*[.:\-–—]?\s*(?:quantitative|financial\s+statements)",
         re.I,
+    ),
+    "20-F": re.compile(
+        r"^(?:item\s*6\s*[.:\-–—]?\s*)?directors,?\s+senior\s+management", re.I
     ),
 }
 #: Elements that start a line; a heading is the text of one with no other
@@ -119,7 +131,7 @@ def _bounds(root: Any, form: str) -> Optional[tuple[Any, Any]]:
 
 
 def section_html(data: bytes, form: str) -> Optional[bytes]:
-    """The MD&A section of a 10-Q or 10-K primary document, as HTML."""
+    """The MD&A section of a 10-Q, 10-K or 20-F primary document, as HTML."""
     root = parse_html(data)
     if root is None:
         return None
@@ -160,7 +172,7 @@ def section_html(data: bytes, form: str) -> Optional[bytes]:
 
 
 def list_documents(cik: int) -> list[FilingDocument]:
-    """Every 10-Q and 10-K of a CIK with its primary document's name."""
+    """Every 10-Q, 10-K and 20-F of a CIK with its primary document's name."""
     from edgar import Company
 
     frame = Company(cik).get_filings(form=list(FORMS)).to_pandas()
