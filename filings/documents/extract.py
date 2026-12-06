@@ -1,4 +1,4 @@
-"""A stored document's table cells as ``document_facts`` rows.
+"""A stored document's table cells as ``document_cells`` rows.
 
 Pure: bytes in, rows out. Row ids hash the document's URL with the cell's
 table, row and column: the same on every machine (serial document ids are
@@ -24,14 +24,15 @@ TABULAR = ("html", "xlsx", "text", "json")
 _MAX_VALUE = Decimal(10) ** 27
 
 
-def fact_id(url: str, cell: TableCell) -> int:
+def cell_id(url: str, cell: TableCell) -> int:
+    # The prefix keeps the table's old name, so a cell keeps its id.
     return positive_hash(
         f"document-fact|{url}|{cell.table_index}|{cell.row_index}|"
         f"{cell.column_index}"
     )
 
 
-def document_facts(
+def cell_rows(
     document_id: int, company_id: int, url: str, data: bytes, content_type: str
 ) -> list[dict[str, Any]]:
     """Every numeric cell of a document's tables, one row each."""
@@ -48,7 +49,7 @@ def document_facts(
             value = None
         rows.append(
             {
-                "id": fact_id(url, cell),
+                "id": cell_id(url, cell),
                 "document_id": document_id,
                 "company_id": company_id,
                 "table_index": cell.table_index,

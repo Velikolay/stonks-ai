@@ -282,10 +282,10 @@ def _data(cells, extracted=()):
     return company(
         filings=CALENDAR_FILINGS,
         source_documents=DOCUMENTS,
-        document_facts=cells,
+        document_cells=cells,
         kpi_definitions=DEFINITIONS,
         kpi_mappings=MAPPINGS,
-        kpi_extracted_facts=list(extracted),
+        kpi_prose_facts=list(extracted),
     )
 
 
@@ -789,7 +789,7 @@ def test_a_yoy_mapping_reads_change_columns_and_no_other_mapping_does():
     data = company(
         filings=CALENDAR_FILINGS,
         source_documents=DOCUMENTS,
-        document_facts=[clicks, level, fcf],
+        document_cells=[clicks, level, fcf],
         kpi_definitions=GROWTH,
         kpi_mappings=[
             *MAPPINGS,
@@ -802,7 +802,7 @@ def test_a_yoy_mapping_reads_change_columns_and_no_other_mapping_does():
                 "weight": 1,
             },
         ],
-        kpi_extracted_facts=[],
+        kpi_prose_facts=[],
     )
     out = normalized.run(data)
     assert out.select("kpi", "value").rows() == [("paid_clicks_growth", Decimal(31))]
@@ -974,10 +974,10 @@ def _outlook_data(title, headers_values, label="Operating expenses"):
     return company(
         filings=CALENDAR_FILINGS,
         source_documents=DOCUMENTS,
-        document_facts=cells,
+        document_cells=cells,
         kpi_definitions=defs,
         kpi_mappings=maps,
-        kpi_extracted_facts=[],
+        kpi_prose_facts=[],
     )
 
 

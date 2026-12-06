@@ -7,6 +7,7 @@ from typing import Any, Optional
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from ..kpis import facts_store
 from ..pg_schemas import Reflected, qualified
 
 _PERIOD_COLUMNS = (
@@ -24,6 +25,15 @@ _PERIOD_OF: dict[str, Optional[str]] = {
     "half_yearly": "fiscal_half",
     "yearly": None,
 }
+
+
+#: The KPI's catalog row, the company's own over the global one.
+_DEFINITION = (
+    "LEFT JOIN LATERAL (SELECT k.label, k.unit, k.category, k.aggregation "
+    "FROM config.kpi_definitions k WHERE k.kpi = {a}.kpi "
+    "AND k.company_id IN (0, {a}.company_id) "
+    "ORDER BY k.company_id DESC LIMIT 1) d ON true "
+)
 
 
 class KpisOperationsAsync:
@@ -74,15 +84,86 @@ class KpisOperationsAsync:
         self, company_id: int, kpi: Optional[str] = None
     ) -> list[dict[str, Any]]:
         sql = (
-            "SELECT kpi, label, unit, axis, member, fiscal_year, fiscal_quarter, "
-            "issued_date, low, high, point, actual, is_latest, source, source_url, "
-            "source_quote FROM derived.kpi_guidance WHERE company_id = :company_id"
+            "SELECT g.kpi, g.label, g.unit, g.axis, g.member, g.fiscal_year, "
+            "g.fiscal_quarter, g.issued_date, g.low, g.high, g.point, g.actual, "
+            "g.is_latest, g.source, g.source_url, g.source_quote, "
+            "d.category, d.aggregation FROM derived.kpi_guidance g "
+            f"{_DEFINITION.format(a='g')}"
+            "WHERE g.company_id = :company_id"
         )
         params: dict[str, Any] = {"company_id": company_id}
         if kpi:
-            sql += " AND kpi = :kpi"
+            sql += " AND g.kpi = :kpi"
             params["kpi"] = kpi
-        sql += " ORDER BY kpi, fiscal_year, fiscal_quarter NULLS LAST, issued_date"
+        sql += (
+            " ORDER BY g.kpi, g.fiscal_year, g.fiscal_quarter NULLS LAST, g.issued_date"
+        )
         async with self.engine.connect() as conn:
             result = await conn.execute(text(sql), params)
             return [dict(r._mapping) for r in result]
+
+
+class KpiReviewOperationsAsync:
+    """Prose facts as a reviewer reads and decides them."""
+
+    def __init__(self, engine: AsyncEngine):
+        self.engine = engine
+
+    async def facts(
+        self,
+        company_id: int,
+        status: Optional[str] = None,
+        kind: Optional[str] = None,
+        kpi: Optional[str] = None,
+    ) -> list[dict[str, Any]]:
+        """The company's prose facts with their status and the type of the
+        document each was read from, newest period first. A fact with no
+        decision is ``proposed``."""
+        clauses = ["f.company_id = :company_id"]
+        params: dict[str, Any] = {"company_id": company_id}
+        if status:
+            clauses.append("COALESCE(r.status, 'proposed') = :status")
+            params["status"] = status
+        for column, value in (("kind", kind), ("kpi", kpi)):
+            if value:
+                clauses.append(f"f.{column} = :{column}")
+                params[column] = value
+        sql = (
+            "SELECT f.id, f.fact_key, f.kpi, f.axis, f.member, f.kind, "
+            "f.fiscal_year, f.fiscal_quarter, f.period_months, f.value, f.low, "
+            "f.high, f.issued_date, f.source_url, f.quote, f.method, "
+            "COALESCE(r.status, 'proposed') AS status, r.decided_by, r.reason, "
+            "r.decided_at, "
+            "(SELECT s.document_type FROM docs.source_documents s "
+            " WHERE s.company_id = f.company_id AND s.url = f.source_url LIMIT 1)"
+            " AS document_type, d.label, d.unit, d.category, d.aggregation "
+            f"FROM {facts_store.FACTS} f "
+            f"LEFT JOIN {facts_store.DECISIONS} r ON r.fact_key = f.fact_key "
+            f"{_DEFINITION.format(a='f')}"
+            f"WHERE {' AND '.join(clauses)} "
+            "ORDER BY f.fiscal_year DESC, f.fiscal_quarter DESC NULLS LAST, f.kpi, f.id"
+        )
+        async with self.engine.connect() as conn:
+            result = await conn.execute(text(sql), params)
+            return [dict(r._mapping) for r in result]
+
+    async def decide(
+        self,
+        company_id: int,
+        ids: list[int],
+        status: str,
+        decided_by: str = "reader",
+        reason: str = "",
+    ) -> int:
+        """Accept, reject or reopen the company's facts with these ids; the
+        count decided."""
+        async with self.engine.begin() as conn:
+            raw = await conn.get_raw_connection()
+            return await facts_store.decide(
+                raw.driver_connection,  # type: ignore[arg-type]
+                ids,
+                status,
+                decided_by,
+                reason,
+                company_id=company_id,
+            )

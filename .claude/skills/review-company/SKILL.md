@@ -53,6 +53,7 @@ fixing anything:
 
 | Finding | Specialist |
 | --- | --- |
+| `00`: an open issue a reader reported, by its `area` (below) | `fix-statements` for `statement`, `fix-segments` for `segment`, `fix-kpis` for `kpi` |
 | `01`–`12`: coverage, unmapped concepts, duplicates, gaps, rollups, orphans, signs, quarters vs 10-K, conflicts, unlinked series, anomalies, Balance Sheet | `fix-statements` |
 | `13`–`16`, and chart-audit's axes that do not add up and its breaks | `fix-segments` |
 | `17`, KPI tables, and proposed KPI rows to review | `fix-kpis` |
@@ -87,9 +88,32 @@ move another company's rows.
    - a code change: every company, with `make refresh-snapshot` and
      `make refresh-compare` (see `debug-pipeline-code`).
 
+Reported issues (`review.data_issues`, listed by `00`) share one format
+for every area:
+
+| Columns | Say |
+| --- | --- |
+| `area`, `statement`, `metric`, `axis`, `member`, `kind` | What it is about: a line (`statement` and its normalized label in `metric`), a KPI (its key in `metric`; `kind` result or guidance), a split (`axis`, `member`) |
+| `granularity`, `fiscal_year`, `fiscal_quarter`, `period_end` | The period; overrides and rewrites are keyed on `period_end` |
+| `value_reported`, `value_now`, `expected_value` | What the reporter saw, what the tables hold today (`00` joins it), and the right figure when known. When `value_now` differs from what was reported, a fix may already have landed: check before fixing |
+| `source_kind`, `source_quote`, `source_ref`, `source_url` | Where the value was read and the text shown with it: `xbrl` (look up the fact by accession and concept), `table` (the cell by URL and row), `prose` (the fact by `fact_key`), `calculated` (the derivation) |
+| `issue_type`, `note`, `detected_by` | `bad_value`, `gap`, `missing` (the note names it), `redundant` (removing it is the user's decision) or `other`; who found it |
+
+Reproduce the issue, fix it in its specialist's way, and once the fix is
+refreshed close it through the API (`POST
+/admin/issues/<id>/status?ticker=<T>` with `{"status": "resolved",
+"cause": ..., "resolution": "<what fixed it>", "fix_ref": "<override row or
+commit>"}`), or `dismissed` with `cause` `not_a_defect` and why, and tell
+the user which. `cause` is the layer at fault (`source`, `parser`,
+`mapping`, `override`, `model`, `derivation`, `display`); counted, causes
+say which skill or casebook needs a new entry. Report a defect you find and
+leave for later the same way (`POST /admin/issues/?ticker=<T>`,
+`detected_by` `agent` or the diagnostic, as `diagnose:16`).
+
 ## 5. Stop condition
 
-**Stop when**, for the company under work, coverage shows no missing 10-K
+**Stop when**, for the company under work, `00` lists no open issue,
+coverage shows no missing 10-K
 years or empty filings, period gaps inside a real series are gone, orphaned
 parents are gone, no fiscal year fails the four-quarters-sum-to-the-10-K
 check, Balance Sheet identities hold, dimension axis splits are gone, `14`

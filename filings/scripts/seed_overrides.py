@@ -7,7 +7,12 @@ the edit-override / refresh loop repeatable without a full ``make db-reset``.
 Usage:
     python -m filings.scripts.seed_overrides
         [--tables concept,dimension,facts,breakdowns,rewrites,
-                  kpi_definitions,kpi_mappings,kpi_facts] [--dry-run]
+                  kpi_definitions,kpi_mappings,kpi_manual_facts] [--dry-run]
+
+The figures the model reads from prose are not here: they live in
+``raw.kpi_prose_facts`` and their decisions in ``review`` (see
+:mod:`filings.kpis.facts_store`). ``kpi-manual-facts.csv`` holds the figures
+entered by hand or read by a one-off pattern, which no run regenerates.
 """
 
 import argparse
@@ -41,7 +46,7 @@ BREAKDOWNS_CSV = DATA_DIR / "dimension-breakdown-overrides.csv"
 REWRITES_CSV = DATA_DIR / "financial-rewrites.csv"
 KPI_DEFINITIONS_CSV = DATA_DIR / "kpi-definitions.csv"
 KPI_MAPPINGS_CSV = DATA_DIR / "kpi-mappings.csv"
-KPI_FACTS_CSV = DATA_DIR / "kpi-extracted-facts.csv"
+KPI_MANUAL_FACTS_CSV = DATA_DIR / "kpi-manual-facts.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
@@ -50,7 +55,7 @@ BREAKDOWNS_TABLE = "dimension_breakdown_overrides"
 REWRITES_TABLE = "financial_rewrites"
 KPI_DEFINITIONS_TABLE = "kpi_definitions"
 KPI_MAPPINGS_TABLE = "kpi_mappings"
-KPI_FACTS_TABLE = "kpi_extracted_facts"
+KPI_MANUAL_FACTS_TABLE = "kpi_manual_facts"
 
 TABLE_CHOICES = {
     "concept": (CONCEPT_TABLE, CONCEPT_CSV),
@@ -60,7 +65,7 @@ TABLE_CHOICES = {
     "rewrites": (REWRITES_TABLE, REWRITES_CSV),
     "kpi_definitions": (KPI_DEFINITIONS_TABLE, KPI_DEFINITIONS_CSV),
     "kpi_mappings": (KPI_MAPPINGS_TABLE, KPI_MAPPINGS_CSV),
-    "kpi_facts": (KPI_FACTS_TABLE, KPI_FACTS_CSV),
+    "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, KPI_MANUAL_FACTS_CSV),
 }
 
 _KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
@@ -452,8 +457,8 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
     return parsed
 
 
-def parse_kpi_fact_rows(path: Path = KPI_FACTS_CSV) -> List[dict]:
-    """Parse extracted KPI facts and guidance; each needs its source and quote."""
+def parse_kpi_manual_fact_rows(path: Path = KPI_MANUAL_FACTS_CSV) -> List[dict]:
+    """Parse the KPI figures entered by hand; each needs its source and quote."""
     parsed = []
     for row_num, row in _read_csv(path, strict=True):
         _require(
@@ -467,19 +472,16 @@ def parse_kpi_fact_rows(path: Path = KPI_FACTS_CSV) -> List[dict]:
                 "issued_date",
                 "source_url",
                 "quote",
-                "status",
                 "method",
             ],
             row_num,
         )
         kind = row["kind"].strip().lower()
-        status = row["status"].strip().lower()
+        method = row["method"].strip().lower()
         if kind not in ("actual", "guidance"):
             raise SeedError(f"Row {row_num}: kind must be actual or guidance")
-        if status not in ("accepted", "proposed", "rejected"):
-            raise SeedError(
-                f"Row {row_num}: status must be accepted, proposed or rejected"
-            )
+        if method not in ("manual", "pattern"):
+            raise SeedError(f"Row {row_num}: method must be manual or pattern")
         quarter = _optional(row.get("fiscal_quarter"))
         months = _optional(row.get("period_months"))
         record = {
@@ -493,19 +495,18 @@ def parse_kpi_fact_rows(path: Path = KPI_FACTS_CSV) -> List[dict]:
             "fiscal_quarter": (
                 _parse_int(quarter, row_num, "fiscal_quarter") if quarter else None
             ),
+            # The span the figure covers when it is not the quarter or the
+            # year: 6 with fiscal_quarter 2 or 4 is the first or second half.
+            "period_months": (
+                _parse_int(months, row_num, "period_months") if months else None
+            ),
             "value": _parse_decimal(row.get("value"), row_num, "value"),
             "low": _parse_decimal(row.get("low"), row_num, "low"),
             "high": _parse_decimal(row.get("high"), row_num, "high"),
             "issued_date": _parse_date(row["issued_date"], row_num, "issued_date"),
             "source_url": row["source_url"].strip(),
             "quote": row["quote"].strip(),
-            "status": status,
-            "method": row["method"].strip(),
-            # The span the figure covers when it is not the quarter or the
-            # year: 6 with fiscal_quarter 2 or 4 is the first or second half.
-            "period_months": (
-                _parse_int(months, row_num, "period_months") if months else None
-            ),
+            "method": method,
         }
         if kind == "actual" and record["value"] is None:
             raise SeedError(f"Row {row_num}: an actual needs a value")
@@ -619,7 +620,7 @@ async def seed(tables: Sequence[str], dry_run: bool) -> None:
         "rewrites": (REWRITES_TABLE, parse_rewrite_rows),
         "kpi_definitions": (KPI_DEFINITIONS_TABLE, parse_kpi_definition_rows),
         "kpi_mappings": (KPI_MAPPINGS_TABLE, parse_kpi_mapping_rows),
-        "kpi_facts": (KPI_FACTS_TABLE, parse_kpi_fact_rows),
+        "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, parse_kpi_manual_fact_rows),
     }
     parsed = {name: (parsers[name][0], parsers[name][1]()) for name in tables}
 

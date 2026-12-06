@@ -332,7 +332,7 @@ WITH printed AS (
            n.period_end, n.period, n.filing_id,
            COALESCE(o.member, ff.member) AS qname, n.value
     FROM derived.financial_facts_normalized n
-    JOIN sec.financial_facts ff ON ff.id = n.id
+    JOIN raw.financial_facts ff ON ff.id = n.id
     LEFT JOIN derived.financial_facts_overridden o
         ON o.id = n.id AND o.source_fact_id IS NULL
     WHERE n.axis <> ''

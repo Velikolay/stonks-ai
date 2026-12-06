@@ -9,7 +9,7 @@ SELECT
     COUNT(*) AS facts,
     MIN(ff.label) AS sample_label,
     MAX(ff.period_end) AS latest_period
-FROM sec.financial_facts ff
+FROM raw.financial_facts ff
 LEFT JOIN derived.concept_normalization cn
     ON cn.company_id = ff.company_id
     AND cn.statement = ff.statement
@@ -28,7 +28,7 @@ SELECT
     concept,
     COUNT(DISTINCT label) AS distinct_labels,
     array_agg(DISTINCT label) AS labels
-FROM sec.financial_facts
+FROM raw.financial_facts
 WHERE axis = ''
   AND filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
 GROUP BY company_id, statement, concept
@@ -43,7 +43,7 @@ LIMIT 50;
 WITH slice AS (
     SELECT d.fact_id, MIN(d.axis) AS axis, MIN(d.member) AS member,
            MIN(d.member_label) AS member_label
-    FROM sec.financial_fact_dimensions d
+    FROM raw.financial_fact_dimensions d
     WHERE NOT d.is_default
     GROUP BY d.fact_id
     HAVING COUNT(*) = 1
@@ -56,7 +56,7 @@ shown AS (
         COALESCE(fo.axis, mv.axis, ff.axis) AS axis,
         COALESCE(fo.member, mv.member, ff.member) AS member,
         COALESCE(fo.member_label, mv.member_label, ff.member_label) AS member_label
-    FROM sec.financial_facts ff
+    FROM raw.financial_facts ff
     LEFT JOIN derived.financial_facts_overridden fo
         ON fo.id = ff.id AND fo.source_fact_id IS NULL
     LEFT JOIN LATERAL (
@@ -69,10 +69,10 @@ shown AS (
               'ProductOrServiceAxis', 'SegmentsAxis', 'GeographicalAreasAxis',
               'ProductsAndServicesAxis')
           AND EXISTS (
-              SELECT 1 FROM sec.financial_fact_dimensions t
+              SELECT 1 FROM raw.financial_fact_dimensions t
               WHERE t.fact_id = ff.id AND t.axis = ff.axis AND t.is_default)
           AND NOT EXISTS (
-              SELECT 1 FROM sec.financial_facts tw
+              SELECT 1 FROM raw.financial_facts tw
               WHERE tw.filing_id = ff.filing_id AND tw.concept = ff.concept
                 AND tw.statement = ff.statement AND tw.period_end = ff.period_end
                 AND tw.period IS NOT DISTINCT FROM ff.period

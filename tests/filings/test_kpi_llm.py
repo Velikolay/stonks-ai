@@ -35,7 +35,6 @@ from filings.scripts.kpi_eval import (
     score,
     wrong_kind,
 )
-from filings.scripts.kpi_propose import read_rows, write_rows
 
 DOCUMENT = (
     "Thank you. For the fourth quarter, we expect total revenue to be in the range "
@@ -1260,24 +1259,6 @@ def test_a_proposal_of_two_golden_facts_finds_the_required_one():
     assert score(proposed, both) == (2, [], [])
 
 
-def test_the_reviewed_csv_is_rewritten_whole_or_not_at_all(tmp_path):
-    path = tmp_path / "facts.csv"
-    row = {"id": 1, "kpi": "revenue", "quote": 'Revenue was "$5\r\nbillion"'}
-    write_rows([row], path)
-    # A quoted line break is read back as written.
-    assert read_rows(path)[0]["quote"] == row["quote"]
-
-    class Unprintable:
-        def __str__(self):
-            raise RuntimeError("cannot write this")
-
-    before = path.read_bytes()
-    with pytest.raises(RuntimeError):
-        write_rows([row, {"id": 2, "value": Unprintable()}], path)
-    assert path.read_bytes() == before
-    assert [p.name for p in tmp_path.iterdir()] == ["facts.csv"]
-
-
 def test_an_unknown_company_is_skipped(monkeypatch, capsys):
     import filings.scripts.kpi_propose as kpi_propose
 
@@ -1318,7 +1299,6 @@ def test_an_unknown_company_is_skipped(monkeypatch, capsys):
     monkeypatch.setenv("DATABASE_URL", "postgresql://nowhere/none")
     monkeypatch.setattr(kpi_propose.asyncpg, "connect", connect)
     monkeypatch.setattr(kpi_propose, "BlobStore", Store)
-    monkeypatch.setattr(kpi_propose, "read_rows", lambda: [])
     monkeypatch.setattr(kpi_propose.llm, "openai_ask", lambda *a: lambda t, s: {})
     assert kpi_propose.main(["--companies", "99", "--dry-run"]) == 0
     assert capsys.readouterr().out.startswith("0 new rows")

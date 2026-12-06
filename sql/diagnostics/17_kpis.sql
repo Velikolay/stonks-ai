@@ -68,7 +68,7 @@ WITH labels AS (
         MAX(d.published_date) AS last_published,
         MIN(f.row_path) AS sample_path,
         MIN(f.unit) AS sample_unit
-    FROM docs.document_facts f
+    FROM docs.document_cells f
     JOIN docs.source_documents d ON d.id = f.document_id
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
@@ -99,7 +99,7 @@ SELECT
     f.column_header,
     COUNT(*) AS cells,
     MIN(d.url) AS sample_url
-FROM docs.document_facts f
+FROM docs.document_cells f
 JOIN docs.source_documents d ON d.id = f.document_id
 JOIN config.kpi_mappings m
   ON m.company_id IN (0, f.company_id)
@@ -125,7 +125,7 @@ WHERE f.value IS NOT NULL
   -- A period that had not ended at publication is dropped on purpose.
   AND (f.period_end IS NULL OR f.period_end <= d.published_date)
   AND NOT EXISTS (
-      SELECT 1 FROM derived.kpi_facts_normalized k WHERE k.document_fact_id = f.id
+      SELECT 1 FROM derived.kpi_facts_normalized k WHERE k.document_cell_id = f.id
   )
 GROUP BY f.company_id, m.kpi, f.column_header
 ORDER BY f.company_id, cells DESC
@@ -367,13 +367,14 @@ ORDER BY company_id, kpi, fiscal_year, fiscal_quarter
 LIMIT 200;
 
 \echo '--- Extracted facts awaiting review ---'
--- Model or hand-entered facts in kpi-extracted-facts.csv still proposed: set
--- status to accepted after checking the quote at its source_url, or rejected.
-SELECT company_id, kpi, kind, fiscal_year, fiscal_quarter, value, low, high,
-       issued_date, method, source_url, quote
-FROM config.kpi_extracted_facts
-WHERE status = 'proposed'
-ORDER BY company_id, kpi, fiscal_year, fiscal_quarter
+-- Facts in raw.kpi_prose_facts still proposed: accept or reject them on
+-- the KPI page with ?review=1, after checking the quote at its source_url.
+SELECT f.company_id, f.kpi, f.kind, f.fiscal_year, f.fiscal_quarter, f.value,
+       f.low, f.high, f.issued_date, f.method, f.source_url, f.quote
+FROM raw.kpi_prose_facts f
+LEFT JOIN review.kpi_fact_decisions d ON d.fact_key = f.fact_key
+WHERE d.fact_key IS NULL
+ORDER BY f.company_id, f.kpi, f.fiscal_year, f.fiscal_quarter
 LIMIT 200;
 
 \echo '--- Guidance with no result ---'

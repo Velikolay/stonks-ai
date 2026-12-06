@@ -1,6 +1,6 @@
 ---
 name: fix-kpis
-description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources) and taking it to high precision and recall, mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and reviewing proposed rows from the model. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-extracted-facts.csv, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
+description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources) and taking it to high precision and recall, mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and reviewing proposed rows from the model. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-manual-facts.csv, reviewing the model's facts in raw.kpi_prose_facts, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
 ---
 
 # Fix KPIs
@@ -49,7 +49,7 @@ Work `17`'s sections in this order, since each one's fix changes the next
    below.
 4. **Mapped rows whose columns were never placed in a period**: the
    column's period or kind wasn't read. Look at the column header and the
-   section path in `document_facts`.
+   section path in `document_cells`.
 5. **Missing quarters, halves or years inside a series**, and **Flow KPIs
    whose four quarters do not sum to the year**: a missing document, a label
    printed differently that quarter (widen `row_pattern`), or a figure only
@@ -101,10 +101,50 @@ the casebook says which.
 
 ## Reviewing proposed rows
 
-Proposed rows are in `migrations/data/kpi-extracted-facts.csv` with
-`status` `proposed`. Review a proposed row by opening its `source_url` and
-finding its quote, then set `accepted` or `rejected`. Never accept a row
-whose quote you did not find.
+The model's facts are in `raw.kpi_prose_facts`, never edited. A fact is
+proposed until `review.kpi_fact_decisions` holds its decision; nothing
+rebuilds either table, so back them up with `make review-backup
+DEST=<dir>`. Review one by opening its `source_url` and finding its quote,
+then accept or reject it (`POST /admin/kpi-review/decide?ticker=<T>` with
+`{"ids": [...], "status": "rejected", "reason": "part"}`). Give a
+rejection its reason, from the error names `kpi-eval` prints (`part`,
+`other basis`, `period`, `second value`, `another kpi`, `kind`, `sign`,
+`not a fact`): counted, they say what to fix in the extraction next. Never
+accept a row whose quote you did not find.
+
+A figure no run can find (a number read off a chart, one stated only in a
+footnote) goes in `migrations/data/kpi-manual-facts.csv` with its source
+and quote, and `make overrides-load`; every row there is used. After a
+change to the prompt or the checks, `make kpi-propose REPLACE=1` replaces
+the undecided proposals of its scope instead of adding the new run's
+beside them; decided facts stay either way.
+
+`make kpi-accept COMPANY_IDS=<id>` lists the guidance a rule accepts
+without a reader: from a release, prepared remarks, a CFO commentary, a
+letter or a deck (not a transcript), and either a range or the same figure
+in two documents. `WRITE=1` accepts them. The rest is for a reader: the
+user reviews on the KPI page with `?review=1` (`/<ticker>/kpis?review=1`),
+which draws each KPI's proposals on its chart and lists them beside it
+with Accept and Reject, and rebuilds the KPI tables on Apply.
+
+## Reported issues
+
+The review page's "Report issue" stores an issue with `area` `kpi` in
+`review.data_issues` (the format and how to close one are in
+`review-company`): `bad_value` (a period's value, with the source it came
+from), `gap`, `missing` (a KPI the page lacks; the note names it) and
+`redundant`. Its `kind` says whether it is about a result or guidance,
+and `source_kind` where the value was read: `table` (a mapping, a
+placement or the parser), `prose` (a fact to reject, its `source_ref` the
+fact's `fact_key`), `xbrl` (the anchor or a tagged fact) or `calculated`
+(the quarter or total derivation). Rejecting a fact on the review page
+offers an issue for it: one whose `source_kind` is `prose` and whose
+`source_ref` is a `fact_key` the reader already rejected, so the work is
+the right value (a mapping, a fact from another document, a manual fact),
+not the rejection. A gap is step 5 of the procedure; a
+missing KPI is a definition and a mapping (ask the user what it means if it
+is not clear); a redundant one is a definition to remove or merge, the
+user's decision.
 
 Read the quote's sentence in its paragraph, not alone. The common wrong
 proposals are a segment's figure taken for the company's, the other GAAP
@@ -114,7 +154,8 @@ result. When a rejection has a pattern, it belongs to
 
 ## Stop condition
 
-**Stop when**, for the company, `17` lists no quarter without a release
+**Stop when**, for the company, `00` lists no open `kpi` issue,
+`17` lists no quarter without a release
 that the company published one for, no unmapped label that is a KPI, no
 mapped cell left unplaced, no gap inside a series, no anchor that misses, no
 print that disagrees without an explanation naming the document (a

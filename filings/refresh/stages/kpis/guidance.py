@@ -2,7 +2,8 @@
 
 Every guidance issue, one row per issue, so a target period keeps its
 revision history: the forecast columns of mapped tables ("Q4'21 Forecast",
-``source`` ``table``) and the accepted guidance in ``kpi_extracted_facts``
+``source`` ``table``) and the guidance read from prose: accepted
+``kpi_prose_facts`` and ``kpi_manual_facts``
 (``extracted``). A document's table issue stands for the same figure read
 from its prose. ``actual`` is the result the
 guidance aimed at: the KPI's quarterly or yearly value, else (for guidance on
@@ -24,6 +25,7 @@ from ...inputs import CompanyData
 from ...io.schemas import KPI_GUIDANCE
 from ...rules.ids import positive_hash
 from .anchors import anchor_values
+from .facts import accepted_facts
 from .normalized import definitions, table_rows
 from .periods import frame_of
 
@@ -146,7 +148,7 @@ def _table_issues(data: CompanyData, defs: pl.DataFrame) -> list[dict[str, Any]]
     if cells.is_empty():
         return []
     issues: dict[tuple, dict[str, Any]] = {}
-    for r in cells.sort("document_fact_id").iter_rows(named=True):
+    for r in cells.sort("document_cell_id").iter_rows(named=True):
         end = r.get("_bound") or ""
         quarter = None if r["period_months"] == 12 else r["fiscal_quarter"]
         key = (
@@ -159,12 +161,12 @@ def _table_issues(data: CompanyData, defs: pl.DataFrame) -> list[dict[str, Any]]
                 quarter,
             )
             if end
-            else (r["document_fact_id"],)
+            else (r["document_cell_id"],)
         )
         issue = issues.setdefault(
             key,
             {
-                "id": f"kpi-guidance-table|{r['document_fact_id']}",
+                "id": f"kpi-guidance-table|{r['document_cell_id']}",
                 "kpi": r["kpi"],
                 "axis": r["axis"],
                 "member": r["member"],
@@ -211,12 +213,8 @@ def run(data: CompanyData) -> pl.DataFrame:
     }
     extracted = [
         {**r, "id": f"kpi-guidance|{r['id']}", "source": "extracted"}
-        for r in data.table("kpi_extracted_facts")
-        .filter(
-            (pl.col("company_id") == data.company_id)
-            & (pl.col("status") == "accepted")
-            & (pl.col("kind") == "guidance")
-        )
+        for r in accepted_facts(data)
+        .filter(pl.col("kind") == "guidance")
         .iter_rows(named=True)
         if (
             r["source_url"],

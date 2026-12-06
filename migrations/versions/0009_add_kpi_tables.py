@@ -1,18 +1,25 @@
 """Add the KPI pipeline: source documents, their table cells, KPI overrides and layers.
 
 Raw: ``source_documents`` (earnings exhibits and IR documents, bytes kept in a
-blob store outside the database) and ``document_facts`` (every numeric cell
+blob store outside the database) and ``document_cells`` (every numeric cell
 of their tables, rebuilt by ``make documents-extract``).
 
 Overrides, loaded from ``migrations/data`` by ``make overrides-load``:
-``kpi_definitions``, ``kpi_mappings`` and ``kpi_extracted_facts``.
+``kpi_definitions``, ``kpi_mappings`` and ``kpi_manual_facts`` (figures
+entered by hand or read by a one-off pattern, which no run regenerates).
+
+Raw, in ``raw`` beside the XBRL facts: ``kpi_prose_facts``, the figures
+the model read from prose, never edited once written. Review, in
+``review``: ``kpi_fact_decisions``, a reader's or a rule's accept or reject
+of one prose fact, keyed by the fact's ``fact_key`` (its KPI, period, source
+and amounts), so a fact proposed again at another value is decided again.
 
 Derived, written by the refresh: ``kpi_facts_normalized``, ``quarterly_kpis``,
 ``half_yearly_kpis``, ``yearly_kpis`` and ``kpi_guidance``.
 
 Columns added after the tables were first created (a definition's
-``quote_pattern``, a mapping's ``column_kind``, an extracted fact's
-``period_months``, a guidance issue's ``source``) sit at the end of their
+``quote_pattern``, a mapping's ``column_kind``, a guidance issue's
+``source``) sit at the end of their
 tables, where the migrations that once added them put them.
 
 Revision ID: 0009
@@ -53,10 +60,12 @@ def _timestamps() -> list[sa.Column]:
 #: The schema of each table here (see filings/pg_schemas.py).
 _SCHEMA = {
     "source_documents": "docs",
-    "document_facts": "docs",
+    "document_cells": "docs",
     "kpi_definitions": "config",
     "kpi_mappings": "config",
-    "kpi_extracted_facts": "config",
+    "kpi_manual_facts": "config",
+    "kpi_prose_facts": "raw",
+    "kpi_fact_decisions": "review",
     "kpi_facts_normalized": "derived",
     "quarterly_kpis": "derived",
     "yearly_kpis": "derived",
@@ -107,7 +116,7 @@ def upgrade() -> None:
     )
 
     op.create_table(
-        "document_facts",
+        "document_cells",
         sa.Column("id", sa.BigInteger(), nullable=False),
         sa.Column("document_id", sa.Integer(), nullable=False),
         sa.Column("company_id", sa.Integer(), nullable=False),
@@ -132,17 +141,17 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["document_id"],
             ["docs.source_documents.id"],
-            name="fk_document_facts_document_id",
+            name="fk_document_cells_document_id",
             ondelete="CASCADE",
         ),
         schema="docs",
     )
     op.create_index(
-        "ix_document_facts_company_id", "document_facts", ["company_id"], schema="docs"
+        "ix_document_cells_company_id", "document_cells", ["company_id"], schema="docs"
     )
     op.create_index(
-        "ix_document_facts_document_id",
-        "document_facts",
+        "ix_document_cells_document_id",
+        "document_cells",
         ["document_id"],
         schema="docs",
     )
@@ -202,38 +211,109 @@ def upgrade() -> None:
         schema="config",
     )
 
+    def fact_columns() -> list[sa.Column]:
+        """What a figure read from prose states, and where."""
+        return [
+            sa.Column("company_id", sa.Integer(), nullable=False),
+            sa.Column("kpi", sa.String(), nullable=False),
+            sa.Column("axis", sa.String(), nullable=False, server_default=""),
+            sa.Column("member", sa.String(), nullable=False, server_default=""),
+            sa.Column("kind", sa.String(), nullable=False),
+            sa.Column("fiscal_year", sa.Integer(), nullable=False),
+            sa.Column("fiscal_quarter", sa.Integer(), nullable=True),
+            # The span when it is not the quarter or the year: 6 with
+            # fiscal_quarter 2 or 4 is the first or second half.
+            sa.Column("period_months", sa.Integer(), nullable=True),
+            sa.Column("value", sa.Numeric(), nullable=True),
+            sa.Column("low", sa.Numeric(), nullable=True),
+            sa.Column("high", sa.Numeric(), nullable=True),
+            sa.Column("issued_date", sa.Date(), nullable=False),
+            sa.Column("source_url", sa.String(), nullable=False),
+        ]
+
     op.create_table(
-        "kpi_extracted_facts",
+        "kpi_prose_facts",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
-        sa.Column("company_id", sa.Integer(), nullable=False),
-        sa.Column("kpi", sa.String(), nullable=False),
-        sa.Column("axis", sa.String(), nullable=False, server_default=""),
-        sa.Column("member", sa.String(), nullable=False, server_default=""),
-        sa.Column("kind", sa.String(), nullable=False),
-        sa.Column("fiscal_year", sa.Integer(), nullable=False),
-        sa.Column("fiscal_quarter", sa.Integer(), nullable=True),
-        sa.Column("value", sa.Numeric(), nullable=True),
-        sa.Column("low", sa.Numeric(), nullable=True),
-        sa.Column("high", sa.Numeric(), nullable=True),
-        sa.Column("issued_date", sa.Date(), nullable=False),
-        sa.Column("source_url", sa.String(), nullable=False),
+        *fact_columns(),
         sa.Column("quote", sa.String(), nullable=False),
+        sa.Column("method", sa.String(), nullable=False),
+        # md5 of the columns above (filings/kpis/facts_store.py): what makes
+        # a fact the same fact, whatever run proposed it.
+        sa.Column("fact_key", sa.String(length=32), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("fact_key", name="uq_kpi_prose_facts_fact_key"),
+        sa.ForeignKeyConstraint(
+            ["company_id"],
+            ["core.companies.id"],
+            name="fk_kpi_prose_facts_company_id",
+        ),
+        sa.CheckConstraint(
+            "kind IN ('actual', 'guidance')", name="ck_kpi_prose_facts_kind"
+        ),
+        schema="raw",
+    )
+    op.create_index(
+        "ix_kpi_prose_facts_company_id", "kpi_prose_facts", ["company_id"], schema="raw"
+    )
+
+    # A decision repeats what it decided, so it can be read, and applied
+    # again to a fact proposed anew, without the row it was taken on.
+    op.create_table(
+        "kpi_fact_decisions",
+        sa.Column("fact_key", sa.String(length=32), nullable=False),
+        *fact_columns(),
         sa.Column("status", sa.String(), nullable=False),
+        # "reader", or the rule that decided: "rule:kpi-accept".
+        sa.Column("decided_by", sa.String(), nullable=False),
+        # Why a fact was rejected, in the error names kpi-eval prints.
+        sa.Column("reason", sa.String(), nullable=False, server_default=""),
+        sa.Column(
+            "decided_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.PrimaryKeyConstraint("fact_key"),
+        sa.ForeignKeyConstraint(
+            ["company_id"],
+            ["core.companies.id"],
+            name="fk_kpi_fact_decisions_company_id",
+        ),
+        sa.CheckConstraint(
+            "status IN ('accepted', 'rejected')", name="ck_kpi_fact_decisions_status"
+        ),
+        schema="review",
+    )
+    op.create_index(
+        "ix_kpi_fact_decisions_company_id",
+        "kpi_fact_decisions",
+        ["company_id"],
+        schema="review",
+    )
+
+    op.create_table(
+        "kpi_manual_facts",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        *fact_columns(),
+        sa.Column("quote", sa.String(), nullable=False),
+        # "manual" for a figure typed in, "pattern" for one a regular
+        # expression read from a sentence the company repeats.
         sa.Column("method", sa.String(), nullable=False),
         *_timestamps(),
-        sa.Column("period_months", sa.Integer(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"],
             ["core.companies.id"],
-            name="fk_kpi_extracted_facts_company_id",
+            name="fk_kpi_manual_facts_company_id",
         ),
         sa.CheckConstraint(
-            "kind IN ('actual', 'guidance')", name="ck_kpi_extracted_facts_kind"
-        ),
-        sa.CheckConstraint(
-            "status IN ('accepted', 'proposed', 'rejected')",
-            name="ck_kpi_extracted_facts_status",
+            "kind IN ('actual', 'guidance')", name="ck_kpi_manual_facts_kind"
         ),
         schema="config",
     )
@@ -265,8 +345,8 @@ def upgrade() -> None:
         sa.Column("fiscal_year", sa.Integer(), nullable=False),
         sa.Column("fiscal_quarter", sa.Integer(), nullable=False),
         sa.Column("document_id", sa.Integer(), nullable=True),
-        sa.Column("document_fact_id", sa.BigInteger(), nullable=True),
-        sa.Column("extracted_fact_id", sa.Integer(), nullable=True),
+        sa.Column("document_cell_id", sa.BigInteger(), nullable=True),
+        sa.Column("prose_fact_id", sa.Integer(), nullable=True),
         sa.Column("mapping_id", sa.Integer(), nullable=True),
         sa.Column("published_date", sa.Date(), nullable=False),
         sa.Column("source", sa.String(), nullable=False),
@@ -358,10 +438,12 @@ def downgrade() -> None:
             f"ON {_SCHEMA[table]}.{table}"
         )
     for table in (
-        "kpi_extracted_facts",
+        "kpi_manual_facts",
+        "kpi_fact_decisions",
+        "kpi_prose_facts",
         "kpi_mappings",
         "kpi_definitions",
-        "document_facts",
+        "document_cells",
         "source_documents",
     ):
         op.drop_table(table, schema=_SCHEMA[table])

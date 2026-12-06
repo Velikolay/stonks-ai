@@ -60,7 +60,7 @@ def _seed(conn: Connection, revenue: Dict[int, Dict[str, int]]) -> None:
         for member, value in members.items():
             conn.execute(
                 text(
-                    "INSERT INTO sec.financial_facts (filing_id, company_id, form_type, "
+                    "INSERT INTO raw.financial_facts (filing_id, company_id, form_type, "
                     "concept, label, is_abstract, value, unit, axis, member, "
                     "member_label, statement, period_end, period) VALUES (:filing, "
                     "1, '10-K', 'test:Revenue', 'Revenue', false, :value, 'usd', "
@@ -226,19 +226,19 @@ def _mark_line_context(conn: Connection, lines: List[str]) -> None:
     """Store Products as one dimension and each line as Products plus itself."""
     conn.execute(
         text(
-            "INSERT INTO sec.financial_fact_dimensions (fact_id, ordinal, axis, member, "
+            "INSERT INTO raw.financial_fact_dimensions (fact_id, ordinal, axis, member, "
             "member_label) SELECT id, 0, axis, member, member_label "
-            "FROM sec.financial_facts WHERE member_label = 'Products'"
+            "FROM raw.financial_facts WHERE member_label = 'Products'"
         )
     )
     for line in lines:
         conn.execute(
             text(
-                "INSERT INTO sec.financial_fact_dimensions (fact_id, ordinal, axis, "
+                "INSERT INTO raw.financial_fact_dimensions (fact_id, ordinal, axis, "
                 "member, member_label) SELECT id, 0, :axis, 'test:ProductsMember', "
-                "'Products' FROM sec.financial_facts WHERE member_label = :line "
+                "'Products' FROM raw.financial_facts WHERE member_label = :line "
                 "UNION ALL SELECT id, 1, 'test:LineAxis', member, member_label "
-                "FROM sec.financial_facts WHERE member_label = :line"
+                "FROM raw.financial_facts WHERE member_label = :line"
             ),
             {"axis": AXIS, "line": line},
         )
@@ -271,14 +271,14 @@ def test_axis_default_stays_on_the_flat_list(
         _seed(conn, REVENUE)
         conn.execute(
             text(
-                "INSERT INTO sec.financial_fact_dimensions (fact_id, ordinal, axis, "
+                "INSERT INTO raw.financial_fact_dimensions (fact_id, ordinal, axis, "
                 "member, member_label, is_default) "
                 "SELECT id, 0, axis, member, member_label, false "
-                "FROM sec.financial_facts WHERE member_label IN "
+                "FROM raw.financial_facts WHERE member_label IN "
                 "('Domestic', 'International') "
                 "UNION ALL SELECT id, 1, 'srt:ConsolidationItemsAxis', "
                 "'us-gaap:OperatingSegmentsMember', 'Operating segments', true "
-                "FROM sec.financial_facts WHERE member_label IN "
+                "FROM raw.financial_facts WHERE member_label IN "
                 "('Domestic', 'International')"
             )
         )
@@ -301,13 +301,13 @@ def test_companion_on_every_member_stays_on_the_flat_list(
         _seed(conn, REVENUE)
         conn.execute(
             text(
-                "INSERT INTO sec.financial_fact_dimensions (fact_id, ordinal, axis, "
+                "INSERT INTO raw.financial_fact_dimensions (fact_id, ordinal, axis, "
                 "member, member_label, is_default) "
                 "SELECT id, 0, 'srt:ProductOrServiceAxis', 'test:StreamingMember', "
-                "'Streaming', false FROM sec.financial_facts WHERE member_label IN "
+                "'Streaming', false FROM raw.financial_facts WHERE member_label IN "
                 "('Domestic', 'International') "
                 "UNION ALL SELECT id, 1, axis, member, member_label, false "
-                "FROM sec.financial_facts WHERE member_label IN "
+                "FROM raw.financial_facts WHERE member_label IN "
                 "('Domestic', 'International')"
             )
         )

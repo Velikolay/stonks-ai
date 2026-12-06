@@ -11,7 +11,7 @@ in ``source_documents``. A document already stored is
 skipped before anything is downloaded, so re-running is cheap and picks up
 only what is new. ``extract`` parses the tables of every stored HTML or XLSX
 document whose extraction is missing or older than the parser, replacing its
-``document_facts`` rows. Then ``make refresh STAGES=kpi`` maps them to KPIs.
+``document_cells`` rows. Then ``make refresh STAGES=kpi`` maps them to KPIs.
 """
 
 from __future__ import annotations
@@ -30,12 +30,12 @@ import asyncpg
 from dotenv import load_dotenv
 
 from filings.documents import edgar, ir, mdna, xbrl_facts
-from filings.documents.extract import TABULAR, document_facts
+from filings.documents.extract import TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
 from filings.parsers.doc_tables import PARSER_VERSION
 from filings.refresh.io import db
-from filings.refresh.io.schemas import DOCUMENT_FACTS
+from filings.refresh.io.schemas import DOCUMENT_CELLS
 
 logger = logging.getLogger(__name__)
 
@@ -425,7 +425,7 @@ async def extract(
             continue
         try:
             rows = await asyncio.to_thread(
-                document_facts,
+                cell_rows,
                 doc["id"],
                 company_id,
                 doc["url"],
@@ -437,14 +437,14 @@ async def extract(
             continue
         async with conn.transaction():
             await conn.execute(
-                "DELETE FROM docs.document_facts WHERE document_id = $1", doc["id"]
+                "DELETE FROM docs.document_cells WHERE document_id = $1", doc["id"]
             )
             if rows:
                 await conn.copy_records_to_table(
-                    "document_facts",
+                    "document_cells",
                     schema_name="docs",
-                    records=[tuple(r[c] for c in DOCUMENT_FACTS.columns) for r in rows],
-                    columns=DOCUMENT_FACTS.columns,
+                    records=[tuple(r[c] for c in DOCUMENT_CELLS.columns) for r in rows],
+                    columns=DOCUMENT_CELLS.columns,
                 )
             await conn.execute(
                 "UPDATE docs.source_documents SET extracted_version = $2 WHERE id = $1",

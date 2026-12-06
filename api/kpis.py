@@ -64,6 +64,22 @@ def source_link(url: str, source_quote: str) -> str:
     return f"{url}#:~:text={encoded}"
 
 
+#: A cell of an XBRL document: its row label is the concept.
+_CONCEPT_CELL = re.compile(r"^[a-z][a-z0-9-]*:[A-Za-z0-9_]+ \| ")
+
+
+def source_kind(source_type: str, source_quote: str) -> str:
+    """Where a value came from, read off the quote the pipeline writes for it:
+    arithmetic for a calculated value, "row label | column header | printed
+    value" for a table cell (the concept as row label for a tagged fact),
+    the verbatim sentence for a figure read from prose."""
+    if source_type == "calculated":
+        return "calculated"
+    if _CONCEPT_CELL.match(source_quote):
+        return "xbrl"
+    return "table" if " | " in source_quote else "prose"
+
+
 class KpiValue(BaseModel):
     value: float
     period_end: Optional[str]
@@ -72,6 +88,9 @@ class KpiValue(BaseModel):
     #: 1 or 2 on a half-yearly value: the first or second half of the year.
     fiscal_half: Optional[int] = None
     source_type: str
+    #: xbrl, table, prose or calculated: the layer to look at first when the
+    #: value is wrong.
+    source_kind: str
     source_url: str
     source_quote: str
     source_link: str
@@ -109,6 +128,10 @@ class GuidanceIssue(BaseModel):
     source_url: str
     source_quote: str
     source_link: str
+    #: The KPI's catalog category and aggregation, so a KPI with guidance
+    #: and no reported values can be drawn in its section.
+    category: Optional[str] = None
+    aggregation: Optional[str] = None
 
 
 def _float(value: Optional[Decimal]) -> Optional[float]:
@@ -177,6 +200,7 @@ async def get_kpis(
                 fiscal_quarter=r.get("fiscal_quarter"),
                 fiscal_half=r.get("fiscal_half"),
                 source_type=r["source_type"],
+                source_kind=source_kind(r["source_type"], r["source_quote"]),
                 source_url=r["source_url"],
                 source_quote=r["source_quote"],
                 source_link=source_link(r["source_url"], r["source_quote"]),
@@ -212,6 +236,8 @@ async def get_guidance(
             source_url=r["source_url"],
             source_quote=r["source_quote"],
             source_link=source_link(r["source_url"], r["source_quote"]),
+            category=r.get("category"),
+            aggregation=r.get("aggregation"),
         )
         for r in rows
     ]

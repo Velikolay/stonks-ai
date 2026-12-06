@@ -1,6 +1,6 @@
 """Stage: ``kpi_facts_normalized``.
 
-Reads ``document_facts``, ``source_documents``, ``filings`` and the KPI
+Reads ``document_cells``, ``source_documents``, ``filings`` and the KPI
 overrides; writes one row per KPI value printed anywhere:
 
 1. A KPI's definition is the company's row, else the global one.
@@ -12,7 +12,8 @@ overrides; writes one row per KPI value printed anywhere:
 3. Its column is placed in the fiscal calendar (:mod:`.calendar`); a column
    that cannot be placed is left out, which ``17`` lists.
 4. Value = printed value × (mapping scale, else the table's scale) × weight.
-5. Accepted actuals from ``kpi_extracted_facts`` join as further prints.
+5. Actuals read from prose join as further prints: the accepted facts of
+   ``kpi_prose_facts`` and every row of ``kpi_manual_facts``.
 6. Dedup per KPI, cut and period: a table cell before an extracted fact,
    then the earliest document (the period's own release), then the release
    before letters, commentary, supplements and decks, then the finer scale,
@@ -40,6 +41,7 @@ from ...io.schemas import KPI_FACTS_NORMALIZED
 from ...rules.ids import abs_hash_expr
 from .anchors import anchor_values
 from .calendar import calendar_of, resolve
+from .facts import accepted_facts
 
 #: Document types in the order a tie on date is broken.
 DOCUMENT_RANK = {
@@ -159,7 +161,7 @@ def table_rows(
         pl.col("url").alias("source_url"),
     )
     kinds = ["forecast"] if forecast else ["period", "yoy"]
-    cells = data.table("document_facts").filter(pl.col("value").is_not_null())
+    cells = data.table("document_cells").filter(pl.col("value").is_not_null())
     facts = cells.filter(pl.col("column_kind").is_in(kinds))
     if forecast:
         facts = pl.concat(
@@ -306,8 +308,8 @@ def table_rows(
             ).alias("_unscaled"),
             pl.lit("table").alias("source"),
             pl.col("value").alias("_printed"),
-            pl.col("id").alias("document_fact_id"),
-            pl.lit(None, dtype=pl.Int32).alias("extracted_fact_id"),
+            pl.col("id").alias("document_cell_id"),
+            pl.lit(None, dtype=pl.Int32).alias("prose_fact_id"),
             pl.concat_str(
                 [pl.col("row_label"), pl.col("column_header"), pl.col("raw_text")],
                 separator=" | ",
@@ -577,12 +579,9 @@ def _placed(data: CompanyData, rows: pl.DataFrame) -> pl.DataFrame:
 
 
 def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
-    """Accepted actuals from ``kpi_extracted_facts``, placed like table cells."""
-    facts = data.table("kpi_extracted_facts").filter(
-        (pl.col("company_id") == data.company_id)
-        & (pl.col("status") == "accepted")
-        & (pl.col("kind") == "actual")
-        & pl.col("value").is_not_null()
+    """Accepted and manual actuals read from prose, placed like table cells."""
+    facts = accepted_facts(data).filter(
+        (pl.col("kind") == "actual") & pl.col("value").is_not_null()
     )
     if facts.is_empty():
         return pl.DataFrame()
@@ -614,7 +613,7 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "published_date": r["issued_date"],
                 "source_url": r["source_url"],
                 "source_quote": r["quote"],
-                "extracted_fact_id": r["id"],
+                "prose_fact_id": r["id"],
                 "source": "extracted",
             }
         )
@@ -628,7 +627,7 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         infer_schema_length=None,
     ).with_columns(
         pl.lit(None, dtype=pl.Int32).alias("document_id"),
-        pl.lit(None, dtype=pl.Int64).alias("document_fact_id"),
+        pl.lit(None, dtype=pl.Int64).alias("document_cell_id"),
         pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
         pl.lit(9, dtype=pl.Int32).alias("_doc_rank"),
         pl.lit(1.0).alias("_scale"),
@@ -650,8 +649,8 @@ _COMMON = [
     "source_url",
     "source_quote",
     "document_id",
-    "document_fact_id",
-    "extracted_fact_id",
+    "document_cell_id",
+    "prose_fact_id",
     "mapping_id",
     "source",
     "_doc_rank",
@@ -679,7 +678,7 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             extracted.select(
                 *_COMMON,
-                pl.col("extracted_fact_id").alias("_table"),
+                pl.col("prose_fact_id").alias("_table"),
                 pl.lit(0).alias("_row"),
                 pl.lit(0).alias("_column"),
             )
@@ -694,7 +693,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                     "fiscal_quarter": pl.Int32,
                     "period_months": pl.Int32,
                     "document_id": pl.Int32,
-                    "extracted_fact_id": pl.Int32,
+                    "prose_fact_id": pl.Int32,
                     "mapping_id": pl.Int32,
                     "_doc_rank": pl.Int32,
                     "_table": pl.Int32,
@@ -734,8 +733,8 @@ def run(data: CompanyData) -> pl.DataFrame:
             "kpi-fact",
             pl.col("source"),
             pl.coalesce(
-                pl.col("document_fact_id").cast(pl.String),
-                pl.col("extracted_fact_id").cast(pl.String),
+                pl.col("document_cell_id").cast(pl.String),
+                pl.col("prose_fact_id").cast(pl.String),
             ),
             pl.col("kpi"),
             pl.col("axis"),

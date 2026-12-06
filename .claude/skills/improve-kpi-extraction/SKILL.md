@@ -156,7 +156,14 @@ measure is debatable.
 quarter in the same words (Alphabet's "Aggregate paid clicks ... increased
 approximately 26% over the fourth quarter of 2012") is read by a regular
 expression: exact, instant, and checked by the same grounding (`method`
-`pattern` in `kpi-extracted-facts.csv`).
+`pattern` in `migrations/data/kpi-manual-facts.csv`).
+
+**Rejections are counted.** A reviewer's rejection carries a reason in
+the error names `kpi-eval` prints, in `review.kpi_fact_decisions`, so
+counts by reason and KPI show which wrong proposals review keeps finding
+(`SELECT reason, kpi, count(*) FROM review.kpi_fact_decisions WHERE status
+= 'rejected' GROUP BY 1, 2 ORDER BY 3 DESC`). A reason that recurs is the
+next change to measure on the golden set.
 
 **A new model** is chosen the same way: run `make kpi-eval` with
 `KPI_LLM_MODEL` and `KPI_LLM_BASE_URL` pointing at it and compare the two
