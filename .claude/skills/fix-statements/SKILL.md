@@ -62,7 +62,9 @@ Two more references for the larger cases:
 
 ## Stop condition (statements part)
 
-`01` shows no missing 10-K years or empty filings; `04` shows no gaps inside
+`00` lists no open issue with `area` `statement` (how to work and close
+one is in `review-company`); `01` shows no missing 10-K years or empty
+filings; `04` shows no gaps inside
 a real series; `06` shows no orphans; `08` shows no failing fiscal year;
 `12`'s identities hold. No concept that appears in every filing still shows
 its raw filing label, and each `10` candidate has been merged or dismissed.

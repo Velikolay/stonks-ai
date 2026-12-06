@@ -58,7 +58,7 @@ Where the build differs from the design below:
 - **IR documents are listed from the feed directly**; there is no `ir-documents.csv` manifest. `source_documents` with the blob store is the record.
 - **`document_cells` carries no indent, total flag or continuation link.** A continued table inherits its headers in the parser instead.
 - **The model reads candidate sentences, not documents.** Section 4 below describes the first design: whole passages in, verbatim quotes out. Measured on the Mac it cost half a minute per passage before any answer and produced most of the false positives. Now code selects the sentences that name a KPI (`quote_pattern` on its definition) and print a number, the model answers by sentence number, and four deterministic checks decide what is kept. [AGENTS.md](../AGENTS.md#kpis-from-untagged-documents) describes it and `make kpi-eval` scores it against a hand-checked golden set.
-- **Boilerplate sentences are read by pattern.** A sentence a company repeats every quarter is matched with a regular expression and checked by the same grounding (`method` `pattern`): Alphabet's paid clicks, cost-per-click and headcount for 2004 to 2014, 106 values.
+- **Boilerplate sentences are read by pattern.** A sentence a company repeats every quarter is matched with a regular expression and checked by the same grounding (`method` `pattern`): Alphabet's paid clicks, cost-per-click and headcount for 2004 to 2014, 106 values, kept in `kpi-manual-facts.csv` since no run regenerates them.
 
 ## Can EDGAR supply everything?
 

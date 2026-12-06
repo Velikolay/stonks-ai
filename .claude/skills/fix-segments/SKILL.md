@@ -98,7 +98,9 @@ Then `make overrides-check`, `make overrides-load`,
 
 ## Stop condition (segments part)
 
-`13` shows no axis splits. `14` lists no member the chart draws with a
+`00` lists no open issue with `area` `segment` (how to work and close one
+is in `review-company`). `13` shows no axis splits. `14` lists no member
+the chart draws with a
 remainder. The first three queries of `15` list nothing but explained rows.
 `16`, the audit's breaks, and the audit's axes that do not add up list no
 period you have not explained, at either granularity. An explanation names
