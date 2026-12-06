@@ -16,9 +16,10 @@ that holds for every company, and should be measured before it merges.
 
 Two things do not scale as built:
 
-- **Decisions live in a CSV in git.** `kpi-extracted-facts.csv` holds every
-  model result with its review status. It has 148 rows. A thousand companies
-  would put a million rows there.
+- **Decisions lived in a CSV in git** (retired 2026-12-06; see Decided).
+  `kpi-extracted-facts.csv` held every model result with its review status;
+  a thousand companies would have put a million rows there. Facts and
+  decisions now live in the database.
 - **The catalog is hand-written per company.** `kpi-definitions.csv` and
   `kpi-mappings.csv` have 11 global mappings and 62 company rows, written by
   reading each company's documents. That does not reach a thousand.
@@ -60,14 +61,14 @@ values typed in by hand.
 | Data | 21 companies | 1,000 companies | Kept in |
 | --- | --- | --- | --- |
 | Stored documents | 3,906 | about 190,000 | `source_documents`, blobs in `DOCUMENT_STORE` (888 MB now, about 40 GB) |
-| Table cells | 1.4 million | about 67 million | `document_facts` (790 MB now, about 40 GB) |
+| Table cells | 1.4 million | about 67 million | `document_cells` (790 MB now, about 40 GB) |
 | Model proposals | not yet run in bulk | about 1 million | `kpi_proposals` (new) |
 | Human decisions | 148 | tens of thousands | `kpi-review-decisions.csv` (new, git) |
 | KPI prints | 50,657 | about 2.4 million | `kpi_facts_normalized` |
 | Quarterly KPI values | 7,456 | about 350,000 | `quarterly_kpis` |
 
 Everything the refresh reads is per company, so the refresh scales by
-company as the financial pipeline does. `document_facts` and
+company as the financial pipeline does. `document_cells` and
 `kpi_proposals` need a `company_id` index and, past a few hundred
 companies, list partitioning by company. Nothing else changes shape.
 
@@ -78,7 +79,7 @@ effort lives in git.**
 
 ```mermaid
 flowchart TD
-    docs[source_documents + blobs] --> cells[document_facts]
+    docs[source_documents + blobs] --> cells[document_cells]
     docs --> props[kpi_proposals]
     cells --> norm[kpi_facts_normalized]
     props --> rules{acceptance rules, code}
@@ -92,7 +93,7 @@ flowchart TD
 
 | Record | Grows with | Lives in | Written by |
 | --- | --- | --- | --- |
-| Table cells | Documents | `document_facts` | `make documents-extract`, deterministic |
+| Table cells | Documents | `document_cells` | `make documents-extract`, deterministic |
 | Model and pattern proposals | Documents | `kpi_proposals` | `make kpi-propose` |
 | Acceptance rules | Nothing | Code in the refresh | Us, with unit tests |
 | Review decisions | Review | `kpi-review-decisions.csv` | Review |
@@ -195,9 +196,9 @@ golden series and accepted values, and tested like any check.
 
 ### Correcting values by hand: `kpi-value-overrides.csv`
 
-Today a model result can be corrected or rejected through its status, and a
-figure no extractor found can be added as a `manual` row of
-`kpi-extracted-facts.csv`. What cannot be done is correct **one table value**:
+Today a model result can be accepted or rejected in
+`review.kpi_fact_decisions`, and a figure no extractor found can be added to
+`kpi-manual-facts.csv`. What cannot be done is correct **one table value**:
 a mapping fixes a row label everywhere, and a period-bounded mapping fixes a
 period in every document. A misread cell in one release, or a period a
 company restated that should take the restated print, has no fix.
@@ -214,9 +215,7 @@ value, quote, reason`
 | `add` | Adds a print that no extractor found. `source_url` and `quote` are required, and the quote must be found in the stored document by the same grounding check the model's quotes pass |
 | `prefer` | Makes the print from `source_url` win dedup for that period (a restated figure over the first print) |
 
-The rows still in `kpi-extracted-facts.csv` with method `manual` move here as
-`add` rows; the file is retired once its model rows have moved to
-`kpi_proposals` and their statuses to the decisions file.
+The rows of `kpi-manual-facts.csv` move here as `add` rows.
 
 ### Derived layer: `kpi-rewrites.csv`
 
@@ -418,15 +417,25 @@ In build order. Sizes as in [kpi-pipeline.md](kpi-pipeline.md#build-order).
 | 6 | `kpi_draw` and the labelling brief in the repo; scorecard | S | Test refresh and trend |
 | 7 | Gap-driven re-asks | S | Recall without review |
 | 8 | Sector templates and the `sector` key; suggested mappings and definitions with agreement scores | L | Onboarding without hand-writing each company |
-| 9 | Partitioning of `document_facts` and `kpi_proposals` by company; scheduled backups | M | Before a few hundred companies |
+| 9 | Partitioning of `document_cells` and `kpi_prose_facts` by company; scheduled backups | M | Before a few hundred companies |
 | 10 | GPU server as a `llama-server` endpoint, its speed measured on the golden set; scheduled ingest and extraction | M | Production |
 
-`kpi-extracted-facts.csv` is retired after step 3.
+`kpi-extracted-facts.csv` was retired on 2026-12-06, ahead of step 3 (see
+Decided).
 
 ## Decided
 
 - **One database.** The GPU server is compute for the Mac; proposals land in
-  the connected Postgres, backed up on a schedule; decisions stay in git.
+  the connected Postgres, backed up on a schedule.
+- **Decisions live in the database only** (decided 2026-12-06, replacing
+  "decisions stay in git"). `kpi-extracted-facts.csv` was retired. The
+  model's facts are `raw.kpi_prose_facts`, beside the XBRL facts, never
+  edited; each decision is a row of `review.kpi_fact_decisions` keyed by
+  the fact's `fact_key`, with who decided (a reader or `rule:kpi-accept`)
+  and why a fact was rejected. Hand-entered and pattern figures are
+  `kpi-manual-facts.csv` in git. Reported data issues, for every area, are
+  `review.data_issues`. `make review-backup` dumps the `review` schema and
+  the prose facts.
 - **Total memberships and total net additions** (paid plus free trials, as
   Netflix printed them before 2011 and in some letters) are KPIs of their
   own, beside the paid ones.

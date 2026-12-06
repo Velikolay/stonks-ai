@@ -3,7 +3,7 @@
 from datetime import date
 from decimal import Decimal
 
-from filings.documents.extract import document_facts
+from filings.documents.extract import cell_rows
 from filings.parsers.doc_tables import document_cells, text_grids
 
 RELEASE = """\
@@ -146,10 +146,8 @@ def test_a_title_dates_columns_headed_by_years_beside_a_note():
     assert {"McGraw-Hill Education", "Information and Media Services"} <= labels
 
 
-def test_a_text_exhibit_yields_document_facts():
-    rows = document_facts(
-        1, 16, "https://example.com/ex99.txt", RELEASE.encode(), "text"
-    )
+def test_a_text_exhibit_yields_document_cells():
+    rows = cell_rows(1, 16, "https://example.com/ex99.txt", RELEASE.encode(), "text")
     assert len(rows) == len(_cells()) > 20
     # A text exhibit that carries HTML markup is still read as HTML.
     html = (

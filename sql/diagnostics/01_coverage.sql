@@ -13,7 +13,7 @@ SELECT
     COUNT(ff.id) AS facts
 FROM core.companies c
 JOIN core.filings f ON f.company_id = c.id
-LEFT JOIN sec.financial_facts ff ON ff.filing_id = f.id
+LEFT JOIN raw.financial_facts ff ON ff.filing_id = f.id
 WHERE NOT f.is_shell
 GROUP BY c.id, c.name, f.form_type, f.fiscal_year
 ORDER BY c.id, f.form_type, f.fiscal_year;
@@ -52,7 +52,7 @@ SELECT
     f.fiscal_period_end,
     f.public_url
 FROM core.filings f
-LEFT JOIN sec.financial_facts ff ON ff.filing_id = f.id
+LEFT JOIN raw.financial_facts ff ON ff.filing_id = f.id
 WHERE ff.id IS NULL
   AND NOT f.is_shell
 ORDER BY f.company_id, f.fiscal_period_end;
@@ -65,7 +65,7 @@ SELECT
     f.fiscal_period_end,
     COUNT(ff.id) AS facts
 FROM core.filings f
-LEFT JOIN sec.financial_facts ff ON ff.filing_id = f.id
+LEFT JOIN raw.financial_facts ff ON ff.filing_id = f.id
 WHERE f.is_shell
 GROUP BY f.company_id, f.number, f.form_type, f.fiscal_period_end
 ORDER BY f.company_id, f.fiscal_period_end;

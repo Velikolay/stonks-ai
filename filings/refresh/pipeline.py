@@ -122,7 +122,7 @@ STAGES: tuple[Stage, ...] = (
         "kpi_facts_normalized",
         s.KPI_FACTS_NORMALIZED,
         (
-            "document_facts",
+            "document_cells",
             "source_documents",
             "filings",
             "quarterly_financials",
@@ -156,7 +156,7 @@ STAGES: tuple[Stage, ...] = (
         "kpi_guidance",
         s.KPI_GUIDANCE,
         (
-            "document_facts",
+            "document_cells",
             "source_documents",
             "filings",
             "kpi_facts_normalized",

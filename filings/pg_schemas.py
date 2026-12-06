@@ -1,14 +1,17 @@
 """The Postgres schema each table lives in, by layer.
 
 - ``core``: reference data both pipelines share (companies, filings, rates).
-- ``sec``: raw XBRL facts, never edited.
+- ``raw``: facts as read from the sources, never edited: XBRL facts and the
+  figures the model read from prose.
 - ``docs``: raw documents and the cells of their tables.
 - ``config``: what ``make overrides-load`` replaces from ``migrations/data``.
 - ``derived``: everything ``make refresh`` rebuilds.
+- ``review``: what a person decided or reported: decisions on prose facts
+  and data issues. Nothing rebuilds it; ``make review-backup`` dumps it.
 
-``public`` keeps ``alembic_version``, the RAG ``documents`` table and the
-extensions. Code names a table through :func:`qualified`, so a bare name left
-behind fails instead of resolving through a search path.
+``public`` keeps ``alembic_version`` and the extensions. Code names a table
+through :func:`qualified`, so a bare name left behind fails instead of
+resolving through a search path.
 """
 
 from __future__ import annotations
@@ -23,8 +26,8 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "filings",
         "usd_exchange_rates",
     ),
-    "sec": ("financial_facts", "financial_fact_dimensions"),
-    "docs": ("source_documents", "document_facts"),
+    "raw": ("financial_facts", "financial_fact_dimensions", "kpi_prose_facts"),
+    "docs": ("source_documents", "document_cells"),
     "config": (
         "concept_normalization_overrides",
         "dimension_normalization_overrides",
@@ -33,7 +36,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "financial_rewrites",
         "kpi_definitions",
         "kpi_mappings",
-        "kpi_extracted_facts",
+        "kpi_manual_facts",
     ),
     "derived": (
         "financial_facts_overridden",
@@ -50,6 +53,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "yearly_kpis",
         "kpi_guidance",
     ),
+    "review": ("kpi_fact_decisions", "data_issues"),
 }
 
 SCHEMA_OF: dict[str, str] = {

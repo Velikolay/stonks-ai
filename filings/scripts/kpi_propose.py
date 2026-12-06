@@ -2,36 +2,40 @@
 
 Usage:
     python -m filings.scripts.kpi_propose --companies 6,7 [--types transcript,letter]
-        [--since 2023-01-01] [--dry-run]
+        [--since 2023-01-01] [--dry-run] [--replace]
 
 For each stored transcript, set of prepared remarks, letter, CFO commentary,
 release, deck and report, the model proposes figures for the company's KPIs
 from the sentences that name one. A proposal is kept only when it passes the
 checks of :mod:`filings.kpis.proposals`: its quote is in the document, prints
 its number and names the KPI, its period is possible, the sentence's own
-words allow it, and the verifier does not object. It is written to
-``migrations/data/kpi-extracted-facts.csv`` as ``proposed``, to be checked at
-its ``source_url`` and set to ``accepted`` or ``rejected`` by hand. A result
-that a table cell already prints is skipped: the table's figure is exact and
-wins anyway.
+words allow it, and the verifier does not object. It is inserted into
+``raw.kpi_prose_facts``, where it is a proposal until it is decided
+(:mod:`filings.kpis.facts_store`): by ``make kpi-accept`` where a rule
+allows, else on the KPI page with ``?review=1``, after a look at its
+``source_url``. A result that a table cell already prints is skipped: the
+table's figure is exact and wins anyway.
 
-Rows already in the CSV (same KPI, kind, period, issue date and source) are
-not written twice. Run ``make overrides-load`` and ``make refresh STAGES=kpi``
-after reviewing.
+A fact already stored (same KPI, kind, period, issue date, source and
+amounts) is not inserted twice, and one a manual fact already states for
+that period and source is skipped. A run after a change to the prompt or the
+checks leaves the earlier run's proposals beside its own; ``--replace``
+first deletes the undecided model facts of the run's own scope (companies,
+document types, dates, KPIs), and does nothing when a request failed. Facts
+with a decision are never deleted. Run ``make refresh STAGES=kpi`` after
+reviewing.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
-import csv
 import logging
 import os
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 from typing import Any, Optional, Sequence
 
 import asyncpg
@@ -40,7 +44,7 @@ from dotenv import load_dotenv
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
-from filings.kpis import llm
+from filings.kpis import facts_store, llm
 from filings.kpis.proposals import (
     PRINTS,
     STATEMENT_GROWTH,
@@ -51,7 +55,6 @@ from filings.kpis.proposals import (
 )
 from filings.refresh.io import db
 from filings.refresh.stages.kpis.calendar import PERIODIC_FORMS
-from filings.scripts.seed_overrides import KPI_FACTS_CSV
 
 logger = logging.getLogger(__name__)
 
@@ -64,69 +67,6 @@ PROSE_TYPES = (
     "deck",
     "report",
 )
-COLUMNS = [
-    "id",
-    "company_id",
-    "kpi",
-    "axis",
-    "member",
-    "kind",
-    "fiscal_year",
-    "fiscal_quarter",
-    "value",
-    "low",
-    "high",
-    "issued_date",
-    "source_url",
-    "quote",
-    "status",
-    "method",
-    "period_months",
-]
-
-
-def read_rows(path: Path = KPI_FACTS_CSV) -> list[dict[str, str]]:
-    if not path.exists():
-        return []
-    # newline="" as the csv module needs: a quoted line break stays as typed.
-    with open(path, encoding="utf-8", newline="") as handle:
-        return list(csv.DictReader(handle))
-
-
-def write_rows(rows: list[dict[str, Any]], path: Path = KPI_FACTS_CSV) -> None:
-    """Write every row to ``path``, all or nothing.
-
-    The CSV holds every reviewed row, so it is written beside itself and
-    moved into place: a run that fails halfway leaves it as it was.
-    """
-    temp = path.with_name(f".{path.name}.tmp")
-    try:
-        with open(temp, "w", encoding="utf-8", newline="") as handle:
-            # "\n" as the other override CSVs end their lines, so a diff shows
-            # new rows only.
-            writer = csv.DictWriter(handle, fieldnames=COLUMNS, lineterminator="\n")
-            writer.writeheader()
-            for row in rows:
-                writer.writerow(
-                    {c: ("" if row.get(c) is None else row[c]) for c in COLUMNS}
-                )
-        os.replace(temp, path)
-    except BaseException:
-        temp.unlink(missing_ok=True)
-        raise
-
-
-def _key(row: dict[str, Any]) -> tuple:
-    return (
-        str(row["company_id"]),
-        row["kpi"],
-        row["kind"],
-        str(row["fiscal_year"]),
-        str(row.get("fiscal_quarter") or ""),
-        str(row.get("period_months") or ""),
-        str(row["issued_date"]),
-        row["source_url"],
-    )
 
 
 async def table_values(
@@ -257,16 +197,14 @@ async def names_of(
 
 
 def _row(
-    row_id: int,
     company_id: int,
     candidate: Candidate,
     doc: Any,
     method: str,
 ) -> dict[str, Any]:
-    """A kept candidate as a ``proposed`` row of the CSV."""
+    """A kept candidate as a ``proposed`` row of the table."""
     p = candidate.proposal
     return {
-        "id": row_id,
         "company_id": company_id,
         "kpi": p.kpi,
         "axis": "",
@@ -282,9 +220,22 @@ def _row(
         "issued_date": doc["published_date"].isoformat(),
         "source_url": doc["url"],
         "quote": p.quote,
-        "status": "proposed",
         "method": method,
     }
+
+
+def _slot(row: dict[str, Any]) -> tuple:
+    """The period of a KPI one document states: a fact's key less its amounts."""
+    return (
+        int(row["company_id"]),
+        row["kpi"],
+        row["kind"],
+        int(row["fiscal_year"]),
+        int(row["fiscal_quarter"]) if row.get("fiscal_quarter") else None,
+        int(row["period_months"]) if row.get("period_months") else None,
+        str(row["issued_date"]),
+        row["source_url"],
+    )
 
 
 def _print_rows(rows: Sequence[dict[str, Any]]) -> None:
@@ -307,10 +258,10 @@ async def run(args: argparse.Namespace) -> int:
     method = f"llm:{model}:v{llm.PROMPT_VERSION}"
     ask = llm.CachedAsk(llm.openai_ask(args.base_url, model), model)
     verify_ask = llm.verifier_ask(ask, args.base_url)
-    existing = read_rows()
-    keys = {_key(r) for r in existing}
-    next_id = max((int(r["id"]) for r in existing if r.get("id")), default=0) + 1
     added: list[dict[str, Any]] = []
+    #: Every fact this run proposes, stored already or not.
+    proposed: set[str] = set()
+    rerun: dict[str, dict[str, Any]] = {}
     dropped = covered = 0
     stats: dict[str, int] = {}
     # Fewer KPIs make a shorter prompt and a faster, more careful answer.
@@ -321,6 +272,16 @@ async def run(args: argparse.Namespace) -> int:
     asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(jobs * 2))
     conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     try:
+        keys = {r["fact_key"] for r in await facts_store.load(conn, companies)}
+        manual = {
+            _slot(dict(r))
+            for r in await conn.fetch(
+                "SELECT company_id, kpi, kind, fiscal_year, fiscal_quarter, "
+                "period_months, issued_date, source_url "
+                "FROM config.kpi_manual_facts WHERE company_id = ANY($1::int[])",
+                companies,
+            )
+        }
         for company_id in companies:
             name, aliases = await names_of(conn, company_id)
             if name is None:
@@ -358,7 +319,9 @@ async def run(args: argparse.Namespace) -> int:
                     # once, and only ``jobs`` of them should hold their bytes.
                     data = await asyncio.to_thread(store.get, doc["sha256"])
                     if data is None:
-                        return [], {}
+                        # Its facts cannot be proposed again, so a --replace
+                        # run must not delete them.
+                        return [], {"missing": 1}
                     full_text = await asyncio.to_thread(
                         document_text, data, doc["content_type"]
                     )
@@ -403,12 +366,40 @@ async def run(args: argparse.Namespace) -> int:
                             c.dropped,
                         )
                         continue
-                    row = _row(next_id, company_id, c, doc, method)
-                    if _key(row) in keys:
+                    row = _row(company_id, c, doc, method)
+                    row["fact_key"] = facts_store.fact_key(row)
+                    if _slot(row) in manual:
                         continue
-                    keys.add(_key(row))
-                    added.append(row)
-                    next_id += 1
+                    if row["fact_key"] in proposed:
+                        continue
+                    proposed.add(row["fact_key"])
+                    rerun[row["fact_key"]] = row
+                    if row["fact_key"] not in keys:
+                        added.append(row)
+        if args.replace and not args.dry_run:
+            if stats.get("failed", 0) or stats.get("missing", 0):
+                print(
+                    "--replace skipped: a request failed or a document was missing "
+                    "from the store, so the run is not whole"
+                )
+            else:
+                async with conn.transaction():
+                    replaced = await facts_store.delete_undecided(
+                        conn,
+                        companies,
+                        args.types.split(","),
+                        args.since,
+                        args.until,
+                        sorted(wanted) if wanted else None,
+                    )
+                    # What the run proposed again goes back in with the rest.
+                    kept = await facts_store.insert(conn, list(rerun.values()))
+                print(
+                    f"--replace: {replaced} undecided facts deleted, "
+                    f"{kept} proposed again"
+                )
+        if added and not args.dry_run:
+            await facts_store.insert(conn, added)
     finally:
         await conn.close()
     print(
@@ -426,8 +417,6 @@ async def run(args: argparse.Namespace) -> int:
         print(line)
     if args.dry_run:
         _print_rows(added)
-    elif added:
-        write_rows([*existing, *added])
     return 0
 
 
@@ -443,6 +432,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--base-url", help="Default KPI_LLM_BASE_URL")
     parser.add_argument("--model", help="Default KPI_LLM_MODEL")
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--replace",
+        action="store_true",
+        help="Delete the undecided model facts of this run's scope first",
+    )
     parser.add_argument(
         "--jobs",
         type=int,

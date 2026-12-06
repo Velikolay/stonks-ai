@@ -54,11 +54,11 @@ def upgrade() -> None:
         ),
         sa.ForeignKeyConstraint(
             ["fact_id"],
-            ["sec.financial_facts.id"],
+            ["raw.financial_facts.id"],
             ondelete="CASCADE",
         ),
         sa.PrimaryKeyConstraint("fact_id", "ordinal"),
-        schema="sec",
+        schema="raw",
     )
 
     # Create rewrite rules table
@@ -213,7 +213,7 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.drop_table("financial_fact_dimensions", schema="sec")
+    op.drop_table("financial_fact_dimensions", schema="raw")
     op.execute(
         "DROP TRIGGER IF EXISTS update_financial_facts_overrides_updated_at ON config.financial_facts_overrides"
     )

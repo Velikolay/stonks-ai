@@ -27,7 +27,7 @@ for what a model needs said to it: Qwen3 answers four times faster with
 constrained to a JSON schema, and every answer is cached on disk by prompt,
 prompt version and model, so a re-run asks nothing it has asked before.
 Nothing downstream depends on the cache: accepted results live in
-``kpi-extracted-facts.csv``.
+``raw.kpi_prose_facts``.
 
 ``KPI_LLM_TIMEOUT`` (seconds a request may take), ``KPI_LLM_RETRIES``
 (retries of a dropped connection, a timeout, a 408, 409, 429 or 5xx),

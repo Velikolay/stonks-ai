@@ -147,9 +147,9 @@ FINANCIAL_FACT_DIMENSIONS = Table(
         }
     ),
     company_column=None,
-    company_filter="fact_id IN (SELECT id FROM sec.financial_facts WHERE company_id = $1)",
+    company_filter="fact_id IN (SELECT id FROM raw.financial_facts WHERE company_id = $1)",
     scope=(
-        "fact_id IN (SELECT id FROM sec.financial_facts WHERE " + NOT_SHELL_FACT + ")"
+        "fact_id IN (SELECT id FROM raw.financial_facts WHERE " + NOT_SHELL_FACT + ")"
     ),
 )
 
@@ -175,8 +175,8 @@ SOURCE_DOCUMENTS = _table(
     extracted_version=INT,
 )
 
-DOCUMENT_FACTS = _table(
-    "document_facts",
+DOCUMENT_CELLS = _table(
+    "document_cells",
     id=BIGINT,
     document_id=INT,
     company_id=INT,
@@ -321,9 +321,7 @@ KPI_MAPPINGS = _table(
     description=STR,
 )
 
-KPI_EXTRACTED_FACTS = _table(
-    "kpi_extracted_facts",
-    company_column=None,
+_FACT_COLUMNS = dict(
     id=INT,
     company_id=INT,
     kpi=STR,
@@ -332,16 +330,28 @@ KPI_EXTRACTED_FACTS = _table(
     kind=STR,
     fiscal_year=INT,
     fiscal_quarter=INT,
+    period_months=INT,
     value=DECIMAL,
     low=DECIMAL,
     high=DECIMAL,
     issued_date=DATE,
     source_url=STR,
     quote=STR,
-    status=STR,
     method=STR,
-    period_months=INT,
 )
+
+#: The refresh reads the prose facts a reader or a rule accepted, never a
+#: proposal: the decision lives in ``review.kpi_fact_decisions``.
+ACCEPTED = (
+    "fact_key IN (SELECT fact_key FROM review.kpi_fact_decisions "
+    "WHERE status = 'accepted')"
+)
+
+KPI_PROSE_FACTS = _table(
+    "kpi_prose_facts", company_column=None, scope=ACCEPTED, **_FACT_COLUMNS
+)
+
+KPI_MANUAL_FACTS = _table("kpi_manual_facts", company_column=None, **_FACT_COLUMNS)
 
 # --- Derived tables, in pipeline order --------------------------------------
 
@@ -508,8 +518,8 @@ KPI_FACTS_NORMALIZED = _table(
     fiscal_year=INT,
     fiscal_quarter=INT,
     document_id=INT,
-    document_fact_id=BIGINT,
-    extracted_fact_id=INT,
+    document_cell_id=BIGINT,
+    prose_fact_id=INT,
     mapping_id=INT,
     published_date=DATE,
     source=STR,
@@ -608,7 +618,8 @@ OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_REWRITES,
     KPI_DEFINITIONS,
     KPI_MAPPINGS,
-    KPI_EXTRACTED_FACTS,
+    KPI_PROSE_FACTS,
+    KPI_MANUAL_FACTS,
 )
 
 #: Tables the refresh writes, in pipeline order.
@@ -667,7 +678,7 @@ TABLES: dict[str, Table] = {
         FINANCIAL_FACTS,
         FINANCIAL_FACT_DIMENSIONS,
         SOURCE_DOCUMENTS,
-        DOCUMENT_FACTS,
+        DOCUMENT_CELLS,
         *OVERRIDE_TABLES,
         *DERIVED_TABLES,
     )

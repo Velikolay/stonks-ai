@@ -36,7 +36,9 @@ flowchart TD
 
 Raw facts are never modified. Every correction is expressed as an override row
 and applied by re-running the refresh, so the whole derived state is
-reproducible from EDGAR plus five CSVs. The refresh is the Python package
+reproducible from EDGAR plus five CSVs. (The KPI tables also read the
+prose facts a reader or a rule accepted, which only the database holds: see
+the `review` schema below.) The refresh is the Python package
 [filings/refresh/](filings/refresh/); each stage above is one module.
 
 ## Setup
@@ -69,17 +71,17 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | Schema | Tables | Rule |
 | --- | --- | --- |
 | `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share |
-| `sec` | `financial_facts`, `financial_fact_dimensions` | Raw XBRL; never edited |
-| `docs` | `source_documents`, `document_facts` | Raw documents and their table cells |
-| `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_extracted_facts` | Replaced from `migrations/data/*.csv` by `make overrides-load` |
+| `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts` | Facts as read from the sources, never edited: XBRL, and the figures the model read from prose |
+| `docs` | `source_documents`, `document_cells` | Raw documents and their table cells |
+| `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from `migrations/data/*.csv` by `make overrides-load` |
 | `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables | Rebuilt by `make refresh`; never hand-edited |
+| `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first |
 
-`public` keeps `alembic_version`, the RAG `documents` table and the
-extensions. Code and the diagnostics name tables with their schema
+`public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
 (`derived.yearly_financials`); the Python code goes through
 `pg_schemas.qualified()` or reflects with `pg_schemas.reflect()`. No search
 path is set, so a bare name fails instead of resolving by accident. For ad
-hoc work in `psql`, `SET search_path = core, sec, docs, config, derived,
+hoc work in `psql`, `SET search_path = core, raw, docs, config, derived, review,
 public;`. A new table gets its schema in `pg_schemas.py` and `schema=` in
 its migration.
 
@@ -798,6 +800,7 @@ drift that way, so when the two disagree, trust the audit and fix the query.
 
 | File | Finds |
 | --- | --- |
+| `00_reported_issues.sql` | Open issues reported against the company's statements, segments or KPIs (`review.data_issues`), each with the value the tables hold today beside the one reported |
 | `01_coverage.sql` | Filings and facts per company and year, missing 10-K years, filings that yielded no facts |
 | `02_unmapped.sql` | Concepts with no `concept_normalization` row, and dimensions with no normalization row. A missing concept row is not a defect when the presentation label is already canonical |
 | `03_duplicates.sql` | `is_duplicate` rows, one label carried by several concepts, one concept split across labels. Amendment twins and non-overlapping renames are expected; same-period clashes are not |
@@ -862,7 +865,7 @@ and [docs/kpi-source-audit.md](docs/kpi-source-audit.md).
 
 ```bash
 make documents-ingest COMPANY_IDS=7          # SOURCES=edgar,mdna,xbrl,ir; all by default
-make documents-extract COMPANY_IDS=7         # tables -> document_facts
+make documents-extract COMPANY_IDS=7         # tables -> document_cells
 make overrides-load
 make refresh COMPANY_IDS=7 STAGES=kpi
 make diagnose COMPANY_IDS=7 FILES=17
@@ -871,10 +874,11 @@ make diagnose COMPANY_IDS=7 FILES=17
 | Piece | Where | What it does |
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
-| `document_facts` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
+| `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
 | `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path or document type) to KPI, cut, scale, sign, period bounds |
-| `kpi-extracted-facts.csv` | `migrations/data/` | Figures and guidance read from prose, each with its source URL and verbatim quote. Only `accepted` rows reach the refresh |
+| `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own |
+| `kpi-manual-facts.csv` | `migrations/data/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
 | `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
 | `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters, halves and years by aggregation |
 | `kpi_guidance` | [stages/kpis/guidance.py](filings/refresh/stages/kpis/guidance.py) | Every guidance issue, its actual, and the last issue before the result |

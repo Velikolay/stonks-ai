@@ -56,7 +56,7 @@ Where the build differs from the design below:
 - **`kpi-mappings.csv`**, not `kpi-mapping-overrides.csv`. A mapping to the KPI `ignore` drops what it matches, and a bounded mapping falls through outside its bounds.
 - **A cell whose period had not ended at publication is dropped.** Forecast columns in tables are therefore not read as guidance yet.
 - **IR documents are listed from the feed directly**; there is no `ir-documents.csv` manifest. `source_documents` with the blob store is the record.
-- **`document_facts` carries no indent, total flag or continuation link.** A continued table inherits its headers in the parser instead.
+- **`document_cells` carries no indent, total flag or continuation link.** A continued table inherits its headers in the parser instead.
 - **The model reads candidate sentences, not documents.** Section 4 below describes the first design: whole passages in, verbatim quotes out. Measured on the Mac it cost half a minute per passage before any answer and produced most of the false positives. Now code selects the sentences that name a KPI (`quote_pattern` on its definition) and print a number, the model answers by sentence number, and four deterministic checks decide what is kept. [AGENTS.md](../AGENTS.md#kpis-from-untagged-documents) describes it and `make kpi-eval` scores it against a hand-checked golden set.
 - **Boilerplate sentences are read by pattern.** A sentence a company repeats every quarter is matched with a regular expression and checked by the same grounding (`method` `pattern`): Alphabet's paid clicks, cost-per-click and headcount for 2004 to 2014, 106 values.
 
@@ -90,8 +90,8 @@ flowchart TD
     ir[IR sites: transcripts, decks, supplements] --> docs
     docs["source_documents + blob store"] --> tables[Table extractor, deterministic]
     docs --> llm[Local model, proposes]
-    tables --> facts[document_facts]
-    llm --> accepted["kpi-extracted-facts.csv (git)"]
+    tables --> facts[document_cells]
+    llm --> accepted["raw.kpi_prose_facts + review.kpi_fact_decisions"]
     facts --> cols[document_columns: periods confirmed against XBRL]
     xbrl[financial_facts_normalized] --> cols
     cols --> norm[kpi_facts_normalized]
@@ -119,7 +119,7 @@ New package `filings/parsers/doc_tables/` (`grid.py`, `headers.py`, `periods.py`
 
 It builds on edgartools' generic `parse_html` and `TableNode` cells (with colspan and rowspan). It does not use `EarningsRelease.to_facts_dataframe`: that reads period headers in a few fixed phrasings only, guesses units from the label (subscriber counts come out as USD), keeps one scale per table and reads a "(1)" footnote as -1.
 
-Each cell becomes a row of **`document_facts`**: document, table index and title, row index, row label, row path (section headers above it), indent, total flag, column index, column header, column kind, printed span, printed period end, raw cell text, value, unit hint, scale, footnote mark.
+Each cell becomes a row of **`document_cells`**: document, table index and title, row index, row label, row path (section headers above it), indent, total flag, column index, column header, column kind, printed span, printed period end, raw cell text, value, unit hint, scale, footnote mark.
 
 Rules the parser must hold:
 
@@ -127,7 +127,7 @@ Rules the parser must hold:
 - Columns are classified: a period, or a non-period column such as "% change", "constant currency" or basis points, which is kept apart.
 - The span is stored as printed. Costco prints 12, 16 and 36 weeks; trailing-twelve-month and prior-quarter columns exist.
 - A table continued in the next `<table>` is linked to its first part.
-- Row ids are a hash of sha256, table, row and column, so a parser change reproduces the same ids where nothing moved. `document_facts` is a parser product, rebuilt from the blob store with no network (`make documents-extract`).
+- Row ids are a hash of sha256, table, row and column, so a parser change reproduces the same ids where nothing moved. `document_cells` is a parser product, rebuilt from the blob store with no network (`make documents-extract`).
 
 ### 3. Period resolution
 
@@ -150,7 +150,7 @@ Used for MD&A prose, shareholder letters, guidance paragraphs, transcripts, PDF 
 - **Model**: chosen by score on our own golden set, not by name. Candidates that fit 24 GB today: Qwen3-VL 32B, a 27B to 31B general model with vision (Gemma 4, Qwen 3.x), and NuExtract3, a 4B extraction specialist that leaves the Mac plenty of headroom. The exact model files need checking at build time; the guides I found disagree on names and versions.
 - **Each candidate carries** KPI, period, value, unit, kind (actual or guidance) and a verbatim quote.
 - **Grounding, in code**: the quote must be in the document and the number in the quote. That does not catch a wrong period or metric ("added 18.9M" against "reached 301.6M"), so a candidate is also checked against a second print of the same KPI and period, in a table or another document.
-- **Acceptance**: `make kpi-propose` appends candidates to `migrations/data/kpi-extracted-facts.csv` with a status. Grounded and corroborated candidates are accepted automatically. Single-source ones are listed by a diagnostic and decided in review. Slide-image candidates have no quote to check, so they always need corroboration or review.
+- **Acceptance**: `make kpi-propose` inserts candidates into `raw.kpi_prose_facts`; `make kpi-accept` and the review page (`/<ticker>/kpis?review=1`) decide them in `review.kpi_fact_decisions`. The database is their only copy (`make review-backup`). Grounded and corroborated candidates are accepted automatically. Single-source ones are listed by a diagnostic and decided in review. Slide-image candidates have no quote to check, so they always need corroboration or review.
 - A cache keyed by document sha256, prompt version and model only saves time. Nothing depends on it.
 
 ### 5. Catalog and mapping
@@ -159,7 +159,7 @@ Three new CSVs in `migrations/data/`, loaded by [seed_overrides.py](../filings/s
 
 - **`kpi-definitions.csv`**: company (0 for global), KPI key, normalized label, category (operating, non-GAAP), unit, aggregation, first and last reported period, definition note. A redefined KPI gets a new key.
 - **`kpi-mapping-overrides.csv`**: company, document type, table title, row path and row label to match; KPI, axis, member, scale, unit and sign to set; bounded by period and by document period, like fact overrides.
-- **`kpi-extracted-facts.csv`**: the accepted model results from section 4.
+- **`kpi-manual-facts.csv`**: figures entered by hand or read by a one-off pattern. The model results from section 4 are not a CSV: they live in `raw.kpi_prose_facts`, decided in `review.kpi_fact_decisions`.
 
 Aggregation decides how periods are derived:
 

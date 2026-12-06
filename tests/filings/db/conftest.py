@@ -114,12 +114,14 @@ def test_engine(test_db_url: str) -> Engine:
             conn.execute(
                 text("TRUNCATE TABLE derived.financial_facts_overridden CASCADE")
             )
-            conn.execute(text("TRUNCATE TABLE sec.financial_facts CASCADE"))
+            conn.execute(text("TRUNCATE TABLE raw.financial_facts CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.filings CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.filing_entities CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.tickers CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.companies RESTART IDENTITY CASCADE"))
-            conn.execute(text("TRUNCATE TABLE documents CASCADE"))
+            conn.execute(text("TRUNCATE TABLE review.kpi_fact_decisions CASCADE"))
+            conn.execute(text("TRUNCATE TABLE review.data_issues CASCADE"))
+            conn.execute(text("TRUNCATE TABLE raw.kpi_prose_facts CASCADE"))
             conn.execute(
                 text("TRUNCATE TABLE config.concept_normalization_overrides CASCADE")
             )
@@ -149,12 +151,14 @@ def clean_tables(test_engine: Engine):
             conn.execute(
                 text("TRUNCATE TABLE derived.financial_facts_overridden CASCADE")
             )
-            conn.execute(text("TRUNCATE TABLE sec.financial_facts CASCADE"))
+            conn.execute(text("TRUNCATE TABLE raw.financial_facts CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.filings CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.filing_entities CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.tickers CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.companies RESTART IDENTITY CASCADE"))
-            conn.execute(text("TRUNCATE TABLE documents CASCADE"))
+            conn.execute(text("TRUNCATE TABLE review.kpi_fact_decisions CASCADE"))
+            conn.execute(text("TRUNCATE TABLE review.data_issues CASCADE"))
+            conn.execute(text("TRUNCATE TABLE raw.kpi_prose_facts CASCADE"))
             conn.execute(
                 text("TRUNCATE TABLE config.concept_normalization_overrides CASCADE")
             )

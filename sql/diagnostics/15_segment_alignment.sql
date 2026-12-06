@@ -175,7 +175,7 @@ LIMIT 50;
 -- cut's member).
 WITH coordinates AS (
     SELECT d.fact_id, d.axis, d.member
-    FROM sec.financial_fact_dimensions d
+    FROM raw.financial_fact_dimensions d
     WHERE NOT d.is_default
       AND d.axis ~* 'ProductOrService|Geographical|BusinessSegments|SegmentsAxis|GeographicalAreas|ProductsAndServices'
 ),
@@ -183,14 +183,14 @@ two_way AS (
     SELECT ff.id, ff.company_id, ff.filing_id, ff.concept, ff.axis AS stored_axis,
            other.axis AS other_axis, other.member AS other_member,
            ff.period_end, ff.period, ff.value
-    FROM sec.financial_facts ff
+    FROM raw.financial_facts ff
     JOIN coordinates mine ON mine.fact_id = ff.id AND mine.axis = ff.axis
     JOIN coordinates other ON other.fact_id = ff.id AND other.axis <> ff.axis
     WHERE ff.statement = 'Income Statement'
       AND ff.concept ~* 'revenue|sales'
       AND ff.value IS NOT NULL
       AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
-      AND (SELECT COUNT(*) FROM sec.financial_fact_dimensions x
+      AND (SELECT COUNT(*) FROM raw.financial_fact_dimensions x
            WHERE x.fact_id = ff.id AND NOT x.is_default) = 2
 )
 SELECT
@@ -199,7 +199,7 @@ SELECT
     t.other_axis,
     COUNT(*) AS facts,
     COUNT(*) FILTER (WHERE EXISTS (
-        SELECT 1 FROM sec.financial_facts twin
+        SELECT 1 FROM raw.financial_facts twin
         WHERE twin.filing_id = t.filing_id
           AND twin.axis = t.other_axis
           AND twin.period_end = t.period_end

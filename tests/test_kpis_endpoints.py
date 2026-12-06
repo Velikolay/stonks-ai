@@ -101,3 +101,11 @@ def test_a_guidance_issue_says_whether_a_table_printed_it():
     (issue,) = response.json()
     assert issue["source"] == "table"
     assert issue["point"] == 7712000000
+
+
+def test_a_value_s_source_kind_is_read_off_its_quote():
+    kind = kpis.source_kind
+    assert kind("calculated", "= FY 2025 = 1 (https://sec.gov/a.htm)") == "calculated"
+    assert kind("reported", "Paid memberships | Q1'25 | 300") == "table"
+    assert kind("reported", "us-gaap:IncomeTaxExpenseBenefit | Q1 2025 | 15") == "xbrl"
+    assert kind("reported", "We ended the quarter with 300 million members.") == "prose"

@@ -94,7 +94,7 @@ WITH base AS (
         ff.comparative_value,
         ff.period_end,
         ff.comparative_period_end
-    FROM sec.financial_facts ff
+    FROM raw.financial_facts ff
     WHERE ff.axis = ''
       AND NOT ff.is_abstract
       AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
@@ -114,7 +114,7 @@ WITH base AS (
         ff.comparative_value,
         ff.period_end,
         ff.comparative_period_end
-    FROM sec.financial_facts ff
+    FROM raw.financial_facts ff
     JOIN derived.financial_facts_overridden ffo
         ON ffo.id = ff.id
         AND ffo.company_id = ff.company_id
@@ -299,7 +299,7 @@ WITH dims AS (
         MIN(ff.period_end) AS first_period,
         MAX(ff.period_end) AS last_period,
         COUNT(*) AS facts
-    FROM sec.financial_facts ff
+    FROM raw.financial_facts ff
     WHERE ff.axis <> ''
       AND ff.form_type IN ('10-K', '20-F')
       AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
