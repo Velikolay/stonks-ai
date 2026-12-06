@@ -95,7 +95,7 @@ QUALIFIERS = frozenset(
     gaming automotive energy mobility delivery freight lending processing
     marketing banking hosting computing networking websites website sites
     properties search network other comp comps comparable same-store
-    ecommerce e-commerce
+    ecommerce e-commerce security
     like-for-like
     """.split()
 )
@@ -237,9 +237,20 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
         # "Research, Data and Analytics (RD&A) revenue": the segment's short
         # name in parentheses right before the line.
         return abbreviation
-    for token in reversed(_tokens_before(text, start)):
+    tokens = _tokens_before(text, start)
+    for i in range(len(tokens) - 1, -1, -1):
+        token = tokens[i]
         # "Maestro-branded cards" splits as "Maestro-" before the mention.
         bare = _bare(token).rstrip("-")
+        if (
+            _NAME_NUMBER.fullmatch(token)
+            and i > 0
+            and tokens[i - 1][:1].isupper()
+            and not _PERIOD_TOKEN.match(_bare(tokens[i - 1]))
+        ):
+            # "Dynamics 365 revenue", "Xbox 360 sales": the number is part of
+            # the product's name, which the word before it decides.
+            continue
         if _STOP.search(token):
             return None
         if bare == "total":
@@ -277,6 +288,10 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
         return None
     return None
 
+
+#: A short whole number that can be part of a name ("365", "360"), but not
+#: a year ("2026"), which ends the walk as any number does.
+_NAME_NUMBER = re.compile(r"(?!(?:19|20)\d\d$)\d{1,4}")
 
 #: "of" is left out: after a mention it names the amount ("net income of EUR
 #: 432 million") or what is counted ("3 billion hours of TV shows").
@@ -763,6 +778,13 @@ def _part_in_sentence(
             m for m in mentions if m[0] < at and not _closed_before(quote, m[0], at)
         ]
         nearest = before[-1] if before else mentions[0]
+        word = _inserted_part(quote, nearest[1], words)
+        if word:
+            return f'a part of the KPI: "{quote[nearest[0]:nearest[1]]} {word}"'
+        if spec.unit == "count":
+            why = _product_count(quote, nearest, at, words)
+            if why:
+                return f"a part of the KPI: {why}"
         if _is_growth(spec):
             # A growth rate's mention runs from the line to its verb
             # ("revenue for Moody’s Analytics was $263.3 million, up"):
@@ -825,11 +847,94 @@ _SUBJECT_WITH = re.compile(
 )
 
 
+#: "And in Gaming, revenue increased 9%", "For LinkedIn, we expect revenue
+#: growth of ...": a name opening the clause names whose figure it is. Case
+#: matters: "In constant currency," is no name.
+_OPENING_NAMED = re.compile(
+    r"^\W*(?:(?:[Aa]nd|[Nn]ow|[Ss]o|[Aa]lso|[Tt]hen|[Nn]ext|[Ff]inally|[Ll]astly)"
+    r",?\s+)*(?:[Ii]n|[Ff]or|[Ww]ithin|[Aa]t)\s+(?:the\s+)?"
+    # "Productivity and Business Processes": capitalized words, joined by
+    # "and" or "&".
+    r"([A-Z][\w.&’'-]*(?:\s+(?:(?:and|&)\s+)?[A-Z][\w.&’'-]*)*)"
+    # "In M365 commercial cloud,": a few lower-case words of the name; and
+    # "In Productivity and Business Processes we expect": no comma at all.
+    r"(?:\s+[a-z][\w-]*){0,3}?(?:\s*,|(?=\s+we\b))"
+)
+
+
+#: What a count's mention is followed by when it counts a product's users:
+#: "customers who trust our security solutions", "customers now use Forge",
+#: "customers are accessing context across Acme IQ".
+_USING = re.compile(
+    r"^\s+(?:who\s+|that\s+)?(?:(?:now|are|have|also|currently)\s+)*"
+    r"(?:use|uses|using|trust|trusts|access|accessing|run|running|adopted)\b"
+    r"([^.;]{0,80})"
+)
+_OUR_PRODUCT = re.compile(
+    r"\bour\s+((?:[a-z][\w-]*\s+){0,2}?)(?:solutions?|products?|services?|platforms?|offerings?)\b"
+)
+#: A product as the clause's subject: "Finder reached over 140 million daily
+#: active users".
+_PRODUCT_SUBJECT = re.compile(
+    r"^\W*" + _CAPITALIZED_RUN + r"\s+(?:now\s+)?"
+    r"(?:reached|has|had|surpassed|crossed|hit|serves|served|counts|counted)\b"
+)
+
+
+def _product_count(
+    quote: str, mention: tuple[int, int], at: int, allowed: frozenset[str]
+) -> Optional[str]:
+    """Why a count is of one product's customers or users, not the
+    company's: a use clause after the mention naming a product or "our ...
+    solutions", or a product as the subject that reaches the count."""
+    using = _USING.match(quote[mention[1] :])
+    if using:
+        rest = using.group(1)
+        ours = _OUR_PRODUCT.search(rest)
+        if ours and ours.group(1).strip():
+            return f'counted for "our {ours.group(1).strip()} ..."'
+        for run in re.finditer(_CAPITALIZED_RUN, rest):
+            word = _named_part(run.group(1), rest[run.end() :], allowed)
+            if word:
+                return f'counted for "{word}"'
+    start = max(quote.rfind(". ", 0, at), quote.rfind("; ", 0, at)) + 1
+    subject = _PRODUCT_SUBJECT.match(quote[start:at])
+    if subject:
+        word = _named_part(subject.group(1), "", allowed)
+        if word:
+            return f'counted for "{word}"'
+    return None
+
+
+#: Words between the KPI's name and its measure noun: "Windows OEM Pro
+#: revenue", "Windows OEM non-Pro revenue" name a line within the KPI's.
+_INSERTED = re.compile(
+    r"^((?:\s+(?:[A-Z][\w.&’'-]*|non-[A-Za-z][\w-]*)){1,2})\s+"
+    r"(?:revenues?|sales|income|growth|margins?|bookings|units|shipments)\b"
+)
+
+
+def _inserted_part(quote: str, end: int, allowed: frozenset[str]) -> Optional[str]:
+    """A capitalized word or a "non-" word between the mention's end and its
+    measure noun that is not the KPI's or the company's own: a sub-line."""
+    match = _INSERTED.match(quote[end:])
+    if not match:
+        return None
+    for token in match.group(1).split():
+        bare = _bare(token)
+        if bare in NEUTRAL or bare in allowed or _PERIOD_TOKEN.match(bare):
+            continue
+        if bare.startswith("non-") or token[:1].isupper():
+            return token
+    return None
+
+
 def _opening_part(before: str, allowed: frozenset[str]) -> Optional[str]:
     """A part the clause names before the mention, away from it: in an
-    opening phrase ("in our hosting business,") or as the subject that
-    reaches the figure through "with". The company's own name, neutral words
-    ("overall") and pronouns name the whole."""
+    opening phrase ("in our hosting business,", "In Gaming,") or as the
+    subject that reaches the figure through "with". The company's own name,
+    the KPI's own words, neutral words ("overall"), periods ("In Q4,") and
+    pronouns name the whole."""
     match = _OPENING_BUSINESS.search(before)
     if match:
         for word in match.group(1).split():
@@ -839,6 +944,9 @@ def _opening_part(before: str, allowed: frozenset[str]) -> Optional[str]:
             return word
         return None
     start = max(before.rfind(". "), before.rfind("; ")) + 1
+    named = _OPENING_NAMED.match(before[start:])
+    if named:
+        return _named_part(named.group(1), before[start + named.end() :], allowed)
     match = _SUBJECT_WITH.match(before[start:])
     if match:
         return _named_part(match.group(1), "", allowed)
@@ -1237,6 +1345,27 @@ def number_phrase(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     return proposal.quote[start:end]
 
 
+#: "non-GAAP" printed right after a number, as that number's basis: "20%
+#: non-GAAP", "(up 7% non-GAAP)", "$22.1 billion non-GAAP".
+_NON_GAAP_ON_NUMBER = re.compile(
+    r"(\d[\d.,]*\s?(?:%|percent|billion|million)?)\s+non-gaap\b"
+    r"(?=\s*(?:basis\b|[),.;:]|$))",
+    re.I,
+)
+
+
+#: A trailing adjustment of the figure before it.
+_ADJUSTED_FOR = re.compile(r"\b(?:when|as|once|if)\s+adjusted\s+for\b", re.I)
+#: An adjustment for an item of a past period adjusts the comparison, not
+#: the figure: "increased 14% ... when adjusted for the tax benefit from the
+#: third quarter of fiscal year 21".
+_PAST_ITEM = re.compile(
+    r"\b(?:prior|previous|last)[- ]year\b|\ba year ago\b|\bfiscal year \d{2}\b|"
+    r"\b(?:fiscal|FY)\s?['’]?\d{2}\b|\bfrom the (?:first|second|third|fourth) quarter\b",
+    re.I,
+)
+
+
 def _basis_in(text: str) -> set[str]:
     return {_BASIS_WORDS[w.lower()] for w in _BASIS.findall(text)}
 
@@ -1288,6 +1417,15 @@ def wrong_basis(
     if not basis:
         for match in _STATED_BASIS.finditer(_comma_clause(quote, at)):
             basis.add(_stated(match))
+    adjusted = _ADJUSTED_FOR.search(quote, hi)
+    if (
+        not basis
+        and adjusted
+        and not _PAST_ITEM.search(quote[adjusted.end() : adjusted.end() + 120])
+    ):
+        # "Earnings per share was $4.27, an increase of 21%, when adjusted
+        # for the impact from our investment in OpenAI": adjusted.
+        basis = {"non-gaap"}
     if not basis:
         # "• On a GAAP basis, operating income was $82 million compared to
         # ...": a sentence that opens on its basis states it for all of it.
@@ -1315,6 +1453,13 @@ def wrong_basis(
         )
         if any(m.end() <= lo or m.start() >= hi for m in other.finditer(quote)):
             basis = {"gaap"}
+    if not basis and non_gaap_kpi:
+        # "... was $11.80 and increased 22%, and increased 20% non-GAAP": the
+        # non-GAAP word printed on another number leaves this one GAAP.
+        for printed in _NON_GAAP_ON_NUMBER.finditer(quote):
+            if not lo <= printed.start(1) < hi:
+                basis = {"gaap"}
+                break
     mentions = spec.spans(quote)
     if not basis and mentions:
         # The mention leading to the number, else the nearest after it:
@@ -1738,6 +1883,9 @@ _RESTATED = re.compile(
     r"currency|hedging))\b",
     re.I,
 )
+#: "or" between two alternative statements of one forecast: a growth rate in
+#: constant currency, or an amount.
+_ALTERNATIVE = re.compile(r"\bor\b", re.I)
 #: A qualifier set off after the number's label: ", excluding hedging effect,".
 _SET_OFF = re.compile(r"^\s*,\s*(excluding[^,;.]*)", re.I)
 
@@ -1757,13 +1905,51 @@ def restated_measure(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]
     if at is None:
         return None
     lo, hi = _lead(proposal.quote, at)
+    # "to grow between 19% and 20% in constant currency or to be between
+    # $13.3 and $13.4 billion": the restatement is the other alternative's.
+    alternative = list(_ALTERNATIVE.finditer(proposal.quote, lo, hi))
+    if alternative:
+        lo = alternative[-1].end()
     start, end = _trail(proposal.quote, at)
-    own = f"{proposal.quote[lo:hi]} {proposal.quote[start:end]}"
+    spans = [(lo, hi), (start, end)]
+    opening = _OPENING_RESTATED.match(proposal.quote)
+    if opening and opening.end() <= lo:
+        # "On a constant currency basis, net sales increased 7.5 percent to
+        # $111.2 billion": the opening clause sets every figure's basis.
+        spans.append(opening.span(1))
     set_off = _SET_OFF.match(proposal.quote[end:])
     if set_off:
-        own = f"{own} {set_off.group(1)}"
-    found = _RESTATED.search(own)
+        spans.append((end + set_off.start(1), end + set_off.end(1)))
+    quote = proposal.quote
+    found = next(
+        (
+            m
+            for a, b in spans
+            for m in _RESTATED.finditer(quote, a, b)
+            if not _AFTER_FIGURE.search(quote[: m.start()])
+        ),
+        None,
+    )
     return f'the KPI restated: "{found.group()}"' if found else None
+
+
+#: A clause that opens the sentence with its basis: "On a constant currency
+#: basis,", "Excluding the impact of foreign currency,".
+_OPENING_RESTATED = re.compile(
+    r"\s*(?:on an? )?((?:constant[- ]currency|currency[- ]neutral|fx[- ]neutral|"
+    r"pro[- ]forma|excluding (?:the )?(?:(?:favorable |unfavorable )?(?:impact|effects?) "
+    r"(?:of|from) )?(?:changes in )?(?:foreign (?:currency|exchange)|fx|currency))"
+    r"[^,]{0,60}),",
+    re.I,
+)
+#: A figure the restating words directly follow, which they qualify instead of
+#: the KPI's number: "increased 34% and 37% in constant currency to $189
+#: billion", "gross margin dollars increased 15% in constant currency and gross
+#: margin percentage decreased to 68%".
+_AFTER_FIGURE = re.compile(
+    r"\d(?:[\d.,]*\d)?\s*(?:%|percent|points?|basis points)?\s*,?\s*(?:in|on an?|at)?\s*$",
+    re.I,
+)
 
 
 #: Words that make a sentence about a year: "During the year ended December

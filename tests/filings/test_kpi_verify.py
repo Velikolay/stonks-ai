@@ -677,3 +677,27 @@ def test_a_currency_names_no_region():
             verify.objection(_answer(subject=subject), fact, revenue) is None
         ), subject
     assert "a part" in verify.objection(_answer(subject="U.S. revenue"), fact, revenue)
+
+
+def test_a_kpi_named_after_the_company_keeps_the_name():
+    # The company's own name is taken out of the description so "income of
+    # Acme Holdings" is not a part; a KPI whose label carries that name
+    # ("Acme Cloud Gross Margin") needs it to be named.
+    cloud_margin = llm.KpiSpec(
+        "acme_cloud_gross_margin",
+        "Acme Cloud Gross Margin",
+        "percent",
+        "rate",
+        pattern=r"acme cloud gross margin",
+    )
+    fact = _fact(
+        "Acme Cloud gross margin percentage should be roughly 70%.",
+        "70",
+        scale="",
+        kind="guidance",
+    )
+    answer = _answer(subject="Acme Cloud gross margin percentage", timing="forecast")
+    assert verify.objection(answer, fact, cloud_margin, company="ACME CORP") is None
+    # Another of the company's lines is still another measure.
+    other = _answer(subject="Acme Cloud revenue growth", timing="forecast")
+    assert verify.objection(other, fact, cloud_margin, company="ACME CORP")

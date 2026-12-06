@@ -256,9 +256,19 @@ def sentences(text: str) -> list[tuple[int, int]]:
 #: Words of a sentence that looks ahead.
 _FORWARD = re.compile(
     r"expect|outlook|guidance|guide|forecast|anticipat|project|target|will be|"
-    r"plan to|intend|going to|\bwill\b",
+    r"plan to|intend|going to|\bwill\b|\bshould\b",
     re.I,
 )
+#: A sentence that carries on the one before: "We expect COGS of $29.6 to
+#: $29.8 billion. And operating expense of $16.8 to $16.9 billion ...".
+_CARRIES_ON = re.compile(r"^(?:and|also|plus)\b", re.I)
+
+
+def _previous_sentence(text: str, at: int) -> str:
+    """The sentence that ends right before ``at``."""
+    before = text[max(0, at - SNIPPET_CHARS) : at].rstrip()
+    cut = max(before[:-1].rfind(". "), before[:-1].rfind("? "), before[:-1].rfind("! "))
+    return before[cut + 1 :]
 
 
 #: Where a bullet's own words end and a table run into it begins: a figure
@@ -861,6 +871,10 @@ def snippets(
                 or bool(_FORWARD.search(body))
                 or (body[:1] in _BULLETS and bool(_FORWARD.search(lead_in(text, a))))
                 or bool(_OUTLOOK_HEADING.match(heading))
+                or (
+                    bool(_CARRIES_ON.match(body))
+                    and bool(_FORWARD.search(_previous_sentence(text, a)))
+                )
             )
             section = section_basis(text, a)
             named = tuple(

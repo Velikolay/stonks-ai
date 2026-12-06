@@ -1076,7 +1076,10 @@ Every proposal then passes the checks in
 printed in the sentence (the value kept is the sentence's own number and
 scale, "97 billion", since the model is unreliable about scale), the
 sentence matches the KPI's `quote_pattern`, a result's period had ended at
-publication and guidance's had not. A figure its own clause calls the
+publication and guidance's had not, and an anchor's result (revenue,
+operating income, net income) sits within 20% of the figure the filings
+report for its period (`off_anchor`; a segment's net sales said by its
+speaker is another line). A figure its own clause calls the
 prior guidance, outlook or range ("higher than the prior guidance range of
 $17.50 to $17.75") is an earlier issue, recorded with the document that
 issued it, and is dropped. No check reads a forward-looking word as a

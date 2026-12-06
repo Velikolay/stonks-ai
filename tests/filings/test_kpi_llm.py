@@ -1760,3 +1760,119 @@ def test_a_digit_naming_a_period_is_never_the_figure():
     assert at("25", quote) == quote.index("25%")
     # Currency and scale prefixes still read as figures.
     assert at("29.43", "EPS (NT$) 29.43 for the quarter", percent=False) == 10
+
+
+def test_outlook_said_with_should_or_carried_by_and_is_forward():
+    # A KPI whose result a table prints is asked about only in sentences
+    # that look ahead: "should be" does, and so does a sentence that opens
+    # on "And" after one that does.
+    opex = llm.KpiSpec(
+        "operating_expenses",
+        "Operating Expenses",
+        "usd",
+        "flow",
+        pattern=r"operating expenses?",
+    )
+    margin = llm.KpiSpec(
+        "cloud_gross_margin",
+        "Cloud Gross Margin",
+        "percent",
+        "rate",
+        pattern=r"cloud gross margin",
+    )
+    text = (
+        "Now to our outlook. We expect cost of revenue of $29.6 to $29.8 billion. "
+        "And operating expense of $16.8 to $16.9 billion driven by investment. "
+        "Cloud gross margin percentage should be roughly 64%. "
+        "Operating expense was $15.1 billion this quarter. "
+        "Cloud gross margin percentage was 68% this quarter."
+    )
+    found = llm.snippets(
+        text,
+        [opex, margin],
+        forward_only=frozenset({"operating_expenses", "cloud_gross_margin"}),
+    )
+    bodies = [s.text for s in found]
+    assert any(b.startswith("And operating expense of $16.8") for b in bodies)
+    assert any("should be roughly 64%" in b for b in bodies)
+    # The results a table prints stay out.
+    assert not any("this quarter" in b for b in bodies)
+
+
+def test_a_calendar_year_is_no_fiscal_year_where_they_differ():
+    from filings.kpis.proposals import calendar_year
+
+    june = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2025, 6, 30), 2025, 4),
+            FilingPeriod(2, "10-K", date(2026, 6, 30), 2026, 4),
+        ]
+    )
+    december = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2024, 12, 31), 2024, 4),
+            FilingPeriod(2, "10-K", date(2025, 12, 31), 2025, 4),
+        ]
+    )
+    quote = (
+        "For calendar year 2026, we expect to invest roughly $190 billion in "
+        "capital expenditures."
+    )
+    capex = llm.Proposal(
+        "capital_expenditures",
+        "guidance",
+        2026,
+        None,
+        None,
+        Decimal(190),
+        None,
+        None,
+        "billions",
+        quote,
+    )
+    assert "calendar year" in calendar_year(june, capex)
+    # Where the fiscal year is the calendar year, it is the fiscal year.
+    assert calendar_year(december, capex) is None
+    # A sentence that names no calendar year says nothing.
+    fiscal = llm.Proposal(
+        "capital_expenditures",
+        "guidance",
+        2026,
+        None,
+        None,
+        Decimal(190),
+        None,
+        None,
+        "billions",
+        "For fiscal 2026 we expect capex of $190 billion.",
+    )
+    assert calendar_year(june, fiscal) is None
+
+
+def test_an_anchor_far_off_the_statements_is_another_line():
+    from filings.kpis.proposals import STATEMENT_QUARTERS, STATEMENT_YEARS, off_anchor
+
+    series = {
+        f"revenue{STATEMENT_QUARTERS}": [(2026 * 4, Decimal(113))],
+        f"revenue{STATEMENT_YEARS}": [(2026 * 4 + 3, Decimal(452))],
+        # The KPI tables' own cells are not the statements.
+        "revenue": [(2026 * 4 + 1, Decimal(1))],
+    }
+
+    def revenue(value, quarter=1, kpi="revenue"):
+        return llm.Proposal(
+            kpi, "actual", 2026, quarter, None, Decimal(value), None, None, "u", "q"
+        )
+
+    assert off_anchor(revenue("113"), Decimal("113"), series) is None
+    # A first print a later filing restated a little stays.
+    assert off_anchor(revenue("100"), Decimal("100"), series) is None
+    # One segment's net sales.
+    assert "113" in off_anchor(revenue("66.3"), Decimal("66.3"), series)
+    assert off_anchor(revenue("452", None), Decimal("452"), series) is None
+    assert off_anchor(revenue("113", None), Decimal("113"), series) is not None
+    # A misread scale is not another line; implausible() judges it.
+    assert off_anchor(revenue("113000"), Decimal("113000"), series) is None
+    # A period the statements lack, and a KPI that is no anchor, are not judged.
+    assert off_anchor(revenue("66.3", 2), Decimal("66.3"), series) is None
+    assert off_anchor(revenue("1", kpi="free_cash_flow"), Decimal("1"), series) is None
