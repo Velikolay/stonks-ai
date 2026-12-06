@@ -1717,3 +1717,267 @@ def test_ecommerce_sales_are_a_part_of_revenue():
         kind="guidance",
     )
     assert why and "part" in why
+
+
+def test_a_name_opening_the_clause_is_a_part():
+    # "In <Name>," opening the clause names whose figure it is, as "in our
+    # hosting business," does.
+    for quote, value in [
+        ("And in Arcade, revenue increased 9% and 8% in constant currency.", "9"),
+        ("In Nimbus, revenue grew 31% driven by consumption.", "31"),
+        ("For Linkworks, we expect revenue growth of approximately 10%.", "10"),
+        ("Now, in the Acme Cloud, revenue grew 22%.", "22"),
+        # A name joined by "and", with no comma before "we".
+        (
+            "In Tools and Business Services we expect revenue of $3.3 to $3.6 "
+            "billion, or growth of 13% to 14%.",
+            "13",
+        ),
+        # Lower-case words after the name before its comma.
+        ("In A365 commercial cloud, we expect revenue growth of 13%.", "13"),
+    ]:
+        why = _pct(GROWTH, quote, value)
+        assert why and "part" in why, quote
+    # The name of the KPI's own subject, a period, or a basis is no part.
+    nimbus = llm.KpiSpec(
+        "nimbus_revenue_growth",
+        "Nimbus Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"\bnimbus\b",
+    )
+    assert (
+        _pct(nimbus, "In Nimbus, revenue grew 31% driven by consumption.", "31") is None
+    )
+    for quote, value in [
+        ("In Q4, revenue grew 12% year over year.", "12"),
+        ("In January, revenue increased 7% from the prior year.", "7"),
+        ("For the quarter, revenue increased 15%.", "15"),
+        ("At Acme, revenue grew 18% this quarter.", "18"),
+        ("In total, revenue increased 11%.", "11"),
+        ("In Q4 we expect revenue growth of 12%.", "12"),
+    ]:
+        assert _pct(GROWTH, quote, value) is None, quote
+    # A basis opening the clause is no name either.
+    assert _pct(ORGANIC, "In constant currency, revenue grew 16%.", "16") is None
+
+
+def test_an_unmarked_figure_beside_one_marked_non_gaap_is_gaap():
+    # The non-GAAP word is printed on another number, so the plain figure
+    # before it is the GAAP one.
+    for quote, value in [
+        (
+            "•Diluted earnings per share was $11.80 and increased 22%, and increased "
+            "20% non-GAAP",
+            "11.80",
+        ),
+        (
+            "• Diluted earnings per share was $1.46 and decreased 15% GAAP (up 7% "
+            "non-GAAP)",
+            "1.46",
+        ),
+    ]:
+        assert "GAAP figure for a non-GAAP KPI" in (
+            _why(NG_EPS, quote, value, scale="units") or ""
+        ), quote
+    # A figure the non-GAAP word is printed on stays non-GAAP.
+    own = "• Earnings per share was $0.47 GAAP, and $0.62 non-GAAP"
+    assert _why(NG_EPS, own, "0.62", scale="units") is None
+
+
+def test_constant_currency_on_the_other_alternative_is_not_the_amounts():
+    opex = llm.KpiSpec(
+        "operating_expenses",
+        "Operating Expenses",
+        "usd",
+        "flow",
+        pattern=r"operating expenses?",
+    )
+    quote = (
+        "We expect operating expense to grow between 19% and 20% in constant "
+        "currency or to be between $13.3 and $13.4 billion."
+    )
+    fact = llm.Proposal(
+        "x",
+        "guidance",
+        2026,
+        3,
+        None,
+        None,
+        Decimal("13.3"),
+        Decimal("13.4"),
+        "billions",
+        quote,
+        "",
+    )
+    assert problem(fact, opex, "Acme Inc.") is None
+    # An amount restated in constant currency itself stays restated.
+    restated = "Constant currency revenue of $101.2 billion grew 9%."
+    assert "restated" in (_why(REVENUE, restated, "101.2") or "")
+
+
+def test_a_product_name_with_a_number_still_names_a_part():
+    # "Dynamics 365": a short number after a capitalized word is part of the
+    # name, so the walk back reaches "Dynamics".
+    why = _pct(
+        ORGANIC,
+        "Dynamics 365 revenue increased 18% and 16% in constant currency.",
+        "16",
+    )
+    assert why and "Dynamics" in why
+    # A year or an amount still ends the walk: these are the whole.
+    assert (
+        _pct(ORGANIC, "In Q3 2026 revenue grew 16% in constant currency.", "16") is None
+    )
+    assert _pct(GROWTH, "Up 4%, 2026 revenue grew 12% year over year.", "12") is None
+
+
+def test_a_sub_line_named_after_the_kpis_name_is_a_part():
+    oem = llm.KpiSpec(
+        "widget_oem_revenue_growth",
+        "Widget OEM Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"widget oem",
+    )
+    for quote, value in [
+        ("Widget OEM Pro revenue grew 14%, ahead of the commercial market.", "14"),
+        ("Widget OEM non-Pro revenue declined 3%, below the consumer market.", "-3"),
+    ]:
+        why = _pct(oem, quote, value)
+        assert why and "part" in why, quote
+    # The line itself, and lower-case words that are its own, stay.
+    assert _pct(oem, "Widget OEM revenue grew 9% this quarter.", "9") is None
+    cloud = llm.KpiSpec(
+        "nimbus_revenue_growth",
+        "Nimbus Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"\bnimbus\b",
+    )
+    assert (
+        _pct(cloud, "Nimbus and other cloud services revenue grew 33%.", "33") is None
+    )
+
+
+DAILY_USERS = llm.KpiSpec(
+    "daily_active_users",
+    "Daily Active Users",
+    "count",
+    "average",
+    pattern=r"daily active users",
+)
+
+
+def test_a_products_customers_or_users_are_a_part():
+    for spec, quote, value in [
+        (
+            CUSTOMERS,
+            "The number of customers who trust our security solutions grew to 785,000.",
+            "785000",
+        ),
+        (CUSTOMERS, "All up, we now have 1.4 million security customers.", "1.4"),
+        (
+            CUSTOMERS,
+            "Over 19,000 customers now use Forge and Lattice, as enterprises connect agents.",
+            "19000",
+        ),
+        (
+            CUSTOMERS,
+            "Nearly 60,000 customers are accessing context across Acme IQ, up 25 percent.",
+            "60000",
+        ),
+        (DAILY_USERS, "Finder reached over 140 million daily active users.", "140"),
+    ]:
+        scale = "millions" if value in ("1.4", "140") else "units"
+        why = _why(spec, quote, value, scale=scale)
+        assert why and "part" in why, quote
+    # The company's own customers and users stay.
+    for spec, quote, value in [
+        (CUSTOMERS, "We ended the quarter with 1.4 million customers.", "1.4"),
+        (CUSTOMERS, "Acme now serves over 19,000 customers worldwide.", "19000"),
+        (DAILY_USERS, "Acme reached 140 million daily active users.", "140"),
+        (DAILY_USERS, "Daily active users were 140 million on average.", "140"),
+        (
+            CUSTOMERS,
+            "We have 325 million customers across Acme One, Acme Music and more.",
+            "325",
+        ),
+    ]:
+        scale = "millions" if value in ("1.4", "140", "325") else "units"
+        assert _why(spec, quote, value, scale=scale) is None, quote
+
+
+def test_a_figure_adjusted_for_an_item_is_not_gaap():
+    eps = llm.KpiSpec(
+        "eps_diluted",
+        "Diluted EPS",
+        "usd_per_share",
+        "rate",
+        pattern=r"earnings per share|\bEPS\b",
+    )
+    quote = (
+        "Earnings per share was $4.27, an increase of 21%, when adjusted for the "
+        "impact from our investment in Acme Labs."
+    )
+    assert "non-GAAP figure for a GAAP KPI" in (
+        _why(eps, quote, "4.27", scale="units") or ""
+    )
+    plain = "Earnings per share was $4.27, an increase of 21%."
+    assert _why(eps, plain, "4.27", scale="units") is None
+    # An adjustment for a past period's item is the comparison's.
+    comparison = (
+        "Earnings per share was 2.22 and increased 14% and 18% in constant "
+        "currency when adjusted for the tax benefit from the third quarter of "
+        "fiscal year 21."
+    )
+    assert _why(eps, comparison, "2.22", scale="units") is None
+    # The adjustment of another amount later in the sentence.
+    other = (
+        "Earnings per share was $4.27 and operating income was $30.5 billion "
+        "when adjusted for the impact from our investment in Acme Labs."
+    )
+    assert _why(eps, other, "4.27", scale="units") is None
+
+
+def test_constant_currency_after_another_figure_qualifies_that_figure():
+    rpo = llm.KpiSpec(
+        "commercial_remaining_performance_obligations",
+        "Commercial Remaining Performance Obligations",
+        "usd",
+        "stock",
+        pattern=r"remaining performance obligation",
+    )
+    quote = (
+        "Commercial remaining performance obligation increased 34% and 37% in "
+        "constant currency to $189 billion."
+    )
+    assert _why(rpo, quote, "189") is None
+    quote = (
+        "Gross margin dollars increased 10% and 15% in constant currency and "
+        "operating margins decreased year-over-year to 40%."
+    )
+    assert _why(MARGIN, quote, "40") is None
+
+
+def test_a_basis_opening_the_sentence_restates_its_amounts():
+    quote = "On a constant currency basis, net sales increased 7.5 percent to $111.2 billion."
+    assert "restated" in (_why(REVENUE, quote, "111.2") or "")
+    quote = (
+        "Net sales increased 7.5 percent to $111.2 billion, or 9% in constant currency."
+    )
+    assert _why(REVENUE, quote, "111.2") is None
+
+
+def test_constant_currency_after_the_number_is_the_numbers():
+    margin = (
+        "Operating margins were 41% in constant currency, up 2 points year-over-year."
+    )
+    assert "restated" in (_why(MARGIN, margin, "41") or "")
+
+
+def test_a_number_after_an_opening_word_is_a_count_not_a_name():
+    from filings.kpis.clauses import _qualifier
+
+    text = "About 365 customers"
+    assert _qualifier(text, text.index("customers"), frozenset()) is None

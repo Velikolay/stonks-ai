@@ -236,6 +236,32 @@ def dated_elsewhere(
     return f"dated to the quarter ended {day}: fiscal {year} Q{quarter}"
 
 
+#: A calendar year named as such: "for calendar year 2026", "calendar 2026",
+#: "CY26".
+_CALENDAR_YEAR = re.compile(
+    r"\bcalendar(?:[- ]year)?\s+(?:19|20)\d\d\b|\bCY\s?['’]?(?:19|20)?\d\d\b",
+)
+
+
+def calendar_year(
+    calendar: Optional[FiscalCalendar], proposal: llm.Proposal
+) -> Optional[str]:
+    """Why the figure is a calendar year's, not a fiscal period's, or None.
+
+    "For calendar year 2026, we expect to invest roughly $190 billion" is no
+    figure for any of Microsoft's fiscal periods, whose year ends in June.
+    Where the fiscal year ends in December, the calendar year is the fiscal
+    year and nothing is said.
+    """
+    if calendar is None or not calendar.year_ends:
+        return None
+    if calendar.year_ends[-1].month == 12:
+        return None
+    if _CALENDAR_YEAR.search(proposal.quote):
+        return "a calendar year, which is no fiscal period of this company"
+    return None
+
+
 def quarter_order(proposal: llm.Proposal) -> int:
     """Where the proposal's period ends on the quarterly timeline."""
     return proposal.fiscal_year * 4 + _closing_quarter(proposal) - 1
@@ -351,6 +377,56 @@ def off_statements(
     return f"another line's growth: the statements' revenue grew {grew}"
 
 
+#: KPIs whose levels the statements fix (the anchors), and how far a print may
+#: sit from the statements' figure before it is another line: the refresh's
+#: ``WRONG_LINE_SHARE``.
+ANCHOR_LEVELS = frozenset({"revenue", "operating_income", "net_income"})
+WRONG_LINE_SHARE = Decimal("0.2")
+#: Series key suffixes holding an anchor's quarters as the filings report
+#: them (no derived fourth quarter) and its years, at the year's last
+#: quarter: the statements themselves, not the KPI tables, whose cells can
+#: be misread.
+STATEMENT_QUARTERS = "@statements"
+STATEMENT_YEARS = "@statement-years"
+#: A print this many times off the statements is a misread scale, which
+#: :func:`implausible` judges, not another line.
+SCALE_FACTOR = 100
+
+
+def off_anchor(
+    proposal: llm.Proposal, value: Optional[Decimal], series: Series
+) -> Optional[str]:
+    """Why an anchor's result is another line's amount, or None.
+
+    "Net sales were up 5.9 percent to $66.3 billion", said of one segment
+    in a transcript whose speaker introduced it paragraphs before, beside
+    the company's $113 billion: a print more than a fifth off the
+    statements' figure for the period is a segment, the other basis or
+    another period, never the value. Only what the filings report is
+    compared; a period they lack is not judged.
+    """
+    if (
+        proposal.kind != "actual"
+        or proposal.kpi not in ANCHOR_LEVELS
+        or value is None
+        or value == 0
+        or proposal.fiscal_half
+    ):
+        return None
+    suffix = STATEMENT_QUARTERS if proposal.fiscal_quarter else STATEMENT_YEARS
+    at = quarter_order(proposal)
+    known = [v for order, v in series.get(f"{proposal.kpi}{suffix}", []) if order == at]
+    if not known or any(v == 0 for v in known):
+        return None
+    if any(abs(value - v) <= WRONG_LINE_SHARE * abs(v) for v in known):
+        return None
+    if all(
+        max(abs(value), abs(v)) / min(abs(value), abs(v)) >= SCALE_FACTOR for v in known
+    ):
+        return None
+    return f"another line's amount: the statements hold {known[0]:,}"
+
+
 def check(
     proposal: llm.Proposal,
     spec: llm.KpiSpec,
@@ -387,8 +463,10 @@ def check(
         value = -value if value is not None and value > 0 else value
         if low is not None and high is not None and low > 0:
             low, high = -high, -low
-    why = implausible(proposal, value, spec, series or {}) or off_statements(
-        proposal, value, series or {}
+    why = (
+        implausible(proposal, value, spec, series or {})
+        or off_statements(proposal, value, series or {})
+        or off_anchor(proposal, value, series or {})
     )
     if why is not None:
         return Candidate(proposal, None, None, None, why)
@@ -426,6 +504,7 @@ def _sentence_problem(
     return (
         period_problem(calendar, proposal, published)
         or dated_elsewhere(calendar, proposal, spec)
+        or calendar_year(calendar, proposal)
         or clauses.half_not_stated(proposal, full_text)
         or clauses.problem(proposal, spec, company, others, where)
     )

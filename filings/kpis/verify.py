@@ -359,13 +359,18 @@ def _as_growth(subject: str) -> str:
     return " ".join(subject.split())
 
 
-def _without_company(subject: str, company: str) -> str:
+def _without_company(subject: str, company: str, keep: str = "") -> str:
     """The subject with the company's own name taken out.
 
     "income from operations of Meta Platforms, Inc." names the whole
-    company; its "Platforms" is not a part.
+    company; its "Platforms" is not a part. Words of ``keep``, the KPI's
+    label, stay: "Microsoft Cloud gross margin" must still name the KPI
+    "Microsoft Cloud Gross Margin".
     """
+    kept = {w.lower() for w in re.findall(r"[A-Za-z]{3,}", keep)}
     for word in re.findall(r"[A-Za-z]{3,}", company):
+        if word.lower() in kept:
+            continue
         # Whole words, with a possessive: "Inc" is not the start of "income".
         subject = re.sub(rf"\b{re.escape(word)}(?:['’]s)?\b", " ", subject, flags=re.I)
     return " ".join(subject.split())
@@ -520,7 +525,9 @@ def objection(
     the subject says why: a part names a charge or a component, a change
     names a change, a basis or a span is named in the subject's own words.
     """
-    subject = _without_company(str(answer.get("subject") or "").strip(), company)
+    subject = _without_company(
+        str(answer.get("subject") or "").strip(), company, spec.label
+    )
     why = str(answer.get("subject") or "").strip()[:80]
     if _SEGMENT.search(subject):
         return f"a part: {why}"
