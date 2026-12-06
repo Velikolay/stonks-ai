@@ -247,6 +247,7 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
             and i > 0
             and tokens[i - 1][:1].isupper()
             and not _PERIOD_TOKEN.match(_bare(tokens[i - 1]))
+            and _bare(tokens[i - 1]) not in _BEFORE_A_COUNT
         ):
             # "Dynamics 365 revenue", "Xbox 360 sales": the number is part of
             # the product's name, which the word before it decides.
@@ -289,6 +290,12 @@ def _qualifier(text: str, start: int, allowed: frozenset[str]) -> Optional[str]:
     return None
 
 
+#: Words that open a sentence before a count, not a name: "About 365
+#: customers", "Over 100 partners".
+_BEFORE_A_COUNT = frozenset(
+    "about over nearly almost approximately roughly around more some only "
+    "with to of by and the we our".split()
+)
 #: A short whole number that can be part of a name ("365", "360"), but not
 #: a year ("2026"), which ends the walk as any number does.
 _NAME_NUMBER = re.compile(r"(?!(?:19|20)\d\d$)\d{1,4}")
@@ -1354,6 +1361,8 @@ _NON_GAAP_ON_NUMBER = re.compile(
 )
 
 
+#: A currency amount: "$5 billion", "EUR 432 million".
+_AMOUNT = re.compile(r"(?:[$€£¥]|\b(?:EUR|USD|NT\$|RMB)\s?)\d")
 #: A trailing adjustment of the figure before it.
 _ADJUSTED_FOR = re.compile(r"\b(?:when|as|once|if)\s+adjusted\s+for\b", re.I)
 #: An adjustment for an item of a past period adjusts the comparison, not
@@ -1421,6 +1430,9 @@ def wrong_basis(
     if (
         not basis
         and adjusted
+        # Another amount between belongs to another line ("EPS was $2.00 and
+        # revenue was $5 billion when adjusted for ..."); its growth does not.
+        and not _AMOUNT.search(quote, t_lo, adjusted.start())
         and not _PAST_ITEM.search(quote[adjusted.end() : adjusted.end() + 120])
     ):
         # "Earnings per share was $4.27, an increase of 21%, when adjusted
@@ -1926,7 +1938,9 @@ def restated_measure(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]
             m
             for a, b in spans
             for m in _RESTATED.finditer(quote, a, b)
-            if not _AFTER_FIGURE.search(quote[: m.start()])
+            # Before the number only: after it, the figure the words follow
+            # is the number itself ("41% in constant currency").
+            if m.start() >= at or not _AFTER_FIGURE.search(quote[: m.start()])
         ),
         None,
     )

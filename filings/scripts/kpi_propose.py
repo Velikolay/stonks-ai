@@ -147,7 +147,16 @@ async def series_of(conn: asyncpg.Connection, company_id: int) -> Series:
         "FROM derived.yearly_financials f JOIN anchors a "
         "  ON f.normalized_label = a.anchor_label "
         "WHERE f.company_id = $1 AND f.statement = 'Income Statement' AND f.axis = '' "
-        "  AND NOT f.is_abstract",
+        "  AND NOT f.is_abstract "
+        # Net income is the parent's share, as the refresh's anchors read it,
+        # where the label is consolidated profit.
+        "UNION ALL SELECT 'net_income', 3, f.fiscal_year * 4 + f.fiscal_quarter - 1, "
+        "  f.value FROM derived.quarterly_financials f "
+        "WHERE f.company_id = $1 AND f.concept = 'us-gaap:NetIncomeLoss' AND f.axis = '' "
+        "  AND f.source_type IS DISTINCT FROM 'calculated' "
+        "UNION ALL SELECT 'net_income', 12, f.fiscal_year * 4 + 3, f.value "
+        "FROM derived.yearly_financials f "
+        "WHERE f.company_id = $1 AND f.concept = 'us-gaap:NetIncomeLoss' AND f.axis = ''",
         company_id,
     )
     for r in statements:

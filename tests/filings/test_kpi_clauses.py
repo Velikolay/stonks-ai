@@ -1932,6 +1932,12 @@ def test_a_figure_adjusted_for_an_item_is_not_gaap():
         "fiscal year 21."
     )
     assert _why(eps, comparison, "2.22", scale="units") is None
+    # The adjustment of another amount later in the sentence.
+    other = (
+        "Earnings per share was $4.27 and operating income was $30.5 billion "
+        "when adjusted for the impact from our investment in Acme Labs."
+    )
+    assert _why(eps, other, "4.27", scale="units") is None
 
 
 def test_constant_currency_after_another_figure_qualifies_that_figure():
@@ -1961,3 +1967,17 @@ def test_a_basis_opening_the_sentence_restates_its_amounts():
         "Net sales increased 7.5 percent to $111.2 billion, or 9% in constant currency."
     )
     assert _why(REVENUE, quote, "111.2") is None
+
+
+def test_constant_currency_after_the_number_is_the_numbers():
+    margin = (
+        "Operating margins were 41% in constant currency, up 2 points year-over-year."
+    )
+    assert "restated" in (_why(MARGIN, margin, "41") or "")
+
+
+def test_a_number_after_an_opening_word_is_a_count_not_a_name():
+    from filings.kpis.clauses import _qualifier
+
+    text = "About 365 customers"
+    assert _qualifier(text, text.index("customers"), frozenset()) is None
