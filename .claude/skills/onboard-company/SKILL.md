@@ -80,8 +80,12 @@ make diagnose COMPANY_IDS=<id> FILES=17
 4. Bulk extraction: `make kpi-propose COMPANY_IDS=<id>`. It can run for
    hours on the local model. Confirm with the user before starting it, and on
    a laptop run it under `caffeinate -ims` on AC power.
-5. Review the proposed rows (`fix-kpis`). Send errors of a new kind through
-   `improve-kpi-extraction`.
+5. Accept the guidance a rule allows: `make kpi-accept COMPANY_IDS=<id>`
+   lists it, `WRITE=1` accepts it. The rest is reviewed (`fix-kpis`): by the
+   user on the KPI page with `?review=1`, or through the review API. Send
+   errors of a new kind through `improve-kpi-extraction`. Run
+   `make review-backup DEST=<dir>` once the review is done: decisions live
+   only in the database.
 
 ## Checkpoints with the user
 

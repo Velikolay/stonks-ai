@@ -989,7 +989,7 @@ its global ARM now runs 2017 to 2024). The quote spells out the sum or the
 weights with each member's URL. Rates never combine.
 
 **Half years and other spans.** A KPI published twice a year has no
-quarters. An extracted fact states its span in `period_months`: 6 with
+quarters. A prose or manual fact states its span in `period_months`: 6 with
 `fiscal_quarter` 2 is the first half and with 4 the second (Netflix's hours
 viewed, quoted in its letters from its engagement report). Such a series
 lands in `half_yearly_kpis`, and a flow's year is the sum of its halves. A
@@ -1094,6 +1094,8 @@ skill.
 
 - Never ingest a new company with a `LIMIT`. Load its full XBRL history first; a partial history breaks comparative-value chaining and fabricates gaps and disjoint series.
 - Never `UPDATE` or `DELETE` in `financial_facts`. It is the raw record; corrections go in `financial-facts-overrides.csv`.
+- Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
+- Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
 - Never hand-edit `financial_facts_normalized`, `quarterly_financials`, `yearly_financials`, or any `*_normalization` table. They are rebuilt on every refresh and your edit will vanish.
 - Never edit the seeded override rows inside `migrations/versions/`. Edit the CSVs and run `make overrides-load`.
 - `make overrides-load` replaces whole tables from the CSVs. If overrides were created through the admin API and not written back to the CSVs, export them first with `GET /admin/*/export`.

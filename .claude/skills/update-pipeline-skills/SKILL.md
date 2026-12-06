@@ -38,6 +38,8 @@ Each fact has one home. A copy drifts, and then two places disagree.
 | A user decision about policy or meaning (prefer restated segments, what a KPI counts) | The user's **memory**, plus the casebook row that applies it |
 | Which model, server or test set is current | The user's **memory** (it changes, and the skill should not go stale) |
 | A guardrail: something that must never happen | **AGENTS.md** Guardrails |
+| A defect found and left unfixed for now | **`review.data_issues`**, reported through `POST /admin/issues/?ticker=<T>` with `detected_by` `agent`, not a note in a skill: `00` lists it until it is closed |
+| The cause an issue was closed with, when the same one keeps recurring (`SELECT area, cause, count(*) FROM review.data_issues WHERE status = 'resolved' GROUP BY 1, 2`) | The specialist's **casebook**, as the pattern behind those issues |
 
 ## Writing a casebook row
 
