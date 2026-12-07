@@ -68,7 +68,11 @@ same everywhere, company-specific otherwise) and a mapping whose
 `row_pattern` matches the label as printed, ignoring case and footnote
 marks; it is a regular expression matched against the whole label. Use
 `path_pattern` when the same label appears in several sections (a segment's
-"Revenue" beside the total). A mapping's `scale` replaces the table's when
+"Revenue" beside the total), and `column_pattern` (searched in the column
+header) when the row names a region or a basis and the column names the
+measure (Visa's "Visa Inc." row under "Total Volume", "As adjusted" under
+"Diluted Earnings per Share"). Make a `column_pattern` on a reconciliation
+also require a span word, since a bare year can head a quarter. A mapping's `scale` replaces the table's when
 the parser read it wrong, `weight` -1 flips a sign. A KPI whose definition
 changed gets a new key bounded by `from_period`/`to_period`, never one key
 across the change.

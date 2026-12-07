@@ -8,6 +8,7 @@ from filings.scripts.seed_overrides import (
     SeedError,
     parse_facts_rows,
     parse_rewrite_rows,
+    parse_stock_split_rows,
 )
 
 
@@ -104,3 +105,24 @@ def test_parse_facts_clone_requires_a_dimension(tmp_path):
 
     with pytest.raises(SeedError, match="clone requires"):
         parse_facts_rows(path)
+
+
+def test_parse_stock_splits_names_new_and_old_shares(tmp_path):
+    path = tmp_path / "stock-splits.csv"
+    path.write_text(
+        "id,company_id,effective_date,new_shares,old_shares,source_url,quote\n"
+        "1,7,2015-07-14,7,1,https://ir.example.com/a.htm,a seven-for-one stock split\n"
+    )
+    (row,) = parse_stock_split_rows(path)
+    assert (row["new_shares"], row["old_shares"]) == (7, 1)
+    assert row["effective_date"].isoformat() == "2015-07-14"
+
+
+def test_parse_stock_splits_rejects_a_ratio_that_changes_nothing(tmp_path):
+    path = tmp_path / "stock-splits.csv"
+    path.write_text(
+        "id,company_id,effective_date,new_shares,old_shares,source_url,quote\n"
+        "1,7,2015-07-14,1,1,https://ir.example.com/a.htm,q\n"
+    )
+    with pytest.raises(SeedError):
+        parse_stock_split_rows(path)

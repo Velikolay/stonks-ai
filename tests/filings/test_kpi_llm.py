@@ -1876,3 +1876,402 @@ def test_an_anchor_far_off_the_statements_is_another_line():
     # A period the statements lack, and a KPI that is no anchor, are not judged.
     assert off_anchor(revenue("66.3", 2), Decimal("66.3"), series) is None
     assert off_anchor(revenue("1", kpi="free_cash_flow"), Decimal("1"), series) is None
+
+
+def test_a_constant_currency_preface_names_the_organic_rate():
+    organic = llm.KpiSpec(
+        "organic_revenue_growth",
+        "Organic Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"(constant[- ]currency)[^.;]{0,80}?(revenues?|sales)",
+    )
+    text = (
+        "Our CFO will now discuss results. All comparisons are year over year and "
+        "on a constant currency basis, unless otherwise noted. Revenue was $2.6 "
+        "billion, down 15%."
+    )
+    at = text.find("Revenue was")
+    assert llm.preface_basis(text, at) == "organic"
+    assert llm.preface_basis(text, text.find("Our CFO")) == ""
+    assert llm.names_kpi(organic, "Revenue was $2.6 billion, down 15%.", "", "organic")
+    assert not llm.names_kpi(organic, "Revenue was $2.6 billion, down 15%.")
+    # "All comparisons are on a year-over-year basis unless otherwise noted"
+    # names no currency basis.
+    plain = "All comparisons are on a year-over-year basis unless otherwise noted. Revenue fell 15%."
+    assert llm.preface_basis(plain, plain.find("Revenue")) == ""
+
+
+def test_a_kpi_bounded_by_years_is_asked_and_kept_only_inside_them():
+    from filings.kpis.proposals import check, in_years
+
+    paid = llm.KpiSpec(
+        "paid_memberships",
+        "Paid Memberships",
+        "count",
+        "stock",
+        pattern="paid (?:memberships|subscribers)",
+        from_year=2011,
+    )
+    subs = llm.KpiSpec(
+        "subscribers",
+        "Subscribers",
+        "count",
+        "stock",
+        pattern="subscribers",
+        to_year=2011,
+    )
+    assert [s.kpi for s in in_years([paid, subs], 2005)] == ["subscribers"]
+    assert [s.kpi for s in in_years([paid, subs], 2012)] == [
+        "paid_memberships",
+        "subscribers",
+    ]
+    assert [s.kpi for s in in_years([paid, subs], 2013)] == ["paid_memberships"]
+    quote = "Of the 12,268,000 total subscribers, 11,892,000 were paid subscribers."
+    proposal = llm.Proposal(
+        "paid_memberships",
+        "actual",
+        2009,
+        4,
+        None,
+        Decimal("11892000"),
+        None,
+        None,
+        "units",
+        quote,
+    )
+    why = check(
+        proposal, paid, f"Results. {quote} More.", date(2010, 1, 27), None
+    ).dropped
+    assert "outside the KPI's years" in why
+
+
+def test_a_lagged_figure_is_dated_by_its_clause_or_its_lists_lead_in():
+    from filings.kpis.proposals import check
+
+    calendar = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2015, 9, 30), 2015, 4),
+            FilingPeriod(2, "10-K", date(2016, 9, 30), 2016, 4),
+        ]
+    )
+    tpv = llm.KpiSpec(
+        "total_payment_volume",
+        "Payments Volume",
+        "usd",
+        "flow",
+        pattern="payments volume",
+    )
+    # A growth rate between the dated clause and the amount names no other period.
+    quote = (
+        "Payments volume growth for the three months ended June 30, 2016, on which "
+        "fiscal fourth quarter service revenue is recognized, was 9% over the prior "
+        "year at $1.4 trillion."
+    )
+    p = llm.Proposal(
+        tpv.kpi, "actual", 2016, 4, None, Decimal("1.4"), None, None, "trillions", quote
+    )
+    text = f"Results. {quote} More."
+    assert "fiscal 2016 Q3" in check(p, tpv, text, date(2016, 10, 27), calendar).dropped
+    # A list's lead-in dates the bullets under it.
+    bullet = "• Payments volume grew 9% over the prior year to $1.4 trillion;"
+    text = (
+        "Fiscal Fourth Quarter 2016 Financial Highlights: Operational highlights for "
+        "the fiscal fourth quarter, as measured by business activity through June 30, "
+        f"2016, include: {bullet} • Cards rose 5%."
+    )
+    p = replace(p, quote=bullet)
+    assert "fiscal 2016 Q3" in check(p, tpv, text, date(2016, 10, 27), calendar).dropped
+    assert (
+        check(
+            replace(p, fiscal_quarter=3), tpv, text, date(2016, 10, 27), calendar
+        ).dropped
+        is None
+    )
+
+
+def test_a_bullet_that_dates_itself_ignores_its_lists_lead_in():
+    from filings.kpis.proposals import check
+
+    calendar = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2015, 9, 30), 2015, 4),
+            FilingPeriod(2, "10-K", date(2016, 9, 30), 2016, 4),
+        ]
+    )
+    spec = llm.KpiSpec(
+        "processed_transactions",
+        "Processed Transactions",
+        "count",
+        "flow",
+        pattern="processed transactions",
+    )
+    bullet = (
+        "• Total processed transactions for the three months ending September 30, "
+        "2016, totaled 18.0 billion, a 9% increase over the prior year."
+    )
+    text = (
+        "Highlights for the fiscal fourth quarter, as measured by business activity "
+        f"through June 30, 2016, include: • Payments volume grew 9%; {bullet} End."
+    )
+    p = llm.Proposal(
+        spec.kpi,
+        "actual",
+        2016,
+        4,
+        None,
+        Decimal("18.0"),
+        None,
+        None,
+        "billions",
+        bullet,
+    )
+    assert check(p, spec, text, date(2016, 10, 27), calendar).dropped is None
+
+
+# Segments: the model may report a KPI figure for one of the company's
+# segments, stored on its axis and member.
+
+SEGMENTS = [("Business Segment", "Walmart U.S."), ("Business Segment", "Sam's Club")]
+
+
+def test_without_segments_the_prompt_and_schema_are_unchanged():
+    plain = llm.instructions("Acme", [REVENUE, MEMBERS])
+    assert llm.instructions("Acme", [REVENUE, MEMBERS], ()) == plain
+    assert "segments and regions" not in plain
+    assert llm.schema(2, ["revenue"], ()) == llm.schema(2, ["revenue"])
+    item = llm.schema(2, ["revenue"])["properties"]["facts"]["items"]
+    assert "segment" not in item["properties"]
+    # The segment rules are the only addition, after the last rule.
+    with_segments = llm.instructions("Acme", [REVENUE, MEMBERS], SEGMENTS)
+    assert "Acme's segments and regions: Walmart U.S., Sam's Club." in with_segments
+    rules = llm._segment_rules("Acme", SEGMENTS)
+    assert rules and with_segments.replace(rules, "") == plain
+
+
+def test_with_segments_the_schema_offers_them_and_the_company():
+    item = llm.schema(2, ["revenue"], SEGMENTS)["properties"]["facts"]["items"]
+    assert item["properties"]["segment"] == {
+        "type": "string",
+        "enum": ["", "Walmart U.S.", "Sam's Club"],
+    }
+    # A member on two axes is offered once.
+    twice = [*SEGMENTS, ("Geographical", "Walmart U.S.")]
+    item = llm.schema(2, ["revenue"], twice)["properties"]["facts"]["items"]
+    assert item["properties"]["segment"]["enum"] == ["", "Walmart U.S.", "Sam's Club"]
+
+
+def test_a_segment_answer_lands_on_its_cut_and_anything_unlisted_is_the_company():
+    answer = {
+        "facts": [
+            _fact(segment="Walmart U.S."),
+            _fact(segment=""),
+            _fact(segment="Flipkart"),  # not listed
+            _fact(),  # no segment field
+            _fact(segment=" Sam's Club "),
+        ]
+    }
+    proposals = llm.parse_answer(answer, BATCH, {"revenue"}, None, SEGMENTS)
+    assert [(p.axis, p.member) for p in proposals] == [
+        ("Business Segment", "Walmart U.S."),
+        ("", ""),
+        ("", ""),
+        ("", ""),
+        ("Business Segment", "Sam's Club"),
+    ]
+    # Without segments a member answer is the company's.
+    (p,) = llm.parse_answer(
+        {"facts": [_fact(segment="Walmart U.S.")]}, BATCH, {"revenue"}
+    )
+    assert (p.axis, p.member) == ("", "")
+    # A member on two axes takes the first listed.
+    twice = [("Geographical", "Walmart U.S."), *SEGMENTS]
+    assert llm._cut("Walmart U.S.", {m: a for a, m in reversed(twice)}) == {
+        "axis": "Geographical",
+        "member": "Walmart U.S.",
+    }
+    assert llm._cut(None, {}) == {}
+
+
+def test_propose_shows_the_segments_in_the_prompt_and_schema(tmp_path):
+    asked = []
+
+    def fake(prompt, schema):
+        asked.append((prompt, schema))
+        return {"facts": [_fact(n=1, kpi="revenue", segment="Walmart U.S.")]}
+
+    found = list(
+        llm.propose(
+            fake,
+            "Acme",
+            [REVENUE],
+            "Q3 2026",
+            "2026-10-21",
+            DOCUMENT,
+            segments=SEGMENTS,
+        )
+    )
+    prompt, schema = asked[0]
+    assert prompt.startswith(llm.instructions("Acme", [REVENUE], SEGMENTS))
+    assert "segment" in schema["properties"]["facts"]["items"]["properties"]
+    assert [(p.axis, p.member) for p in found] == [("Business Segment", "Walmart U.S.")]
+
+
+def test_a_segments_figure_skips_the_checks_against_the_companys_series():
+    from filings.kpis.proposals import STATEMENT_QUARTERS
+
+    text = (
+        "Revenue was $20.0 billion in the quarter. "
+        "Mobility revenue was $4.9 billion in the quarter. More."
+    )
+    # The statements hold the company's revenue: 20 billion for 2026 Q3.
+    series = {f"revenue{STATEMENT_QUARTERS}": [(2026 * 4 + 2, Decimal(20e9))]}
+
+    def proposal(quote, value, member=""):
+        return llm.Proposal(
+            "revenue",
+            "actual",
+            2026,
+            3,
+            None,
+            Decimal(value),
+            None,
+            None,
+            "billions",
+            quote,
+            axis="Business Segment" if member else "",
+            member=member,
+        )
+
+    quote = "Mobility revenue was $4.9 billion in the quarter."
+    published = date(2026, 10, 28)
+    company = check(
+        proposal(quote.replace("Mobility r", "R"), "4.9"),
+        REVENUE,
+        text.replace("Mobility r", "R"),
+        published,
+        CALENDAR,
+        series,
+        "Acme",
+    )
+    assert "another line's amount" in company.dropped
+    segment = check(
+        proposal(quote, "4.9", "Mobility"),
+        REVENUE,
+        text,
+        published,
+        CALENDAR,
+        series,
+        "Acme",
+    )
+    assert (segment.dropped, segment.value) == (None, Decimal("4.9e9"))
+    # A segment the sentence does not name is not that segment's figure.
+    other = check(
+        proposal(quote, "4.9", "Delivery"),
+        REVENUE,
+        text,
+        published,
+        CALENDAR,
+        series,
+        "Acme",
+    )
+    assert 'segment "Delivery" is not named' in other.dropped
+
+
+def test_a_segments_figure_is_not_dropped_for_a_table_printing_the_companys():
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = "Mobility revenue was $3.5 billion in the third quarter."
+
+    def ask(prompt, schema):
+        return {
+            "facts": [
+                _fact(
+                    n=1,
+                    kpi="revenue",
+                    kind="actual",
+                    year=2026,
+                    period="Q3",
+                    amount=[3.5],
+                    segment=member,
+                )
+                for member in ("Mobility", "")
+            ]
+        }
+
+    found = candidates(
+        ask,
+        "Acme",
+        [REVENUE],
+        date(2026, 10, 28),
+        text,
+        calendar,
+        printed={("revenue", 2026, 3)},
+        verify=False,
+        segments=[("Business Segment", "Mobility")],
+    )
+    by_member = {c.proposal.member: c.dropped for c in found}
+    assert by_member["Mobility"] is None
+    assert by_member[""] is not None
+
+
+def test_a_segments_fact_is_scored_on_its_member():
+    from filings.scripts.kpi_eval import _key, _same_slot, matches, scorable
+
+    def kept(member):
+        p = replace(_kept("comparable_sales_growth", 4).proposal, member=member)
+        return Candidate(p, Decimal(4), None, None, None)
+
+    fact = {**_golden("comparable_sales_growth", 4), "member": "Walmart U.S."}
+    company_fact = _golden("comparable_sales_growth", 4)
+    assert _same_slot(kept("Walmart U.S."), fact) and matches(
+        kept("Walmart U.S."), fact
+    )
+    assert not _same_slot(kept(""), fact)
+    assert not _same_slot(kept("Sam's Club"), fact)
+    # A golden row without the column is the company's.
+    assert _same_slot(kept(""), company_fact)
+    assert not _same_slot(kept("Walmart U.S."), company_fact)
+    # Filed under the company, or under another segment: the cut is wrong.
+    assert wrong_kind(kept(""), [fact]) == "cut"
+    assert wrong_kind(kept("Walmart U.S."), [company_fact]) == "cut"
+    assert wrong_kind(kept("Sam's Club"), [fact]) == "cut"
+    # The company's keys are unchanged; a segment's names its member.
+    assert _key("revenue", "actual", 2026, "Q3", "1") == "revenue actual FY2026 Q3 1"
+    assert _key("revenue", "actual", 2026, "Q3", "1", "Mobility") == (
+        "revenue [Mobility] actual FY2026 Q3 1"
+    )
+    # A segment's fact is never a table's.
+    assert not _excluded(fact, frozenset({"comparable_sales_growth"}), (), ())
+
+    # A document labelled for the company alone does not judge segments.
+    both = [kept("Walmart U.S."), kept("")]
+    assert scorable(both, [company_fact]) == ([both[1]], 1)
+    assert scorable(both, [company_fact, fact]) == (both, 0)
+    assert scorable(both, []) == ([both[1]], 1)
+
+
+def test_a_segment_sentence_stays_a_candidate_for_a_kpi_a_table_prints():
+    # The table prints the company's comparable sales; the release's prose
+    # adds the segments'.
+    spec = llm.KpiSpec(
+        "comparable_sales_growth",
+        "Comparable sales growth",
+        "percent",
+        "rate",
+        pattern=r"comp(?:arable)? sales",
+    )
+    text = (
+        "Walmart U.S. comparable sales grew 4.1% in the quarter.\n"
+        "Consolidated comparable sales grew 4.4% in the quarter.\n"
+    )
+    segments = (("Business Segment", "Walmart U.S."),)
+    covered = frozenset({"comparable_sales_growth"})
+    shown = [s.text for s in llm.snippets(text, [spec], covered, segments)]
+    assert shown == ["Walmart U.S. comparable sales grew 4.1% in the quarter."]
+    assert llm.snippets(text, [spec], covered) == []
+
+
+def test_names_segment_matches_whole_words_and_either_apostrophe():
+    segments = (("Business Segment", "Sam's Club"), ("Business Segment", "MA"))
+    assert llm.names_segment("Sam’s Club comp sales grew 6.2%", segments)
+    assert not llm.names_segment("Mastercard margins", segments)

@@ -163,6 +163,17 @@ class KpiSpec:
     #: (:func:`with_twins`): non-GAAP operating income's is operating
     #: income's.
     twin: str = ""
+    #: The fiscal years the KPI's key stands for, inclusive; None is open
+    #: (``kpi_definitions.from_year`` and ``to_year``). Netflix's
+    #: subscribers end in 2011 and its paid memberships begin there.
+    from_year: Optional[int] = None
+    to_year: Optional[int] = None
+
+    def holds(self, fiscal_year: int) -> bool:
+        """The key stands for this fiscal year."""
+        return (self.from_year is None or fiscal_year >= self.from_year) and (
+            self.to_year is None or fiscal_year <= self.to_year
+        )
 
     def matches(self, text: str) -> bool:
         return not self.pattern or bool(_compiled(self.pattern).search(text))
@@ -210,6 +221,14 @@ class Proposal:
     quote: str
     #: The words of the sentence the model says name the measure.
     measure: str = ""
+    #: The cut a segment's or region's figure is on, as the statements name
+    #: it ("Product", "Walmart U.S."); empty for the company's own figure.
+    axis: str = ""
+    member: str = ""
+
+
+#: A company's segment or region as its statements name it: (axis, member).
+Segment = tuple[str, str]
 
 
 #: A sentence ends at ". ", "! " or "? " before a capital, a digit, a quote
@@ -482,6 +501,39 @@ def section_basis(text: str, at: int) -> str:
     return last.group(1).lower()
 
 
+#: A preface that puts every later growth rate on a constant-currency basis:
+#: "All growth rates reflect YoY growth and are on a constant-currency basis,
+#: unless otherwise noted", "For the remainder of this discussion, all third
+#: quarter growth rates ... are on a constant currency basis", "All
+#: comparisons are year over year and on a constant currency basis".
+_CURRENCY_PREFACE = re.compile(
+    r"\ball\s+(?:[\w-]+\s+){0,3}?(?:growth(?:\s+rates?)?|comparisons|changes|"
+    r"percentages?)\b[^.]{0,120}?\b(?:constant[- ]?(?:currency|dollars?)|"
+    r"currency[- ]neutral|f/?x[- ]neutral)\b[^.]{0,40}?\bunless otherwise\b",
+    re.I,
+)
+
+
+def preface_basis(text: str, at: int) -> str:
+    """ "organic" when a preface before ``at`` says growth rates are in
+    constant currency unless noted, else "".
+
+    Uber's remarks and Microsoft's calls state it once, and every rate
+    after it with no basis of its own is constant currency: "Revenue was
+    $3.2 billion, down 15%" after "All comparisons are year over year and
+    on a constant currency basis, unless otherwise noted" is the
+    constant-currency decline; the reported one was 16%.
+    """
+    end = _currency_preface_end(text)
+    return "organic" if end is not None and end <= at else ""
+
+
+@lru_cache(maxsize=8)
+def _currency_preface_end(text: str) -> Optional[int]:
+    match = _CURRENCY_PREFACE.search(text)
+    return match.end() if match else None
+
+
 def is_non_gaap(spec: KpiSpec) -> bool:
     label = spec.label.lower()
     return "non-gaap" in label or "adjusted" in label
@@ -564,7 +616,9 @@ def _on_another_basis(spec: KpiSpec, sentence: str) -> bool:
     return False
 
 
-def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
+def names_kpi(
+    spec: KpiSpec, sentence: str, section: str = "", currency: str = ""
+) -> bool:
     """The sentence names the KPI, read in its section.
 
     Under a "Non-GAAP Results" heading, "Net income was $152 million" names
@@ -589,6 +643,15 @@ def names_kpi(spec: KpiSpec, sentence: str, section: str = "") -> bool:
         and is_non_gaap(spec)
         and spec.matches(f"non-GAAP {sentence}")
     ):
+        return True
+    if (
+        currency == "organic"
+        and spec.kpi.startswith("organic_")
+        and spec.matches(f"constant currency {sentence}")
+    ):
+        # After "all growth rates are on a constant currency basis, unless
+        # otherwise noted", "Revenue was $3.2 billion, down 15%" names the
+        # constant-currency rate.
         return True
     return bool(spec.twin) and _on_another_basis(spec, sentence)
 
@@ -802,8 +865,22 @@ def _is_figure(body: str, start: int, end: int, number: Decimal) -> bool:
     return bool(_FIGURE_MARK.search(near)) or "." in body[start:end] or number >= 100
 
 
+def names_segment(text: str, segments: Sequence["Segment"]) -> bool:
+    """The text names one of the company's listed segments, as a whole word
+    ("Sam’s Club" and "Sam's Club" alike)."""
+    plain = text.replace("’", "'")
+    return any(
+        re.search(rf"(?<!\w){re.escape(member.replace('’', "'"))}(?!\w)", plain, re.I)
+        for _, member in segments
+        if member
+    )
+
+
 def snippets(
-    text: str, kpis: Sequence[KpiSpec], forward_only: frozenset[str] = frozenset()
+    text: str,
+    kpis: Sequence[KpiSpec],
+    forward_only: frozenset[str] = frozenset(),
+    segments: Sequence["Segment"] = (),
 ) -> list[Snippet]:
     """The sentences of ``text`` that could state a figure for one of the KPIs.
 
@@ -815,7 +892,9 @@ def snippets(
     A KPI in ``forward_only`` is one whose result a table of the document
     already prints: only a sentence that looks ahead ("we expect", "our
     outlook") is a candidate for it, since prose can add its guidance and
-    nothing else.
+    nothing else. A sentence that names one of the company's ``segments``,
+    or sits under a heading that does, stays a candidate for such a KPI:
+    the table prints the company's figure, and prose can add a segment's.
     """
     out: list[Snippet] = []
     seen: set[str] = set()
@@ -877,11 +956,13 @@ def snippets(
                 )
             )
             section = section_basis(text, a)
+            currency = preface_basis(text, a)
+            of_segment = bool(segments) and names_segment(f"{heading} {body}", segments)
             named = tuple(
                 spec.kpi
                 for spec in kpis
-                if names_kpi(spec, body, section)
-                and (ahead or spec.kpi not in forward_only)
+                if names_kpi(spec, body, section, currency)
+                and (ahead or of_segment or spec.kpi not in forward_only)
             )
             if not named:
                 continue
@@ -891,7 +972,9 @@ def snippets(
     return out
 
 
-def schema(count: int, kpis: Sequence[str]) -> dict[str, Any]:
+def schema(
+    count: int, kpis: Sequence[str], segments: Sequence[Segment] = ()
+) -> dict[str, Any]:
     """The answer's JSON schema for a request of ``count`` sentences.
 
     The order of the properties is the order the model writes them in: the
@@ -917,6 +1000,12 @@ def schema(count: int, kpis: Sequence[str]) -> dict[str, Any]:
             "enum": ["units", "thousands", "millions", "billions"],
         },
     }
+    if segments:
+        # Whose figure it is: "" for the company, else one of its segments.
+        properties["segment"] = {
+            "type": "string",
+            "enum": ["", *dict.fromkeys(member for _, member in segments)],
+        }
     return {
         "type": "object",
         "properties": {
@@ -1002,7 +1091,28 @@ def _closing() -> str:
     )
 
 
-def instructions(company: str, kpis: Sequence[KpiSpec]) -> str:
+def _segment_rules(company: str, segments: Sequence[Segment]) -> str:
+    """The prompt's part about segments, for a company that has any."""
+    if not segments:
+        return ""
+    names = ", ".join(dict.fromkeys(member for _, member in segments))
+    return f"""
+{company}'s segments and regions: {names}.
+- segment: "" for {company}'s own figure. A figure of one of the segments or
+  regions listed above, stated in the sentence or set by its section heading
+  ("Harbor Stores comparable sales grew 4.1%" when Harbor Stores is listed,
+  a plain figure under the heading "Overseas"), is reported with that
+  segment, exactly as listed,
+  for the KPI it measures. A part that is not listed (one product, one brand,
+  one country inside a region) is still skipped for a KPI of the whole. A KPI
+  that itself names a product or line (its own growth or revenue KPI) takes
+  that product's figure with segment "", even under a segment's heading.
+"""
+
+
+def instructions(
+    company: str, kpis: Sequence[KpiSpec], segments: Sequence[Segment] = ()
+) -> str:
     """The part of the prompt that is the same for every request of a company."""
     catalog = "\n".join(
         f"- {k.kpi}: {k.label} ({k.unit}, {k.aggregation})"
@@ -1059,7 +1169,7 @@ Rules:
 - A number given as what a figure "would have been", or as a prior forecast
   that was replaced, is not the figure.
 - If no sentence qualifies return an empty list.
-
+{_segment_rules(company, segments)}
 {_closing()}"""
 
 
@@ -1111,6 +1221,7 @@ def prompt(
     published: str,
     batch: Sequence[Snippet],
     prior: str = "",
+    segments: Sequence[Segment] = (),
 ) -> str:
     """The request for one batch of a document's sentences.
 
@@ -1128,7 +1239,7 @@ def prompt(
             f'sentence: "{snippet.text}"'
         )
     return (
-        instructions(company, kpis)
+        instructions(company, kpis, segments)
         + f"\nThis document was published on {published} and reports on "
         f"{document_period}. Fiscal periods are {company}'s own.\n"
         + prior
@@ -1178,11 +1289,21 @@ def _sentence_printing(
     return others[0] if len(others) == 1 else number
 
 
+def _cut(segment: Any, axis_of: dict[str, str]) -> dict[str, str]:
+    """The proposal's axis and member for the model's ``segment`` answer: a
+    listed segment, or the company for "" and anything not listed."""
+    member = str(segment or "").strip()
+    if member not in axis_of:
+        return {}
+    return {"axis": axis_of[member], "member": member}
+
+
 def parse_answer(
     answer: dict[str, Any],
     batch: Sequence[Snippet],
     kpis: set[str],
     unusable: Optional[list[str]] = None,
+    segments: Sequence[Segment] = (),
 ) -> list[Proposal]:
     """The answer's facts as proposals, each quoting its sentence.
 
@@ -1192,6 +1313,7 @@ def parse_answer(
     """
     proposals: list[Proposal] = []
     skipped = unusable if unusable is not None else []
+    axis_of = {member: axis for axis, member in reversed(segments)}
     if not isinstance(answer, dict):
         skipped.append(f"answer is not an object: {type(answer).__name__}")
         return proposals
@@ -1230,6 +1352,7 @@ def parse_answer(
                     scale=scale,
                     quote=batch[number - 1].text,
                     measure=str(f.get("measure") or "").strip(),
+                    **_cut(f.get("segment"), axis_of),
                 )
             )
         except (KeyError, TypeError, ValueError) as e:
@@ -1625,6 +1748,7 @@ def propose(
     stats: Optional[dict[str, int]] = None,
     forward_only: frozenset[str] = frozenset(),
     prior: str = "",
+    segments: Sequence[Segment] = (),
 ) -> Iterable[Proposal]:
     """Every proposal the model makes over a document's candidate sentences.
 
@@ -1635,7 +1759,7 @@ def propose(
     counts = stats if stats is not None else {}
     for key in ("sentences", "requests", "unusable", "failed"):
         counts.setdefault(key, 0)
-    found = snippets(text, kpis, forward_only)
+    found = snippets(text, kpis, forward_only, segments)
     counts["sentences"] += len(found)
     names = {k.kpi for k in kpis}
     size = batch_size()
@@ -1644,15 +1768,15 @@ def propose(
         kpis_shown = sorted({k for s in batch for k in s.kpis})
         return (
             batch,
-            prompt(company, kpis, document_period, published, batch, prior),
-            schema(len(batch), kpis_shown),
+            prompt(company, kpis, document_period, published, batch, prior, segments),
+            schema(len(batch), kpis_shown, segments),
         )
 
     asked = [request(found[i : i + size]) for i in range(0, len(found), size)]
     counts["requests"] += len(asked)
     warm = getattr(ask, "warm", None)
     if warm and asked:
-        warm(instructions(company, kpis))
+        warm(instructions(company, kpis, segments))
     workers = parallel()
 
     def answer_of(item: tuple[Sequence[Snippet], str, dict]) -> Any:
@@ -1704,7 +1828,7 @@ def propose(
                 logger.warning("Request skipped: %d sentences", len(part))
                 continue
             unusable: list[str] = []
-            yield from parse_answer(part_answer, part, names, unusable)
+            yield from parse_answer(part_answer, part, names, unusable, segments)
             counts["unusable"] += len(unusable)
             for reason in unusable:
                 logger.info("Unusable fact: %s", reason)

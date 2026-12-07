@@ -452,6 +452,9 @@ class Setting:
     #: before it: "S&P Dow Jones Indices" in "S&P Dow Jones Indices: ... .
     #: / Revenue increased 4% to $270 million".
     label: str = ""
+    #: "organic" when a preface before the sentence puts growth rates on a
+    #: constant-currency basis unless noted (:func:`llm.preface_basis`).
+    currency: str = ""
 
 
 def _heading_run(text: str) -> str:
@@ -548,6 +551,7 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         first in _SUB_BULLETS and bool(carry),
         llm.section_basis(full_text, pos),
         _paragraph_label(full_text, pos),
+        llm.preface_basis(full_text, pos),
     )
 
 
@@ -1033,7 +1037,15 @@ _THEN_SEQUENTIAL = re.compile(
 )
 #: A clause that closes a sentence on all its figures: ", all in constant
 #: currency", ", both on a reported and organic basis".
-_CLOSING = re.compile(r",\s*(?:all|both|each)\b[^,;]*$", re.I)
+_CLOSING = re.compile(
+    r",\s*(?:(?:all|both|each)\b|"
+    # A basis set off by a comma at the sentence's end is every figure's:
+    # "expects net sales to increase 3.5% to 4.5% and operating income to
+    # grow 3.0% to 4.5%, in constant currency (“cc”)".
+    r"(?:in|on an?)\s+(?:constant[- ]?(?:currency|dollars?)|currency[- ]neutral|"
+    r"f/?x[- ]neutral|organic)\b)[^,;]*$",
+    re.I,
+)
 #: The reported basis named beside it: the figure is both.
 _REPORTED = re.compile(r"\breported\b|\bnominal(?:ly)?\b", re.I)
 #: A sentence that opens on that basis states it for all its figures.
@@ -1058,7 +1070,9 @@ def _is_growth(spec: llm.KpiSpec) -> bool:
     return spec.unit == "percent" and "growth" in spec.label.lower()
 
 
-def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+def growth_basis(
+    proposal: llm.Proposal, spec: llm.KpiSpec, where: Setting = Setting()
+) -> Optional[str]:
     """Why a growth rate's basis is not the KPI's, or None.
 
     A growth KPI is the reported change unless its key says organic: "revenue
@@ -1084,6 +1098,16 @@ def growth_basis(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
         if n == printed and not re.search(r"(?:\+/-|±|plus or minus)\s*$", quote[:s])
     ] or [at]
     found = [_growth_basis_at(quote, spans, p) for p in prints]
+    if (
+        where.currency == "organic"
+        and not ORGANIC_BASIS.search(quote)
+        and not _REPORTED.search(quote)
+    ):
+        # Under "all growth rates are on a constant currency basis, unless
+        # otherwise noted", a rate whose sentence notes no basis is the
+        # constant-currency one. A sentence that names one for any of its
+        # figures ("grew 20%, or 21% in constant currency") is noted.
+        found = ["organic" if basis == "reported" else basis for basis in found]
     if all(basis == "sequential" for basis in found):
         # "2 percent sequential decrease and 2 percent increase
         # year-over-year": one of the two prints is the year's.
@@ -2049,6 +2073,42 @@ def in_points(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     return "a change in points, not the rate"
 
 
+#: After a margin's figure, the measure it is a share of: "a margin of
+#: 3.5% of Gross Bookings", "4.2% as a percentage of GMV".
+_SHARE_OF = re.compile(
+    r"[\d.,]*\d\s*(?:%|percent\b)\s+(?:of|as an? (?:percentage|share) of)\s+"
+    r"(?:our\s+|total\s+)?(?P<base>[A-Za-z][\w&-]*(?:\s+[A-Za-z][\w&-]*)?)",
+    re.I,
+)
+#: A base that is revenue, however qualified: "net revenues", "projected
+#: revenue", "total sales".
+_REVENUE_BASE = re.compile(r"\b(?:revenues?|sales)\b", re.I)
+
+
+def other_denominator(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a margin's figure is a share of something other than revenue, or
+    None: Uber's "Non-GAAP Operating Income ... resulting in a margin of
+    3.5% of Gross Bookings" is no operating margin. A KPI whose label or
+    description names that base (Uber's "Adjusted EBITDA Margin (of Gross
+    Bookings)", its take rate) keeps it.
+    """
+    if spec.unit != "percent" or "margin" not in spec.label.lower():
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    match = _SHARE_OF.match(proposal.quote, at)
+    if not match:
+        return None
+    base = match.group("base")
+    # The KPI's own words name its base: Uber's take rate is "Revenue as a
+    # percentage of Gross Bookings" (PDF text may split the word).
+    own = f"{spec.label} {spec.description}".lower()
+    if _REVENUE_BASE.search(base) or base.split()[0].lower() in own.split():
+        return None
+    return f"a share of {base}, not of revenue"
+
+
 #: Another measure joined to the KPI's name under one figure.
 _JOINED_AFTER = re.compile(
     r"^\s*(?:and|&|plus)\s+(?:cash\s+|quarterly\s+)?dividends?\b", re.I
@@ -2123,7 +2183,7 @@ def problem(
     """The first thing the sentence's words, or its setting, rule out, or None."""
     return (
         earlier_issue(proposal, spec)
-        or growth_basis(proposal, spec)
+        or growth_basis(proposal, spec, where)
         or not_a_period(proposal, spec)
         or year_to_date(proposal, spec)
         or respective_span(proposal, spec)
@@ -2131,10 +2191,39 @@ def problem(
         or a_change(proposal, spec)
         or long_term_target(proposal, spec)
         or in_points(proposal, spec)
+        or other_denominator(proposal, spec)
         or combined_measure(proposal, spec)
         or restated_measure(proposal, spec)
         or wrong_basis(proposal, spec, where)
         or another_kpis(proposal, spec, others)
         or counts_something_else(proposal, spec)
-        or part_of_kpi(proposal, spec, company, where)
+        or (
+            segment_unnamed(proposal, where)
+            if proposal.member
+            else part_of_kpi(proposal, spec, company, where)
+        )
     )
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9&]+", text.casefold().replace("’", "'"))
+
+
+def segment_unnamed(
+    proposal: llm.Proposal, where: Setting = Setting()
+) -> Optional[str]:
+    """Why a segment's figure is not that segment's, or None.
+
+    The segment's name must be in the sentence or in what sets it: its
+    heading, its paragraph's label, its parent bullet. "Walmart U.S.
+    comparable sales grew 4.1%" names Walmart U.S.; a company-wide sentence
+    the model filed under a segment names none.
+    """
+    name = _words(proposal.member)
+    if not name:
+        return None
+    for text in (proposal.quote, where.heading, where.label, where.carry):
+        words = _words(text)
+        if any(words[i : i + len(name)] == name for i in range(len(words))):
+            return None
+    return f'the segment "{proposal.member}" is not named'

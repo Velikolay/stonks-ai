@@ -318,6 +318,7 @@ KPI_MAPPINGS = _table(
     from_period=DATE,
     to_period=DATE,
     column_kind=STR,
+    column_pattern=STR,
     description=STR,
 )
 

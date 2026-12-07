@@ -7,7 +7,7 @@ the edit-override / refresh loop repeatable without a full ``make db-reset``.
 Usage:
     python -m filings.scripts.seed_overrides
         [--tables concept,dimension,facts,breakdowns,rewrites,
-                  kpi_definitions,kpi_mappings,kpi_manual_facts] [--dry-run]
+                  kpi_definitions,kpi_mappings,kpi_manual_facts,stock_splits] [--dry-run]
 
 The figures the model reads from prose are not here: they live in
 ``raw.kpi_prose_facts`` and their decisions in ``review`` (see
@@ -47,6 +47,7 @@ REWRITES_CSV = DATA_DIR / "financial-rewrites.csv"
 KPI_DEFINITIONS_CSV = DATA_DIR / "kpi-definitions.csv"
 KPI_MAPPINGS_CSV = DATA_DIR / "kpi-mappings.csv"
 KPI_MANUAL_FACTS_CSV = DATA_DIR / "kpi-manual-facts.csv"
+STOCK_SPLITS_CSV = DATA_DIR / "stock-splits.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
@@ -56,6 +57,7 @@ REWRITES_TABLE = "financial_rewrites"
 KPI_DEFINITIONS_TABLE = "kpi_definitions"
 KPI_MAPPINGS_TABLE = "kpi_mappings"
 KPI_MANUAL_FACTS_TABLE = "kpi_manual_facts"
+STOCK_SPLITS_TABLE = "stock_splits"
 
 TABLE_CHOICES = {
     "concept": (CONCEPT_TABLE, CONCEPT_CSV),
@@ -66,6 +68,7 @@ TABLE_CHOICES = {
     "kpi_definitions": (KPI_DEFINITIONS_TABLE, KPI_DEFINITIONS_CSV),
     "kpi_mappings": (KPI_MAPPINGS_TABLE, KPI_MAPPINGS_CSV),
     "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, KPI_MANUAL_FACTS_CSV),
+    "stock_splits": (STOCK_SPLITS_TABLE, STOCK_SPLITS_CSV),
 }
 
 _KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
@@ -407,9 +410,16 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
                 "anchor_label": _optional(row.get("anchor_label")),
                 "quote_pattern": _pattern(row, "quote_pattern", row_num),
                 "description": _optional(row.get("description")),
+                "from_year": _optional_int(row.get("from_year"), row_num, "from_year"),
+                "to_year": _optional_int(row.get("to_year"), row_num, "to_year"),
             }
         )
     return parsed
+
+
+def _optional_int(value: Optional[str], row_num: int, column: str) -> Optional[int]:
+    """An optional whole number: blank is None."""
+    return None if _optional(value) is None else _parse_int(value, row_num, column)
 
 
 def _pattern(row: Dict[str, str], column: str, row_num: int) -> Optional[str]:
@@ -430,6 +440,7 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
         _require(row, ["id", "company_id", "kpi", "row_pattern"], row_num)
         row_pattern = _pattern(row, "row_pattern", row_num)
         path_pattern = _pattern(row, "path_pattern", row_num)
+        column_pattern = _pattern(row, "column_pattern", row_num)
         weight = _parse_decimal(row.get("weight"), row_num, "weight")
         column_kind = _optional(row.get("column_kind")) or "period"
         if column_kind not in ("period", "yoy"):
@@ -451,7 +462,46 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
                 ),
                 "to_period": _parse_date(row.get("to_period"), row_num, "to_period"),
                 "column_kind": column_kind,
+                "column_pattern": column_pattern,
                 "description": _optional(row.get("description")),
+            }
+        )
+    return parsed
+
+
+def parse_stock_split_rows(path: Path = STOCK_SPLITS_CSV) -> List[dict]:
+    """Parse the stock splits; each names the document that announced it."""
+    parsed = []
+    for row_num, row in _read_csv(path, strict=True):
+        _require(
+            row,
+            [
+                "id",
+                "company_id",
+                "effective_date",
+                "new_shares",
+                "old_shares",
+                "source_url",
+                "quote",
+            ],
+            row_num,
+        )
+        new, old = (
+            _parse_int(row[c], row_num, c) for c in ("new_shares", "old_shares")
+        )
+        if new <= 0 or old <= 0 or new == old:
+            raise SeedError(f"Row {row_num}: a split changes the share count")
+        parsed.append(
+            {
+                "id": _parse_int(row["id"], row_num, "id"),
+                "company_id": _parse_int(row["company_id"], row_num, "company_id"),
+                "effective_date": _parse_date(
+                    row["effective_date"], row_num, "effective_date"
+                ),
+                "new_shares": new,
+                "old_shares": old,
+                "source_url": row["source_url"].strip(),
+                "quote": row["quote"].strip(),
             }
         )
     return parsed
@@ -621,6 +671,7 @@ async def seed(tables: Sequence[str], dry_run: bool) -> None:
         "kpi_definitions": (KPI_DEFINITIONS_TABLE, parse_kpi_definition_rows),
         "kpi_mappings": (KPI_MAPPINGS_TABLE, parse_kpi_mapping_rows),
         "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, parse_kpi_manual_fact_rows),
+        "stock_splits": (STOCK_SPLITS_TABLE, parse_stock_split_rows),
     }
     parsed = {name: (parsers[name][0], parsers[name][1]()) for name in tables}
 

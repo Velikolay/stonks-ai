@@ -108,6 +108,7 @@ JOIN config.kpi_mappings m
  AND (m.path_pattern IS NULL
       OR (f.row_path || ' > ' || f.table_title) ~* m.path_pattern)
  AND (m.document_type IS NULL OR m.document_type = d.document_type)
+ AND (m.column_pattern IS NULL OR coalesce(f.column_header, '') ~* m.column_pattern)
  AND m.column_kind = f.column_kind
 -- The company's definition, else the global one.
 JOIN LATERAL (

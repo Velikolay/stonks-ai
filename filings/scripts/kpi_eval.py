@@ -101,6 +101,7 @@ from filings.kpis.proposals import (
     covered_kpis,
     same_slots,
 )
+from filings.kpis.segments import segments_of
 from filings.refresh.io import db
 from filings.scripts.kpi_propose import (
     calendar_of,
@@ -125,7 +126,13 @@ Fact = dict[str, str]
 #: Results the statements hold: the anchors, and what follows from them.
 STATEMENT_CATEGORIES = frozenset({"anchor"})
 DERIVED_FROM_STATEMENTS = frozenset({"operating_margin"})
-GROUPS = ("GAAP results", "non-GAAP results", "operating results", "guidance")
+GROUPS = (
+    "GAAP results",
+    "non-GAAP results",
+    "operating results",
+    "guidance",
+    "segments",
+)
 
 
 def group_of(kpi: str, kind: str, categories: dict[str, str]) -> str:
@@ -165,6 +172,7 @@ def _same_slot(candidate: Candidate, fact: Fact) -> bool:
     periods = {period_of(candidate), fact["period"]}
     return (
         p.kpi == fact["kpi"]
+        and p.member == (fact.get("member") or "")
         and p.kind == fact["kind"]
         and p.fiscal_year == int(fact["fiscal_year"])
         # A stock's fourth quarter and its year are one balance, at year end.
@@ -179,6 +187,10 @@ def _same_amount(candidate: Candidate, fact: Fact, sign: int = 1) -> bool:
         and _close(candidate.low, _number(fact["low"]))
         and _close(candidate.high, _number(fact["high"]))
     )
+
+
+#: The slice a segment's fact is scored in, apart from the company's.
+SEGMENTS = "segments"
 
 
 def golden_key(fact: Fact) -> Optional[tuple[str, int, Optional[int]]]:
@@ -206,6 +218,23 @@ def corroborated(candidate: Candidate, known: dict[tuple, Decimal]) -> bool:
 def matches(candidate: Candidate, fact: Fact) -> bool:
     """The kept proposal states the golden fact: KPI, kind, period, amounts."""
     return _same_slot(candidate, fact) and _same_amount(candidate, fact)
+
+
+def scorable(
+    kept: Sequence[Candidate], facts: Sequence[Fact]
+) -> tuple[list[Candidate], int]:
+    """(the kept proposals the document's labels can judge, how many
+    segment proposals were set aside).
+
+    A document labelled for the company alone does not say whether a
+    segment's figure is right: its segment proposals are counted, not
+    scored. One golden fact with a member makes the document labelled for
+    segments, and every proposal in it is scored.
+    """
+    if any(f.get("member") for f in facts):
+        return list(kept), 0
+    company = [c for c in kept if not c.proposal.member]
+    return company, len(kept) - len(company)
 
 
 def score(
@@ -243,6 +272,14 @@ def wrong_kind(candidate: Candidate, facts: Sequence[Fact]) -> str:
             if _same_amount(candidate, fact, sign=-1):
                 return "sign"
             return "second value"
+    for fact in facts:
+        if (
+            p.kpi == fact["kpi"]
+            and p.member != (fact.get("member") or "")
+            and _same_amount(candidate, fact)
+        ):
+            # A segment's figure filed as the company's, or another segment's.
+            return "cut"
     for fact in facts:
         if p.kpi == fact["kpi"] and _same_amount(candidate, fact):
             return "kind" if p.kind != fact["kind"] else "period"
@@ -285,8 +322,12 @@ def missed_kind(
     return "not shown"
 
 
-def _key(kpi: str, kind: str, year: Any, period: str, amount: str) -> str:
-    return f"{kpi} {kind} FY{year} {period} {amount}"
+def _key(
+    kpi: str, kind: str, year: Any, period: str, amount: str, member: str = ""
+) -> str:
+    # A segment's fact names its member; the company's keeps the old key.
+    cut = f" [{member}]" if member else ""
+    return f"{kpi}{cut} {kind} FY{year} {period} {amount}"
 
 
 def _amount(candidate: Candidate) -> str:
@@ -338,6 +379,8 @@ class Company:
     known: dict[tuple, Decimal]
     #: Per document URL, the guidance its forecast columns print.
     forecasts: dict[str, frozenset[tuple[str, int, Optional[int]]]]
+    #: The segments a figure may be stated for (:mod:`filings.kpis.segments`).
+    segments: tuple = ()
 
 
 class Loaded(NamedTuple):
@@ -374,6 +417,7 @@ async def company_of(conn: asyncpg.Connection, company_id: int) -> Company:
         await series_of(conn, company_id),
         await table_values(conn, company_id),
         await table_forecasts(conn, company_id),
+        tuple(await segments_of(conn, company_id)),
     )
 
 
@@ -384,10 +428,13 @@ def _excluded(
     forecast: Collection[tuple],
 ) -> bool:
     """A golden fact production never keeps: a table's result or guidance.
+    A segment's fact is never one: the tables' keys are the company's.
 
     These mirror what :func:`filings.kpis.proposals.candidates` drops as
     :data:`~filings.kpis.proposals.TABLE_PRINTS`.
     """
+    if fact.get("member"):
+        return False
     key = golden_key(fact)
     keys = same_slots(key, bool(fact.get("stock"))) if key else ()
     if fact["kind"] == "actual":
@@ -416,6 +463,7 @@ async def run(args: argparse.Namespace) -> int:
     errors: dict[str, Counter[str]] = defaultdict(Counter)
     outcomes: list[dict[str, str]] = []
     stats: dict[str, int] = {}
+    unscored_facts: list[dict[str, str]] = []
     companies: dict[int, Company] = {}
     conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
     try:
@@ -496,6 +544,7 @@ async def run(args: argparse.Namespace) -> int:
                 printed=item.printed,
                 forecast=item.forecast,
                 verify_ask=verify_ask,
+                segments=item.company.segments,
             )
         return found, counts
 
@@ -517,9 +566,36 @@ async def run(args: argparse.Namespace) -> int:
         # for it, or drops it before the verifier. So is guidance the
         # document's own forecast column prints.
         facts = [f for f in flagged if not _excluded(f, covered, printed, forecast)]
+        before_scoring = kept
+        kept, unscored = scorable(kept, flagged)
+        stats["segment facts unscored"] = (
+            stats.get("segment facts unscored", 0) + unscored
+        )
+        # The segment facts set aside, kept in the --out file so a run
+        # shows which KPIs the model put on a segment in unlabelled documents.
+        unscored_facts.extend(
+            {
+                "url": doc["source_url"],
+                "key": _key(
+                    c.proposal.kpi,
+                    c.proposal.kind,
+                    c.proposal.fiscal_year,
+                    period_of(c),
+                    _amount(c),
+                    c.proposal.member,
+                ),
+                "quote": c.proposal.quote[:300],
+            }
+            for c in before_scoring
+            if c.proposal.member and c not in kept
+        )
         right, wrong, missed = score(kept, facts)
         # What the model was shown, read only to tell why a fact was missed.
-        shown = llm.snippets(item.full_text, specs, covered) if missed else []
+        shown = (
+            llm.snippets(item.full_text, specs, covered, item.company.segments)
+            if missed
+            else []
+        )
         why_missed = [
             missed_kind(f, found, shown, units.get(f["kpi"]) == "percent")
             for f in missed
@@ -528,7 +604,11 @@ async def run(args: argparse.Namespace) -> int:
         doc_type = f"type: {row['document_type']}"
         slices: dict[str, dict[str, int]] = defaultdict(lambda: defaultdict(int))
         for c in kept:
-            group = group_of(c.proposal.kpi, c.proposal.kind, categories)
+            group = (
+                SEGMENTS
+                if c.proposal.member
+                else group_of(c.proposal.kpi, c.proposal.kind, categories)
+            )
             slices[group]["kept"] += 1
             slices[group]["wrong"] += c in wrong
             if corroborated(c, company.known):
@@ -541,9 +621,13 @@ async def run(args: argparse.Namespace) -> int:
             outcomes.append(
                 {
                     "url": url,
-                    "key": _key(p.kpi, p.kind, p.fiscal_year, period_of(c), _amount(c)),
+                    "key": _key(
+                        p.kpi, p.kind, p.fiscal_year, period_of(c), _amount(c), p.member
+                    ),
                     "status": f"wrong: {kind}",
-                    "group": group_of(p.kpi, p.kind, categories),
+                    "group": (
+                        SEGMENTS if p.member else group_of(p.kpi, p.kind, categories)
+                    ),
                     "type": row["document_type"],
                 }
             )
@@ -551,10 +635,19 @@ async def run(args: argparse.Namespace) -> int:
             if f.get("optional"):
                 continue
             key = _key(
-                f["kpi"], f["kind"], f["fiscal_year"], f["period"], _fact_amount(f)
+                f["kpi"],
+                f["kind"],
+                f["fiscal_year"],
+                f["period"],
+                _fact_amount(f),
+                f.get("member") or "",
             )
             status = "right"
-            group = group_of(f["kpi"], f["kind"], categories)
+            group = (
+                SEGMENTS
+                if f.get("member")
+                else group_of(f["kpi"], f["kind"], categories)
+            )
             slices[group]["golden"] += 1
             if f in missed:
                 kind = why_missed[missed.index(f)]
@@ -616,7 +709,9 @@ async def run(args: argparse.Namespace) -> int:
         f"{stats.get('sentences', 0)} candidate sentences in "
         f"{stats.get('requests', 0)} requests, "
         f"{stats.get('verified', 0)} kept facts asked about again, "
-        f"{stats.get('unusable', 0)} unusable facts, {stats.get('failed', 0)} failed"
+        f"{stats.get('unusable', 0)} unusable facts, {stats.get('failed', 0)} failed, "
+        f"{stats.get('segment facts unscored', 0)} segment facts in documents "
+        "not labelled for segments"
     )
     if ask.misses:
         print(
@@ -675,6 +770,7 @@ async def run(args: argparse.Namespace) -> int:
         "totals": {k: dict(v) for k, v in totals.items()},
         "slices": {k: dict(v) for k, v in sliced.items()},
         "outcomes": outcomes,
+        "unscored_segment_facts": unscored_facts,
     }
     if args.out:
         Path(args.out).write_text(json.dumps(result, indent=1))

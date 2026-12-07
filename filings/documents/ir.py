@@ -198,6 +198,15 @@ _MONTH_DAY_YEAR = re.compile(
 )
 
 
+_EDGAR_FILER = re.compile(r"sec\.gov/Archives/edgar/data/(\d+)/", re.I)
+
+
+def edgar_filer(url: str) -> Optional[int]:
+    """The CIK an EDGAR document was filed under, from its URL; None off EDGAR."""
+    m = _EDGAR_FILER.search(url)
+    return int(m.group(1)) if m else None
+
+
 def page_date(text: str, within: int = 2000) -> Optional[date]:
     """The first date the start of a page prints ("26 February 2025")."""
     head = text[:within]
