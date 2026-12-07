@@ -403,16 +403,30 @@ def run_quarterly(data: CompanyData) -> pl.DataFrame:
     )
 
 
+def _quarter_years(data: CompanyData) -> dict[tuple, set[int]]:
+    """Series -> the fiscal years ``quarterly_kpis`` holds a quarter of,
+    printed or calculated (a Q3 from nine months less a half, a Q4 from the
+    year): such a year is quarterly, and a half beside it would be drawn on
+    its Q2 or Q4."""
+    years: dict[tuple, set[int]] = defaultdict(set)
+    quarterly = data.table("quarterly_kpis")
+    for r in quarterly.select(*SERIES, "fiscal_year").iter_rows():
+        years[tuple(r[:3])].add(r[3])
+    return years
+
+
 def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
     out = []
-    for printed in _group(_printed(data)).values():
+    quarter_years = _quarter_years(data)
+    for key, printed in _group(_printed(data)).items():
         base = next(iter(printed.values()))
         aggregation = base["aggregation"]
         if aggregation == "stock":
             continue
         quarterly = {y for y, _, months in printed if months == 3}
+        derived = quarter_years.get(key, set())
         for year in sorted({y for y, _, _ in printed}):
-            if quarterly & {year - 1, year, year + 1}:
+            if quarterly & {year - 1, year, year + 1} or year in derived:
                 continue
             first = printed.get((year, 2, 6))
             second = printed.get((year, 4, 6))
