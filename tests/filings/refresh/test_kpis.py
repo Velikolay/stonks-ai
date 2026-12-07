@@ -1434,7 +1434,7 @@ def _statement(id, label, concept, value, quarter, filing, calculated=False):
     }
 
 
-def test_the_filed_figure_wins_and_a_calculated_quarter_yields_to_a_table():
+def test_the_statement_tables_win_but_not_a_calculated_per_share_quarter():
     filings = [
         {
             **f,
@@ -1469,6 +1469,17 @@ def test_the_filed_figure_wins_and_a_calculated_quarter_yields_to_a_table():
             _statement(
                 4, "Revenue", "us-gaap:Revenues", 9_950_000_000, 4, 1, calculated=True
             ),
+            # EPS is not additive: a Q4 as the year less nine months is no
+            # figure, so the statements give none.
+            _statement(
+                5,
+                "Diluted EPS",
+                "us-gaap:EarningsPerShareDiluted",
+                1.31,
+                4,
+                1,
+                calculated=True,
+            ),
         ],
     )
     out = normalized.run(data).filter(~pl.col("is_duplicate"))
@@ -1477,7 +1488,9 @@ def test_the_filed_figure_wins_and_a_calculated_quarter_yields_to_a_table():
         for r in out.iter_rows(named=True)
     }
     assert got[("revenue", 3)] == (Decimal(9_292_000_000), "filing")
-    assert got[("revenue", 4)] == (Decimal(9_900_000_000), "table")
+    # The statements' calculated Q4 is still theirs, ahead of the release.
+    assert got[("revenue", 4)] == (Decimal(9_950_000_000), "filing")
+    assert ("eps_diluted", 4) not in got
     assert got[("eps_diluted", 3)] == (Decimal("1.25"), "filing")
     assert got[("operating_margin", 3)] == (Decimal("25.00"), "filing")
     quote = out.filter(pl.col("kpi") == "revenue", pl.col("fiscal_quarter") == 3)[
@@ -1486,3 +1499,34 @@ def test_the_filed_figure_wins_and_a_calculated_quarter_yields_to_a_table():
     assert quote.startswith("us-gaap:Revenues | 10-Q Q3 2025 | 9,292,000,000")
     # Every row has an id, a filed one included: the table's key is not null.
     assert out["id"].null_count() == 0
+
+
+def test_a_calculated_quarter_every_print_contradicts_yields_to_the_print():
+    # Apple's fiscal 2009 Q4: the year restated by its 10-K/A less nine months
+    # filed on the old basis is 16.2 billion; the release printed 9.9.
+    filings = [
+        {
+            **f,
+            "public_url": f"https://sec.gov/{f['id']}.htm",
+            "filing_date": "2026-02-01",
+        }
+        for f in CALENDAR_FILINGS
+    ]
+    q4 = _cell(1, 11, "Revenue", "Q4'25", 9_870, fiscal="Q4 2025", scale=1_000_000)
+    data = company(
+        filings=filings,
+        source_documents=DOCUMENTS,
+        document_cells=[q4],
+        kpi_definitions=HEADLINE_DEFS,
+        kpi_mappings=ANCHOR_MAPPINGS,
+        kpi_prose_facts=[],
+        quarterly_financials=[
+            _statement(
+                1, "Revenue", "us-gaap:Revenues", 16_238_000_000, 4, 1, calculated=True
+            ),
+        ],
+    )
+    out = normalized.run(data).filter(
+        ~pl.col("is_duplicate"), pl.col("kpi") == "revenue"
+    )
+    assert out.select("value", "source").rows() == [(Decimal(9_870_000_000), "table")]

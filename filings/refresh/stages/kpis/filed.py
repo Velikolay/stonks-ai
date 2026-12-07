@@ -1,17 +1,15 @@
-"""The headline GAAP KPIs as the 10-Q and 10-K filed them.
+"""The headline GAAP KPIs from the statement tables.
 
-Revenue, operating income, net income and diluted EPS are lines of the
-Income Statement in ``quarterly_financials`` and ``yearly_financials``; each
-KPI's ``anchor_label`` names its line (:mod:`.anchors`). Gross and operating
-margin are those lines' ratios to revenue. Where a filing holds the figure, it
-is the value the KPI tables show (:mod:`.normalized` ranks a filed row before
-any document's print). A quarter the statements calculate (the fourth, as the
-year less nine months) is no filing's print: it ranks after a release table
-that printed the quarter, and before prose.
-
-Diluted EPS and operating cash flow are read from the facts each filing
-tagged (document type ``xbrl``), which rank with these rows: the statements'
-per-share line can be another share class's (Visa) or restated.
+Revenue, operating income, net income, diluted EPS and operating cash flow
+are lines of ``quarterly_financials`` and ``yearly_financials`` (the Income
+and Cash Flow Statements); each KPI's ``anchor_label`` names its line, and
+net income is the parent's share (:mod:`.anchors`). Gross and operating
+margin are those lines' ratios to revenue. Where the statement tables hold
+the figure, it is the value the KPI tables show (:mod:`.normalized` ranks a
+statement row before any document's print), including a quarter they
+calculate (a fourth quarter as the year less nine months). The exception is
+a calculated per-share quarter, which is no figure: the release's print of
+it stands.
 
 Each row names its filing (``source_url``) and quotes the concept, the filing
 and the value, so ``source_kind`` reads it as XBRL; a margin quotes both
@@ -36,6 +34,21 @@ MARGINS = {
 }
 REVENUE = "revenue"
 
+#: How each kind of print ranks for a slot, first wins: the statement tables,
+#: the facts a 10-Q or 10-K tagged (EDGAR's company facts), a document's
+#: table, a calculated statement quarter that every document print
+#: contradicts, then prose.
+SOURCE_RANK = {
+    "statement": 0,
+    "company_facts": 1,
+    "table": 2,
+    "contradicted": 3,
+    "prose": 4,
+}
+#: A calculated statement quarter is contradicted when no document print of
+#: the slot is within this share of it.
+AGREES = 0.02
+
 
 def _lines(data: CompanyData, labels: set[str]) -> pl.DataFrame:
     """The filed Income Statement lines with these labels, undimensioned,
@@ -46,7 +59,7 @@ def _lines(data: CompanyData, labels: set[str]) -> pl.DataFrame:
         if lines.is_empty():
             continue
         lines = lines.filter(
-            (pl.col("statement") == "Income Statement")
+            pl.col("statement").is_in(["Income Statement", "Cash Flow Statement"])
             & (pl.col("axis") == "")
             & ~pl.col("is_abstract")
             & pl.col("normalized_label").is_in(list(labels))
@@ -138,6 +151,12 @@ def filing_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         filing = filing_of(first)
         if filing is None or value is None:
             return
+        calculated = any(x["calculated"] for x in lines_used)
+        if calculated and units.get(kpi) == "usd_per_share":
+            # A per-share fourth quarter as the year less nine months is no
+            # figure (share counts differ by quarter): the release's print
+            # stands.
+            return
         out.append(
             {
                 "kpi": kpi,
@@ -151,8 +170,8 @@ def filing_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "published_date": filing["filing_date"],
                 "source_url": filing["public_url"],
                 "source_quote": quote,
-                # A calculated quarter is no filing's print.
-                "_source_rank": 2 if any(x["calculated"] for x in lines_used) else 0,
+                "_source_rank": SOURCE_RANK["statement"],
+                "_calculated": calculated,
             }
         )
 

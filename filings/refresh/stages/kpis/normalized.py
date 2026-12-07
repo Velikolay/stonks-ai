@@ -44,7 +44,7 @@ from ...rules.ids import abs_hash_expr
 from .anchors import anchor_values
 from .calendar import calendar_of, resolve
 from .facts import accepted_facts
-from .filed import filing_rows
+from .filed import AGREES, SOURCE_RANK, filing_rows
 
 #: Document types in the order a tie on date is broken.
 DOCUMENT_RANK = {
@@ -701,6 +701,54 @@ _COMMON = [
 ]
 
 
+def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
+    """Rank a calculated statement quarter after the documents' prints when
+    every one of them disagrees with it.
+
+    A fourth quarter as the year less nine months is wrong when the year was
+    restated and its quarters were not (Apple's fiscal 2009 10-K/A, revenue
+    16.2 billion against the 9.9 billion printed; Uber's fourth quarter of
+    2020). A print within ``AGREES`` of it, prose included, lets it stand.
+    """
+    if "_calculated" not in rows.columns:
+        return rows
+    prints = rows.filter(
+        (pl.col("source") != "filing") & (pl.col("_wrong_line").fill_null(0) == 0)
+    ).select(*slot, pl.col("value").cast(pl.Float64).alias("_printed"))
+    if prints.is_empty():
+        return rows
+    calculated = (
+        rows.filter(pl.col("_calculated").fill_null(False))
+        .select(*slot, pl.col("value").cast(pl.Float64).alias("_calc"))
+        .unique(subset=slot)
+    )
+    verdict = (
+        calculated.join(prints, on=slot, how="inner")
+        .group_by(slot)
+        .agg(
+            (
+                (pl.col("_printed") - pl.col("_calc")).abs()
+                <= AGREES * pl.col("_printed").abs()
+            )
+            .any()
+            .alias("_agrees")
+        )
+    )
+    return (
+        rows.join(verdict, on=slot, how="left")
+        .with_columns(
+            pl.when(
+                pl.col("_calculated").fill_null(False)
+                & ~pl.col("_agrees").fill_null(True)
+            )
+            .then(SOURCE_RANK["contradicted"])
+            .otherwise(pl.col("_source_rank"))
+            .alias("_source_rank")
+        )
+        .drop("_agrees")
+    )
+
+
 #: The KPIs a company's income statement prints.
 STATEMENT_KPIS = ("revenue", "operating_income", "net_income", "eps_diluted")
 _STATEMENT_TITLE = (
@@ -733,12 +781,11 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             with_anchor_checks(data, defs, tables).select(
                 *_COMMON,
-                # A fact a 10-Q or 10-K tagged (EDGAR's company facts) is a
-                # filed figure too, ahead of a release's table.
                 pl.when(pl.col("document_type") == "xbrl")
-                .then(0)
-                .otherwise(1)
+                .then(SOURCE_RANK["company_facts"])
+                .otherwise(SOURCE_RANK["table"])
                 .alias("_source_rank"),
+                pl.lit(False).alias("_calculated"),
                 _from_statement().alias("_statement"),
                 pl.col("table_index").alias("_table"),
                 pl.col("row_index").alias("_row"),
@@ -750,7 +797,8 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             extracted.select(
                 *_COMMON,
-                pl.lit(3).alias("_source_rank"),
+                pl.lit(SOURCE_RANK["prose"]).alias("_source_rank"),
+                pl.lit(False).alias("_calculated"),
                 pl.lit(1).alias("_statement"),
                 pl.col("prose_fact_id").alias("_table"),
                 pl.lit(0).alias("_row"),
@@ -773,6 +821,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             ).select(
                 *_COMMON,
                 "_source_rank",
+                "_calculated",
                 pl.lit(0).alias("_statement"),
                 pl.lit(0).alias("_table"),
                 pl.lit(0).alias("_row"),
@@ -804,10 +853,11 @@ def run(data: CompanyData) -> pl.DataFrame:
         how="vertical_relaxed",
     )
     slot = ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter", "period_months"]
+    rows = _contradicted_calculations(rows, slot)
     ranked = rows.sort(
         [
-            # A figure the 10-Q or 10-K filed, then a table's print, then a
-            # quarter the statements calculate, then prose (.filed).
+            # The statement tables' figure, then a document table's print,
+            # then prose (.filed).
             "_source_rank",
             # An anchor that matches XBRL beats one that does not, whichever
             # document printed it first (see with_anchor_checks).

@@ -697,6 +697,47 @@ def test_finer_cut_beside_its_own_slot_is_dropped() -> None:
     assert rows["id"].to_list() == [1]
 
 
+def test_a_per_share_total_summed_from_share_classes_is_dropped() -> None:
+    """Visa's EPS by class: edgartools' undimensioned 6.10 is A + B + C."""
+    eps = {"concept": "us-gaap:EarningsPerShareDiluted", "label": "Diluted EPS"}
+    by_class = [
+        ("us-gaap:CommonClassAMember", 2.52),
+        ("us-gaap:CommonClassBMember", 1.06),
+        ("us-gaap:CommonClassCMember", 2.52),
+    ]
+    members = [
+        fact(
+            2 + i,
+            1,
+            "2014-03-31",
+            value,
+            unit="usdPerShare",
+            axis="us-gaap:StatementClassOfStockAxis",
+            member=member,
+            member_label=member,
+            **eps,
+        )
+        for i, (member, value) in enumerate(by_class)
+    ]
+    summed = fact(1, 1, "2014-03-31", 6.10, unit="usdPerShare", **eps)
+    # A filing's own total that its classes do not add up to stays.
+    own = fact(10, 2, "2014-06-30", 2.60, unit="usdPerShare", **eps)
+    own_classes = [
+        {**m, "id": m["id"] + 10, "filing_id": 2, "period_end": own["period_end"]}
+        for m in members
+    ]
+    data = company(
+        financial_facts=[summed, *members, own, *own_classes],
+        filings=[
+            filing(1, "10-Q", "2014-03-31", "2014-04-25", 2014),
+            filing(2, "10-Q", "2014-06-30", "2014-07-25", 2014),
+        ],
+    )
+    rows = with_fact_overrides(data, include_clones=False)
+    undimensioned = rows.filter(pl.col("axis").fill_null("") == "")
+    assert undimensioned["id"].to_list() == [10]
+
+
 def test_restated_split_with_a_subtotal_replaces_one_that_does_not_add_up() -> None:
     """Alphabet's FY2014 10-K left other revenues untagged; its FY2015 10-K
     restated 2014 as Google (with its parts) beside Other Bets."""

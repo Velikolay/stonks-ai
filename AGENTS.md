@@ -516,7 +516,15 @@ Sparse series (e.g. a geo member tagged only in Q1 and
 the 10-K) are left without a calculated Q4 rather than dumping the residual
 into the year-end quarter. Balance Sheet and share-count lines are
 point-in-time and come from the annual filing instead of being summed. Per-share
-amounts are not residualled from an unsplit YTD.
+amounts are not residualled from an unsplit YTD. A line is per-share by its unit or, as the
+parser reads it, by its concept name (filers' EPS units include `shares` and
+`unit16`), and a per-share line never follows a restated year onto a later
+10-Q's reprint: Tesla's 2022 quarters stay as filed, not split-adjusted. An
+undimensioned per-share amount that equals the sum of two or more of its own
+members is dropped (`without_summed_per_share` in
+[rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
+line that only has class members, so Visa's EPS by share class read 6.10
+(A + B + C) and Alphabet's 2016 EPS four times its 6.02.
 
 ## Override cookbook
 
@@ -1054,18 +1062,21 @@ document the income statement's print of revenue, operating income, net
 income or diluted EPS beats a summary table's, which can be non-GAAP without
 saying so and has no XBRL to check before a company's first tagged filing
 (Avago's fiscal 2009 "Financial Results": net income 147 against the
-statement's loss of 44). **A figure the 10-Q or 10-K filed comes first.** Revenue,
-operating income and net income (the parent's share) are read from the
-filed Income Statement lines, and gross and operating margin from those
-lines' ratios to revenue ([filed.py](filings/refresh/stages/kpis/filed.py));
-diluted EPS, operating cash flow and other tagged facts from each filing's
-company facts (document type `xbrl`). Each print of a slot ranks: a filed
-figure, then a table cell, then a quarter the statements calculate (a Q4 is
-the year less nine months, which a release that printed the quarter
-outranks), then prose. A filed row quotes its concept, its filing and the
-value, so the API reports it as `xbrl`. The statements' per-share line is not
-used: it can be another share class's figure (Visa's Class C basis) or
-restated after a split. Revenue is total revenues: Walmart's and Costco's
+statement's loss of 44). **The statement tables come first.** Revenue, operating
+income, net income (the parent's share), diluted EPS and operating cash flow
+are read from `quarterly_financials` and `yearly_financials`, the line each
+KPI's `anchor_label` names on the Income or Cash Flow Statement; gross and
+operating margin are those lines' ratios to revenue
+([filed.py](filings/refresh/stages/kpis/filed.py)). Each print of a slot
+ranks: the statement tables (a quarter they calculate included), then the
+facts a 10-Q or 10-K tagged (EDGAR's company facts, document type `xbrl`),
+then a document's table cell, then prose. Two exceptions: a calculated
+per-share quarter is no figure and is not used, and a calculated quarter that
+every document print of the slot contradicts (none within 2%) ranks after the
+tables, since a fourth quarter as a restated year less nine months filed on
+the old basis is wrong (Apple's fiscal 2009 10-K/A: 16.2 billion against the
+9.9 printed). A statement row quotes its concept, its filing and the value, so
+the API reports it as `xbrl`. Revenue is total revenues: Walmart's and Costco's
 own `revenue` rows leave net sales out of the quote pattern, and Walmart's
 fiscal 2007-2011 totals come from its net sales and membership income rows.
 

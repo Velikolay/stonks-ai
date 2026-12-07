@@ -331,6 +331,11 @@ def with_restated_values(
         & ~pl.col("is_abstract")
         & ~pl.col("drop_ytd")
         & ~pl.col("is_comparative_backfill")
+        # Per-share amounts stay on the filed quarters, as they are not
+        # detected as moved either: a line that follows a moved year would
+        # take a later 10-Q's split-adjusted reprint (Tesla's 2022 EPS, 2.86
+        # as filed against the 0.95 the 2023 10-Q reprinted after the split).
+        & ~is_per_share(pl.col("unit"))
     )
     joined = discrete.join(restated, on=[*LINE, "period_end"], how="left")
     return joined.with_columns(
