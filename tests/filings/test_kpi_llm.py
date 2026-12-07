@@ -277,13 +277,15 @@ def test_a_document_with_no_candidate_sentence_costs_nothing():
 def test_source_links_scroll_to_the_quoted_row():
     link = source_link("https://sec.gov/x.htm", "Free cash flow (1) | Q3'25 | 2,661")
     assert link == "https://sec.gov/x.htm#:~:text=Free%20cash%20flow%20%281%29"
+    # A calculated value names its components' URLs; a tagged fact links to
+    # its filing's index, which prints no such text.
     assert (
-        source_link("https://sec.gov/x.htm", "= FY 2025 = 70 (u) - 9M")
+        source_link("https://sec.gov/x.htm", "= FY 2025 = 70 (u) - 9M", "calculated")
         == "https://sec.gov/x.htm"
     )
     index = "https://www.sec.gov/Archives/edgar/data/1/a-index.html"
     quote = "us-gaap:RevenueRemainingPerformanceObligation | As of March 31, 2026 | 1"
-    assert source_link(index, quote) == index
+    assert source_link(index, quote, "xbrl") == index
 
 
 def test_a_request_the_model_fails_on_is_skipped_not_fatal(tmp_path):

@@ -248,71 +248,52 @@ ORDER BY d.company_id, d.kpi, d.fiscal_year, d.fiscal_quarter, d.published_date
 LIMIT 200;
 
 \echo '--- Anchor KPIs that do not tie to XBRL ---'
--- A release figure (revenue, operating or net income) beside the same line in
--- quarterly_financials. A miss beyond 0.5 percent means a column was placed
--- in the wrong period or read at the wrong scale, or a mapping caught the
--- wrong row.
+-- An anchor (revenue, operating or net income: a KPI with an anchor_label)
+-- whose documents print it, none within 0.5 percent of the statement tables'
+-- figure. kpi_facts_normalized holds both: the statement row (source
+-- 'statement', net income as the parent's share) and every table's print,
+-- so the closest print is shown. Prose rounds ("$2.3 billion") and is left
+-- out. A miss means a column was placed in
+-- the wrong period or read at the wrong scale, or a mapping caught the wrong
+-- row. A calculated statement quarter that misses is usually a restated year
+-- less nine months as filed: see source_type.
 SELECT
-    k.company_id,
-    k.kpi,
-    k.fiscal_year,
-    k.fiscal_quarter,
-    k.value AS release_value,
-    q.value AS xbrl_value,
-    k.source_type,
-    k.source_url
-FROM derived.quarterly_kpis k
+    s.company_id,
+    s.kpi,
+    s.fiscal_year,
+    s.fiscal_quarter,
+    s.period_months,
+    p.value AS release_value,
+    s.value AS xbrl_value,
+    s.source_type,
+    p.source,
+    p.source_url
+FROM derived.kpi_facts_normalized s
 -- The company's definition, else the global one: both would list a row twice.
 JOIN LATERAL (
     SELECT d.anchor_label
     FROM config.kpi_definitions d
-    WHERE d.kpi = k.kpi AND d.company_id IN (0, k.company_id)
+    WHERE d.kpi = s.kpi AND d.company_id IN (0, s.company_id)
     ORDER BY d.company_id DESC
     LIMIT 1
 ) def ON def.anchor_label IS NOT NULL
--- The anchor's XBRL value, as filings/refresh/stages/kpis/anchors.py reads
--- it: net income is the parent's share, NetIncomeLoss where the statement
--- has it, else ProfitLoss less the noncontrolling interests' line.
 JOIN LATERAL (
-    SELECT COALESCE(
-        CASE WHEN k.kpi = 'net_income' THEN (
-            SELECT COALESCE(
-                MAX(n.value) FILTER (WHERE n.concept = 'us-gaap:NetIncomeLoss'),
-                MAX(n.value) FILTER (WHERE n.concept = 'us-gaap:ProfitLoss')
-                - COALESCE(
-                    MAX(n.value) FILTER (
-                        WHERE n.concept = 'us-gaap:NetIncomeLossAttributableToNoncontrollingInterest'
-                    ),
-                    MAX(n.value) FILTER (
-                        WHERE n.concept = 'us-gaap:IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity'
-                    )
-                )
-            )
-            FROM derived.quarterly_financials n
-            WHERE n.company_id = k.company_id
-              AND n.statement = 'Income Statement'
-              AND n.axis = ''
-              AND NOT n.is_abstract
-              AND n.fiscal_year = k.fiscal_year
-              AND n.fiscal_quarter = k.fiscal_quarter
-        ) END,
-        (
-            SELECT a.value
-            FROM derived.quarterly_financials a
-            WHERE a.company_id = k.company_id
-              AND a.statement = 'Income Statement'
-              AND a.normalized_label = def.anchor_label
-              AND a.axis = ''
-              AND NOT a.is_abstract
-              AND a.fiscal_year = k.fiscal_year
-              AND a.fiscal_quarter = k.fiscal_quarter
-            LIMIT 1
-        )
-    ) AS value
-) q ON q.value IS NOT NULL
-WHERE k.axis = ''
-  AND abs(k.value - q.value) > 0.005 * greatest(abs(q.value), 1)
-ORDER BY k.company_id, k.kpi, k.fiscal_year, k.fiscal_quarter
+    SELECT p.value, p.source, p.source_url
+    FROM derived.kpi_facts_normalized p
+    WHERE p.company_id = s.company_id
+      AND p.kpi = s.kpi
+      AND p.axis = ''
+      AND p.fiscal_year = s.fiscal_year
+      AND p.fiscal_quarter = s.fiscal_quarter
+      AND p.period_months = s.period_months
+      AND p.source IN ('table', 'company_facts')
+    ORDER BY abs(p.value - s.value), p.published_date
+    LIMIT 1
+) p ON true
+WHERE s.source = 'statement'
+  AND s.axis = ''
+  AND abs(p.value - s.value) > 0.005 * greatest(abs(s.value), 1)
+ORDER BY s.company_id, s.kpi, s.fiscal_year, s.fiscal_quarter, s.period_months
 LIMIT 200;
 
 \echo '--- Flow KPIs whose four quarters do not sum to the year ---'

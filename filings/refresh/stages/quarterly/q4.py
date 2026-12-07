@@ -32,7 +32,8 @@ from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules import ordering
 from ...rules.periods import ANNUAL_FORMS, QUARTERLY_FORMS, quarter_apart
 from ...rules.rounding import decimal, differs_beyond_reprint, reprint_tolerance_of
-from .rows import SERIES, WEIGHTED_AVERAGE_SHARES, is_per_share
+from ...rules.units import is_per_share
+from .rows import SERIES, WEIGHTED_AVERAGE_SHARES
 
 AXIS_YEAR = ["company_id", "statement", "normalized_label", "axis", "fiscal_tag"]
 MEMBER_YEAR = [*SERIES, "fiscal_tag"]
@@ -165,7 +166,7 @@ def annual_members(data_rows: pl.DataFrame, filings: pl.DataFrame) -> pl.DataFra
                 (pl.col("statement") != "Balance Sheet")
                 & ~pl.col("concept").is_in(WEIGHTED_AVERAGE_SHARES)
             ).alias("is_flow"),
-            is_per_share(pl.col("unit")).alias("is_per_share"),
+            is_per_share().alias("is_per_share"),
         )
         .drop("f_fiscal_year", "f_fiscal_quarter")
     )
@@ -670,7 +671,7 @@ def line_q4(annual_rows: pl.DataFrame, by_year: pl.DataFrame) -> pl.DataFrame:
         on=MEMBER_YEAR,
     )
     factor, slack = PER_SHARE_SLACK
-    fits = ~is_per_share(pl.col("unit")) | (
+    fits = ~is_per_share() | (
         pl.col("q_value").abs()
         <= pl.col("value").abs() * decimal(factor) + decimal(slack)
     )

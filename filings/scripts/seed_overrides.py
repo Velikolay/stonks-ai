@@ -399,6 +399,10 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
             )
         if category not in _KPI_CATEGORIES:
             raise SeedError(f"Row {row_num}: category must be one of {_KPI_CATEGORIES}")
+        statement = _optional(row.get("statement"))
+        statement_label = _optional(row.get("statement_label"))
+        if (statement is None) != (statement_label is None):
+            raise SeedError(f"Row {row_num}: statement and statement_label go together")
         parsed.append(
             {
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
@@ -412,6 +416,11 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
                 "description": _optional(row.get("description")),
                 "from_year": _optional_int(row.get("from_year"), row_num, "from_year"),
                 "to_year": _optional_int(row.get("to_year"), row_num, "to_year"),
+                "statement": statement,
+                "statement_label": statement_label,
+                "display_order": _optional_int(
+                    row.get("display_order"), row_num, "display_order"
+                ),
             }
         )
     return parsed

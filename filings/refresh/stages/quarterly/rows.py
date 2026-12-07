@@ -20,10 +20,6 @@ WEIGHTED_AVERAGE_SHARES = (
 )
 
 
-def is_per_share(unit: pl.Expr) -> pl.Expr:
-    return unit.fill_null("").str.contains(r"(?i)pershare$")
-
-
 def is_non_additive() -> pl.Expr:
     """Stocks, share counts: never differenced across sub-periods.
 

@@ -30,9 +30,12 @@ international streaming paid memberships from Q3 2011 and a global total
 only from Q1 2013, always their sum without DVD. An average per member
 (ARM) is weighted instead, by a count average on the same split.
 
-A derived row is ``source_type = 'calculated'``. Its source is the document
-of the larger figure (the year for a Q4) and its quote spells out the
-arithmetic with every component's URL, so a reader can check each part.
+A derived row is ``source_type = 'calculated'``, and so is a printed row
+``kpi_facts_normalized`` marks calculated (a statement quarter the statement
+tables derive, a margin of two statement lines). A derived row's ``source``
+and document are those of the larger figure (the year for a Q4) and its
+quote spells out the arithmetic with every component's URL, so a reader can
+check each part.
 """
 
 from __future__ import annotations
@@ -109,6 +112,7 @@ def _output(
         "value": value,
         "fiscal_year": year,
         "fiscal_quarter": quarter,
+        "source": origin["source"],
         "source_type": source_type,
         "document_id": origin.get("document_id"),
         "source_url": origin["source_url"],
@@ -150,7 +154,9 @@ def quarterly_rows(data: CompanyData) -> list[dict[str, Any]]:
                     row = printed.get((year, q, 0))
                     if row:
                         out.append(
-                            _output(base, row["value"], year, q, "reported", row)
+                            _output(
+                                base, row["value"], year, q, row["source_type"], row
+                            )
                         )
                 continue
             #: Each quarter's value and what it came from, printed or derived.
@@ -158,7 +164,9 @@ def quarterly_rows(data: CompanyData) -> list[dict[str, Any]]:
             for q in range(1, 5):
                 if row := printed.get((year, q, 3)):
                     quarters[q] = row
-                    out.append(_output(base, row["value"], year, q, "reported", row))
+                    out.append(
+                        _output(base, row["value"], year, q, row["source_type"], row)
+                    )
             if aggregation != "flow":
                 continue
             for q in range(2, 5):
@@ -436,7 +444,7 @@ def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
             # second half from the first, or the first from the second (Netflix
             # printed 2023's total beside its second half only).
             if first:
-                halves.append((1, first["value"], "reported", first, None))
+                halves.append((1, first["value"], first["source_type"], first, None))
             elif second and full:
                 quote = f"= {_describe(full)} - {_describe(second)}"
                 # The year's document, but the half closes the second quarter.
@@ -445,7 +453,7 @@ def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
                     (1, full["value"] - second["value"], "calculated", origin, quote)
                 )
             if second:
-                halves.append((2, second["value"], "reported", second, None))
+                halves.append((2, second["value"], second["source_type"], second, None))
             elif first and full:
                 quote = f"= {_describe(full)} - {_describe(first)}"
                 halves.append(
@@ -493,7 +501,9 @@ def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, An
         for year in years:
             months = 0 if aggregation == "stock" else 12
             if row := printed.get((year, 4, months)):
-                out.append(_output(base, row["value"], year, None, "reported", row))
+                out.append(
+                    _output(base, row["value"], year, None, row["source_type"], row)
+                )
                 continue
             quarters = quarters_of[key].get(year, {})
             if aggregation == "stock" and 4 in quarters:

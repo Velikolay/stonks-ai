@@ -516,7 +516,15 @@ Sparse series (e.g. a geo member tagged only in Q1 and
 the 10-K) are left without a calculated Q4 rather than dumping the residual
 into the year-end quarter. Balance Sheet and share-count lines are
 point-in-time and come from the annual filing instead of being summed. Per-share
-amounts are not residualled from an unsplit YTD.
+amounts are not residualled from an unsplit YTD. A line is per-share by its unit or, as the
+parser reads it, by its concept name (filers' EPS units include `shares` and
+`unit16`), and a per-share line never follows a restated year onto a later
+10-Q's reprint: Tesla's 2022 quarters stay as filed, not split-adjusted. An
+undimensioned per-share amount that equals the sum of two or more of its own
+members is dropped (`without_summed_per_share` in
+[rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
+line that only has class members, so Visa's EPS by share class read 6.10
+(A + B + C) and Alphabet's 2016 EPS four times its 6.02.
 
 ## Override cookbook
 
@@ -875,7 +883,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
 | `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
-| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there). Company 0 is global |
+| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there), the Income Statement line a document's print is checked against (`anchor_label`), the statement line the value is read from (`statement`, `statement_label`) and its place among the KPI page's GAAP results (`display_order`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own |
 | `kpi-manual-facts.csv` | `migrations/data/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
@@ -1036,7 +1044,8 @@ comparable across companies. Where a table prints one (Netflix's churn to
 2012, SoFi's members), map the row.
 
 **Anchors.** `revenue`, `operating_income` and `net_income` are mapped like
-any KPI but checked against the XBRL statements, quarters and years
+any KPI but checked against the XBRL statements, quarters and years: the
+Income Statement line their `anchor_label` names
 ([anchors.py](filings/refresh/stages/kpis/anchors.py)). A print that
 matches XBRL takes the slot from one that does not, whatever document
 printed it; one more than 20% off a figure XBRL reports (not one it
@@ -1054,7 +1063,35 @@ document the income statement's print of revenue, operating income, net
 income or diluted EPS beats a summary table's, which can be non-GAAP without
 saying so and has no XBRL to check before a company's first tagged filing
 (Avago's fiscal 2009 "Financial Results": net income 147 against the
-statement's loss of 44). Revenue is total revenues: Walmart's and Costco's
+statement's loss of 44). **The statement tables come first.** A KPI whose
+catalog row names a `statement` and a `statement_label` is that line of
+`quarterly_financials` and `yearly_financials`, undimensioned: revenue,
+operating income, net income (the parent's share), diluted EPS and
+operating cash flow. A percent KPI bound to a line is that line's share of
+the revenue KPI's line: gross and operating margin
+([filed.py](filings/refresh/stages/kpis/filed.py)). The binding names the
+statement because labels repeat across statements: Moody's and Costco print
+"Net Income" on the Cash Flow Statement too. It is separate from
+`anchor_label`, which decides which prints are checked (above): diluted EPS
+and operating cash flow are read from the statements but their prints are
+not checked. Each print of a slot ranks by its `source`: `statement`, then
+`company_facts` (the facts a 10-Q or 10-K tagged, EDGAR's company facts,
+document type `xbrl`), then `table` (a document's table cell), then
+`extracted` (prose). Two exceptions: a calculated
+per-share quarter is no figure and is not used, and a calculated quarter that
+every document print of the slot contradicts (none within 2%) ranks after the
+tables, since a fourth quarter as a restated year less nine months filed on
+the old basis is wrong (Apple's fiscal 2009 10-K/A: 16.2 billion against the
+9.9 printed). A statement row quotes its concept, its filing and the value.
+`source` and `source_type` (`reported`, or `calculated` for a quarter the
+statement tables derive and for a margin) are columns of
+`kpi_facts_normalized` and of every period table, and the API serves both
+with each value, beside `source_kind` (`xbrl` for a statement or tagged
+fact, `table`, `prose`, `calculated`), the kind a data issue names. A
+derived quarter or year keeps the source of the figure it starts from. The
+API also gives each series its page section, `group` (`gaap_results` for an
+anchor or a statement-bound KPI, else its category), and `display_order`,
+so the KPI page holds no list of its own. Revenue is total revenues: Walmart's and Costco's
 own `revenue` rows leave net sales out of the quote pattern, and Walmart's
 fiscal 2007-2011 totals come from its net sales and membership income rows.
 

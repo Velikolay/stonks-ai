@@ -52,6 +52,10 @@ def frame(table: str, rows: Iterable[Mapping[str, Any]]) -> pl.DataFrame:
     schema = TABLES[table].schema
     is_override = table.endswith("_overrides") or table == "financial_rewrites"
     defaults = {"company_id": 1, "is_global": False} if is_override else DEFAULTS
+    if table == "kpi_definitions":
+        # A catalog row's statement binds the KPI to a statement line: only
+        # a test about that names one.
+        defaults = {k: v for k, v in defaults.items() if k != "statement"}
     filled = []
     for row in rows:
         full = {c: defaults.get(c) for c in schema.names()}

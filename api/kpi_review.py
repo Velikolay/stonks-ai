@@ -44,6 +44,9 @@ class ReviewFact(BaseModel):
     unit: Optional[str]
     category: Optional[str] = None
     aggregation: Optional[str] = None
+    #: The KPI page's section and place in it, as ``GET /kpis`` gives them.
+    group: Optional[str] = None
+    display_order: Optional[int] = None
     kind: str
     fiscal_year: int
     fiscal_quarter: Optional[int]
@@ -111,6 +114,7 @@ async def list_facts(
         ReviewFact(
             **{
                 **r,
+                "group": r.get("kpi_group"),
                 "axis": r.get("axis") or "",
                 "member": r.get("member") or "",
                 "value": _float(r["value"]),

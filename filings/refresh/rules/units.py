@@ -57,3 +57,20 @@ def filing_currency(facts: pl.DataFrame) -> pl.DataFrame:
         pl.col("unit").min().alias("currency"), pl.col("unit").n_unique().alias("n")
     )
     return per_filing.filter(pl.col("n") == 1).select("filing_id", "currency")
+
+
+def is_per_share(
+    concept: pl.Expr | None = None, unit: pl.Expr | None = None
+) -> pl.Expr:
+    """A per-share amount, by unit or by concept name, as the parser reads
+    it (``concepts.is_per_share``): filers' units for EPS include "shares",
+    "u002" and "unit16" (Tesla's 2022 EPS was restated like a flow under
+    "shares"). The columns default to ``concept`` and ``unit``."""
+    concept = pl.col("concept") if concept is None else concept
+    unit = pl.col("unit") if unit is None else unit
+    low = unit.fill_null("").str.to_lowercase()
+    return (
+        low.str.ends_with("pershare")
+        | (low == "usdeps")
+        | is_per_share_concept(concept.fill_null(""))
+    )

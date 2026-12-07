@@ -33,7 +33,7 @@ from ...rules.periods import (
     within,
 )
 from ...rules.rounding import reprint_tolerance_of
-from .rows import is_per_share
+from ...rules.units import is_per_share
 
 LINE = ["company_id", "statement", "normalized_label"]
 #: Own quarters this far past the 10-K would reverse the year in Q4.
@@ -268,7 +268,7 @@ def restated_years(
         & ~pl.col("drop_ytd")
         & ~pl.col("is_comparative_backfill")
         & ~pl.col("is_non_additive")
-        & ~is_per_share(pl.col("unit"))
+        & ~is_per_share()
     )
     annual = tagged.filter(
         pl.col("source_type").is_in(ANNUAL_FORMS)
@@ -331,6 +331,11 @@ def with_restated_values(
         & ~pl.col("is_abstract")
         & ~pl.col("drop_ytd")
         & ~pl.col("is_comparative_backfill")
+        # Per-share amounts stay on the filed quarters, as they are not
+        # detected as moved either: a line that follows a moved year would
+        # take a later 10-Q's split-adjusted reprint (Tesla's 2022 EPS, 2.86
+        # as filed against the 0.95 the 2023 10-Q reprinted after the split).
+        & ~is_per_share()
     )
     joined = discrete.join(restated, on=[*LINE, "period_end"], how="left")
     return joined.with_columns(

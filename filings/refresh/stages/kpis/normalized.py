@@ -44,6 +44,7 @@ from ...rules.ids import abs_hash_expr
 from .anchors import anchor_values
 from .calendar import calendar_of, resolve
 from .facts import accepted_facts
+from .filed import AGREES, SOURCE_RANK, statement_rows
 
 #: Document types in the order a tie on date is broken.
 DOCUMENT_RANK = {
@@ -346,7 +347,13 @@ def table_rows(
                 & (pl.col("scale") == 1)
                 & (pl.col("_kpi_unit") == "usd")
             ).alias("_unscaled"),
-            pl.lit("table").alias("source"),
+            # A fact a 10-Q or 10-K tagged (EDGAR's company facts) is a
+            # document of type xbrl: its row label is the concept.
+            pl.when(pl.col("document_type") == "xbrl")
+            .then(pl.lit("company_facts"))
+            .otherwise(pl.lit("table"))
+            .alias("source"),
+            pl.lit("reported").alias("source_type"),
             pl.col("value").alias("_printed"),
             pl.col("id").alias("document_cell_id"),
             pl.lit(None, dtype=pl.Int32).alias("prose_fact_id"),
@@ -655,6 +662,7 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "source_quote": r["quote"],
                 "prose_fact_id": r["id"],
                 "source": "extracted",
+                "source_type": "reported",
             }
         )
     if not out:
@@ -693,11 +701,60 @@ _COMMON = [
     "prose_fact_id",
     "mapping_id",
     "source",
+    "source_type",
     "_doc_rank",
     "_scale",
     "_miss",
     "_wrong_line",
 ]
+
+
+def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
+    """Rank a calculated statement quarter after the documents' prints when
+    every one of them disagrees with it.
+
+    A fourth quarter as the year less nine months is wrong when the year was
+    restated and its quarters were not (Apple's fiscal 2009 10-K/A, revenue
+    16.2 billion against the 9.9 billion printed; Uber's fourth quarter of
+    2020). A print within ``AGREES`` of it, prose included, lets it stand.
+    """
+    if "_calculated" not in rows.columns:
+        return rows
+    prints = rows.filter(
+        (pl.col("source") != "statement") & (pl.col("_wrong_line").fill_null(0) == 0)
+    ).select(*slot, pl.col("value").cast(pl.Float64).alias("_printed"))
+    if prints.is_empty():
+        return rows
+    calculated = (
+        rows.filter(pl.col("_calculated").fill_null(False))
+        .select(*slot, pl.col("value").cast(pl.Float64).alias("_calc"))
+        .unique(subset=slot)
+    )
+    verdict = (
+        calculated.join(prints, on=slot, how="inner")
+        .group_by(slot)
+        .agg(
+            (
+                (pl.col("_printed") - pl.col("_calc")).abs()
+                <= AGREES * pl.col("_printed").abs()
+            )
+            .any()
+            .alias("_agrees")
+        )
+    )
+    return (
+        rows.join(verdict, on=slot, how="left")
+        .with_columns(
+            pl.when(
+                pl.col("_calculated").fill_null(False)
+                & ~pl.col("_agrees").fill_null(True)
+            )
+            .then(SOURCE_RANK["contradicted"])
+            .otherwise(pl.col("_source_rank"))
+            .alias("_source_rank")
+        )
+        .drop("_agrees")
+    )
 
 
 #: The KPIs a company's income statement prints.
@@ -732,6 +789,10 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             with_anchor_checks(data, defs, tables).select(
                 *_COMMON,
+                pl.col("source")
+                .replace_strict(SOURCE_RANK, return_dtype=pl.Int32)
+                .alias("_source_rank"),
+                pl.lit(False).alias("_calculated"),
                 _from_statement().alias("_statement"),
                 pl.col("table_index").alias("_table"),
                 pl.col("row_index").alias("_row"),
@@ -743,8 +804,33 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             extracted.select(
                 *_COMMON,
+                pl.lit(SOURCE_RANK["extracted"]).alias("_source_rank"),
+                pl.lit(False).alias("_calculated"),
                 pl.lit(1).alias("_statement"),
                 pl.col("prose_fact_id").alias("_table"),
+                pl.lit(0).alias("_row"),
+                pl.lit(0).alias("_column"),
+            )
+        )
+    statements = statement_rows(data, defs)
+    if not statements.is_empty():
+        parts.append(
+            statements.with_columns(
+                pl.lit(None, dtype=pl.Int32).alias("document_id"),
+                pl.lit(None, dtype=pl.Int64).alias("document_cell_id"),
+                pl.lit(None, dtype=pl.Int32).alias("prose_fact_id"),
+                pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
+                pl.lit("statement").alias("source"),
+                pl.lit(0, dtype=pl.Int32).alias("_doc_rank"),
+                pl.lit(1.0).alias("_scale"),
+                pl.lit(0, dtype=pl.Int32).alias("_miss"),
+                pl.lit(0, dtype=pl.Int32).alias("_wrong_line"),
+            ).select(
+                *_COMMON,
+                "_source_rank",
+                "_calculated",
+                pl.lit(0).alias("_statement"),
+                pl.lit(0).alias("_table"),
                 pl.lit(0).alias("_row"),
                 pl.lit(0).alias("_column"),
             )
@@ -762,6 +848,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                     "prose_fact_id": pl.Int32,
                     "mapping_id": pl.Int32,
                     "_doc_rank": pl.Int32,
+                    "_source_rank": pl.Int32,
                     "_statement": pl.Int32,
                     "_table": pl.Int32,
                     "_row": pl.Int32,
@@ -773,9 +860,12 @@ def run(data: CompanyData) -> pl.DataFrame:
         how="vertical_relaxed",
     )
     slot = ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter", "period_months"]
+    rows = _contradicted_calculations(rows, slot)
     ranked = rows.sort(
         [
-            pl.col("source") != "table",
+            # The statement tables' figure, then a document table's print,
+            # then prose (.filed).
+            "_source_rank",
             # An anchor that matches XBRL beats one that does not, whichever
             # document printed it first (see with_anchor_checks).
             "_miss",
@@ -807,6 +897,17 @@ def run(data: CompanyData) -> pl.DataFrame:
             pl.coalesce(
                 pl.col("document_cell_id").cast(pl.String),
                 pl.col("prose_fact_id").cast(pl.String),
+                # A statement figure has no cell: its filing and period are
+                # its key.
+                pl.concat_str(
+                    [
+                        pl.col("source_url"),
+                        pl.col("fiscal_year").cast(pl.String),
+                        pl.col("fiscal_quarter").cast(pl.String),
+                        pl.col("period_months").cast(pl.String),
+                    ],
+                    separator="|",
+                ),
             ),
             pl.col("kpi"),
             pl.col("axis"),

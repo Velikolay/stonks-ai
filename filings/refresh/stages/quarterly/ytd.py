@@ -24,7 +24,8 @@ import polars as pl
 from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules.ids import abs_hash_expr
 from ...rules.periods import consecutive_quarters
-from .rows import SERIES, is_non_additive, is_per_share
+from ...rules.units import is_per_share
+from .rows import SERIES, is_non_additive
 
 DECIMAL = pl.Decimal(38, 10)
 
@@ -232,7 +233,7 @@ def discrete_quarters(
         .join(annual, on="fiscal_tag", how="left")
         .with_columns(
             is_non_additive().alias("is_non_additive"),
-            is_per_share(pl.col("unit")).alias("is_per_share"),
+            is_per_share().alias("is_per_share"),
         )
     )
     amounts = numbered(amounts)

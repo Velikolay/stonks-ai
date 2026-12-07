@@ -12,6 +12,7 @@ from enum import Enum
 import polars as pl
 
 from ..inputs import CompanyData
+from .units import is_per_share
 
 #: A fact's slot: two facts here that disagree on the value conflict.
 SLOT = (
@@ -178,6 +179,44 @@ def without_finer_cuts(facts: pl.DataFrame, dimensions: pl.DataFrame) -> pl.Data
     return counted.filter(~(dimensioned & finer)).drop("coordinates")
 
 
+def without_summed_per_share(facts: pl.DataFrame) -> pl.DataFrame:
+    """Drop an undimensioned per-share amount that is the sum of its members.
+
+    A face statement that prints earnings per share by class of stock has no
+    total: edgartools gives the line one anyway, the sum of the classes'
+    values, which is no per-share figure. Visa's fiscal 2014 second-quarter
+    10-Q reads 6.10 (Class A 2.52 + B 1.06 + C 2.52); Alphabet's 2016 10-Qs
+    24.08 (four members of 6.02 each). Such an amount, equal to the sum of at
+    least two members of the same filing, concept and period, is dropped; a
+    filing that tags its own total (one per-share figure beside a class split
+    that does not add up to it) keeps it. Per-share is read as the parser
+    reads it (``units.is_per_share``): by unit, else by concept name.
+    """
+    if facts.is_empty():
+        return facts
+    per_share = is_per_share()
+    slot = ["filing_id", "statement", "concept", "period_end", "period"]
+    dimensioned = pl.col("axis").fill_null("") != ""
+    sums = (
+        facts.filter(per_share & dimensioned)
+        .group_by(slot)
+        .agg(
+            pl.col("value").sum().alias("_members_sum"),
+            pl.len().alias("_members"),
+        )
+    )
+    if sums.is_empty():
+        return facts
+    joined = facts.join(sums, on=slot, how="left")
+    summed = (
+        per_share
+        & ~dimensioned
+        & (pl.col("_members") >= 2)
+        & ((pl.col("value") - pl.col("_members_sum")).abs() < 0.005)
+    ).fill_null(False)
+    return joined.filter(~summed).drop("_members_sum", "_members")
+
+
 class ConflictRule(Enum):
     """Which disagreements remove a slot's facts."""
 
@@ -196,12 +235,16 @@ def with_fact_overrides(data: CompanyData, include_clones: bool) -> pl.DataFrame
     same id. With ``include_clones``, each clone row adds a copy of its source
     fact: not abstract, outside the filing's tree, with the clone's own id.
     A fact filed under an axis total is first moved onto its real slice
-    (``on_real_slice``), and a finer cut beside its own slot is dropped
-    (``without_finer_cuts``); an override still matches the fact as filed.
+    (``on_real_slice``), a finer cut beside its own slot is dropped
+    (``without_finer_cuts``), and so is a per-share total edgartools summed
+    from share classes (``without_summed_per_share``); an override still
+    matches the fact as filed.
     """
     dimensions = data.table("financial_fact_dimensions")
-    facts = without_finer_cuts(
-        on_real_slice(data.table("financial_facts"), dimensions), dimensions
+    facts = without_summed_per_share(
+        without_finer_cuts(
+            on_real_slice(data.table("financial_facts"), dimensions), dimensions
+        )
     )
     overridden = data.table("financial_facts_overridden")
     rewrites = overridden.filter(pl.col("source_fact_id").is_null()).select(
