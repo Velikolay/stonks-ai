@@ -17,7 +17,7 @@ there, once. Paths are relative to the repository root.
 | `review-company` | Triage to specialists, the stop condition, the every-company sweep, reporting |
 | `fix-statements` | Procedure for `01`-`12`; references: reading the diagnostics, Balance Sheet, unlinked series, casebook |
 | `fix-segments` | Procedure for `13`-`16` and chart-audit; references: reading the diagnostics, chart-audit, casebook |
-| `fix-kpis` | Procedure for `17`, mapping, review, KPI stop condition |
+| `fix-kpis` | Procedure for `17`, mapping, review, KPI stop condition; references: bulk review, catalog building, casebook |
 | `improve-kpi-extraction` | The `kpi-eval` loop, splits, error names, examples, model comparisons |
 | `debug-pipeline-code` | Isolating the layer, code and parser bugs, snapshots, re-ingest |
 | `update-pipeline-skills` | This file |

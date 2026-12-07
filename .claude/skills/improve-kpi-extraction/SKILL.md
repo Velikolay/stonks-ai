@@ -212,7 +212,9 @@ baseline replayed entirely from the cache), counting a batch's requests
 before asking for it, fixing on dev with a fact-by-fact diff, scoring test
 once a round, catalog fixes by symptom, and counting test's errors by stage
 without reading them when dev fixes stop moving test.
-`scripts/eval_compare.py` does the comparisons (`totals`, `diff`, `split`,
+`scripts/whole_system.py` scores the tables and the model together on the
+golden documents (a fact counts when either holds it), from a production
+`kpi-eval --out` run. `scripts/eval_compare.py` does the comparisons (`totals`, `diff`, `split`,
 `stages`).
 
 ## Keep this skill current

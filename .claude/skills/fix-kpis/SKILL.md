@@ -105,6 +105,16 @@ the casebook says which.
 
 ## Reviewing proposed rows
 
+To review all of a company's facts at once (after onboarding's
+`kpi-propose`, after a change re-proposed them, or when asked to review a
+company's KPI pages), follow
+[references/bulk-review.md](references/bulk-review.md): re-propose,
+triage every fact against tables, statements and other documents
+(`scripts/review_facts.py`), group the claims, review them in parallel with
+a shared brief, apply, file a data issue for every problem, fix at the
+extractor first, then find the data gaps and score the whole system. What
+follows is how one fact is judged, which that procedure applies at scale.
+
 The model's facts are in `raw.kpi_prose_facts`, never edited. A fact is
 proposed until `review.kpi_fact_decisions` holds its decision; nothing
 rebuilds either table, so back them up with `make review-backup
