@@ -143,12 +143,12 @@ def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
             (pl.col("value") - pl.col("_nci")).alias("value"),
             # A restated quarter of the deduction makes the difference no
             # printed figure either, though the line itself was filed.
-            pl.col("_nci_calculated").alias("parts_calculated"),
+            (pl.col("calculated") | pl.col("_nci_calculated")).alias("calculated"),
             (pl.col("concept") + " less noncontrolling interests").alias("concept"),
         )
         .drop("_nci", "_nci_calculated")
     )
-    return pl.concat([parent, less], how="diagonal_relaxed")
+    return pl.concat([parent, less], how="vertical_relaxed")
 
 
 def _bound(lines: pl.DataFrame, defs: pl.DataFrame) -> pl.DataFrame:
@@ -200,12 +200,23 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         for r in bound.filter(pl.col("kpi") == REVENUE).iter_rows(named=True)
     }
 
-    def where(line: dict, form: str) -> str:
-        span = "FY" if line["period_months"] == 12 else f"Q{line['fiscal_quarter']}"
-        if line["calculated"]:
-            # No filing prints a calculated quarter: say how it was derived.
-            return f"{form} FY {line['fiscal_year']} less nine months ({span})"
-        return f"{form} {span} {line['fiscal_year']}"
+    def cite(line: dict, unit: str) -> str:
+        """The line's concept, where it was read and its amount."""
+        form = filings[line["filing_id"]]["form_type"]
+        quarter, year = line["fiscal_quarter"], line["fiscal_year"]
+        if line["period_months"] == 12:
+            where = f"{form} FY {year}"
+        elif not line["calculated"]:
+            where = f"{form} Q{quarter} {year}"
+        elif quarter == 4:
+            # No filing prints a calculated fourth quarter: say how it was
+            # derived.
+            where = f"{form} FY {year} less nine months (Q4)"
+        else:
+            # A quarter a later filing restated: the value is not the one
+            # this filing printed.
+            where = f"{form} Q{quarter} {year}, as restated"
+        return f"{line['concept']} | {where} | {_amount(line['value'], unit)}"
 
     out: list[dict] = []
     for line in bound.iter_rows(named=True):
@@ -213,26 +224,22 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         filing = filings.get(line["filing_id"])
         if filing is None or line["value"] is None:
             continue
-        lines_used = [line]
+        derived = line["calculated"]
         value = Decimal(str(line["value"]))
-        quote = (
-            f"{line['concept']} | {where(line, filing['form_type'])} | "
-            f"{_amount(value, unit)}"
-        )
         ratio = unit == SHARE_OF_REVENUE
         if ratio:
             base = revenue.get(tuple(line[k] for k in PERIOD))
             if kpi == REVENUE or base is None or not base["value"]:
                 continue
-            lines_used.append(base)
-            total = Decimal(str(base["value"]))
-            value = (value / total * 100).quantize(Decimal("0.01"))
-            quote = (
-                f"{line['concept']} | {where(line, filing['form_type'])} | "
-                f"{_amount(line['value'], 'usd')} / {base['concept']} "
-                f"{_amount(total, 'usd')} = {value}%"
+            if base["filing_id"] not in filings:
+                continue
+            derived = derived or base["calculated"]
+            value = (value / Decimal(str(base["value"])) * 100).quantize(
+                Decimal("0.01")
             )
-        derived = any(x["calculated"] or x.get("parts_calculated") for x in lines_used)
+            quote = f"{cite(line, 'usd')} / {cite(base, 'usd')} = {value}%"
+        else:
+            quote = cite(line, unit)
         if derived and unit == "usd_per_share":
             # A per-share fourth quarter as the year less nine months is no
             # figure (share counts differ by quarter): the release's print

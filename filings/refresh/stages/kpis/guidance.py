@@ -3,12 +3,12 @@
 Every guidance issue, one row per issue, so a target period keeps its
 revision history: the forecast columns of mapped tables ("Q4'21 Forecast",
 ``source`` ``table``) and the guidance read from prose: accepted
-``kpi_prose_facts`` and ``kpi_manual_facts``
-(``extracted``). A document's table issue stands for the same figure read
-from its prose. ``actual`` is the result the
-guidance aimed at: the KPI's quarterly or yearly value, which for a KPI the
-statement tables supply (revenue, EPS) is their figure. ``is_latest`` marks the last issue before that
-result was first published, or the last issue of all while no result exists.
+``kpi_prose_facts`` and ``kpi_manual_facts`` (``extracted``). A document's
+table issue stands for the same figure read from its prose. ``actual`` is
+the result the guidance aimed at: the KPI's quarterly or yearly value, which
+for a KPI the statement tables supply (revenue, EPS) is their figure.
+``is_latest`` marks the last issue before that result was first published,
+or the last issue of all while no result exists.
 """
 
 from __future__ import annotations

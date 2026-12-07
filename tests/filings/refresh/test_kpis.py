@@ -764,6 +764,90 @@ def test_net_income_is_the_parents_share():
     ]
 
 
+def test_a_statement_quote_says_how_the_quarter_was_read():
+    from filings.refresh.inputs import CompanyData
+    from filings.refresh.stages.kpis.statements import statement_rows
+
+    bound = {"category": "anchor", "aggregation": "flow"}
+    defs = frame(
+        "kpi_definitions",
+        [
+            {
+                **bound,
+                "kpi": "revenue",
+                "label": "Revenue",
+                "statement": "Income Statement",
+                "statement_label": "Revenue",
+            },
+            {
+                **bound,
+                "kpi": "gross_margin",
+                "label": "Gross Margin",
+                "unit": "percent",
+                "statement": "Income Statement",
+                "statement_label": "Gross Profit",
+            },
+        ],
+    )
+    data = CompanyData(1)
+    data.put(
+        "filings",
+        frame(
+            "filings",
+            [
+                {"id": 1, "form_type": "10-Q", "public_url": "https://sec.gov/1.htm"},
+                {"id": 2, "form_type": "10-K", "public_url": "https://sec.gov/2.htm"},
+            ],
+        ),
+    )
+
+    def line(id, label, quarter, value, filing, source_type=None):
+        return {
+            "id": id,
+            "concept": f"us-gaap:{label.replace(' ', '')}",
+            "normalized_label": label,
+            "fiscal_year": 2012,
+            "fiscal_quarter": quarter,
+            "filing_id": filing,
+            "value": value,
+            "source_type": source_type,
+        }
+
+    data.put(
+        "quarterly_financials",
+        frame(
+            "quarterly_financials",
+            [
+                line(1, "Revenue", 1, 1_000, 1),
+                # Next year's 10-Q restated the second quarter.
+                line(2, "Revenue", 2, 900, 1, "calculated"),
+                line(3, "Revenue", 4, 1_200, 2, "calculated"),
+                line(4, "Gross Profit", 1, 400, 1),
+            ],
+        ),
+    )
+    data.put(
+        "yearly_financials",
+        frame("yearly_financials", [line(5, "Revenue", None, 4_100, 2)]),
+    )
+    out = statement_rows(data, defs).sort("kpi", "fiscal_quarter", "period_months")
+    assert out["source_quote"].to_list() == [
+        "us-gaap:GrossProfit | 10-Q Q1 2012 | 400 / "
+        "us-gaap:Revenue | 10-Q Q1 2012 | 1,000 = 40.00%",
+        "us-gaap:Revenue | 10-Q Q1 2012 | 1,000",
+        "us-gaap:Revenue | 10-Q Q2 2012, as restated | 900",
+        "us-gaap:Revenue | 10-K FY 2012 less nine months (Q4) | 1,200",
+        "us-gaap:Revenue | 10-K FY 2012 | 4,100",
+    ]
+    assert out["source_type"].to_list() == [
+        "calculated",
+        "reported",
+        "calculated",
+        "calculated",
+        "reported",
+    ]
+
+
 def test_a_percent_cell_never_feeds_a_currency_kpi():
     cell = _cell(1, 10, "Revenues", "Q3'25", 100, fiscal="Q3 2025")
     cell["unit"] = "percent"

@@ -411,7 +411,9 @@ def off_statements(
 
 
 #: How far a print may sit from the statements' figure before it is another
-#: line: the refresh's ``WRONG_LINE_SHARE``.
+#: line, not the same one restated or rounded (Apple's fiscal 2008 revenue,
+#: restated by 13% in its 2009 10-K, is still its own; S&P Global's segment
+#: revenue at 75% of the company's is not).
 WRONG_LINE_SHARE = Decimal("0.2")
 #: Series key suffixes holding the quarters as the filings report them (no
 #: derived fourth quarter) and the years, at the year's last quarter, of the

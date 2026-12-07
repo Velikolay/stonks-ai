@@ -386,12 +386,12 @@ def with_unstated_scale(
     A table that prints no scale reads at scale 1. A KPI whose catalog row
     sets ``check_prints`` (the anchors: revenue, operating income, net
     income) has its statement figure among ``statements``
-    (:mod:`.statements`). When a document's unscaled three-month and
-    twelve-month cells of such KPIs, undimensioned, match those figures at exactly one of
-    thousands, millions or billions, every unscaled currency cell of that
-    document is read at that scale (Alphabet's and Moody's releases,
-    Walmart's). Which print is the value needs no check: the statement
-    figure takes its slot (:mod:`.statements`).
+    (:mod:`.statements`). When a document's unscaled, undimensioned cells
+    of such KPIs match those figures at exactly one of
+    :data:`UNSTATED_SCALES`, every unscaled currency cell of that document
+    is read at that scale (Alphabet's and Moody's releases, Walmart's).
+    Which print is the value needs no check: the statement figure takes its
+    slot.
     """
     keys = ["kpi", "fiscal_year", "fiscal_quarter", "period_months"]
     checked = defs.filter(pl.col("check_prints").fill_null(False))["kpi"].to_list()
