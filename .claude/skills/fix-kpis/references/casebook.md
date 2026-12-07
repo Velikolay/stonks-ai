@@ -6,7 +6,8 @@ task met something new (see `update-pipeline-skills`).
 
 Contents: [Tables that cannot be mapped](#tables-that-cannot-be-mapped) ·
 [Mappings that read the wrong row](#mappings-that-read-the-wrong-row) ·
-[Sources not stored](#sources-not-stored)
+[Sources not stored](#sources-not-stored) ·
+[Wrong proposals found in review](#wrong-proposals-found-in-review)
 
 ## Tables that cannot be mapped
 
@@ -16,7 +17,8 @@ until fixed.
 
 | What shows | Cause | Fix |
 | --- | --- | --- |
-| A table puts the segment or region in the row and the measure in the column header (GDV, transactions, cards; units beside revenue) | Mappings match `row_label` and path only, never the column header (Visa operating data 2008-2020, Mastercard operating performance, Apple supplement units, Moody's rated issuance beside revenue change) | Schema: a `column_pattern` on `kpi-mappings.csv`. Unlocks about 20 years of Visa and Mastercard splits |
+| A table puts the segment or region in the row and the measure in the column header (GDV, transactions, cards; units beside revenue) | Mappings match `row_label` and path only, never the column header (Visa operating data 2008-2020, Mastercard operating performance, Apple supplement units, Moody's rated issuance beside revenue change) | A mapping with `column_pattern` (mappings 334-360 for Visa's volume, payments volume and cards with credit/debit and regions; global 361-366 for reconciliations laid out across). Mastercard operating performance, Apple units and Moody's issuance are still to map |
+| A table's second block (the year under the quarters) reads the first column group as the company, or loses its measure names | The parser kept only the row naming a period in a header that starts mid-table, and dropped the rows under it (Moody's "MIS / MA / Eliminations / Consolidated" under "Year Ended", Visa's reconciliation measures under the twelve months) | Fixed in `cells._classify` (parser v14): header-like rows right under a mid-table period header are that header's too |
 | Every cell of a release table has no period | The period is only in the table title or lead-in: Tesla production and deliveries releases ("Q4 2020"), Costco's "16 Weeks" comparable sales, Microsoft's constant-currency reconciliation ("Percentage Change Y/Y" columns parsed as `change`), S&P Global's 10-Q billed issuance ("Three Months | 2026"; only its 10-K years are placed) | Parser: take the period from the title, the lead-in, or the release's own period |
 | A deck yields no `document_cells` | Laid-out text, not `<table>` (Tesla's update decks from Q3 2019) | Parser: a deck reader, or ingest the deck's PDF tables |
 | Year-to-date cells stored as quarters | "Two quarters ended", "Three Fiscal Quarters Ended" read as 3 months (Broadcom, about 8,000 cells; its mapped adjusted EBITDA loses Q3 FY2026) | Parser: read those headers as 6 and 9 months |
@@ -50,3 +52,32 @@ until fixed.
 | A 20-F filer's MD&A | Item 5, Operating and Financial Review | Read since December 2026 (`mdna.py`); ASML's integrated reports from about 2020 have no Item 5 heading and stay out |
 | Transcripts and data files on an IR site not on Q4's feed | A results page that links every quarter's files, or one URL per quarter | An `ir-sources.csv` row of kind `links` (pattern on the file URLs; Walmart, AMD) or `template` (`{year}`, `{quarter}`; Microsoft). Dry-run `ir.page_links` on the saved page first and check every file's type and period |
 | An IR site that refuses an identified client (Alphabet, Tesla, Broadcom, TSMC, ASML) | Cloudflare or Akamai | Nothing that poses as a browser. Check the feed path and the files' CDN host alone first: Costco's pages are walled and its feed is not. The `wayback` kind reads the Internet Archive's copies; its rows are commented out pending the owner's decision |
+
+## Wrong proposals found in review
+
+From the December 2026 review of Netflix, Visa, Uber and Walmart (about
+6,800 prose facts, 12% rejected). Counted by `review.kpi_fact_decisions`
+reason.
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| A company's old measure filed under its successor's key (Netflix's 2003-2010 "subscribers" as `paid_memberships`, `paid_net_additions`, `total_memberships`; paid net adds after 2018 as `total_net_additions`) | The key's era was only in its description, which the model ignores | `from_year`/`to_year` on the definition: a document is asked only about keys whose years include the year it reports on (or the year after the last), and a fact outside them is dropped (`in_years`, `KpiSpec.holds`) |
+| An unmarked growth rate in a call or prepared remarks is the constant-currency one (Uber's "Revenue was $3.2 billion, down 15%"; reported was 16%) | A preface states the basis once: "All comparisons are year over year and on a constant currency basis, unless otherwise noted" (Uber 2020-2026, Microsoft's CFO) | Fixed: `llm.preface_basis`; such a rate names the `organic_*` KPI and is not the reported one, unless its own sentence notes a basis |
+| Constant-currency guidance accepted as reported growth (Walmart FY2025-FY2027 sales guidance) | The basis closes the sentence after a comma and covers both figures: "net sales to increase 3.5% to 4.5% and operating income to grow 3.0% to 4.5%, in constant currency" | Fixed: a comma-set-off closing basis is every figure's (`_CLOSING`). A basis stated only in the next sentence ("..., all in constant currency") is still missed |
+| Visa's payments volume, total volume or cards a quarter late (82 facts) | Releases before about FY2017 print the quarter before the one they report on. The date is in the sentence ("for the three months ended June 30, 2015, on which fiscal fourth quarter service revenue is recognized, was 11% ... at $1.3 trillion") or in the list's lead-in ("as measured by business activity through June 30, 2009, include:") | Fixed for both: `dated_elsewhere` reads past a figure that names no other period, and dates a list item by its lead-in. 2008-2009 headline bullets that print no date stay a reviewer's call |
+| Every in-the-quarter figure of an IR document a quarter late | The Q4 Inc feed's `ReportDate` was a later release's (Visa's fiscal Q3 2008 to Q2 2009 reports) and no XBRL filing gives those quarters an end | Fixed: the quarter's end is estimated from the company's year ends (`FiscalCalendar.period_end_of`) and the document dated by the next EDGAR earnings release; `make documents-ingest SOURCES=ir` re-dates stored documents |
+| A global KPI duplicating a company series (Uber's MAPCs as `monthly_active_users`) | The global key's words name the company's own table KPI | A company row of the global key with an empty `quote_pattern` (table-only) |
+| Segment figures with no member (Walmart U.S., International, Sam's Club growth: 236 rejected as parts) | Prose facts carry `axis`/`member` but the model never assigns one | Open: the largest recall gain left for Walmart |
+| Adjusted EPS guidance as GAAP `eps_diluted` (Walmart from FY2019; Visa's calls from FY2024 Q3) | Calls say "EPS" for the adjusted figure the release labels | Open |
+| A margin "of Gross Bookings" as `non_gaap_operating_margin` (Uber 2026) | Another denominator | Open: a margin's denominator other than revenue is another basis |
+| Split-adjusted and as-filed EPS in one series (Netflix 2004, 2015, 2025) | First print wins | Open: a split adjustment in the KPI stage |
+
+## Segment figures from prose (2026-12-07)
+
+The model tier now proposes a segment's figure on the statements' member
+(Walmart U.S., Sam's Club, Uber's Mobility, Microsoft's Intelligent Cloud)
+instead of skipping it. Review such a fact as any other: the quote must
+name the segment, and the member must be the one the statements use.
+A KPI defined as one segment's measure already (SoFi's
+`technology_platform_accounts`) is the company series: reject a proposal
+that also puts it on that segment's member (reason `part`).

@@ -388,6 +388,11 @@ def _classify(rows: list[_Row]) -> None:
     for k in range(body_start):
         if _is_header_like(rows[k]):
             last_header = k
+    # A later header names its period in its first row; the rows right
+    # under it are that header's too ("Year Ended December 31, | 2021" over
+    # "MIS | MA | Eliminations | Consolidated", or over the measures of a
+    # reconciliation laid out across).
+    in_header = False
     for k, row in enumerate(rows):
         if not row.label and not row.texts:
             row.kind = "empty"
@@ -400,11 +405,14 @@ def _classify(rows: list[_Row]) -> None:
                 row.kind = "section"
         elif not row.texts:
             row.kind = "section" if row.label else "empty"
+            in_header = False
         elif _is_header_like(row):
             names_period = any(has_period_words(t) for t in row.texts.values())
-            row.kind = "header" if names_period else "empty"
+            row.kind = "header" if names_period or in_header else "empty"
+            in_header = row.kind == "header"
         else:
             row.kind = "body"
+            in_header = False
 
 
 def _filled(block: list[_Row], width: int, first: int) -> list[dict[int, str]]:

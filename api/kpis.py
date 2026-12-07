@@ -209,6 +209,42 @@ async def get_kpis(
     return [KpiSeries(**group) for group in series.values()]
 
 
+class StockSplit(BaseModel):
+    effective_date: str
+    #: new_shares for old_shares: 7 for 1, or 1 for 10 in a reverse split.
+    new_shares: int
+    old_shares: int
+    #: The fiscal period the split falls in; per-share figures from it on
+    #: are on the new share count, those before it as first printed.
+    fiscal_year: Optional[int]
+    fiscal_quarter: Optional[int]
+    source_url: str
+    source_quote: str
+    source_link: str
+
+
+@router.get("/splits", response_model=List[StockSplit])
+async def get_splits(
+    ticker: str = Query(..., description="Company ticker symbol"),
+) -> List[StockSplit]:
+    """The company's stock splits, for marking per-share charts."""
+    company_id = await _company_id(ticker)
+    assert filings_db is not None
+    return [
+        StockSplit(
+            effective_date=r["effective_date"].isoformat(),
+            new_shares=r["new_shares"],
+            old_shares=r["old_shares"],
+            fiscal_year=r["fiscal_year"],
+            fiscal_quarter=r["fiscal_quarter"],
+            source_url=r["source_url"],
+            source_quote=r["quote"],
+            source_link=source_link(r["source_url"], r["quote"]),
+        )
+        for r in await filings_db.kpis.get_splits(company_id)
+    ]
+
+
 @router.get("/guidance", response_model=List[GuidanceIssue])
 async def get_guidance(
     ticker: str = Query(..., description="Company ticker symbol"),

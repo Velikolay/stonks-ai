@@ -64,6 +64,7 @@ _SCHEMA = {
     "kpi_definitions": "config",
     "kpi_mappings": "config",
     "kpi_manual_facts": "config",
+    "stock_splits": "config",
     "kpi_prose_facts": "raw",
     "kpi_fact_decisions": "review",
     "kpi_facts_normalized": "derived",
@@ -168,6 +169,11 @@ def upgrade() -> None:
         sa.Column("description", sa.String(), nullable=True),
         *_timestamps(),
         sa.Column("quote_pattern", sa.String(), nullable=True),
+        # The fiscal years the KPI's key stands for, inclusive; blank is
+        # open. Netflix's subscribers end in 2011, when paid memberships
+        # begin: a figure outside them is another key's.
+        sa.Column("from_year", sa.Integer(), nullable=True),
+        sa.Column("to_year", sa.Integer(), nullable=True),
         sa.PrimaryKeyConstraint("company_id", "kpi"),
         sa.ForeignKeyConstraint(
             ["company_id"], ["core.companies.id"], name="fk_kpi_definitions_company_id"
@@ -201,6 +207,7 @@ def upgrade() -> None:
         sa.Column("description", sa.String(), nullable=True),
         *_timestamps(),
         sa.Column("column_kind", sa.String(), nullable=False, server_default="period"),
+        sa.Column("column_pattern", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
             ["company_id"], ["core.companies.id"], name="fk_kpi_mappings_company_id"
@@ -314,6 +321,26 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "kind IN ('actual', 'guidance')", name="ck_kpi_manual_facts_kind"
+        ),
+        schema="config",
+    )
+
+    # A stock split, so per-share charts can mark where the share count
+    # changed: every per-share figure stays as first printed.
+    op.create_table(
+        "stock_splits",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("effective_date", sa.Date(), nullable=False),
+        # new_shares for old_shares: 7 for 1, or 1 for 10 for a reverse split.
+        sa.Column("new_shares", sa.Integer(), nullable=False),
+        sa.Column("old_shares", sa.Integer(), nullable=False),
+        sa.Column("source_url", sa.String(), nullable=False),
+        sa.Column("quote", sa.String(), nullable=False),
+        *_timestamps(),
+        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["company_id"], ["core.companies.id"], name="fk_stock_splits_company_id"
         ),
         schema="config",
     )
@@ -438,6 +465,7 @@ def downgrade() -> None:
             f"ON {_SCHEMA[table]}.{table}"
         )
     for table in (
+        "stock_splits",
         "kpi_manual_facts",
         "kpi_fact_decisions",
         "kpi_prose_facts",

@@ -55,6 +55,7 @@ from filings.kpis.proposals import (
     Series,
     candidates,
 )
+from filings.kpis.segments import segments_of
 from filings.refresh.io import db
 from filings.refresh.stages.kpis.calendar import PERIODIC_FORMS
 
@@ -79,7 +80,8 @@ async def table_values(
     rows = await conn.fetch(
         "SELECT kpi, fiscal_year, fiscal_quarter, period_months, value "
         "FROM derived.kpi_facts_normalized WHERE company_id = $1 AND NOT is_duplicate "
-        "AND source = 'table'",
+        # The company's own figures: a segment's row is not the KPI's total.
+        "AND source = 'table' AND axis = ''",
         company_id,
     )
     out = {}
@@ -181,7 +183,8 @@ async def specs_of(
     """
     defs = await conn.fetch(
         "SELECT DISTINCT ON (kpi) kpi, label, unit, aggregation, description, "
-        "quote_pattern FROM config.kpi_definitions WHERE company_id IN (0, $1) "
+        "quote_pattern, from_year, to_year FROM config.kpi_definitions "
+        "WHERE company_id IN (0, $1) "
         "ORDER BY kpi, company_id DESC",
         company_id,
     )
@@ -193,6 +196,8 @@ async def specs_of(
             r["aggregation"],
             r["description"] or "",
             r["quote_pattern"] or "",
+            from_year=r["from_year"],
+            to_year=r["to_year"],
         )
         for r in defs
         if r["quote_pattern"]
@@ -241,8 +246,8 @@ def _row(
     return {
         "company_id": company_id,
         "kpi": p.kpi,
-        "axis": "",
-        "member": "",
+        "axis": p.axis,
+        "member": p.member,
         "kind": p.kind,
         "fiscal_year": p.fiscal_year,
         # A half is the six months closing Q2 or Q4.
@@ -263,6 +268,9 @@ def _slot(row: dict[str, Any]) -> tuple:
     return (
         int(row["company_id"]),
         row["kpi"],
+        # A segment's figure is its own slot beside the company's.
+        row.get("axis") or "",
+        row.get("member") or "",
         row["kind"],
         int(row["fiscal_year"]),
         int(row["fiscal_quarter"]) if row.get("fiscal_quarter") else None,
@@ -280,8 +288,9 @@ def _print_rows(rows: Sequence[dict[str, Any]]) -> None:
             else f" Q{r['fiscal_quarter']}" if r["fiscal_quarter"] else ""
         )
         amount = f"{r['low']}..{r['high']}" if r["low"] is not None else str(r["value"])
+        cut = f" [{r['member']}]" if r.get("member") else ""
         print(
-            f"  [{r['status']}] {r['kind']:8} {r['kpi']:28} {period:10} "
+            f"  {r['kind']:8} {r['kpi'] + cut:28} {period:10} "
             f"{amount}\n      \"{r['quote']}\"\n      {r['source_url']}"
         )
 
@@ -310,7 +319,7 @@ async def run(args: argparse.Namespace) -> int:
         manual = {
             _slot(dict(r))
             for r in await conn.fetch(
-                "SELECT company_id, kpi, kind, fiscal_year, fiscal_quarter, "
+                "SELECT company_id, kpi, axis, member, kind, fiscal_year, fiscal_quarter, "
                 "period_months, issued_date, source_url "
                 "FROM config.kpi_manual_facts WHERE company_id = ANY($1::int[])",
                 companies,
@@ -329,6 +338,7 @@ async def run(args: argparse.Namespace) -> int:
             quarters = table_results(known)
             forecasts = await table_forecasts(conn, company_id)
             series = await series_of(conn, company_id)
+            segments = await segments_of(conn, company_id)
             documents = await conn.fetch(
                 "SELECT id, url, sha256, content_type, document_type, published_date, "
                 "fiscal_year, fiscal_quarter FROM docs.source_documents "
@@ -377,6 +387,7 @@ async def run(args: argparse.Namespace) -> int:
                         printed=known.keys(),
                         forecast=forecasts.get(doc["url"], frozenset()),
                         verify_ask=verify_ask,
+                        segments=segments,
                     )
                 return found, tally
 

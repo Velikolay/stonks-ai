@@ -875,10 +875,11 @@ make diagnose COMPANY_IDS=7 FILES=17
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
 | `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
-| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`). Company 0 is global |
-| `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path or document type) to KPI, cut, scale, sign, period bounds |
+| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there). Company 0 is global |
+| `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own |
 | `kpi-manual-facts.csv` | `migrations/data/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
+| `stock-splits.csv` | `migrations/data/` | Each stock split with the document that announced it. Per-share figures stay as first printed; `GET /kpis/splits` places each split in the company's fiscal calendar, and the UI draws it as a dashed line on per-share charts |
 | `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
 | `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters, halves and years by aggregation |
 | `kpi_guidance` | [stages/kpis/guidance.py](filings/refresh/stages/kpis/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
@@ -926,7 +927,13 @@ period its URL or link text prints ("FY27 Q3", "2Q26") or by a sibling
 file in its folder (Walmart's and AMD's quarterly results pages); `template`
 is a URL per fiscal quarter (Microsoft's investor metrics and call
 transcript pages, from FY2023 and FY2022); `page` is one fixed document.
-Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
+A report is dated by the first EDGAR earnings release within 100 days
+after its fiscal quarter's end, not by the feed: Q4 Inc dated Visa's
+fiscal 2008-2009 reports one release late. A quarter before the first XBRL
+filing takes its end from the company's year ends
+(`FiscalCalendar.period_end_of`). A listed EDGAR document filed under a
+CIK that is not one of the company's is skipped (`ir.edgar_filer`): S&P
+Global's feed lists IHS Markit's own releases. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
 their results come from EDGAR only. `wayback` (reading a walled site's
 files from the Internet Archive) exists in code, and its rows for
 Alphabet, TSMC and ASML are commented out until the owner decides to use it.
@@ -993,7 +1000,10 @@ quarters. A prose or manual fact states its span in `period_months`: 6 with
 `fiscal_quarter` 2 is the first half and with 4 the second (Netflix's hours
 viewed, quoted in its letters from its engagement report). Such a series
 lands in `half_yearly_kpis`, and a flow's year is the sum of its halves. A
-series with any three-month figure is quarterly and gets no half rows.
+year with a three-month figure, or next to one, is quarterly and gets no half rows,
+so a series can change cadence: Netflix's hours viewed are quarterly in its
+2011-2015 letters, absent from 2016 to 2022 (only a per-day floor in the
+10-K boilerplate), and half-yearly from the 2023 engagement report.
 
 **The global catalog.** Company 0's rows apply to every filer, so a
 measure most companies print belongs there, not in a company's rows: the
@@ -1039,7 +1049,14 @@ less the noncontrolling interests' line, since filers that print both put
 `ProfitLoss` on the statement's "Net Income" line (S&P Global's second
 quarter of 2025: 1,160 less 88 is its 1,072 million). `17` lists anchors
 that still miss; one means a column was placed in the wrong period or read
-at the wrong scale, and every KPI from the same table is suspect.
+at the wrong scale, and every KPI from the same table is suspect. Within one
+document the income statement's print of revenue, operating income, net
+income or diluted EPS beats a summary table's, which can be non-GAAP without
+saying so and has no XBRL to check before a company's first tagged filing
+(Avago's fiscal 2009 "Financial Results": net income 147 against the
+statement's loss of 44). Revenue is total revenues: Walmart's and Costco's
+own `revenue` rows leave net sales out of the quote pattern, and Walmart's
+fiscal 2007-2011 totals come from its net sales and membership income rows.
 
 **The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
@@ -1070,6 +1087,38 @@ in a colon, with no paragraph between ("Operating Margin 37% to 39%" under
 "2024 Outlook"; `outlook_line` in [llm.py](filings/kpis/llm.py)), and
 grounding accepts it where the document prints it that way. A
 reconciliation of the outlook is not one.
+
+A key with `from_year`/`to_year` is asked about only in documents that
+report on those years or the year after, and a fact for a year outside
+them is dropped. A preface such as "All comparisons are year over year
+and on a constant currency basis, unless otherwise noted" (Uber's remarks,
+Microsoft's calls) puts every later rate that notes no basis of its own on
+constant currency (`preface_basis` in [llm.py](filings/kpis/llm.py)).
+
+**Segments.** A company whose statements report segments or regions
+(revenue members on Business Segment, Geographical or Product that also
+carry operating income, or members its KPI tables already hold; at most
+15, bookkeeping members such as Corporate or Eliminations left out:
+[segments.py](filings/kpis/segments.py)) gets them listed in its prompt,
+and the model answers a `segment` beside the KPI: "" for the company, else
+one of the list, exactly. A figure under a listed segment's heading or
+naming one is that segment's (Walmart U.S. comparable sales, Uber's
+Mobility gross bookings) and is stored on `kpi_prose_facts.axis/member`,
+the statements' own member labels, so prose and table splits share a
+series. A KPI that names its own product (Microsoft's Azure revenue
+growth) keeps that figure for the company under a segment heading. A
+segment fact must have its segment named in the sentence, heading,
+paragraph label or parent bullet (`segment_unnamed` in
+[clauses.py](filings/kpis/clauses.py)), the verifier's subject must name
+it, and the company-series checks (`off_anchor`, the table drops) do not
+apply to it. Where a table already prints a KPI's company figure, a
+sentence that names a listed segment is still shown for that KPI.
+`KPI_LLM_SEGMENTS=0` turns it off; prompts are then those of before.
+Measured on dev (2026-12-07): 58 of 107 labelled segment facts found
+model-only, 63 in production, 0 and 2 wrong; company wrong facts fell
+108 to 90 and 67 to 48. On test company recall fell 0.7 and 1.4 points
+(skips, one fact moved to a segment) while wrong facts fell 39 to 29 and
+21 to 12.
 
 Every proposal then passes the checks in
 [proposals.py](filings/kpis/proposals.py), all deterministic: the number is

@@ -182,10 +182,26 @@ def period_problem(
 #: "for the three months ended September 30, 2015": a quarter the sentence
 #: names by its last day.
 _QUARTER_ENDED = re.compile(
-    r"\b(?:three[ -]months?|quarter|fiscal quarter)\s+ended,?\s+"
+    r"\b(?:three[ -]months?|quarter|fiscal quarter)\s+end(?:ed|ing),?\s+"
     r"(?P<date>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
     r"\s+\d{1,2},?\s+\d{4})",
     re.I,
+)
+
+
+#: A list's lead-in that dates every figure under it: "Visa Inc.'s
+#: operational performance highlights for the fiscal fourth quarter, as
+#: measured by business activity through June 30, 2009, include:".
+_MEASURED_THROUGH = re.compile(
+    r"\bas measured by\s+(?:business activity\s+)?(?:through\s+)?"
+    r"(?P<date>(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s+\d{1,2},?\s+\d{4})",
+    re.I,
+)
+#: Words between a dated clause and the figure that name another period.
+_ANOTHER_PERIOD = re.compile(
+    r"\bQ[1-4]\b|\b(?:19|20)\d\d\b|"
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}\b"
 )
 
 
@@ -201,7 +217,10 @@ def _parse_day(text: str) -> Optional[date]:
 
 
 def dated_elsewhere(
-    calendar: Optional[FiscalCalendar], proposal: llm.Proposal, spec: llm.KpiSpec
+    calendar: Optional[FiscalCalendar],
+    proposal: llm.Proposal,
+    spec: llm.KpiSpec,
+    lead: str = "",
 ) -> Optional[str]:
     """Why a quarter's result is another quarter's, or None.
 
@@ -209,23 +228,37 @@ def dated_elsewhere(
     2015, on which fiscal first quarter service revenue is recognized, was
     12%": the sentence dates its figure to the quarter ended that day, Visa's
     fiscal 2015 Q4, not the quarter the release reports on. Read only when
-    the sentence names one such day, before the figure, with no other number
-    between them.
+    the sentence names one such day, before the figure, with no words
+    between them that name another period ("was 11% over the prior year at
+    $1.3 trillion" keeps the day's). A bullet whose sentence names no day
+    takes the one its list's ``lead`` states ("as measured by business
+    activity through June 30, 2009, include:").
     """
     if calendar is None or proposal.kind != "actual" or not proposal.fiscal_quarter:
         return None
     found = list(_QUARTER_ENDED.finditer(proposal.quote))
     days = {m.group("date") for m in found}
-    if len(days) != 1:
-        return None
-    match = found[-1]
-    at = clauses.number_at(proposal, spec)
-    if at is None or at < match.end():
-        return None
-    between = proposal.quote[match.end() : at]
-    if re.search(r"\d", between):
-        return None
-    day = _parse_day(match.group("date"))
+    if not days and lead and not _ANOTHER_PERIOD.search(proposal.quote):
+        # A sentence that prints a date of its own ("for the three months
+        # ending September 30, 2009", "for the 12 months ended") is not
+        # dated by its list's lead-in.
+        dated = list(_MEASURED_THROUGH.finditer(lead)) or list(
+            _QUARTER_ENDED.finditer(lead)
+        )
+        if len({m.group("date") for m in dated}) != 1:
+            return None
+        day = _parse_day(dated[-1].group("date"))
+    else:
+        if len(days) != 1:
+            return None
+        match = found[-1]
+        at = clauses.number_at(proposal, spec)
+        if at is None or at < match.end():
+            return None
+        between = proposal.quote[match.end() : at]
+        if _ANOTHER_PERIOD.search(between):
+            return None
+        day = _parse_day(match.group("date"))
     placed = calendar.period_of(day) if day else None
     if placed is None or tuple(placed) == (
         proposal.fiscal_year,
@@ -463,10 +496,15 @@ def check(
         value = -value if value is not None and value > 0 else value
         if low is not None and high is not None and low > 0:
             low, high = -high, -low
+    # The series are the company's own: a segment's figure is a part of it.
     why = (
-        implausible(proposal, value, spec, series or {})
-        or off_statements(proposal, value, series or {})
-        or off_anchor(proposal, value, series or {})
+        None
+        if proposal.member
+        else (
+            implausible(proposal, value, spec, series or {})
+            or off_statements(proposal, value, series or {})
+            or off_anchor(proposal, value, series or {})
+        )
     )
     if why is not None:
         return Candidate(proposal, None, None, None, why)
@@ -499,15 +537,42 @@ def _sentence_problem(
     if proposal.kind == "actual" and clauses.bare_row(proposal.quote):
         return "quote is a table's row"
     where = clauses.setting(full_text, proposal.quote)
-    if not llm.names_kpi(spec, proposal.quote, where.section):
+    if not llm.names_kpi(spec, proposal.quote, where.section, where.currency):
         return f"quote does not name the KPI ({spec.pattern})"
+    if not spec.holds(proposal.fiscal_year):
+        return (
+            f"fiscal {proposal.fiscal_year} is outside the KPI's years "
+            f"({spec.from_year or ''}-{spec.to_year or ''})"
+        )
     return (
         period_problem(calendar, proposal, published)
-        or dated_elsewhere(calendar, proposal, spec)
+        or dated_elsewhere(calendar, proposal, spec, _lead_of(full_text, proposal))
         or calendar_year(calendar, proposal)
         or clauses.half_not_stated(proposal, full_text)
         or clauses.problem(proposal, spec, company, others, where)
     )
+
+
+def in_years(specs: Sequence[llm.KpiSpec], year: int) -> list[llm.KpiSpec]:
+    """The KPIs a document that reports on fiscal ``year`` is asked about.
+
+    A key bounded by years is shown from its first year to the year after
+    its last, which reprints the last as a comparative: Netflix's 2005
+    release counts subscribers, which only ``subscribers`` stands for, and
+    asking it about paid memberships filed its counts there.
+    """
+    return [
+        spec
+        for spec in specs
+        if (spec.from_year is None or year >= spec.from_year)
+        and (spec.to_year is None or year <= spec.to_year + 1)
+    ]
+
+
+def _lead_of(full_text: str, proposal: llm.Proposal) -> str:
+    """The lead-in of the list a quote is an item of, or ""."""
+    at = full_text.find(proposal.quote)
+    return llm.lead_in(full_text, at) if at >= 0 else ""
 
 
 def with_prior() -> bool:
@@ -534,6 +599,7 @@ def candidates(
     printed: Collection[tuple[str, int, Optional[int]]] = frozenset(),
     forecast: Collection[tuple[str, int, Optional[int]]] = frozenset(),
     verify_ask: Optional[llm.Ask] = None,
+    segments: Sequence[llm.Segment] = (),
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 
@@ -554,6 +620,7 @@ def candidates(
     """
     asking = verifier.enabled() if verify is None else verify
     reported = reported_period(calendar, published)
+    specs = in_years(specs, reported[0] if reported else published.year)
     covered = covered_kpis(calendar, published, table_results)
     document_period = (
         f"fiscal {reported[0]} Q{reported[1]}, the quarter ended "
@@ -585,6 +652,7 @@ def candidates(
         stats,
         covered,
         prior,
+        segments,
     )
     printed_as = printed_names(full_text, aliases)
     names = " ".join([company, *aliases, *printed_as])
@@ -593,9 +661,14 @@ def candidates(
     for p in proposals:
         spec = by_kpi[p.kpi]
         candidate = check(p, spec, full_text, published, calendar, series, names, specs)
-        if candidate.dropped is None and (
-            (p.kind == "actual" and p.kpi in covered)
-            or printed_by_table(p, printed, forecast, spec.aggregation == "stock")
+        if (
+            candidate.dropped is None
+            # The tables' keys are the company's figures, not a segment's.
+            and not p.member
+            and (
+                (p.kind == "actual" and p.kpi in covered)
+                or printed_by_table(p, printed, forecast, spec.aggregation == "stock")
+            )
         ):
             candidate = Candidate(p, None, None, None, TABLE_PRINTS)
         if candidate.dropped is None and spec.aggregation == "flow":
@@ -676,7 +749,14 @@ def without_coarser_prints(out: list[Candidate]) -> list[Candidate]:
     for c in out:
         if c.dropped is None and c.value is not None:
             p = c.proposal
-            key = (p.kpi, p.kind, p.fiscal_year, p.fiscal_quarter, p.fiscal_half)
+            key = (
+                p.kpi,
+                p.member,
+                p.kind,
+                p.fiscal_year,
+                p.fiscal_quarter,
+                p.fiscal_half,
+            )
             slots.setdefault(key, []).append(c)
     coarse: dict[int, Decimal] = {}
     for group in slots.values():

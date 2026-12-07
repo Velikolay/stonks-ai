@@ -157,6 +157,20 @@ def test_a_quarter_before_the_filings_of_a_month_end_year_closes_on_a_month_end(
     assert _calendar(NVIDIA_FILINGS).period_end_of(2020, 2) == date(2019, 7, 26)
 
 
+def test_a_quarter_before_every_filing_is_estimated_from_the_year_ends():
+    from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+
+    # Visa: a September year end, filings from fiscal 2009 only.
+    cal = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2009, 9, 30), 2009, 4),
+            FilingPeriod(2, "10-K", date(2010, 9, 30), 2010, 4),
+        ]
+    )
+    assert cal.period_end_of(2008, 3) == date(2008, 6, 30)
+    assert cal.period_end_of(2006, 1) == date(2005, 12, 31)
+
+
 def test_resolve_needs_a_span_except_for_a_stock():
     cal = _calendar(CALENDAR_FILINGS)
     assert resolve(cal, date(2025, 9, 30), None, None, stock=False) is None
@@ -581,6 +595,24 @@ def test_an_unstated_scale_is_read_from_the_anchor_that_matches_xbrl():
     }
 
 
+def test_the_income_statement_wins_over_a_summary_table_in_one_document():
+    # Avago's fiscal 2009 release: a "Financial Results" summary (non-GAAP,
+    # without saying so) before the statement of operations, and no XBRL yet.
+    summary = _cell(1, 10, "Revenue", "Q3'25", 9_100, fiscal="Q3 2025", scale=1_000_000)
+    summary["table_title"] = "Fiscal Year 2025 Financial Results"
+    statement = _cell(
+        2, 10, "Revenue", "Q3'25", 8_900, fiscal="Q3 2025", scale=1_000_000
+    )
+    statement.update(
+        table_index=4, table_title="CONDENSED CONSOLIDATED STATEMENTS OF OPERATIONS"
+    )
+    data = _data([summary, statement])
+    data.put("kpi_definitions", frame("kpi_definitions", ANCHOR_DEFS))
+    data.put("kpi_mappings", frame("kpi_mappings", ANCHOR_MAPPINGS))
+    out = normalized.run(data).filter(~pl.col("is_duplicate"))
+    assert out["value"].to_list() == [Decimal(8_900_000_000)]
+
+
 def test_the_anchor_that_matches_xbrl_wins_inside_one_document():
     out = _anchored(
         [
@@ -748,6 +780,18 @@ def test_a_quarterly_series_with_a_six_month_column_has_no_halves():
     assert periods.run_half_yearly(data).is_empty()
 
 
+def test_a_series_quarterly_years_ago_keeps_its_later_halves():
+    # Netflix's hours viewed: quarterly in the 2015 letters, half-yearly from
+    # the 2023 engagement report.
+    quarter = {**_half(1, 2015, 3, 10), "period_months": 3}
+    data = _data([], extracted=[quarter, _half(2, 2023, 4, 90), _half(3, 2024, 2, 94)])
+    data.put("kpi_definitions", frame("kpi_definitions", HOURS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    assert periods.run_quarterly(data)["fiscal_year"].to_list() == [2015]
+    halves = periods.run_half_yearly(data)
+    assert halves.select("fiscal_year", "fiscal_half").rows() == [(2023, 2), (2024, 1)]
+
+
 def test_a_missing_first_half_is_the_year_less_the_second():
     full = {**_half(3, 2023, 4, 183), "period_months": 12}
     data = _data([], extracted=[_half(2, 2023, 4, 90), full])
@@ -806,6 +850,67 @@ def test_a_yoy_mapping_reads_change_columns_and_no_other_mapping_does():
     )
     out = normalized.run(data)
     assert out.select("kpi", "value").rows() == [("paid_clicks_growth", Decimal(31))]
+
+
+def test_a_column_pattern_reads_the_measure_a_column_header_names():
+    # Visa's operating data: the region in the row, the measure in the column.
+    header = "For the 3 Months Ended September 30, 2025 | {}"
+
+    def cell(id, label, measure, value):
+        return _cell(id, 10, label, header.format(measure), value, fiscal="Q3 2025")
+
+    volume = cell(1, "Visa Inc.", "Total Volume ($ billions)", 3500)
+    cards = cell(2, "Visa Inc.", "Cards (millions)", 4900)
+    growth = cell(3, "Visa Inc.", "Growth (Nominal USD)", 8)
+    other = cell(4, "Free cash flow", "Total Volume", 70)
+    defs = [
+        *DEFINITIONS,
+        *(
+            {
+                "company_id": 1,
+                "kpi": kpi,
+                "label": kpi,
+                "category": "operating",
+                "unit": "count",
+                "aggregation": "flow",
+            }
+            for kpi in ("total_volume", "cards")
+        ),
+    ]
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_cells=[volume, cards, growth, other],
+        kpi_definitions=defs,
+        kpi_mappings=[
+            *MAPPINGS,
+            {
+                "id": 4,
+                "company_id": 1,
+                "kpi": "total_volume",
+                "row_pattern": r"visa inc\.",
+                "column_pattern": r"\| total volume",
+                "weight": 1,
+            },
+            {
+                "id": 5,
+                "company_id": 1,
+                "kpi": "cards",
+                "row_pattern": r"visa inc\.",
+                "column_pattern": r"\| cards",
+                "weight": 1,
+            },
+        ],
+        kpi_prose_facts=[],
+    )
+    out = normalized.run(data).sort("kpi")
+    # The growth column matches neither; the free cash flow row keeps its
+    # own mapping whatever its column says.
+    assert out.select("kpi", "value").rows() == [
+        ("cards", Decimal(4900)),
+        ("free_cash_flow", Decimal(70)),
+        ("total_volume", Decimal(3500)),
+    ]
 
 
 def test_a_failing_kpi_stage_skips_its_group_and_never_the_statements():

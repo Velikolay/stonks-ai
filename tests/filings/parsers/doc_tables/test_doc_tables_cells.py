@@ -117,6 +117,27 @@ def test_a_new_header_block_inside_the_table():
     assert (second.period_end, second.period_months) == (date(2026, 6, 30), 6)
 
 
+def test_a_new_header_block_keeps_the_rows_under_its_period():
+    # Moody's segment table: the year block's segment row names no period,
+    # and is still part of that block's header.
+    html = """
+    <table>
+    <tr><td></td><td colspan=2>Three Months Ended December 31, 2021</td></tr>
+    <tr><td></td><td>MIS</td><td>Consolidated</td></tr>
+    <tr><td>Adjusted Operating Income</td><td>489</td><td>589</td></tr>
+    <tr><td></td><td colspan=2>Year Ended December 31, 2021</td></tr>
+    <tr><td></td><td>MIS</td><td>Consolidated</td></tr>
+    <tr><td>Adjusted Operating Income</td><td>2,474</td><td>3,101</td></tr>
+    </table>"""
+    headers = [(c.column_header, c.period_months, c.value) for c in _cells(html)]
+    assert [(h.split(" | ")[-1], m, v) for h, m, v in headers] == [
+        ("MIS", 3, Decimal(489)),
+        ("Consolidated", 3, Decimal(589)),
+        ("MIS", 12, Decimal(2474)),
+        ("Consolidated", 12, Decimal(3101)),
+    ]
+
+
 def test_periods_printed_as_rows():
     html = """
     <table>

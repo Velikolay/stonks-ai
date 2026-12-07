@@ -701,3 +701,66 @@ def test_a_kpi_named_after_the_company_keeps_the_name():
     # Another of the company's lines is still another measure.
     other = _answer(subject="Acme Cloud revenue growth", timing="forecast")
     assert verify.objection(other, fact, cloud_margin, company="ACME CORP")
+
+
+COMP = llm.KpiSpec(
+    "comparable_sales_growth",
+    "Comparable Sales Growth",
+    "percent",
+    "rate",
+    pattern=r"comp(?:arable)? sales",
+)
+
+
+def test_a_segments_name_is_taken_out_of_the_subject():
+    assert (
+        verify._without_segment(
+            "comparable sales of the Walmart U.S. segment", "Walmart U.S."
+        )
+        == "comparable sales"
+    )
+    assert (
+        verify._without_segment("Mobility Gross Bookings", "Mobility")
+        == "Gross Bookings"
+    )
+    assert verify._without_segment("Sam’s Club comparable sales", "Sam's Club") == (
+        "comparable sales"
+    )
+    assert verify._without_segment("Walmart comparable sales", "Walmart U.S.") is None
+    assert verify._without_segment("Mobilityx revenue", "Mobility") is None
+
+
+def test_a_segments_figure_must_be_described_as_that_segments():
+    quote = "Walmart U.S. comparable sales grew 4.1%."
+    fact = _fact(quote, "4.1", "units")
+    fact = llm.Proposal(
+        "comparable_sales_growth",
+        *[
+            getattr(fact, f)
+            for f in (
+                "kind",
+                "fiscal_year",
+                "fiscal_quarter",
+                "fiscal_half",
+                "value",
+                "low",
+                "high",
+                "scale",
+                "quote",
+            )
+        ],
+        axis="Business Segment",
+        member="Walmart U.S.",
+    )
+    company = "Walmart WMT"
+
+    def why(subject):
+        return verify.objection(_answer(subject=subject), fact, COMP, company)
+
+    # The company's name is part of the segment's: it is found first.
+    assert why("comparable sales of the Walmart U.S. segment") is None
+    assert why("Walmart U.S. comparable sales") is None
+    assert why("Walmart comparable sales").startswith("not Walmart U.S.")
+    assert why("Sam's Club comparable sales").startswith("not Walmart U.S.")
+    # The rest is judged as the company's would be.
+    assert why("Walmart U.S. operating income") is not None

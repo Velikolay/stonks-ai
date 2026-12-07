@@ -1981,3 +1981,175 @@ def test_a_number_after_an_opening_word_is_a_count_not_a_name():
 
     text = "About 365 customers"
     assert _qualifier(text, text.index("customers"), frozenset()) is None
+
+
+def test_a_constant_currency_preface_sets_the_basis_of_unmarked_rates():
+    from filings.kpis.clauses import Setting, setting
+
+    text = (
+        "Kestrel Labs Q2 Remarks. All growth rates reflect YoY growth and are on a "
+        "constant-currency basis, unless otherwise noted. Revenue was $4.1 "
+        "billion, down 12%. Orders grew 8% on a reported basis. Revenue grew 9%, "
+        "or 11% in constant currency."
+    )
+    unmarked = "Revenue was $4.1 billion, down 12%."
+    where = setting(text, unmarked)
+    assert where.currency == "organic"
+    fact = _fact(unmarked, "-12", scale="units")
+    # The unmarked decline is the constant-currency one, not the reported one.
+    assert "constant-currency" in problem(fact, GROWTH, "Kestrel", [ORGANIC], where)
+    assert problem(fact, ORGANIC, "Kestrel", [GROWTH], where) is None
+    # A sentence that notes a basis for one of its figures notes the other's.
+    noted = "Revenue grew 9%, or 11% in constant currency."
+    noted_where = setting(text, noted)
+    assert (
+        problem(
+            _fact(noted, "9", scale="units"), GROWTH, "Kestrel", [ORGANIC], noted_where
+        )
+        is None
+    )
+    # Without the preface the unmarked rate is reported.
+    assert problem(fact, GROWTH, "Kestrel", [ORGANIC], Setting()) is None
+
+
+def test_a_basis_set_off_at_the_sentence_end_is_every_figures():
+    quote = (
+        "Looking ahead, the Company expects net sales to increase 2.5% to 3.5% and "
+        "operating income to grow 4.0% to 5.0%, in constant currency (“cc”)1."
+    )
+    guide = replace(
+        _fact(quote, "2.5", scale="units", kind="guidance"),
+        value=None,
+        low=Decimal("2.5"),
+        high=Decimal("3.5"),
+    )
+    assert "constant-currency" in problem(guide, GROWTH, "Acme", [ORGANIC])
+    assert problem(guide, ORGANIC, "Acme", [GROWTH]) is None
+    # Without the comma the basis is the last figure's.
+    plain = "Revenue grew 9% and orders grew 12% in constant currency."
+    assert _why(GROWTH, plain, "9", scale="units") is None
+
+
+def test_a_margin_of_another_base_is_not_the_revenue_margin():
+    margin = llm.KpiSpec(
+        "non_gaap_operating_margin",
+        "Non-GAAP Operating Margin",
+        "percent",
+        "rate",
+        pattern="margin",
+    )
+    of_bookings = (
+        "Non-GAAP operating income grew 40% to $2.1 billion, resulting in a margin "
+        "of 3.7% of Gross Bookings."
+    )
+    assert "Gross Bookings" in _why(margin, of_bookings, "3.7", scale="units")
+    of_revenue = "Non-GAAP operating margin was 21.5% of revenue."
+    assert _why(margin, of_revenue, "21.5", scale="units") is None
+    own = llm.KpiSpec(
+        "adjusted_ebitda_margin",
+        "Adjusted EBITDA Margin (of Gross Bookings)",
+        "percent",
+        "rate",
+        pattern="margin",
+    )
+    assert (
+        _why(
+            own,
+            "Adjusted EBITDA margin was 4.6% of Gross Bookings.",
+            "4.6",
+            scale="units",
+        )
+        is None
+    )
+
+
+def test_a_margin_whose_description_names_the_base_keeps_it():
+    take = llm.KpiSpec(
+        "take_rate",
+        "Take Rate (Revenue Margin)",
+        "percent",
+        "rate",
+        "Revenue as a percentage of Gross Bookings",
+        pattern="take rate",
+    )
+    quote = "Our revenue take rate was 18.5% of gross bookin gs, down 221 basis points."
+    assert _why(take, quote, "18.5", scale="units") is None
+
+
+def test_a_segments_figure_must_name_its_segment():
+    from filings.kpis.clauses import Setting, segment_unnamed
+
+    def fact(quote, member):
+        return replace(
+            _fact(quote, "4.1", "units"), axis="Business Segment", member=member
+        )
+
+    quote = "Walmart U.S. comparable sales grew 4.1%."
+    assert segment_unnamed(fact(quote, "Walmart U.S.")) is None
+    # The company's name alone is not its segment of the same name.
+    plain = "Walmart comparable sales grew 4.1%."
+    assert 'segment "Walmart U.S." is not named' in segment_unnamed(
+        fact(plain, "Walmart U.S.")
+    )
+    # Its heading, its paragraph's label or its parent bullet name it.
+    bare = "Comparable sales grew 4.1%."
+    assert (
+        segment_unnamed(fact(bare, "Walmart U.S."), Setting(heading="Walmart U.S."))
+        is None
+    )
+    assert segment_unnamed(fact(bare, "Mobility"), Setting(label="Mobility")) is None
+    assert (
+        segment_unnamed(fact(bare, "Mobility"), Setting(carry="•Mobility results"))
+        is None
+    )
+    assert (
+        segment_unnamed(fact(bare, "Mobility"), Setting(heading="Delivery")) is not None
+    )
+    # Curly and straight apostrophes are one name; a longer heading holds it.
+    assert (
+        segment_unnamed(fact(bare, "Sam's Club"), Setting(heading="Sam’s Club U.S."))
+        is None
+    )
+    # Whole words: "Mobility" is not in "Mobilityx".
+    assert segment_unnamed(fact("Mobilityx grew 4.1%.", "Mobility")) is not None
+
+
+def test_a_segments_figure_is_judged_by_its_name_not_as_a_part():
+    comp = llm.KpiSpec(
+        "comparable_sales_growth",
+        "Comparable Sales Growth",
+        "percent",
+        "rate",
+        pattern=r"comp(?:arable)? sales",
+    )
+    quote = "Walmart U.S. comparable sales grew 4.1%."
+    company = _fact(quote, "4.1", "units")
+    segment = replace(company, kpi="comparable_sales_growth", member="Walmart U.S.")
+    assert problem(segment, comp, "Walmart") is None
+    assert problem(replace(segment, member="Sam's Club"), comp, "Walmart") is not None
+
+
+def test_a_part_of_a_segment_is_not_the_segments_figure():
+    from filings.kpis.clauses import part_of_segment
+
+    comp = llm.KpiSpec(
+        "comparable_sales_growth",
+        "Comparable Sales Growth",
+        "percent",
+        "rate",
+        pattern=r"comp(?:arable)? sales",
+    )
+
+    def fact(quote):
+        return replace(
+            _fact(quote, "5", "units"),
+            kpi="comparable_sales_growth",
+            axis="Business Segment",
+            member="Walmart U.S.",
+        )
+
+    whole = fact("Walmart U.S. comparable sales grew 5%.")
+    assert part_of_segment(whole, comp, "Walmart") is None
+    part = fact("Walmart U.S. Grocery comparable sales grew 5%.")
+    assert part_of_segment(part, comp, "Walmart") is not None
+    assert problem(part, comp, "Walmart") is not None

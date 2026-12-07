@@ -103,7 +103,7 @@ examples to confirm and extend (never a list to copy).
 >
 > **Mappings**: only for a stored table, tested before proposing:
 > `row_pattern` must fullmatch the label; `path_pattern` is searched in
-> `row_path > table_title`; the first matching mapping wins (company rows
+> `row_path > table_title`; `column_pattern` in the column header; the first matching mapping wins (company rows
 > before global, then by id); percent KPIs take percent cells only. Check
 > every matched row is the KPI, values are continuous, scale right.
 >

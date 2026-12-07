@@ -68,7 +68,11 @@ same everywhere, company-specific otherwise) and a mapping whose
 `row_pattern` matches the label as printed, ignoring case and footnote
 marks; it is a regular expression matched against the whole label. Use
 `path_pattern` when the same label appears in several sections (a segment's
-"Revenue" beside the total). A mapping's `scale` replaces the table's when
+"Revenue" beside the total), and `column_pattern` (searched in the column
+header) when the row names a region or a basis and the column names the
+measure (Visa's "Visa Inc." row under "Total Volume", "As adjusted" under
+"Diluted Earnings per Share"). Make a `column_pattern` on a reconciliation
+also require a span word, since a bare year can head a quarter. A mapping's `scale` replaces the table's when
 the parser read it wrong, `weight` -1 flips a sign. A KPI whose definition
 changed gets a new key bounded by `from_period`/`to_period`, never one key
 across the change.
@@ -100,6 +104,16 @@ many KPI tables cannot be mapped yet for a parser or schema reason, and
 the casebook says which.
 
 ## Reviewing proposed rows
+
+To review all of a company's facts at once (after onboarding's
+`kpi-propose`, after a change re-proposed them, or when asked to review a
+company's KPI pages), follow
+[references/bulk-review.md](references/bulk-review.md): re-propose,
+triage every fact against tables, statements and other documents
+(`scripts/review_facts.py`), group the claims, review them in parallel with
+a shared brief, apply, file a data issue for every problem, fix at the
+extractor first, then find the data gaps and score the whole system. What
+follows is how one fact is judged, which that procedure applies at scale.
 
 The model's facts are in `raw.kpi_prose_facts`, never edited. A fact is
 proposed until `review.kpi_fact_decisions` holds its decision; nothing

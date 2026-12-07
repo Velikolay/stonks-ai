@@ -35,6 +35,8 @@ DEF_COLS = [
     "anchor_label",
     "quote_pattern",
     "description",
+    "from_year",
+    "to_year",
 ]
 MAP_COLS = [
     "id",
@@ -51,6 +53,7 @@ MAP_COLS = [
     "to_period",
     "column_kind",
     "description",
+    "column_pattern",
 ]
 FACT_COLS = [
     "source_url",
@@ -63,6 +66,7 @@ FACT_COLS = [
     "high",
     "optional",
     "quote",
+    "member",
 ]
 CATEGORIES = {"operating", "engagement", "retention", "non_gaap", "anchor"}
 AGGREGATIONS = {"flow", "stock", "rate", "average"}

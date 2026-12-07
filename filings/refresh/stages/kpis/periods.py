@@ -17,8 +17,10 @@ A KPI published twice a year (Netflix's hours viewed) has no quarters. Its
 six-month figures are ``half_yearly_kpis``: the first half closes the second
 fiscal quarter and the second half the fourth. A flow's missing half may be
 the year less the other half, and its year the sum of the two halves. A
-series with any three-month figure is quarterly and has no half-year rows,
-so a release's six-month year-to-date column does not make one.
+year with a three-month figure, or next to one, is quarterly and has no
+half-year rows, so a release's six-month year-to-date column does not make
+one; a series can still change its cadence (Netflix's hours viewed, quarterly
+in its 2012-2015 letters and half-yearly from the 2023 engagement report).
 
 A quarter with a split and no total gets its total from the split when
 the company's own totals show how the split adds up (``totals_from_splits``):
@@ -406,9 +408,12 @@ def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
     for printed in _group(_printed(data)).values():
         base = next(iter(printed.values()))
         aggregation = base["aggregation"]
-        if aggregation == "stock" or any(months == 3 for _, _, months in printed):
+        if aggregation == "stock":
             continue
+        quarterly = {y for y, _, months in printed if months == 3}
         for year in sorted({y for y, _, _ in printed}):
+            if quarterly & {year - 1, year, year + 1}:
+                continue
             first = printed.get((year, 2, 6))
             second = printed.get((year, 4, 6))
             full = printed.get((year, 4, 12)) if aggregation == "flow" else None

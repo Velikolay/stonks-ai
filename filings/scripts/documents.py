@@ -33,9 +33,11 @@ from filings.documents import edgar, ir, mdna, xbrl_facts
 from filings.documents.extract import TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
+from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.parsers.doc_tables import PARSER_VERSION
 from filings.refresh.io import db
 from filings.refresh.io.schemas import DOCUMENT_CELLS
+from filings.refresh.stages.kpis.calendar import PERIODIC_FORMS
 
 logger = logging.getLogger(__name__)
 
@@ -336,6 +338,19 @@ async def _period_ends(
     return {(r["fiscal_year"], r["fiscal_quarter"]): r["period_end"] for r in rows}
 
 
+async def _calendar(
+    conn: asyncpg.Connection, company_id: int
+) -> Optional[FiscalCalendar]:
+    rows = await conn.fetch(
+        "SELECT id, form_type, fiscal_period_end, fiscal_year, fiscal_quarter "
+        "FROM core.filings WHERE company_id = $1 AND NOT is_shell "
+        "AND form_type = ANY($2::text[])",
+        company_id,
+        list(PERIODIC_FORMS),
+    )
+    return FiscalCalendar.of(FilingPeriod(*r.values()) for r in rows)
+
+
 async def ingest_ir(
     conn: asyncpg.Connection,
     company_id: int,
@@ -355,11 +370,24 @@ async def ingest_ir(
     }
     earnings = await _earnings_dates(conn, company_id)
     period_ends = await _period_ends(conn, company_id)
+    calendar = await _calendar(conn, company_id)
+    ciks = set(await _company_ciks(conn, company_id))
     stored = 0
     listed = await asyncio.to_thread(ir.discover, mine, fetcher)
     for doc in listed:
+        filer = ir.edgar_filer(doc.url)
+        if filer is not None and ciks and filer not in ciks:
+            # An IR page can list another filer's releases: S&P Global's
+            # feed carries IHS Markit's (CIK 1598014) from before the merger.
+            logger.info("%s skipped: filed by CIK %s, not this company", doc.url, filer)
+            continue
         year, quarter = doc.fiscal_year, doc.fiscal_quarter
         period_end = period_ends.get((year, quarter)) if year and quarter else None
+        if period_end is None and year and quarter and calendar is not None:
+            # A quarter before the first XBRL filing: its end from the
+            # company's year ends, not the feed's report date, which can
+            # be a later release's (Visa's fiscal 2008 and 2009 reports).
+            period_end = calendar.period_end_of(year, quarter)
         published = published_date(doc.report_date, earnings, period_end)
         if doc.url in known:
             if not doc.dated_by_text and known[doc.url] != published:

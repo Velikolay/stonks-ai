@@ -507,12 +507,33 @@ def _level_after_rate(proposal: llm.Proposal, spec: llm.KpiSpec) -> bool:
     return at is not None and bool(_TO_LEVEL.search(proposal.quote[:at]))
 
 
+_SEGMENT_WORDS = re.compile(
+    r"\b(?:the|its|of|for|in|at)?\s*(?:segments?|divisions?|business|region|operations?)\b",
+    re.I,
+)
+
+
+def _without_segment(subject: str, member: str) -> Optional[str]:
+    """The subject without the segment's name and the word that says it is
+    one, or None when the subject does not name the segment."""
+    # A curly apostrophe is a straight one: "Sam’s Club" is "Sam's Club".
+    subject = subject.replace("’", "'")
+    words = re.escape(member.replace("’", "'")).replace(r"\ ", r"\s+")
+    named = re.search(rf"(?<![\w]){words}(?![\w])", subject, re.I)
+    if not named:
+        return None
+    rest = subject[: named.start()] + " " + subject[named.end() :]
+    rest = " ".join(_SEGMENT_WORDS.sub(" ", rest).split())
+    return re.sub(r"^(?:of|for|in|at|the|'s)\s+|\s+(?:of|for|in|at|the|'s)$", "", rest)
+
+
 def objection(
     answer: dict[str, Any],
     proposal: llm.Proposal,
     spec: llm.KpiSpec,
     company: str = "",
     section: str = "",
+    currency: str = "",
 ) -> Optional[str]:
     """Why the model's description of the number contradicts the proposal.
 
@@ -525,10 +546,18 @@ def objection(
     the subject says why: a part names a charge or a component, a change
     names a change, a basis or a span is named in the subject's own words.
     """
-    subject = _without_company(
-        str(answer.get("subject") or "").strip(), company, spec.label
-    )
-    why = str(answer.get("subject") or "").strip()[:80]
+    subject = str(answer.get("subject") or "").strip()
+    why = subject[:80]
+    if proposal.member:
+        # A segment's figure: its subject names that segment ("comparable
+        # sales of the Walmart U.S. segment"), and the rest is judged as a
+        # company's subject would be. The segment is found before the
+        # company's name is taken out, which may be part of it ("Walmart").
+        own = _without_segment(subject, proposal.member)
+        if own is None:
+            return f"not {proposal.member}: {why}"
+        subject = own
+    subject = _without_company(subject, company, spec.label)
     if _SEGMENT.search(subject):
         return f"a part: {why}"
     # A per-share figure is told apart by its unit, and its subject is
@@ -544,7 +573,9 @@ def objection(
         # the clause check already found its basis in the sentence.
         and not (
             spec.kpi.startswith("organic_")
-            and clauses.ORGANIC_BASIS.search(proposal.quote)
+            # Or a preface before it: "all growth rates are on a constant
+            # currency basis, unless otherwise noted".
+            and (clauses.ORGANIC_BASIS.search(proposal.quote) or currency == "organic")
             and _names_kpi(spec, f"constant currency {subject}")
         )
     ):
@@ -689,6 +720,9 @@ def verify(
         return None
     pos = full_text.find(proposal.quote)
     section = llm.section_basis(full_text, pos) if pos >= 0 else ""
+    currency = llm.preface_basis(full_text, pos) if pos >= 0 else ""
     # The company's tickers name it as well as its name: "AMD's revenue".
-    why = objection(answer, proposal, spec, " ".join([company, *aliases]), section)
+    why = objection(
+        answer, proposal, spec, " ".join([company, *aliases]), section, currency
+    )
     return f"verifier: {why}" if why else None

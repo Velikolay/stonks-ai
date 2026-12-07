@@ -5,10 +5,12 @@ overrides; writes one row per KPI value printed anywhere:
 
 1. A KPI's definition is the company's row, else the global one.
 2. A cell maps to the first mapping that matches it: company rows before
-   global ones, a row with a path or document-type condition before one
-   without, then by id. ``row_pattern`` must match the whole row label and
-   ``path_pattern`` anywhere in the section path or table title, both
-   ignoring case.
+   global ones, a row with a path, document-type or column condition before
+   one without, then by id. ``row_pattern`` must match the whole row label,
+   ``path_pattern`` anywhere in the section path or table title, and
+   ``column_pattern`` anywhere in the column header, all ignoring case. A
+   table that puts the region in the row and the measure in the column
+   ("Visa Inc." under "Total Volume ($ billions)") is read that way.
 3. Its column is placed in the fiscal calendar (:mod:`.calendar`); a column
    that cannot be placed is left out, which ``17`` lists.
 4. Value = printed value × (mapping scale, else the table's scale) × weight.
@@ -87,7 +89,9 @@ def _mappings(data: CompanyData, kpis: set[str]) -> list[dict]:
     rows.sort(
         key=lambda r: (
             r["company_id"] != data.company_id,
-            r["path_pattern"] is None and r["document_type"] is None,
+            r["path_pattern"] is None
+            and r["document_type"] is None
+            and r.get("column_pattern") is None,
             r["id"],
         )
     )
@@ -113,6 +117,41 @@ def matching_mappings(
             continue
         found.append(m)
     return found
+
+
+def _in_columns(candidates: pl.DataFrame, mappings: list[dict]) -> pl.DataFrame:
+    """The candidates whose column header their mapping's ``column_pattern``
+    finds; a mapping without one takes every column."""
+    patterns = {
+        m["id"]: m["column_pattern"] for m in mappings if m.get("column_pattern")
+    }
+    if not patterns or candidates.is_empty():
+        return candidates
+    pairs = (
+        candidates.filter(pl.col("mapping_id").is_in(list(patterns)))
+        .select("mapping_id", "column_header")
+        .unique()
+    )
+    kept = [
+        (mid, header)
+        for mid, header in pairs.iter_rows()
+        if _compile(patterns[mid]).search(header or "")
+    ]
+    allowed = pl.DataFrame(
+        kept,
+        schema={"mapping_id": pl.Int32, "column_header": pl.String},
+        orient="row",
+    ).with_columns(pl.lit(True).alias("_column_ok"))
+    return (
+        candidates.join(
+            allowed, on=["mapping_id", "column_header"], how="left", nulls_equal=True
+        )
+        .filter(
+            ~pl.col("mapping_id").is_in(list(patterns))
+            | pl.col("_column_ok").is_not_null()
+        )
+        .drop("_column_ok")
+    )
 
 
 def _bound_ends(data: CompanyData, rows: pl.DataFrame) -> pl.DataFrame:
@@ -232,6 +271,7 @@ def table_rows(
         how="inner",
         nulls_equal=True,
     ).join(by_id, on="mapping_id", how="inner")
+    candidates = _in_columns(candidates, mappings)
     # A bounded mapping applies only inside its bounds; outside them the cell
     # falls through to the next mapping that matches it.
     # A mapping reads one kind of column: a growth KPI the year-over-year
@@ -660,6 +700,30 @@ _COMMON = [
 ]
 
 
+#: The KPIs a company's income statement prints.
+STATEMENT_KPIS = ("revenue", "operating_income", "net_income", "eps_diluted")
+_STATEMENT_TITLE = (
+    r"(?i)statements? of (consolidated )?(operations|income|earnings)"
+    r"|income statements?|results of operations"
+)
+#: A summary of the statement, which can be on another basis (Visa's "Income
+#: Statement Summary" rounds to billions).
+_NOT_STATEMENT = r"(?i)summary|highlights|non-gaap|adjusted"
+
+
+def _from_statement() -> pl.Expr:
+    """0 for a statement KPI read from the income statement, else 1."""
+    return (
+        pl.when(
+            pl.col("kpi").is_in(STATEMENT_KPIS)
+            & pl.col("table_title").fill_null("").str.contains(_STATEMENT_TITLE)
+            & ~pl.col("table_title").fill_null("").str.contains(_NOT_STATEMENT)
+        )
+        .then(0)
+        .otherwise(1)
+    )
+
+
 def run(data: CompanyData) -> pl.DataFrame:
     defs = definitions(data)
     parts = []
@@ -668,6 +732,7 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             with_anchor_checks(data, defs, tables).select(
                 *_COMMON,
+                _from_statement().alias("_statement"),
                 pl.col("table_index").alias("_table"),
                 pl.col("row_index").alias("_row"),
                 pl.col("column_index").alias("_column"),
@@ -678,6 +743,7 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             extracted.select(
                 *_COMMON,
+                pl.lit(1).alias("_statement"),
                 pl.col("prose_fact_id").alias("_table"),
                 pl.lit(0).alias("_row"),
                 pl.lit(0).alias("_column"),
@@ -696,6 +762,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                     "prose_fact_id": pl.Int32,
                     "mapping_id": pl.Int32,
                     "_doc_rank": pl.Int32,
+                    "_statement": pl.Int32,
                     "_table": pl.Int32,
                     "_row": pl.Int32,
                     "_column": pl.Int32,
@@ -715,8 +782,13 @@ def run(data: CompanyData) -> pl.DataFrame:
             "published_date",
             "_doc_rank",
             pl.col("document_id").fill_null(1 << 30),
-            # Within one document the finer print wins: a statement in
-            # thousands before the summary table's rounded millions.
+            # Within one document a statement line wins over the release's
+            # summary tables, which can be non-GAAP without saying so
+            # (Avago's fiscal 2009 "Financial Results": net income 147
+            # against the statement's loss of 44).
+            "_statement",
+            # Then the finer print: a statement in thousands before the
+            # summary table's rounded millions.
             "_scale",
             # Then position: table, row and column (an extracted fact's id).
             "_table",

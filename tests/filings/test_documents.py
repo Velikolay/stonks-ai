@@ -666,3 +666,10 @@ def test_discover_reads_each_kind_of_source():
     )
     assert any(d.company_id == 9 for d in found)
     assert not any(d.company_id in (1, 2) for d in found)
+
+
+def test_an_edgar_link_names_the_filer_it_was_filed_under():
+    # S&P Global's IR feed lists IHS Markit's releases, filed under IHS's CIK.
+    url = "https://www.sec.gov/Archives/edgar/data/1598014/000159801420000197/ex991q320.htm"
+    assert ir.edgar_filer(url) == 1598014
+    assert ir.edgar_filer("https://investor.spglobal.com/q3-2020.pdf") is None
