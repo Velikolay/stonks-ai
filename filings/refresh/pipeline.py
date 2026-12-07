@@ -162,8 +162,6 @@ STAGES: tuple[Stage, ...] = (
             "kpi_facts_normalized",
             "quarterly_kpis",
             "yearly_kpis",
-            "quarterly_financials",
-            "yearly_financials",
         ),
         kpi_guidance.run,
         group="kpi",

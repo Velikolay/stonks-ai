@@ -1,7 +1,9 @@
 """Stage: ``kpi_facts_normalized``.
 
-Reads ``document_cells``, ``source_documents``, ``filings`` and the KPI
-overrides; writes one row per KPI value printed anywhere:
+Reads ``document_cells``, ``source_documents``, ``filings``, the statement
+tables and the KPI overrides; writes one row per KPI value printed anywhere,
+and one per statement figure of a KPI the catalog binds to a statement line
+(:mod:`.statements`):
 
 1. A KPI's definition is the company's row, else the global one.
 2. A cell maps to the first mapping that matches it: company rows before
@@ -16,13 +18,15 @@ overrides; writes one row per KPI value printed anywhere:
 4. Value = printed value × (mapping scale, else the table's scale) × weight.
 5. Actuals read from prose join as further prints: the accepted facts of
    ``kpi_prose_facts`` and every row of ``kpi_manual_facts``.
-6. Dedup per KPI, cut and period: a table cell before an extracted fact,
-   then the earliest document (the period's own release), then the release
-   before letters, commentary, supplements and decks, then the finer scale,
-   then position in the document. An anchor print that misses XBRL
-   (:mod:`.anchors`) ranks after one that matches, and one far off a
-   reported figure is never the value. Later prints are kept as duplicates,
-   so ``17`` can compare them.
+6. A document whose tables print no scale takes the one its anchors match
+   the statements at (``with_unstated_scale``).
+7. Dedup per KPI, cut and period, by ``source``: the statement figure, a
+   tagged fact, a table cell, then an extracted fact (a calculated statement
+   quarter every print contradicts after the tables); then the earliest
+   document (the period's own release), then the release before letters,
+   commentary, supplements and decks, then the finer scale, then position
+   in the document. Later prints are kept as duplicates, so ``17`` can
+   compare them.
 
 A mapping bounded by ``from_period``/``to_period`` applies only inside its
 bounds, and a cell outside them falls through to the next mapping. A mapping
@@ -41,10 +45,9 @@ import polars as pl
 from ...inputs import CompanyData
 from ...io.schemas import KPI_FACTS_NORMALIZED
 from ...rules.ids import abs_hash_expr
-from .anchors import anchor_values
 from .calendar import calendar_of, resolve
 from .facts import accepted_facts
-from .filed import AGREES, SOURCE_RANK, statement_rows
+from .statements import AGREES, SOURCE_RANK, statement_rows
 
 #: Document types in the order a tie on date is broken.
 DOCUMENT_RANK = {
@@ -368,66 +371,51 @@ def table_rows(
     )
 
 
-#: A release figure within this share of the XBRL value is the same figure.
-ANCHOR_TOLERANCE = 0.005
-#: A miss this share of the XBRL value or more is another line, not the
-#: same one restated or rounded (Apple's fiscal 2008 revenue, restated by
-#: 13% in its 2009 10-K, is still its own; S&P Global's segment revenue at
-#: 75% of the company's is not).
-WRONG_LINE_SHARE = 0.2
+#: A release figure within this share of the statement figure is the same
+#: figure.
+SAME_FIGURE = 0.005
 #: Scales a table may be printed in without saying so.
 UNSTATED_SCALES = (1, 1_000, 1_000_000, 1_000_000_000)
 
 
-def with_anchor_checks(
-    data: CompanyData, defs: pl.DataFrame, rows: pl.DataFrame
+def with_unstated_scale(
+    defs: pl.DataFrame, rows: pl.DataFrame, statements: pl.DataFrame
 ) -> pl.DataFrame:
-    """Use the XBRL statements to settle what a document leaves unsaid.
+    """Read the scale a document leaves unsaid off its checked prints.
 
-    An anchor KPI (revenue, operating income, net income) is also a line of
-    ``quarterly_financials`` and ``yearly_financials`` (:mod:`.anchors`), so
-    a release's three-month and twelve-month anchor cells can be checked
-    against it. Two things follow:
-
-    - **Unstated scale.** A table that prints no scale reads at scale 1. When
-      a document's unscaled anchors match XBRL at exactly one of thousands,
-      millions or billions, every unscaled currency cell of that document is
-      read at that scale (Alphabet's and Moody's releases, Walmart's).
-    - **``_miss``.** 1 for an anchor cell that does not match XBRL. A print
-      of the period that does match takes the slot, whichever document
-      printed it. Net income is the parent's share, so "Net income" before
-      noncontrolling interests misses and "Net income attributable to ..."
-      matches. A miss can still stand when nothing matches: a first print
-      the 10-K later restated, a rounding, an IFRS release.
-    - **``_wrong_line``.** 1 for a miss of more than
-      :data:`WRONG_LINE_SHARE` against a figure XBRL reports (not one it
-      calculates): a segment's "Revenue", a non-GAAP summary table's "Net
-      income", a quarter in the year's column. It is never the value.
-
-    A period XBRL does not have yet is not checked; a later refresh does.
+    A table that prints no scale reads at scale 1. A KPI whose catalog row
+    sets ``check_prints`` (the anchors: revenue, operating income, net
+    income) has its statement figure among ``statements``
+    (:mod:`.statements`). When a document's unscaled, undimensioned cells
+    of such KPIs match those figures at exactly one of
+    :data:`UNSTATED_SCALES`, every unscaled currency cell of that document
+    is read at that scale (Alphabet's and Moody's releases, Walmart's).
+    Which print is the value needs no check: the statement figure takes its
+    slot.
     """
     keys = ["kpi", "fiscal_year", "fiscal_quarter", "period_months"]
-    xbrl = anchor_values(data, defs).select(
+    checked = defs.filter(pl.col("check_prints").fill_null(False))["kpi"].to_list()
+    if statements.is_empty() or not checked:
+        return rows
+    xbrl = statements.filter(pl.col("kpi").is_in(checked)).select(
         *[pl.col(k).cast(rows.schema[k]) for k in keys],
         pl.col("value").cast(pl.Float64).alias("_xbrl"),
-        pl.col("calculated").alias("_xbrl_calculated"),
     )
-    rows = rows.join(xbrl, on=keys, how="left").with_columns(
-        pl.col("value").cast(pl.Float64).alias("_value")
-    )
+    value = pl.col("value").cast(pl.Float64)
 
     def matches(factor: int) -> pl.Expr:
-        return (pl.col("_value") * factor - pl.col("_xbrl")).abs() <= (
-            ANCHOR_TOLERANCE * pl.col("_xbrl").abs()
+        return (value * factor - pl.col("_xbrl")).abs() <= (
+            SAME_FIGURE * pl.col("_xbrl").abs()
         )
 
     factor = pl.lit(None, dtype=pl.Int64)
     for candidate in reversed(UNSTATED_SCALES):
         factor = pl.when(matches(candidate)).then(candidate).otherwise(factor)
     evidence = (
-        rows.filter(
-            pl.col("_unscaled") & pl.col("_xbrl").is_not_null() & (pl.col("_xbrl") != 0)
-        )
+        # The company's own figure: a segment's cell is not the line.
+        rows.filter(pl.col("_unscaled") & (pl.col("axis") == ""))
+        .join(xbrl, on=keys, how="inner")
+        .filter(pl.col("_xbrl") != 0)
         .with_columns(factor.alias("_factor"))
         .filter(pl.col("_factor").is_not_null())
         .group_by("document_id")
@@ -438,36 +426,20 @@ def with_anchor_checks(
         .filter(pl.col("_factors") == 1)
         .select("document_id", "_doc_factor")
     )
-    rows = rows.join(evidence, on="document_id", how="left").with_columns(
+    apply = (
         pl.when(pl.col("_unscaled") & pl.col("_doc_factor").is_not_null())
         .then(pl.col("_doc_factor"))
         .otherwise(1)
-        .alias("_apply")
     )
-    return rows.with_columns(
-        (pl.col("value") * pl.col("_apply").cast(KPI_FACTS_NORMALIZED.schema["value"]))
-        .cast(KPI_FACTS_NORMALIZED.schema["value"])
-        .alias("value"),
-        (pl.col("_scale") * pl.col("_apply")).alias("_scale"),
-        (
-            pl.col("_xbrl").is_not_null()
-            & ~(
-                (pl.col("_value") * pl.col("_apply") - pl.col("_xbrl")).abs()
-                <= ANCHOR_TOLERANCE * pl.col("_xbrl").abs().clip(lower_bound=1)
-            )
+    return (
+        rows.join(evidence, on="document_id", how="left")
+        .with_columns(
+            (pl.col("value") * apply.cast(KPI_FACTS_NORMALIZED.schema["value"]))
+            .cast(KPI_FACTS_NORMALIZED.schema["value"])
+            .alias("value"),
+            (pl.col("_scale") * apply).alias("_scale"),
         )
-        .cast(pl.Int32)
-        .alias("_miss"),
-        (
-            pl.col("_xbrl").is_not_null()
-            & ~pl.col("_xbrl_calculated").fill_null(False)
-            & (
-                (pl.col("_value") * pl.col("_apply") - pl.col("_xbrl")).abs()
-                > WRONG_LINE_SHARE * pl.col("_xbrl").abs()
-            )
-        )
-        .cast(pl.Int32)
-        .alias("_wrong_line"),
+        .drop("_doc_factor")
     )
 
 
@@ -679,8 +651,6 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
         pl.lit(9, dtype=pl.Int32).alias("_doc_rank"),
         pl.lit(1.0).alias("_scale"),
-        pl.lit(0, dtype=pl.Int32).alias("_miss"),
-        pl.lit(0, dtype=pl.Int32).alias("_wrong_line"),
     )
 
 
@@ -704,8 +674,6 @@ _COMMON = [
     "source_type",
     "_doc_rank",
     "_scale",
-    "_miss",
-    "_wrong_line",
 ]
 
 
@@ -720,9 +688,9 @@ def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFr
     """
     if "_calculated" not in rows.columns:
         return rows
-    prints = rows.filter(
-        (pl.col("source") != "statement") & (pl.col("_wrong_line").fill_null(0) == 0)
-    ).select(*slot, pl.col("value").cast(pl.Float64).alias("_printed"))
+    prints = rows.filter(pl.col("source") != "statement").select(
+        *slot, pl.col("value").cast(pl.Float64).alias("_printed")
+    )
     if prints.is_empty():
         return rows
     calculated = (
@@ -784,10 +752,11 @@ def _from_statement() -> pl.Expr:
 def run(data: CompanyData) -> pl.DataFrame:
     defs = definitions(data)
     parts = []
+    statements = statement_rows(data, defs)
     tables = table_rows(data, defs)
     if not tables.is_empty():
         parts.append(
-            with_anchor_checks(data, defs, tables).select(
+            with_unstated_scale(defs, tables, statements).select(
                 *_COMMON,
                 pl.col("source")
                 .replace_strict(SOURCE_RANK, return_dtype=pl.Int32)
@@ -812,7 +781,6 @@ def run(data: CompanyData) -> pl.DataFrame:
                 pl.lit(0).alias("_column"),
             )
         )
-    statements = statement_rows(data, defs)
     if not statements.is_empty():
         parts.append(
             statements.with_columns(
@@ -823,8 +791,6 @@ def run(data: CompanyData) -> pl.DataFrame:
                 pl.lit("statement").alias("source"),
                 pl.lit(0, dtype=pl.Int32).alias("_doc_rank"),
                 pl.lit(1.0).alias("_scale"),
-                pl.lit(0, dtype=pl.Int32).alias("_miss"),
-                pl.lit(0, dtype=pl.Int32).alias("_wrong_line"),
             ).select(
                 *_COMMON,
                 "_source_rank",
@@ -864,11 +830,8 @@ def run(data: CompanyData) -> pl.DataFrame:
     ranked = rows.sort(
         [
             # The statement tables' figure, then a document table's print,
-            # then prose (.filed).
+            # then prose (.statements).
             "_source_rank",
-            # An anchor that matches XBRL beats one that does not, whichever
-            # document printed it first (see with_anchor_checks).
-            "_miss",
             "published_date",
             "_doc_rank",
             pl.col("document_id").fill_null(1 << 30),
@@ -886,11 +849,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             "_column",
         ]
     ).with_columns(
-        (
-            (pl.int_range(pl.len()).over(slot) > 0)
-            # An anchor print of another line is never the value.
-            | (pl.col("_wrong_line").fill_null(0) == 1)
-        ).alias("is_duplicate"),
+        (pl.int_range(pl.len()).over(slot) > 0).alias("is_duplicate"),
         abs_hash_expr(
             "kpi-fact",
             pl.col("source"),

@@ -1,7 +1,7 @@
 id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
 1,0,revenue,(total )?(net )?(revenues?|sales),^ >,,,,,,,,,Top-level rows only (path_pattern '^ >' is an empty section path): a segment's Revenue row sits under its segment
 2,0,operating_income,(gaap )?(operating income|income from operations)( \(loss\))?|(operating )?income \(loss\)( from operations)?|loss from operations,^ >,,,,,,,,,Top-level rows only
-3,0,net_income,(gaap )?net (income|loss|earnings)( \(loss\))?( attributable to (?!non-?controlling|minority|participating|redeemable)[^|]+)?,^ >,,,,,,,,,Top-level rows only; the cash flow statement repeats net income under operating activities. The parent's share wins: a line before noncontrolling interests misses the XBRL anchor (see stages/kpis/anchors.py)
+3,0,net_income,(gaap )?net (income|loss|earnings)( \(loss\))?( attributable to (?!non-?controlling|minority|participating|redeemable)[^|]+)?,^ >,,,,,,,,,Top-level rows only; the cash flow statement repeats net income under operating activities. Where the statements hold the period their figure is the value (the parent's share; see stages/kpis/statements.py)
 4,0,free_cash_flow,(non-gaap )?free cash flow( \(\d\))?,,,,,,,,,,
 5,0,adjusted_ebitda,adjusted ebitda( \(\d\))?,,,,,,,,,,
 6,0,non_gaap_operating_income,non-gaap (operating income|income from operations),,,,,,,,,,

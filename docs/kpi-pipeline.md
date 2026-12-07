@@ -52,7 +52,7 @@ First results, on a copy of the database:
 
 Where the build differs from the design below:
 
-- **No separate `document_columns` stage.** Periods are placed inside `kpi_facts_normalized`, from the header and the fiscal calendar. The XBRL anchors are used for two things only: reading a table that states no scale, and preferring, inside one document, the anchor cell that matches XBRL.
+- **No separate `document_columns` stage.** Periods are placed inside `kpi_facts_normalized`, from the header and the fiscal calendar. The XBRL anchors are used for one thing only: reading a table that states no scale. Which print is the value needs no check, since the statement tables' figure takes its slot (`statements.py`).
 - **`kpi-mappings.csv`**, not `kpi-mapping-overrides.csv`. A mapping to the KPI `ignore` drops what it matches, and a bounded mapping falls through outside its bounds.
 - **A cell whose period had not ended at publication is dropped.** Forecast columns in tables are therefore not read as guidance yet.
 - **IR documents are listed from the feed directly**; there is no `ir-documents.csv` manifest. `source_documents` with the blob store is the record.

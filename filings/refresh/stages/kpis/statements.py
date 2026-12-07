@@ -1,0 +1,270 @@
+"""The KPIs the statement tables supply.
+
+A KPI whose catalog row names a ``statement`` and a ``statement_label``
+(revenue, operating and net income, diluted EPS and operating cash flow) is
+that line of ``quarterly_financials`` and ``yearly_financials``,
+undimensioned. A percent KPI bound to a line (gross and operating margin) is
+that line's share of the revenue KPI's line. This module is the only reader
+of those lines for the KPI tables: :mod:`.normalized` ranks its rows before
+any document's print, and checks the prints of KPIs whose catalog row sets
+``check_prints`` against them.
+
+Net income is the company's share: net income attributable to its owners,
+the figure a release headlines and diluted EPS divides. It is read by
+concept before label: ``NetIncomeLoss`` where the statement has it, else
+``ProfitLoss`` (filers that print both put it on the "Net Income" line) less
+the income attributable to noncontrolling interests, else the bound line.
+S&P Global's second quarter of 2025 is 1,160 less 88, its 1,072 million;
+Palantir's 2022 quarters print only "Net income attributable to common
+stockholders".
+
+A statement row includes a quarter the statement tables calculate (a fourth
+quarter as the year less nine months), except a calculated per-share
+quarter, which is no figure: the release's print of it stands. Each row has
+``source`` ``statement``, ``source_type`` ``calculated`` for a derived
+quarter or a margin, names its filing (``source_url``), and quotes the
+concept, the filing and the value; a margin quotes both lines and the
+division.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Any
+
+import polars as pl
+
+from ...inputs import CompanyData
+
+REVENUE = "revenue"
+NET_INCOME = "net_income"
+#: A KPI in this unit bound to a statement line is that line's share of
+#: revenue.
+SHARE_OF_REVENUE = "percent"
+
+#: Net income attributable to the parent, and the consolidated line that
+#: includes noncontrolling interests.
+TO_PARENT = "us-gaap:NetIncomeLoss"
+CONSOLIDATED = "us-gaap:ProfitLoss"
+#: Income attributable to noncontrolling interests, as filers tag it, in
+#: order of preference: a filer that splits it may also tag the total.
+TO_NONCONTROLLING = (
+    "us-gaap:NetIncomeLossAttributableToNoncontrollingInterest",
+    "us-gaap:IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity",
+)
+
+#: Where each period length is read.
+SOURCES = (("quarterly_financials", 3), ("yearly_financials", 12))
+#: A statement line's period, as the KPI tables key it: a year closes the
+#: fourth quarter.
+PERIOD = ["fiscal_year", "fiscal_quarter", "period_months"]
+
+#: How each kind of print ranks for a slot, first wins: the statement tables,
+#: the facts a 10-Q or 10-K tagged (EDGAR's company facts), a document's
+#: table, a calculated statement quarter that every document print
+#: contradicts, then prose.
+SOURCE_RANK = {
+    "statement": 0,
+    "company_facts": 1,
+    "table": 2,
+    "contradicted": 3,
+    "extracted": 4,
+}
+#: A calculated statement quarter is contradicted when no document print of
+#: the slot is within this share of it.
+AGREES = 0.02
+
+
+def _lines(data: CompanyData) -> pl.DataFrame:
+    """Every undimensioned statement line, by period: statement, label,
+    concept, value, calculated, filing and period."""
+    parts = []
+    for table, months in SOURCES:
+        lines = data.table(table)
+        if lines.is_empty():
+            continue
+        lines = lines.filter((pl.col("axis") == "") & ~pl.col("is_abstract"))
+        if "fiscal_quarter" not in lines.columns:
+            lines = lines.with_columns(pl.lit(4).alias("fiscal_quarter"))
+        parts.append(
+            lines.select(
+                "statement",
+                "normalized_label",
+                "concept",
+                "value",
+                (pl.col("source_type") == "calculated")
+                .fill_null(False)
+                .alias("calculated"),
+                "filing_id",
+                "period_end",
+                pl.col("fiscal_year").cast(pl.Int64),
+                pl.col("fiscal_quarter").cast(pl.Int64),
+                pl.lit(months, dtype=pl.Int64).alias("period_months"),
+            )
+        )
+    if not parts:
+        return pl.DataFrame()
+    return pl.concat(parts, how="vertical_relaxed")
+
+
+def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
+    """Net income attributable to the parent, one line per period where the
+    Income Statement lets it be read: ``NetIncomeLoss``'s own line, else
+    ``ProfitLoss``'s line less the first noncontrolling-interest line the
+    period holds."""
+    income = lines.filter(pl.col("statement") == "Income Statement")
+    parent = income.filter(pl.col("concept") == TO_PARENT).unique(
+        subset=PERIOD, keep="first", maintain_order=True
+    )
+    consolidated = income.filter(pl.col("concept") == CONSOLIDATED).unique(
+        subset=PERIOD, keep="first", maintain_order=True
+    )
+    noncontrolling = (
+        income.filter(pl.col("concept").is_in(TO_NONCONTROLLING))
+        .with_columns(
+            pl.col("concept")
+            .replace_strict(
+                {c: i for i, c in enumerate(TO_NONCONTROLLING)}, return_dtype=pl.Int32
+            )
+            .alias("_preference")
+        )
+        .sort("_preference", maintain_order=True)
+        .unique(subset=PERIOD, keep="first", maintain_order=True)
+        .select(
+            *PERIOD,
+            pl.col("value").alias("_nci"),
+            pl.col("calculated").alias("_nci_calculated"),
+        )
+    )
+    less = (
+        consolidated.join(noncontrolling, on=PERIOD, how="inner")
+        .join(parent, on=PERIOD, how="anti")
+        .with_columns(
+            (pl.col("value") - pl.col("_nci")).alias("value"),
+            # A restated quarter of the deduction makes the difference no
+            # printed figure either, though the line itself was filed.
+            (pl.col("calculated") | pl.col("_nci_calculated")).alias("calculated"),
+            (pl.col("concept") + " less noncontrolling interests").alias("concept"),
+        )
+        .drop("_nci", "_nci_calculated")
+    )
+    return pl.concat([parent, less], how="vertical_relaxed")
+
+
+def _bound(lines: pl.DataFrame, defs: pl.DataFrame) -> pl.DataFrame:
+    """Each bound KPI's line, one per period: the line its catalog row
+    names, net income the parent's share where it can be read."""
+    bound = defs.filter(pl.col("statement").is_not_null()).select(
+        "kpi", "statement", "statement_label"
+    )
+    by_label = lines.join(
+        bound,
+        left_on=["statement", "normalized_label"],
+        right_on=["statement", "statement_label"],
+        how="inner",
+    )
+    if NET_INCOME in bound["kpi"].to_list():
+        parent = _to_parent(lines).with_columns(pl.lit(NET_INCOME).alias("kpi"))
+        by_label = pl.concat(
+            [parent, by_label.join(parent, on=["kpi", *PERIOD], how="anti")],
+            how="diagonal_relaxed",
+        )
+    return by_label.unique(subset=["kpi", *PERIOD], keep="first", maintain_order=True)
+
+
+def _amount(value: Any, unit: str) -> str:
+    number = Decimal(str(value))
+    if unit == "usd_per_share":
+        return f"{number:,.2f}"
+    return f"{number:,.0f}"
+
+
+def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
+    """One row per bound KPI and period the statement tables hold, with the
+    columns :mod:`.normalized` ranks prints by."""
+    if defs.filter(pl.col("statement").is_not_null()).is_empty():
+        return pl.DataFrame()
+    lines = _lines(data)
+    if lines.is_empty():
+        return pl.DataFrame()
+    bound = _bound(lines, defs)
+    units = {r["kpi"]: r["unit"] for r in defs.iter_rows(named=True)}
+    filings = {
+        r["id"]: r
+        for r in data.table("filings")
+        .select("id", "form_type", "public_url", "filing_date")
+        .iter_rows(named=True)
+    }
+    revenue = {
+        tuple(r[k] for k in PERIOD): r
+        for r in bound.filter(pl.col("kpi") == REVENUE).iter_rows(named=True)
+    }
+
+    def cite(line: dict, unit: str) -> str:
+        """The line's concept, where it was read and its amount."""
+        form = filings[line["filing_id"]]["form_type"]
+        quarter, year = line["fiscal_quarter"], line["fiscal_year"]
+        if line["period_months"] == 12:
+            where = f"{form} FY {year}"
+        elif not line["calculated"]:
+            where = f"{form} Q{quarter} {year}"
+        elif quarter == 4:
+            # No filing prints a calculated fourth quarter: say how it was
+            # derived.
+            where = f"{form} FY {year} less nine months (Q4)"
+        else:
+            # A quarter a later filing restated: the value is not the one
+            # this filing printed.
+            where = f"{form} Q{quarter} {year}, as restated"
+        return f"{line['concept']} | {where} | {_amount(line['value'], unit)}"
+
+    out: list[dict] = []
+    for line in bound.iter_rows(named=True):
+        kpi, unit = line["kpi"], units.get(line["kpi"], "usd")
+        filing = filings.get(line["filing_id"])
+        if filing is None or line["value"] is None:
+            continue
+        derived = line["calculated"]
+        value = Decimal(str(line["value"]))
+        ratio = unit == SHARE_OF_REVENUE
+        if ratio:
+            base = revenue.get(tuple(line[k] for k in PERIOD))
+            if kpi == REVENUE or base is None or not base["value"]:
+                continue
+            if base["filing_id"] not in filings:
+                continue
+            derived = derived or base["calculated"]
+            value = (value / Decimal(str(base["value"])) * 100).quantize(
+                Decimal("0.01")
+            )
+            quote = f"{cite(line, 'usd')} / {cite(base, 'usd')} = {value}%"
+        else:
+            quote = cite(line, unit)
+        if derived and unit == "usd_per_share":
+            # A per-share fourth quarter as the year less nine months is no
+            # figure (share counts differ by quarter): the release's print
+            # stands.
+            continue
+        out.append(
+            {
+                "kpi": kpi,
+                "axis": "",
+                "member": "",
+                "value": value,
+                "fiscal_year": line["fiscal_year"],
+                "fiscal_quarter": line["fiscal_quarter"],
+                "period_months": line["period_months"],
+                "period_end": line["period_end"],
+                "published_date": filing["filing_date"],
+                "source_url": filing["public_url"],
+                "source_quote": quote,
+                "source_type": "calculated" if derived or ratio else "reported",
+                "_source_rank": SOURCE_RANK["statement"],
+                # A quarter the statement tables derive, which every
+                # document print may contradict (.normalized).
+                "_calculated": derived,
+            }
+        )
+    if not out:
+        return pl.DataFrame()
+    return pl.DataFrame(out, infer_schema_length=None)

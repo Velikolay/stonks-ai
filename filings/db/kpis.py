@@ -12,10 +12,11 @@ from ..kpis import facts_store
 from ..pg_schemas import Reflected, qualified
 from ..refresh.stages.kpis.calendar import PERIODIC_FORMS
 
+#: The value from the period table, what the KPI is from the catalog.
 _PERIOD_COLUMNS = (
-    "k.kpi, k.label, k.category, k.unit, k.axis, k.member, k.value, "
-    "k.period_end, k.fiscal_year, {quarter} k.source, k.source_type, "
-    "k.source_url, k.source_quote, d.aggregation, d.kpi_group, d.display_order"
+    "k.kpi, k.axis, k.member, k.value, k.period_end, k.fiscal_year, {quarter} "
+    "k.source, k.source_type, k.source_url, k.source_quote, "
+    "d.label, d.category, d.unit, d.aggregation, d.kpi_group, d.display_order"
 )
 #: Each granularity's period column within the fiscal year.
 _PERIOD_OF: dict[str, Optional[str]] = {
