@@ -2127,3 +2127,29 @@ def test_a_segments_figure_is_judged_by_its_name_not_as_a_part():
     segment = replace(company, kpi="comparable_sales_growth", member="Walmart U.S.")
     assert problem(segment, comp, "Walmart") is None
     assert problem(replace(segment, member="Sam's Club"), comp, "Walmart") is not None
+
+
+def test_a_part_of_a_segment_is_not_the_segments_figure():
+    from filings.kpis.clauses import part_of_segment
+
+    comp = llm.KpiSpec(
+        "comparable_sales_growth",
+        "Comparable Sales Growth",
+        "percent",
+        "rate",
+        pattern=r"comp(?:arable)? sales",
+    )
+
+    def fact(quote):
+        return replace(
+            _fact(quote, "5", "units"),
+            kpi="comparable_sales_growth",
+            axis="Business Segment",
+            member="Walmart U.S.",
+        )
+
+    whole = fact("Walmart U.S. comparable sales grew 5%.")
+    assert part_of_segment(whole, comp, "Walmart") is None
+    part = fact("Walmart U.S. Grocery comparable sales grew 5%.")
+    assert part_of_segment(part, comp, "Walmart") is not None
+    assert problem(part, comp, "Walmart") is not None

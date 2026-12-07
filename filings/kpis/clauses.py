@@ -1046,6 +1046,8 @@ _CLOSING = re.compile(
     r"f/?x[- ]neutral|organic)\b)[^,;]*$",
     re.I,
 )
+#: An alternative figure right before a closing basis: ", or 12%".
+_OR_ALTERNATIVE = re.compile(r"\bor\s+\(?[\d.,]*\d\)?\s*(?:%|percent\b)\s*$", re.I)
 #: The reported basis named beside it: the figure is both.
 _REPORTED = re.compile(r"\breported\b|\bnominal(?:ly)?\b", re.I)
 #: A sentence that opens on that basis states it for all its figures.
@@ -1183,6 +1185,14 @@ def _growth_basis_at(quote: str, spans: list, at: int) -> str:
     if opening and opening.end() > at:
         opening = None
     closing = _CLOSING.search(quote)
+    if (
+        closing
+        and not re.match(r",\s*(?:all|both|each)\b", closing.group(), re.I)
+        and _OR_ALTERNATIVE.search(quote[: closing.start()])
+    ):
+        # "Revenue increased 10%, or 12%, in constant currency": the basis
+        # is the alternative's alone, not every figure's.
+        closing = None
     neutral = bool(
         ORGANIC_BASIS.search(own)
         or _OPENING_NEUTRAL.match(quote)
@@ -2077,7 +2087,7 @@ def in_points(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
 #: 3.5% of Gross Bookings", "4.2% as a percentage of GMV".
 _SHARE_OF = re.compile(
     r"[\d.,]*\d\s*(?:%|percent\b)\s+(?:of|as an? (?:percentage|share) of)\s+"
-    r"(?:our\s+|total\s+)?(?P<base>[A-Za-z][\w&-]*(?:\s+[A-Za-z][\w&-]*)?)",
+    r"(?:our\s+|total\s+)?(?P<base>[A-Za-z][\w&-]*(?:\s+[A-Za-z][\w&-]*){0,2})",
     re.I,
 )
 #: A base that is revenue, however qualified: "net revenues", "projected
@@ -2198,11 +2208,31 @@ def problem(
         or another_kpis(proposal, spec, others)
         or counts_something_else(proposal, spec)
         or (
-            segment_unnamed(proposal, where)
+            segment_unnamed(proposal, where) or part_of_segment(proposal, spec, company)
             if proposal.member
             else part_of_kpi(proposal, spec, company, where)
         )
     )
+
+
+def part_of_segment(
+    proposal: llm.Proposal, spec: llm.KpiSpec, company: str
+) -> Optional[str]:
+    """Why a segment's figure is a part of that segment's KPI, or None.
+
+    The sentence is judged as :func:`part_of_kpi` judges the company's, with
+    the segment's own name allowed: "Walmart U.S. comparable sales" is the
+    segment's KPI, "Walmart U.S. grocery comparable sales" a part of it. The
+    heading is not judged, since it names the segment.
+    """
+    # The member's tokens as the word lists hold them ("U.S." -> "u.s"),
+    # and their pieces ("u", "s").
+    tokens = proposal.member.split()
+    member = {_bare(t) for t in tokens} | set(
+        re.findall(r"[a-z0-9&]+", proposal.member.lower())
+    )
+    words = _allowed_words(company, spec) | frozenset(member)
+    return _part_in_sentence(proposal, spec, words)
 
 
 def _words(text: str) -> list[str]:

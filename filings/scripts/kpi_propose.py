@@ -80,7 +80,8 @@ async def table_values(
     rows = await conn.fetch(
         "SELECT kpi, fiscal_year, fiscal_quarter, period_months, value "
         "FROM derived.kpi_facts_normalized WHERE company_id = $1 AND NOT is_duplicate "
-        "AND source = 'table'",
+        # The company's own figures: a segment's row is not the KPI's total.
+        "AND source = 'table' AND axis = ''",
         company_id,
     )
     out = {}
@@ -267,6 +268,9 @@ def _slot(row: dict[str, Any]) -> tuple:
     return (
         int(row["company_id"]),
         row["kpi"],
+        # A segment's figure is its own slot beside the company's.
+        row.get("axis") or "",
+        row.get("member") or "",
         row["kind"],
         int(row["fiscal_year"]),
         int(row["fiscal_quarter"]) if row.get("fiscal_quarter") else None,
@@ -284,8 +288,9 @@ def _print_rows(rows: Sequence[dict[str, Any]]) -> None:
             else f" Q{r['fiscal_quarter']}" if r["fiscal_quarter"] else ""
         )
         amount = f"{r['low']}..{r['high']}" if r["low"] is not None else str(r["value"])
+        cut = f" [{r['member']}]" if r.get("member") else ""
         print(
-            f"  {r['kind']:8} {r['kpi']:28} {period:10} "
+            f"  {r['kind']:8} {r['kpi'] + cut:28} {period:10} "
             f"{amount}\n      \"{r['quote']}\"\n      {r['source_url']}"
         )
 
@@ -314,7 +319,7 @@ async def run(args: argparse.Namespace) -> int:
         manual = {
             _slot(dict(r))
             for r in await conn.fetch(
-                "SELECT company_id, kpi, kind, fiscal_year, fiscal_quarter, "
+                "SELECT company_id, kpi, axis, member, kind, fiscal_year, fiscal_quarter, "
                 "period_months, issued_date, source_url "
                 "FROM config.kpi_manual_facts WHERE company_id = ANY($1::int[])",
                 companies,
