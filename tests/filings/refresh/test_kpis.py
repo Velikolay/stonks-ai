@@ -792,6 +792,21 @@ def test_a_series_quarterly_years_ago_keeps_its_later_halves():
     assert halves.select("fiscal_year", "fiscal_half").rows() == [(2023, 2), (2024, 1)]
 
 
+def test_a_year_with_calculated_quarters_has_no_halves():
+    # NVIDIA's share repurchases in fiscal 2009: a printed first half, nine
+    # months and the year, from which the quarterly stage derives Q3 and Q4.
+    # A half beside them would be drawn on Q4's slot.
+    first = _half(1, 2009, 2, 124)
+    nine = {**_half(2, 2009, 3, 424), "period_months": 9}
+    year = {**_half(3, 2009, 4, 424), "period_months": 12}
+    data = _data([], extracted=[first, nine, year])
+    data.put("kpi_definitions", frame("kpi_definitions", HOURS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    assert sorted(periods.run_quarterly(data)["fiscal_quarter"].to_list()) == [3, 4]
+    assert periods.run_half_yearly(data).is_empty()
+
+
 def test_a_missing_first_half_is_the_year_less_the_second():
     full = {**_half(3, 2023, 4, 183), "period_months": 12}
     data = _data([], extracted=[_half(2, 2023, 4, 90), full])

@@ -141,7 +141,7 @@ STAGES: tuple[Stage, ...] = (
     Stage(
         "half_yearly_kpis",
         s.HALF_YEARLY_KPIS,
-        ("kpi_facts_normalized", "filings"),
+        ("kpi_facts_normalized", "quarterly_kpis", "filings"),
         kpi_periods.run_half_yearly,
         group="kpi",
     ),
