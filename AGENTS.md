@@ -1054,7 +1054,18 @@ document the income statement's print of revenue, operating income, net
 income or diluted EPS beats a summary table's, which can be non-GAAP without
 saying so and has no XBRL to check before a company's first tagged filing
 (Avago's fiscal 2009 "Financial Results": net income 147 against the
-statement's loss of 44). Revenue is total revenues: Walmart's and Costco's
+statement's loss of 44). **A figure the 10-Q or 10-K filed comes first.** Revenue,
+operating income and net income (the parent's share) are read from the
+filed Income Statement lines, and gross and operating margin from those
+lines' ratios to revenue ([filed.py](filings/refresh/stages/kpis/filed.py));
+diluted EPS, operating cash flow and other tagged facts from each filing's
+company facts (document type `xbrl`). Each print of a slot ranks: a filed
+figure, then a table cell, then a quarter the statements calculate (a Q4 is
+the year less nine months, which a release that printed the quarter
+outranks), then prose. A filed row quotes its concept, its filing and the
+value, so the API reports it as `xbrl`. The statements' per-share line is not
+used: it can be another share class's figure (Visa's Class C basis) or
+restated after a split. Revenue is total revenues: Walmart's and Costco's
 own `revenue` rows leave net sales out of the quote pattern, and Walmart's
 fiscal 2007-2011 totals come from its net sales and membership income rows.
 

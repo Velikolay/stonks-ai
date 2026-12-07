@@ -65,7 +65,9 @@ def source_link(url: str, source_quote: str) -> str:
 
 
 #: A cell of an XBRL document: its row label is the concept.
-_CONCEPT_CELL = re.compile(r"^[a-z][a-z0-9-]*:[A-Za-z0-9_]+ \| ")
+#: A tagged fact or a filed line: the concept, maybe qualified ("less
+#: noncontrolling interests"), then " | ".
+_CONCEPT_CELL = re.compile(r"^[a-z][a-z0-9-]*:[A-Za-z0-9_]+(?: [^|]+)? \| ")
 
 
 def source_kind(source_type: str, source_quote: str) -> str:

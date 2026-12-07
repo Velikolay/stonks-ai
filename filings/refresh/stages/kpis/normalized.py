@@ -44,6 +44,7 @@ from ...rules.ids import abs_hash_expr
 from .anchors import anchor_values
 from .calendar import calendar_of, resolve
 from .facts import accepted_facts
+from .filed import filing_rows
 
 #: Document types in the order a tie on date is broken.
 DOCUMENT_RANK = {
@@ -732,6 +733,12 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             with_anchor_checks(data, defs, tables).select(
                 *_COMMON,
+                # A fact a 10-Q or 10-K tagged (EDGAR's company facts) is a
+                # filed figure too, ahead of a release's table.
+                pl.when(pl.col("document_type") == "xbrl")
+                .then(0)
+                .otherwise(1)
+                .alias("_source_rank"),
                 _from_statement().alias("_statement"),
                 pl.col("table_index").alias("_table"),
                 pl.col("row_index").alias("_row"),
@@ -743,8 +750,31 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             extracted.select(
                 *_COMMON,
+                pl.lit(3).alias("_source_rank"),
                 pl.lit(1).alias("_statement"),
                 pl.col("prose_fact_id").alias("_table"),
+                pl.lit(0).alias("_row"),
+                pl.lit(0).alias("_column"),
+            )
+        )
+    filed = filing_rows(data, defs)
+    if not filed.is_empty():
+        parts.append(
+            filed.with_columns(
+                pl.lit(None, dtype=pl.Int32).alias("document_id"),
+                pl.lit(None, dtype=pl.Int64).alias("document_cell_id"),
+                pl.lit(None, dtype=pl.Int32).alias("prose_fact_id"),
+                pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
+                pl.lit("filing").alias("source"),
+                pl.lit(0, dtype=pl.Int32).alias("_doc_rank"),
+                pl.lit(1.0).alias("_scale"),
+                pl.lit(0, dtype=pl.Int32).alias("_miss"),
+                pl.lit(0, dtype=pl.Int32).alias("_wrong_line"),
+            ).select(
+                *_COMMON,
+                "_source_rank",
+                pl.lit(0).alias("_statement"),
+                pl.lit(0).alias("_table"),
                 pl.lit(0).alias("_row"),
                 pl.lit(0).alias("_column"),
             )
@@ -762,6 +792,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                     "prose_fact_id": pl.Int32,
                     "mapping_id": pl.Int32,
                     "_doc_rank": pl.Int32,
+                    "_source_rank": pl.Int32,
                     "_statement": pl.Int32,
                     "_table": pl.Int32,
                     "_row": pl.Int32,
@@ -775,7 +806,9 @@ def run(data: CompanyData) -> pl.DataFrame:
     slot = ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter", "period_months"]
     ranked = rows.sort(
         [
-            pl.col("source") != "table",
+            # A figure the 10-Q or 10-K filed, then a table's print, then a
+            # quarter the statements calculate, then prose (.filed).
+            "_source_rank",
             # An anchor that matches XBRL beats one that does not, whichever
             # document printed it first (see with_anchor_checks).
             "_miss",
@@ -807,6 +840,16 @@ def run(data: CompanyData) -> pl.DataFrame:
             pl.coalesce(
                 pl.col("document_cell_id").cast(pl.String),
                 pl.col("prose_fact_id").cast(pl.String),
+                # A filed figure has no cell: its filing and period are its key.
+                pl.concat_str(
+                    [
+                        pl.col("source_url"),
+                        pl.col("fiscal_year").cast(pl.String),
+                        pl.col("fiscal_quarter").cast(pl.String),
+                        pl.col("period_months").cast(pl.String),
+                    ],
+                    separator="|",
+                ),
             ),
             pl.col("kpi"),
             pl.col("axis"),

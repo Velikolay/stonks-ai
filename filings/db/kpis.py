@@ -66,14 +66,9 @@ class KpisOperationsAsync:
             clauses.append("kpi = :kpi")
             params["kpi"] = kpi
         if not include_anchors:
-            # The anchors the statements chart (revenue, operating and net
-            # income) stay out; one with no statement line it is checked
-            # against (diluted EPS) is the page's to show.
-            clauses.append(
-                "NOT (category = 'anchor' AND EXISTS (SELECT 1 FROM "
-                "config.kpi_definitions a WHERE a.kpi = k.kpi AND "
-                "a.company_id IN (0, k.company_id) AND a.anchor_label IS NOT NULL))"
-            )
+            # The statement pages chart revenue, operating and net income;
+            # the other anchors (diluted EPS) are the KPI page's to show.
+            clauses.append("kpi NOT IN ('revenue', 'operating_income', 'net_income')")
         if fiscal_year_start is not None:
             clauses.append("fiscal_year >= :start")
             params["start"] = fiscal_year_start

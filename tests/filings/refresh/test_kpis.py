@@ -1396,3 +1396,93 @@ def test_two_splits_that_fit_equally_fill_nothing():
             # A member that is always zero: the split fits with and without it.
             facts.append(_member(n, year, q, "Other", 0))
     assert _totals_2023(facts).is_empty()
+
+
+HEADLINE_DEFS = [
+    *DEFINITIONS,
+    *(
+        {
+            "company_id": 0,
+            "kpi": kpi,
+            "label": kpi,
+            "category": category,
+            "unit": unit,
+            "aggregation": aggregation,
+            "anchor_label": anchor,
+        }
+        for kpi, category, unit, aggregation, anchor in (
+            ("revenue", "anchor", "usd", "flow", "Revenue"),
+            ("operating_income", "anchor", "usd", "flow", "Operating Income"),
+            ("eps_diluted", "anchor", "usd_per_share", "rate", "Diluted EPS"),
+            ("operating_margin", "operating", "percent", "rate", None),
+        )
+    ),
+]
+
+
+def _statement(id, label, concept, value, quarter, filing, calculated=False):
+    return {
+        "id": id,
+        "normalized_label": label,
+        "concept": concept,
+        "value": value,
+        "fiscal_year": 2025,
+        "fiscal_quarter": quarter,
+        "filing_id": filing,
+        "period_end": "2025-09-30",
+        "source_type": "calculated" if calculated else "reported",
+    }
+
+
+def test_the_filed_figure_wins_and_a_calculated_quarter_yields_to_a_table():
+    filings = [
+        {
+            **f,
+            "public_url": f"https://sec.gov/{f['id']}.htm",
+            "filing_date": "2025-11-01",
+        }
+        for f in CALENDAR_FILINGS
+    ]
+    # The release prints Q3 revenue at 9.3 billion; the 10-Q filed 9,292
+    # million. The next release prints Q4, which only the 10-K less nine
+    # months gives.
+    q3 = _cell(1, 10, "Revenue", "Q3'25", 9_300, fiscal="Q3 2025", scale=1_000_000)
+    q4 = _cell(2, 11, "Revenue", "Q4'25", 9_900, fiscal="Q4 2025", scale=1_000_000)
+    data = company(
+        filings=filings,
+        source_documents=DOCUMENTS,
+        document_cells=[q3, q4],
+        kpi_definitions=HEADLINE_DEFS,
+        kpi_mappings=ANCHOR_MAPPINGS,
+        kpi_prose_facts=[],
+        quarterly_financials=[
+            _statement(1, "Revenue", "us-gaap:Revenues", 9_292_000_000, 3, 4),
+            _statement(
+                2,
+                "Operating Income",
+                "us-gaap:OperatingIncomeLoss",
+                2_323_000_000,
+                3,
+                4,
+            ),
+            _statement(3, "Diluted EPS", "us-gaap:EarningsPerShareDiluted", 1.25, 3, 4),
+            _statement(
+                4, "Revenue", "us-gaap:Revenues", 9_950_000_000, 4, 1, calculated=True
+            ),
+        ],
+    )
+    out = normalized.run(data).filter(~pl.col("is_duplicate"))
+    got = {
+        (r["kpi"], r["fiscal_quarter"]): (r["value"], r["source"])
+        for r in out.iter_rows(named=True)
+    }
+    assert got[("revenue", 3)] == (Decimal(9_292_000_000), "filing")
+    assert got[("revenue", 4)] == (Decimal(9_900_000_000), "table")
+    assert got[("eps_diluted", 3)] == (Decimal("1.25"), "filing")
+    assert got[("operating_margin", 3)] == (Decimal("25.00"), "filing")
+    quote = out.filter(pl.col("kpi") == "revenue", pl.col("fiscal_quarter") == 3)[
+        "source_quote"
+    ][0]
+    assert quote.startswith("us-gaap:Revenues | 10-Q Q3 2025 | 9,292,000,000")
+    # Every row has an id, a filed one included: the table's key is not null.
+    assert out["id"].null_count() == 0
