@@ -37,6 +37,9 @@ DEF_COLS = [
     "description",
     "from_year",
     "to_year",
+    "statement",
+    "statement_label",
+    "display_order",
 ]
 MAP_COLS = [
     "id",

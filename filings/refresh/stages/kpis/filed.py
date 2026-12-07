@@ -1,19 +1,20 @@
 """The headline GAAP KPIs from the statement tables.
 
-Revenue, operating income, net income, diluted EPS and operating cash flow
-are lines of ``quarterly_financials`` and ``yearly_financials`` (the Income
-and Cash Flow Statements); each KPI's ``anchor_label`` names its line, and
-net income is the parent's share (:mod:`.anchors`). Gross and operating
-margin are those lines' ratios to revenue. Where the statement tables hold
-the figure, it is the value the KPI tables show (:mod:`.normalized` ranks a
-statement row before any document's print), including a quarter they
-calculate (a fourth quarter as the year less nine months). The exception is
-a calculated per-share quarter, which is no figure: the release's print of
-it stands.
+A KPI whose catalog row names a ``statement`` and a ``statement_label``
+(revenue, operating and net income, diluted EPS and operating cash flow) is
+that line of ``quarterly_financials`` and ``yearly_financials``,
+undimensioned; net income is the parent's share (:mod:`.anchors`). A percent
+KPI bound to a line (gross and operating margin) is that line as a share of
+the revenue KPI's line. Where the statement tables hold the figure, it is the
+value the KPI tables show (:mod:`.normalized` ranks a statement row before
+any document's print), including a quarter they calculate (a fourth quarter
+as the year less nine months). The exception is a calculated per-share
+quarter, which is no figure: the release's print of it stands.
 
-Each row names its filing (``source_url``) and quotes the concept, the filing
-and the value, so ``source_kind`` reads it as XBRL; a margin quotes both
-lines and the division.
+Each row has ``source`` ``statement``, ``source_type`` ``calculated`` for a
+quarter the statement tables derive or a margin, names its filing
+(``source_url``), and quotes the concept, the filing and the value; a margin
+quotes both lines and the division.
 """
 
 from __future__ import annotations
@@ -27,12 +28,10 @@ import polars as pl
 from ...inputs import CompanyData
 from .anchors import NET_INCOME, SOURCES, anchor_values
 
-#: A margin's numerator line and the KPI it is the margin of revenue for.
-MARGINS = {
-    "gross_margin": "Gross Profit",
-    "operating_margin": "Operating Income",
-}
 REVENUE = "revenue"
+#: A KPI in this unit bound to a statement line is that line's share of
+#: revenue.
+SHARE_OF_REVENUE = "percent"
 
 #: How each kind of print ranks for a slot, first wins: the statement tables,
 #: the facts a 10-Q or 10-K tagged (EDGAR's company facts), a document's
@@ -43,31 +42,32 @@ SOURCE_RANK = {
     "company_facts": 1,
     "table": 2,
     "contradicted": 3,
-    "prose": 4,
+    "extracted": 4,
 }
 #: A calculated statement quarter is contradicted when no document print of
 #: the slot is within this share of it.
 AGREES = 0.02
 
 
-def _lines(data: CompanyData, labels: set[str]) -> pl.DataFrame:
-    """The filed Income Statement lines with these labels, undimensioned,
-    by period: label, concept, value, calculated, filing and period."""
+def _lines(data: CompanyData, bound: pl.DataFrame) -> pl.DataFrame:
+    """The undimensioned statement lines the catalog binds, by period:
+    statement, label, concept, value, calculated, filing and period."""
     parts = []
     for table, months in SOURCES:
         lines = data.table(table)
         if lines.is_empty():
             continue
-        lines = lines.filter(
-            pl.col("statement").is_in(["Income Statement", "Cash Flow Statement"])
-            & (pl.col("axis") == "")
-            & ~pl.col("is_abstract")
-            & pl.col("normalized_label").is_in(list(labels))
+        lines = lines.filter((pl.col("axis") == "") & ~pl.col("is_abstract")).join(
+            bound,
+            left_on=["statement", "normalized_label"],
+            right_on=["statement", "statement_label"],
+            how="semi",
         )
         if "fiscal_quarter" not in lines.columns:
             lines = lines.with_columns(pl.lit(4).alias("fiscal_quarter"))
         parts.append(
             lines.select(
+                "statement",
                 "normalized_label",
                 "concept",
                 "value",
@@ -81,6 +81,7 @@ def _lines(data: CompanyData, labels: set[str]) -> pl.DataFrame:
                 pl.lit(months).alias("period_months"),
             ).unique(
                 subset=[
+                    "statement",
                     "normalized_label",
                     "fiscal_year",
                     "fiscal_quarter",
@@ -101,20 +102,17 @@ def _amount(value: Any, unit: str) -> str:
     return f"{number:,.0f}"
 
 
-def filing_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
-    """One row per headline KPI and period the filings hold, with the
-    columns :mod:`.normalized` ranks prints by."""
-    labels = {
-        r["kpi"]: r["anchor_label"]
-        for r in defs.filter(pl.col("anchor_label").is_not_null()).iter_rows(named=True)
+def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
+    """One row per statement-bound KPI and period the statement tables hold,
+    with the columns :mod:`.normalized` ranks prints by."""
+    bound = defs.filter(pl.col("statement").is_not_null())
+    lines_of = {
+        r["kpi"]: (r["statement"], r["statement_label"])
+        for r in bound.iter_rows(named=True)
     }
     units = {r["kpi"]: r["unit"] for r in defs.iter_rows(named=True)}
-    wanted = (
-        set(labels.values())
-        | {MARGINS[k] for k in MARGINS if k in units}
-        | ({labels[REVENUE]} if REVENUE in labels else set())
-    )
-    lines = _lines(data, wanted)
+    revenue_line = lines_of.get(REVENUE)
+    lines = _lines(data, bound.select("statement", "statement_label").unique())
     if lines.is_empty():
         return pl.DataFrame()
     filings = {
@@ -130,10 +128,10 @@ def filing_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         for r in anchor_values(data, defs).iter_rows(named=True)
         if r["kpi"] == NET_INCOME
     }
-    by_period: dict[tuple, dict[str, dict]] = defaultdict(dict)
+    by_period: dict[tuple, dict[tuple[str, str], dict]] = defaultdict(dict)
     for r in lines.iter_rows(named=True):
         key = (r["fiscal_year"], r["fiscal_quarter"], r["period_months"])
-        by_period[key][r["normalized_label"]] = r
+        by_period[key][(r["statement"], r["normalized_label"])] = r
 
     def filing_of(line: dict) -> Optional[dict]:
         return filings.get(line["filing_id"])
@@ -149,13 +147,15 @@ def filing_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
 
     out: list[dict] = []
 
-    def add(kpi: str, value: Any, lines_used: list[dict], quote: str) -> None:
+    def add(
+        kpi: str, value: Any, lines_used: list[dict], quote: str, ratio: bool
+    ) -> None:
         first = lines_used[0]
         filing = filing_of(first)
         if filing is None or value is None:
             return
-        calculated = any(x["calculated"] for x in lines_used)
-        if calculated and units.get(kpi) == "usd_per_share":
+        derived = any(x["calculated"] for x in lines_used)
+        if derived and units.get(kpi) == "usd_per_share":
             # A per-share fourth quarter as the year less nine months is no
             # figure (share counts differ by quarter): the release's print
             # stands.
@@ -172,52 +172,51 @@ def filing_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "period_end": first["period_end"],
                 "published_date": filing["filing_date"],
                 "source_url": filing["public_url"],
-                # A calculated quarter's quote is its arithmetic ("= ..."),
-                # which the period stages read as calculated.
-                "source_quote": f"= {quote}" if calculated else quote,
+                "source_quote": quote,
+                "source_type": "calculated" if derived or ratio else "reported",
                 "_source_rank": SOURCE_RANK["statement"],
-                "_calculated": calculated,
+                # A quarter the statement tables derive, which every
+                # document print may contradict (.normalized).
+                "_calculated": derived,
             }
         )
 
     for key, row in by_period.items():
-        for kpi, label in labels.items():
-            line = row.get(label)
+        revenue = row.get(revenue_line) if revenue_line else None
+        for kpi, line_key in lines_of.items():
+            line = row.get(line_key)
             if line is None:
                 continue
-            value = (
-                parent.get(key, line["value"]) if kpi == NET_INCOME else line["value"]
-            )
-            unit = units.get(kpi, "usd")
+            if units.get(kpi) == SHARE_OF_REVENUE:
+                if kpi == REVENUE or revenue is None or not revenue["value"]:
+                    continue
+                share = (
+                    Decimal(str(line["value"])) / Decimal(str(revenue["value"])) * 100
+                ).quantize(Decimal("0.01"))
+                add(
+                    kpi,
+                    share,
+                    [line, revenue],
+                    f"{line['concept']} | {where(line)} | "
+                    f"{_amount(line['value'], 'usd')} / {revenue['concept']} "
+                    f"{_amount(revenue['value'], 'usd')} = {share}%",
+                    ratio=True,
+                )
+                continue
+            value = line["value"]
             concept = line["concept"]
-            if kpi == NET_INCOME and Decimal(str(value)) != Decimal(str(line["value"])):
-                # The parent's share: the statement's line less the income
-                # of noncontrolling interests (anchors._to_parent).
-                concept = f"{concept} less noncontrolling interests"
+            if kpi == NET_INCOME:
+                value = parent.get(key, value)
+                if Decimal(str(value)) != Decimal(str(line["value"])):
+                    # The parent's share: the statement's line less the
+                    # income of noncontrolling interests (anchors._to_parent).
+                    concept = f"{concept} less noncontrolling interests"
             add(
                 kpi,
                 value,
                 [line],
-                f"{concept} | {where(line)} | {_amount(value, unit)}",
-            )
-        revenue = row.get(labels.get(REVENUE, ""))
-        for kpi, label in MARGINS.items():
-            part = row.get(label)
-            if (
-                kpi not in units
-                or part is None
-                or revenue is None
-                or not revenue["value"]
-            ):
-                continue
-            share = Decimal(str(part["value"])) / Decimal(str(revenue["value"])) * 100
-            share = share.quantize(Decimal("0.01"))
-            add(
-                kpi,
-                share,
-                [part, revenue],
-                f"{part['concept']} | {where(part)} | {_amount(part['value'], 'usd')} / "
-                f"{revenue['concept']} {_amount(revenue['value'], 'usd')} = {share}%",
+                f"{concept} | {where(line)} | {_amount(value, units.get(kpi, 'usd'))}",
+                ratio=False,
             )
     if not out:
         return pl.DataFrame()

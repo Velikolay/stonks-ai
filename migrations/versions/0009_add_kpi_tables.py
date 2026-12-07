@@ -174,7 +174,20 @@ def upgrade() -> None:
         # begin: a figure outside them is another key's.
         sa.Column("from_year", sa.Integer(), nullable=True),
         sa.Column("to_year", sa.Integer(), nullable=True),
+        # The statement line the KPI's value is read from where the statement
+        # tables hold it (Income Statement, Revenue). A percent KPI bound to
+        # a line is that line as a share of revenue's line (gross margin).
+        # ``anchor_label`` is separate: the Income Statement line a
+        # document's print is checked against.
+        sa.Column("statement", sa.String(), nullable=True),
+        sa.Column("statement_label", sa.String(), nullable=True),
+        # Where the KPI page puts the KPI among the statement-bound results.
+        sa.Column("display_order", sa.Integer(), nullable=True),
         sa.PrimaryKeyConstraint("company_id", "kpi"),
+        sa.CheckConstraint(
+            "(statement IS NULL) = (statement_label IS NULL)",
+            name="ck_kpi_definitions_statement",
+        ),
         sa.ForeignKeyConstraint(
             ["company_id"], ["core.companies.id"], name="fk_kpi_definitions_company_id"
         ),
@@ -376,11 +389,25 @@ def upgrade() -> None:
         sa.Column("prose_fact_id", sa.Integer(), nullable=True),
         sa.Column("mapping_id", sa.Integer(), nullable=True),
         sa.Column("published_date", sa.Date(), nullable=False),
+        # statement (quarterly_financials, yearly_financials), company_facts
+        # (a fact a 10-Q or 10-K tagged), table (a document's table cell) or
+        # extracted (prose, accepted or entered by hand).
         sa.Column("source", sa.String(), nullable=False),
+        # reported as printed, or calculated: a statement quarter the
+        # statement tables derive, or a margin of two statement lines.
+        sa.Column("source_type", sa.String(), nullable=False),
         sa.Column("source_url", sa.String(), nullable=False),
         sa.Column("source_quote", sa.String(), nullable=False),
         sa.Column("is_duplicate", sa.Boolean(), nullable=False),
         sa.PrimaryKeyConstraint("id"),
+        sa.CheckConstraint(
+            "source IN ('statement', 'company_facts', 'table', 'extracted')",
+            name="ck_kpi_facts_normalized_source",
+        ),
+        sa.CheckConstraint(
+            "source_type IN ('reported', 'calculated')",
+            name="ck_kpi_facts_normalized_source_type",
+        ),
         schema="derived",
     )
     op.create_index(
@@ -411,6 +438,9 @@ def upgrade() -> None:
         if period:
             columns.append(sa.Column(period, sa.Integer(), nullable=False))
         columns += [
+            # The source of the figure, or of the larger figure a calculated
+            # one starts from, as in kpi_facts_normalized.
+            sa.Column("source", sa.String(), nullable=False),
             sa.Column("source_type", sa.String(), nullable=False),
             sa.Column("document_id", sa.Integer(), nullable=True),
             sa.Column("source_url", sa.String(), nullable=False),

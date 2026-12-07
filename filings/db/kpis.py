@@ -13,13 +13,9 @@ from ..pg_schemas import Reflected, qualified
 from ..refresh.stages.kpis.calendar import PERIODIC_FORMS
 
 _PERIOD_COLUMNS = (
-    "kpi, label, category, unit, axis, member, value, period_end, fiscal_year, "
-    "{quarter} source_type, source_url, source_quote, "
-    # The company's definition, else the global one: how the KPI adds up
-    # decides how a reader should see it (a flow as bars, a balance as a line).
-    "(SELECT d.aggregation FROM config.kpi_definitions d WHERE d.kpi = k.kpi "
-    "AND d.company_id IN (0, k.company_id) ORDER BY d.company_id DESC LIMIT 1"
-    ") AS aggregation"
+    "k.kpi, k.label, k.category, k.unit, k.axis, k.member, k.value, "
+    "k.period_end, k.fiscal_year, {quarter} k.source, k.source_type, "
+    "k.source_url, k.source_quote, d.aggregation, d.kpi_group, d.display_order"
 )
 #: Each granularity's period column within the fiscal year.
 _PERIOD_OF: dict[str, Optional[str]] = {
@@ -29,12 +25,18 @@ _PERIOD_OF: dict[str, Optional[str]] = {
 }
 
 
-#: The KPI's catalog row, the company's own over the global one.
+#: The KPI's catalog row, the company's own over the global one: how it adds
+#: up (a flow as bars, a balance as a line), and where a reader finds it:
+#: an anchor or a KPI the statement tables supply is a GAAP result, any other
+#: KPI is in its category.
 _DEFINITION = (
-    "LEFT JOIN LATERAL (SELECT k.label, k.unit, k.category, k.aggregation "
-    "FROM config.kpi_definitions k WHERE k.kpi = {a}.kpi "
-    "AND k.company_id IN (0, {a}.company_id) "
-    "ORDER BY k.company_id DESC LIMIT 1) d ON true "
+    "LEFT JOIN LATERAL (SELECT kd.label, kd.unit, kd.category, kd.aggregation, "
+    "CASE WHEN kd.statement IS NOT NULL OR kd.category = 'anchor' "
+    "THEN 'gaap_results' ELSE kd.category END "
+    "AS kpi_group, kd.display_order "
+    "FROM config.kpi_definitions kd WHERE kd.kpi = {a}.kpi "
+    "AND kd.company_id IN (0, {a}.company_id) "
+    "ORDER BY kd.company_id DESC LIMIT 1) d ON true "
 )
 
 
@@ -52,32 +54,30 @@ class KpisOperationsAsync:
         kpi: Optional[str] = None,
         fiscal_year_start: Optional[int] = None,
         fiscal_year_end: Optional[int] = None,
-        include_anchors: bool = False,
     ) -> list[dict[str, Any]]:
         if granularity not in _PERIOD_OF:
             # The table name is formatted into the SQL, so only a known one.
             raise ValueError(f"granularity must be one of {sorted(_PERIOD_OF)}")
         table = qualified(f"{granularity}_kpis")
         period = _PERIOD_OF[granularity]
-        quarter = f"{period}," if period else ""
-        clauses = ["company_id = :company_id"]
+        quarter = f"k.{period}," if period else ""
+        clauses = ["k.company_id = :company_id"]
         params: dict[str, Any] = {"company_id": company_id}
         if kpi:
-            clauses.append("kpi = :kpi")
+            clauses.append("k.kpi = :kpi")
             params["kpi"] = kpi
-        if not include_anchors:
-            # The statement pages chart revenue, operating and net income;
-            # the other anchors (diluted EPS) are the KPI page's to show.
-            clauses.append("kpi NOT IN ('revenue', 'operating_income', 'net_income')")
         if fiscal_year_start is not None:
-            clauses.append("fiscal_year >= :start")
+            clauses.append("k.fiscal_year >= :start")
             params["start"] = fiscal_year_start
         if fiscal_year_end is not None:
-            clauses.append("fiscal_year <= :end")
+            clauses.append("k.fiscal_year <= :end")
             params["end"] = fiscal_year_end
-        order = "kpi, axis, member, fiscal_year" + (f", {period}" if period else "")
+        order = "k.kpi, k.axis, k.member, k.fiscal_year" + (
+            f", k.{period}" if period else ""
+        )
         sql = (
             f"SELECT {_PERIOD_COLUMNS.format(quarter=quarter)} FROM {table} k "
+            f"{_DEFINITION.format(a='k')}"
             f"WHERE {' AND '.join(clauses)} ORDER BY {order}"
         )
         async with self.engine.connect() as conn:
@@ -148,7 +148,8 @@ class KpisOperationsAsync:
             "SELECT g.kpi, g.label, g.unit, g.axis, g.member, g.fiscal_year, "
             "g.fiscal_quarter, g.issued_date, g.low, g.high, g.point, g.actual, "
             "g.is_latest, g.source, g.source_url, g.source_quote, "
-            "d.category, d.aggregation FROM derived.kpi_guidance g "
+            "d.category, d.aggregation, d.kpi_group, d.display_order "
+            "FROM derived.kpi_guidance g "
             f"{_DEFINITION.format(a='g')}"
             "WHERE g.company_id = :company_id"
         )
@@ -197,7 +198,8 @@ class KpiReviewOperationsAsync:
             "r.decided_at, "
             "(SELECT s.document_type FROM docs.source_documents s "
             " WHERE s.company_id = f.company_id AND s.url = f.source_url LIMIT 1)"
-            " AS document_type, d.label, d.unit, d.category, d.aggregation "
+            " AS document_type, d.label, d.unit, d.category, d.aggregation, "
+            "d.kpi_group, d.display_order "
             f"FROM {facts_store.FACTS} f "
             f"LEFT JOIN {facts_store.DECISIONS} r ON r.fact_key = f.fact_key "
             f"{_DEFINITION.format(a='f')}"

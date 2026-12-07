@@ -12,6 +12,7 @@ from enum import Enum
 import polars as pl
 
 from ..inputs import CompanyData
+from .units import is_per_share
 
 #: A fact's slot: two facts here that disagree on the value conflict.
 SLOT = (
@@ -189,18 +190,11 @@ def without_summed_per_share(facts: pl.DataFrame) -> pl.DataFrame:
     least two members of the same filing, concept and period, is dropped; a
     filing that tags its own total (one per-share figure beside a class split
     that does not add up to it) keeps it. Per-share is read as the parser
-    reads it (``concepts.is_per_share``): by unit, else by concept name.
+    reads it (``units.is_per_share``): by unit, else by concept name.
     """
     if facts.is_empty():
         return facts
-    name = pl.col("concept").str.split(":").list.last()
-    unit = pl.col("unit").fill_null("").str.to_lowercase()
-    per_share = (
-        unit.str.ends_with("pershare")
-        | (unit == "usdeps")
-        | name.str.ends_with("PerShare")
-        | name.str.starts_with("EarningsPerShare")
-    )
+    per_share = is_per_share()
     slot = ["filing_id", "statement", "concept", "period_end", "period"]
     dimensioned = pl.col("axis").fill_null("") != ""
     sums = (

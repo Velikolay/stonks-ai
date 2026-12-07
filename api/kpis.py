@@ -40,21 +40,19 @@ def set_filings_db(db: AsyncFilingsDatabase) -> None:
     filings_db = db
 
 
-def source_link(url: str, source_quote: str) -> str:
+def source_link(url: str, source_quote: str, kind: Optional[str] = None) -> str:
     """``url`` with a text fragment for the start of the quoted text.
 
     A table quote is "row label | column header | printed value": the row
-    label is the text to find. A calculated quote (it starts with "=") names
-    its components' URLs itself, so the link is the plain URL. Browsers
-    without text-fragment support, and PDFs, ignore the fragment.
+    label is the text to find. A value of ``kind`` xbrl (a statement line, a
+    tagged fact) links to its filing, which prints no such text, and a
+    calculated one names its components' URLs in its quote, so both are the
+    plain URL. Browsers without text-fragment support, and PDFs, ignore the
+    fragment.
     """
-    if not source_quote or source_quote.startswith("=") or "#" in url:
+    if not source_quote or kind in ("xbrl", "calculated") or "#" in url:
         return url
     text = source_quote.split(" | ")[0].strip()
-    if re.fullmatch(r"[a-z][\w-]*:\w+", text):
-        # A tagged fact ("us-gaap:RevenueRemainingPerformanceObligation"):
-        # the link is the filing's index, which prints no such text.
-        return url
     words = re.findall(r"\S+", text)[:_FRAGMENT_WORDS]
     if not words:
         return url
@@ -64,22 +62,21 @@ def source_link(url: str, source_quote: str) -> str:
     return f"{url}#:~:text={encoded}"
 
 
-#: A cell of an XBRL document: its row label is the concept.
-#: A tagged fact or a filed line: the concept, maybe qualified ("less
-#: noncontrolling interests"), then " | ".
-_CONCEPT_CELL = re.compile(r"^[a-z][a-z0-9-]*:[A-Za-z0-9_]+(?: [^|]+)? \| ")
+#: Where a value was read, by the KPI tables' ``source``: the layer to look
+#: at first when it is wrong.
+_KIND_OF_SOURCE = {
+    "statement": "xbrl",
+    "company_facts": "xbrl",
+    "table": "table",
+    "extracted": "prose",
+}
 
 
-def source_kind(source_type: str, source_quote: str) -> str:
-    """Where a value came from, read off the quote the pipeline writes for it:
-    arithmetic for a calculated value, "row label | column header | printed
-    value" for a table cell (the concept as row label for a tagged fact),
-    the verbatim sentence for a figure read from prose."""
+def source_kind(source: str, source_type: str) -> str:
+    """xbrl, table, prose or calculated: the kind a data issue names."""
     if source_type == "calculated":
         return "calculated"
-    if _CONCEPT_CELL.match(source_quote):
-        return "xbrl"
-    return "table" if " | " in source_quote else "prose"
+    return _KIND_OF_SOURCE[source]
 
 
 class KpiValue(BaseModel):
@@ -89,9 +86,14 @@ class KpiValue(BaseModel):
     fiscal_quarter: Optional[int] = None
     #: 1 or 2 on a half-yearly value: the first or second half of the year.
     fiscal_half: Optional[int] = None
+    #: statement (the 10-Q or 10-K's statement tables), company_facts (a fact
+    #: a 10-Q or 10-K tagged), table (a document's table) or extracted (prose).
+    #: A calculated value's source is that of the figure it starts from.
+    source: str
+    #: reported as printed, or calculated from other figures.
     source_type: str
     #: xbrl, table, prose or calculated: the layer to look at first when the
-    #: value is wrong.
+    #: value is wrong, as a data issue names it.
     source_kind: str
     source_url: str
     source_quote: str
@@ -105,6 +107,11 @@ class KpiSeries(BaseModel):
     unit: str
     #: flow, stock, rate or average: a flow sums over periods, the rest do not.
     aggregation: Optional[str] = None
+    #: The section a reader finds the KPI in: gaap_results for an anchor or a
+    #: KPI the statement tables supply, else its category.
+    group: str
+    #: Its place among the group's KPIs; null orders by recency.
+    display_order: Optional[int] = None
     axis: str
     member: str
     values: List[KpiValue]
@@ -134,6 +141,8 @@ class GuidanceIssue(BaseModel):
     #: and no reported values can be drawn in its section.
     category: Optional[str] = None
     aggregation: Optional[str] = None
+    group: Optional[str] = None
+    display_order: Optional[int] = None
 
 
 def _float(value: Optional[Decimal]) -> Optional[float]:
@@ -160,9 +169,6 @@ async def get_kpis(
     kpi: Optional[str] = Query(None, description="One KPI key"),
     fiscal_year_start: Optional[int] = Query(None),
     fiscal_year_end: Optional[int] = Query(None),
-    include_anchors: bool = Query(
-        False, description="Also return the GAAP anchors (revenue, net income)"
-    ),
 ) -> List[KpiSeries]:
     if granularity not in GRANULARITIES:
         raise HTTPException(
@@ -176,7 +182,6 @@ async def get_kpis(
         kpi=kpi,
         fiscal_year_start=fiscal_year_start,
         fiscal_year_end=fiscal_year_end,
-        include_anchors=include_anchors,
     )
     series: Dict[tuple, Dict[str, Any]] = {}
     for r in rows:
@@ -189,11 +194,14 @@ async def get_kpis(
                 "category": r["category"],
                 "unit": r["unit"],
                 "aggregation": r.get("aggregation"),
+                "group": r["kpi_group"],
+                "display_order": r.get("display_order"),
                 "axis": r["axis"],
                 "member": r["member"],
                 "values": [],
             },
         )
+        kind = source_kind(r["source"], r["source_type"])
         group["values"].append(
             KpiValue(
                 value=float(r["value"]),
@@ -201,11 +209,12 @@ async def get_kpis(
                 fiscal_year=r["fiscal_year"],
                 fiscal_quarter=r.get("fiscal_quarter"),
                 fiscal_half=r.get("fiscal_half"),
+                source=r["source"],
                 source_type=r["source_type"],
-                source_kind=source_kind(r["source_type"], r["source_quote"]),
+                source_kind=kind,
                 source_url=r["source_url"],
                 source_quote=r["source_quote"],
-                source_link=source_link(r["source_url"], r["source_quote"]),
+                source_link=source_link(r["source_url"], r["source_quote"], kind),
             )
         )
     return [KpiSeries(**group) for group in series.values()]
@@ -276,6 +285,8 @@ async def get_guidance(
             source_link=source_link(r["source_url"], r["source_quote"]),
             category=r.get("category"),
             aggregation=r.get("aggregation"),
+            group=r.get("kpi_group"),
+            display_order=r.get("display_order"),
         )
         for r in rows
     ]

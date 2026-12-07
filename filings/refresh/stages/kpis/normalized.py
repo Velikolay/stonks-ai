@@ -44,7 +44,7 @@ from ...rules.ids import abs_hash_expr
 from .anchors import anchor_values
 from .calendar import calendar_of, resolve
 from .facts import accepted_facts
-from .filed import AGREES, SOURCE_RANK, filing_rows
+from .filed import AGREES, SOURCE_RANK, statement_rows
 
 #: Document types in the order a tie on date is broken.
 DOCUMENT_RANK = {
@@ -347,7 +347,13 @@ def table_rows(
                 & (pl.col("scale") == 1)
                 & (pl.col("_kpi_unit") == "usd")
             ).alias("_unscaled"),
-            pl.lit("table").alias("source"),
+            # A fact a 10-Q or 10-K tagged (EDGAR's company facts) is a
+            # document of type xbrl: its row label is the concept.
+            pl.when(pl.col("document_type") == "xbrl")
+            .then(pl.lit("company_facts"))
+            .otherwise(pl.lit("table"))
+            .alias("source"),
+            pl.lit("reported").alias("source_type"),
             pl.col("value").alias("_printed"),
             pl.col("id").alias("document_cell_id"),
             pl.lit(None, dtype=pl.Int32).alias("prose_fact_id"),
@@ -656,6 +662,7 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "source_quote": r["quote"],
                 "prose_fact_id": r["id"],
                 "source": "extracted",
+                "source_type": "reported",
             }
         )
     if not out:
@@ -694,6 +701,7 @@ _COMMON = [
     "prose_fact_id",
     "mapping_id",
     "source",
+    "source_type",
     "_doc_rank",
     "_scale",
     "_miss",
@@ -713,7 +721,7 @@ def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFr
     if "_calculated" not in rows.columns:
         return rows
     prints = rows.filter(
-        (pl.col("source") != "filing") & (pl.col("_wrong_line").fill_null(0) == 0)
+        (pl.col("source") != "statement") & (pl.col("_wrong_line").fill_null(0) == 0)
     ).select(*slot, pl.col("value").cast(pl.Float64).alias("_printed"))
     if prints.is_empty():
         return rows
@@ -781,9 +789,8 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             with_anchor_checks(data, defs, tables).select(
                 *_COMMON,
-                pl.when(pl.col("document_type") == "xbrl")
-                .then(SOURCE_RANK["company_facts"])
-                .otherwise(SOURCE_RANK["table"])
+                pl.col("source")
+                .replace_strict(SOURCE_RANK, return_dtype=pl.Int32)
                 .alias("_source_rank"),
                 pl.lit(False).alias("_calculated"),
                 _from_statement().alias("_statement"),
@@ -797,7 +804,7 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             extracted.select(
                 *_COMMON,
-                pl.lit(SOURCE_RANK["prose"]).alias("_source_rank"),
+                pl.lit(SOURCE_RANK["extracted"]).alias("_source_rank"),
                 pl.lit(False).alias("_calculated"),
                 pl.lit(1).alias("_statement"),
                 pl.col("prose_fact_id").alias("_table"),
@@ -805,15 +812,15 @@ def run(data: CompanyData) -> pl.DataFrame:
                 pl.lit(0).alias("_column"),
             )
         )
-    filed = filing_rows(data, defs)
-    if not filed.is_empty():
+    statements = statement_rows(data, defs)
+    if not statements.is_empty():
         parts.append(
-            filed.with_columns(
+            statements.with_columns(
                 pl.lit(None, dtype=pl.Int32).alias("document_id"),
                 pl.lit(None, dtype=pl.Int64).alias("document_cell_id"),
                 pl.lit(None, dtype=pl.Int32).alias("prose_fact_id"),
                 pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
-                pl.lit("filing").alias("source"),
+                pl.lit("statement").alias("source"),
                 pl.lit(0, dtype=pl.Int32).alias("_doc_rank"),
                 pl.lit(1.0).alias("_scale"),
                 pl.lit(0, dtype=pl.Int32).alias("_miss"),
@@ -890,7 +897,8 @@ def run(data: CompanyData) -> pl.DataFrame:
             pl.coalesce(
                 pl.col("document_cell_id").cast(pl.String),
                 pl.col("prose_fact_id").cast(pl.String),
-                # A filed figure has no cell: its filing and period are its key.
+                # A statement figure has no cell: its filing and period are
+                # its key.
                 pl.concat_str(
                     [
                         pl.col("source_url"),

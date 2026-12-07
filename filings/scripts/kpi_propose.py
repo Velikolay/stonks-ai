@@ -81,9 +81,9 @@ async def table_values(
         "SELECT kpi, fiscal_year, fiscal_quarter, period_months, value "
         "FROM derived.kpi_facts_normalized WHERE company_id = $1 AND NOT is_duplicate "
         # The company's own figures: a segment's row is not the KPI's total.
-        # A figure the 10-Q or 10-K filed wins its slot over the release's
+        # A figure the statement tables hold wins its slot over the release's
         # table print, and covers it just the same.
-        "AND source IN ('table', 'filing') AND axis = ''",
+        "AND source IN ('statement', 'company_facts', 'table') AND axis = ''",
         company_id,
     )
     out = {}

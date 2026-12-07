@@ -69,7 +69,7 @@ companies = sorted({pub[u][1] for u in urls})
 from_doc = collections.defaultdict(list)
 cur.execute(
     """select company_id, kpi, member, fiscal_year, fiscal_quarter, period_months, value, source_url from derived.kpi_facts_normalized
-  where source='table' and not is_duplicate and company_id = any(%s)""",
+  where source in ('table', 'company_facts') and not is_duplicate and company_id = any(%s)""",
     (companies,),
 )
 for c, k, mem, fy, fq, m, v, u in cur.fetchall():

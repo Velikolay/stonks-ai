@@ -1409,20 +1409,73 @@ HEADLINE_DEFS = [
             "unit": unit,
             "aggregation": aggregation,
             "anchor_label": anchor,
+            "statement": statement,
+            "statement_label": line,
         }
-        for kpi, category, unit, aggregation, anchor in (
-            ("revenue", "anchor", "usd", "flow", "Revenue"),
-            ("operating_income", "anchor", "usd", "flow", "Operating Income"),
-            ("eps_diluted", "anchor", "usd_per_share", "rate", "Diluted EPS"),
-            ("operating_margin", "operating", "percent", "rate", None),
+        for kpi, category, unit, aggregation, anchor, statement, line in (
+            (
+                "revenue",
+                "anchor",
+                "usd",
+                "flow",
+                "Revenue",
+                "Income Statement",
+                "Revenue",
+            ),
+            (
+                "operating_income",
+                "anchor",
+                "usd",
+                "flow",
+                "Operating Income",
+                "Income Statement",
+                "Operating Income",
+            ),
+            (
+                "eps_diluted",
+                "anchor",
+                "usd_per_share",
+                "rate",
+                None,
+                "Income Statement",
+                "Diluted EPS",
+            ),
+            (
+                "operating_margin",
+                "operating",
+                "percent",
+                "rate",
+                None,
+                "Income Statement",
+                "Operating Income",
+            ),
+            (
+                "net_income",
+                "anchor",
+                "usd",
+                "flow",
+                "Net Income",
+                "Income Statement",
+                "Net Income",
+            ),
         )
     ),
 ]
 
 
-def _statement(id, label, concept, value, quarter, filing, calculated=False):
+def _statement(
+    id,
+    label,
+    concept,
+    value,
+    quarter,
+    filing,
+    calculated=False,
+    statement="Income Statement",
+):
     return {
         "id": id,
+        "statement": statement,
         "normalized_label": label,
         "concept": concept,
         "value": value,
@@ -1487,28 +1540,83 @@ def test_the_statement_tables_win_but_not_a_calculated_per_share_quarter():
         (r["kpi"], r["fiscal_quarter"]): (r["value"], r["source"])
         for r in out.iter_rows(named=True)
     }
-    assert got[("revenue", 3)] == (Decimal(9_292_000_000), "filing")
+    assert got[("revenue", 3)] == (Decimal(9_292_000_000), "statement")
     # The statements' calculated Q4 is still theirs, ahead of the release.
-    assert got[("revenue", 4)] == (Decimal(9_950_000_000), "filing")
+    assert got[("revenue", 4)] == (Decimal(9_950_000_000), "statement")
     assert ("eps_diluted", 4) not in got
-    assert got[("eps_diluted", 3)] == (Decimal("1.25"), "filing")
-    assert got[("operating_margin", 3)] == (Decimal("25.00"), "filing")
+    assert got[("eps_diluted", 3)] == (Decimal("1.25"), "statement")
+    assert got[("operating_margin", 3)] == (Decimal("25.00"), "statement")
     quote = out.filter(pl.col("kpi") == "revenue", pl.col("fiscal_quarter") == 3)[
         "source_quote"
     ][0]
     assert quote.startswith("us-gaap:Revenues | 10-Q Q3 2025 | 9,292,000,000")
     # Every row has an id, a filed one included: the table's key is not null.
     assert out["id"].null_count() == 0
-    # A calculated quarter says so: its quote is its arithmetic, and the
-    # quarterly table marks it calculated.
+    # A calculated quarter and a margin say so, and the quarterly table
+    # keeps both the source and the type.
+    types = {
+        (r["kpi"], r["fiscal_quarter"]): r["source_type"]
+        for r in out.iter_rows(named=True)
+    }
+    assert types[("revenue", 3)] == "reported"
+    assert types[("revenue", 4)] == "calculated"
+    assert types[("operating_margin", 3)] == "calculated"
     q4 = out.filter(pl.col("kpi") == "revenue", pl.col("fiscal_quarter") == 4)
     assert q4["source_quote"][0].startswith(
-        "= us-gaap:Revenues | 10-K FY 2025 less nine months (Q4)"
+        "us-gaap:Revenues | 10-K FY 2025 less nine months (Q4)"
     )
     data.put("kpi_facts_normalized", normalized.run(data))
     quarters = periods.run_quarterly(data).filter(pl.col("kpi") == "revenue")
-    types = dict(zip(quarters["fiscal_quarter"], quarters["source_type"]))
-    assert types == {3: "reported", 4: "calculated"}
+    assert {
+        r["fiscal_quarter"]: (r["source"], r["source_type"])
+        for r in quarters.iter_rows(named=True)
+    } == {3: ("statement", "reported"), 4: ("statement", "calculated")}
+
+
+def test_a_line_of_another_statement_with_the_kpi_s_label_is_not_the_kpi():
+    # Moody's and Costco print "Net Income" on the Cash Flow Statement too,
+    # including noncontrolling interests: net income is bound to the Income
+    # Statement's line, and a quarter only the Cash Flow Statement holds has
+    # no statement figure.
+    filings = [
+        {
+            **f,
+            "public_url": f"https://sec.gov/{f['id']}.htm",
+            "filing_date": "2025-11-01",
+        }
+        for f in CALENDAR_FILINGS
+    ]
+    data = company(
+        filings=filings,
+        source_documents=DOCUMENTS,
+        document_cells=[],
+        kpi_definitions=HEADLINE_DEFS,
+        kpi_mappings=ANCHOR_MAPPINGS,
+        kpi_prose_facts=[],
+        quarterly_financials=[
+            _statement(1, "Net Income", "us-gaap:ProfitLoss", 1_072, 3, 4),
+            _statement(
+                2,
+                "Net Income",
+                "us-gaap:ProfitLoss",
+                1_160,
+                3,
+                4,
+                statement="Cash Flow Statement",
+            ),
+            _statement(
+                3,
+                "Net Income",
+                "us-gaap:ProfitLoss",
+                1_210,
+                2,
+                4,
+                statement="Cash Flow Statement",
+            ),
+        ],
+    )
+    out = normalized.run(data).filter(pl.col("kpi") == "net_income")
+    assert out.select("fiscal_quarter", "value").rows() == [(3, Decimal(1_072))]
 
 
 def test_a_calculated_quarter_every_print_contradicts_yields_to_the_print():

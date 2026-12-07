@@ -94,21 +94,19 @@ async def triage(companies: list[int], out: Path, everything: bool) -> None:
     for r in await conn.fetch(
         "SELECT company_id, kpi, member, fiscal_year, fiscal_quarter, period_months, "
         "value, source_url FROM derived.kpi_facts_normalized "
-        "WHERE source = 'table' AND company_id = ANY($1::int[])",
+        "WHERE source IN ('table', 'company_facts') AND company_id = ANY($1::int[])",
         companies,
     ):
         tables[(r["company_id"], *_slot(r))].append(r["value"])
-    # The statements' figure for the anchor KPIs, quarters and years.
+    # The statement tables' figure for the KPIs they supply (revenue, margins,
+    # operating and net income, EPS, operating cash flow), quarters and years.
     anchors = {}
     for r in await conn.fetch(
-        "SELECT q.company_id, d.kpi, q.fiscal_year, q.fiscal_quarter, q.value "
-        "FROM derived.quarterly_financials q JOIN config.kpi_definitions d "
-        "ON lower(d.anchor_label) = lower(q.normalized_label) "
-        "WHERE q.company_id = ANY($1::int[]) AND q.axis = '' "
-        "UNION ALL SELECT y.company_id, d.kpi, y.fiscal_year, NULL, y.value "
-        "FROM derived.yearly_financials y JOIN config.kpi_definitions d "
-        "ON lower(d.anchor_label) = lower(y.normalized_label) "
-        "WHERE y.company_id = ANY($1::int[]) AND y.axis = ''",
+        "SELECT company_id, kpi, fiscal_year, "
+        "CASE WHEN period_months = 3 THEN fiscal_quarter END AS fiscal_quarter, value "
+        "FROM derived.kpi_facts_normalized WHERE source = 'statement' "
+        "AND source_type = 'reported' AND axis = '' "
+        "AND period_months IN (3, 12) AND company_id = ANY($1::int[])",
         companies,
     ):
         anchors[(r["company_id"], r["kpi"], r["fiscal_year"], r["fiscal_quarter"])] = r[

@@ -20,18 +20,6 @@ WEIGHTED_AVERAGE_SHARES = (
 )
 
 
-def is_per_share(unit: pl.Expr) -> pl.Expr:
-    """A per-share amount, by unit or, as the parser reads it, by concept
-    name: filers' units for EPS include "shares", "u002" and "unit16"
-    (Tesla's 2022 EPS was restated like a flow under "shares")."""
-    name = pl.col("concept").fill_null("").str.split(":").list.last()
-    return (
-        unit.fill_null("").str.contains(r"(?i)pershare$")
-        | name.str.ends_with("PerShare")
-        | name.str.starts_with("EarningsPerShare")
-    )
-
-
 def is_non_additive() -> pl.Expr:
     """Stocks, share counts: never differenced across sub-periods.
 
