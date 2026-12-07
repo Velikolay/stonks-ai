@@ -546,7 +546,9 @@ ANCHOR_DEFS = [
         "category": "anchor",
         "unit": "usd",
         "aggregation": "flow",
-        "anchor_label": "Revenue",
+        "check_prints": True,
+        "statement": "Income Statement",
+        "statement_label": "Revenue",
     },
 ]
 ANCHOR_MAPPINGS = [
@@ -563,19 +565,32 @@ XBRL_REVENUE = [
     {
         "id": 1,
         "normalized_label": "Revenue",
+        "concept": "us-gaap:Revenues",
         "fiscal_year": 2025,
         "fiscal_quarter": 3,
+        "filing_id": 4,
         "value": 9_000_000_000,
     }
 ]
+#: The calendar's filings with what a statement row names.
+LINKED_FILINGS = [
+    {**f, "public_url": f"https://sec.gov/{f['id']}.htm", "filing_date": "2025-11-01"}
+    for f in CALENDAR_FILINGS
+]
 
 
-def _anchored(cells):
+def _anchored(cells, xbrl=XBRL_REVENUE):
+    """Every row, the statement's revenue included."""
     data = _data(cells)
+    data.put("filings", frame("filings", LINKED_FILINGS))
     data.put("kpi_definitions", frame("kpi_definitions", ANCHOR_DEFS))
     data.put("kpi_mappings", frame("kpi_mappings", ANCHOR_MAPPINGS))
-    data.put("quarterly_financials", frame("quarterly_financials", XBRL_REVENUE))
+    data.put("quarterly_financials", frame("quarterly_financials", xbrl))
     return normalized.run(data)
+
+
+def _printed(out):
+    return out.filter(pl.col("source") != "statement")
 
 
 def test_an_unstated_scale_is_read_from_the_anchor_that_matches_xbrl():
@@ -588,11 +603,35 @@ def test_an_unstated_scale_is_read_from_the_anchor_that_matches_xbrl():
             _cell(3, 10, "Adjusted free cash flow", "Q3'25", 5, fiscal="Q3 2025"),
         ]
     )
-    values = dict(out.select("kpi", "value").iter_rows())
+    values = dict(_printed(out).select("kpi", "value").iter_rows())
     assert values == {
         "revenue": Decimal(9_000_000_000),
         "free_cash_flow": Decimal(1_200_000_000),
     }
+
+
+def test_a_segment_s_cell_does_not_set_a_document_s_scale():
+    # A segment's revenue of 9,000 beside the company's 9 billion: it is no
+    # evidence of millions, so the document stays at its printed scale.
+    segment = _cell(1, 10, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025")
+    fcf = _cell(2, 10, "Free cash flow", "Q3'25", 1_200, fiscal="Q3 2025")
+    mappings = [
+        {**m, "axis": "Business Segment", "member": "Cloud"} if m["id"] == 20 else m
+        for m in ANCHOR_MAPPINGS
+    ]
+    data = _data([segment, fcf])
+    data.put("filings", frame("filings", LINKED_FILINGS))
+    data.put("kpi_definitions", frame("kpi_definitions", ANCHOR_DEFS))
+    data.put("kpi_mappings", frame("kpi_mappings", mappings))
+    data.put("quarterly_financials", frame("quarterly_financials", XBRL_REVENUE))
+    out = _printed(normalized.run(data))
+    values = {(r["kpi"], r["member"]): r["value"] for r in out.iter_rows(named=True)}
+    assert values == {
+        ("revenue", "Cloud"): Decimal(9_000),
+        ("free_cash_flow", ""): Decimal(1_200),
+    }
+    # And it is no other line's print: the segment keeps its own slot.
+    assert out.filter(pl.col("kpi") == "revenue")["is_duplicate"].to_list() == [False]
 
 
 def test_the_income_statement_wins_over_a_summary_table_in_one_document():
@@ -613,49 +652,51 @@ def test_the_income_statement_wins_over_a_summary_table_in_one_document():
     assert out["value"].to_list() == [Decimal(8_900_000_000)]
 
 
-def test_the_anchor_that_matches_xbrl_wins_inside_one_document():
+def test_the_statement_figure_takes_the_slot_from_every_print():
+    # A segment's revenue under the company's label, and a print 2% off.
     out = _anchored(
         [
-            # A segment's revenue printed first under the same label.
             _cell(1, 10, "Revenue", "Q3'25", 5_500, fiscal="Q3 2025", scale=1_000_000),
-            _cell(2, 10, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025", scale=1_000_000),
+            _cell(2, 11, "Revenues", "Q3'25", 8_800, fiscal="Q3 2025", scale=1_000_000),
         ]
-    ).sort("is_duplicate")
-    assert out["value"].to_list() == [Decimal(9_000_000_000), Decimal(5_500_000_000)]
-
-
-def test_an_anchor_print_that_contradicts_xbrl_is_never_the_value():
-    # A segment's or a non-GAAP table's "Revenue", alone in its slot.
-    out = _anchored(
-        [_cell(1, 10, "Revenue", "Q3'25", 5_500, fiscal="Q3 2025", scale=1_000_000)]
-    )
-    assert out["is_duplicate"].to_list() == [True]
-
-
-def test_a_print_near_xbrl_or_against_a_calculated_quarter_still_stands():
-    # Restated later, or rounded: 2% off, and nothing else printed.
-    out = _anchored(
-        [_cell(1, 10, "Revenues", "Q3'25", 8_800, fiscal="Q3 2025", scale=1_000_000)]
-    )
-    assert out["is_duplicate"].to_list() == [False]
-    # A fourth quarter XBRL calculates as the year less nine months moves
-    # with any restated quarter: it settles nothing.
-    data = _data(
-        [_cell(1, 10, "Revenue", "Q3'25", 5_500, fiscal="Q3 2025", scale=1_000_000)]
-    )
-    data.put("kpi_definitions", frame("kpi_definitions", ANCHOR_DEFS))
-    data.put("kpi_mappings", frame("kpi_mappings", ANCHOR_MAPPINGS))
-    calculated = [{**XBRL_REVENUE[0], "source_type": "calculated"}]
-    data.put("quarterly_financials", frame("quarterly_financials", calculated))
-    assert normalized.run(data)["is_duplicate"].to_list() == [False]
+    ).filter(~pl.col("is_duplicate"))
+    assert out.select("value", "source").rows() == [
+        (Decimal(9_000_000_000), "statement")
+    ]
 
 
 def test_net_income_is_the_parents_share():
     from filings.refresh.inputs import CompanyData
-    from filings.refresh.stages.kpis.anchors import anchor_values
+    from filings.refresh.stages.kpis.statements import statement_rows
 
-    defs = pl.DataFrame({"kpi": ["net_income"], "anchor_label": ["Net Income"]})
+    defs = frame(
+        "kpi_definitions",
+        [
+            {
+                "kpi": "net_income",
+                "label": "Net Income",
+                "category": "anchor",
+                "aggregation": "flow",
+                "statement": "Income Statement",
+                "statement_label": "Net Income",
+            }
+        ],
+    )
     data = CompanyData(1)
+    data.put(
+        "filings",
+        frame(
+            "filings",
+            [
+                {
+                    "id": 1,
+                    "form_type": "10-Q",
+                    "public_url": "https://sec.gov/1.htm",
+                    "filing_date": "2025-11-01",
+                }
+            ],
+        ),
+    )
     data.put(
         "quarterly_financials",
         frame(
@@ -668,6 +709,7 @@ def test_net_income_is_the_parents_share():
                     "concept": "us-gaap:ProfitLoss",
                     "normalized_label": "Net Income",
                     "fiscal_year": 2025,
+                    "filing_id": 1,
                     "fiscal_quarter": 2,
                     "value": 1_160,
                 },
@@ -676,6 +718,7 @@ def test_net_income_is_the_parents_share():
                     "concept": "us-gaap:IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity",
                     "normalized_label": "Less: net income attributable to noncontrolling interests",
                     "fiscal_year": 2025,
+                    "filing_id": 1,
                     "fiscal_quarter": 2,
                     "value": 88,
                 },
@@ -685,6 +728,7 @@ def test_net_income_is_the_parents_share():
                     "concept": "us-gaap:ProfitLoss",
                     "normalized_label": "Net Income",
                     "fiscal_year": 2025,
+                    "filing_id": 1,
                     "fiscal_quarter": 3,
                     "value": 1_300,
                 },
@@ -693,6 +737,7 @@ def test_net_income_is_the_parents_share():
                     "concept": "us-gaap:NetIncomeLoss",
                     "normalized_label": "Net income attributable to the company",
                     "fiscal_year": 2025,
+                    "filing_id": 1,
                     "fiscal_quarter": 3,
                     "value": 1_250,
                 },
@@ -702,21 +747,27 @@ def test_net_income_is_the_parents_share():
                     "concept": "us-gaap:ProfitLoss",
                     "normalized_label": "Net Income",
                     "fiscal_year": 2025,
+                    "filing_id": 1,
                     "fiscal_quarter": 4,
                     "value": 1_400,
                 },
             ],
         ),
     )
-    out = anchor_values(data, defs).sort("fiscal_quarter")
+    out = statement_rows(data, defs).sort("fiscal_quarter")
     assert [float(v) for v in out["value"]] == [1_072, 1_250, 1_400]
     assert out["period_months"].to_list() == [3, 3, 3]
+    assert [q.split(" | ")[0] for q in out["source_quote"]] == [
+        "us-gaap:ProfitLoss less noncontrolling interests",
+        "us-gaap:NetIncomeLoss",
+        "us-gaap:ProfitLoss",
+    ]
 
 
 def test_a_percent_cell_never_feeds_a_currency_kpi():
     cell = _cell(1, 10, "Revenues", "Q3'25", 100, fiscal="Q3 2025")
     cell["unit"] = "percent"
-    assert _anchored([cell]).is_empty()
+    assert _printed(_anchored([cell])).is_empty()
 
 
 HOURS = [
@@ -1408,7 +1459,7 @@ HEADLINE_DEFS = [
             "category": category,
             "unit": unit,
             "aggregation": aggregation,
-            "anchor_label": anchor,
+            "check_prints": anchor is not None,
             "statement": statement,
             "statement_label": line,
         }

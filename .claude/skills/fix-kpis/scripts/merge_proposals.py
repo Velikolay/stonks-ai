@@ -32,7 +32,7 @@ DEF_COLS = [
     "category",
     "unit",
     "aggregation",
-    "anchor_label",
+    "check_prints",
     "quote_pattern",
     "description",
     "from_year",

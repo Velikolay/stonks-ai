@@ -134,33 +134,20 @@ async def series_of(conn: asyncpg.Connection, company_id: int) -> Series:
     )
     for r in prints:
         out.setdefault(f"{r['kpi']}{PRINTS}", []).append((r["at"], r["value"]))
-    # The anchors as the statements report them (``off_anchor``): quarters
-    # the filings print, not a fourth quarter they derive, and years, at
-    # the order of the year's last quarter. The global definition's label
-    # unless the company has its own.
+    # The statement figures of the KPIs whose prints are checked
+    # (``off_anchor``), as the refresh read them (net income the parent's
+    # share): quarters the filings print, not a fourth quarter they derive,
+    # and years, at the order of the year's last quarter.
     statements = await conn.fetch(
-        "WITH anchors AS (SELECT DISTINCT ON (kpi) kpi, anchor_label "
-        "  FROM config.kpi_definitions WHERE anchor_label IS NOT NULL "
-        "  AND company_id IN (0, $1) ORDER BY kpi, company_id DESC) "
-        "SELECT a.kpi, 3 AS months, f.fiscal_year * 4 + f.fiscal_quarter - 1 AS at, "
-        "  f.value FROM derived.quarterly_financials f JOIN anchors a "
-        "  ON f.normalized_label = a.anchor_label "
-        "WHERE f.company_id = $1 AND f.statement = 'Income Statement' AND f.axis = '' "
-        "  AND NOT f.is_abstract AND f.source_type IS DISTINCT FROM 'calculated' "
-        "UNION ALL SELECT a.kpi, 12, f.fiscal_year * 4 + 3, f.value "
-        "FROM derived.yearly_financials f JOIN anchors a "
-        "  ON f.normalized_label = a.anchor_label "
-        "WHERE f.company_id = $1 AND f.statement = 'Income Statement' AND f.axis = '' "
-        "  AND NOT f.is_abstract "
-        # Net income is the parent's share, as the refresh's anchors read it,
-        # where the label is consolidated profit.
-        "UNION ALL SELECT 'net_income', 3, f.fiscal_year * 4 + f.fiscal_quarter - 1, "
-        "  f.value FROM derived.quarterly_financials f "
-        "WHERE f.company_id = $1 AND f.concept = 'us-gaap:NetIncomeLoss' AND f.axis = '' "
-        "  AND f.source_type IS DISTINCT FROM 'calculated' "
-        "UNION ALL SELECT 'net_income', 12, f.fiscal_year * 4 + 3, f.value "
-        "FROM derived.yearly_financials f "
-        "WHERE f.company_id = $1 AND f.concept = 'us-gaap:NetIncomeLoss' AND f.axis = ''",
+        "SELECT f.kpi, f.period_months AS months, "
+        "  f.fiscal_year * 4 + f.fiscal_quarter - 1 AS at, f.value "
+        "FROM derived.kpi_facts_normalized f "
+        "JOIN LATERAL (SELECT d.check_prints FROM config.kpi_definitions d "
+        "  WHERE d.kpi = f.kpi AND d.company_id IN (0, f.company_id) "
+        "  ORDER BY d.company_id DESC LIMIT 1) d ON d.check_prints "
+        "WHERE f.company_id = $1 AND f.source = 'statement' "
+        "  AND f.source_type = 'reported' AND f.axis = '' "
+        "  AND f.period_months IN (3, 12)",
         company_id,
     )
     for r in statements:

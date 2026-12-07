@@ -165,7 +165,15 @@ def upgrade() -> None:
         sa.Column("category", sa.String(), nullable=False),
         sa.Column("unit", sa.String(), nullable=False),
         sa.Column("aggregation", sa.String(), nullable=False),
-        sa.Column("anchor_label", sa.String(), nullable=True),
+        # A document's print of the KPI is checked against its statement
+        # line (the anchors: revenue, operating and net income): it reads a
+        # table's unstated scale, and 17 and the model's checks use it.
+        sa.Column(
+            "check_prints",
+            sa.Boolean(),
+            nullable=False,
+            server_default=sa.false(),
+        ),
         sa.Column("description", sa.String(), nullable=True),
         *_timestamps(),
         sa.Column("quote_pattern", sa.String(), nullable=True),
@@ -177,8 +185,6 @@ def upgrade() -> None:
         # The statement line the KPI's value is read from where the statement
         # tables hold it (Income Statement, Revenue). A percent KPI bound to
         # a line is that line as a share of revenue's line (gross margin).
-        # ``anchor_label`` is separate: the Income Statement line a
-        # document's print is checked against.
         sa.Column("statement", sa.String(), nullable=True),
         sa.Column("statement_label", sa.String(), nullable=True),
         # Where the KPI page puts the KPI among the statement-bound results.
@@ -187,6 +193,10 @@ def upgrade() -> None:
         sa.CheckConstraint(
             "(statement IS NULL) = (statement_label IS NULL)",
             name="ck_kpi_definitions_statement",
+        ),
+        sa.CheckConstraint(
+            "NOT check_prints OR statement IS NOT NULL",
+            name="ck_kpi_definitions_check_prints",
         ),
         sa.ForeignKeyConstraint(
             ["company_id"], ["core.companies.id"], name="fk_kpi_definitions_company_id"

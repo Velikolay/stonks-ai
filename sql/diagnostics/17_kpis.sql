@@ -248,7 +248,7 @@ ORDER BY d.company_id, d.kpi, d.fiscal_year, d.fiscal_quarter, d.published_date
 LIMIT 200;
 
 \echo '--- Anchor KPIs that do not tie to XBRL ---'
--- An anchor (revenue, operating or net income: a KPI with an anchor_label)
+-- An anchor (revenue, operating or net income: a KPI with check_prints)
 -- whose documents print it, none within 0.5 percent of the statement tables'
 -- figure. kpi_facts_normalized holds both: the statement row (source
 -- 'statement', net income as the parent's share) and every table's print,
@@ -271,12 +271,12 @@ SELECT
 FROM derived.kpi_facts_normalized s
 -- The company's definition, else the global one: both would list a row twice.
 JOIN LATERAL (
-    SELECT d.anchor_label
+    SELECT d.check_prints
     FROM config.kpi_definitions d
     WHERE d.kpi = s.kpi AND d.company_id IN (0, s.company_id)
     ORDER BY d.company_id DESC
     LIMIT 1
-) def ON def.anchor_label IS NOT NULL
+) def ON def.check_prints
 JOIN LATERAL (
     SELECT p.value, p.source, p.source_url
     FROM derived.kpi_facts_normalized p

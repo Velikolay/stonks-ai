@@ -403,6 +403,12 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
         statement_label = _optional(row.get("statement_label"))
         if (statement is None) != (statement_label is None):
             raise SeedError(f"Row {row_num}: statement and statement_label go together")
+        check_prints = _parse_bool(row.get("check_prints"), row_num, "check_prints")
+        if check_prints and statement is None:
+            raise SeedError(
+                f"Row {row_num}: check_prints needs the statement line to check "
+                "against (statement, statement_label)"
+            )
         parsed.append(
             {
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
@@ -411,7 +417,7 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
                 "category": category,
                 "unit": row["unit"].strip(),
                 "aggregation": aggregation,
-                "anchor_label": _optional(row.get("anchor_label")),
+                "check_prints": check_prints,
                 "quote_pattern": _pattern(row, "quote_pattern", row_num),
                 "description": _optional(row.get("description")),
                 "from_year": _optional_int(row.get("from_year"), row_num, "from_year"),

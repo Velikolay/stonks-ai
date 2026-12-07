@@ -410,15 +410,13 @@ def off_statements(
     return f"another line's growth: the statements' revenue grew {grew}"
 
 
-#: KPIs whose levels the statements fix (the anchors), and how far a print may
-#: sit from the statements' figure before it is another line: the refresh's
-#: ``WRONG_LINE_SHARE``.
-ANCHOR_LEVELS = frozenset({"revenue", "operating_income", "net_income"})
+#: How far a print may sit from the statements' figure before it is another
+#: line: the refresh's ``WRONG_LINE_SHARE``.
 WRONG_LINE_SHARE = Decimal("0.2")
-#: Series key suffixes holding an anchor's quarters as the filings report
-#: them (no derived fourth quarter) and its years, at the year's last
-#: quarter: the statements themselves, not the KPI tables, whose cells can
-#: be misread.
+#: Series key suffixes holding the quarters as the filings report them (no
+#: derived fourth quarter) and the years, at the year's last quarter, of the
+#: KPIs whose prints the catalog checks (``check_prints``: the anchors): the
+#: statements themselves, not the KPI tables, whose cells can be misread.
 STATEMENT_QUARTERS = "@statements"
 STATEMENT_YEARS = "@statement-years"
 #: A print this many times off the statements is a misread scale, which
@@ -438,13 +436,7 @@ def off_anchor(
     another period, never the value. Only what the filings report is
     compared; a period they lack is not judged.
     """
-    if (
-        proposal.kind != "actual"
-        or proposal.kpi not in ANCHOR_LEVELS
-        or value is None
-        or value == 0
-        or proposal.fiscal_half
-    ):
+    if proposal.kind != "actual" or value is None or value == 0 or proposal.fiscal_half:
         return None
     suffix = STATEMENT_QUARTERS if proposal.fiscal_quarter else STATEMENT_YEARS
     at = quarter_order(proposal)

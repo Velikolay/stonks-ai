@@ -6,9 +6,8 @@ revision history: the forecast columns of mapped tables ("Q4'21 Forecast",
 ``kpi_prose_facts`` and ``kpi_manual_facts``
 (``extracted``). A document's table issue stands for the same figure read
 from its prose. ``actual`` is the result the
-guidance aimed at: the KPI's quarterly or yearly value, else (for guidance on
-a financial line, such as revenue) the anchor line in ``quarterly_financials``
-or ``yearly_financials``. ``is_latest`` marks the last issue before that
+guidance aimed at: the KPI's quarterly or yearly value, which for a KPI the
+statement tables supply (revenue, EPS) is their figure. ``is_latest`` marks the last issue before that
 result was first published, or the last issue of all while no result exists.
 """
 
@@ -24,13 +23,12 @@ import polars as pl
 from ...inputs import CompanyData
 from ...io.schemas import KPI_GUIDANCE
 from ...rules.ids import positive_hash
-from .anchors import anchor_values
 from .facts import accepted_facts
 from .normalized import definitions, table_rows
 from .periods import frame_of
 
 
-def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
+def _actuals(data: CompanyData) -> dict[tuple, tuple]:
     """(kpi, axis, member, year, quarter or None) -> (value, first published)."""
     out: dict[tuple, tuple] = {}
     published: dict[tuple, date] = {}
@@ -63,10 +61,6 @@ def _actuals(data: CompanyData, defs: pl.DataFrame) -> dict[tuple, tuple]:
                 r["fiscal_quarter"] if quarterly else None,
             )
             out[key] = (r["value"], published.get(key))
-    for r in anchor_values(data, defs).iter_rows(named=True):
-        quarter = r["fiscal_quarter"] if r["period_months"] == 3 else None
-        key = (r["kpi"], "", "", r["fiscal_year"], quarter)
-        out.setdefault(key, (r["value"], None))
     return out
 
 
@@ -230,7 +224,7 @@ def run(data: CompanyData) -> pl.DataFrame:
     if not issues:
         return KPI_GUIDANCE.empty()
     meta = {r["kpi"]: r for r in defs.iter_rows(named=True)}
-    actuals = _actuals(data, defs)
+    actuals = _actuals(data)
     rows: list[dict[str, Any]] = []
     for r in issues:
         if r["kpi"] not in meta:
