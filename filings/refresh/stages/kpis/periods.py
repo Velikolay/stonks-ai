@@ -84,6 +84,15 @@ def _describe(row: dict[str, Any]) -> str:
     return f"{period} = {_plain(row['value'])} ({row['source_url']})"
 
 
+def _printed_type(row: dict[str, Any]) -> str:
+    """``calculated`` for a figure whose quote is arithmetic ("= ..."): a
+    statement quarter the statement tables derive, such as a fourth quarter as
+    the year less nine months (.filed); ``reported`` for a printed one."""
+    return (
+        "calculated" if (row.get("source_quote") or "").startswith("= ") else "reported"
+    )
+
+
 def _output(
     base: dict[str, Any],
     value: Decimal,
@@ -150,7 +159,9 @@ def quarterly_rows(data: CompanyData) -> list[dict[str, Any]]:
                     row = printed.get((year, q, 0))
                     if row:
                         out.append(
-                            _output(base, row["value"], year, q, "reported", row)
+                            _output(
+                                base, row["value"], year, q, _printed_type(row), row
+                            )
                         )
                 continue
             #: Each quarter's value and what it came from, printed or derived.
@@ -158,7 +169,9 @@ def quarterly_rows(data: CompanyData) -> list[dict[str, Any]]:
             for q in range(1, 5):
                 if row := printed.get((year, q, 3)):
                     quarters[q] = row
-                    out.append(_output(base, row["value"], year, q, "reported", row))
+                    out.append(
+                        _output(base, row["value"], year, q, _printed_type(row), row)
+                    )
             if aggregation != "flow":
                 continue
             for q in range(2, 5):
@@ -436,7 +449,7 @@ def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
             # second half from the first, or the first from the second (Netflix
             # printed 2023's total beside its second half only).
             if first:
-                halves.append((1, first["value"], "reported", first, None))
+                halves.append((1, first["value"], _printed_type(first), first, None))
             elif second and full:
                 quote = f"= {_describe(full)} - {_describe(second)}"
                 # The year's document, but the half closes the second quarter.
@@ -445,7 +458,7 @@ def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
                     (1, full["value"] - second["value"], "calculated", origin, quote)
                 )
             if second:
-                halves.append((2, second["value"], "reported", second, None))
+                halves.append((2, second["value"], _printed_type(second), second, None))
             elif first and full:
                 quote = f"= {_describe(full)} - {_describe(first)}"
                 halves.append(
@@ -493,7 +506,9 @@ def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, An
         for year in years:
             months = 0 if aggregation == "stock" else 12
             if row := printed.get((year, 4, months)):
-                out.append(_output(base, row["value"], year, None, "reported", row))
+                out.append(
+                    _output(base, row["value"], year, None, _printed_type(row), row)
+                )
                 continue
             quarters = quarters_of[key].get(year, {})
             if aggregation == "stock" and 4 in quarters:

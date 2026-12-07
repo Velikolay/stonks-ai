@@ -1499,6 +1499,16 @@ def test_the_statement_tables_win_but_not_a_calculated_per_share_quarter():
     assert quote.startswith("us-gaap:Revenues | 10-Q Q3 2025 | 9,292,000,000")
     # Every row has an id, a filed one included: the table's key is not null.
     assert out["id"].null_count() == 0
+    # A calculated quarter says so: its quote is its arithmetic, and the
+    # quarterly table marks it calculated.
+    q4 = out.filter(pl.col("kpi") == "revenue", pl.col("fiscal_quarter") == 4)
+    assert q4["source_quote"][0].startswith(
+        "= us-gaap:Revenues | 10-K FY 2025 less nine months (Q4)"
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarters = periods.run_quarterly(data).filter(pl.col("kpi") == "revenue")
+    types = dict(zip(quarters["fiscal_quarter"], quarters["source_type"]))
+    assert types == {3: "reported", 4: "calculated"}
 
 
 def test_a_calculated_quarter_every_print_contradicts_yields_to_the_print():

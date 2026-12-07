@@ -142,6 +142,9 @@ def filing_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         filing = filing_of(line)
         span = "FY" if line["period_months"] == 12 else f"Q{line['fiscal_quarter']}"
         form = filing["form_type"] if filing else "filing"
+        if line["calculated"]:
+            # No filing prints a calculated quarter: say how it was derived.
+            return f"{form} FY {line['fiscal_year']} less nine months ({span})"
         return f"{form} {span} {line['fiscal_year']}"
 
     out: list[dict] = []
@@ -169,7 +172,9 @@ def filing_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "period_end": first["period_end"],
                 "published_date": filing["filing_date"],
                 "source_url": filing["public_url"],
-                "source_quote": quote,
+                # A calculated quarter's quote is its arithmetic ("= ..."),
+                # which the period stages read as calculated.
+                "source_quote": f"= {quote}" if calculated else quote,
                 "_source_rank": SOURCE_RANK["statement"],
                 "_calculated": calculated,
             }
