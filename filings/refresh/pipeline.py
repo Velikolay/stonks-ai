@@ -109,7 +109,13 @@ STAGES: tuple[Stage, ...] = (
     Stage(
         "quarterly_financials",
         s.QUARTERLY_FINANCIALS,
-        ("financial_facts_normalized", "filings", "dimension_breakdowns"),
+        (
+            "financial_facts_normalized",
+            "filings",
+            "dimension_breakdowns",
+            "source_documents",
+            "document_cells",
+        ),
         quarterly.run,
     ),
     Stage(

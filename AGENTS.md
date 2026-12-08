@@ -544,7 +544,25 @@ parser reads it, by its concept name (filers' EPS units include `shares` and
 Global's 10-Qs tag dividends per share in `usd` and its 10-Ks in
 `usdPerShare`. A per-share line never follows a restated year onto a later
 10-Q's reprint: Tesla's 2022 quarters stay as filed, not split-adjusted.
-A per-share Q4 is the 10-K less the nine months the third-quarter 10-Q
+A per-share Q4 (EPS) is the first of three that applies, each later one
+the check on the one before:
+
+1. the Q4 the year's own 10-K tagged, within 10 cents or 10% of the
+   derived figure (10-Ks printed each quarter until fiscal 2021);
+2. Q4 net income over Q4's weighted share count, backed out of the year's
+   and the quarters' counts, within 2 cents or 3% of the subtraction;
+3. the subtraction: the 10-K less the nine months, across stock splits.
+
+Each replaces the figure as filed (`original_value`), and `value` with it
+where `value` shows that figure. Rewrites apply after all three, so a
+`financial-rewrites.csv` delete removes a tagged Q4 too. Against 154
+printed fourth quarters, 82 matched to the cent with the subtraction alone,
+121 with the share counts, and 145 with the 10-Ks' own figures (most of the
+printed ones are those 10-K tags, so read the last as a consistency check);
+against the 38 earnings releases printed, 21 and 35. In order from the
+last:
+
+The subtraction is the 10-K less the nine months the third-quarter 10-Q
 printed, and less Q1–Q3 only where no 10-Q printed them. The nine months
 divide by one share count, while each quarter divides by its own, so the
 quarters miss the year whenever the count moved: Tesla's 2016 shares grew
@@ -571,32 +589,55 @@ net income over Q4's weighted share count, which the share counts the 10-K
 and 10-Qs tag give: the year's count is the day-weighted average of its
 quarters', so Q4's is the year's times its days less Q1–Q3 times theirs,
 over Q4's days ([quarterly/eps.py](filings/refresh/stages/quarterly/eps.py)).
-Each count is put on the 10-K's across a split, a count tagged in
-thousands (NVIDIA's early 10-Qs) on shares, and a loss quarter's diluted
+Each quarter's count is its own, not a year to date beside it (Moody's
+fiscal 2023 third quarter, whose table row is the nine months' average),
+each is put on the 10-K's across a split, a count tagged in thousands
+(NVIDIA's early 10-Qs) on shares, and a loss quarter's diluted
 count, printed as basic, gets the year's dilutive shares back when the
 year shows income, since the year to date still counts them. A loss Q4
 divides by basic shares, and a profit Q4 in a loss year is left alone.
 The numerator is net income available to common stockholders where
 tagged, else net income, else `ProfitLoss` less the noncontrolling
-interests' share (Visa tags its net income as `ProfitLoss`).
+interests' share (Visa tags its net income as `ProfitLoss`). Share counts
+named `...Adjustment` are the dilutive shares alone and are not read.
 Convertible notes break the back-out (AMD's 2020 diluted count for the year
 is below every quarter's), so the result, to the cent, replaces the
 subtraction only within 2 cents or 3% of it, whichever is wider. Against
 154 printed fourth quarters that matched 121 to the cent where the
 subtraction matched 82, and 142 within a cent against 131; against the 38
 earnings releases printed, 35 against 21. The bounds won in 11 of 13 folds
-with each company held out. An
+with each company held out.
+
+Where the year's own 10-K tagged its fourth quarter, that figure is Q4
+instead, with `source_type` `10-K` ([quarterly/tagged.py](filings/refresh/stages/quarterly/tagged.py)).
+10-Ks printed each quarter of the year until fiscal years ending in 2021,
+and their XBRL tags the three months to the year's end. It is read from
+EDGAR's company facts of that 10-K (`make documents-ingest SOURCES=xbrl`),
+and only that 10-K counts: a later one reprints the quarter on its own
+share count (Mastercard's FY2013 10-K, after its 10-for-1 split). The
+derivations cannot reach some of those figures: Mastercard's Q4 2011
+earned 19 million, 0.15 a share, where the year less nine months gave 20
+million, and Broadcom's fiscal 2015 Q4 divided by a diluted count its
+convertible notes raised to 288 million (1.49, where both derivations
+gave 1.55). A filer can tag its quarterly table on the wrong dates
+(Amazon's FY2012 10-K gives 2012's quarters 2011's figures, a Q4 of 0.38
+against the 0.21 it earned), so the tagged figure stands only within 10
+cents or 10% of the derived one; of 491, every other one was within 5%.
+Only per-share lines take it; elsewhere the 10-K's quarter and the year
+less nine months differ by rounding only. An
 undimensioned per-share amount that equals the sum of two or more of its own
 share-class members is dropped (`without_summed_per_share` in
 [rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
 line that only has class members, so Visa's EPS by share class read 6.10
 (A + B + C) and Alphabet's 2016 EPS four times its 6.02. A share count
-summed the same way is dropped where the filing's EPS differs between the
-classes, which then convert at different rates (`without_summed_share_counts`):
+summed the same way is dropped where the filing's EPS by class differs by
+more than 5%, since the classes then convert at different rates
+(`without_summed_share_counts`):
 Visa's 1,933 million Class A diluted shares, which already count B and C
 as converted, read 2,067 million with them. Fact overrides 201-202 clone
 Class A onto the line, as 197-198 do for its EPS. Alphabet's classes earn
-the same per share, so their sum is its count and stays. Members on other
+the same per share, a cent of rounding apart at times, so their sum is its
+count and stays. Members on other
 axes keep the total: Moody's 2018 10-Qs print EPS beside "Under Previous
 Accounting Guidance" and "Effect of Change" columns that add up to it.
 
@@ -1187,7 +1228,7 @@ Each print of a slot ranks by its `source`: `statement`, then
 document type `xbrl`), then `table` (a document's table cell), then
 `extracted` (prose), so wherever the statement tables hold a figure it is
 the value. Two exceptions: a calculated per-share quarter is no figure and
-is not used, and a calculated quarter that every document print of the slot
+is not used (a Q4 the year's 10-K tagged is reported, and is), and a calculated quarter that every document print of the slot
 contradicts (none within 2%) ranks after the tables, since a fourth quarter
 as a restated year less nine months filed on the old basis is wrong
 (Apple's fiscal 2009 10-K/A: 16.2 billion against the 9.9 printed). Without

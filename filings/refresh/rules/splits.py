@@ -33,6 +33,20 @@ _PER_SHARE = "_per_share_line"
 PER_SHARE_DECIMALS = 4
 
 
+def company_splits(splits: Optional[pl.DataFrame], company_id: int) -> pl.DataFrame:
+    """One company's rows of ``stock_splits``; none when the table is absent."""
+    if splits is None:
+        splits = pl.DataFrame(
+            schema={
+                "company_id": pl.Int32,
+                "effective_date": pl.Date,
+                "new_shares": pl.Int32,
+                "old_shares": pl.Int32,
+            }
+        )
+    return splits.filter(pl.col("company_id") == company_id)
+
+
 def splits_before(splits: pl.DataFrame, filed: pl.Expr) -> pl.Expr:
     """Shares per share before every split, by the count of a filing filed on ``filed``.
 
@@ -67,16 +81,7 @@ class ShareBasis:
         facts: pl.DataFrame,
         keys: Sequence[str],
     ) -> "ShareBasis":
-        if splits is None:
-            splits = pl.DataFrame(
-                schema={
-                    "company_id": pl.Int32,
-                    "effective_date": pl.Date,
-                    "new_shares": pl.Int32,
-                    "old_shares": pl.Int32,
-                }
-            )
-        splits = splits.filter(pl.col("company_id") == company_id)
+        splits = company_splits(splits, company_id)
         per_share = (
             facts.filter(is_per_share() & ~pl.col("is_abstract")).select(keys).unique()
         )

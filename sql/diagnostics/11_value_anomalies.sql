@@ -313,6 +313,7 @@ WITH shares AS (
       AND NOT q.is_abstract
       AND q.value > 0
       AND split_part(q.concept, ':', 2) ~* '^WeightedAverage\w*Diluted\w*Share'
+      AND split_part(q.concept, ':', 2) !~* 'Adjustment'  -- incremental shares, not a count
     WINDOW w AS (PARTITION BY q.company_id, q.concept ORDER BY q.period_end)
 ),
 jumps AS (

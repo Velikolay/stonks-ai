@@ -96,12 +96,13 @@ def first_three_quarters(quarters: Sequence[Quarter]) -> FirstThree:
 
     if any(q.per_share for q in quarters):
         own = [
-            q.q3_ytd
+            q
             for q in quarters
             if q.q3_ytd is not None and not q.is_comparative_backfill
         ]
         if own:
-            return FirstThree(max(own), filed)
+            latest = max(own, key=lambda q: (q.filing_date, q.fiscal_quarter or 0))
+            return FirstThree(latest.q3_ytd, filed)
 
     shown = [q for q in quarters if not q.drop_ytd]
     numbers = {q.fiscal_quarter for q in shown if q.fiscal_quarter is not None}
