@@ -102,12 +102,14 @@ def test_agrees_within_two_cents_or_three_percent() -> None:
     assert not agrees(D("1.53"), D("1.47"))  # AMD's 2020: convertibles
 
 
-def _table(q4_value: Decimal) -> tuple[pl.DataFrame, pl.DataFrame]:
+def _table(
+    q4_value: Decimal, income: str = "us-gaap:NetIncomeLoss"
+) -> tuple[pl.DataFrame, pl.DataFrame]:
     rows = []
     concepts = {
         "us-gaap:WeightedAverageNumberOfSharesOutstandingBasic": BASIC,
         "us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding": DILUTED,
-        "us-gaap:NetIncomeLoss": INCOME,
+        income: INCOME,
     }
     for concept, values in concepts.items():
         for q in range(4):
@@ -153,3 +155,9 @@ def test_the_subtraction_stands_where_they_disagree() -> None:
     table, filings = _table(D("0.6000"))
     result = with_q4_from_shares(table, filings, None, 1)
     assert _q4(result) == D("0.60")
+
+
+def test_net_income_tagged_as_profit_loss_is_read() -> None:
+    """Visa tags its net income as ``ProfitLoss``."""
+    table, filings = _table(D("0.5000"), income="us-gaap:ProfitLoss")
+    assert _q4(with_q4_from_shares(table, filings, None, 1)) == D("0.49")

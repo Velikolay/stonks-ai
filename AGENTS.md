@@ -576,17 +576,27 @@ thousands (NVIDIA's early 10-Qs) on shares, and a loss quarter's diluted
 count, printed as basic, gets the year's dilutive shares back when the
 year shows income, since the year to date still counts them. A loss Q4
 divides by basic shares, and a profit Q4 in a loss year is left alone.
+The numerator is net income available to common stockholders where
+tagged, else net income, else `ProfitLoss` less the noncontrolling
+interests' share (Visa tags its net income as `ProfitLoss`).
 Convertible notes break the back-out (AMD's 2020 diluted count for the year
 is below every quarter's), so the result, to the cent, replaces the
 subtraction only within 2 cents or 3% of it, whichever is wider. Against
-the fourth quarters releases printed, that matched 111 of 154 to the cent
-where the subtraction matched 82, and 141 within a cent against 131; the
-bounds won in 11 of 13 folds with each company held out. An
+154 printed fourth quarters that matched 121 to the cent where the
+subtraction matched 82, and 142 within a cent against 131; against the 38
+earnings releases printed, 35 against 21. The bounds won in 11 of 13 folds
+with each company held out. An
 undimensioned per-share amount that equals the sum of two or more of its own
 share-class members is dropped (`without_summed_per_share` in
 [rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
 line that only has class members, so Visa's EPS by share class read 6.10
-(A + B + C) and Alphabet's 2016 EPS four times its 6.02. Members on other
+(A + B + C) and Alphabet's 2016 EPS four times its 6.02. A share count
+summed the same way is dropped where the filing's EPS differs between the
+classes, which then convert at different rates (`without_summed_share_counts`):
+Visa's 1,933 million Class A diluted shares, which already count B and C
+as converted, read 2,067 million with them. Fact overrides 201-202 clone
+Class A onto the line, as 197-198 do for its EPS. Alphabet's classes earn
+the same per share, so their sum is its count and stays. Members on other
 axes keep the total: Moody's 2018 10-Qs print EPS beside "Under Previous
 Accounting Guidance" and "Effect of Change" columns that add up to it.
 

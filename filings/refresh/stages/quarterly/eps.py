@@ -10,9 +10,10 @@ quarters' (ASC 260-10-55-3 for the incremental shares), so
     Q4 shares = (year x days in year - sum of Q1-Q3 x their days) / Q4's days
 
 and Q4 EPS is Q4 net income over it, basic shares for a loss, to the cent
-as filers print it. Against the fourth quarters releases printed, the table
-matched 111 of 154 to the cent where the subtraction alone matched 82, and
-141 within a cent against 131.
+as filers print it. Against 154 printed fourth quarters, the table matched
+121 to the cent where the subtraction alone matched 82, and 142 within a
+cent against 131; against the 38 that earnings releases printed, 35
+against 21.
 
 The count is backed out only where that is sound:
 
@@ -57,6 +58,14 @@ NET_INCOME = (
     "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic",
     "us-gaap:NetIncomeLossAvailableToCommonStockholdersDiluted",
     "us-gaap:NetIncomeLoss",
+)
+#: Else the consolidated line less the noncontrolling interests' share, as
+#: the KPI tables read net income (:mod:`..kpis.statements`): Visa tags its
+#: net income as ``ProfitLoss``.
+CONSOLIDATED = "us-gaap:ProfitLoss"
+TO_NONCONTROLLING = (
+    "us-gaap:NetIncomeLossAttributableToNoncontrollingInterest",
+    "us-gaap:IncomeLossFromContinuingOperationsAttributableToNoncontrollingEntity",
 )
 TOLERANCE = Decimal("0.02")
 RELATIVE = Decimal("0.03")
@@ -217,7 +226,7 @@ def with_q4_from_shares(
         & ~pl.col("is_abstract")
         & pl.col("fiscal_quarter").is_not_null()
         & (
-            pl.col("concept").is_in(NET_INCOME)
+            pl.col("concept").is_in([*NET_INCOME, CONSOLIDATED, *TO_NONCONTROLLING])
             | pl.col("concept").str.contains(EPS.pattern)
             | pl.col("concept").str.contains(SHARES.pattern)
         )
@@ -236,6 +245,13 @@ def with_q4_from_shares(
             if year.get(("income_rank", q), len(NET_INCOME)) > rank:
                 year[("income", q)] = value
                 year[("income_rank", q)] = rank
+        elif concept == CONSOLIDATED:
+            year[("consolidated", q)] = value
+        elif concept in TO_NONCONTROLLING:
+            rank = TO_NONCONTROLLING.index(concept)
+            if year.get(("nci_rank", q), len(TO_NONCONTROLLING)) > rank:
+                year[("nci", q)] = value
+                year[("nci_rank", q)] = rank
         elif EPS.match(concept):
             if q == 4:
                 if row["source_type"] == "calculated":
@@ -256,6 +272,13 @@ def with_q4_from_shares(
                     year[key] = count
             if q == 4:
                 year_end[fy] = row["period_end"]
+
+    for year in years.values():
+        for q in (1, 2, 3, 4):
+            if ("income", q) not in year and ("consolidated", q) in year:
+                year[("income", q)] = year[("consolidated", q)] - year.get(
+                    ("nci", q), Decimal(0)
+                )
 
     replaced: dict[str, Decimal] = {}
     for row in q4_eps:

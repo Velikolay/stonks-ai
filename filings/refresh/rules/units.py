@@ -11,6 +11,10 @@ from __future__ import annotations
 import polars as pl
 
 _CURRENCY = r"^[a-z]{3}$"
+#: Weighted-average share counts: durations, but they do not add up. Filers
+#: extend them (Tesla's ``tsla:WeightedAverageNumberOfSharesOutstanding
+#: BasicAndDilutedOne``), so they are known by the local name.
+WEIGHTED_AVERAGE_SHARES = r"(?i)^[^:]*:WeightedAverage\w*Share"
 
 
 def canonical_unit(unit: pl.Expr) -> pl.Expr:
@@ -35,6 +39,11 @@ def canonical_unit(unit: pl.Expr) -> pl.Expr:
         .then(last3)
         .otherwise(trimmed)
     )
+
+
+def is_weighted_average_shares() -> pl.Expr:
+    """A weighted-average share count, by its concept's local name."""
+    return pl.col("concept").fill_null("").str.contains(WEIGHTED_AVERAGE_SHARES)
 
 
 def is_currency(unit: pl.Expr) -> pl.Expr:
