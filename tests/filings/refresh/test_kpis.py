@@ -610,6 +610,55 @@ def test_an_unstated_scale_is_read_from_the_anchor_that_matches_xbrl():
     }
 
 
+def test_a_stated_scale_that_matches_xbrl_scales_the_document_s_unstated_cells():
+    # Moody's releases: the income statement says millions, the free cash
+    # flow table says nothing.
+    out = _anchored(
+        [
+            _cell(1, 10, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025", scale=1_000_000),
+            {
+                **_cell(2, 10, "Free cash flow", "Q3'25", 1_200, fiscal="Q3 2025"),
+                "table_index": 1,
+            },
+        ]
+    )
+    values = dict(_printed(out).select("kpi", "value").iter_rows())
+    assert values["free_cash_flow"] == Decimal(1_200_000_000)
+
+
+def test_a_cell_its_table_exempts_from_the_stated_scale_stays_as_printed():
+    # Netflix's letters: "in thousands, except ARM" in one table, so the
+    # thousands are no evidence for the table's own exception.
+    out = _anchored(
+        [
+            _cell(1, 10, "Revenues", "Q3'25", 9_000_000, fiscal="Q3 2025", scale=1_000),
+            _cell(2, 10, "Free cash flow", "Q3'25", 12, fiscal="Q3 2025"),
+        ]
+    )
+    values = dict(_printed(out).select("kpi", "value").iter_rows())
+    assert values["free_cash_flow"] == Decimal(12)
+
+
+def test_an_unscaled_anchor_outweighs_a_stated_scale_beside_it():
+    # A table in thousands that states it, beside unscaled tables in
+    # millions: the unscaled print says what the unscaled tables are.
+    out = _anchored(
+        [
+            _cell(1, 10, "Revenues", "Q3'25", 9_000_000, fiscal="Q3 2025", scale=1_000),
+            {
+                **_cell(2, 10, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025"),
+                "table_index": 1,
+            },
+            {
+                **_cell(3, 10, "Free cash flow", "Q3'25", 1_200, fiscal="Q3 2025"),
+                "table_index": 1,
+            },
+        ]
+    )
+    values = dict(_printed(out).select("kpi", "value").iter_rows())
+    assert values["free_cash_flow"] == Decimal(1_200_000_000)
+
+
 def test_a_segment_s_cell_does_not_set_a_document_s_scale():
     # A segment's revenue of 9,000 beside the company's 9 billion: it is no
     # evidence of millions, so the document stays at its printed scale.

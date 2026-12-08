@@ -1077,9 +1077,13 @@ statement's loss of 44).
 
 **Anchors.** A KPI whose catalog row sets `check_prints` (revenue,
 operating income and net income; it needs a binding) has its documents'
-prints checked against the statement figure. A document whose tables print
-no scale is read at the scale its undimensioned anchors match within 0.5%
-(Alphabet's, Moody's and Walmart's releases). `17` lists anchors no table
+prints checked against the statement figure. A table that prints no scale
+in any cell is read at the scale its document's undimensioned anchors in
+such tables match within 0.5% (Alphabet's, Moody's and Walmart's releases),
+or, where the document has none, at the stated scale of its anchors that
+match (Moody's releases state millions on the income statement only). A
+cell at scale 1 in a table that states a scale is an exception it states
+("in thousands, except ARM") and keeps it. `17` lists anchors no table
 print ties to; one means a column was placed in the wrong period or read at
 the wrong scale, and every KPI from the same table is suspect. The model's
 proposals of an anchor more than 20% off the statements are another line
