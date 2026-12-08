@@ -564,12 +564,39 @@ share count jumping by a whole ratio with no split recorded near it. In a year t
 loss quarter's diluted EPS uses basic shares and the remainder is only
 close. Tesla's Q4 2018 and 2019 (0.84 and 0.62 against 0.78 and 0.56)
 and Uber's Q4 2019, the year of its IPO (−0.02 against −0.64), are deleted
-by `financial-rewrites.csv` rows. An
+by `financial-rewrites.csv` rows.
+
+That subtraction is then checked against the filer's own arithmetic, Q4
+net income over Q4's weighted share count, which the share counts the 10-K
+and 10-Qs tag give: the year's count is the day-weighted average of its
+quarters', so Q4's is the year's times its days less Q1–Q3 times theirs,
+over Q4's days ([quarterly/eps.py](filings/refresh/stages/quarterly/eps.py)).
+Each count is put on the 10-K's across a split, a count tagged in
+thousands (NVIDIA's early 10-Qs) on shares, and a loss quarter's diluted
+count, printed as basic, gets the year's dilutive shares back when the
+year shows income, since the year to date still counts them. A loss Q4
+divides by basic shares, and a profit Q4 in a loss year is left alone.
+The numerator is net income available to common stockholders where
+tagged, else net income, else `ProfitLoss` less the noncontrolling
+interests' share (Visa tags its net income as `ProfitLoss`).
+Convertible notes break the back-out (AMD's 2020 diluted count for the year
+is below every quarter's), so the result, to the cent, replaces the
+subtraction only within 2 cents or 3% of it, whichever is wider. Against
+154 printed fourth quarters that matched 121 to the cent where the
+subtraction matched 82, and 142 within a cent against 131; against the 38
+earnings releases printed, 35 against 21. The bounds won in 11 of 13 folds
+with each company held out. An
 undimensioned per-share amount that equals the sum of two or more of its own
 share-class members is dropped (`without_summed_per_share` in
 [rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
 line that only has class members, so Visa's EPS by share class read 6.10
-(A + B + C) and Alphabet's 2016 EPS four times its 6.02. Members on other
+(A + B + C) and Alphabet's 2016 EPS four times its 6.02. A share count
+summed the same way is dropped where the filing's EPS differs between the
+classes, which then convert at different rates (`without_summed_share_counts`):
+Visa's 1,933 million Class A diluted shares, which already count B and C
+as converted, read 2,067 million with them. Fact overrides 201-202 clone
+Class A onto the line, as 197-198 do for its EPS. Alphabet's classes earn
+the same per share, so their sum is its count and stays. Members on other
 axes keep the total: Moody's 2018 10-Qs print EPS beside "Under Previous
 Accounting Guidance" and "Effect of Change" columns that add up to it.
 

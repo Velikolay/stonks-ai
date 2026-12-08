@@ -12,7 +12,7 @@ from enum import Enum
 import polars as pl
 
 from ..inputs import CompanyData
-from .units import is_per_share
+from .units import is_per_share, is_weighted_average_shares
 
 #: A fact's slot: two facts here that disagree on the value conflict.
 SLOT = (
@@ -227,6 +227,60 @@ def without_summed_per_share(facts: pl.DataFrame) -> pl.DataFrame:
     return joined.filter(~summed).drop("_members_sum", "_members")
 
 
+def without_summed_share_counts(facts: pl.DataFrame) -> pl.DataFrame:
+    """Drop an undimensioned share count summed from classes that earn differently.
+
+    edgartools totals a share count printed only by class of stock, as it
+    does EPS (:func:`without_summed_per_share`). Where the classes earn the
+    same per share, the sum is the company's count: Alphabet's Class A, B
+    and C each earned 6.02 in 2016, and net income over their sum is that.
+    Where they do not, the classes convert at different rates and the sum
+    is no count at all: Visa's fiscal 2026 first-quarter 10-Q tags diluted
+    shares only by class, 1,933 million Class A, which already counts the
+    other classes as converted, beside 5, 120 and 9 million of B-1, B-2 and
+    C, and edgartools adds them to 2,067 million. Such a sum, of at least
+    two share-class members of the same filing, concept and period, is
+    dropped where that filing's EPS by class differs between classes for
+    the period.
+    """
+    if facts.is_empty():
+        return facts
+    slot = ["filing_id", "statement", "concept", "period_end", "period"]
+    dimensioned = pl.col("axis").fill_null("") != ""
+    share_class = pl.col("axis").fill_null("").str.contains(SHARE_CLASS_AXES)
+    shares = is_weighted_average_shares() & ~pl.col("is_abstract").fill_null(False)
+    unequal = (
+        facts.filter(is_per_share() & dimensioned & share_class)
+        .group_by("filing_id", "concept", "period_end", "period")
+        .agg((pl.col("value").max() - pl.col("value").min()).alias("_spread"))
+        .filter(pl.col("_spread") >= 0.005)
+        .select("filing_id", "period_end", "period")
+        .unique()
+        .with_columns(pl.lit(True).alias("_unequal"))
+    )
+    if unequal.is_empty():
+        return facts
+    sums = (
+        facts.filter(shares & dimensioned & share_class)
+        .group_by(slot)
+        .agg(
+            pl.col("value").sum().alias("_members_sum"),
+            pl.len().alias("_members"),
+        )
+    )
+    joined = facts.join(sums, on=slot, how="left").join(
+        unequal, on=["filing_id", "period_end", "period"], how="left", nulls_equal=True
+    )
+    summed = (
+        shares
+        & ~dimensioned
+        & pl.col("_unequal")
+        & (pl.col("_members") >= 2)
+        & ((pl.col("value") - pl.col("_members_sum")).abs() < 0.5)
+    ).fill_null(False)
+    return joined.filter(~summed).drop("_members_sum", "_members", "_unequal")
+
+
 class ConflictRule(Enum):
     """Which disagreements remove a slot's facts."""
 
@@ -247,13 +301,17 @@ def with_fact_overrides(data: CompanyData, include_clones: bool) -> pl.DataFrame
     A fact filed under an axis total is first moved onto its real slice
     (``on_real_slice``), a finer cut beside its own slot is dropped
     (``without_finer_cuts``), and so is a per-share total edgartools summed
-    from share classes (``without_summed_per_share``); an override still
+    from share classes (``without_summed_per_share``), with the share count
+    summed from classes that earn differently (``without_summed_share_counts``);
+    an override still
     matches the fact as filed.
     """
     dimensions = data.table("financial_fact_dimensions")
-    facts = without_summed_per_share(
-        without_finer_cuts(
-            on_real_slice(data.table("financial_facts"), dimensions), dimensions
+    facts = without_summed_share_counts(
+        without_summed_per_share(
+            without_finer_cuts(
+                on_real_slice(data.table("financial_facts"), dimensions), dimensions
+            )
         )
     )
     overridden = data.table("financial_facts_overridden")
