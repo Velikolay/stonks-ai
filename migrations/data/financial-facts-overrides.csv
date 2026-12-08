@@ -187,3 +187,7 @@ id,company_id,concept,statement,axis,member,label,form_type,from_period,to_perio
 194,21,us-gaap:IncomeTaxExpenseBenefit,Income Statement,__EMPTY__,__EMPTY__,,10-K,,,us-gaap:IncomeTaxExpenseBenefit,,,,-1,False,,2022-12-31,2022-12-31
 195,21,us-gaap:NoninterestExpense,Income Statement,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,,,,us-gaap:NoninterestIncome,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,Corporate/Other,,False,,,
 196,21,sofi:ProceedsFromSaleFinancingReceivableHeldForInvestment,Cash Flow Statement,,,,10-K,,,sofi:ProceedsFromSaleFinancingReceivableHeldForInvestment,,,,1,False,,2024-12-31,2024-12-31
+197,11,us-gaap:EarningsPerShareDiluted,Income Statement,us-gaap:StatementClassOfStockAxis,us-gaap:CommonClassAMember,,,,,us-gaap:EarningsPerShareDiluted,__EMPTY__,__EMPTY__,__EMPTY__,,False,clone,,
+198,11,us-gaap:EarningsPerShareBasic,Income Statement,us-gaap:StatementClassOfStockAxis,us-gaap:CommonClassAMember,,,,,us-gaap:EarningsPerShareBasic,__EMPTY__,__EMPTY__,__EMPTY__,,False,clone,,
+199,2,us-gaap:EarningsPerShareDiluted,Income Statement,us-gaap:StatementClassOfStockAxis,us-gaap:CommonClassAMember,,,2015-04-01,2017-12-31,us-gaap:EarningsPerShareDiluted,__EMPTY__,__EMPTY__,__EMPTY__,,False,clone,,
+200,2,us-gaap:EarningsPerShareBasic,Income Statement,us-gaap:StatementClassOfStockAxis,us-gaap:CommonClassAMember,,,2015-04-01,2017-12-31,us-gaap:EarningsPerShareBasic,__EMPTY__,__EMPTY__,__EMPTY__,,False,clone,,

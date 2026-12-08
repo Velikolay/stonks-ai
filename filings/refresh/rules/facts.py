@@ -179,6 +179,10 @@ def without_finer_cuts(facts: pl.DataFrame, dimensions: pl.DataFrame) -> pl.Data
     return counted.filter(~(dimensioned & finer)).drop("coordinates")
 
 
+#: Axes whose members are classes of stock.
+SHARE_CLASS_AXES = r"(?i):(StatementClassOfStockAxis|ClassesOfShareCapitalAxis)$"
+
+
 def without_summed_per_share(facts: pl.DataFrame) -> pl.DataFrame:
     """Drop an undimensioned per-share amount that is the sum of its members.
 
@@ -191,14 +195,20 @@ def without_summed_per_share(facts: pl.DataFrame) -> pl.DataFrame:
     filing that tags its own total (one per-share figure beside a class split
     that does not add up to it) keeps it. Per-share is read as the parser
     reads it (``units.is_per_share``): by unit, else by concept name.
+
+    Only share-class members count. Moody's 2018 10-Qs print diluted EPS
+    beside "Under Previous Accounting Guidance" and "Effect of Change"
+    columns on ``AdjustmentsForNewAccountingPronouncementsAxis``, which add
+    up to it, and its EPS is real.
     """
     if facts.is_empty():
         return facts
     per_share = is_per_share()
     slot = ["filing_id", "statement", "concept", "period_end", "period"]
     dimensioned = pl.col("axis").fill_null("") != ""
+    share_class = pl.col("axis").fill_null("").str.contains(SHARE_CLASS_AXES)
     sums = (
-        facts.filter(per_share & dimensioned)
+        facts.filter(per_share & dimensioned & share_class)
         .group_by(slot)
         .agg(
             pl.col("value").sum().alias("_members_sum"),

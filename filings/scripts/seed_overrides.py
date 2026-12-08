@@ -91,7 +91,11 @@ def _optional(value: Optional[str]) -> Optional[str]:
 
 
 def _optional_empty_sentinel(value: Optional[str]) -> Optional[str]:
-    """Parse a match column: blank -> None (wildcard), ``__EMPTY__`` -> ''."""
+    """Blank -> None, ``__EMPTY__`` -> ''.
+
+    In a match column None matches anything; in a ``to_*`` column '' is the
+    undimensioned line, so a clone can copy a member onto it.
+    """
     parsed = _optional(value)
     if parsed == _CSV_EMPTY:
         return ""
@@ -245,9 +249,9 @@ def parse_facts_rows(path: Path = FACTS_CSV) -> List[dict]:
     parsed = []
     for row_num, row in _read_csv(path):
         _require(row, ["company_id", "concept", "statement", "to_concept"], row_num)
-        to_axis = _optional(row.get("to_axis"))
-        to_member = _optional(row.get("to_member"))
-        to_member_label = _optional(row.get("to_member_label"))
+        to_axis = _optional_empty_sentinel(row.get("to_axis"))
+        to_member = _optional_empty_sentinel(row.get("to_member"))
+        to_member_label = _optional_empty_sentinel(row.get("to_member_label"))
         targets = [to_axis, to_member, to_member_label]
         if any(target is not None for target in targets) and not all(
             target is not None for target in targets

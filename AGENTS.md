@@ -534,16 +534,44 @@ period. `granularity=quarterly` is applied while building
 Sparse series (e.g. a geo member tagged only in Q1 and
 the 10-K) are left without a calculated Q4 rather than dumping the residual
 into the year-end quarter. Balance Sheet and share-count lines are
-point-in-time and come from the annual filing instead of being summed. Per-share
-amounts are not residualled from an unsplit YTD. A line is per-share by its unit or, as the
+point-in-time and come from the annual filing instead of being summed; a
+weighted-average share count is known by its concept's local name
+(`WeightedAverage...Share...`), so a filer's extension (Tesla's
+`tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDilutedOne`) gets no
+Q4 either. A line is per-share by its unit or, as the
 parser reads it, by its concept name (filers' EPS units include `shares` and
-`unit16`), and a per-share line never follows a restated year onto a later
-10-Q's reprint: Tesla's 2022 quarters stay as filed, not split-adjusted. An
+`unit16`); one per-share fact makes the whole line per-share, since S&P
+Global's 10-Qs tag dividends per share in `usd` and its 10-Ks in
+`usdPerShare`. A per-share line never follows a restated year onto a later
+10-Q's reprint: Tesla's 2022 quarters stay as filed, not split-adjusted.
+A per-share Q4 is the 10-K less the nine months the third-quarter 10-Q
+printed, and less Q1–Q3 only where no 10-Q printed them. The nine months
+divide by one share count, while each quarter divides by its own, so the
+quarters miss the year whenever the count moved: Tesla's 2016 shares grew
+17%, and −4.68 less the nine months' −3.94 is −0.74 (Tesla reported
+−0.78), where less the quarters it was −0.60. Against the fourth quarters
+releases printed, the nine months matched 31 of 65 to the cent where the
+quarters matched 27, and came closer in 43 and further in 21, mostly by a
+cent of rounding. Either is put on the 10-K's share count: each amount is
+first put on the count before every split in
+[stock-splits.csv](migrations/data/stock-splits.csv) that was effective
+when it was filed, then back on the 10-K's ([rules/splits.py](filings/refresh/rules/splits.py)).
+Tesla's 2022 10-Qs filed Q1 2.86 and Q2 1.95 before its August 3-for-1
+split, so Q4 is 3.62 − (0.95 + 0.65 + 0.95) = 1.07, as Tesla reported (kept
+to four places, 1.0667, before the nine months: their 1.07 is on the new
+count already); the quarters stay as filed. A split missing from the CSV gives a wrong Q4, and `11` lists the diluted
+share count jumping by a whole ratio with no split recorded near it. In a year that mixes profit and loss quarters, a
+loss quarter's diluted EPS uses basic shares and the remainder is only
+close. Tesla's Q4 2018 and 2019 (0.84 and 0.62 against 0.78 and 0.56)
+and Uber's Q4 2019, the year of its IPO (−0.02 against −0.64), are deleted
+by `financial-rewrites.csv` rows. An
 undimensioned per-share amount that equals the sum of two or more of its own
-members is dropped (`without_summed_per_share` in
+share-class members is dropped (`without_summed_per_share` in
 [rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
 line that only has class members, so Visa's EPS by share class read 6.10
-(A + B + C) and Alphabet's 2016 EPS four times its 6.02.
+(A + B + C) and Alphabet's 2016 EPS four times its 6.02. Members on other
+axes keep the total: Moody's 2018 10-Qs print EPS beside "Under Previous
+Accounting Guidance" and "Effect of Change" columns that add up to it.
 
 **Original and restated.** `quarterly_financials` and `yearly_financials`
 hold each figure on two bases. `value` is the one shown. `original_value` is
@@ -778,7 +806,12 @@ round-trip. The loader inserts the file in one batch, so once any row has an
 replaces the fact, and a company-specific row beats a global one. `clone`
 keeps the fact and inserts an extra copy for every matching row, so one
 undimensioned line can be placed on two axes. A clone requires `to_axis`,
-`to_member` and `to_member_label`. Its `to_concept` is what the copy is
+`to_member` and `to_member_label`; `__EMPTY__` in all three puts the copy on
+the undimensioned line. Visa prints EPS only by class of stock, and Alphabet
+did from the second quarter of 2015 through 2017, so overrides 197-200 clone
+Class A onto the line (bounded by period for Alphabet, whose other years tag
+the line and whose Class A differs from it by a cent in some). Its
+`to_concept` is what the copy is
 labeled as; the source concept is unchanged. Point a dimension override at
 the clone's member so the copy lands on Product or Geographical.
 
@@ -871,7 +904,7 @@ drift that way, so when the two disagree, trust the audit and fix the query.
 | `08_quarterly_vs_annual.sql` | Fiscal years where four quarters do not sum to the 10-K figure |
 | `09_conflicting_facts.sql` | Slots where filings disagree. Dedup keeps the latest filing; a conflict inside that filing is dropped |
 | `10_unlinked_series.sql` | Series that should be one series: renames the inference step failed to link |
-| `11_value_anomalies.sql` | Negative / outlier Q4s, repeating Q4 anomalies, yearly spikes, rare sign outliers |
+| `11_value_anomalies.sql` | Negative / outlier Q4s, repeating Q4 anomalies, yearly spikes, rare sign outliers, share counts jumping by a split ratio with no split in `stock-splits.csv` |
 | `12_balance_sheet_structure.sql` | BS identities and missing Current / Non-current section abstracts |
 | `13_dimension_axis_splits.sql` | Same segment under Product for one metric and ConsolidationItems/Segments for another; product-like members not remapped to Product |
 | `14_dimension_breakdowns.sql` | Exact breakdown years that do not add up in yearly_financials, axes with years no exact breakdown covers, added overrides that never add up, years a known breakdown falls short, members the chart draws with a remainder, every breakdown with its years, axes whose members add up to a member of another axis rather than the line |

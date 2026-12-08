@@ -93,6 +93,24 @@ def test_parse_facts_clone_keeps_rewrite_as_default(tmp_path):
     assert rows[1]["to_concept"] == "us-gaap:Revenues"
 
 
+def test_parse_facts_clone_onto_the_undimensioned_line(tmp_path):
+    """``__EMPTY__`` targets are the line itself: Visa prints EPS by class only."""
+    path = tmp_path / "financial-facts-overrides.csv"
+    path.write_text(
+        "id,company_id,concept,statement,axis,member,to_concept,to_axis,"
+        "to_member,to_member_label,action\n"
+        "1,11,us-gaap:EarningsPerShareDiluted,Income Statement,"
+        "us-gaap:StatementClassOfStockAxis,us-gaap:CommonClassAMember,"
+        "us-gaap:EarningsPerShareDiluted,__EMPTY__,__EMPTY__,__EMPTY__,clone\n",
+        encoding="utf-8",
+    )
+
+    (row,) = parse_facts_rows(path)
+
+    assert (row["to_axis"], row["to_member"], row["to_member_label"]) == ("", "", "")
+    assert row["action"] == "clone"
+
+
 def test_parse_facts_clone_requires_a_dimension(tmp_path):
     """A clone with no target axis would not show up on either cut."""
     path = tmp_path / "financial-facts-overrides.csv"
