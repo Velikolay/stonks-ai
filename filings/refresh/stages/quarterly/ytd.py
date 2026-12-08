@@ -33,7 +33,8 @@ from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules.ids import abs_hash_expr
 from ...rules.periods import consecutive_quarters
 from ...rules.prior_periods import is_prior_filing
-from ...rules.rounding import reprint_tolerance_of
+from ...rules.rounding import decimal, reprint_tolerance_of
+from ...rules.splits import splits_before
 from ...rules.units import is_per_share
 from .rows import SERIES, is_non_additive
 
@@ -158,6 +159,10 @@ class Amount:
     is_per_share: bool
     #: From a prior filing: a comparative printed a year later.
     is_prior: bool
+    #: Shares per share before every split by its filing's count
+    #: (:func:`...rules.splits.splits_before`): two amounts with the same
+    #: one were filed on the same share count.
+    share_basis: Decimal = Decimal(1)
 
     @property
     def amount_to_subtract(self) -> Optional[Decimal]:
@@ -207,11 +212,15 @@ def on_own_basis(ordered: Sequence[Amount]) -> tuple[set[int], dict[int, Decimal
     securities), neither can be told right, and those prior quarters are
     hidden. Uber's 2019 third-quarter 10-Q restated 2018's segments: its
     nine months less the quarter are 448, the first two quarters as the
-    earlier 10-Qs reprinted them 748. Per-share amounts and share counts do
-    not add up; those that share a year with an own quarter are hidden,
-    since a split between the filings puts them on another share basis, and
-    a year of prior quarters keeps them as printed. A year-to-date series
-    needs no check, since each YTD subtracts the quarters before it.
+    earlier 10-Qs reprinted them 748. A year-to-date series needs no check,
+    since each YTD subtracts the quarters before it.
+
+    Per-share amounts and share counts do not add up. Their prior quarters
+    are hidden where the year's filings straddle a split in
+    ``stock_splits``, which puts the reprints on another share count than
+    the quarters beside them, and kept as printed otherwise: Visa's fiscal
+    2009 first and second quarters, which its fiscal 2010 10-Qs reprint
+    beside a third quarter filed on the same count.
 
     A year that adds up with a single prior quarter before its last
     checkpoint gives that quarter the exact difference, so a reprint
@@ -230,7 +239,7 @@ def on_own_basis(ordered: Sequence[Amount]) -> tuple[set[int], dict[int, Decimal
         if not priors:
             continue
         if any(a.is_per_share or (a.is_non_additive and a.period) for a in year):
-            if len(priors) < len(year):
+            if len({a.share_basis for a in year}) > 1:
                 hidden.update(priors)
             continue
         last: Optional[tuple[Decimal, list[Amount]]] = None
@@ -338,26 +347,39 @@ def discrete_quarters(
     backfill: pl.DataFrame,
     anchors: pl.DataFrame,
     filings: pl.DataFrame,
+    splits: Optional[pl.DataFrame] = None,
 ) -> pl.DataFrame:
     """Every 10-Q row with its YTD reduced; headers pass through unchanged.
 
-    Added columns: ``is_non_additive``, ``is_per_share``, ``drop_ytd``,
-    ``q3_ytd`` and ``prefer_ytd_anchor`` (see :class:`Reduced`).
+    ``splits`` are the company's rows of ``stock_splits``. Added columns:
+    ``is_non_additive``, ``is_per_share``, ``drop_ytd``, ``q3_ytd`` and
+    ``prefer_ytd_anchor`` (see :class:`Reduced`).
     """
     keys = [*SERIES, "period_end", "filing_id", "concept"]
     annual = filings.select(
         pl.col("id").alias("fiscal_tag"),
         pl.col("fiscal_period_end").alias("annual_period_end"),
     )
+    filed = filings.select(
+        pl.col("id").alias("filing_id"), pl.col("filing_date").alias("_filed")
+    )
+    share_basis = (
+        splits_before(splits, pl.col("_filed"))
+        if splits is not None and not splits.is_empty()
+        else decimal(1)
+    )
     amounts = (
         pl.concat([quarters.filter(~pl.col("is_abstract")), backfill])
         .join(anchors, on=keys, how="left")
         .join(annual, on="fiscal_tag", how="left")
+        .join(filed, on="filing_id", how="left")
         .with_columns(
             is_non_additive().alias("is_non_additive"),
             is_per_share().alias("is_per_share"),
             is_prior_filing(pl.col("filing_id")).alias("is_prior"),
+            share_basis.alias("share_basis"),
         )
+        .drop("_filed")
     )
     amounts = numbered(amounts)
     by_series = grouped(records(amounts, Amount, key=SERIES), lambda a: a.series)
@@ -369,7 +391,7 @@ def discrete_quarters(
         ),
         REDUCED_SCHEMA,
     )
-    amounts = amounts.drop("value").join(reduced, on=ROW).drop(ROW)
+    amounts = amounts.drop("value").join(reduced, on=ROW).drop(ROW, "share_basis")
 
     headers = quarters.filter(pl.col("is_abstract")).with_columns(
         pl.lit(None, DECIMAL).alias("anchor_value"),

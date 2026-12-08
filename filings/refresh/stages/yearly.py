@@ -7,7 +7,8 @@ next annual report reprinted for it where that differs, then the yearly
 rewrites. A series takes its header and position from its latest period, so
 a line stays put in the tree when the filer reorders statements. The
 year before the first filing is its prior filing (see
-:mod:`..rules.prior_periods`), the first 10-K's comparative column.
+:mod:`..rules.prior_periods`), the first 10-K's comparative column, and is
+on the restated basis only: no report of its own is in XBRL.
 """
 
 from __future__ import annotations
@@ -18,7 +19,7 @@ from ..inputs import CompanyData
 from ..io.schemas import YEARLY_FINANCIALS
 from ..rules import ordering
 from ..rules.periods import ANNUAL_FORMS, FOREIGN_ANNUAL_FORMS, fiscal_year_of
-from ..rules.prior_periods import filings_with_prior
+from ..rules.prior_periods import as_reprints, filings_with_prior
 from ..rules.rewrites import apply_rewrites
 
 SERIES = ["company_id", "statement", "normalized_label", "axis", "member"]
@@ -141,7 +142,7 @@ def with_both_bases(rows: pl.DataFrame, later: pl.DataFrame) -> pl.DataFrame:
 
 def run(data: CompanyData) -> pl.DataFrame:
     rows = (
-        with_both_bases(annual_rows(data), later_prints(data))
+        as_reprints(with_both_bases(annual_rows(data), later_prints(data)))
         .select(YEARLY_FINANCIALS.columns)
         .cast(YEARLY_FINANCIALS.dtypes)
     )

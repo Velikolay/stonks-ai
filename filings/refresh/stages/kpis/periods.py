@@ -51,6 +51,7 @@ from ...inputs import CompanyData
 from ...io.schemas import HALF_YEARLY_KPIS, QUARTERLY_KPIS, YEARLY_KPIS, Table
 from ...rules.ids import positive_hash
 from .calendar import calendar_of
+from .statements import is_reprint
 
 SERIES = ("kpi", "axis", "member")
 
@@ -59,6 +60,30 @@ _SPAN_NAME = {3: "Q", 6: "6M", 9: "9M", 12: "FY"}
 
 def _printed(data: CompanyData) -> pl.DataFrame:
     return data.table("kpi_facts_normalized").filter(~pl.col("is_duplicate"))
+
+
+def _slot(row: dict[str, Any]) -> tuple:
+    return (*(row[c] for c in SERIES), row["fiscal_year"], row["fiscal_quarter"])
+
+
+def _reprints_last(
+    printed: pl.DataFrame, rows_of: Callable[[pl.DataFrame], list[dict[str, Any]]]
+) -> list[dict[str, Any]]:
+    """``rows_of`` the prints as filed, then of all prints for the slots
+    those leave empty.
+
+    A statement reprint (a period before the first filing, printed by a
+    later one) fills a slot nothing else fills, and takes no part in
+    deriving the others: Walmart's fiscal 2009 third quarter keeps the
+    98,642 million its release printed, not the 98,345 its fiscal 2010
+    10-Q reprinted, and the reprint does not break the net sales and
+    membership income that make its fiscal 2006-2008 totals.
+    """
+    if printed.is_empty() or printed.filter(is_reprint()).is_empty():
+        return rows_of(printed)
+    own = rows_of(printed.filter(~is_reprint()))
+    taken = {_slot(r) for r in own}
+    return own + [r for r in rows_of(printed) if _slot(r) not in taken]
 
 
 def _plain(value: Decimal) -> str:
@@ -142,9 +167,9 @@ def _group(rows: pl.DataFrame) -> dict[tuple, dict[tuple[int, int, int], dict]]:
     return series
 
 
-def quarterly_rows(data: CompanyData) -> list[dict[str, Any]]:
+def quarterly_rows(rows: pl.DataFrame) -> list[dict[str, Any]]:
     out = []
-    for printed in _group(_printed(data)).values():
+    for printed in _group(rows).values():
         base = next(iter(printed.values()))
         aggregation = base["aggregation"]
         years = sorted({y for y, _, _ in printed})
@@ -394,11 +419,16 @@ def _weighted(
 
 def run_quarterly(data: CompanyData) -> pl.DataFrame:
     calendar = calendar_of(data.table("filings"))
-    rows = quarterly_rows(data)
-    kinds = _printed(data).select("kpi", "aggregation", "unit").unique()
+    printed = _printed(data)
+    kinds = printed.select("kpi", "aggregation", "unit").unique()
     aggregation = dict(kinds.select("kpi", "aggregation").iter_rows())
     unit = dict(kinds.select("kpi", "unit").iter_rows())
-    rows += totals_from_splits(rows, aggregation, unit)
+
+    def rows_of(prints: pl.DataFrame) -> list[dict[str, Any]]:
+        rows = quarterly_rows(prints)
+        return rows + totals_from_splits(rows, aggregation, unit)
+
+    rows = _reprints_last(printed, rows_of)
     if not rows:
         return QUARTERLY_KPIS.empty()
     for r in rows:
@@ -485,7 +515,7 @@ def run_half_yearly(data: CompanyData) -> pl.DataFrame:
     )
 
 
-def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, Any]]:
+def yearly_rows(rows: pl.DataFrame, quarterly: pl.DataFrame) -> list[dict[str, Any]]:
     out = []
     quarters_of: dict[tuple, dict[int, dict[int, dict]]] = defaultdict(
         lambda: defaultdict(dict)
@@ -494,7 +524,7 @@ def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, An
         quarters_of[tuple(r[c] for c in SERIES)][r["fiscal_year"]][
             r["fiscal_quarter"]
         ] = r
-    for key, printed in _group(_printed(data)).items():
+    for key, printed in _group(rows).items():
         base = next(iter(printed.values()))
         aggregation = base["aggregation"]
         years = sorted({y for y, _, _ in printed} | set(quarters_of[key]))
@@ -537,7 +567,7 @@ def yearly_rows(data: CompanyData, quarterly: pl.DataFrame) -> list[dict[str, An
 def run_yearly(data: CompanyData) -> pl.DataFrame:
     quarterly = data.table("quarterly_kpis")
     calendar = calendar_of(data.table("filings"))
-    rows = yearly_rows(data, quarterly)
+    rows = _reprints_last(_printed(data), lambda p: yearly_rows(p, quarterly))
     if not rows:
         return YEARLY_KPIS.empty()
     for r in rows:

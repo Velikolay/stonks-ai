@@ -57,8 +57,11 @@ later report's row for the earlier year, which dedup marked a duplicate. All
 statements are compared.
 
 **Not a restatement:** a reprint within 0.1% of the figure filed (or one
-unit), which is a re-rounding, and for a year the same amount with the other
-sign, which is a change of presentation.
+unit), or within half the unit the reprint is rounded to, which is a
+re-rounding, and for a year the same amount with the other sign, which is a
+change of presentation. Mastercard's 2010 10-Qs reprinted its 2009 quarters
+in millions: interest expense of 31,771 thousand as 32 million restates
+nothing, and the year does not move for it (below).
 
 ## Which quarters are shown restated
 
@@ -94,8 +97,8 @@ for nine months, and the 2021 10-Qs reprinted them as 7,974:
 
 The Q4 as filed, 2,226, was never a real quarter; Uber's release reported
 3,165. Alphabet's 2012 revenue and operating income, Meta's 2016 operating
-and net income, NVIDIA's fiscal 2015 operating income and fiscal 2017 net
-income, and Tesla's 2024 net income moved the same way.
+and net income, NVIDIA's fiscal 2017 net income, and Tesla's 2024 net
+income moved the same way.
 
 A year does not move when:
 
@@ -234,6 +237,17 @@ its 10-K by more than 5% and the year moved, the 10-K less those quarters is
 no figure for any line, so every bound line of that year is read as the
 tables show it, restated, and its quote says so
 (`_years_off_their_quarters`). S&P Global's 2012 is such a year.
+
+## Periods before the first filing
+
+The year before a company's first filing, and the quarters a year before
+its first 10-Qs, exist only as comparatives (Prior periods in
+[AGENTS.md](../AGENTS.md)). No filing of the period printed them, so they
+have no figure as filed: `original_value` and `original_filing_id` are
+null, and `value` is `restated_value`, from the filing that printed the
+comparative (`restated_filing_id`, also `filing_id`). `basis` is
+`restated`, and `basis=original` leaves those periods out. Microsoft's
+fiscal 2009 comes from its fiscal 2010 10-K and 10-Qs that way.
 
 ## API
 

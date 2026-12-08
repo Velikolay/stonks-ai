@@ -118,7 +118,14 @@ def test_the_first_10k_comparative_is_the_prior_year() -> None:
     assert revenue(out) == [("2009-12-31", D(90)), ("2010-12-31", D(130))]
     prior = out.filter(pl.col("period_end") == date(2009, 12, 31))
     assert set(prior["fiscal_year"]) == {2009}
-    assert set(prior["filing_id"]) == {-20104}
+    # A reprint: shown on the restated basis, sourced to the 10-K that
+    # printed it, with no figure as filed.
+    assert set(prior["filing_id"]) == {20104}
+    assert set(prior["restated_filing_id"]) == {20104}
+    assert prior["restated_value"].to_list() == prior["value"].to_list()
+    assert prior["original_value"].is_null().all()
+    own = out.filter(pl.col("period_end") == date(2010, 12, 31))
+    assert own["original_value"].to_list() == own["value"].to_list()
     # The copy hangs below the copy of its parent, not the 2010 row.
     by_label = {r["normalized_label"]: r for r in prior.iter_rows(named=True)}
     assert by_label["Revenue"]["parent_id"] == by_label["Gross"]["id"]
@@ -324,3 +331,54 @@ def test_an_early_quarter_behind_a_gap_is_dropped() -> None:
     filings = frame("filings", [filing(2010, 1)])
     kept = attached_early_quarters(rows, filings, ["company_id", "normalized_label"])
     assert sorted(kept["id"]) == [2, 3]
+
+
+def test_a_prior_quarter_is_a_reprint_on_the_restated_basis() -> None:
+    """No filing of its own: restated only, sourced to the 10-Q that printed it."""
+    data = run(
+        filings=[filing(2010, q) for q in (1, 2, 3, 4)],
+        financial_facts=first_year_filed_from_q1(),
+    )
+    out = quarterly.run(data).filter(
+        (pl.col("normalized_label") == "Revenue") & (pl.col("axis") == "")
+    )
+    prior = out.filter(pl.col("period_end") == date(2009, 3, 31)).row(0, named=True)
+    assert prior["filing_id"] == prior["restated_filing_id"] == 20101
+    assert prior["restated_value"] == prior["value"] == D(20)
+    assert prior["original_value"] is None
+    own = out.filter(pl.col("period_end") == date(2010, 3, 31)).row(0, named=True)
+    assert own["original_value"] == own["value"] == D(30)
+    assert own["restated_value"] is None
+
+
+def eps_q2_filer(splits: list[dict]) -> Any:
+    """2010's first 10-Q is Q2; 2011's first quarter reprints Q1's EPS."""
+    eps = {"concept": "us-gaap:EarningsPerShareDiluted", "label": "Diluted EPS"}
+    return run(
+        filings=[filing(2010, q) for q in (2, 3, 4)] + [filing(2011, 1)],
+        financial_facts=[
+            fact(2, 20102, 2010, 2, D("0.31"), None, period="Q", **eps),
+            fact(4, 20103, 2010, 3, D("0.32"), None, period="Q", **eps),
+            fact(6, 20104, 2010, 4, D("1.30"), None, **eps),
+            fact(7, 20111, 2011, 1, D("0.40"), D("0.30"), period="Q", **eps),
+        ],
+        stock_splits=splits,
+    )
+
+
+def test_a_prior_per_share_quarter_on_the_year_s_share_count_is_kept() -> None:
+    out = quarterly.run(eps_q2_filer([]))
+    assert revenue(out, "Diluted EPS")[0] == ("2010-03-31", D("0.30"))
+
+
+def test_a_prior_per_share_quarter_across_a_split_is_left_out() -> None:
+    """A split between the year's 10-Qs and next year's puts the reprint on
+    another share count than the quarters beside it."""
+    split = {
+        "company_id": 1,
+        "effective_date": "2010-12-01",
+        "new_shares": 2,
+        "old_shares": 1,
+    }
+    out = quarterly.run(eps_q2_filer([split]))
+    assert revenue(out, "Diluted EPS")[0] == ("2010-06-30", D("0.31"))

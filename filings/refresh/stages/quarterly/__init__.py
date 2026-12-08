@@ -36,9 +36,13 @@ import polars as pl
 
 from ...inputs import CompanyData
 from ...io.schemas import QUARTERLY_FINANCIALS
-from ...rules.prior_periods import attached_early_quarters, filings_with_prior
+from ...rules.prior_periods import (
+    as_reprints,
+    attached_early_quarters,
+    filings_with_prior,
+)
 from ...rules.rewrites import apply_rewrites
-from ...rules.splits import ShareBasis
+from ...rules.splits import ShareBasis, company_splits
 from .eps import with_q4_from_shares
 from .q4 import (
     annual_members,
@@ -253,7 +257,14 @@ def run(data: CompanyData) -> pl.DataFrame:
 
     backfill = comparative_backfill(quarters)
     discrete = data.keep(
-        "discrete", discrete_quarters(quarters, backfill, ytd_anchors(data), filings)
+        "discrete",
+        discrete_quarters(
+            quarters,
+            backfill,
+            ytd_anchors(data),
+            filings,
+            company_splits(data.table("stock_splits"), data.company_id),
+        ),
     )
     reprinted = paired_years(quarters, discrete, tagged)
     moved = moved_years(reprinted)
@@ -273,9 +284,7 @@ def run(data: CompanyData) -> pl.DataFrame:
         normalized, amended.filter(~pl.col("original_id").is_in(moved_tags))
     )
     filed_facts = as_originally_filed(normalized, amended)
-    shown = presentation(
-        data, restated, moved, shown_facts, tags, filings, trace=True
-    )
+    shown = presentation(data, restated, moved, shown_facts, tags, filings, trace=True)
     if moved or not amended.is_empty():
         filed = presentation(
             data,
@@ -300,7 +309,9 @@ def run(data: CompanyData) -> pl.DataFrame:
         data.table("source_documents"),
         data.table("document_cells"),
     )
-    result = attached_early_quarters(result, filings, [*SERIES, "is_abstract"])
+    result = as_reprints(
+        attached_early_quarters(result, filings, [*SERIES, "is_abstract"])
+    )
     return apply_rewrites(
         result, data.table("financial_rewrites"), "quarterly", data.company_id
     )

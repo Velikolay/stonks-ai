@@ -371,3 +371,44 @@ def attached_early_quarters(
     return out.with_columns(
         pl.when(dangling).then(None).otherwise(pl.col("parent_id")).alias("parent_id")
     ).select(rows.columns)
+
+
+# --- Both bases: a prior period is a reprint ------------------------------------
+
+
+def as_reprints(rows: pl.DataFrame) -> pl.DataFrame:
+    """Presentation ``rows`` with every prior period on the restated basis only.
+
+    No filing of the period's own is in XBRL, so its figure is the one a
+    filing printed a year later: ``restated_value`` holds it, beside the
+    filing that printed it, and ``original_value`` is null. ``basis=original``
+    and the KPI tables, which read the figures as filed, leave such a row out.
+    The prior filing's id becomes its source's, which is a filing a reader can
+    open. A row whose figure as filed came from a prior filing and that shows
+    nothing has no basis left and is dropped.
+    """
+    prior = is_prior_filing(pl.col("filing_id")).fill_null(False)
+    shown = prior & ~pl.col("is_abstract")
+    prior_original = is_prior_filing(pl.col("original_filing_id")).fill_null(False)
+    out = rows.filter(~(prior_original & pl.col("value").is_null())).with_columns(
+        pl.when(shown)
+        .then(pl.col("value"))
+        .otherwise(pl.col("restated_value"))
+        .alias("restated_value"),
+        pl.when(shown)
+        .then(pl.col("filing_id"))
+        .otherwise(pl.col("restated_filing_id"))
+        .alias("restated_filing_id"),
+        pl.when(prior_original | prior)
+        .then(None)
+        .otherwise(pl.col("original_value"))
+        .alias("original_value"),
+        pl.when(prior_original | prior)
+        .then(None)
+        .otherwise(pl.col("original_filing_id"))
+        .alias("original_filing_id"),
+    )
+    return out.with_columns(
+        pl.col(c).abs().alias(c)
+        for c in ("filing_id", "original_filing_id", "restated_filing_id")
+    )

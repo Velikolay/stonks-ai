@@ -487,7 +487,14 @@ def nine_month_source(
     * A 10-K recasts its year onto other members. It pairs with a 10-Q on
       exactly its members, the year's own first, and not with quarters
       filed on the earlier members.
+
+    A reprint that prints the year's own nine months on the same members,
+    each within its rounding, moved nothing and is not on a new split: the
+    own 10-Q's finer figures stay. NVIDIA's fiscal 2016 third-quarter 10-Q
+    reprinted fiscal 2015's segments in millions (GPU 770 against 770.394),
+    and Q4 less it left the segments 0.147 million short of the line.
     """
+    own = [n for n in nines if n.filing_date < annual.filing_date]
     best: Optional[tuple[tuple, Filing]] = None
     for nine in nines:
         if not nine.members <= annual.members:
@@ -503,7 +510,10 @@ def nine_month_source(
             # The reprint moved amounts between members, not the total:
             # Alphabet's 2013 10-Qs reprinted 2012 without Motorola's home
             # business, which the year's own quarters still hold.
-            on_split = same_basis and not nine.restates_line
+            rerounded = any(
+                o.members == nine.members and _prints_year_as(o, nine) for o in own
+            )
+            on_split = same_basis and not nine.restates_line and not rerounded
         if not (on_split or nine.members == annual.members):
             continue
         rank = (
