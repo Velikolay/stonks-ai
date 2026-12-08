@@ -738,6 +738,39 @@ def test_a_per_share_total_summed_from_share_classes_is_dropped() -> None:
     assert undimensioned["id"].to_list() == [10]
 
 
+def test_a_per_share_figure_beside_adjustment_columns_that_add_up_stays() -> None:
+    """Moody's 2018 10-Qs: diluted EPS 2.06 beside the old guidance's 2.03
+    and the change's 0.03, on an adjustments axis, not share classes."""
+    eps = {"concept": "us-gaap:EarningsPerShareDiluted", "label": "Diluted EPS"}
+    columns = [
+        ("us-gaap:PreviousAccountingGuidanceMember", 2.03),
+        ("us-gaap:AccountingStandardsUpdate201409Member", 0.03),
+    ]
+    members = [
+        fact(
+            2 + i,
+            1,
+            "2018-06-30",
+            value,
+            unit="usdPerShare",
+            axis="us-gaap:AdjustmentsForNewAccountingPronouncementsAxis",
+            member=member,
+            member_label=member,
+            **eps,
+        )
+        for i, (member, value) in enumerate(columns)
+    ]
+    data = company(
+        financial_facts=[
+            fact(1, 1, "2018-06-30", 2.06, unit="usdPerShare", **eps),
+            *members,
+        ],
+        filings=[filing(1, "10-Q", "2018-06-30", "2018-07-27", 2018)],
+    )
+    rows = with_fact_overrides(data, include_clones=False)
+    assert rows.filter(pl.col("axis").fill_null("") == "")["id"].to_list() == [1]
+
+
 def test_restated_split_with_a_subtotal_replaces_one_that_does_not_add_up() -> None:
     """Alphabet's FY2014 10-K left other revenues untagged; its FY2015 10-K
     restated 2014 as Google (with its parts) beside Other Bets."""

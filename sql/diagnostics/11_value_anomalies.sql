@@ -39,10 +39,7 @@ WITH year_quarters AS (
       AND q.value <> 0
       AND q.statement <> 'Balance Sheet'
       AND ff.period IS NOT NULL
-      AND q.concept NOT IN (
-          'us-gaap:WeightedAverageNumberOfSharesOutstandingBasic',
-          'us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding'
-      )
+      AND split_part(q.concept, ':', 2) !~* '^WeightedAverage\w*Share'
       AND q.normalized_label !~* 'beginning|ending balance|end of period'
     WINDOW w AS (
         PARTITION BY
@@ -93,10 +90,7 @@ WITH pivoted AS (
       AND q.value IS NOT NULL
       AND q.statement <> 'Balance Sheet'
       AND ff.period IS NOT NULL
-      AND q.concept NOT IN (
-          'us-gaap:WeightedAverageNumberOfSharesOutstandingBasic',
-          'us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding'
-      )
+      AND split_part(q.concept, ':', 2) !~* '^WeightedAverage\w*Share'
       AND q.normalized_label !~* 'beginning|ending balance|end of period'
     GROUP BY
         q.company_id, q.statement, q.normalized_label, q.axis, q.member,
@@ -155,10 +149,7 @@ WITH year_quarters AS (
       AND q.value IS NOT NULL
       AND q.statement <> 'Balance Sheet'
       AND ff.period IS NOT NULL
-      AND q.concept NOT IN (
-          'us-gaap:WeightedAverageNumberOfSharesOutstandingBasic',
-          'us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding'
-      )
+      AND split_part(q.concept, ':', 2) !~* '^WeightedAverage\w*Share'
       AND q.normalized_label !~* 'beginning|ending balance|end of period'
     GROUP BY
         q.company_id, q.statement, q.normalized_label, q.axis, q.member,
@@ -302,4 +293,43 @@ WHERE years >= 5
       OR (value_sign > 0 AND positive_years::numeric / years < 0.2)
   )
 ORDER BY company_id, statement, normalized_label, fiscal_year
+LIMIT 50;
+
+\echo '--- Share counts that jump by a split ratio with no split in stock-splits.csv ---'
+-- A per-share Q4 puts each quarter on the 10-K's share count with the splits
+-- in migrations/data/stock-splits.csv; a split missing there leaves the
+-- quarters on another count and the Q4 far off. A split moves the weighted
+-- diluted share count between two quarters by a whole ratio (2 to 20); an
+-- IPO or a merger by an arbitrary one (Uber 2019: 2.45 and 1.53).
+WITH shares AS (
+    SELECT
+        q.company_id,
+        q.period_end,
+        q.value,
+        LAG(q.value) OVER w AS prev_value,
+        LAG(q.period_end) OVER w AS prev_end
+    FROM derived.quarterly_financials q
+    WHERE q.axis = ''
+      AND NOT q.is_abstract
+      AND q.value > 0
+      AND split_part(q.concept, ':', 2) ~* '^WeightedAverage\w*Diluted\w*Share'
+    WINDOW w AS (PARTITION BY q.company_id, q.concept ORDER BY q.period_end)
+),
+jumps AS (
+    SELECT *, GREATEST(value / prev_value, prev_value / value) AS ratio
+    FROM shares
+    WHERE prev_value > 0
+)
+SELECT company_id, prev_end, period_end, prev_value, value, ROUND(ratio, 2) AS ratio
+FROM jumps j
+WHERE ratio >= 1.9
+  AND ratio <= 50
+  AND ABS(ratio - ROUND(ratio)) <= 0.03 * ratio
+  AND NOT EXISTS (
+      SELECT 1 FROM config.stock_splits s
+      WHERE s.company_id = j.company_id
+        AND s.effective_date > j.prev_end - 120
+        AND s.effective_date <= j.period_end + 120
+  )
+ORDER BY company_id, period_end
 LIMIT 50;

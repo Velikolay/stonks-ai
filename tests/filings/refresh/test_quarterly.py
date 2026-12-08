@@ -708,3 +708,138 @@ def test_with_two_restating_amendments_the_original_takes_the_winners_place() ->
             ],
         )
         assert series(quarterly.run(data))[-1] == ("2023-12-31", D(100), "calculated")
+
+
+def _eps_year(*splits: tuple[str, int]):
+    """Tesla's 2022 diluted EPS: Q1 2.86 and Q2 1.95 filed before a split, Q3 0.95 after."""
+    eps = {
+        "concept": "us-gaap:EarningsPerShareDiluted",
+        "normalized_label": "Diluted EPS",
+    }
+    return company(
+        filings=filings(2022),
+        financial_facts_normalized=[
+            row(1, 2022, 1, D("2.86"), period="Q", **eps),
+            row(2, 2022, 2, D("1.95"), period="Q", **eps),
+            row(3, 2022, 3, D("0.95"), period="Q", **eps),
+            row(4, 2022, 4, D("3.62"), **eps),
+        ],
+        stock_splits=[
+            {"company_id": 1, "effective_date": day, "new_shares": new, "old_shares": 1}
+            for day, new in splits
+        ],
+    )
+
+
+def test_q4_eps_puts_quarters_filed_before_a_split_on_the_10ks_share_count() -> None:
+    """Tesla's 3-for-1 split of August 2022 fell between its Q2 and Q3 10-Qs.
+
+    The 10-K's 3.62 is on the new count, so Q1 and Q2 are divided by three
+    before they are subtracted: 3.62 - (0.95 + 0.65 + 0.95) = 1.07, the Q4
+    Tesla reported, kept to four places. The quarters stay as filed.
+    """
+    rows = series(quarterly.run(_eps_year(("2022-08-24", 3))), "Diluted EPS")
+    assert [v for _, v, _ in rows[:3]] == [D("2.86"), D("1.95"), D("0.95")]
+    assert rows[-1] == ("2022-12-31", D("1.0667"), "calculated")
+
+
+def test_q4_eps_of_a_year_mixing_profit_and_loss_is_derived() -> None:
+    """Amazon's 2012: 0.28, 0.01 and -0.60 sum past the year's -0.09.
+
+    Quarters of mixed sign can, so the remainder stands: 0.22 against the
+    0.21 Amazon reported.
+    """
+    eps = {
+        "concept": "us-gaap:EarningsPerShareDiluted",
+        "normalized_label": "Diluted EPS",
+    }
+    data = company(
+        filings=filings(2012),
+        financial_facts_normalized=[
+            row(1, 2012, 1, D("0.28"), period="Q", **eps),
+            row(2, 2012, 2, D("0.01"), period="Q", **eps),
+            row(3, 2012, 3, D("-0.60"), period="Q", **eps),
+            row(4, 2012, 4, D("-0.09"), **eps),
+        ],
+    )
+    rows = series(quarterly.run(data), "Diluted EPS")
+    assert rows[-1] == ("2012-12-31", D("0.22"), "calculated")
+
+
+def test_a_split_after_the_10k_leaves_q4_eps_as_it_was() -> None:
+    """Every filing of the year counted the old shares."""
+    data = _eps_year(("2023-06-01", 2))
+    facts = data.table("financial_facts_normalized").with_columns(
+        pl.when(pl.col("id") == 4)
+        .then(D("6.40"))
+        .otherwise(pl.col("value"))
+        .alias("value")
+    )
+    data.put("financial_facts_normalized", facts)
+    rows = series(quarterly.run(data), "Diluted EPS")
+    assert rows[-1] == ("2022-12-31", D("0.64"), "calculated")
+
+
+def test_a_line_whose_10qs_tag_no_per_share_unit_is_still_per_share() -> None:
+    """S&P Global's 10-Qs tag dividends per share in ``usd``, its 10-K in
+    ``usdPerShare``; a split long before leaves the Q4 as the quarters give it."""
+    dividend = {
+        "concept": "us-gaap:CommonStockDividendsPerShareDeclared",
+        "normalized_label": "Cash Dividends Per Share",
+    }
+    data = company(
+        filings=filings(2022),
+        financial_facts_normalized=[
+            row(1, 2022, 1, D("0.225"), period="Q", unit="usd", **dividend),
+            row(2, 2022, 2, D("0.225"), period="Q", unit="usd", **dividend),
+            row(3, 2022, 3, D("0.225"), period="Q", unit="usd", **dividend),
+            row(4, 2022, 4, D("0.9"), unit="usdPerShare", **dividend),
+        ],
+        stock_splits=[
+            {
+                "company_id": 1,
+                "effective_date": "2005-05-17",
+                "new_shares": 2,
+                "old_shares": 1,
+            }
+        ],
+    )
+    rows = series(quarterly.run(data), "Cash Dividends Per Share")
+    assert rows[-1] == ("2022-12-31", D("0.225"), "calculated")
+
+
+def test_a_per_share_section_header_does_not_make_its_line_per_share() -> None:
+    """AMD's "Basic" share count shares its label with an
+    ``EarningsPerShareBasicAbstract`` header; a split leaves it alone."""
+    shares = {"concept": "x:SharesSold", "normalized_label": "Basic", "unit": "usd"}
+    data = company(
+        filings=filings(2022),
+        financial_facts_normalized=[
+            row(1, 2022, 1, 100, period="Q", **shares),
+            row(2, 2022, 2, 100, period="Q", **shares),
+            row(3, 2022, 3, 100, period="Q", **shares),
+            row(4, 2022, 4, 400, **shares),
+            row(
+                5,
+                2022,
+                4,
+                None,
+                concept="us-gaap:EarningsPerShareBasicAbstract",
+                normalized_label="Basic",
+                is_abstract=True,
+            ),
+        ],
+        stock_splits=[
+            {
+                "company_id": 1,
+                "effective_date": "2022-08-24",
+                "new_shares": 3,
+                "old_shares": 1,
+            }
+        ],
+    )
+    assert series(quarterly.run(data), "Basic")[-1] == (
+        "2022-12-31",
+        D(100),
+        "calculated",
+    )

@@ -10,7 +10,7 @@ cause column, for example
 
 Contents: [Labels and chains](#labels-and-chains) ·
 [Tree and subtotals](#tree-and-subtotals) · [Signs](#signs) ·
-[Explained, not fixed](#explained-not-fixed)
+[Per-share lines](#per-share-lines) · [Explained, not fixed](#explained-not-fixed)
 
 ## Labels and chains
 
@@ -40,6 +40,19 @@ Contents: [Labels and chains](#labels-and-chains) ·
 | A sign flips for one form type only | 10-K and 10-Q tagged differently | A fact override with `form_type` set |
 | A concept's weight is wrong on one statement only | edgartools took the weight from the first statement presenting it | Handled in the parser (`statement.with_own_weights`, SoFi's provision for credit losses) |
 
+## Per-share lines
+
+Find EPS gaps with a grid of fiscal years against the quarters of the
+undimensioned "Diluted EPS" line; a company's first XBRL year and the year
+whose 10-K is not out yet are expected gaps.
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| A Q4 EPS far off its neighbours or of the wrong sign (`11`) in a year with a stock split; `11` lists a share count jumping by the split's ratio | The split is missing from `migrations/data/stock-splits.csv`; Q4 puts each quarter on the 10-K's count from that file (`rules/splits.py`). Alphabet's April 2014 Class C dividend was missing until `11` found it | Add the split with the document that announced it and the sentence that says so |
+| EPS on several lines (`03`), quarters scattered between them | A loss-making filer tags one "basic and diluted" figure under another concept (Tesla's `EarningsPerShareBasicAndDiluted` 2014-2017, `IncomeLossFromContinuingOperationsPerBasicAndDilutedShare` 2011-2013) | Company rows labelling those concepts "Diluted EPS", and the share-count extensions "Diluted (in shares)" |
+| Undimensioned EPS missing for a year, its members present | `without_summed_per_share` dropped it as a sum of share classes. Only share-class axes count; Moody's 2018 adjustment columns once dropped its EPS | If the members are share classes the line has no total: Visa and Alphabet 2015-2017 print EPS only by class |
+| A Q4 EPS 20% off in a year mixing profit and loss | A loss quarter's diluted EPS uses basic shares, so the quarters do not add up to the year (Tesla Q4 2018: 0.94 against 0.78) | A `delete` row in `financial-rewrites.csv`; the KPI page shows the printed figure |
+
 ## Explained, not fixed
 
 Rows that stay listed after the fixes, with why. Name the filing when you
@@ -50,3 +63,6 @@ add one.
 | `03` pair over periods that do not overlap | A rename the label override already merged |
 | `03` `is_duplicate` beside a 10-K/A | Dedup keeping the amendment |
 | `12` current/non-current rows for SoFi | Unclassified bank balance sheet |
+| `11` Q4 EPS sign disagreeing with Q1-Q3 | A real fourth-quarter loss: Microsoft FY2015 (-0.40, Nokia write-down), Alphabet 2017 (-4.35, tax reform), S&P Global 2014 (-3.11), Walmart FY2021 (-0.74), Moody's 2016 (-2.25) |
+| `11` yearly share counts spiking | Share counts are as filed, so a stock split multiplies them (Tesla: 100 million before 2020, 3.5 billion after) |
+| Diluted EPS missing for S&P Global's 2012 second and third quarters | Its 10-Qs tag only EPS from continuing operations, beside discontinued operations |

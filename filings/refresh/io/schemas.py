@@ -357,6 +357,16 @@ KPI_PROSE_FACTS = _table(
 
 KPI_MANUAL_FACTS = _table("kpi_manual_facts", company_column=None, **_FACT_COLUMNS)
 
+#: Each stock split: per-share amounts filed before it are on the old count.
+STOCK_SPLITS = _table(
+    "stock_splits",
+    company_column=None,
+    company_id=INT,
+    effective_date=DATE,
+    new_shares=INT,
+    old_shares=INT,
+)
+
 # --- Derived tables, in pipeline order --------------------------------------
 
 FINANCIAL_FACTS_OVERRIDDEN = _table(
@@ -636,6 +646,7 @@ OVERRIDE_TABLES: tuple[Table, ...] = (
     KPI_MAPPINGS,
     KPI_PROSE_FACTS,
     KPI_MANUAL_FACTS,
+    STOCK_SPLITS,
 )
 
 #: Tables the refresh writes, in pipeline order.

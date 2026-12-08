@@ -26,7 +26,11 @@ pattern repeating across years, a yearly value more than 5× the series median,
 or a rare negative (or positive) in an otherwise one-sided series. Prefer the
 repeating-Q4 query when triageing — one-off seasonality is common; a repeat is
 usually a systematic YTD or calculated-Q4 bug. Confirm in the filing before
-overriding.
+overriding. Its last section lists a diluted share count that
+jumps between two quarters by a whole ratio (2 to 50) with no split in
+`stock-splits.csv` near it: a split to add there, since Q4 EPS depends on
+it. An IPO or a merger moves the count by an arbitrary ratio and is not
+listed.
 
 A quarter that differs from the figure the company's release printed is not
 a defect by itself: both tables keep each figure as filed and as a later

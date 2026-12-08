@@ -31,21 +31,14 @@ import polars as pl
 from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules import ordering
 from ...rules.periods import ANNUAL_FORMS, QUARTERLY_FORMS, quarter_apart
-from ...rules.rounding import decimal, differs_beyond_reprint, reprint_tolerance_of
+from ...rules.rounding import differs_beyond_reprint, reprint_tolerance_of
+from ...rules.splits import ShareBasis
 from ...rules.units import is_per_share
-from .rows import SERIES, WEIGHTED_AVERAGE_SHARES
+from .rows import SERIES, is_weighted_average_shares
 
 AXIS_YEAR = ["company_id", "statement", "normalized_label", "axis", "fiscal_tag"]
 MEMBER_YEAR = [*SERIES, "fiscal_tag"]
 DECIMAL = pl.Decimal(38, 10)
-#: A per-share Q4 is only derived when Q1-Q3 sit under the 10-K's figure; a
-#: mid-year stock split leaves them on another share basis.
-PER_SHARE_SLACK = (Decimal("1.05"), Decimal("0.05"))
-
-
-def per_share_fits(nine_months: Decimal, annual: Optional[Decimal]) -> bool:
-    factor, slack = PER_SHARE_SLACK
-    return annual is not None and abs(nine_months) <= abs(annual) * factor + slack
 
 
 # --- Q1-Q3 of each member and year -------------------------------------------
@@ -106,13 +99,18 @@ def first_three_quarters(quarters: Sequence[Quarter]) -> FirstThree:
 
 
 def quarters_by_year(
-    restated: pl.DataFrame, filings: pl.DataFrame
+    restated: pl.DataFrame, filings: pl.DataFrame, basis: ShareBasis
 ) -> dict[tuple, FirstThree]:
-    """:class:`FirstThree` per member-year (``MEMBER_YEAR`` tuple)."""
+    """:class:`FirstThree` per member-year (``MEMBER_YEAR`` tuple).
+
+    Per-share quarters are summed on the count before every split, since a
+    split can fall between them (:mod:`...rules.splits`).
+    """
     dates = filings.select(pl.col("id").alias("filing_id"), "filing_date")
     rows = restated.filter(
         ~pl.col("is_abstract") & pl.col("fiscal_tag").is_not_null()
     ).join(dates, on="filing_id", how="inner")
+    rows = basis.on_first_count(rows, "filing_date", ["value", "q3_ytd"])
     by_member = grouped(
         records(rows, Quarter, key=MEMBER_YEAR), lambda q: q.member_year
     )
@@ -139,8 +137,13 @@ def by_year_frame(by_year: dict[tuple, FirstThree]) -> pl.DataFrame:
 # --- The 10-Ks and nine-month 10-Qs of each axis and year ---------------------
 
 
-def annual_members(data_rows: pl.DataFrame, filings: pl.DataFrame) -> pl.DataFrame:
-    """Every 10-K's members for each year, including recasts that lost in dedup."""
+def annual_members(
+    data_rows: pl.DataFrame, filings: pl.DataFrame, basis: ShareBasis
+) -> pl.DataFrame:
+    """Every 10-K's members for each year, including recasts that lost in dedup.
+
+    ``splits_before`` puts an amount on the first share count back on the 10-K's.
+    """
     src = filings.select(
         pl.col("id").alias("filing_id"),
         "filing_date",
@@ -159,15 +162,16 @@ def annual_members(data_rows: pl.DataFrame, filings: pl.DataFrame) -> pl.DataFra
         & (pl.col("axis") != "")
         & ~pl.col("is_abstract")
     )
+    rows = basis.factor(
+        rows.join(src, on="filing_id", how="inner"), "filing_date", "splits_before"
+    )
     return (
-        rows.join(src, on="filing_id", how="inner")
-        .join(fiscal, on=["fiscal_filing_id", "period_end"], how="inner")
+        rows.join(fiscal, on=["fiscal_filing_id", "period_end"], how="inner")
         .with_columns(
             pl.col("f_fiscal_year").alias("fiscal_year"),
             pl.col("f_fiscal_quarter").alias("fiscal_quarter"),
             (
-                (pl.col("statement") != "Balance Sheet")
-                & ~pl.col("concept").is_in(WEIGHTED_AVERAGE_SHARES)
+                (pl.col("statement") != "Balance Sheet") & ~is_weighted_average_shares()
             ).alias("is_flow"),
             is_per_share().alias("is_per_share"),
         )
@@ -180,6 +184,7 @@ def nine_months(
     filings: pl.DataFrame,
     tags: pl.DataFrame,
     moved: Optional[pl.DataFrame] = None,
+    basis: Optional[ShareBasis] = None,
 ) -> pl.DataFrame:
     """Every 10-Q that printed the nine months before a 10-K.
 
@@ -258,6 +263,8 @@ def nine_months(
             .with_columns(pl.col("restates_line") & pl.col("_moved").is_null())
             .drop("_moved")
         )
+    if basis is not None:
+        rows = basis.on_first_count(rows, "filing_date", ["value"])
     keys = [*SERIES, "filing_id", "fiscal_tag"]
     return ordering.distinct_on(rows, keys, ["is_duplicate", "id"]).select(
         *keys, "filing_date", "value", "restates_line"
@@ -280,6 +287,8 @@ class AnnualMember:
     #: Not a balance or a weighted-average share count, so Q4 is a residual.
     is_flow: bool
     is_per_share: bool
+    #: The splits effective when the 10-K was filed (:mod:`...rules.splits`).
+    splits_before: Decimal = Decimal(1)
 
 
 @dataclass(slots=True)
@@ -535,8 +544,8 @@ def member_q4(
                 continue
             if first_three is None and source.rank != 1:
                 continue
-            if row.is_per_share and not per_share_fits(subtract, row.value):
-                continue
+            # Per-share quarters are on the count before every split.
+            subtract = subtract / row.splits_before
             order = (source.rank, row.is_duplicate, row.id)
             best = chosen.get(row.member)
             if best is None or order < best[0]:
@@ -649,7 +658,10 @@ def sources_frame(sources: dict[tuple, list[Q4Source]]) -> pl.DataFrame:
 
 
 def dimension_q4(
-    annual: pl.DataFrame, nines: pl.DataFrame, by_year: dict[tuple, FirstThree]
+    annual: pl.DataFrame,
+    nines: pl.DataFrame,
+    by_year: dict[tuple, FirstThree],
+    basis: ShareBasis,
 ) -> tuple[pl.DataFrame, dict[tuple, list[Q4Source]]]:
     """Q4 of every dimensioned member, and the sources it was chosen from."""
     annual = numbered(annual)
@@ -667,31 +679,44 @@ def dimension_q4(
         (pl.col("value") - pl.col("subtract")).alias("value"),
         pl.lit("calculated").alias("source_type"),
     )
-    return q4, sources
+    return basis.rounded(q4, "value"), sources
 
 
-def line_q4(annual_rows: pl.DataFrame, by_year: pl.DataFrame) -> pl.DataFrame:
-    """Q4 of every undimensioned flow line: its 10-K minus Q1-Q3."""
+def line_q4(
+    annual_rows: pl.DataFrame,
+    by_year: pl.DataFrame,
+    filings: pl.DataFrame,
+    basis: ShareBasis,
+) -> pl.DataFrame:
+    """Q4 of every undimensioned flow line: its 10-K minus Q1-Q3.
+
+    Per-share Q1-Q3 are on the count before every split and go back on the 10-K's.
+    """
+    dates = filings.select(pl.col("id").alias("filing_id"), "filing_date")
     rows = annual_rows.join(
         by_year.select(*MEMBER_YEAR, pl.col("value").alias("q_value")),
         on=MEMBER_YEAR,
-    )
-    factor, slack = PER_SHARE_SLACK
-    fits = ~is_per_share() | (
-        pl.col("q_value").abs()
-        <= pl.col("value").abs() * decimal(factor) + decimal(slack)
+    ).join(dates, on="filing_id", how="left")
+    rows = (
+        basis.factor(rows, "filing_date", "_splits_before")
+        .with_columns(
+            (pl.col("q_value") / pl.col("_splits_before"))
+            .cast(DECIMAL)
+            .alias("q_value")
+        )
+        .drop("filing_date", "_splits_before")
     )
     eligible = (
         (pl.col("axis").fill_null("") == "")
         & (pl.col("statement") != "Balance Sheet")
         # Instant stocks are not annual minus quarters.
         & pl.col("period").is_not_null()
-        & ~pl.col("concept").is_in(WEIGHTED_AVERAGE_SHARES)
-        & fits
+        & ~is_weighted_average_shares()
         & pl.col("q_value").is_not_null()
         & ~pl.col("is_abstract")
     )
-    return rows.filter(eligible).with_columns(
+    q4 = rows.filter(eligible).with_columns(
         (pl.col("value") - pl.col("q_value")).alias("value"),
         pl.lit("calculated").alias("source_type"),
     )
+    return basis.rounded(q4, "value")

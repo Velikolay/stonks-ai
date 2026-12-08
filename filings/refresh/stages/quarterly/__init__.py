@@ -29,6 +29,7 @@ import polars as pl
 from ...inputs import CompanyData
 from ...io.schemas import QUARTERLY_FINANCIALS
 from ...rules.rewrites import apply_rewrites
+from ...rules.splits import ShareBasis
 from .q4 import (
     annual_members,
     by_year_frame,
@@ -46,10 +47,11 @@ from .restatement import (
     with_restated_values,
 )
 from .rows import (
-    WEIGHTED_AVERAGE_SHARES,
+    SERIES,
     annual_rows,
     as_originally_filed,
     fiscal_tags,
+    is_weighted_average_shares,
     quarter_rows,
     restating_amendments,
     tagged_rows,
@@ -96,7 +98,7 @@ def point_in_time(annual: pl.DataFrame) -> pl.DataFrame:
     return annual.filter(
         (pl.col("statement") == "Balance Sheet")
         | pl.col("is_abstract")
-        | pl.col("concept").is_in(WEIGHTED_AVERAGE_SHARES)
+        | is_weighted_average_shares()
         | (pl.col("period").is_null() & ~beginning)
     )
 
@@ -146,20 +148,23 @@ def presentation(
     annual = annual_rows(tagged_rows(data, tags, normalized))
     keep = data.keep if trace else (lambda _name, frame: frame)
 
-    by_year = quarters_by_year(quarters, filings)
-    by_year_rows = keep("quarters_by_year", by_year_frame(by_year))
-    members = annual_members(normalized, filings)
-    nines = nine_months(
-        normalized, filings, tags, keep("restated_years", moved_frame(moved))
+    basis = ShareBasis.of(
+        data.table("stock_splits"), data.company_id, normalized, SERIES
     )
-    member_rows, sources = dimension_q4(members, nines, by_year)
+    by_year = quarters_by_year(quarters, filings, basis)
+    by_year_rows = keep("quarters_by_year", by_year_frame(by_year))
+    members = annual_members(normalized, filings, basis)
+    nines = nine_months(
+        normalized, filings, tags, keep("restated_years", moved_frame(moved)), basis
+    )
+    member_rows, sources = dimension_q4(members, nines, by_year, basis)
     keep("q4_sources", sources_frame(sources))
 
     frames = [
         shown_quarters(quarters),
         point_in_time(annual),
         member_rows,
-        line_q4(annual, by_year_rows),
+        line_q4(annual, by_year_rows, filings, basis),
     ]
     return pl.concat([_conform(f) for f in frames])
 

@@ -14,11 +14,15 @@ from ...rules.periods import ANNUAL_FORMS, QUARTERLY_FORMS, fiscal_year_of
 from ...rules.rounding import differs_beyond_reprint
 
 SERIES = ["company_id", "statement", "normalized_label", "axis", "member"]
-#: Weighted-average share counts: durations, but they do not add up.
-WEIGHTED_AVERAGE_SHARES = (
-    "us-gaap:WeightedAverageNumberOfSharesOutstandingBasic",
-    "us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding",
-)
+#: Weighted-average share counts: durations, but they do not add up. Filers
+#: extend them (Tesla's ``tsla:WeightedAverageNumberOfSharesOutstanding
+#: BasicAndDilutedOne``), so they are known by the local name.
+WEIGHTED_AVERAGE_SHARES = r"(?i)^[^:]*:WeightedAverage\w*Share"
+
+
+def is_weighted_average_shares() -> pl.Expr:
+    """A weighted-average share count, by its concept's local name."""
+    return pl.col("concept").fill_null("").str.contains(WEIGHTED_AVERAGE_SHARES)
 
 
 def is_non_additive() -> pl.Expr:
@@ -31,7 +35,7 @@ def is_non_additive() -> pl.Expr:
     concept = pl.col("concept")
     return (
         pl.col("period").is_null()
-        | concept.is_in(WEIGHTED_AVERAGE_SHARES)
+        | is_weighted_average_shares()
         | (
             (pl.col("unit").fill_null("") == "shares")
             & concept.str.contains(r"(?i)SharesOutstanding")
