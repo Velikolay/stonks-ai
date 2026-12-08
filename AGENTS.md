@@ -564,7 +564,24 @@ share count jumping by a whole ratio with no split recorded near it. In a year t
 loss quarter's diluted EPS uses basic shares and the remainder is only
 close. Tesla's Q4 2018 and 2019 (0.84 and 0.62 against 0.78 and 0.56)
 and Uber's Q4 2019, the year of its IPO (−0.02 against −0.64), are deleted
-by `financial-rewrites.csv` rows. An
+by `financial-rewrites.csv` rows.
+
+That subtraction is then checked against the filer's own arithmetic, Q4
+net income over Q4's weighted share count, which the share counts the 10-K
+and 10-Qs tag give: the year's count is the day-weighted average of its
+quarters', so Q4's is the year's times its days less Q1–Q3 times theirs,
+over Q4's days ([quarterly/eps.py](filings/refresh/stages/quarterly/eps.py)).
+Each count is put on the 10-K's across a split, a count tagged in
+thousands (NVIDIA's early 10-Qs) on shares, and a loss quarter's diluted
+count, printed as basic, gets the year's dilutive shares back when the
+year shows income, since the year to date still counts them. A loss Q4
+divides by basic shares, and a profit Q4 in a loss year is left alone.
+Convertible notes break the back-out (AMD's 2020 diluted count for the year
+is below every quarter's), so the result, to the cent, replaces the
+subtraction only within 2 cents or 3% of it, whichever is wider. Against
+the fourth quarters releases printed, that matched 111 of 154 to the cent
+where the subtraction matched 82, and 141 within a cent against 131; the
+bounds won in 11 of 13 folds with each company held out. An
 undimensioned per-share amount that equals the sum of two or more of its own
 share-class members is dropped (`without_summed_per_share` in
 [rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face

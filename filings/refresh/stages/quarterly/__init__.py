@@ -9,6 +9,8 @@ writes ``quarterly_financials``.
    onto next year's comparatives, per line and year, and its members follow
    onto next year's reprint of them where that adds up.
 4. :mod:`.q4`: Q4 as the 10-K minus Q1-Q3, one 10-K per axis and year.
+5. :mod:`.eps`: Q4 EPS from net income and Q4's share count, where that
+   agrees with the subtraction.
 
 Steps 3 and 4 run twice when a year moved: once restated, which is the
 table's ``value``, and once as filed, which is ``original_value``
@@ -30,6 +32,7 @@ from ...inputs import CompanyData
 from ...io.schemas import QUARTERLY_FINANCIALS
 from ...rules.rewrites import apply_rewrites
 from ...rules.splits import ShareBasis
+from .eps import with_q4_from_shares
 from .q4 import (
     annual_members,
     by_year_frame,
@@ -273,7 +276,12 @@ def run(data: CompanyData) -> pl.DataFrame:
         )
     else:
         filed = shown
-    result = on_both_bases(shown, filed)
+    result = with_q4_from_shares(
+        on_both_bases(shown, filed),
+        filings,
+        data.table("stock_splits"),
+        data.company_id,
+    )
     return apply_rewrites(
         result, data.table("financial_rewrites"), "quarterly", data.company_id
     )
