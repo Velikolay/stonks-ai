@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import polars as pl
 
@@ -576,3 +576,135 @@ def test_a_year_keeps_the_figure_the_next_annual_report_reprinted() -> None:
         ("Revenue", "Other"): (D(200), D(200), None, None),
         ("Taxes", ""): (D(40), D(40), None, None),
     }
+
+
+def _amendment_filing(id: int, filed: str) -> dict:
+    return {
+        "id": id,
+        "filing_entity_id": 1,
+        "registry": "SEC",
+        "number": f"2023-{id}",
+        "form_type": "10-K/A",
+        "filing_date": filed,
+        "fiscal_period_end": "2023-12-31",
+        "fiscal_year": 2023,
+        "fiscal_quarter": 4,
+    }
+
+
+def _amended_year(amended: int, facts: Iterable[dict] = (), **extra: Any):
+    """2023's 10-Qs file 100 a quarter and the 10-K 400; a 10-K/A files ``amended``.
+
+    The 10-K/A (id 20235) wins dedup, as amendments do. ``facts`` adds rows.
+    """
+    return company(
+        filings=[*filings(2023), _amendment_filing(20235, "2024-04-30")],
+        financial_facts_normalized=[
+            row(1, 2023, 1, 100, period="Q"),
+            row(2, 2023, 2, 100, period="Q"),
+            row(3, 2023, 3, 100, period="Q"),
+            row(4, 2023, 4, 400, is_duplicate=True),
+            {
+                **row(5, 2023, 4, amended),
+                "filing_id": 20235,
+                "form_type": "10-K/A",
+            },
+            *facts,
+        ],
+        **extra,
+    )
+
+
+def test_q4_of_a_year_an_amendment_restated_subtracts_from_the_original_10k() -> None:
+    """The quarters were filed beside the 10-K, not its amendment.
+
+    Apple's fiscal 2009 10-K/A applied new revenue rules to the year (42,905
+    million against 36,537); the 10-K less the nine months its 10-Qs filed,
+    9,870, is the fourth quarter Apple reported, where the amendment less
+    them gave 16,238. The year itself stays the amendment's.
+    """
+    data = _amended_year(520)
+    assert series(quarterly.run(data))[-1] == ("2023-12-31", D(100), "calculated")
+    year = yearly.run(data).filter(~pl.col("is_abstract"))
+    assert year["value"].to_list() == [D(520)]
+
+
+def test_an_amendment_that_restated_nothing_is_the_year_q4_subtracts_from() -> None:
+    """An amendment within rounding of the 10-K changes no basis."""
+    data = _amended_year(400)
+    assert series(quarterly.run(data))[-1] == ("2023-12-31", D(100), "calculated")
+
+
+def _amended(id: int, value: int, filing_id: int = 20235, **extra: Any) -> dict:
+    return {
+        **row(id, 2023, 4, value, **extra),
+        "filing_id": filing_id,
+        "form_type": "10-K/A",
+    }
+
+
+def _other_income(
+    id: int, concept: str = "us-gaap:OtherNonoperatingIncome"
+) -> list[dict]:
+    return [
+        row(
+            id + q,
+            2023,
+            q,
+            10,
+            period="Q",
+            normalized_label="Other income",
+            concept=concept,
+        )
+        for q in (1, 2, 3)
+    ]
+
+
+def test_a_line_only_the_restating_amendment_prints_keeps_its_q4() -> None:
+    """Only slots the original 10-K also prints go back to it."""
+    data = _amended_year(
+        520, [*_other_income(10), _amended(20, 50, normalized_label="Other income")]
+    )
+    result = quarterly.run(data)
+    assert series(result)[-1] == ("2023-12-31", D(100), "calculated")
+    assert series(result, "Other income")[-1] == ("2023-12-31", D(20), "calculated")
+
+
+def test_a_line_the_amendment_tags_with_another_concept_is_still_its_twin() -> None:
+    """Dedup's slot is the label, not the concept."""
+    data = _amended_year(
+        520,
+        [
+            *_other_income(10),
+            row(14, 2023, 4, 40, normalized_label="Other income", is_duplicate=True),
+            _amended(
+                20, 90, normalized_label="Other income", concept="us-gaap:OtherIncome"
+            ),
+        ],
+    )
+    assert series(quarterly.run(data), "Other income")[-1] == (
+        "2023-12-31",
+        D(10),
+        "calculated",
+    )
+
+
+def test_with_two_restating_amendments_the_original_takes_the_winners_place() -> None:
+    """An earlier amendment that lost dedup does not hide the original, in either order."""
+    amendments = [
+        _amendment_filing(20235, "2024-04-30"),
+        _amendment_filing(20236, "2024-06-30"),
+    ]
+    for loser, winner in ((20235, 20236), (20236, 20235)):
+        data = company(
+            filings=[*filings(2023), *amendments],
+            financial_facts_normalized=[
+                row(1, 2023, 1, 100, period="Q"),
+                row(2, 2023, 2, 100, period="Q"),
+                row(3, 2023, 3, 100, period="Q"),
+                row(4, 2023, 4, 400, is_duplicate=True),
+                _amended(5, 520, filing_id=loser, is_duplicate=True),
+                _amended(6, 530, filing_id=winner),
+            ],
+        )
+        assert series(quarterly.run(data))[-1] == ("2023-12-31", D(100), "calculated")

@@ -48,8 +48,10 @@ from .restatement import (
 from .rows import (
     WEIGHTED_AVERAGE_SHARES,
     annual_rows,
+    as_originally_filed,
     fiscal_tags,
     quarter_rows,
+    restating_amendments,
     tagged_rows,
     ytd_anchors,
 )
@@ -132,13 +134,16 @@ def presentation(
     data: CompanyData,
     quarters: pl.DataFrame,
     moved: list,
-    annual: pl.DataFrame,
+    normalized: pl.DataFrame,
     tags: pl.DataFrame,
     trace: bool,
 ) -> pl.DataFrame:
-    """The quarterly table on one basis: ``quarters`` and the Q4s they leave."""
+    """The quarterly table on one basis: ``quarters`` and the Q4s they leave.
+
+    ``normalized`` are the facts whose 10-Ks the Q4s subtract from.
+    """
     filings = data.table("filings")
-    normalized = data.table("financial_facts_normalized")
+    annual = annual_rows(tagged_rows(data, tags, normalized))
     keep = data.keep if trace else (lambda _name, frame: frame)
 
     by_year = quarters_by_year(quarters, filings)
@@ -228,7 +233,6 @@ def run(data: CompanyData) -> pl.DataFrame:
     tags = fiscal_tags(filings)
     tagged = tagged_rows(data, tags)
     quarters = quarter_rows(tagged)
-    annual = annual_rows(tagged)
 
     backfill = comparative_backfill(quarters)
     discrete = data.keep(
@@ -243,13 +247,22 @@ def run(data: CompanyData) -> pl.DataFrame:
         filings,
         data.table("dimension_breakdowns"),
     )
-    shown = presentation(data, restated, moved, annual, tags, trace=True)
-    if moved:
+    # A 10-K/A that restated its year stands beside quarters filed on the
+    # original 10-K's basis: as filed, Q4 subtracts them from the original.
+    # A year that moved onto next year's comparatives is on the amendment's.
+    amended = restating_amendments(normalized, filings)
+    moved_tags = sorted({y.fiscal_tag for y in moved})
+    shown_facts = as_originally_filed(
+        normalized, amended.filter(~pl.col("original_id").is_in(moved_tags))
+    )
+    filed_facts = as_originally_filed(normalized, amended)
+    shown = presentation(data, restated, moved, shown_facts, tags, trace=True)
+    if moved or not amended.is_empty():
         filed = presentation(
             data,
             with_restated_values(discrete, [], reprinted),
             [],
-            annual,
+            filed_facts,
             tags,
             trace=False,
         )

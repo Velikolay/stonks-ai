@@ -492,7 +492,12 @@ net income is 2,128, the 10-K less the 2025 10-Qs' restated nine months,
 where the release printed 2,317, which stays as its `original_value`. Q4 is
 otherwise the annual
 figure of that same member minus the nine-month YTD on the quarter before the
-10-K. A later filing can recast the year under new members, so every member's
+10-K. A 10-K/A that restated the year's income lines is not that annual
+figure: the quarters were filed beside the original 10-K, so Q4 subtracts
+them from the original (Apple's fiscal 2009, 9,870 as reported where the
+amendment gave 16,238; `as_originally_filed` in
+[rows.py](filings/refresh/stages/quarterly/rows.py)), and the year shows the
+amendment. A later filing can recast the year under new members, so every member's
 Q4 on one axis comes from the same 10-K, including rows dedup ranked lower: an
 amendment, then the year's own 10-K unless a restatement replaced all its
 members, then one on the quarters' split (its
