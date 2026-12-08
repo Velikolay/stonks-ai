@@ -227,6 +227,10 @@ def without_summed_per_share(facts: pl.DataFrame) -> pl.DataFrame:
     return joined.filter(~summed).drop("_members_sum", "_members")
 
 
+#: How far share classes' EPS must differ for their counts not to add up.
+CLASSES_DIFFER = 0.05
+
+
 def without_summed_share_counts(facts: pl.DataFrame) -> pl.DataFrame:
     """Drop an undimensioned share count summed from classes that earn differently.
 
@@ -241,7 +245,9 @@ def without_summed_share_counts(facts: pl.DataFrame) -> pl.DataFrame:
     C, and edgartools adds them to 2,067 million. Such a sum, of at least
     two share-class members of the same filing, concept and period, is
     dropped where that filing's EPS by class differs between classes for
-    the period.
+    the period by more than :data:`CLASSES_DIFFER` of the largest: Visa's
+    B-1 earned 4.71 to Class A's 3.03, where Alphabet's classes at times
+    differ by a cent of rounding (A 2.12, C 2.11).
     """
     if facts.is_empty():
         return facts
@@ -249,11 +255,15 @@ def without_summed_share_counts(facts: pl.DataFrame) -> pl.DataFrame:
     dimensioned = pl.col("axis").fill_null("") != ""
     share_class = pl.col("axis").fill_null("").str.contains(SHARE_CLASS_AXES)
     shares = is_weighted_average_shares() & ~pl.col("is_abstract").fill_null(False)
+    eps = pl.col("concept").str.contains(r"(?i):EarningsPerShare")
     unequal = (
-        facts.filter(is_per_share() & dimensioned & share_class)
+        facts.filter(eps & dimensioned & share_class)
         .group_by("filing_id", "concept", "period_end", "period")
-        .agg((pl.col("value").max() - pl.col("value").min()).alias("_spread"))
-        .filter(pl.col("_spread") >= 0.005)
+        .agg(
+            (pl.col("value").max() - pl.col("value").min()).alias("_spread"),
+            pl.col("value").abs().max().alias("_largest"),
+        )
+        .filter(pl.col("_spread") > CLASSES_DIFFER * pl.col("_largest"))
         .select("filing_id", "period_end", "period")
         .unique()
         .with_columns(pl.lit(True).alias("_unequal"))

@@ -17,6 +17,9 @@ against 21.
 
 The count is backed out only where that is sound:
 
+- each quarter's count is its own: a 10-Q that printed the year to date
+  beside the quarter (Moody's fiscal 2023 third quarter) is read at the
+  quarter, and one that printed only the year to date leaves the year out;
 - every count is put on the 10-K's, across a split in ``stock-splits.csv``
   between a 10-Q and it (:func:`splits_after`);
 - a count tagged in thousands (NVIDIA's early 10-Qs, 549,574 diluted
@@ -30,6 +33,13 @@ The count is backed out only where that is sound:
   is then its basic one and says nothing of Q4's dilution;
 - the result must lie within a quarter of the year's count.
 
+The numerator is net income available to common stockholders where the
+filer tags it, else net income, else ``ProfitLoss`` less the noncontrolling
+interests' share, as the KPI tables read net income: Visa tags its net
+income as ``ProfitLoss``. A filer whose classes share earnings unequally
+(Visa's Class A basic EPS divides the income allocated to Class A) misses
+by more than the tolerance below and keeps the subtraction.
+
 Convertible notes break the back-out: the year's diluted count can fall
 below every quarter's (AMD's 2020, 1,207 million against 1,215 to 1,227).
 So the result replaces the subtraction only within :data:`TOLERANCE` (2
@@ -41,27 +51,42 @@ bounds won in 11 of 13 folds and matched 109 to the cent.
 from __future__ import annotations
 
 import re
-from collections import defaultdict
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Optional
 
 import polars as pl
 
-#: The calculated Q4s this applies to: the company's EPS, not a part of it.
+from ...rules.splits import company_splits
+
+#: The Q4s this applies to: the company's EPS, not a part of it.
 EPS = re.compile(r"(?i)^[^:]*:EarningsPerShare(Basic|Diluted|BasicAndDiluted)$")
+#: Weighted-average share counts, less ``...DilutedSharesOutstandingAdjustment``:
+#: the dilutive shares alone, not a count.
 SHARES = re.compile(r"(?i)^[^:]*:WeightedAverage\w*Share\w*$")
-#: The numerator, by preference: net income less preferred dividends and
-#: participating securities where the filer tags it.
+NOT_A_COUNT = re.compile(r"(?i)Adjustment")
+
+
+def is_share_count(concept: str) -> bool:
+    return bool(SHARES.match(concept)) and not NOT_A_COUNT.search(concept)
+
+
+def share_count() -> pl.Expr:
+    concept = pl.col("concept").fill_null("")
+    return concept.str.contains(SHARES.pattern) & ~concept.str.contains(
+        NOT_A_COUNT.pattern
+    )
+
+
+#: The numerator, first found wins: net income less preferred dividends and
+#: participating securities where the filer tags it, else net income.
 NET_INCOME = (
     "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic",
     "us-gaap:NetIncomeLossAvailableToCommonStockholdersDiluted",
     "us-gaap:NetIncomeLoss",
 )
-#: Else the consolidated line less the noncontrolling interests' share, as
-#: the KPI tables read net income (:mod:`..kpis.statements`): Visa tags its
-#: net income as ``ProfitLoss``.
+#: Else the consolidated line less the noncontrolling interests' share.
 CONSOLIDATED = "us-gaap:ProfitLoss"
 TO_NONCONTROLLING = (
     "us-gaap:NetIncomeLossAttributableToNoncontrollingInterest",
@@ -73,12 +98,15 @@ RELATIVE = Decimal("0.03")
 LOW, HIGH = Decimal("0.75"), Decimal("1.33")
 #: A filer prints EPS to the cent, and this is its own arithmetic.
 CENT = Decimal("0.01")
+KINDS = ("basic", "diluted")
+QUARTERS = (1, 2, 3, 4)
 
 
 def _kinds(concept: str) -> tuple[str, ...]:
+    """The counts a share-count concept is: basic, diluted or both."""
     local = concept.split(":", 1)[-1].lower()
     if "basicanddiluted" in local:
-        return ("basic", "diluted")
+        return KINDS
     if "diluted" in local:
         return ("diluted",)
     if "basic" in local or local.startswith("weightedaveragenumberofsharesoutstanding"):
@@ -88,13 +116,39 @@ def _kinds(concept: str) -> tuple[str, ...]:
 
 @dataclass(frozen=True)
 class Count:
+    """A weighted-average share count as filed."""
+
     value: Decimal
     period_end: date
     filed: Optional[date]
-    us_gaap: bool
 
 
-def splits_after(splits: pl.DataFrame, filed: Optional[date], until: Optional[date]):
+@dataclass
+class Year:
+    """One fiscal year's inputs, by quarter; quarter 4 is the 10-K's year."""
+
+    income: dict[int, Decimal] = field(default_factory=dict)
+    consolidated: dict[int, Decimal] = field(default_factory=dict)
+    noncontrolling: dict[int, Decimal] = field(default_factory=dict)
+    #: Q1-Q3 diluted EPS as filed, to tell a count in thousands.
+    eps: dict[int, Decimal] = field(default_factory=dict)
+    shares: dict[str, dict[int, Count]] = field(
+        default_factory=lambda: {k: {} for k in KINDS}
+    )
+
+    def net_income(self, quarter: int) -> Optional[Decimal]:
+        if quarter in self.income:
+            return self.income[quarter]
+        if quarter in self.consolidated:
+            return self.consolidated[quarter] - self.noncontrolling.get(
+                quarter, Decimal(0)
+            )
+        return None
+
+
+def splits_after(
+    splits: pl.DataFrame, filed: Optional[date], until: Optional[date]
+) -> Decimal:
     """Shares per share for the splits effective after ``filed`` and by ``until``."""
     factor = Decimal(1)
     if filed is None or until is None:
@@ -107,7 +161,9 @@ def splits_after(splits: pl.DataFrame, filed: Optional[date], until: Optional[da
     return factor
 
 
-def on_shares(count: Decimal, income: Optional[Decimal], eps: Optional[Decimal]):
+def on_shares(
+    count: Decimal, income: Optional[Decimal], eps: Optional[Decimal]
+) -> Decimal:
     """``count`` on shares where its quarter implies a thousand times it."""
     if income is None or eps is None or abs(eps) < Decimal("0.05") or not count:
         return count
@@ -119,52 +175,39 @@ def on_shares(count: Decimal, income: Optional[Decimal], eps: Optional[Decimal])
     return count
 
 
-def _value(row: dict) -> Optional[Decimal]:
-    """The row as filed: a Q4 of a moved year keeps its own basis here too."""
-    v = row["original_value"]
-    return row["value"] if v is None else v
-
-
-def q4_from_shares(year: dict, splits: pl.DataFrame, prior_end: Optional[date]):
+def q4_from_shares(
+    year: Year, splits: pl.DataFrame, prior_end: Optional[date]
+) -> Optional[dict[str, Decimal]]:
     """Q4 basic and diluted EPS of one year, or None where unsound.
 
-    ``year`` maps (kind, quarter) to the inputs: ``("income", q)``,
-    ``("eps", q)`` and ``(("shares", kind), q)`` with quarter 4 the year's
-    count.
+    ``prior_end`` is the previous year's end, where the first quarter starts.
     """
-    counts = {
-        k: [year.get((("shares", k), q)) for q in (1, 2, 3, 4)]
-        for k in ("basic", "diluted")
-    }
-    income = [year.get(("income", q)) for q in (1, 2, 3, 4)]
-    eps = [year.get(("eps", q)) for q in (1, 2, 3, 4)]
-    if any(c is None for cs in counts.values() for c in cs) or income[3] is None:
+    income = [year.net_income(q) for q in QUARTERS]
+    counts = {k: [year.shares[k].get(q) for q in QUARTERS] for k in KINDS}
+    if None in income or any(None in cs for cs in counts.values()):
         return None
-    if any(i is None for i in income[:3]):
-        return None
-    annual_income = sum(income, Decimal(0))
     filed_10k = counts["diluted"][3].filed
 
-    on_10k = {}
+    quarters: dict[str, list[Decimal]] = {}
+    annual: dict[str, Decimal] = {}
     for kind, cs in counts.items():
-        quarters = [
-            on_shares(c.value, income[i], eps[i])
+        quarters[kind] = [
+            on_shares(c.value, income[i], year.eps.get(i + 1))
             * splits_after(splits, c.filed, filed_10k)
             for i, c in enumerate(cs[:3])
         ]
-        year_count = cs[3].value
-        median = sorted(quarters)[1]
-        if median and 300 < median / year_count < 3000:
-            year_count *= 1000
-        on_10k[kind] = (quarters, year_count)
+        annual[kind] = cs[3].value
+        if annual[kind] <= 0:
+            return None
+        if 300 < sorted(quarters[kind])[1] / annual[kind] < 3000:
+            annual[kind] *= 1000
 
-    if annual_income > 0:
-        dilution = on_10k["diluted"][1] - on_10k["basic"][1]
-        diluted = [
-            on_10k["basic"][0][i] + dilution if income[i] < 0 else q
-            for i, q in enumerate(on_10k["diluted"][0])
+    if sum(income, Decimal(0)) > 0:
+        dilution = annual["diluted"] - annual["basic"]
+        quarters["diluted"] = [
+            quarters["basic"][i] + dilution if income[i] < 0 else q
+            for i, q in enumerate(quarters["diluted"])
         ]
-        on_10k["diluted"] = (diluted, on_10k["diluted"][1])
     elif income[3] >= 0:
         return None
 
@@ -172,27 +215,24 @@ def q4_from_shares(year: dict, splits: pl.DataFrame, prior_end: Optional[date]):
     start = prior_end
     if start is None or not 350 <= (ends[3] - start).days <= 380:
         start = ends[0] - (ends[1] - ends[0])
-    starts = [start, *ends[:3]]
-    days = [Decimal((e - s).days) for s, e in zip(starts, ends)]
+    days = [Decimal((e - s).days) for s, e in zip([start, *ends[:3]], ends)]
     if any(d <= 0 for d in days):
         return None
-    year_days = sum(days, Decimal(0))
 
-    result = {}
-    for kind, (quarters, year_count) in on_10k.items():
-        q4 = (
-            year_count * year_days - sum(q * d for q, d in zip(quarters, days))
+    q4_count = {}
+    for kind in KINDS:
+        backed_out = (
+            annual[kind] * sum(days, Decimal(0))
+            - sum(q * d for q, d in zip(quarters[kind], days))
         ) / days[3]
-        if year_count <= 0 or not LOW < q4 / year_count < HIGH:
+        if not LOW < backed_out / annual[kind] < HIGH:
             return None
-        result[kind] = q4
-    denominator = {
-        "basic": result["basic"],
-        "diluted": result["basic"] if income[3] < 0 else result["diluted"],
-    }
+        q4_count[kind] = backed_out
+    if income[3] < 0:
+        q4_count["diluted"] = q4_count["basic"]
     return {
-        kind: (income[3] / count).quantize(CENT, ROUND_HALF_UP)
-        for kind, count in denominator.items()
+        kind: (income[3] / q4_count[kind]).quantize(CENT, ROUND_HALF_UP)
+        for kind in KINDS
     }
 
 
@@ -201,115 +241,153 @@ def agrees(shares: Decimal, subtraction: Decimal) -> bool:
     return abs(shares - subtraction) <= max(TOLERANCE, RELATIVE * abs(subtraction))
 
 
+def as_filed() -> pl.Expr:
+    """A row's figure as its own year's filings give it: a moved year's Q4
+    keeps that basis too (:func:`.on_both_bases`)."""
+    return pl.coalesce("original_value", "value")
+
+
+def with_q4s(table: pl.DataFrame, q4s: pl.DataFrame) -> pl.DataFrame:
+    """``table`` with Q4s replaced on the as-filed basis.
+
+    ``q4s`` has ``id``, ``q4`` and optionally ``q4_filing_id`` and
+    ``q4_source_type``. The as-filed figure (:func:`as_filed`) is replaced;
+    ``value`` with it where it shows that figure, with the filing and source
+    type when given. A restated ``value`` stays.
+    """
+    if q4s.is_empty():
+        return table
+    for name, dtype in (("q4_filing_id", pl.Int64), ("q4_source_type", pl.Utf8)):
+        if name not in q4s.columns:
+            q4s = q4s.with_columns(pl.lit(None, dtype).alias(name))
+    joined = table.join(q4s, on="id", how="left")
+    hit = pl.col("q4").is_not_null()
+    shown = hit & (
+        pl.col("original_value").is_null()
+        | (pl.col("value") == pl.col("original_value"))
+    ).fill_null(False)
+    filed = hit & pl.col("original_value").is_not_null()
+
+    def replace(column: str, new: str, where: pl.Expr) -> pl.Expr:
+        dtype = table.schema[column]
+        return (
+            pl.when(where & pl.col(new).is_not_null())
+            .then(pl.col(new).cast(dtype))
+            .otherwise(pl.col(column))
+            .alias(column)
+        )
+
+    return joined.with_columns(
+        replace("value", "q4", shown),
+        replace("original_value", "q4", filed),
+        replace("filing_id", "q4_filing_id", shown),
+        replace("source_type", "q4_source_type", shown),
+        replace("original_filing_id", "q4_filing_id", filed),
+    ).select(table.columns)
+
+
+def _years(
+    table: pl.DataFrame, facts: pl.DataFrame, filings: pl.DataFrame
+) -> tuple[dict[int, Year], dict[int, date]]:
+    """Each fiscal year's inputs, and each year's end."""
+    filed = dict(filings.select("id", "filing_date").iter_rows())
+    # A share count's own quarter where the 10-Q printed it beside the year
+    # to date: the table keeps one of the two (:mod:`.rows`).
+    quarter_counts = {
+        (r["concept"], r["period_end"], r["filing_id"]): r["value"]
+        for r in facts.filter(
+            (pl.col("period") == "Q")
+            & (pl.col("axis").fill_null("") == "")
+            & share_count()
+        ).iter_rows(named=True)
+    }
+    year_to_date = set(
+        facts.filter(pl.col("period") == "YTD").select("id").to_series().to_list()
+    )
+    preference = {c: i for i, c in enumerate([*NET_INCOME, *TO_NONCONTROLLING])}
+    rows = (
+        table.filter(
+            (pl.col("statement") == "Income Statement")
+            & (pl.col("axis").fill_null("") == "")
+            & ~pl.col("is_abstract")
+            & pl.col("fiscal_quarter").is_not_null()
+            & (
+                pl.col("concept").is_in([*preference, CONSOLIDATED])
+                | pl.col("concept").str.contains(EPS.pattern)
+                | share_count()
+            )
+        )
+        .with_columns(
+            as_filed().alias("_value"),
+            pl.coalesce("original_filing_id", "filing_id").alias("_filing_id"),
+            # First found wins: the preferred numerator, a us-gaap count.
+            pl.col("concept").replace_strict(preference, default=99).alias("_rank"),
+            (~pl.col("concept").str.starts_with("us-gaap:")).alias("_extension"),
+        )
+        .filter(pl.col("_value").is_not_null())
+        .sort("_rank", "_extension", "id")
+    )
+    years: dict[int, Year] = {}
+    ends: dict[int, date] = {}
+    for row in rows.iter_rows(named=True):
+        fy, q, concept = row["fiscal_year"], row["fiscal_quarter"], row["concept"]
+        value = row["_value"]
+        year = years.setdefault(fy, Year())
+        if concept in NET_INCOME:
+            year.income.setdefault(q, value)
+        elif concept == CONSOLIDATED:
+            year.consolidated.setdefault(q, value)
+        elif concept in TO_NONCONTROLLING:
+            year.noncontrolling.setdefault(q, value)
+        elif EPS.match(concept):
+            if q < 4 and "diluted" in concept.lower():
+                year.eps.setdefault(q, value)
+        elif is_share_count(concept):
+            if q in (2, 3) and row["id"] in year_to_date:
+                key = (concept, row["period_end"], row["_filing_id"])
+                if key not in quarter_counts:
+                    continue
+                value = quarter_counts[key]
+            count = Count(value, row["period_end"], filed.get(row["_filing_id"]))
+            for kind in _kinds(concept):
+                year.shares[kind].setdefault(q, count)
+            if q == 4:
+                ends[fy] = row["period_end"]
+    return years, ends
+
+
 def with_q4_from_shares(
     table: pl.DataFrame,
+    facts: pl.DataFrame,
     filings: pl.DataFrame,
     splits: Optional[pl.DataFrame],
     company_id: int,
 ) -> pl.DataFrame:
     """``table`` with each calculated Q4 EPS taken from net income and shares
-    where that agrees with the subtraction."""
-    if splits is None:
-        splits = pl.DataFrame(
-            schema={
-                "company_id": pl.Int32,
-                "effective_date": pl.Date,
-                "new_shares": pl.Int32,
-                "old_shares": pl.Int32,
-            }
-        )
-    splits = splits.filter(pl.col("company_id") == company_id)
-    filed = dict(filings.select("id", "filing_date").iter_rows())
-    rows = table.filter(
-        (pl.col("statement") == "Income Statement")
+    where that agrees with the subtraction. ``facts`` are the normalized
+    facts the table came from, which say whether a count is a quarter's."""
+    splits = company_splits(splits, company_id)
+    years, ends = _years(table, facts, filings)
+    targets = table.filter(
+        (pl.col("fiscal_quarter") == 4)
+        & (pl.col("source_type") == "calculated")
+        & (pl.col("statement") == "Income Statement")
         & (pl.col("axis").fill_null("") == "")
-        & ~pl.col("is_abstract")
-        & pl.col("fiscal_quarter").is_not_null()
-        & (
-            pl.col("concept").is_in([*NET_INCOME, CONSOLIDATED, *TO_NONCONTROLLING])
-            | pl.col("concept").str.contains(EPS.pattern)
-            | pl.col("concept").str.contains(SHARES.pattern)
-        )
-    )
-    years: dict[int, dict] = defaultdict(dict)
-    q4_eps: list[dict] = []
-    year_end: dict[int, date] = {}
-    for row in rows.iter_rows(named=True):
-        fy, q, concept = row["fiscal_year"], row["fiscal_quarter"], row["concept"]
-        value = _value(row)
-        if value is None:
-            continue
-        year = years[fy]
-        if concept in NET_INCOME:
-            rank = NET_INCOME.index(concept)
-            if year.get(("income_rank", q), len(NET_INCOME)) > rank:
-                year[("income", q)] = value
-                year[("income_rank", q)] = rank
-        elif concept == CONSOLIDATED:
-            year[("consolidated", q)] = value
-        elif concept in TO_NONCONTROLLING:
-            rank = TO_NONCONTROLLING.index(concept)
-            if year.get(("nci_rank", q), len(TO_NONCONTROLLING)) > rank:
-                year[("nci", q)] = value
-                year[("nci_rank", q)] = rank
-        elif EPS.match(concept):
-            if q == 4:
-                if row["source_type"] == "calculated":
-                    q4_eps.append(row)
-            elif "diluted" in concept.lower():
-                year[("eps", q)] = value
-        elif SHARES.match(concept):
-            count = Count(
-                value,
-                row["period_end"],
-                filed.get(row["filing_id"]),
-                concept.startswith("us-gaap:"),
-            )
-            for kind in _kinds(concept):
-                key = (("shares", kind), q)
-                held = year.get(key)
-                if held is None or (count.us_gaap and not held.us_gaap):
-                    year[key] = count
-            if q == 4:
-                year_end[fy] = row["period_end"]
-
-    for year in years.values():
-        for q in (1, 2, 3, 4):
-            if ("income", q) not in year and ("consolidated", q) in year:
-                year[("income", q)] = year[("consolidated", q)] - year.get(
-                    ("nci", q), Decimal(0)
-                )
-
-    replaced: dict[str, Decimal] = {}
-    for row in q4_eps:
+        & pl.col("concept").str.contains(EPS.pattern)
+    ).with_columns(as_filed().alias("_value"))
+    q4s: dict = {}
+    for row in targets.iter_rows(named=True):
         fy = row["fiscal_year"]
-        computed = q4_from_shares(years[fy], splits, year_end.get(fy - 1))
-        if not computed:
+        computed = fy in years and q4_from_shares(years[fy], splits, ends.get(fy - 1))
+        if not computed or row["_value"] is None:
             continue
         kind = "diluted" if "diluted" in row["concept"].lower() else "basic"
-        subtraction = _value(row)
-        if subtraction is not None and agrees(computed[kind], subtraction):
-            replaced[row["id"]] = computed[kind]
-    if not replaced:
-        return table
-    new = pl.DataFrame(
-        {"id": list(replaced), "_shares_eps": list(replaced.values())},
-        schema={"id": table.schema["id"], "_shares_eps": table.schema["value"]},
+        if agrees(computed[kind], row["_value"]):
+            q4s[row["id"]] = computed[kind]
+    return with_q4s(
+        table,
+        pl.DataFrame(
+            {"id": list(q4s), "q4": list(q4s.values())},
+            schema={"id": table.schema["id"], "q4": table.schema["value"]},
+        ),
     )
-    joined = table.join(new, on="id", how="left")
-    same = pl.col("value") == pl.col("original_value")
-    return joined.with_columns(
-        pl.when(
-            pl.col("_shares_eps").is_not_null()
-            & (same | pl.col("original_value").is_null())
-        )
-        .then(pl.col("_shares_eps"))
-        .otherwise(pl.col("value"))
-        .alias("value"),
-        pl.when(
-            pl.col("_shares_eps").is_not_null() & pl.col("original_value").is_not_null()
-        )
-        .then(pl.col("_shares_eps"))
-        .otherwise(pl.col("original_value"))
-        .alias("original_value"),
-    ).drop("_shares_eps")

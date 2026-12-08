@@ -283,6 +283,7 @@ def run(data: CompanyData) -> pl.DataFrame:
     result = with_tagged_q4(
         with_q4_from_shares(
             on_both_bases(shown, filed),
+            normalized,
             filings,
             data.table("stock_splits"),
             data.company_id,

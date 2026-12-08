@@ -26,8 +26,8 @@ def _table(source_type: str = "calculated") -> pl.DataFrame:
             "value": [D("0.16")],
             "original_value": [D("0.16")],
             "source_type": [source_type],
-            "filing_id": [1],
-            "original_filing_id": [1],
+            "filing_id": [9],
+            "original_filing_id": [9],
         },
         schema_overrides={
             "value": pl.Decimal(38, 10),
@@ -43,6 +43,7 @@ FILINGS = pl.DataFrame(
         "number": ["0001141391-12-000003", "0001141391-14-000003"],
         "form_type": ["10-K", "10-K"],
         "fiscal_period_end": [YEAR_END, date(2013, 12, 31)],
+        "filing_date": [date(2012, 2, 16), date(2014, 2, 13)],
     }
 )
 DOCUMENTS = pl.DataFrame(
@@ -63,6 +64,7 @@ def _cells(*rows: tuple[int, int, str]) -> pl.DataFrame:
             "period_end": [YEAR_END] * len(rows),
             "period_months": [r[1] for r in rows],
             "value": [float(r[2]) for r in rows],
+            "unit": ["per_share"] * len(rows),
         }
     )
 

@@ -768,11 +768,12 @@ def _class_split(filing_id: int, eps: list[float]) -> list[dict]:
 
 def test_a_share_count_summed_from_classes_that_earn_differently_is_dropped() -> None:
     """Visa's classes convert at different rates: 1,933 + 9 is no count.
-    Alphabet's earn the same per share, and their sum is the company's."""
+    Alphabet's earn the same per share, a cent of rounding apart (A 2.12,
+    C 2.11), and their sum is the company's."""
     data = company(
         financial_facts=[
             *_class_split(1, [3.03, 12.11]),
-            *_class_split(2, [6.02, 6.02]),
+            *_class_split(2, [2.12, 2.11]),
         ],
         filings=[
             filing(1, "10-Q", "2025-12-31", "2026-01-29", 2026),
@@ -859,9 +860,7 @@ def test_restated_split_with_a_subtotal_replaces_one_that_does_not_add_up() -> N
 
 def test_child_of_a_dropped_twin_points_at_the_kept_one() -> None:
     """A line printed twice in one statement keeps its children (SoFi's VIE block)."""
-    from filings.refresh.stages.facts_normalized.dedup import (
-        with_parents_on_kept_twins,
-    )
+    from filings.refresh.stages.facts_normalized.dedup import with_parents_on_kept_twins
 
     base = {
         "filing_id": 1,

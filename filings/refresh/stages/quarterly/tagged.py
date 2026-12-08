@@ -2,7 +2,8 @@
 
 Until the SEC dropped selected quarterly data from the 10-K (fiscal years
 ending in 2021), a 10-K printed each quarter of the year, and its XBRL tags
-the fourth quarter's EPS for the three months to the year's end. That is
+the fourth quarter's EPS for the three months to the year's end. No year
+bounds it: a later 10-K that tags the quarter is used the same way. That is
 the filer's figure, so it replaces the Q4 the quarterly stage derived
 (:mod:`.eps`, :mod:`.q4`): Mastercard's fourth quarter of 2011 earned 19
 million, 0.15 a share, where the year less nine months gave 20 million and
@@ -30,10 +31,16 @@ from decimal import Decimal
 
 import polars as pl
 
-from .eps import EPS
+from .eps import EPS, as_filed, with_q4s
 
 TOLERANCE = Decimal("0.10")
 RELATIVE = Decimal("0.10")
+SCHEMA = {
+    "concept": pl.Utf8,
+    "period_end": pl.Date,
+    "tagged_value": pl.Decimal(38, 10),
+    "tagged_filing_id": pl.Int64,
+}
 
 
 def tagged_q4(
@@ -41,20 +48,17 @@ def tagged_q4(
 ) -> pl.DataFrame:
     """Each 10-K's own three-month EPS for the quarter ending on its year end.
 
-    Columns ``concept``, ``period_end``, ``tagged_value`` and ``tagged_filing_id``.
+    Columns ``concept``, ``period_end``, ``tagged_value`` and
+    ``tagged_filing_id``; one row per concept and period, from the 10-K
+    filed first where two share a year end.
     """
-    schema = {
-        "concept": pl.Utf8,
-        "period_end": pl.Date,
-        "tagged_value": pl.Decimal(38, 10),
-        "tagged_filing_id": pl.Int64,
-    }
     if cells.is_empty() or documents.is_empty():
-        return pl.DataFrame(schema=schema)
+        return pl.DataFrame(schema=SCHEMA)
     annual = filings.filter(pl.col("form_type") == "10-K").select(
         pl.col("id").alias("tagged_filing_id"),
         pl.col("number").alias("accession"),
         pl.col("fiscal_period_end").alias("period_end"),
+        "filing_date",
     )
     docs = documents.filter(
         (pl.col("document_type") == "xbrl") & (pl.col("form_type") == "10-K")
@@ -62,6 +66,7 @@ def tagged_q4(
     found = (
         cells.filter(
             (pl.col("period_months") == 3)
+            & (pl.col("unit") == "per_share")
             & pl.col("row_label").str.contains(EPS.pattern)
             & pl.col("value").is_not_null()
         )
@@ -69,14 +74,15 @@ def tagged_q4(
             "document_id",
             pl.col("row_label").alias("concept"),
             "period_end",
-            pl.col("value").round(6).cast(schema["tagged_value"]).alias("tagged_value"),
+            pl.col("value").round(6).cast(SCHEMA["tagged_value"]).alias("tagged_value"),
         )
         .join(docs, on="document_id")
         # The 10-K whose own year ends on the quarter's end.
         .join(annual, on=["accession", "period_end"])
+        .sort("filing_date", "tagged_filing_id", "document_id")
         .unique(subset=["concept", "period_end"], keep="first", maintain_order=True)
     )
-    return found.select(list(schema)).cast(schema)
+    return found.select(list(SCHEMA)).cast(SCHEMA)
 
 
 def with_tagged_q4(
@@ -86,43 +92,29 @@ def with_tagged_q4(
     cells: pl.DataFrame,
 ) -> pl.DataFrame:
     """``table`` with each derived undimensioned Q4 EPS its 10-K tagged
-    replaced by that figure, as reported by that 10-K."""
+    replaced by that figure, reported by that 10-K, where it lies near the
+    derived one (as filed)."""
     tagged = tagged_q4(filings, documents, cells)
     if tagged.is_empty():
         return table
-    derived = (
-        (pl.col("fiscal_quarter") == 4)
-        & (pl.col("source_type") == "calculated")
-        & (pl.col("axis").fill_null("") == "")
-        & (pl.col("statement") == "Income Statement")
+    derived = as_filed()
+    near = (pl.col("tagged_value") - derived).abs() <= pl.max_horizontal(
+        pl.lit(TOLERANCE), derived.abs() * pl.lit(RELATIVE)
     )
-    joined = table.join(tagged, on=["concept", "period_end"], how="left")
-    gap = (pl.col("tagged_value") - pl.col("value")).abs()
-    near = gap <= pl.max_horizontal(
-        pl.lit(TOLERANCE), pl.col("value").abs() * pl.lit(RELATIVE)
+    q4s = (
+        table.filter(
+            (pl.col("fiscal_quarter") == 4)
+            & (pl.col("source_type") == "calculated")
+            & (pl.col("axis").fill_null("") == "")
+            & (pl.col("statement") == "Income Statement")
+        )
+        .join(tagged, on=["concept", "period_end"])
+        .filter(near.fill_null(False))
+        .select(
+            "id",
+            pl.col("tagged_value").alias("q4"),
+            pl.col("tagged_filing_id").alias("q4_filing_id"),
+            pl.lit("10-K").alias("q4_source_type"),
+        )
     )
-    hit = (derived & pl.col("tagged_value").is_not_null() & near).fill_null(False)
-    same = (pl.col("value") == pl.col("original_value")).fill_null(True)
-    value_type = table.schema["value"]
-    return joined.with_columns(
-        pl.when(hit & same)
-        .then(pl.col("tagged_value").cast(value_type))
-        .otherwise(pl.col("value"))
-        .alias("value"),
-        pl.when(hit)
-        .then(pl.col("tagged_value").cast(value_type))
-        .otherwise(pl.col("original_value"))
-        .alias("original_value"),
-        pl.when(hit)
-        .then(pl.lit("10-K"))
-        .otherwise(pl.col("source_type"))
-        .alias("source_type"),
-        pl.when(hit & same)
-        .then(pl.col("tagged_filing_id").cast(table.schema["filing_id"]))
-        .otherwise(pl.col("filing_id"))
-        .alias("filing_id"),
-        pl.when(hit)
-        .then(pl.col("tagged_filing_id").cast(table.schema["original_filing_id"]))
-        .otherwise(pl.col("original_filing_id"))
-        .alias("original_filing_id"),
-    ).drop("tagged_value", "tagged_filing_id")
+    return with_q4s(table, q4s)

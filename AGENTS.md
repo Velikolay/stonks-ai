@@ -544,7 +544,25 @@ parser reads it, by its concept name (filers' EPS units include `shares` and
 Global's 10-Qs tag dividends per share in `usd` and its 10-Ks in
 `usdPerShare`. A per-share line never follows a restated year onto a later
 10-Q's reprint: Tesla's 2022 quarters stay as filed, not split-adjusted.
-A per-share Q4 is the 10-K less the nine months the third-quarter 10-Q
+A per-share Q4 (EPS) is the first of three that applies, each later one
+the check on the one before:
+
+1. the Q4 the year's own 10-K tagged, within 10 cents or 10% of the
+   derived figure (10-Ks printed each quarter until fiscal 2021);
+2. Q4 net income over Q4's weighted share count, backed out of the year's
+   and the quarters' counts, within 2 cents or 3% of the subtraction;
+3. the subtraction: the 10-K less the nine months, across stock splits.
+
+Each replaces the figure as filed (`original_value`), and `value` with it
+where `value` shows that figure. Rewrites apply after all three, so a
+`financial-rewrites.csv` delete removes a tagged Q4 too. Against 154
+printed fourth quarters, 82 matched to the cent with the subtraction alone,
+121 with the share counts, and 145 with the 10-Ks' own figures (most of the
+printed ones are those 10-K tags, so read the last as a consistency check);
+against the 38 earnings releases printed, 21 and 35. In order from the
+last:
+
+The subtraction is the 10-K less the nine months the third-quarter 10-Q
 printed, and less Q1–Q3 only where no 10-Q printed them. The nine months
 divide by one share count, while each quarter divides by its own, so the
 quarters miss the year whenever the count moved: Tesla's 2016 shares grew
@@ -571,14 +589,17 @@ net income over Q4's weighted share count, which the share counts the 10-K
 and 10-Qs tag give: the year's count is the day-weighted average of its
 quarters', so Q4's is the year's times its days less Q1–Q3 times theirs,
 over Q4's days ([quarterly/eps.py](filings/refresh/stages/quarterly/eps.py)).
-Each count is put on the 10-K's across a split, a count tagged in
-thousands (NVIDIA's early 10-Qs) on shares, and a loss quarter's diluted
+Each quarter's count is its own, not a year to date beside it (Moody's
+fiscal 2023 third quarter, whose table row is the nine months' average),
+each is put on the 10-K's across a split, a count tagged in thousands
+(NVIDIA's early 10-Qs) on shares, and a loss quarter's diluted
 count, printed as basic, gets the year's dilutive shares back when the
 year shows income, since the year to date still counts them. A loss Q4
 divides by basic shares, and a profit Q4 in a loss year is left alone.
 The numerator is net income available to common stockholders where
 tagged, else net income, else `ProfitLoss` less the noncontrolling
-interests' share (Visa tags its net income as `ProfitLoss`).
+interests' share (Visa tags its net income as `ProfitLoss`). Share counts
+named `...Adjustment` are the dilutive shares alone and are not read.
 Convertible notes break the back-out (AMD's 2020 diluted count for the year
 is below every quarter's), so the result, to the cent, replaces the
 subtraction only within 2 cents or 3% of it, whichever is wider. Against
@@ -609,12 +630,14 @@ share-class members is dropped (`without_summed_per_share` in
 [rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
 line that only has class members, so Visa's EPS by share class read 6.10
 (A + B + C) and Alphabet's 2016 EPS four times its 6.02. A share count
-summed the same way is dropped where the filing's EPS differs between the
-classes, which then convert at different rates (`without_summed_share_counts`):
+summed the same way is dropped where the filing's EPS by class differs by
+more than 5%, since the classes then convert at different rates
+(`without_summed_share_counts`):
 Visa's 1,933 million Class A diluted shares, which already count B and C
 as converted, read 2,067 million with them. Fact overrides 201-202 clone
 Class A onto the line, as 197-198 do for its EPS. Alphabet's classes earn
-the same per share, so their sum is its count and stays. Members on other
+the same per share, a cent of rounding apart at times, so their sum is its
+count and stays. Members on other
 axes keep the total: Moody's 2018 10-Qs print EPS beside "Under Previous
 Accounting Guidance" and "Effect of Change" columns that add up to it.
 
