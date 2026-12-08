@@ -133,8 +133,9 @@ def ytd_anchors(data: CompanyData) -> pl.DataFrame:
     )
 
 
-#: What makes an amendment's row and the original 10-K's row the same figure.
-TWIN = [*SERIES, "concept", "period_end", "period", "is_abstract"]
+#: The slot an amendment's row and the original 10-K's row share: dedup's
+#: partition, so a line the amendment tags with another concept is still a twin.
+TWIN = [*SERIES, "period_end", "period", "is_abstract"]
 
 
 def restating_amendments(facts: pl.DataFrame, filings: pl.DataFrame) -> pl.DataFrame:
@@ -189,39 +190,44 @@ def restating_amendments(facts: pl.DataFrame, filings: pl.DataFrame) -> pl.DataF
 def as_originally_filed(facts: pl.DataFrame, amendments: pl.DataFrame) -> pl.DataFrame:
     """``facts`` with each restating amendment's year back on the original 10-K.
 
-    The original's row takes the place its amendment's twin held in dedup,
-    and the amendment's rows for that year are left out, so the year's
-    Q4 is the 10-K its quarters were filed beside less those quarters. Only
-    amounts for the year are swapped: a Q4 balance is the 10-K's, as the
-    yearly table shows it. Rows the original printed and the amendment did
-    not keep their own flag.
+    Where the original prints a slot the amendment also prints, the
+    original's row takes the place the amendment's row held in dedup and
+    the amendment's row is left out, so the year's Q4 is the 10-K its
+    quarters were filed beside less those quarters. A slot only the
+    amendment prints keeps the amendment's row. Only amounts for the year
+    are swapped: a Q4 balance is the amendment's, as the yearly table shows
+    it. With two amendments, the slot's flag is the one dedup kept, if any;
+    with two original rows in one slot, the lowest id takes it.
     """
     if amendments.is_empty():
         return facts
     own_year = amendments.select(
-        pl.col("amendment_id").alias("filing_id"), "period_end"
-    ).with_columns(pl.lit(True).alias("_amended"))
+        pl.col("amendment_id").alias("filing_id"), "original_id", "period_end"
+    ).unique()
     flows = (pl.col("statement") != "Balance Sheet") & pl.col("period").is_not_null()
-    winners = (
+    amended = facts.filter(flows).join(own_year, on=["filing_id", "period_end"])
+    printed = (
         facts.filter(flows)
-        .join(own_year, on=["filing_id", "period_end"], how="inner")
-        .join(
-            amendments.select(pl.col("amendment_id").alias("filing_id"), "original_id"),
-            on="filing_id",
-        )
-        .select(
-            *TWIN,
-            pl.col("original_id").alias("filing_id"),
-            pl.col("is_duplicate").alias("_twin_duplicate"),
-        )
-        .unique(subset=[*TWIN, "filing_id"], keep="first")
+        .select(*TWIN, pl.col("filing_id").alias("original_id"))
+        .unique()
     )
+    twins = amended.join(
+        printed, on=[*TWIN, "original_id"], how="semi", nulls_equal=True
+    )
+    winners = (
+        twins.group_by([*TWIN, "original_id"])
+        .agg(pl.col("is_duplicate").min().alias("_twin_duplicate"))
+        .rename({"original_id": "filing_id"})
+    )
+    takes = pl.col("id") == pl.col("id").min().over([*TWIN, "filing_id"])
     return (
-        facts.join(own_year, on=["filing_id", "period_end"], how="left")
+        facts.filter(~pl.col("id").is_in(twins["id"].implode()))
         .join(winners, on=[*TWIN, "filing_id"], how="left", nulls_equal=True)
-        .filter(~(pl.col("_amended").fill_null(False) & flows))
         .with_columns(
-            pl.coalesce("_twin_duplicate", "is_duplicate").alias("is_duplicate")
+            pl.when(pl.col("_twin_duplicate").is_not_null() & takes)
+            .then(pl.col("_twin_duplicate"))
+            .otherwise(pl.col("is_duplicate"))
+            .alias("is_duplicate")
         )
-        .drop("_amended", "_twin_duplicate")
+        .drop("_twin_duplicate")
     )
