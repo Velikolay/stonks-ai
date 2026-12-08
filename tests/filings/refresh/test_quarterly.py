@@ -576,3 +576,56 @@ def test_a_year_keeps_the_figure_the_next_annual_report_reprinted() -> None:
         ("Revenue", "Other"): (D(200), D(200), None, None),
         ("Taxes", ""): (D(40), D(40), None, None),
     }
+
+
+def _amended_year(amended: int, **extra: Any):
+    """2023's 10-Qs file 100 a quarter and the 10-K 400; a 10-K/A files ``amended``.
+
+    The 10-K/A (id 20235) wins dedup, as amendments do.
+    """
+    amendment = {
+        "id": 20235,
+        "filing_entity_id": 1,
+        "registry": "SEC",
+        "number": "2023-4A",
+        "form_type": "10-K/A",
+        "filing_date": "2024-04-30",
+        "fiscal_period_end": "2023-12-31",
+        "fiscal_year": 2023,
+        "fiscal_quarter": 4,
+    }
+    return company(
+        filings=[*filings(2023), amendment],
+        financial_facts_normalized=[
+            row(1, 2023, 1, 100, period="Q"),
+            row(2, 2023, 2, 100, period="Q"),
+            row(3, 2023, 3, 100, period="Q"),
+            row(4, 2023, 4, 400, is_duplicate=True),
+            {
+                **row(5, 2023, 4, amended),
+                "filing_id": 20235,
+                "form_type": "10-K/A",
+            },
+        ],
+        **extra,
+    )
+
+
+def test_q4_of_a_year_an_amendment_restated_subtracts_from_the_original_10k() -> None:
+    """The quarters were filed beside the 10-K, not its amendment.
+
+    Apple's fiscal 2009 10-K/A applied new revenue rules to the year (42,905
+    million against 36,537); the 10-K less the nine months its 10-Qs filed,
+    9,870, is the fourth quarter Apple reported, where the amendment less
+    them gave 16,238. The year itself stays the amendment's.
+    """
+    data = _amended_year(520)
+    assert series(quarterly.run(data))[-1] == ("2023-12-31", D(100), "calculated")
+    year = yearly.run(data).filter(~pl.col("is_abstract"))
+    assert year["value"].to_list() == [D(520)]
+
+
+def test_an_amendment_that_restated_nothing_is_the_year_q4_subtracts_from() -> None:
+    """An amendment within rounding of the 10-K changes no basis."""
+    data = _amended_year(400)
+    assert series(quarterly.run(data))[-1] == ("2023-12-31", D(100), "calculated")

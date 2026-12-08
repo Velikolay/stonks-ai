@@ -99,8 +99,9 @@ income, and Tesla's 2024 net income moved the same way.
 
 A year does not move when:
 
-- its quarters and comparatives do not pair one to one (Apple's fiscal 2009,
-  restated by a 10-K/A, stays as filed);
+- its quarters and comparatives do not pair one to one. Apple's fiscal 2009
+  has only its third quarter in XBRL, so it stays as filed (see "Amended
+  annual reports" below);
 - the comparatives would themselves overshoot the 10-K;
 - the next 10-K restated the year too. Nothing then shows which basis this
   10-K stood on, so the quarters stay as filed and the later print is kept in
@@ -136,6 +137,32 @@ One case needs a rewrite. A reprint that carves members out of one the 10-K
 prints leaves that member's fourth quarter wrong: Uber's 2021 10-Qs took
 France and Australia out of All other countries, which the FY2020 10-K still
 printed whole. `financial-rewrites.csv` sets that quarter.
+
+## Amended annual reports
+
+A 10-K/A that prints the year's income lines at other values than the 10-K
+restated the year after its quarters were filed. Dedup prefers the
+amendment, so the yearly table shows it, but the year's 10-Qs stand beside
+the original 10-K. A fourth quarter as filed is therefore the original 10-K
+less the quarters as filed (`restating_amendments` and
+`as_originally_filed` in [rows.py](../filings/refresh/stages/quarterly/rows.py)).
+
+Apple's fiscal 2009 10-K/A applied the new revenue rules: 42,905 million
+against the 10-K's 36,537. Its third-quarter 10-Q had filed nine months of
+26,667 on the old rules, so the amendment less them gave a fourth quarter of
+16,238. The original 10-K less them gives 9,870, the quarter Apple
+reported, and net income of 1,665.
+
+Only amounts for the year swap: a fourth-quarter balance stays the
+amendment's, as in the yearly table. A year that moved onto next year's
+comparatives keeps the amendment, whose basis the comparatives are on. An
+amendment within rounding of the 10-K changes nothing.
+
+The year and its fourth quarter then stand on two bases, and diagnostic `08`
+lists the year. Apple's fiscal 2009 segments come only from the fiscal 2010
+filings' reprints (neither the 10-K nor the 10-K/A tagged them), so they sum
+to the restated 12,207 above the line's 9,870, as its third quarter's
+reprinted segments (9,734) already stood above the 8,337 filed.
 
 ## Years are shown as filed
 
