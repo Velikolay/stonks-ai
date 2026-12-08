@@ -610,6 +610,55 @@ def test_an_unstated_scale_is_read_from_the_anchor_that_matches_xbrl():
     }
 
 
+def test_a_stated_scale_that_matches_xbrl_scales_the_document_s_unstated_cells():
+    # Moody's releases: the income statement says millions, the free cash
+    # flow table says nothing.
+    out = _anchored(
+        [
+            _cell(1, 10, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025", scale=1_000_000),
+            {
+                **_cell(2, 10, "Free cash flow", "Q3'25", 1_200, fiscal="Q3 2025"),
+                "table_index": 1,
+            },
+        ]
+    )
+    values = dict(_printed(out).select("kpi", "value").iter_rows())
+    assert values["free_cash_flow"] == Decimal(1_200_000_000)
+
+
+def test_a_cell_its_table_exempts_from_the_stated_scale_stays_as_printed():
+    # Netflix's letters: "in thousands, except ARM" in one table, so the
+    # thousands are no evidence for the table's own exception.
+    out = _anchored(
+        [
+            _cell(1, 10, "Revenues", "Q3'25", 9_000_000, fiscal="Q3 2025", scale=1_000),
+            _cell(2, 10, "Free cash flow", "Q3'25", 12, fiscal="Q3 2025"),
+        ]
+    )
+    values = dict(_printed(out).select("kpi", "value").iter_rows())
+    assert values["free_cash_flow"] == Decimal(12)
+
+
+def test_an_unscaled_anchor_outweighs_a_stated_scale_beside_it():
+    # A table in thousands that states it, beside unscaled tables in
+    # millions: the unscaled print says what the unscaled tables are.
+    out = _anchored(
+        [
+            _cell(1, 10, "Revenues", "Q3'25", 9_000_000, fiscal="Q3 2025", scale=1_000),
+            {
+                **_cell(2, 10, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025"),
+                "table_index": 1,
+            },
+            {
+                **_cell(3, 10, "Free cash flow", "Q3'25", 1_200, fiscal="Q3 2025"),
+                "table_index": 1,
+            },
+        ]
+    )
+    values = dict(_printed(out).select("kpi", "value").iter_rows())
+    assert values["free_cash_flow"] == Decimal(1_200_000_000)
+
+
 def test_a_segment_s_cell_does_not_set_a_document_s_scale():
     # A segment's revenue of 9,000 beside the company's 9 billion: it is no
     # evidence of millions, so the document stays at its printed scale.
@@ -801,7 +850,7 @@ def test_a_statement_quote_says_how_the_quarter_was_read():
         ),
     )
 
-    def line(id, label, quarter, value, filing, source_type=None):
+    def line(id, label, quarter, value, filing, source_type=None, **filed):
         return {
             "id": id,
             "concept": f"us-gaap:{label.replace(' ', '')}",
@@ -811,6 +860,7 @@ def test_a_statement_quote_says_how_the_quarter_was_read():
             "filing_id": filing,
             "value": value,
             "source_type": source_type,
+            **filed,
         }
 
     data.put(
@@ -821,6 +871,20 @@ def test_a_statement_quote_says_how_the_quarter_was_read():
                 line(1, "Revenue", 1, 1_000, 1),
                 # Next year's 10-Q restated the second quarter.
                 line(2, "Revenue", 2, 900, 1, "calculated"),
+                # And the third, which the table also holds as filed: a KPI
+                # is the figure first printed.
+                line(
+                    6,
+                    "Revenue",
+                    3,
+                    950,
+                    3,
+                    "calculated",
+                    original_value=1_000,
+                    original_filing_id=1,
+                    restated_value=950,
+                    restated_filing_id=3,
+                ),
                 line(3, "Revenue", 4, 1_200, 2, "calculated"),
                 line(4, "Gross Profit", 1, 400, 1),
             ],
@@ -836,6 +900,7 @@ def test_a_statement_quote_says_how_the_quarter_was_read():
         "us-gaap:Revenue | 10-Q Q1 2012 | 1,000 = 40.00%",
         "us-gaap:Revenue | 10-Q Q1 2012 | 1,000",
         "us-gaap:Revenue | 10-Q Q2 2012, as restated | 900",
+        "us-gaap:Revenue | 10-Q Q3 2012 | 1,000",
         "us-gaap:Revenue | 10-K FY 2012 less nine months (Q4) | 1,200",
         "us-gaap:Revenue | 10-K FY 2012 | 4,100",
     ]
@@ -843,9 +908,101 @@ def test_a_statement_quote_says_how_the_quarter_was_read():
         "calculated",
         "reported",
         "calculated",
+        "reported",
         "calculated",
         "reported",
     ]
+
+
+def _filed_and_shown(revenue_year: int) -> dict[tuple, float]:
+    """Operating income by quarter for a year the tables restated.
+
+    Its quarters were filed at 100 and restated to 80; the 10-K is 400, so
+    Q4 is 100 as filed and 160 as shown. Revenue was filed at 500 a quarter
+    against a 10-K of ``revenue_year``.
+    """
+    from filings.refresh.inputs import CompanyData
+    from filings.refresh.stages.kpis.statements import statement_rows
+
+    bound = {
+        "category": "anchor",
+        "aggregation": "flow",
+        "statement": "Income Statement",
+    }
+    defs = frame(
+        "kpi_definitions",
+        [
+            {
+                **bound,
+                "kpi": "revenue",
+                "label": "Revenue",
+                "statement_label": "Revenue",
+            },
+            {
+                **bound,
+                "kpi": "operating_income",
+                "label": "Operating Income",
+                "statement_label": "Operating Income",
+            },
+        ],
+    )
+    data = CompanyData(1)
+    data.put(
+        "filings",
+        frame(
+            "filings",
+            [
+                {"id": 1, "form_type": "10-Q", "public_url": "https://sec.gov/1.htm"},
+                {"id": 2, "form_type": "10-K", "public_url": "https://sec.gov/2.htm"},
+            ],
+        ),
+    )
+
+    def line(id, label, quarter, shown, filed):
+        return {
+            "id": id,
+            "concept": f"us-gaap:{label.replace(' ', '')}",
+            "normalized_label": label,
+            "fiscal_year": 2012,
+            "fiscal_quarter": quarter,
+            "filing_id": 2 if quarter == 4 else 1,
+            "value": shown,
+            "original_value": filed,
+            "original_filing_id": 2 if quarter == 4 else 1,
+            "restated_value": shown if shown != filed else None,
+            "source_type": "calculated",
+        }
+
+    restated = (revenue_year - 3 * 450, revenue_year - 3 * 500)
+    data.put(
+        "quarterly_financials",
+        frame(
+            "quarterly_financials",
+            [
+                *(line(q, "Revenue", q, 450, 500) for q in (1, 2, 3)),
+                line(4, "Revenue", 4, *restated),
+                *(line(10 + q, "Operating Income", q, 80, 100) for q in (1, 2, 3)),
+                line(14, "Operating Income", 4, 160, 100),
+            ],
+        ),
+    )
+    out = statement_rows(data, defs).filter(pl.col("kpi") == "operating_income")
+    return {r["fiscal_quarter"]: float(r["value"]) for r in out.iter_rows(named=True)}
+
+
+def test_a_restated_year_is_read_as_filed():
+    """Tesla's 2024: the quarters its 10-Qs filed, and the 10-K less those."""
+    assert _filed_and_shown(revenue_year=2_000) == {1: 100, 2: 100, 3: 100, 4: 100}
+
+
+def test_a_year_whose_10k_left_out_a_business_is_read_as_restated():
+    """S&P Global's 2012: revenue of 500 a quarter against a 10-K of 1,400.
+
+    The 10-K is on another basis than its 10-Qs, so the 10-K less the
+    quarters as filed is no figure for any line, and the year is read as
+    the tables show it.
+    """
+    assert _filed_and_shown(revenue_year=1_400) == {1: 80, 2: 80, 3: 80, 4: 160}
 
 
 def test_a_percent_cell_never_feeds_a_currency_kpi():

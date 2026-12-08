@@ -739,3 +739,22 @@ def test_a_change_row_qualifies_only_its_own_section_s_lines():
     # Under a new section with no line of its own, no line is borrowed.
     assert paths[0] == ("Y/Y % Growth", "Memberships")
     assert paths[1][0] == "FX-neutral Y/Y growth"
+
+
+def test_an_unbracketed_scale_line_above_the_figures_scales_the_table():
+    # Moody's 2008 releases print the scale as the table's first line.
+    html = """
+    <p>Consolidated Statements of Operations (Unaudited)</p>
+    <table>
+    <tr><td></td><td>Three Months Ended June 30, 2008</td></tr>
+    <tr><td>Amounts in millions, except per share amounts</td><td></td></tr>
+    <tr><td>Revenue</td><td>$487.6</td></tr>
+    <tr><td>Net income</td><td>$135.2</td></tr>
+    <tr><td>Diluted earnings per share</td><td>$0.55</td></tr>
+    </table>"""
+    cells = _cells(html)
+    revenue = _cell(cells, "Revenue")
+    assert (revenue.unit, revenue.scale, revenue.row_path) == ("currency", MILLION, "")
+    assert _cell(cells, "Net income").scale == MILLION
+    eps = _cell(cells, "Diluted earnings per share")
+    assert (eps.unit, eps.scale) == ("per_share", 1)

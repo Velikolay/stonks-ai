@@ -16,6 +16,13 @@ class YearlyFinancial(BaseModel):
     label: str
     normalized_label: str
     value: Optional[Decimal] = None
+    # ``value`` is the figure shown, which for a year is the one its own
+    # annual report filed (``original_value``). ``restated_value`` is the
+    # next annual report's reprint of it where that differs.
+    original_value: Optional[Decimal] = None
+    restated_value: Optional[Decimal] = None
+    original_filing_id: Optional[int] = None
+    restated_filing_id: Optional[int] = None
     weight: Optional[Decimal] = None
     print_sign: Optional[Decimal] = None
     unit: Optional[str] = None

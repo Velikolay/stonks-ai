@@ -25,7 +25,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 14
+PARSER_VERSION = 15
 
 
 @dataclass(frozen=True)

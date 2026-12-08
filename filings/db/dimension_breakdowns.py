@@ -80,17 +80,24 @@ class DimensionBreakdownsOperationsAsync:
         return breakdowns
 
     async def get_reported_members(
-        self, company_id: int, financials: Any
+        self, company_id: int, financials: Any, basis: str = "restated"
     ) -> Set[Tuple[str, str, str, str]]:
-        """Return members that exist for one company in a presentation table.
+        """Return members one company has on a basis of a presentation table.
 
         Args:
             company_id: Company to read.
             financials: ``quarterly_financials`` or ``yearly_financials`` table.
+            basis: ``restated`` for the values shown, ``original`` for the
+                values as filed.
 
         Returns:
             ``(statement, normalized_label, axis, member)`` for dimensional rows.
         """
+        # A member a restatement dropped keeps a row with its original value
+        # and no value shown; one it introduced has no original value.
+        amount = (
+            financials.c.original_value if basis == "original" else financials.c.value
+        )
         try:
             async with self.engine.connect() as conn:
                 result = await conn.execute(
@@ -102,6 +109,7 @@ class DimensionBreakdownsOperationsAsync:
                     )
                     .where(financials.c.company_id == company_id)
                     .where(financials.c.axis != "")
+                    .where(amount.isnot(None))
                     .distinct()
                 )
                 return {

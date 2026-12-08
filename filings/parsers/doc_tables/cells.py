@@ -201,11 +201,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     )
     # A label-only row above the first figures can state the scale too:
     # "(Amounts in thousands EUR except per share data)" under ASML's dates.
-    lead_text = " ".join(
-        r.label
-        for r in itertools.takewhile(lambda r: r.kind != "body", rows)
-        if _is_scale_row(r)
-    )
+    lead = list(itertools.takewhile(lambda r: r.kind != "body", rows))
+    lead_text = " ".join(r.label for r in lead if _is_scale_row(r, leading=True))
     header_text = " ".join([header_text, lead_text]).strip()
     table_text = " ".join([header_text, grid.context, grid.title])
     table_scale = (
@@ -250,7 +247,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         in_header = False
         if row.kind in {"empty", "title"}:
             continue
-        if _is_scale_row(row):
+        if _is_scale_row(row, leading=any(row is r for r in lead)):
             continue  # the table's scale, not a section
         if row.kind == "section":
             while sections and sections[-1][1] >= row.level:
@@ -476,14 +473,25 @@ _CHANGE_ROW = re.compile(
 )
 
 
-def _is_scale_row(row: "_Row") -> bool:
+#: A line that is nothing but a scale statement: "Amounts in millions,
+#: except per share amounts" (Moody's 2008 releases), "Dollars in thousands".
+_SCALE_STATEMENT = re.compile(
+    r"^(?:(?:amounts|dollars|figures|numbers)\s+(?:are\s+)?)?(?:expressed\s+)?"
+    r"in\s+(?:thousands|millions|billions)\b",
+    re.I,
+)
+
+
+def _is_scale_row(row: "_Row", leading: bool) -> bool:
     """A label-only row that states the table's scale, "(Amounts in thousands
     EUR except per share data)": no section, and the scale of the figures
-    below it."""
-    return (
-        row.kind == "section"
-        and row.label.startswith("(")
-        and bool(scale_in(row.label))
+    below it. Above the first figures (``leading``) the parentheses may be
+    missing; further down, an unbracketed line is a section that scales
+    its own rows ("Shares used in calculation (000's):")."""
+    if row.kind != "section" or not scale_in(row.label):
+        return False
+    return row.label.startswith("(") or (
+        leading and bool(_SCALE_STATEMENT.match(row.label))
     )
 
 

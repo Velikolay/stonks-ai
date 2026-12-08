@@ -18,6 +18,13 @@ class QuarterlyFinancial(BaseModel):
     label: str
     normalized_label: str
     value: Optional[Decimal] = None
+    # ``value`` is the figure shown: restated where the period moved onto
+    # next year's filings, as filed otherwise. A row a restatement dropped
+    # has an ``original_value`` and no ``value``.
+    original_value: Optional[Decimal] = None
+    restated_value: Optional[Decimal] = None
+    original_filing_id: Optional[int] = None
+    restated_filing_id: Optional[int] = None
     weight: Optional[Decimal] = None
     print_sign: Optional[Decimal] = None
     unit: Optional[str] = None

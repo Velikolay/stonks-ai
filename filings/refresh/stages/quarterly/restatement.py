@@ -1,22 +1,32 @@
 """Moving a year's quarters onto next year's comparatives.
 
-When a line's own first three quarters overshoot its 10-K by more than 5%,
-Q4 would reverse the year. If next year's 10-Q comparatives of those
-quarters still fit under the 10-K, they replace the three quarters and Q4
-becomes the 10-K minus them. Other undimensioned income-statement lines of
-that year follow when next year's 10-K reprinted this year's figure
-unchanged, so subtotals stay on one basis. Per-share amounts and share
-counts stay on the filed quarters. A moved quarter's members follow axis by
-axis onto next year's reprint of them when it adds up to the restated
-quarter (:func:`with_restated_members`).
+Next year's 10-Qs reprint this year's quarters as comparatives. An
+undimensioned income-statement line's year moves onto them when they still
+fit under its 10-K (the 10-K less them keeps its sign) and either
 
-Each line is read on its own (:func:`line_years`); only the decision to
-follow looks across the lines of a statement and year (:func:`moved_years`).
+- its own first three quarters overshoot the 10-K by more than 5%, so Q4
+  would reverse the year, or
+- next year's 10-K reprinted the year unchanged while next year's 10-Qs
+  reprinted the quarters otherwise, so the 10-K already stood on the
+  comparatives' basis and the year less its own quarters would mix two.
+
+The comparatives then replace the three quarters and Q4 becomes the 10-K
+minus them. Each line is read and decided on its own (:func:`line_years`,
+:func:`moved_years`). Per-share amounts and share counts stay on the filed
+quarters. A moved quarter's members follow axis by axis onto next year's
+reprint of them when it adds up to the restated quarter
+(:func:`with_restated_members`).
+
+A year that does not move keeps its quarters as filed, and the comparative
+that differs from a filed quarter is kept beside it (``reprint_value``),
+which the stage writes out as ``restated_value``. The stage derives the
+table on both bases; see ``docs/restatements.md``.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import itertools
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Iterable, Iterator, Optional, Sequence
@@ -36,6 +46,8 @@ from ...rules.rounding import reprint_tolerance_of
 from ...rules.units import is_per_share
 
 LINE = ["company_id", "statement", "normalized_label"]
+#: Most members beside a known split whose combinations are tried.
+MAX_BESIDE_SPLIT = 8
 #: Own quarters this far past the 10-K would reverse the year in Q4.
 OVERSHOOT = Decimal("1.05")
 DECIMAL = pl.Decimal(38, 10)
@@ -68,6 +80,16 @@ class Comparative:
     comparative_period_end: date
     period: Optional[str]
     comparative_value: Decimal
+    #: The 10-Q that printed it.
+    filing_id: int
+
+
+@dataclass(slots=True)
+class Reprint:
+    """A quarter as next year's 10-Q printed it, and that 10-Q."""
+
+    value: Decimal
+    filing_id: int
 
 
 @dataclass(slots=True)
@@ -94,7 +116,9 @@ class Annual:
     comparative_value: Optional[Decimal]
 
 
-def comparative_quarters(comparatives: Sequence[Comparative]) -> dict[date, list]:
+def comparative_quarters(
+    comparatives: Sequence[Comparative],
+) -> dict[date, list[Reprint]]:
     """Each quarter next year's 10-Qs printed for one line, by period end.
 
     A published quarter's comparative is that quarter. A year-to-date one
@@ -102,7 +126,7 @@ def comparative_quarters(comparatives: Sequence[Comparative]) -> dict[date, list
     filing year; without a YTD, the cumulative is the running sum of the
     published quarters.
     """
-    printed: dict[date, list[Decimal]] = {}
+    printed: dict[date, list[Reprint]] = {}
     for rows in grouped(comparatives, lambda c: c.fiscal_year).values():
         periods = grouped(rows, lambda c: (c.comparative_period_end, c.fiscal_quarter))
         running: Optional[Decimal] = None
@@ -133,7 +157,9 @@ def comparative_quarters(comparatives: Sequence[Comparative]) -> dict[date, list
                     value = cumulative - prev_cumulative
             previous = (period_end, cumulative)
             if value is not None:
-                printed.setdefault(period_end, []).append(value)
+                printed.setdefault(period_end, []).append(
+                    Reprint(value, max(c.filing_id for c in same))
+                )
     return printed
 
 
@@ -164,6 +190,8 @@ class YearBasis:
     comparative: Decimal
     #: Period end to the comparative quarter that would replace it.
     replacements: dict[date, Decimal]
+    #: Period end to the 10-Q that printed that comparative.
+    sources: dict[date, int] = field(default_factory=dict)
 
     @property
     def statement_year(self) -> tuple:
@@ -224,34 +252,32 @@ def line_years(
             annual=annual,
             next_annual=next_annual,
             own=sum((q.value for q, _ in year), Decimal(0)),
-            comparative=sum((c for _, c in year), Decimal(0)),
-            replacements={q.period_end: c for q, c in year},
+            comparative=sum((c.value for _, c in year), Decimal(0)),
+            replacements={q.period_end: c.value for q, c in year},
+            sources={q.period_end: c.filing_id for q, c in year},
         )
 
 
 def moved_years(years: Iterable[YearBasis]) -> list[YearBasis]:
     """The line-years that move onto next year's comparatives.
 
-    A line moves when its own quarters overshoot. It follows another line of
-    the same statement and year that moved when it can follow. Either way,
-    the comparatives must fit.
+    A line moves when its own quarters overshoot, or when it can follow:
+    next year's 10-K reprinted the year unchanged while next year's 10-Qs
+    reprinted the quarters otherwise, so the 10-K already stood on the
+    comparatives' basis and the year less its own quarters would mix two
+    (Uber's 2020 revenue, Meta's 2016 net income). Either way, the
+    comparatives must fit.
     """
-    fitting = [y for y in years if y.comparatives_fit]
-    overshooting = {y.statement_year for y in fitting if y.overshoots}
-    return [
-        y
-        for y in fitting
-        if y.overshoots or (y.statement_year in overshooting and y.can_follow)
-    ]
+    return [y for y in years if y.comparatives_fit and (y.overshoots or y.can_follow)]
 
 
 # --- Frames in and out -------------------------------------------------------
 
 
-def restated_years(
+def paired_years(
     quarters: pl.DataFrame, discrete: pl.DataFrame, tagged: pl.DataFrame
 ) -> list[YearBasis]:
-    """Every income line's moved years, from the 10-Qs and 10-Ks of the company."""
+    """Every income line's years that next year's 10-Qs reprinted in full."""
     comparatives = quarters.filter(
         _income_lines()
         & pl.col("comparative_value").is_not_null()
@@ -280,7 +306,7 @@ def restated_years(
         records(comparatives, Comparative, key=LINE), lambda r: r.line
     )
     annual_by_line = grouped(records(annual, Annual, key=LINE), lambda r: r.line)
-    years = [
+    return [
         year
         for line, own_quarters in own_by_line.items()
         for year in line_years(
@@ -289,7 +315,6 @@ def restated_years(
             annual_by_line.get(line, []),
         )
     ]
-    return moved_years(years)
 
 
 def moved_frame(moved: Sequence[YearBasis]) -> pl.DataFrame:
@@ -308,24 +333,40 @@ def moved_frame(moved: Sequence[YearBasis]) -> pl.DataFrame:
     )
 
 
-def with_restated_values(
-    discrete: pl.DataFrame, moved: Sequence[YearBasis]
-) -> pl.DataFrame:
-    """``restated_value``: the comparative that replaces an own quarter, if any."""
-    restated = frame_of(
+def _reprints(years: Sequence[YearBasis], value: str, filing: str) -> pl.DataFrame:
+    """Each year's comparative quarters and the 10-Qs that printed them."""
+    return frame_of(
         (
-            (*y.line, period_end, value)
-            for y in moved
-            for period_end, value in y.replacements.items()
+            (*y.line, period_end, reprint, y.sources.get(period_end))
+            for y in years
+            for period_end, reprint in y.replacements.items()
         ),
         {
             "company_id": pl.Int32,
             "statement": pl.String,
             "normalized_label": pl.String,
             "period_end": pl.Date,
-            "restated": DECIMAL,
+            value: DECIMAL,
+            filing: pl.Int32,
         },
     )
+
+
+def with_restated_values(
+    discrete: pl.DataFrame,
+    moved: Sequence[YearBasis],
+    reprinted: Sequence[YearBasis] = (),
+) -> pl.DataFrame:
+    """The comparative that replaces an own quarter, and the one that only differs.
+
+    ``restated_value`` and ``restated_filing_id`` are set on the quarters of
+    a moved year: the value shown. ``reprint_value`` and
+    ``reprint_filing_id`` are set wherever next year's 10-Q printed the
+    quarter otherwise, moved or not, so the later figure is kept beside a
+    quarter that stays as filed.
+    """
+    restated = _reprints(moved, "restated", "restated_filing")
+    later = _reprints(reprinted, "reprint", "reprint_filing")
     eligible = (
         (pl.col("axis") == "")
         & ~pl.col("is_abstract")
@@ -337,10 +378,20 @@ def with_restated_values(
         # as filed against the 0.95 the 2023 10-Q reprinted after the split).
         & ~is_per_share()
     )
-    joined = discrete.join(restated, on=[*LINE, "period_end"], how="left")
+    joined = discrete.join(restated, on=[*LINE, "period_end"], how="left").join(
+        later, on=[*LINE, "period_end"], how="left"
+    )
+    differs = (pl.col("reprint") - pl.col("value")).abs() > pl.max_horizontal(
+        pl.col("value").abs() / 1000, pl.lit(1, DECIMAL)
+    )
     return joined.with_columns(
-        pl.when(eligible).then(pl.col("restated")).alias("restated_value")
-    ).drop("restated")
+        pl.when(eligible).then(pl.col("restated")).alias("restated_value"),
+        pl.when(eligible).then(pl.col("restated_filing")).alias("restated_filing_id"),
+        pl.when(eligible & differs).then(pl.col("reprint")).alias("reprint_value"),
+        pl.when(eligible & differs)
+        .then(pl.col("reprint_filing"))
+        .alias("reprint_filing_id"),
+    ).drop("restated", "restated_filing", "reprint", "reprint_filing")
 
 
 # --- Members follow a moved line-year ------------------------------------------
@@ -355,7 +406,11 @@ def reprint_adds_up(
     """The reprinted members, or one known split of them, add up to the restated line.
 
     Rounded members may miss it by half a unit each, up to 0.1%. An axis that
-    holds a subtotal beside its parts only adds up through a split.
+    holds a subtotal beside its parts only adds up through a split. A known
+    split may need members the reprint prints beside it that later years
+    dropped: Uber's 2021 10-Qs reprint 2020 as Mobility, Delivery, Freight
+    and All Other revenue, while the split inferred from 2022 on has the
+    first three only.
     """
 
     def close(values: list[Decimal]) -> bool:
@@ -367,10 +422,20 @@ def reprint_adds_up(
 
     if close(list(members.values())):
         return True
-    return any(
-        all(m in members for m in split) and close([members[m] for m in split])
-        for split in splits
-    )
+    for split in splits:
+        if not all(m in members for m in split):
+            continue
+        base = [members[m] for m in split]
+        others = [v for m, v in members.items() if m not in split]
+        if len(others) > MAX_BESIDE_SPLIT:
+            others = []
+        for size in range(len(others) + 1):
+            if any(
+                close(base + list(extra))
+                for extra in itertools.combinations(others, size)
+            ):
+                return True
+    return False
 
 
 def following_members(
@@ -516,6 +581,9 @@ def with_restated_members(
             pl.lit(False).alias("prefer_ytd_anchor"),
             pl.lit(False).alias("is_duplicate"),
             pl.col("value").alias("restated_value"),
+            pl.col("filing_id").alias("restated_filing_id"),
+            pl.col("value").alias("reprint_value"),
+            pl.col("filing_id").alias("reprint_filing_id"),
         )
     )
     kept = restated.join(added.select(slot).unique(), on=slot, how="anti")

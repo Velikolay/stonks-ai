@@ -281,6 +281,13 @@ GET /financials?ticker=AAPL&granularity=quarterly
 - `normalized_label` (optional): Filter by normalized label
 - `statement` (optional): Filter by financial statement
 - `breakdowns` (optional): Include each series' breakdowns. Defaults to false
+- `basis` (optional): `restated` (default) returns each period as the tables
+  show it, restated where it moved onto the next year's filings; `original`
+  returns each period as its own filings gave it
+
+Each value carries `original_value` (the period's own filing), `restated_value`
+(a later filing's figure for the period, when it differs) and `basis`, which
+says which of the two `value` is.
 
 **Example Responses:**
 

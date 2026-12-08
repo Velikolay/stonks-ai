@@ -355,6 +355,103 @@ class TestGetFinancialsBreakdowns:
         assert "breakdowns" not in omitted.json()[0]
 
 
+class TestGetFinancialsBases:
+    """Test that get_financials serves a period as filed and as restated."""
+
+    @staticmethod
+    def _quarter(row_id, quarter, value, original, restated, member=None):
+        return SimpleNamespace(
+            id=row_id,
+            normalized_label="Revenue",
+            label="Revenue",
+            statement="Income Statement",
+            axis="Product" if member else None,
+            member=member,
+            value=value,
+            original_value=original,
+            restated_value=restated,
+            weight=None,
+            print_sign=None,
+            unit="usd",
+            is_abstract=False,
+            abstract_id=None,
+            fiscal_year=2020,
+            fiscal_quarter=quarter,
+            period_end=date(2020, 3 * quarter, 28),
+        )
+
+    def _client_rows(self, mock_filings_db, rows):
+        company = Mock()
+        company.id = 6
+        mock_filings_db.companies.get_company_by_ticker = AsyncMock(
+            return_value=company
+        )
+        mock_filings_db.quarterly_financials.get_quarterly_financials = AsyncMock(
+            return_value=rows
+        )
+
+    @patch("api.financials.filings_db")
+    def test_a_restated_quarter_is_shown_with_the_figure_first_filed(
+        self, mock_filings_db, client
+    ):
+        """Uber's first quarter of 2020: 3,543 as filed, 3,248 a year later."""
+        self._client_rows(
+            mock_filings_db,
+            [
+                self._quarter(1, 1, 3248.0, 3543.0, 3248.0),
+                # The next year's 10-Q printed 2,000; the year did not move.
+                self._quarter(2, 2, 2241.0, 2241.0, 2000.0),
+                self._quarter(3, 3, 3129.0, 3129.0, None),
+            ],
+        )
+        url = "/financials/?ticker=UBER&granularity=quarterly&normalized_labels=Revenue"
+
+        values = client.get(url).json()[0]["values"]
+        got = {
+            v["fiscal_quarter"]: (
+                v["value"],
+                v["original_value"],
+                v.get("restated_value"),
+                v["basis"],
+            )
+            for v in values
+        }
+        assert got == {
+            1: (3248.0, 3543.0, 3248.0, "restated"),
+            2: (2241.0, 2241.0, 2000.0, "original"),
+            3: (3129.0, 3129.0, None, "original"),
+        }
+
+        filed = client.get(url + "&basis=original").json()[0]["values"]
+        assert [v["value"] for v in filed] == [3543.0, 2241.0, 3129.0]
+        assert [v["basis"] for v in filed] == ["original"] * 3
+
+        assert client.get(url + "&basis=latest").status_code == 400
+
+    @patch("api.financials.filings_db")
+    def test_a_member_the_restatement_dropped_is_served_as_filed_only(
+        self, mock_filings_db, client
+    ):
+        self._client_rows(
+            mock_filings_db,
+            [
+                self._quarter(1, 1, 120.0, 100.0, 120.0, member="Mobility"),
+                self._quarter(2, 1, None, 200.0, None, member="Other Bets"),
+                self._quarter(3, 1, 80.0, None, 80.0, member="Delivery"),
+            ],
+        )
+        url = (
+            "/financials/?ticker=UBER&granularity=quarterly"
+            "&normalized_labels=Revenue&axis=Product"
+        )
+
+        shown = {m["member"] for m in client.get(url).json()}
+        filed = {m["member"] for m in client.get(url + "&basis=original").json()}
+
+        assert shown == {"Mobility", "Delivery"}
+        assert filed == {"Mobility", "Other Bets"}
+
+
 class TestGetFilingsEndpoint:
     """Test the get_filings endpoint."""
 
