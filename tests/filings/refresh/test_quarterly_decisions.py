@@ -140,6 +140,19 @@ def test_a_missing_quarter_falls_back_to_the_nine_months() -> None:
     assert first_three_quarters(rows).value == 7
 
 
+def test_a_per_share_line_subtracts_its_own_nine_months() -> None:
+    rows = [quarter(1, 1), quarter(2, 2), quarter(3, 3, q3_ytd=D(5))]
+    assert first_three_quarters(rows).value == 6
+    per_share = [quarter(q, q, per_share=True) for q in (1, 2)]
+    per_share.append(quarter(3, 3, q3_ytd=D(5), per_share=True))
+    assert first_three_quarters(per_share).value == 5
+    backfilled = [quarter(q, q, per_share=True) for q in (1, 2)]
+    backfilled.append(
+        quarter(3, 3, q3_ytd=D(5), per_share=True, is_comparative_backfill=True)
+    )
+    assert first_three_quarters(backfilled).value == 6
+
+
 def test_restated_quarters_win() -> None:
     rows = [quarter(q, q, restated_value=D(10)) for q in (1, 2, 3)]
     assert first_three_quarters(rows).value == 30

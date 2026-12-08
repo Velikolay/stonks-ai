@@ -141,10 +141,13 @@ class Amount:
 
     @property
     def counts_for_q4(self) -> bool:
-        """An additive amount of the quarter just before the 10-K."""
+        """An amount of the quarter just before the 10-K, as nine months.
+
+        A per-share line counts: its nine months divide by one share count,
+        which is what Q4 subtracts (:func:`.q4.first_three_quarters`).
+        """
         return (
             not self.is_non_additive
-            and not self.is_per_share
             and self.annual_period_end is not None
             and consecutive_quarters(self.annual_period_end, self.period_end)
         )

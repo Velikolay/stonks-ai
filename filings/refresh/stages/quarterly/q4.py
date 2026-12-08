@@ -57,6 +57,8 @@ class Quarter:
     drop_ytd: bool
     q3_ytd: Optional[Decimal]
     prefer_ytd_anchor: bool
+    #: The line is per-share (:class:`...rules.splits.ShareBasis`).
+    per_share: bool = False
 
 
 @dataclass(slots=True)
@@ -75,6 +77,10 @@ class FirstThree:
 def first_three_quarters(quarters: Sequence[Quarter]) -> FirstThree:
     """Three restated quarters sum to the restated basis.
 
+    A per-share line subtracts the nine months its own 10-Q printed: they
+    divide by one share count, while three quarters' amounts each divide by
+    their own, and their sum misses the year's whenever the count moved
+    (Tesla's 2016 quarters add up to -4.08 where its nine months were -3.94).
     Otherwise three discrete quarters sum, unless a published Q3 kept the
     nine-month total, since the earlier quarters can be on a previous
     classification; then, or when a quarter is missing, the nine-month total
@@ -87,6 +93,15 @@ def first_three_quarters(quarters: Sequence[Quarter]) -> FirstThree:
     restated = [q.restated_value for q in quarters if q.restated_value is not None]
     if len(restated) == 3:
         return FirstThree(sum(restated, Decimal(0)), filed, restated=True)
+
+    if any(q.per_share for q in quarters):
+        own = [
+            q.q3_ytd
+            for q in quarters
+            if q.q3_ytd is not None and not q.is_comparative_backfill
+        ]
+        if own:
+            return FirstThree(max(own), filed)
 
     shown = [q for q in quarters if not q.drop_ytd]
     numbers = {q.fiscal_quarter for q in shown if q.fiscal_quarter is not None}
@@ -110,7 +125,9 @@ def quarters_by_year(
     rows = restated.filter(
         ~pl.col("is_abstract") & pl.col("fiscal_tag").is_not_null()
     ).join(dates, on="filing_id", how="inner")
-    rows = basis.on_first_count(rows, "filing_date", ["value", "q3_ytd"])
+    rows = basis.flag(
+        basis.on_first_count(rows, "filing_date", ["value", "q3_ytd"]), "per_share"
+    )
     by_member = grouped(
         records(rows, Quarter, key=MEMBER_YEAR), lambda q: q.member_year
     )

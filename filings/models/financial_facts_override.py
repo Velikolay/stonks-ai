@@ -32,9 +32,9 @@ class FinancialFactsOverrideBase(BaseModel):
 
     @model_validator(mode="after")
     def _clone_has_target(self) -> "FinancialFactsOverrideBase":
-        if self.action == "clone" and not (
-            self.to_axis and self.to_member and self.to_member_label
-        ):
+        # '' is a target: the undimensioned line.
+        targets = (self.to_axis, self.to_member, self.to_member_label)
+        if self.action == "clone" and any(t is None for t in targets):
             raise ValueError("clone requires to_axis, to_member and to_member_label")
         return self
 

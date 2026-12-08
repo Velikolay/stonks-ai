@@ -10,3 +10,5 @@ company_id,statement,normalized_label,axis,member,period_end,granularity,action,
 6,Income Statement,Revenue,Geographical,All other countries,2020-12-31,quarterly,set,1525000000
 5,Income Statement,Diluted EPS,,,2018-12-31,quarterly,delete,
 5,Income Statement,Diluted EPS,,,2019-12-31,quarterly,delete,
+6,Income Statement,Diluted EPS,,,2019-12-31,quarterly,delete,
+6,Income Statement,Basic EPS,,,2019-12-31,quarterly,delete,

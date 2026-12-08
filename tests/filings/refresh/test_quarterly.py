@@ -766,6 +766,32 @@ def test_q4_eps_of_a_year_mixing_profit_and_loss_is_derived() -> None:
     assert rows[-1] == ("2012-12-31", D("0.22"), "calculated")
 
 
+def test_q4_eps_subtracts_the_nine_months_the_q3_10q_printed() -> None:
+    """Tesla's 2016: its share count grew 17% over the year.
+
+    The quarters (-2.13, -2.09, 0.14) each divide by their own count, so
+    the year less them gave -0.60. The Q3 10-Q's nine months divide by one
+    count: -4.68 - (-3.94) = -0.74, against the -0.78 Tesla reported.
+    """
+    eps = {
+        "concept": "us-gaap:EarningsPerShareDiluted",
+        "normalized_label": "Diluted EPS",
+    }
+    data = company(
+        filings=filings(2016),
+        financial_facts_normalized=[
+            row(1, 2016, 1, D("-2.13"), period="Q", **eps),
+            row(2, 2016, 2, D("-2.09"), period="Q", **eps),
+            row(3, 2016, 3, D("0.14"), period="Q", **eps),
+            row(5, 2016, 3, D("-3.94"), is_duplicate=True, **eps),
+            row(4, 2016, 4, D("-4.68"), **eps),
+        ],
+    )
+    rows = series(quarterly.run(data), "Diluted EPS")
+    assert [v for _, v, _ in rows[:3]] == [D("-2.13"), D("-2.09"), D("0.14")]
+    assert rows[-1] == ("2016-12-31", D("-0.74"), "calculated")
+
+
 def test_a_split_after_the_10k_leaves_q4_eps_as_it_was() -> None:
     """Every filing of the year counted the old shares."""
     data = _eps_year(("2023-06-01", 2))
