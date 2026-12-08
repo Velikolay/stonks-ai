@@ -74,6 +74,8 @@ SELECT
 FROM derived.quarterly_financials
 WHERE NOT is_abstract
   AND statement <> 'Balance Sheet'
+  -- A member a restatement dropped keeps its original value and shows none.
+  AND (value IS NOT NULL OR original_value IS NULL)
 GROUP BY company_id, statement, normalized_label, axis, member, fiscal_year
 HAVING COUNT(*) <> 4
 ORDER BY company_id, statement, normalized_label, fiscal_year

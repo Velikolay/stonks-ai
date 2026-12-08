@@ -17,6 +17,8 @@ from . import ordering
 from .ids import abs_hash_expr
 
 KEY = ["company_id", "statement", "normalized_label", "axis", "member", "period_end"]
+#: One line's period, whatever the member.
+PERIOD = ["company_id", "statement", "normalized_label", "period_end"]
 
 
 def apply_rewrites(
@@ -35,8 +37,12 @@ def apply_rewrites(
     frame = frame.join(by_action["delete"].select(KEY), on=KEY, how="anti")
 
     updates = by_action["set"].select(*KEY, pl.col("value").alias("new_value"))
+    restated = _restated_periods(frame)
     frame = (
         frame.join(updates, on=KEY, how="left")
+        .join(restated, on=PERIOD, how="left")
+        .with_columns(_basis_edits(frame, pl.col("new_value").is_not_null()))
+        .drop("_line_restated")
         .with_columns(
             pl.coalesce("new_value", "value").alias("value"),
             pl.when(pl.col("new_value").is_not_null())
@@ -50,12 +56,79 @@ def apply_rewrites(
         )
         .drop("new_value")
     )
-    added = _added_rows(frame, by_action["add"], granularity)
+    added = _added_rows(frame, by_action["add"], granularity, restated)
     return pl.concat([frame, added.select(frame.columns).cast(dtypes_of(frame.schema))])
 
 
+def _shows_restated() -> pl.Expr:
+    """The row holds a restated figure, or its line shows one that period."""
+    own = pl.col("restated_value").is_not_null() & (
+        pl.col("value") == pl.col("restated_value")
+    )
+    return own.fill_null(False) | pl.col("_line_restated").fill_null(False)
+
+
+def _restated_periods(frame: pl.DataFrame) -> pl.DataFrame:
+    """The periods of each line whose undimensioned figure is shown restated.
+
+    A member of such a period is on the restated basis too, whether or not
+    its own figure changed: a moved quarter's members follow its line.
+    """
+    if "original_value" not in frame.columns:
+        return pl.DataFrame(
+            schema={
+                **{c: frame.schema[c] for c in PERIOD},
+                "_line_restated": pl.Boolean,
+            }
+        )
+    return (
+        frame.filter(
+            (pl.col("axis") == "")
+            & ~pl.col("is_abstract")
+            & pl.col("restated_value").is_not_null()
+            & (pl.col("value") == pl.col("restated_value"))
+        )
+        .select(*PERIOD, pl.lit(True).alias("_line_restated"))
+        .unique()
+    )
+
+
+def _basis_edits(frame: pl.DataFrame, edited: pl.Expr) -> list[pl.Expr]:
+    """The edit on the basis ``value`` holds, for a frame that keeps both.
+
+    A rewrite corrects the figure shown. That is the restated figure where
+    the row or its line shows one, and the original otherwise; the other
+    basis stays. A ``set`` to the figure a later filing printed shows that
+    print: the row moves onto its restated basis and keeps the figure filed
+    (S&P Global's depreciation for two quarters of 2012). Evaluated before
+    ``value`` is replaced.
+    """
+    if "original_value" not in frame.columns:
+        return []
+    picks_restated = (pl.col("new_value") == pl.col("restated_value")).fill_null(False)
+    shows_restated = _shows_restated() | picks_restated
+    return [
+        pl.when(edited & shows_restated)
+        .then(pl.col("new_value"))
+        .otherwise(pl.col("restated_value"))
+        .alias("restated_value"),
+        pl.when(edited & shows_restated)
+        .then(pl.coalesce("restated_filing_id", "filing_id"))
+        .otherwise(pl.col("restated_filing_id"))
+        .alias("restated_filing_id"),
+        pl.when(edited & ~shows_restated)
+        .then(pl.col("new_value"))
+        .otherwise(pl.col("original_value"))
+        .alias("original_value"),
+        pl.when(edited & picks_restated)
+        .then(pl.coalesce("restated_filing_id", "filing_id"))
+        .otherwise(pl.col("filing_id"))
+        .alias("filing_id"),
+    ]
+
+
 def _added_rows(
-    frame: pl.DataFrame, adds: pl.DataFrame, granularity: str
+    frame: pl.DataFrame, adds: pl.DataFrame, granularity: str, restated: pl.DataFrame
 ) -> pl.DataFrame:
     """New members, each copied from a sibling or from the undimensioned line."""
     adds = adds.join(frame.select(KEY), on=KEY, how="anti")
@@ -67,7 +140,7 @@ def _added_rows(
     pairs = (
         adds.select(*KEY, pl.col("value").alias("new_value"))
         .join(
-            sources.drop("value"),
+            sources.rename({"value": "source_value"}),
             on=["company_id", "statement", "normalized_label", "period_end"],
         )
         .filter(
@@ -85,7 +158,22 @@ def _added_rows(
             ordering.asc(ordering.by_text("source_member")),
         ],
     )
-    return best.with_columns(
+    # The new member is on the basis shown that period, and only on that one.
+    on_one_basis = []
+    if "original_value" in frame.columns:
+        best = best.join(restated, on=PERIOD, how="left")
+        shows_restated = pl.col("_line_restated").fill_null(False)
+        on_one_basis = [
+            pl.when(shows_restated).then(pl.col("new_value")).alias("restated_value"),
+            pl.when(~shows_restated).then(pl.col("new_value")).alias("original_value"),
+            pl.when(shows_restated)
+            .then(pl.coalesce("restated_filing_id", "filing_id"))
+            .alias("restated_filing_id"),
+            pl.when(~shows_restated)
+            .then(pl.col("original_filing_id"))
+            .alias("original_filing_id"),
+        ]
+    return best.with_columns(on_one_basis).with_columns(
         abs_hash_expr(
             "financial-rewrite",
             granularity,

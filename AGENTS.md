@@ -288,8 +288,8 @@ rerun one stage after a code change without recomputing the rest.
 | `dimension_normalization` | [dimension_normalization.py](filings/refresh/stages/dimension_normalization.py) | `dimension_normalization` | Infers canonical axis and member labels, then applies dimension overrides |
 | `facts_normalized` | [facts_normalized/](filings/refresh/stages/facts_normalized/) | `financial_facts_normalized` | Joins all layers, resolves hierarchy, creates synthetic rows, rolls up, deduplicates |
 | `dimension_breakdowns` | [dimension_breakdowns/](filings/refresh/stages/dimension_breakdowns/) | `dimension_breakdowns` | Infers which sets of members add up to another member or to the undimensioned line, then applies breakdown overrides |
-| `quarterly_financials` | [quarterly/](filings/refresh/stages/quarterly/) | `quarterly_financials` | Converts YTD to discrete quarters and derives missing quarters |
-| `yearly_financials` | [yearly.py](filings/refresh/stages/yearly.py) | `yearly_financials` | Annual presentation layer from 10-K facts |
+| `quarterly_financials` | [quarterly/](filings/refresh/stages/quarterly/) | `quarterly_financials` | Converts YTD to discrete quarters and derives missing quarters, restated and as filed |
+| `yearly_financials` | [yearly.py](filings/refresh/stages/yearly.py) | `yearly_financials` | Annual presentation layer from 10-K facts, with the next annual report's reprint of each figure |
 
 Rules shared by several stages (override precedence, the two conflict rules,
 rounding tolerances, unit canonicalisation, hashed row ids, sort order and
@@ -462,21 +462,35 @@ member). A YTD with no earlier quarter in the series is not a quarter and is
 left out of the quarterly table, unless the next year's filing reports that
 missing period as a comparative. That comparative is added as a
 `comparative_backfill` prior period, so the opening YTD reduces to one
-quarter, and the backfill row is filtered out of the result. When the year's own
-first three quarters overshoot its 10-K by more than 5% and the next year's
-quarterly comparatives still fit under that 10-K, those comparatives replace
-the three quarters and Q4 is the 10-K minus them. Other undimensioned income
-statement lines of that year follow when the next year's annual comparative
-still equals this 10-K, so a subtotal stays on the same basis. Its members
+quarter, and the backfill row is filtered out of the result. A year's
+undimensioned income statement line moves onto the next year's quarterly
+comparatives when they still fit under its 10-K (the 10-K less them keeps its
+sign), and either its own first three quarters overshoot the 10-K by more
+than 5%, or the next year's 10-K reprinted the year unchanged while the next
+year's 10-Qs reprinted the quarters otherwise. The 10-K then already stood on
+the comparatives' basis, and the year less its own quarters would mix two:
+Uber's Q4 2020 revenue came out at 2,226 (11,139 less nine months of
+8,913) against the 3,165 it reported; Alphabet's Q4 2012 revenue and
+Meta's Q4 2016 net income likewise. The comparatives
+replace the three quarters and Q4 is the 10-K minus them. Its members
 follow axis by axis: a moved quarter takes the members next year's 10-Q
-reprinted for it when they, or a stored breakdown of them, add up to the
-restated quarter, and Q4 is the 10-K's members less those three quarters
+reprinted for it when they, a stored breakdown of them, or a breakdown
+plus members printed beside it that later years dropped (Uber's All Other
+revenue beside Mobility, Delivery and Freight) add up to the restated
+quarter, and Q4 is the 10-K's members less those three restated quarters,
+never less the 10-Q's nine months on the old basis
 (S&P Global's 2012 segments without McGraw-Hill Education, Netflix's 2018
 costs by product; `with_restated_members` in
 [restatement.py](filings/refresh/stages/quarterly/restatement.py)). A quarter
-whose reprint does not add up keeps its filed members. Per-share
-amounts and share counts stay on the filed quarters. A reversal smaller than
-5%, or comparatives that overshoot the same way, stays as filed. Q4 is otherwise the annual
+whose reprint does not add up keeps its filed members. A reprint that carves
+members out of one the 10-K prints (Uber's 2021 10-Qs taking France and
+Australia out of All other countries) leaves that member's Q4 wrong; a
+`financial-rewrites.csv` row sets it. Per-share
+amounts and share counts stay on the filed quarters. Moving a year trades the
+release's Q4 for one consistent with the restated quarters: Tesla's Q4 2024
+net income is 2,128, the 10-K less the 2025 10-Qs' restated nine months,
+where the release printed 2,317, which stays as its `original_value`. Q4 is
+otherwise the annual
 figure of that same member minus the nine-month YTD on the quarter before the
 10-K. A later filing can recast the year under new members, so every member's
 Q4 on one axis comes from the same 10-K, including rows dedup ranked lower: an
@@ -525,6 +539,39 @@ members is dropped (`without_summed_per_share` in
 [rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
 line that only has class members, so Visa's EPS by share class read 6.10
 (A + B + C) and Alphabet's 2016 EPS four times its 6.02.
+
+**Original and restated.** `quarterly_financials` and `yearly_financials`
+hold each figure on two bases. `value` is the one shown. `original_value` is
+what the period's own filings give: the 10-Q's quarter, the 10-K's year, and
+for a Q4 the 10-K less the quarters as filed. `restated_value` is a later
+filing's figure for the period where it differs: next year's 10-Q for a
+quarter, the next annual report for a year. A reprint within 0.1% of the
+figure filed, or the same amount with the other sign, restates nothing.
+`original_filing_id` and `restated_filing_id` name the two filings, and
+`filing_id` the one `value` came from. A quarter shows the restated figure
+only in a year that moved, as above; the quarterly stage derives the table
+twice, restated and as filed, and merges the two row by row (`on_both_bases`
+in [quarterly/](filings/refresh/stages/quarterly/__init__.py)). Uber's first
+quarter of 2020 is 3,248 with 3,543 as its original, and its Q4 3,165 with
+2,226. A quarter next year's 10-Q printed otherwise in a year that did not
+move stays as filed, with the later figure beside it. A member the
+restatement dropped (one next year's 10-Qs no longer print) keeps a row with
+its original value and no `value`, so a reader of the table skips a
+non-abstract row whose `value` is null. A year always shows the figure
+filed, and keeps the next annual report's reprint in `restated_value`:
+showing it would need the year's quarters to follow, and the restated year
+less next year's 10-Q comparatives matched the fourth quarter a later
+release reprinted in only 6 of 15 cases checked, because the next 10-K is
+often on a later basis than the next 10-Qs. The FY2020 10-K took Uber's 2019
+revenue from 14,147 to 13,000 while the 2020 10-Qs reprinted 2019's quarters
+unchanged. A `financial-rewrites.csv` row edits the basis shown and leaves
+the other; a member is on the restated basis wherever its line shows a
+restated figure that period, and a `set` to the row's `restated_value`
+shows that later print and keeps the figure filed. `GET /financials` serves `original_value`, `restated_value` and
+`basis` with each value, and `basis=original` returns every period as
+filed. The KPI tables read the lines as filed (below). The full account,
+with what each combination of the three values means and how to check a
+company, is in [docs/restatements.md](docs/restatements.md).
 
 ## Override cookbook
 
@@ -1046,7 +1093,17 @@ comparable across companies. Where a table prints one (Netflix's churn to
 **The statement tables come first.** A KPI whose catalog row names a
 `statement` and a `statement_label` is that line of `quarterly_financials`
 and `yearly_financials`, undimensioned: revenue, operating income, net
-income, diluted EPS and operating cash flow. A percent KPI bound to a line
+income, diluted EPS and operating cash flow. The line is read as filed
+(`original_value`): a KPI is the figure first printed, so a year the
+statement tables show restated keeps its 10-Qs' quarters here, and its
+fourth quarter is the 10-K less those (Tesla's Q4 2024 net income is the
+2,317 its release printed, Uber's first quarter of 2020 the 3,543). A year
+whose 10-K stands on another basis than its 10-Qs has no fourth quarter as
+filed: where a bound line's three quarters as filed exceed its 10-K by more
+than 5%, every line of that year is read as the tables show it, restated,
+and its quarters quote "as restated" (S&P Global's 2012, whose 10-K left
+out McGraw-Hill Education; `_years_off_their_quarters`). A
+percent KPI bound to a line
 is that line's share of the revenue KPI's line: gross and operating margin.
 The binding names the statement because labels repeat across statements:
 Moody's and Costco print "Net Income" on the Cash Flow Statement too. Net

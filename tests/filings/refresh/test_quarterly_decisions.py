@@ -18,7 +18,11 @@ from filings.refresh.stages.quarterly.q4 import (
     rank_annual_filings,
     rebased_filings,
 )
-from filings.refresh.stages.quarterly.restatement import YearBasis, moved_years
+from filings.refresh.stages.quarterly.restatement import (
+    YearBasis,
+    moved_years,
+    reprint_adds_up,
+)
 from filings.refresh.stages.quarterly.ytd import (
     Amount,
     Opening,
@@ -168,8 +172,14 @@ def test_overshooting_quarters_move_and_a_reprinted_line_follows() -> None:
     assert [y.line[2] for y in moved] == ["Revenue", "Cost"]
 
 
-def test_nothing_follows_without_an_overshooting_line() -> None:
-    assert moved_years([year("Cost", 600, 450, 420, next_annual=D(600))]) == []
+def test_a_10k_on_next_year_s_basis_moves_its_quarters() -> None:
+    # Uber's 2020 revenue: the 2021 10-K reprints the year as filed, the 2021
+    # 10-Qs reprint the quarters lower, so Q4 is the 10-K less those.
+    revenue = year("Revenue", 11139, 8913, 7974, next_annual=D(11139))
+    assert moved_years([revenue]) == [revenue]
+    # Restated by next year's 10-K too: the comparatives are on a basis the
+    # 10-K is not.
+    assert moved_years([year("Cost", 600, 450, 420, next_annual=D(610))]) == []
 
 
 def test_comparatives_that_reverse_the_year_do_not_move_it() -> None:
@@ -268,3 +278,35 @@ def test_only_the_first_ranked_10k_uses_nine_months_without_quarters() -> None:
     nines = nine_month_filing(5, date(2024, 11, 1), {"C": 35, "D": 60})
     sources = [Q4Source(first, 1, nines), Q4Source(second, 2, nines)]
     assert list(member_q4(sources, {})) == [(100, D(35))]
+
+
+def test_a_member_s_restated_quarters_outrank_the_10q_s_nine_months() -> None:
+    """Uber's 2020 US and Canada revenue: the quarters moved onto the 2021
+    10-Qs' reprint, so Q4 is the 10-K less those, not less the nine months
+    the 2020 10-Q filed on the old basis."""
+    annual = annual_filing(10, date(2021, 3, 1), {"US&CAN": 6611})
+    filed = nine_month_filing(5, date(2020, 11, 6), {"US&CAN": 5066})
+    sources = [Q4Source(annual, 1, filed)]
+    restated = {"US&CAN": FirstThree(D(4798), date(2020, 11, 6), restated=True)}
+    assert list(member_q4(sources, restated)) == [(100, D(4798))]
+    as_filed = {"US&CAN": FirstThree(D(5066), date(2020, 11, 6))}
+    assert list(member_q4(sources, as_filed)) == [(100, D(5066))]
+
+
+def test_a_known_split_adds_up_with_a_member_printed_beside_it() -> None:
+    """Uber's 2021 10-Q reprint of Q1 2020: the split inferred from 2022 on
+    lacks All Other revenue, and a fee split sits on the same axis."""
+    reprint = {
+        "Mobility": D(2467),
+        "Delivery": D(527),
+        "Freight": D(199),
+        "All Other revenue": D(55),
+        "Connection Services Fees": D(149),
+        "Delivery Fees": D(1),
+    }
+    split = [["Delivery", "Freight", "Mobility"]]
+    assert reprint_adds_up(reprint, D(3248), split)
+    # Without a known split to start from, no subset is searched.
+    assert not reprint_adds_up(reprint, D(3248), [])
+    # The extra members must close the gap, not just exist.
+    assert not reprint_adds_up(reprint, D(3300), split)

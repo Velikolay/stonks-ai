@@ -5,10 +5,14 @@ writes ``quarterly_financials``.
 
 1. :mod:`.rows`: 10-K and 10-Q rows tagged with the 10-K closing their year.
 2. :mod:`.ytd`: year-to-date totals reduced to discrete quarters, per series.
-3. :mod:`.restatement`: a year whose quarters overshoot its 10-K moves onto
-   next year's comparatives, per line and year, and its members follow onto
-   next year's reprint of them where that adds up.
+3. :mod:`.restatement`: a year whose 10-K stands on next year's basis moves
+   onto next year's comparatives, per line and year, and its members follow
+   onto next year's reprint of them where that adds up.
 4. :mod:`.q4`: Q4 as the 10-K minus Q1-Q3, one 10-K per axis and year.
+
+Steps 3 and 4 run twice when a year moved: once restated, which is the
+table's ``value``, and once as filed, which is ``original_value``
+(:func:`on_both_bases`).
 
 Frames gather and filter the rows and assemble the output. The decisions in
 steps 2-4 walk one series, line or axis-year at a time in plain Python, with
@@ -36,7 +40,8 @@ from .q4 import (
 )
 from .restatement import (
     moved_frame,
-    restated_years,
+    moved_years,
+    paired_years,
     with_restated_members,
     with_restated_values,
 )
@@ -57,7 +62,9 @@ def shown_quarters(restated: pl.DataFrame) -> pl.DataFrame:
     """The 10-Q rows that are quarters, restated where a restatement applies.
 
     An unreduced YTD is not shown; a header always is, so lines have a row
-    to point at. Backfilled comparatives only fed the differencing.
+    to point at. Backfilled comparatives only fed the differencing. A
+    restated quarter names the filing that printed its value; the later
+    figure of a quarter that stays as filed goes out beside it.
     """
     restated_flag = pl.col("restated_value").is_not_null()
     return restated.filter(
@@ -65,10 +72,13 @@ def shown_quarters(restated: pl.DataFrame) -> pl.DataFrame:
         & ~pl.col("is_comparative_backfill")
     ).with_columns(
         pl.coalesce("restated_value", "value").alias("value"),
+        pl.coalesce("restated_filing_id", "filing_id").alias("filing_id"),
         pl.when(restated_flag)
         .then(pl.lit("calculated"))
         .otherwise(pl.col("source_type"))
         .alias("source_type"),
+        pl.col("reprint_value").alias("restated_value"),
+        pl.col("reprint_filing_id").alias("restated_filing_id"),
     )
 
 
@@ -89,6 +99,129 @@ def point_in_time(annual: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+#: What identifies a row of the table: its unique index.
+ROW_KEY = [
+    "company_id",
+    "statement",
+    "concept",
+    "normalized_label",
+    "period_end",
+    "axis",
+    "member",
+]
+#: The columns that hold a row's two bases.
+BASES = [
+    "original_value",
+    "restated_value",
+    "original_filing_id",
+    "restated_filing_id",
+]
+
+
+def _conform(frame: pl.DataFrame) -> pl.DataFrame:
+    """``frame`` as table rows; a basis column it lacks is null."""
+    missing = [
+        pl.lit(None, QUARTERLY_FINANCIALS.schema[c]).alias(c)
+        for c in BASES
+        if c not in frame.columns
+    ]
+    return QUARTERLY_FINANCIALS.conform(frame.with_columns(missing))
+
+
+def presentation(
+    data: CompanyData,
+    quarters: pl.DataFrame,
+    moved: list,
+    annual: pl.DataFrame,
+    tags: pl.DataFrame,
+    trace: bool,
+) -> pl.DataFrame:
+    """The quarterly table on one basis: ``quarters`` and the Q4s they leave."""
+    filings = data.table("filings")
+    normalized = data.table("financial_facts_normalized")
+    keep = data.keep if trace else (lambda _name, frame: frame)
+
+    by_year = quarters_by_year(quarters, filings)
+    by_year_rows = keep("quarters_by_year", by_year_frame(by_year))
+    members = annual_members(normalized, filings)
+    nines = nine_months(
+        normalized, filings, tags, keep("restated_years", moved_frame(moved))
+    )
+    member_rows, sources = dimension_q4(members, nines, by_year)
+    keep("q4_sources", sources_frame(sources))
+
+    frames = [
+        shown_quarters(quarters),
+        point_in_time(annual),
+        member_rows,
+        line_q4(annual, by_year_rows),
+    ]
+    return pl.concat([_conform(f) for f in frames])
+
+
+def on_both_bases(shown: pl.DataFrame, filed: pl.DataFrame) -> pl.DataFrame:
+    """``shown`` with each row's as-filed figure, and the rows only ``filed`` has.
+
+    ``value`` is the figure shown: restated where a year moved onto next
+    year's filings, as filed otherwise. ``original_value`` is the row as the
+    filings of its own year give it, a Q4 being that year's 10-K less its
+    quarters as filed. ``restated_value`` is the later figure wherever it
+    differs, shown or not. A row the restatement dropped (a member next
+    year's 10-Q no longer prints) stays with its original value and no
+    ``value``.
+    """
+    as_filed = filed.filter(~pl.col("is_abstract")).select(
+        *ROW_KEY,
+        pl.col("value").alias("_filed_value"),
+        pl.col("filing_id").alias("_filed_filing_id"),
+    )
+    as_filed = as_filed.unique(subset=ROW_KEY, keep="first", maintain_order=True)
+    joined = shown.join(as_filed, on=ROW_KEY, how="left", nulls_equal=True)
+    moved = (
+        ~pl.col("is_abstract")
+        & pl.col("value").is_not_null()
+        & (
+            pl.col("_filed_value").is_null()
+            | (pl.col("value") != pl.col("_filed_value"))
+        )
+    )
+    both = joined.with_columns(
+        pl.col("_filed_value").alias("original_value"),
+        pl.col("_filed_filing_id").alias("original_filing_id"),
+        pl.when(moved)
+        .then(pl.col("value"))
+        .otherwise(pl.col("restated_value"))
+        .alias("restated_value"),
+        pl.when(moved)
+        .then(pl.col("filing_id"))
+        .otherwise(pl.col("restated_filing_id"))
+        .alias("restated_filing_id"),
+    ).drop("_filed_value", "_filed_filing_id")
+    # A member the restated quarter reprinted at the figure filed is not
+    # restated, so ``value`` is always one of the two bases.
+    same = (pl.col("restated_value") == pl.col("original_value")).fill_null(False)
+    both = both.with_columns(
+        pl.when(~same).then(pl.col("restated_value")).alias("restated_value"),
+        pl.when(~same).then(pl.col("restated_filing_id")).alias("restated_filing_id"),
+    )
+    dropped = (
+        filed.filter(~pl.col("is_abstract") & pl.col("value").is_not_null())
+        .join(shown.select(ROW_KEY), on=ROW_KEY, how="anti", nulls_equal=True)
+        .join(shown.select("id"), on="id", how="anti")
+        .with_columns(
+            pl.col("value").alias("original_value"),
+            pl.col("filing_id").alias("original_filing_id"),
+            pl.lit(None, QUARTERLY_FINANCIALS.schema["value"]).alias("value"),
+            pl.lit(None, QUARTERLY_FINANCIALS.schema["value"]).alias("restated_value"),
+            pl.lit(None, QUARTERLY_FINANCIALS.schema["restated_filing_id"]).alias(
+                "restated_filing_id"
+            ),
+        )
+        .unique(subset=ROW_KEY, keep="first", maintain_order=True)
+    )
+    return pl.concat([both, dropped.select(both.columns)])
+
+
 def run(data: CompanyData) -> pl.DataFrame:
     filings = data.table("filings")
     normalized = data.table("financial_facts_normalized")
@@ -101,30 +234,28 @@ def run(data: CompanyData) -> pl.DataFrame:
     discrete = data.keep(
         "discrete", discrete_quarters(quarters, backfill, ytd_anchors(data), filings)
     )
-    moved = restated_years(quarters, discrete, tagged)
-    moved_years = data.keep("restated_years", moved_frame(moved))
+    reprinted = paired_years(quarters, discrete, tagged)
+    moved = moved_years(reprinted)
     restated = with_restated_members(
-        with_restated_values(discrete, moved),
+        with_restated_values(discrete, moved, reprinted),
         moved,
         normalized,
         filings,
         data.table("dimension_breakdowns"),
     )
-
-    by_year = quarters_by_year(restated, filings)
-    by_year_rows = data.keep("quarters_by_year", by_year_frame(by_year))
-    members = annual_members(normalized, filings)
-    nines = nine_months(normalized, filings, tags, moved_years)
-    member_rows, sources = dimension_q4(members, nines, by_year)
-    data.keep("q4_sources", sources_frame(sources))
-
-    frames = [
-        shown_quarters(restated),
-        point_in_time(annual),
-        member_rows,
-        line_q4(annual, by_year_rows),
-    ]
-    result = pl.concat([QUARTERLY_FINANCIALS.conform(f) for f in frames])
+    shown = presentation(data, restated, moved, annual, tags, trace=True)
+    if moved:
+        filed = presentation(
+            data,
+            with_restated_values(discrete, [], reprinted),
+            [],
+            annual,
+            tags,
+            trace=False,
+        )
+    else:
+        filed = shown
+    result = on_both_bases(shown, filed)
     return apply_rewrites(
         result, data.table("financial_rewrites"), "quarterly", data.company_id
     )

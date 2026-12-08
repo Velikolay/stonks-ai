@@ -18,9 +18,14 @@ S&P Global's second quarter of 2025 is 1,160 less 88, its 1,072 million;
 Palantir's 2022 quarters print only "Net income attributable to common
 stockholders".
 
-A statement row includes a quarter the statement tables calculate (a fourth
-quarter as the year less nine months), except a calculated per-share
-quarter, which is no figure: the release's print of it stands. Each row has
+The lines are read as filed (``original_value``): the statement tables show
+a year that moved onto next year's filings restated, while a KPI is the
+figure first printed. A statement row includes the quarter the statement
+tables calculate as filed (a fourth quarter as the year less the nine months
+its 10-Qs filed), except a calculated per-share quarter, which is no figure:
+the release's print of it stands. A year whose 10-K stands on another basis
+than its 10-Qs has no fourth quarter as filed, and is read as the tables
+show it, restated (:func:`_years_off_their_quarters`). Each row has
 ``source`` ``statement``, ``source_type`` ``calculated`` for a derived
 quarter or a margin, names its filing (``source_url``), and quotes the
 concept, the filing and the value; a margin quotes both lines and the
@@ -35,6 +40,7 @@ from typing import Any
 import polars as pl
 
 from ...inputs import CompanyData
+from ..quarterly.restatement import OVERSHOOT
 
 REVENUE = "revenue"
 NET_INCOME = "net_income"
@@ -75,7 +81,41 @@ SOURCE_RANK = {
 AGREES = 0.02
 
 
-def _lines(data: CompanyData) -> pl.DataFrame:
+def _years_off_their_quarters(quarters: pl.DataFrame, labels: set[str]) -> list:
+    """Fiscal years whose 10-K stands on another basis than their 10-Qs.
+
+    A bound line's three quarters as filed exceed its 10-K by more than the
+    statement tables' overshoot, so the 10-K left out something the 10-Qs
+    held (S&P Global's 2012 without McGraw-Hill Education), and the tables
+    moved the year. Such a year has no fourth quarter as filed, since the
+    10-K less those quarters is no figure for any of its lines, and its
+    quarters as filed do not add up to it either.
+    """
+    filed = quarters.filter(
+        (pl.col("statement") == "Income Statement")
+        & pl.col("normalized_label").is_in(sorted(labels))
+        & pl.col("original_value").is_not_null()
+    )
+    first_three = pl.col("fiscal_quarter") <= 3
+    by_line = filed.group_by(
+        "normalized_label", "concept", "fiscal_year", maintain_order=True
+    ).agg(
+        pl.col("original_value").filter(first_three).sum().alias("nine"),
+        first_three.sum().alias("quarters"),
+        pl.col("original_value").filter(~first_three).first().alias("fourth"),
+        (~first_three & pl.col("restated_value").is_not_null()).any().alias("moved"),
+    )
+    year = pl.col("nine") + pl.col("fourth")
+    off = by_line.filter(
+        (pl.col("quarters") == 3)
+        & pl.col("moved")
+        & (pl.col("nine") * year > 0)
+        & (pl.col("nine").abs() > year.abs() * OVERSHOOT)
+    )
+    return off["fiscal_year"].unique().to_list()
+
+
+def _lines(data: CompanyData, labels: set[str]) -> pl.DataFrame:
     """Every undimensioned statement line, by period: statement, label,
     concept, value, calculated, filing and period."""
     parts = []
@@ -86,16 +126,34 @@ def _lines(data: CompanyData) -> pl.DataFrame:
         lines = lines.filter((pl.col("axis") == "") & ~pl.col("is_abstract"))
         if "fiscal_quarter" not in lines.columns:
             lines = lines.with_columns(pl.lit(4).alias("fiscal_quarter"))
+        # The line as filed: what the period's own report printed, which is
+        # what its release printed. A restated quarter is a later print. A
+        # year whose 10-K is on another basis than its 10-Qs is read as the
+        # tables show it, so its four quarters stay on the 10-K's basis.
+        filed = pl.col("original_value").is_not_null()
+        if months == 3:
+            off = _years_off_their_quarters(lines, labels)
+            filed = filed & ~pl.col("fiscal_year").is_in(off)
+        derived = (pl.col("source_type") == "calculated").fill_null(False)
         parts.append(
             lines.select(
                 "statement",
                 "normalized_label",
                 "concept",
-                "value",
-                (pl.col("source_type") == "calculated")
-                .fill_null(False)
+                pl.when(filed)
+                .then(pl.col("original_value"))
+                .otherwise(pl.col("value"))
+                .alias("value"),
+                # As filed, only a fourth quarter is derived: the year less
+                # the quarters as filed.
+                pl.when(filed & (months == 3))
+                .then(derived & (pl.col("fiscal_quarter") == 4))
+                .otherwise(derived)
                 .alias("calculated"),
-                "filing_id",
+                pl.when(filed)
+                .then(pl.col("original_filing_id"))
+                .otherwise(pl.col("filing_id"))
+                .alias("filing_id"),
                 "period_end",
                 pl.col("fiscal_year").cast(pl.Int64),
                 pl.col("fiscal_quarter").cast(pl.Int64),
@@ -184,7 +242,10 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
     columns :mod:`.normalized` ranks prints by."""
     if defs.filter(pl.col("statement").is_not_null()).is_empty():
         return pl.DataFrame()
-    lines = _lines(data)
+    bound_labels = set(
+        defs.filter(pl.col("statement").is_not_null())["statement_label"].to_list()
+    )
+    lines = _lines(data, bound_labels)
     if lines.is_empty():
         return pl.DataFrame()
     bound = _bound(lines, defs)

@@ -60,6 +60,12 @@ async def _convert_groups_to_usd(metric_groups: Dict[tuple, Dict[str, Any]]) -> 
         unit, amounts = converted
         group["unit"] = unit
         for value, amount in zip(group["values"], amounts):
+            # The other basis converts at the same rate as the value shown.
+            rate = amount / value.value if value.value else None
+            for other in ("original_value", "restated_value"):
+                filed = getattr(value, other)
+                if filed is not None:
+                    setattr(value, other, filed * rate if rate is not None else None)
             value.value = amount
 
 
@@ -187,6 +193,11 @@ class FinancialMetricValue(BaseModel):
     """Model for individual financial metric values."""
 
     value: float
+    # The figure the period's own filing gave, and the one a later filing
+    # reprinted where it differs. ``basis`` says which of the two ``value`` is.
+    original_value: Optional[float] = None
+    restated_value: Optional[float] = None
+    basis: Optional[str] = None
     period_end: str
     label: Optional[str] = None
     fiscal_year: Optional[int] = None
@@ -264,6 +275,14 @@ async def get_financials(
         False, description="Include the series breakdowns in the response"
     ),
     short: bool = Query(False, description="Return minimal response"),
+    basis: str = Query(
+        "restated",
+        description=(
+            "'restated' (default): each period as the tables show it, restated "
+            "where it moved onto the next year's filings. 'original': each "
+            "period as its own filings gave it."
+        ),
+    ),
     debug: bool = Query(
         False, description="Include extra debug fields in the response"
     ),
@@ -290,6 +309,11 @@ async def get_financials(
     if fiscal_quarter_end is not None and not (1 <= fiscal_quarter_end <= 4):
         raise HTTPException(
             status_code=400, detail="fiscal_quarter_end must be between 1 and 4"
+        )
+
+    if basis not in ["restated", "original"]:
+        raise HTTPException(
+            status_code=400, detail="basis must be either 'restated' or 'original'"
         )
 
     # Validate that quarterly parameters are only used with quarterly granularity
@@ -346,8 +370,13 @@ async def get_financials(
                 filter_params
             )
 
+        def shown(fact: Any) -> Any:
+            if basis == "original":
+                return getattr(fact, "original_value", None)
+            return fact.value
+
         metric_rows = [
-            fact for fact in rows if not fact.is_abstract and fact.value is not None
+            fact for fact in rows if not fact.is_abstract and shown(fact) is not None
         ]
         abstracts_map, abstract_concepts_map = _resolve_abstract_hierarchies(
             all_rows=rows,
@@ -366,7 +395,7 @@ async def get_financials(
             )
             reported_members = (
                 await filings_db.dimension_breakdowns.get_reported_members(
-                    company.id, financials_table
+                    company.id, financials_table, basis
                 )
             )
 
@@ -414,9 +443,27 @@ async def get_financials(
             # Create the value object
             period_end_str = metric.period_end.isoformat() if metric.period_end else ""
 
+            amount = shown(metric)
+            original = getattr(metric, "original_value", None)
+            restated = getattr(metric, "restated_value", None)
+            # A minimal response carries the two bases only where they differ.
+            both = restated is not None or not short
             value_obj = FinancialMetricValue(
                 label=metric.label if not short else None,
-                value=float(metric.value),
+                value=float(amount),
+                original_value=(
+                    float(original) if both and original is not None else None
+                ),
+                restated_value=float(restated) if restated is not None else None,
+                basis=(
+                    None
+                    if not both
+                    else (
+                        "restated"
+                        if restated is not None and amount == restated
+                        else "original"
+                    )
+                ),
                 fiscal_year=metric.fiscal_year if not short else None,
                 fiscal_quarter=(
                     getattr(metric, "fiscal_quarter", None) if not short else None

@@ -28,6 +28,15 @@ repeating-Q4 query when triageing — one-off seasonality is common; a repeat is
 usually a systematic YTD or calculated-Q4 bug. Confirm in the filing before
 overriding.
 
+A quarter that differs from the figure the company's release printed is not
+a defect by itself: both tables keep each figure as filed and as a later
+filing reprinted it (`original_value`, `restated_value`), and a quarter
+shows the restated one where its year moved onto next year's 10-Qs. Compare
+the two columns before fixing anything. A Q4 that is wrong on both bases is
+usually a 10-K on another basis than its 10-Qs whose year did not move;
+[docs/restatements.md](../../../../docs/restatements.md) lists which years
+move and why the rest stay as filed.
+
 `12` is the Balance Sheet shape check. `05` only verifies each parent against its
 *direct* children, so a synthetic Non-current Assets bucket that never attaches
 to Total Assets can look fine in `05` while the BS is still wrong. `12` asserts

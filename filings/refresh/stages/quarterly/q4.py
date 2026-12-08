@@ -74,6 +74,9 @@ class FirstThree:
     #: When the quarters were filed. A backfilled comparative was printed a
     #: year later, so it does not count.
     filed: Optional[date]
+    #: All three quarters moved onto next year's reprint (:mod:`.restatement`):
+    #: no 10-Q's nine months are on their basis.
+    restated: bool = False
 
 
 def first_three_quarters(quarters: Sequence[Quarter]) -> FirstThree:
@@ -90,7 +93,7 @@ def first_three_quarters(quarters: Sequence[Quarter]) -> FirstThree:
     )
     restated = [q.restated_value for q in quarters if q.restated_value is not None]
     if len(restated) == 3:
-        return FirstThree(sum(restated, Decimal(0)), filed)
+        return FirstThree(sum(restated, Decimal(0)), filed, restated=True)
 
     shown = [q for q in quarters if not q.drop_ytd]
     numbers = {q.fiscal_quarter for q in shown if q.fiscal_quarter is not None}
@@ -524,7 +527,10 @@ def member_q4(
             nine = None
             if source.nine_months is not None:
                 nine = source.nine_months.values.get(row.member, [None])[0]
-            subtract = nine if nine is not None else first_three
+            # Restated quarters are the year's basis; a 10-Q's nine months
+            # were filed on the old one (Uber's 2020 regions).
+            restated = q is not None and q.restated
+            subtract = nine if nine is not None and not restated else first_three
             if subtract is None or not row.is_flow:
                 continue
             if first_three is None and source.rank != 1:
