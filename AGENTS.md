@@ -585,7 +585,25 @@ subtraction only within 2 cents or 3% of it, whichever is wider. Against
 154 printed fourth quarters that matched 121 to the cent where the
 subtraction matched 82, and 142 within a cent against 131; against the 38
 earnings releases printed, 35 against 21. The bounds won in 11 of 13 folds
-with each company held out. An
+with each company held out.
+
+Where the year's own 10-K tagged its fourth quarter, that figure is Q4
+instead, with `source_type` `10-K` ([quarterly/tagged.py](filings/refresh/stages/quarterly/tagged.py)).
+10-Ks printed each quarter of the year until fiscal years ending in 2021,
+and their XBRL tags the three months to the year's end. It is read from
+EDGAR's company facts of that 10-K (`make documents-ingest SOURCES=xbrl`),
+and only that 10-K counts: a later one reprints the quarter on its own
+share count (Mastercard's FY2013 10-K, after its 10-for-1 split). The
+derivations cannot reach some of those figures: Mastercard's Q4 2011
+earned 19 million, 0.15 a share, where the year less nine months gave 20
+million, and Broadcom's fiscal 2015 Q4 divided by a diluted count its
+convertible notes raised to 288 million (1.49, where both derivations
+gave 1.55). A filer can tag its quarterly table on the wrong dates
+(Amazon's FY2012 10-K gives 2012's quarters 2011's figures, a Q4 of 0.38
+against the 0.21 it earned), so the tagged figure stands only within 10
+cents or 10% of the derived one; of 491, every other one was within 5%.
+Only per-share lines take it; elsewhere the 10-K's quarter and the year
+less nine months differ by rounding only. An
 undimensioned per-share amount that equals the sum of two or more of its own
 share-class members is dropped (`without_summed_per_share` in
 [rules/facts.py](filings/refresh/rules/facts.py)): edgartools totals a face
@@ -1187,7 +1205,7 @@ Each print of a slot ranks by its `source`: `statement`, then
 document type `xbrl`), then `table` (a document's table cell), then
 `extracted` (prose), so wherever the statement tables hold a figure it is
 the value. Two exceptions: a calculated per-share quarter is no figure and
-is not used, and a calculated quarter that every document print of the slot
+is not used (a Q4 the year's 10-K tagged is reported, and is), and a calculated quarter that every document print of the slot
 contradicts (none within 2%) ranks after the tables, since a fourth quarter
 as a restated year less nine months filed on the old basis is wrong
 (Apple's fiscal 2009 10-K/A: 16.2 billion against the 9.9 printed). Without
