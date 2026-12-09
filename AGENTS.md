@@ -183,7 +183,9 @@ de-SPAC with `--override` once.
 EDGAR only carries XBRL from roughly 2009 onward, so "everything available" means
 everything tagged, not the company's entire filing history. Confirm what actually
 landed with `sql/diagnostics/01_coverage.sql`, which lists filings per fiscal year
-and flags missing 10-K years.
+and flags missing 10-K years. The refresh adds the year before the first 10-K,
+and the quarters before the first 10-Q where they add up, from those filings'
+comparatives (see Prior periods under [Stage reference](#stage-reference)).
 
 The script is sequential with a delay between loads, because edgartools performs
 blocking HTTP calls. A failure on one ticker is logged and the run continues; the
@@ -444,6 +446,97 @@ kept one (`with_parents_on_kept_twins` in
 presentation layer, this is usually why — check `financial_facts_normalized`
 before assuming ingestion dropped it.
 
+**Prior periods.** A company's first filings print the year before as
+comparatives: the first 10-K the prior fiscal year on every statement, each
+10-Q the same quarter a year back. A period before the company's first
+filing, printed exactly a year back, gets a prior filing
+([prior_periods.py](filings/refresh/rules/prior_periods.py)): id is the
+source filing's id negated, fiscal year one before the source's, and its rows
+are copies of the source's face rows carrying `comparative_value`, with the
+tree copied, plus the source's own dimension columns for that period. Each
+period has one source, the amendment first where it prints the period about
+as fully as the filing it amends (90% of its facts), so Apple's FY2008 comes
+from its restating FY2009 10-K/A while an amendment that reprints one
+statement is no source for the others. A prior filing never closes a year:
+the tagged Q4 EPS reads the year's own 10-K only. Copies keep their source's overrides, chain size and
+tie-break, so a label clash keeps the same winner and no later period
+changes. Yearly gains the first 10-K's prior year (Microsoft's FY2009, Uber's
+2018). Quarterly is stricter, because a prior quarter was printed a year
+after the quarters beside it and may be on another basis:
+
+- A prior quarter is kept only when its year adds up: at every quarter
+  printed beside its year to date, the earlier quarters, prior ones
+  included, must total that YTD minus the quarter within rounding, or the
+  prior ones are hidden. An earlier year to date stands for the quarters it
+  covers: a third quarter checks a Q1 reprint against the six months filed
+  beside the second, not against a second quarter alone (`on_own_basis` in
+  [ytd.py](filings/refresh/stages/quarterly/ytd.py)). Amazon's Q1 2010
+  10-Q reprinted 2009's operating expenses with cost of sales inside, 4,645
+  against the 905 its Q2 2009 10-Q implies. A lone prior quarter that passes
+  takes the exact difference, so a reprint in millions keeps the year's
+  digits (Mastercard's Q1 2009 investment income, 17,401 not 17,000).
+- Per-share amounts and share counts are hidden where the year's filings
+  straddle a split in `stock-splits.csv`, which puts the reprint on another
+  share count than the quarters beside it, and kept as printed otherwise
+  (Visa's fiscal 2009 first and second quarters, beside a third quarter
+  filed on the same count).
+- A year whose net income misses its checkpoint with every quarter there
+  (`contradicted_years`) has its reprints on another basis. There a line
+  keeps its prior quarters only when its own figures confirm them: a
+  checkpoint adds up, or next year reprinted the amounts the year filed at
+  the values filed (Apple's fiscal 2009 operating cash flow, nine months
+  of 7,049 million either way). Otherwise it keeps none, and the quarter
+  after them does not subtract them: per-share amounts (Apple's fiscal
+  2010 10-Qs reprinted fiscal 2009's first quarter at 2.50 diluted,
+  restated, where Apple filed 1.78) and year-to-date lines such as the
+  cash flow statement's net income (Apple's fiscal 2009 nine months as
+  filed, 4,039, less the half year restated, 3,875, gave a third quarter
+  of 164 against the 1,229 filed) and depreciation (506 filed, 531
+  reprinted). Net income counts as `NetIncomeLoss` or `ProfitLoss` only:
+  income allocated to participating securities does not add up (Meta's
+  2012). Share counts and balances keep their reprints.
+- A prior year whose 10-K source restated it (a 10-K and its 10-K/A print it
+  differently) keeps no quarter printed before the restatement.
+- Every quarter before the first filing must reach the series' first own
+  quarter without a missing fiscal quarter (`attached_early_quarters`). So no
+  series gains a gap. Each line is judged on its own: Amazon's Q1 2010
+  10-Q, the only print of Q1 2009, has no gross profit line, so gross
+  profit's 2008 quarters stand apart while revenue's run on, and their
+  pointer at the missing subtotal is cleared. A Q2-first filer's prior year
+  starts at Q3: no XBRL filing dates its Q1, so its Q2 cannot be checked
+  against the nine months (Alphabet's 2008). Its balance sheet gains
+  nothing, since no 10-Q prints the prior Q1. A Q1-first filer gains the
+  whole year (Microsoft's fiscal 2009, Costco's).
+
+A prior period is a reprint, never a figure as filed: no filing of its own
+printed it. Its rows carry the figure in `value` and `restated_value`, the
+source filing in `filing_id` and `restated_filing_id`, and no
+`original_value` (`as_reprints` in
+[prior_periods.py](filings/refresh/rules/prior_periods.py)), so
+`basis=original` leaves the period out. A fourth quarter calculated from
+three prior quarters is a reprint too. The KPI tables read lines as filed
+but take a reprint where no document prints the slot, ranked after every
+other print (source rank `reprint`), and quote it "as reprinted in" its
+filing: Visa's fiscal 2008 diluted EPS of 0.96. The KPI periods are derived
+from the prints as filed first, and a reprint only fills a quarter or year
+they leave empty, so it never replaces a derived quarter or breaks a total
+from a split, and a year from the prints as filed sums only quarters as
+filed (Walmart's fiscal 2009 third quarter keeps the 98,642 million
+its release printed, not the restated 98,345).
+
+The API sends a breakdown's `fiscal_years` from the first annual report on
+(`filed_years` in [dimension_breakdowns.py](filings/db/dimension_breakdowns.py)),
+because the chart dates a split by its first year: Apple's regional
+segments reach FY2008 through the FY2009 10-K's comparative while its U.S.,
+China and other countries split starts in FY2009, and counting FY2008 made
+the regions an earlier presentation drawn inside that view.
+
+Only the comparative a filing stores is available: a face line the first
+10-K prints for the prior year alone (AMD's 2009 GLOBALFOUNDRIES financing,
+Tesla's 2010 `PaymentsToAcquireAssetsInvestingActivities`) is not stored,
+so that prior year's parent misses it in `05`. A second year back would need
+the parser to keep the first 10-K's third column on face rows.
+
 **Quarterly derivation.** A `YTD` fact becomes a discrete quarter by subtracting
 the previous quarter when that quarter ended 80 to 100 days earlier, or that
 quarter's year-to-date total when it was published beside it. A statement
@@ -511,7 +604,10 @@ later 10-K's members. Microsoft's fiscal 2023 10-K split Dynamics out of Office
 and Other, so subtracting the old quarters gave Other a Q4 of -3,924. The nine months come from the 10-Q a year later when the
 first 10-K after it prints the year as this 10-K did and all its members on that
 axis are the 10-K's, and its comparative nine-month line equals the year's own
-(Alphabet's 2013 10-Qs reprinted 2012 without Motorola's home business). Before
+(Alphabet's 2013 10-Qs reprinted 2012 without Motorola's home business), unless
+it prints every member within its rounding of the year's own 10-Q: NVIDIA's
+fiscal 2016 10-Qs reprinted fiscal 2015's segments in millions, and the own
+thousands keep them adding up to the line. Before
 any later 10-K exists, a 10-K that reprinted an earlier year on the axis at
 other values counts as that basis: Broadcom's fiscal 2025 10-K moved revenue
 from subscriptions and services to products, and its fiscal 2026 third-quarter
@@ -647,7 +743,9 @@ what the period's own filings give: the 10-Q's quarter, the 10-K's year, and
 for a Q4 the 10-K less the quarters as filed. `restated_value` is a later
 filing's figure for the period where it differs: next year's 10-Q for a
 quarter, the next annual report for a year. A reprint within 0.1% of the
-figure filed, or the same amount with the other sign, restates nothing.
+figure filed, or within its own rounding (a quarter filed in thousands
+reprinted in millions), or the same amount with the other sign, restates
+nothing.
 `original_filing_id` and `restated_filing_id` name the two filings, and
 `filing_id` the one `value` came from. A quarter shows the restated figure
 only in a year that moved, as above; the quarterly stage derives the table
@@ -1226,8 +1324,9 @@ and the model's checks.
 Each print of a slot ranks by its `source`: `statement`, then
 `company_facts` (the facts a 10-Q or 10-K tagged, EDGAR's company facts,
 document type `xbrl`), then `table` (a document's table cell), then
-`extracted` (prose), so wherever the statement tables hold a figure it is
-the value. Two exceptions: a calculated per-share quarter is no figure and
+`extracted` (prose), then `reprint` (a statement figure of a prior period,
+printed only as a later filing's comparative), so wherever the statement
+tables hold a figure as filed it is the value. Two exceptions: a calculated per-share quarter is no figure and
 is not used (a Q4 the year's 10-K tagged is reported, and is), and a calculated quarter that every document print of the slot
 contradicts (none within 2%) ranks after the tables, since a fourth quarter
 as a restated year less nine months filed on the old basis is wrong

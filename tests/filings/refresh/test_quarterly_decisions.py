@@ -55,6 +55,7 @@ def amount(row: int, end: date, period: str, value: int, **extra: Any) -> Amount
         annual_period_end=FY,
         is_non_additive=False,
         is_per_share=False,
+        is_prior=False,
     )
     fields.update(extra)
     return Amount(**fields)
@@ -118,6 +119,7 @@ def quarter(fq: int, value: Optional[int], **extra: Any) -> Quarter:
         member_year=(*SERIES, 10),
         filing_date=date(2023, 1, 1),
         is_comparative_backfill=False,
+        is_prior=False,
         fiscal_quarter=fq,
         value=None if value is None else D(value),
         restated_value=None,
@@ -197,6 +199,31 @@ def test_a_10k_on_next_year_s_basis_moves_its_quarters() -> None:
 
 def test_comparatives_that_reverse_the_year_do_not_move_it() -> None:
     assert moved_years([year("Revenue", 1000, 1100, 1200)]) == []
+
+
+def test_comparatives_rounded_coarser_restate_nothing() -> None:
+    # NVIDIA's fiscal 2015 operating income: three quarters filed in
+    # thousands (527.853 million), reprinted in millions (527). The 0.853
+    # million apart is past 0.1% of the year, but within the comparatives'
+    # rounding of half a million each.
+    rounded = year(
+        "Operating Income",
+        759_123_000,
+        527_853_000,
+        527_000_000,
+        next_annual=D(759_123_000),
+        rounding=D(1_500_000),
+    )
+    assert moved_years([rounded]) == []
+    restated = year(
+        "Operating Income",
+        759_123_000,
+        527_853_000,
+        520_000_000,
+        next_annual=D(759_123_000),
+        rounding=D(1_500_000),
+    )
+    assert moved_years([restated]) == [restated]
 
 
 # --- Choosing the 10-K for Q4 -----------------------------------------------
@@ -323,3 +350,15 @@ def test_a_known_split_adds_up_with_a_member_printed_beside_it() -> None:
     assert not reprint_adds_up(reprint, D(3248), [])
     # The extra members must close the gap, not just exist.
     assert not reprint_adds_up(reprint, D(3300), split)
+
+
+def test_a_reprint_that_only_rerounds_the_nine_months_is_not_a_new_split() -> None:
+    """NVIDIA's fiscal 2016 third-quarter 10-Q reprinted fiscal 2015's
+    segments in millions; the year's own thousands stay."""
+    annual = annual_filing(10, date(2015, 3, 12), {"GPU": 1113350, "Tegra": -254435})
+    own = nine_month_filing(5, date(2014, 11, 20), {"GPU": 770394, "Tegra": -169273})
+    reprint = nine_month_filing(
+        6, date(2015, 11, 19), {"GPU": 770000, "Tegra": -169000}
+    )
+    later = annual_filing(20, date(2016, 3, 17), {"GPU": 1113350, "Tegra": -254435})
+    assert nine_month_source(annual, [annual, later], [own, reprint]) is own

@@ -750,7 +750,10 @@ def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFr
                 pl.col("_calculated").fill_null(False)
                 & ~pl.col("_agrees").fill_null(True)
             )
-            .then(SOURCE_RANK["contradicted"])
+            # Never raises a reprint, which ranks after every document.
+            .then(
+                pl.max_horizontal(pl.lit(SOURCE_RANK["contradicted"]), "_source_rank")
+            )
             .otherwise(pl.col("_source_rank"))
             .alias("_source_rank")
         )

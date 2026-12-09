@@ -122,13 +122,35 @@ LIMIT 50;
 -- draws its years on it where the view does not add up (see Breakdowns in
 -- AGENTS.md). Informational: check that each one is a real older structure
 -- (AMD's Computing and Graphics, NVIDIA's GPU and Tegra), not a split that
--- only stopped adding up.
-WITH sets AS (
+-- only stopped adding up. Like the API (filed_years in
+-- filings/db/dimension_breakdowns.py), a set is dated from the company's
+-- first annual report on: the year before it is only that report's
+-- comparative.
+WITH first_annual AS (
+    SELECT company_id, MIN(fiscal_year) AS first_year
+    FROM core.filings
+    WHERE form_type IN ('10-K', '10-K/A', '20-F', '20-F/A')
+      AND NOT is_shell
+    GROUP BY company_id
+),
+filed AS (
+    SELECT b.company_id, b.statement, b.normalized_label, b.axis, b.members,
+           b.fiscal_years,
+           COALESCE(
+               NULLIF(ARRAY(SELECT y FROM unnest(b.fiscal_years) AS y
+                            WHERE y >= COALESCE(f.first_year, y)
+                            ORDER BY y), '{}'),
+               b.fiscal_years
+           ) AS years
+    FROM derived.dimension_breakdowns b
+    LEFT JOIN first_annual f USING (company_id)
+    WHERE b.parent_member = '' AND cardinality(b.fiscal_years) > 0
+),
+sets AS (
     SELECT company_id, statement, normalized_label, axis, members, fiscal_years,
-           (SELECT MIN(y) FROM unnest(fiscal_years) AS y) AS first_year,
-           (SELECT MAX(y) FROM unnest(fiscal_years) AS y) AS last_year
-    FROM derived.dimension_breakdowns
-    WHERE parent_member = '' AND cardinality(fiscal_years) > 0
+           (SELECT MIN(y) FROM unnest(years) AS y) AS first_year,
+           (SELECT MAX(y) FROM unnest(years) AS y) AS last_year
+    FROM filed
 ),
 latest AS (
     SELECT company_id, statement, normalized_label, axis,

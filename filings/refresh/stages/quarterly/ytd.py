@@ -10,11 +10,22 @@ A series that opens on such a YTD can still start with a quarter: when next
 year's filing prints the missing quarter as a comparative, that comparative
 is added as a backfill row, the opening YTD reduces against it, and the
 backfill itself is not shown.
+
+A prior filing's quarter (see :mod:`...rules.prior_periods`) in the year of
+the company's first 10-Q was printed a year later, possibly on another
+basis than the year's own filings: Amazon's first-quarter 2010 10-Q
+reprinted 2009's operating expenses with cost of sales inside them, 4,645
+against the 905 its second-quarter 10-Q implies. Such a quarter is only
+kept when its year adds up to the year to date printed beside a later
+quarter (:func:`on_own_basis`). Where net income's year does not, the
+reprints of that year stand on another basis, and a line with no check of
+its own (per-share amounts, a year-to-date series) keeps them only where
+next year reprinted its own amounts of the year unchanged.
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Iterator, Optional, Sequence
@@ -24,10 +35,17 @@ import polars as pl
 from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules.ids import abs_hash_expr
 from ...rules.periods import consecutive_quarters
+from ...rules.prior_periods import is_prior_filing
+from ...rules.rounding import reprint_tolerance_of
+from ...rules.splits import splits_before
 from ...rules.units import is_per_share
 from .rows import SERIES, is_non_additive
 
 DECIMAL = pl.Decimal(38, 10)
+#: Net income as a total, which adds up across quarters. Income available to
+#: common stockholders need not (Meta's 2012 income allocated to
+#: participating securities), so its year says nothing of the basis.
+TOTAL_NET_INCOME = ("us-gaap:NetIncomeLoss", "us-gaap:ProfitLoss")
 
 
 # --- Backfilling the quarter before a series opens ---------------------------
@@ -45,16 +63,30 @@ class Opening:
     is_abstract: bool
     has_comparative: bool
     comparative_period_end: Optional[date]
+    is_prior: bool = False
 
 
 def opening_comparative(rows: Sequence[Opening]) -> Optional[tuple[int, int]]:
     """``(opening row, source row)`` when a comparative fills the quarter before.
 
-    The series must open on a YTD. The source is the earliest row whose
-    comparative ended one quarter before that opening.
+    The series must open on a YTD among the company's own filings. The source
+    is the earliest row whose comparative ended one quarter before that
+    opening. A prior filing's quarter already there needs no backfill; one
+    further back does not open the series (Mastercard's 2009 comprehensive
+    income: the first quarter is a prior one, the second-quarter 10-Q left
+    it out, and the nine months still reduce against next year's reprint
+    of the half year).
     """
-    opening = min(rows, key=lambda r: (r.period_end, r.is_abstract, r.id))
+    own = [r for r in rows if not r.is_prior]
+    if not own:
+        return None
+    opening = min(own, key=lambda r: (r.period_end, r.is_abstract, r.id))
     if opening.period != "YTD":
+        return None
+    if any(
+        r.is_prior and consecutive_quarters(opening.period_end, r.period_end)
+        for r in rows
+    ):
         return None
     sources = [
         r
@@ -72,7 +104,8 @@ def opening_comparative(rows: Sequence[Opening]) -> Optional[tuple[int, int]]:
 def comparative_backfill(quarters: pl.DataFrame) -> pl.DataFrame:
     """Backfill rows: the opening row, moved to its source's comparative."""
     rows = numbered(quarters).with_columns(
-        pl.col("comparative_value").is_not_null().alias("has_comparative")
+        pl.col("comparative_value").is_not_null().alias("has_comparative"),
+        is_prior_filing(pl.col("filing_id")).alias("is_prior"),
     )
     by_series = grouped(records(rows, Opening, key=SERIES), lambda r: r.series)
     found = [p for rs in by_series.values() if (p := opening_comparative(rs))]
@@ -131,6 +164,17 @@ class Amount:
     annual_period_end: Optional[date]
     is_non_additive: bool
     is_per_share: bool
+    #: From a prior filing: a comparative printed a year later.
+    is_prior: bool
+    #: Shares per share before every split by its filing's count
+    #: (:func:`...rules.splits.splits_before`): two amounts with the same
+    #: one were filed on the same share count.
+    share_basis: Decimal = Decimal(1)
+    #: Undimensioned net income, whose year shows the reprints' basis.
+    is_net_income: bool = False
+    #: The same period a year back, as this amount's filing printed it.
+    comparative_value: Optional[Decimal] = None
+    comparative_period_end: Optional[date] = None
 
     @property
     def amount_to_subtract(self) -> Optional[Decimal]:
@@ -167,10 +211,223 @@ class Reduced:
     prefer_ytd_anchor: bool
 
 
-def reduce_series(amounts: Sequence[Amount]) -> Iterator[Reduced]:
+@dataclass
+class PriorQuarters:
+    """What :func:`on_own_basis` decided for one series' prior quarters."""
+
+    #: Shown as no quarter.
+    hidden: set[int] = field(default_factory=set)
+    #: A prior quarter's value replaced by the year's exact difference.
+    exact: dict[int, Decimal] = field(default_factory=dict)
+    #: Hidden, and not subtracted by the quarter after it.
+    unlinked: set[int] = field(default_factory=set)
+
+
+def _years(ordered: Sequence[Amount]) -> dict[date, list[Amount]]:
+    """The amounts that belong to a 10-K's year, by that year's end."""
+    return grouped(
+        [a for a in ordered if a.annual_period_end is not None],
+        lambda a: a.annual_period_end,
+    )
+
+
+def _checkpoints(
+    year: Sequence[Amount],
+) -> Iterator[tuple[Amount, Decimal, list[Amount]]]:
+    """Each checkpoint of ``year`` with a prior quarter before it: the
+    published quarter, its YTD less it, and the amounts before it."""
+    for checkpoint in year:
+        before = _before_checkpoint(checkpoint)
+        earlier = [a for a in year if a.period_end < checkpoint.period_end]
+        if before is not None and any(a.is_prior for a in earlier):
+            yield checkpoint, before, earlier
+
+
+def on_own_basis(
+    ordered: Sequence[Amount], off_years: frozenset[date] = frozenset()
+) -> PriorQuarters:
+    """Prior quarters to hide, new values, and the hidden ones not to subtract.
+
+    A prior quarter was printed a year later than the quarters beside it,
+    possibly on another basis. Every published quarter printed beside its
+    year to date is a checkpoint: the year's earlier quarters must total
+    that YTD minus the quarter, within rounding, since Q4 subtracts the
+    nine months the same way. When a checkpoint's earlier quarters include a
+    prior one and are incomplete or do not add up, one side was restated or
+    the line is not additive (Meta's 2012 income allocated to participating
+    securities), neither can be told right, and those prior quarters are
+    hidden. Uber's 2019 third-quarter 10-Q restated 2018's segments: its
+    nine months less the quarter are 448, the first two quarters as the
+    earlier 10-Qs reprinted them 748. A year-to-date series needs no check,
+    since each YTD subtracts the quarters before it.
+
+    Per-share amounts and share counts do not add up. Their prior quarters
+    are hidden where the year's filings straddle a split in
+    ``stock_splits``, which puts the reprints on another share count than
+    the quarters beside them, and kept as printed otherwise: Visa's fiscal
+    2009 first and second quarters, which its fiscal 2010 10-Qs reprint
+    beside a third quarter filed on the same count.
+
+    A year that adds up with a single prior quarter before its last
+    checkpoint gives that quarter the exact difference, so a reprint
+    rounded coarser keeps the year's digits: Mastercard's first-quarter 2010
+    10-Q, in millions, reprinted the 2009 quarter's investment income as
+    17,000 thousand, which its 2009 10-Qs give as 31,031 - 13,630 = 17,401.
+
+    ``off_years`` are the years net income contradicts
+    (:func:`contradicted_years`): their reprints stand on another basis than
+    the year as filed. There a flow keeps its prior quarters only when its
+    own figures confirm them: a checkpoint adds up, or next year reprinted
+    the amounts the year filed at the values filed (Apple's fiscal 2009
+    operating cash flow, nine months of 7,049 million either way). Otherwise
+    it keeps none, and the quarter after them does not subtract them:
+    per-share amounts (Apple's fiscal 2010 10-Qs reprinted
+    fiscal 2009's first quarter at 2.50 diluted, restated, where Apple filed
+    1.78) and year-to-date series (Apple's cash flow statement, whose nine
+    months as filed, 4,039 million, less the first half as restated, 3,875,
+    gave a third quarter of 164 against the 1,229 filed). Share counts and
+    balances keep theirs.
+    """
+    decided = PriorQuarters()
+    hidden, exact, unlinked = decided.hidden, decided.exact, decided.unlinked
+    reprints = _reprints(ordered) if off_years else {}
+    for year_end, year in _years(ordered).items():
+        priors = [a.row_nr for a in year if a.is_prior]
+        if not priors:
+            continue
+        off_basis = year_end in off_years and not _reprinted_as_filed(year, reprints)
+        if any(a.is_per_share or (a.is_non_additive and a.period) for a in year):
+            if len({a.share_basis for a in year}) > 1:
+                hidden.update(priors)
+            elif off_basis and any(a.is_per_share for a in year):
+                hidden.update(priors)
+                unlinked.update(priors)
+            continue
+        checked: set[int] = set()
+        last: Optional[tuple[Decimal, list[Amount]]] = None
+        for checkpoint, before, earlier in _checkpoints(year):
+            if _adds_up(earlier, checkpoint, before):
+                checked.update(a.row_nr for a in earlier if a.is_prior)
+            else:
+                hidden.update(a.row_nr for a in earlier if a.is_prior)
+            last = (before, earlier)
+        if off_basis and not any(a.is_non_additive for a in year):
+            unchecked = {p for p in priors if p not in checked and p not in hidden}
+            hidden.update(unchecked)
+            unlinked.update(unchecked)
+        if last is None:
+            continue
+        before, earlier = last
+        unknown = [a for a in earlier if a.is_prior]
+        if (
+            len(unknown) == 1
+            and unknown[0].row_nr not in hidden
+            # An own year to date after the prior quarter already holds it.
+            and not any(
+                a.period == "YTD" and a.period_end > unknown[0].period_end
+                for a in earlier
+            )
+        ):
+            own = [a for a in earlier if not a.is_prior]
+            exact[unknown[0].row_nr] = before - _total(own)
+    return decided
+
+
+def _reprints(ordered: Sequence[Amount]) -> dict[tuple, list[Decimal]]:
+    """Each period and span a later amount printed as its comparative."""
+    printed = grouped(
+        [a for a in ordered if a.comparative_value is not None],
+        lambda a: (a.comparative_period_end, a.period),
+    )
+    return {k: [a.comparative_value for a in v] for k, v in printed.items()}
+
+
+def _reprinted_as_filed(year: Sequence[Amount], reprints: dict) -> bool:
+    """Next year printed the year's own amounts again, each at the value filed."""
+    pairs = [
+        (a.value, r)
+        for a in year
+        if not a.is_prior and a.value is not None
+        for r in reprints.get((a.period_end, a.period), ())
+    ]
+    return bool(pairs) and all(
+        abs(v - r) <= max(reprint_tolerance_of(r), abs(v) / 1000) for v, r in pairs
+    )
+
+
+def contradicted_years(ordered: Sequence[Amount]) -> set[date]:
+    """Years whose quarters, prior ones among them, are all there and miss a checkpoint.
+
+    A year missing a quarter says nothing of its basis.
+    """
+    return {
+        year_end
+        for year_end, year in _years(ordered).items()
+        for checkpoint, before, earlier in _checkpoints(year)
+        if _complete(earlier, checkpoint) and not _adds_up(earlier, checkpoint, before)
+    }
+
+
+def _before_checkpoint(amount: Amount) -> Optional[Decimal]:
+    """A published quarter's YTD less the quarter: the year's earlier quarters."""
+    if (
+        amount.period != "Q"
+        or amount.anchor_value is None
+        or amount.value is None
+        or amount.fiscal_quarter is None
+    ):
+        return None
+    return amount.anchor_value - amount.value
+
+
+def _complete(earlier: Sequence[Amount], checkpoint: Amount) -> bool:
+    """One quarter with a value for each quarter before the checkpoint."""
+    return (
+        all(a.value is not None for a in earlier)
+        and len({a.fiscal_quarter for a in earlier}) == len(earlier)
+        and len(earlier) == (checkpoint.fiscal_quarter or 0) - 1
+    )
+
+
+def _total(earlier: Sequence[Amount]) -> Decimal:
+    """The year to date that ``earlier`` amounts make, in period order: a
+    year to date replaces the total before it, a quarter adds to it."""
+    total = Decimal(0)
+    for a in sorted(earlier, key=lambda a: a.period_end):
+        if a.value is not None:
+            total = a.value if a.period == "YTD" else total + a.value
+    return total
+
+
+def _adds_up(earlier: Sequence[Amount], checkpoint: Amount, before: Decimal) -> bool:
+    """One amount each before the checkpoint, totalling ``before`` within rounding.
+
+    An own six months stands for its quarters: a Q2 10-Q that tagged only
+    the year to date (61) beside a first quarter reprinted at 30 adds up to
+    the 93 less 32 a third-quarter 10-Q prints.
+    """
+    if not _complete(earlier, checkpoint):
+        return False
+    values = [a.value for a in earlier if a.value is not None]
+    printed = [*values, checkpoint.anchor_value, checkpoint.value]
+    unit = sum((reprint_tolerance_of(v) for v in printed if v is not None), Decimal(0))
+    return abs(_total(earlier) - before) <= max(unit, abs(before) / 1000)
+
+
+def reduce_series(
+    amounts: Sequence[Amount], off_years: frozenset[date] = frozenset()
+) -> Iterator[Reduced]:
     """Every amount of one series as a discrete quarter, in period order."""
     previous: Optional[Amount] = None
-    for amount in sorted(amounts, key=lambda a: a.period_end):
+    ordered = sorted(amounts, key=lambda a: a.period_end)
+    priors = on_own_basis(ordered, off_years)
+    for amount in ordered:
+        if amount.row_nr in priors.hidden:
+            yield Reduced(amount.row_nr, amount.value, True, None, False)
+            previous = None if amount.row_nr in priors.unlinked else amount
+            continue
+        if amount.row_nr in priors.exact:
+            amount.value = priors.exact[amount.row_nr]
         prior = None
         if previous is not None and consecutive_quarters(
             amount.period_end, previous.period_end
@@ -219,43 +476,72 @@ def discrete_quarters(
     backfill: pl.DataFrame,
     anchors: pl.DataFrame,
     filings: pl.DataFrame,
+    splits: pl.DataFrame,
 ) -> pl.DataFrame:
     """Every 10-Q row with its YTD reduced; headers pass through unchanged.
 
-    Added columns: ``is_non_additive``, ``is_per_share``, ``drop_ytd``,
-    ``q3_ytd`` and ``prefer_ytd_anchor`` (see :class:`Reduced`).
+    ``splits`` are the company's rows of ``stock_splits``. Added columns:
+    ``is_non_additive``, ``is_per_share``, ``drop_ytd``, ``q3_ytd`` and
+    ``prefer_ytd_anchor`` (see :class:`Reduced`).
     """
     keys = [*SERIES, "period_end", "filing_id", "concept"]
     annual = filings.select(
         pl.col("id").alias("fiscal_tag"),
         pl.col("fiscal_period_end").alias("annual_period_end"),
     )
+    filed = filings.select(
+        pl.col("id").alias("filing_id"), pl.col("filing_date").alias("_filed")
+    )
+    share_basis = splits_before(splits, pl.col("_filed"))
     amounts = (
         pl.concat([quarters.filter(~pl.col("is_abstract")), backfill])
         .join(anchors, on=keys, how="left")
         .join(annual, on="fiscal_tag", how="left")
+        .join(filed, on="filing_id", how="left")
         .with_columns(
             is_non_additive().alias("is_non_additive"),
             is_per_share().alias("is_per_share"),
+            is_prior_filing(pl.col("filing_id")).alias("is_prior"),
+            share_basis.alias("share_basis"),
+            (
+                (pl.col("statement") == "Income Statement")
+                & (pl.col("axis") == "")
+                & pl.col("concept").is_in(TOTAL_NET_INCOME)
+            ).alias("is_net_income"),
         )
+        .drop("_filed")
     )
     amounts = numbered(amounts)
     by_series = grouped(records(amounts, Amount, key=SERIES), lambda a: a.series)
+    # Net income's own amounts only: a quarter tagged as income available to
+    # common stockholders says nothing of the year's basis.
+    off_years = frozenset(
+        year
+        for series in by_series.values()
+        for year in contradicted_years(
+            sorted((a for a in series if a.is_net_income), key=lambda a: a.period_end)
+        )
+    )
     reduced = frame_of(
         (
             (r.row_nr, r.value, r.drop_ytd, r.q3_ytd, r.prefer_ytd_anchor)
             for series in by_series.values()
-            for r in reduce_series(series)
+            for r in reduce_series(series, off_years)
         ),
         REDUCED_SCHEMA,
     )
-    amounts = amounts.drop("value").join(reduced, on=ROW).drop(ROW)
+    amounts = (
+        amounts.drop("value")
+        .join(reduced, on=ROW)
+        .drop(ROW, "share_basis", "is_net_income")
+    )
 
     headers = quarters.filter(pl.col("is_abstract")).with_columns(
         pl.lit(None, DECIMAL).alias("anchor_value"),
         pl.lit(None, pl.Date).alias("annual_period_end"),
         pl.lit(False).alias("is_non_additive"),
         pl.lit(False).alias("is_per_share"),
+        is_prior_filing(pl.col("filing_id")).alias("is_prior"),
         pl.lit(False).alias("drop_ytd"),
         pl.lit(None, DECIMAL).alias("q3_ytd"),
         pl.lit(False).alias("prefer_ytd_anchor"),

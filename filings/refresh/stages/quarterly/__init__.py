@@ -24,7 +24,10 @@ steps 2-4 walk one series, line or axis-year at a time in plain Python, with
 the records in :mod:`filings.refresh.records`.
 
 Balance-sheet lines, share counts and other point-in-time amounts come from
-the 10-K as Q4 instead of being summed. Quarterly rewrites apply last.
+the 10-K as Q4 instead of being summed. A period before the company's first
+filing (see :mod:`...rules.prior_periods`) is kept only where its series
+reaches the first filing without a missing quarter. Quarterly rewrites apply
+last.
 """
 
 from __future__ import annotations
@@ -33,8 +36,14 @@ import polars as pl
 
 from ...inputs import CompanyData
 from ...io.schemas import QUARTERLY_FINANCIALS
+from ...rules.prior_periods import (
+    as_reprints,
+    attached_early_quarters,
+    filings_with_prior,
+    with_reprinted_fourth_quarters,
+)
 from ...rules.rewrites import apply_rewrites
-from ...rules.splits import ShareBasis
+from ...rules.splits import ShareBasis, company_splits
 from .eps import with_q4_from_shares
 from .q4 import (
     annual_members,
@@ -145,13 +154,14 @@ def presentation(
     moved: list,
     normalized: pl.DataFrame,
     tags: pl.DataFrame,
+    filings: pl.DataFrame,
     trace: bool,
 ) -> pl.DataFrame:
     """The quarterly table on one basis: ``quarters`` and the Q4s they leave.
 
-    ``normalized`` are the facts whose 10-Ks the Q4s subtract from.
+    ``normalized`` are the facts whose 10-Ks the Q4s subtract from;
+    ``filings`` include the prior ones.
     """
-    filings = data.table("filings")
     annual = annual_rows(tagged_rows(data, tags, normalized))
     keep = data.keep if trace else (lambda _name, frame: frame)
 
@@ -240,15 +250,22 @@ def on_both_bases(shown: pl.DataFrame, filed: pl.DataFrame) -> pl.DataFrame:
 
 
 def run(data: CompanyData) -> pl.DataFrame:
-    filings = data.table("filings")
     normalized = data.table("financial_facts_normalized")
+    filings = filings_with_prior(data)
     tags = fiscal_tags(filings)
     tagged = tagged_rows(data, tags)
     quarters = quarter_rows(tagged)
 
     backfill = comparative_backfill(quarters)
     discrete = data.keep(
-        "discrete", discrete_quarters(quarters, backfill, ytd_anchors(data), filings)
+        "discrete",
+        discrete_quarters(
+            quarters,
+            backfill,
+            ytd_anchors(data),
+            filings,
+            company_splits(data.table("stock_splits"), data.company_id),
+        ),
     )
     reprinted = paired_years(quarters, discrete, tagged)
     moved = moved_years(reprinted)
@@ -268,7 +285,7 @@ def run(data: CompanyData) -> pl.DataFrame:
         normalized, amended.filter(~pl.col("original_id").is_in(moved_tags))
     )
     filed_facts = as_originally_filed(normalized, amended)
-    shown = presentation(data, restated, moved, shown_facts, tags, trace=True)
+    shown = presentation(data, restated, moved, shown_facts, tags, filings, trace=True)
     if moved or not amended.is_empty():
         filed = presentation(
             data,
@@ -276,6 +293,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             [],
             filed_facts,
             tags,
+            filings,
             trace=False,
         )
     else:
@@ -291,6 +309,11 @@ def run(data: CompanyData) -> pl.DataFrame:
         filings,
         data.table("source_documents"),
         data.table("document_cells"),
+    )
+    result = as_reprints(
+        with_reprinted_fourth_quarters(
+            attached_early_quarters(result, filings, [*SERIES, "is_abstract"])
+        )
     )
     return apply_rewrites(
         result, data.table("financial_rewrites"), "quarterly", data.company_id

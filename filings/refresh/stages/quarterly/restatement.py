@@ -42,7 +42,8 @@ from ...rules.periods import (
     days_between,
     within,
 )
-from ...rules.rounding import reprint_tolerance_of
+from ...rules.prior_periods import is_prior_filing
+from ...rules.rounding import reprint_tolerance, reprint_tolerance_of
 from ...rules.units import is_per_share
 
 LINE = ["company_id", "statement", "normalized_label"]
@@ -192,6 +193,9 @@ class YearBasis:
     replacements: dict[date, Decimal]
     #: Period end to the 10-Q that printed that comparative.
     sources: dict[date, int] = field(default_factory=dict)
+    #: Half the rounding unit of each comparative, summed: how far a reprint
+    #: rounded coarser than the quarters filed can be off without restating.
+    rounding: Decimal = Decimal(0)
 
     @property
     def statement_year(self) -> tuple:
@@ -218,11 +222,17 @@ class YearBasis:
 
     @property
     def can_follow(self) -> bool:
-        """Next year reprinted the 10-K unchanged, and the quarters did change."""
+        """Next year reprinted the 10-K unchanged, and the quarters did change.
+
+        A change within the comparatives' rounding is a re-rounding:
+        Mastercard's 2010 10-Qs reprinted its 2009 quarters in millions,
+        and interest expense of 31,771 thousand as 32 million is no
+        restatement.
+        """
         return (
             self.next_annual is not None
             and abs(self.next_annual - self.annual) <= self.tolerance
-            and abs(self.own - self.comparative) > self.tolerance
+            and abs(self.own - self.comparative) > max(self.tolerance, self.rounding)
         )
 
 
@@ -255,6 +265,7 @@ def line_years(
             comparative=sum((c.value for _, c in year), Decimal(0)),
             replacements={q.period_end: c.value for q, c in year},
             sources={q.period_end: c.filing_id for q, c in year},
+            rounding=sum((reprint_tolerance_of(c.value) for _, c in year), Decimal(0)),
         )
 
 
@@ -381,8 +392,12 @@ def with_restated_values(
     joined = discrete.join(restated, on=[*LINE, "period_end"], how="left").join(
         later, on=[*LINE, "period_end"], how="left"
     )
+    # A reprint in millions of a quarter filed in thousands differs by its
+    # rounding alone, which restates nothing.
     differs = (pl.col("reprint") - pl.col("value")).abs() > pl.max_horizontal(
-        pl.col("value").abs() / 1000, pl.lit(1, DECIMAL)
+        pl.col("value").abs() / 1000,
+        pl.lit(1, DECIMAL),
+        reprint_tolerance(pl.col("reprint")),
     )
     return joined.with_columns(
         pl.when(eligible).then(pl.col("restated")).alias("restated_value"),
@@ -576,6 +591,7 @@ def with_restated_members(
             pl.lit(None, DECIMAL).alias("anchor_value"),
             pl.lit(False).alias("is_non_additive"),
             pl.lit(False).alias("is_per_share"),
+            is_prior_filing(pl.col("filing_id")).alias("is_prior"),
             pl.lit(False).alias("drop_ytd"),
             pl.lit(None, DECIMAL).alias("q3_ytd"),
             pl.lit(False).alias("prefer_ytd_anchor"),

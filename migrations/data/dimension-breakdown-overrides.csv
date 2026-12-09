@@ -19,3 +19,7 @@ company_id,normalized_label,axis,parent_member,members
 10,Revenue,Geographical,,China;Europe;Japan;Other Countries;Singapore;United States
 10,Revenue,Geographical,,China;Europe;Japan;Other Countries;Singapore;Taiwan;United States
 10,Revenue,Geographical,,China;Other Countries;Singapore;Taiwan;United States
+10,Operating Income,Product,,"All Other;Computing and Graphics;Enterprise, Embedded and Semi-Custom;Foundry;Intersegment Eliminations"
+10,Operating Income,Product,,"All Other;Computing and Graphics;Enterprise, Embedded and Semi-Custom"
+10,Operating Income,Product,,All Other;Client;Data Center;Embedded;Gaming
+10,Operating Income,Product,,All Other;Client and Gaming;Data Center;Embedded

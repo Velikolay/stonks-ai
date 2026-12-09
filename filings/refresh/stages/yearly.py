@@ -5,7 +5,10 @@ writes ``yearly_financials``. Every non-duplicate 10-K and 20-F row, placed
 in the fiscal year of the filing that closed its period, with the figure the
 next annual report reprinted for it where that differs, then the yearly
 rewrites. A series takes its header and position from its latest period, so
-a line stays put in the tree when the filer reorders statements.
+a line stays put in the tree when the filer reorders statements. The
+year before the first filing is its prior filing (see
+:mod:`..rules.prior_periods`), the first 10-K's comparative column, and is
+on the restated basis only: no report of its own is in XBRL.
 """
 
 from __future__ import annotations
@@ -16,6 +19,7 @@ from ..inputs import CompanyData
 from ..io.schemas import YEARLY_FINANCIALS
 from ..rules import ordering
 from ..rules.periods import ANNUAL_FORMS, FOREIGN_ANNUAL_FORMS, fiscal_year_of
+from ..rules.prior_periods import as_reprints, filings_with_prior
 from ..rules.rewrites import apply_rewrites
 
 SERIES = ["company_id", "statement", "normalized_label", "axis", "member"]
@@ -36,7 +40,7 @@ def with_latest_tree_position(rows: pl.DataFrame) -> pl.DataFrame:
 
 
 def annual_rows(data: CompanyData) -> pl.DataFrame:
-    filings = data.table("filings").select(
+    filings = filings_with_prior(data).select(
         pl.col("id").alias("fiscal_filing_id"),
         pl.col("fiscal_year").alias("filing_fiscal_year"),
         pl.col("fiscal_period_end").alias("filing_period_end"),
@@ -138,7 +142,7 @@ def with_both_bases(rows: pl.DataFrame, later: pl.DataFrame) -> pl.DataFrame:
 
 def run(data: CompanyData) -> pl.DataFrame:
     rows = (
-        with_both_bases(annual_rows(data), later_prints(data))
+        as_reprints(with_both_bases(annual_rows(data), later_prints(data)))
         .select(YEARLY_FINANCIALS.columns)
         .cast(YEARLY_FINANCIALS.dtypes)
     )

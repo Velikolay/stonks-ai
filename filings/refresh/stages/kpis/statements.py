@@ -68,14 +68,29 @@ PERIOD = ["fiscal_year", "fiscal_quarter", "period_months"]
 #: How each kind of print ranks for a slot, first wins: the statement tables,
 #: the facts a 10-Q or 10-K tagged (EDGAR's company facts), a document's
 #: table, a calculated statement quarter that every document print
-#: contradicts, then prose.
+#: contradicts, prose, then a statement line for a period before the
+#: company's first XBRL filing, which a later filing reprinted.
 SOURCE_RANK = {
     "statement": 0,
     "company_facts": 1,
     "table": 2,
     "contradicted": 3,
     "extracted": 4,
+    "reprint": 5,
 }
+#: How a reprint's quote names the later filing that printed it.
+REPRINTED = ", as reprinted in the "
+
+
+def is_reprint() -> pl.Expr:
+    """A row of ``kpi_facts_normalized`` is a statement reprint (or a ratio
+    of one): a figure of a period before the first filing."""
+    return (
+        (pl.col("source") == "statement")
+        & pl.col("source_quote").str.contains(REPRINTED, literal=True)
+    ).fill_null(False)
+
+
 #: A calculated statement quarter is contradicted when no document print of
 #: the slot is within this share of it.
 AGREES = 0.02
@@ -117,7 +132,7 @@ def _years_off_their_quarters(quarters: pl.DataFrame, labels: set[str]) -> list:
 
 def _lines(data: CompanyData, labels: set[str]) -> pl.DataFrame:
     """Every undimensioned statement line, by period: statement, label,
-    concept, value, calculated, filing and period."""
+    concept, value, calculated, reprint, filing and period."""
     parts = []
     for table, months in SOURCES:
         lines = data.table(table)
@@ -154,6 +169,16 @@ def _lines(data: CompanyData, labels: set[str]) -> pl.DataFrame:
                 .then(pl.col("original_filing_id"))
                 .otherwise(pl.col("filing_id"))
                 .alias("filing_id"),
+                # A restated figure and none as filed: a period before the
+                # company's first XBRL filing, known only from a later
+                # filing's comparative. It is no first print, so it fills
+                # only a slot no document prints, and diagnostic 17 checks
+                # no print against it; where a release matches it, it still
+                # tells the release's unstated scale.
+                (
+                    pl.col("original_value").is_null()
+                    & pl.col("restated_value").is_not_null()
+                ).alias("reprint"),
                 "period_end",
                 pl.col("fiscal_year").cast(pl.Int64),
                 pl.col("fiscal_quarter").cast(pl.Int64),
@@ -192,6 +217,7 @@ def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
             *PERIOD,
             pl.col("value").alias("_nci"),
             pl.col("calculated").alias("_nci_calculated"),
+            pl.col("reprint").alias("_nci_reprint"),
         )
     )
     less = (
@@ -202,9 +228,10 @@ def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
             # A restated quarter of the deduction makes the difference no
             # printed figure either, though the line itself was filed.
             (pl.col("calculated") | pl.col("_nci_calculated")).alias("calculated"),
+            (pl.col("reprint") | pl.col("_nci_reprint")).alias("reprint"),
             (pl.col("concept") + " less noncontrolling interests").alias("concept"),
         )
-        .drop("_nci", "_nci_calculated")
+        .drop("_nci", "_nci_calculated", "_nci_reprint")
     )
     return pl.concat([parent, less], how="vertical_relaxed")
 
@@ -263,20 +290,26 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
 
     def cite(line: dict, unit: str) -> str:
         """The line's concept, where it was read and its amount."""
-        form = filings[line["filing_id"]]["form_type"]
+        filing = filings[line["filing_id"]]
+        form = filing["form_type"]
         quarter, year = line["fiscal_quarter"], line["fiscal_year"]
         if line["period_months"] == 12:
-            where = f"{form} FY {year}"
+            period = f"FY {year}"
         elif not line["calculated"]:
-            where = f"{form} Q{quarter} {year}"
+            period = f"Q{quarter} {year}"
         elif quarter == 4:
             # No filing prints a calculated fourth quarter: say how it was
             # derived.
-            where = f"{form} FY {year} less nine months (Q4)"
+            period = f"FY {year} less nine months (Q4)"
         else:
             # A quarter a later filing restated: the value is not the one
             # this filing printed.
-            where = f"{form} Q{quarter} {year}, as restated"
+            period = f"Q{quarter} {year}, as restated"
+        if line["reprint"]:
+            # The filing is a year later than the period it reprints.
+            where = f"{period}{REPRINTED}{form} filed {filing['filing_date']}"
+        else:
+            where = f"{form} {period}"
         return f"{line['concept']} | {where} | {_amount(line['value'], unit)}"
 
     out: list[dict] = []
@@ -286,6 +319,7 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         if filing is None or line["value"] is None:
             continue
         derived = line["calculated"]
+        base_reprint = False
         value = Decimal(str(line["value"]))
         ratio = unit == SHARE_OF_REVENUE
         if ratio:
@@ -295,6 +329,7 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
             if base["filing_id"] not in filings:
                 continue
             derived = derived or base["calculated"]
+            base_reprint = base["reprint"]
             value = (value / Decimal(str(base["value"])) * 100).quantize(
                 Decimal("0.01")
             )
@@ -320,7 +355,9 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "source_url": filing["public_url"],
                 "source_quote": quote,
                 "source_type": "calculated" if derived or ratio else "reported",
-                "_source_rank": SOURCE_RANK["statement"],
+                "_source_rank": SOURCE_RANK[
+                    "reprint" if line["reprint"] or base_reprint else "statement"
+                ],
                 # A quarter the statement tables derive, which every
                 # document print may contradict (.normalized).
                 "_calculated": derived,
