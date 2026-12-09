@@ -738,6 +738,55 @@ def test_a_per_share_total_summed_from_share_classes_is_dropped() -> None:
     assert undimensioned["id"].to_list() == [10]
 
 
+def _class_split(filing_id: int, eps: list[float]) -> list[dict]:
+    """A share count and EPS printed only by class, and edgartools' sum."""
+    classes = ["us-gaap:CommonClassAMember", "us-gaap:CommonClassCMember"]
+    counts = [1933.0, 9.0]
+    shares = {
+        "concept": "us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding",
+        "label": "Diluted (in shares)",
+        "unit": "shares",
+    }
+    per_share = {
+        "concept": "us-gaap:EarningsPerShareDiluted",
+        "label": "Diluted EPS",
+        "unit": "usdPerShare",
+    }
+    on_class = {"axis": "us-gaap:StatementClassOfStockAxis"}
+    base = filing_id * 100
+    rows = [fact(base, filing_id, "2025-12-31", sum(counts), **shares)]
+    for i, member in enumerate(classes):
+        cut = {**on_class, "member": member, "member_label": member}
+        rows.append(
+            fact(base + 1 + i, filing_id, "2025-12-31", counts[i], **shares, **cut)
+        )
+        rows.append(
+            fact(base + 5 + i, filing_id, "2025-12-31", eps[i], **per_share, **cut)
+        )
+    return rows
+
+
+def test_a_share_count_summed_from_classes_that_earn_differently_is_dropped() -> None:
+    """Visa's classes convert at different rates: 1,933 + 9 is no count.
+    Alphabet's earn the same per share, a cent of rounding apart (A 2.12,
+    C 2.11), and their sum is the company's."""
+    data = company(
+        financial_facts=[
+            *_class_split(1, [3.03, 12.11]),
+            *_class_split(2, [2.12, 2.11]),
+        ],
+        filings=[
+            filing(1, "10-Q", "2025-12-31", "2026-01-29", 2026),
+            filing(2, "10-Q", "2025-12-31", "2026-01-30", 2026),
+        ],
+    )
+    rows = with_fact_overrides(data, include_clones=False)
+    counts = rows.filter(
+        (pl.col("axis").fill_null("") == "") & pl.col("concept").str.contains("Shares")
+    )
+    assert counts["id"].to_list() == [200]
+
+
 def test_a_per_share_figure_beside_adjustment_columns_that_add_up_stays() -> None:
     """Moody's 2018 10-Qs: diluted EPS 2.06 beside the old guidance's 2.03
     and the change's 0.03, on an adjustments axis, not share classes."""
@@ -811,9 +860,7 @@ def test_restated_split_with_a_subtotal_replaces_one_that_does_not_add_up() -> N
 
 def test_child_of_a_dropped_twin_points_at_the_kept_one() -> None:
     """A line printed twice in one statement keeps its children (SoFi's VIE block)."""
-    from filings.refresh.stages.facts_normalized.dedup import (
-        with_parents_on_kept_twins,
-    )
+    from filings.refresh.stages.facts_normalized.dedup import with_parents_on_kept_twins
 
     base = {
         "filing_id": 1,

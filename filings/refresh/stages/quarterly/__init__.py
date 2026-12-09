@@ -1,6 +1,7 @@
 """Stage 7: the quarterly presentation layer.
 
-Reads ``financial_facts_normalized``, ``filings`` and ``financial_rewrites``;
+Reads ``financial_facts_normalized``, ``filings``, ``financial_rewrites`` and
+the 10-Ks' company facts (``source_documents``, ``document_cells``);
 writes ``quarterly_financials``.
 
 1. :mod:`.rows`: 10-K and 10-Q rows tagged with the 10-K closing their year.
@@ -9,6 +10,10 @@ writes ``quarterly_financials``.
    onto next year's comparatives, per line and year, and its members follow
    onto next year's reprint of them where that adds up.
 4. :mod:`.q4`: Q4 as the 10-K minus Q1-Q3, one 10-K per axis and year.
+5. :mod:`.eps`: Q4 EPS from net income and Q4's share count, where that
+   agrees with the subtraction.
+6. :mod:`.tagged`: Q4 EPS as the year's own 10-K tagged it, where it did
+   (fiscal years before 2021).
 
 Steps 3 and 4 run twice when a year moved: once restated, which is the
 table's ``value``, and once as filed, which is ``original_value``
@@ -30,6 +35,7 @@ from ...inputs import CompanyData
 from ...io.schemas import QUARTERLY_FINANCIALS
 from ...rules.rewrites import apply_rewrites
 from ...rules.splits import ShareBasis
+from .eps import with_q4_from_shares
 from .q4 import (
     annual_members,
     by_year_frame,
@@ -57,6 +63,7 @@ from .rows import (
     tagged_rows,
     ytd_anchors,
 )
+from .tagged import with_tagged_q4
 from .ytd import comparative_backfill, discrete_quarters
 
 COLUMNS = QUARTERLY_FINANCIALS.columns
@@ -273,7 +280,18 @@ def run(data: CompanyData) -> pl.DataFrame:
         )
     else:
         filed = shown
-    result = on_both_bases(shown, filed)
+    result = with_tagged_q4(
+        with_q4_from_shares(
+            on_both_bases(shown, filed),
+            normalized,
+            filings,
+            data.table("stock_splits"),
+            data.company_id,
+        ),
+        filings,
+        data.table("source_documents"),
+        data.table("document_cells"),
+    )
     return apply_rewrites(
         result, data.table("financial_rewrites"), "quarterly", data.company_id
     )

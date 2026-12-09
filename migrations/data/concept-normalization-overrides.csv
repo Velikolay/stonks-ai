@@ -419,6 +419,8 @@ company_id,concept,statement,normalized_label,is_abstract,is_global,abstract_con
 11,us-gaap:PreferredStockValue,Balance Sheet,Preferred stock,False,False,,,10-Q label through 2022-06-30. Exact bridge to PreferredStockValueOutstanding: both 5717000000 on the 2016-06-30 10-Q and the 2016-09-30 10-K,usd,
 11,us-gaap:PreferredStockValueOutstanding,Balance Sheet,Preferred stock,False,False,,,10-K label from 2016-09-30. Same carrying amount as PreferredStockValue; 2016-09-30 10-K equals the 2016-06-30 10-Q at 5717000000,usd,
 11,us-gaap:PreferredStockIncludingAdditionalPaidInCapital,Balance Sheet,Preferred stock,False,False,,,FY2026 10-K successor. Caption includes par and shares outstanding; 507000000 continues PreferredStockValueOutstanding 514000000 at 2026-06-30,usd,
+11,us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding,Income Statement,Diluted Weighted-average Shares Outstanding (in shares),False,False,,,"Class A as converted, cloned onto the line (fact overrides 201-202); edgartools' sum of the classes is dropped",shares,
+11,us-gaap:WeightedAverageNumberOfSharesOutstandingBasic,Income Statement,Basic Weighted-average Shares Outstanding (in shares),False,False,,,"Class A, cloned onto the line (fact overrides 201-202); edgartools' sum of the classes is dropped",shares,
 13,us-gaap:AssetsAbstract,Balance Sheet,Assets,True,False,,,SPGI scaffold for company-scoped asset parents,,
 13,us-gaap:AssetsCurrentAbstract,Balance Sheet,Current Assets,True,False,us-gaap:AssetsAbstract,,SPGI scaffold for company-scoped asset parents,,
 13,us-gaap:AssetsNoncurrentAbstract,Balance Sheet,Non-current Assets,True,False,us-gaap:AssetsAbstract,,SPGI scaffold for company-scoped asset parents,,
