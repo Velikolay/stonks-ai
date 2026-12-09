@@ -249,6 +249,21 @@ comparative (`restated_filing_id`, also `filing_id`). `basis` is
 `restated`, and `basis=original` leaves those periods out. Microsoft's
 fiscal 2009 comes from its fiscal 2010 10-K and 10-Qs that way.
 
+A prior quarter is a later filing's figure beside quarters filed in their
+own time, so its year must add up as filed or the quarter is left out (see
+AGENTS.md). Where net income's year does not, a per-share or year-to-date
+line, which has no checkpoint of its own, leaves out its prior quarters
+too, unless next year reprinted its own amounts of the year unchanged.
+Apple's fiscal 2009 has XBRL from its third quarter: its first two
+quarters' EPS and cash flow from the fiscal 2010 10-Qs are on the 10-K/A's
+restated basis, and its cash flow statement's third quarter of net income
+would be the nine months as filed less that restated half year, 164 million
+against the 1,229 filed. Net income, depreciation, deferred revenue,
+deferred taxes and the other assets and liabilities lose their first three
+quarters there; receivables, inventories, payables and operating,
+investing and financing cash flow, which the restatement left alone, keep
+them, and so do the share counts.
+
 ## API
 
 `GET /financials` returns, with each value, `original_value`,

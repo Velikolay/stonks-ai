@@ -17,7 +17,10 @@ basis than the year's own filings: Amazon's first-quarter 2010 10-Q
 reprinted 2009's operating expenses with cost of sales inside them, 4,645
 against the 905 its second-quarter 10-Q implies. Such a quarter is only
 kept when its year adds up to the year to date printed beside a later
-quarter (:func:`on_own_basis`).
+quarter (:func:`on_own_basis`). Where net income's year does not, the
+reprints of that year stand on another basis, and a line with no check of
+its own (per-share amounts, a year-to-date series) keeps them only where
+next year reprinted its own amounts of the year unchanged.
 """
 
 from __future__ import annotations
@@ -39,6 +42,10 @@ from ...rules.units import is_per_share
 from .rows import SERIES, is_non_additive
 
 DECIMAL = pl.Decimal(38, 10)
+#: Net income as a total, which adds up across quarters. Income available to
+#: common stockholders need not (Meta's 2012 income allocated to
+#: participating securities), so its year says nothing of the basis.
+NET_INCOME = ("us-gaap:NetIncomeLoss", "us-gaap:ProfitLoss")
 
 
 # --- Backfilling the quarter before a series opens ---------------------------
@@ -163,6 +170,11 @@ class Amount:
     #: (:func:`...rules.splits.splits_before`): two amounts with the same
     #: one were filed on the same share count.
     share_basis: Decimal = Decimal(1)
+    #: Undimensioned net income, whose year shows the reprints' basis.
+    is_net_income: bool = False
+    #: The same period a year back, as this amount's filing printed it.
+    comparative_value: Optional[Decimal] = None
+    comparative_period_end: Optional[date] = None
 
     @property
     def amount_to_subtract(self) -> Optional[Decimal]:
@@ -199,8 +211,10 @@ class Reduced:
     prefer_ytd_anchor: bool
 
 
-def on_own_basis(ordered: Sequence[Amount]) -> tuple[set[int], dict[int, Decimal]]:
-    """Prior quarters to hide because their year does not add up, and new values.
+def on_own_basis(
+    ordered: Sequence[Amount], off_years: frozenset[date] = frozenset()
+) -> tuple[set[int], dict[int, Decimal], set[int]]:
+    """Prior quarters to hide, new values, and the hidden ones not to subtract.
 
     A prior quarter was printed a year later than the quarters beside it,
     possibly on another basis. Every published quarter printed beside its
@@ -227,30 +241,57 @@ def on_own_basis(ordered: Sequence[Amount]) -> tuple[set[int], dict[int, Decimal
     rounded coarser keeps the year's digits: Mastercard's first-quarter 2010
     10-Q, in millions, reprinted the 2009 quarter's investment income as
     17,000 thousand, which its 2009 10-Qs give as 31,031 - 13,630 = 17,401.
+
+    ``off_years`` are the years net income contradicts
+    (:func:`contradicted_years`): their reprints stand on another basis than
+    the year as filed. There a flow keeps its prior quarters only when its
+    own figures confirm them: a checkpoint adds up, or next year reprinted
+    the amounts the year filed at the values filed (Apple's fiscal 2009
+    operating cash flow, nine months of 7,049 million either way). Otherwise
+    it keeps none, and the quarter after them does not subtract them:
+    per-share amounts (Apple's fiscal 2010 10-Qs reprinted
+    fiscal 2009's first quarter at 2.50 diluted, restated, where Apple filed
+    1.78) and year-to-date series (Apple's cash flow statement, whose nine
+    months as filed, 4,039 million, less the first half as restated, 3,875,
+    gave a third quarter of 164 against the 1,229 filed). Share counts and
+    balances keep theirs.
     """
     hidden: set[int] = set()
     exact: dict[int, Decimal] = {}
+    unlinked: set[int] = set()
     years = grouped(
         [a for a in ordered if a.annual_period_end is not None],
         lambda a: a.annual_period_end,
     )
-    for year in years.values():
+    reprints = _reprints(ordered) if off_years else {}
+    for year_end, year in years.items():
         priors = [a.row_nr for a in year if a.is_prior]
         if not priors:
             continue
+        off_basis = year_end in off_years and not _reprinted_as_filed(year, reprints)
         if any(a.is_per_share or (a.is_non_additive and a.period) for a in year):
             if len({a.share_basis for a in year}) > 1:
                 hidden.update(priors)
+            elif off_basis and any(a.is_per_share for a in year):
+                hidden.update(priors)
+                unlinked.update(priors)
             continue
+        checked: set[int] = set()
         last: Optional[tuple[Decimal, list[Amount]]] = None
         for checkpoint in year:
             before = _before_checkpoint(checkpoint)
             earlier = [a for a in year if a.period_end < checkpoint.period_end]
             if before is None or not any(a.is_prior for a in earlier):
                 continue
-            if not _adds_up(earlier, checkpoint, before):
+            if _adds_up(earlier, checkpoint, before):
+                checked.update(a.row_nr for a in earlier if a.is_prior)
+            else:
                 hidden.update(a.row_nr for a in earlier if a.is_prior)
             last = (before, earlier)
+        if off_basis and not any(a.is_non_additive for a in year):
+            unchecked = {p for p in priors if p not in checked and p not in hidden}
+            hidden.update(unchecked)
+            unlinked.update(unchecked)
         if last is None:
             continue
         before, earlier = last
@@ -258,7 +299,52 @@ def on_own_basis(ordered: Sequence[Amount]) -> tuple[set[int], dict[int, Decimal
         if len(unknown) == 1 and unknown[0] not in hidden:
             own = (a.value for a in earlier if not a.is_prior and a.value is not None)
             exact[unknown[0]] = before - sum(own, Decimal(0))
-    return hidden, exact
+    return hidden, exact, unlinked
+
+
+def _reprints(ordered: Sequence[Amount]) -> dict[tuple, list[Decimal]]:
+    """Each period and span a later amount printed as its comparative."""
+    printed = grouped(
+        [a for a in ordered if a.comparative_value is not None],
+        lambda a: (a.comparative_period_end, a.period),
+    )
+    return {k: [a.comparative_value for a in v] for k, v in printed.items()}
+
+
+def _reprinted_as_filed(year: Sequence[Amount], reprints: dict) -> bool:
+    """Next year printed the year's own amounts again, each at the value filed."""
+    pairs = [
+        (a.value, r)
+        for a in year
+        if not a.is_prior and a.value is not None
+        for r in reprints.get((a.period_end, a.period), ())
+    ]
+    return bool(pairs) and all(
+        abs(v - r) <= max(reprint_tolerance_of(r), abs(v) / 1000) for v, r in pairs
+    )
+
+
+def contradicted_years(ordered: Sequence[Amount]) -> set[date]:
+    """Years whose quarters, prior ones among them, are all there and miss a checkpoint.
+
+    A year missing a quarter says nothing of its basis.
+    """
+    years: set[date] = set()
+    for year in grouped(
+        [a for a in ordered if a.annual_period_end is not None],
+        lambda a: a.annual_period_end,
+    ).values():
+        for checkpoint in year:
+            before = _before_checkpoint(checkpoint)
+            earlier = [a for a in year if a.period_end < checkpoint.period_end]
+            if (
+                before is not None
+                and any(a.is_prior for a in earlier)
+                and _complete(earlier, checkpoint)
+                and not _adds_up(earlier, checkpoint, before)
+            ):
+                years.add(checkpoint.annual_period_end)
+    return years
 
 
 def _before_checkpoint(amount: Amount) -> Optional[Decimal]:
@@ -273,29 +359,36 @@ def _before_checkpoint(amount: Amount) -> Optional[Decimal]:
     return amount.anchor_value - amount.value
 
 
+def _complete(earlier: Sequence[Amount], checkpoint: Amount) -> bool:
+    """One quarter with a value for each quarter before the checkpoint."""
+    return (
+        all(a.value is not None for a in earlier)
+        and len({a.fiscal_quarter for a in earlier}) == len(earlier)
+        and len(earlier) == (checkpoint.fiscal_quarter or 0) - 1
+    )
+
+
 def _adds_up(earlier: Sequence[Amount], checkpoint: Amount, before: Decimal) -> bool:
     """One quarter each before the checkpoint, totalling ``before`` within rounding."""
-    values = [a.value for a in earlier if a.value is not None]
-    if (
-        len(values) != len(earlier)
-        or len({a.fiscal_quarter for a in earlier}) != len(earlier)
-        or len(earlier) != (checkpoint.fiscal_quarter or 0) - 1
-    ):
+    if not _complete(earlier, checkpoint):
         return False
+    values = [a.value for a in earlier if a.value is not None]
     printed = [*values, checkpoint.anchor_value, checkpoint.value]
     unit = sum((reprint_tolerance_of(v) for v in printed if v is not None), Decimal(0))
     return abs(sum(values, Decimal(0)) - before) <= max(unit, abs(before) / 1000)
 
 
-def reduce_series(amounts: Sequence[Amount]) -> Iterator[Reduced]:
+def reduce_series(
+    amounts: Sequence[Amount], off_years: frozenset[date] = frozenset()
+) -> Iterator[Reduced]:
     """Every amount of one series as a discrete quarter, in period order."""
     previous: Optional[Amount] = None
     ordered = sorted(amounts, key=lambda a: a.period_end)
-    hidden, exact = on_own_basis(ordered)
+    hidden, exact, unlinked = on_own_basis(ordered, off_years)
     for amount in ordered:
         if amount.row_nr in hidden:
             yield Reduced(amount.row_nr, amount.value, True, None, False)
-            previous = amount
+            previous = None if amount.row_nr in unlinked else amount
             continue
         if amount.row_nr in exact:
             amount.value = exact[amount.row_nr]
@@ -378,20 +471,35 @@ def discrete_quarters(
             is_per_share().alias("is_per_share"),
             is_prior_filing(pl.col("filing_id")).alias("is_prior"),
             share_basis.alias("share_basis"),
+            (
+                (pl.col("statement") == "Income Statement")
+                & (pl.col("axis") == "")
+                & pl.col("concept").is_in(NET_INCOME)
+            ).alias("is_net_income"),
         )
         .drop("_filed")
     )
     amounts = numbered(amounts)
     by_series = grouped(records(amounts, Amount, key=SERIES), lambda a: a.series)
+    off_years = frozenset(
+        year
+        for series in by_series.values()
+        if any(a.is_net_income for a in series)
+        for year in contradicted_years(sorted(series, key=lambda a: a.period_end))
+    )
     reduced = frame_of(
         (
             (r.row_nr, r.value, r.drop_ytd, r.q3_ytd, r.prefer_ytd_anchor)
             for series in by_series.values()
-            for r in reduce_series(series)
+            for r in reduce_series(series, off_years)
         ),
         REDUCED_SCHEMA,
     )
-    amounts = amounts.drop("value").join(reduced, on=ROW).drop(ROW, "share_basis")
+    amounts = (
+        amounts.drop("value")
+        .join(reduced, on=ROW)
+        .drop(ROW, "share_basis", "is_net_income")
+    )
 
     headers = quarters.filter(pl.col("is_abstract")).with_columns(
         pl.lit(None, DECIMAL).alias("anchor_value"),

@@ -382,3 +382,103 @@ def test_a_prior_per_share_quarter_across_a_split_is_left_out() -> None:
     }
     out = quarterly.run(eps_q2_filer([split]))
     assert revenue(out, "Diluted EPS")[0] == ("2010-06-30", D("0.31"))
+
+
+# --- A year whose reprints stand on another basis -----------------------------
+
+
+def reprinted_on_another_basis() -> Any:
+    """Apple's fiscal 2009 in small: XBRL from Q3, 2011's 10-Qs reprint 2010 restated.
+
+    Net income: Q3's nine months less the quarter are 61, the reprinted
+    first two quarters 38 + 39. Other income adds up, and capital
+    spending's nine months were reprinted as filed; net income on the cash
+    flow statement was not (117 against 93), and EPS prints nothing to
+    check against.
+    """
+    income = dict(concept="us-gaap:NetIncomeLoss", label="Net Income")
+    other = dict(concept="us-gaap:OtherIncome", label="Other income")
+    cash = dict(statement="Cash Flow Statement", **income)
+    capex = dict(
+        statement="Cash Flow Statement", concept="us-gaap:Capex", label="Capex"
+    )
+    eps = dict(
+        concept="us-gaap:EarningsPerShareDiluted", label="EPS", unit="usd/shares"
+    )
+    facts = [
+        fact(1, 20103, 2010, 3, 32, None, period="Q", **income),
+        fact(2, 20103, 2010, 3, 93, None, **income),
+        fact(3, 20104, 2010, 4, 130, None, **income),
+        fact(4, 20111, 2011, 1, 40, 38, period="Q", **income),
+        fact(5, 20112, 2011, 2, 41, 39, period="Q", **income),
+        fact(6, 20112, 2011, 2, 81, 77, **income),
+        fact(11, 20103, 2010, 3, 3, None, period="Q", **other),
+        fact(12, 20103, 2010, 3, 9, None, **other),
+        fact(13, 20104, 2010, 4, 12, None, **other),
+        fact(14, 20111, 2011, 1, 3, 3, period="Q", **other),
+        fact(15, 20112, 2011, 2, 3, 3, period="Q", **other),
+        fact(16, 20112, 2011, 2, 6, 6, **other),
+        fact(21, 20103, 2010, 3, 93, None, **cash),
+        fact(22, 20104, 2010, 4, 130, None, **cash),
+        fact(23, 20111, 2011, 1, 40, 38, period="Q", **cash),
+        fact(24, 20112, 2011, 2, 81, 77, **cash),
+        fact(25, 20113, 2011, 3, 125, 117, **cash),
+        fact(26, 20103, 2010, 3, 9, None, **capex),
+        fact(27, 20104, 2010, 4, 12, None, **capex),
+        fact(28, 20111, 2011, 1, 4, 3, period="Q", **capex),
+        fact(29, 20112, 2011, 2, 8, 6, **capex),
+        fact(30, 20113, 2011, 3, 12, 9, **capex),
+        fact(31, 20103, 2010, 3, D("0.32"), None, period="Q", **eps),
+        fact(32, 20103, 2010, 3, D("0.93"), None, **eps),
+        fact(33, 20104, 2010, 4, D("1.30"), None, **eps),
+        fact(34, 20111, 2011, 1, D("0.40"), D("0.38"), period="Q", **eps),
+        fact(35, 20112, 2011, 2, D("0.41"), D("0.39"), period="Q", **eps),
+    ]
+    return run(
+        filings=[filing(2010, q) for q in (3, 4)]
+        + [filing(2011, q) for q in (1, 2, 3)],
+        financial_facts=facts,
+    )
+
+
+def year_2010(out: pl.DataFrame, label: str, statement: str) -> list[tuple]:
+    rows = out.filter(
+        (pl.col("normalized_label") == label)
+        & (pl.col("statement") == statement)
+        & (pl.col("period_end") < date(2011, 1, 1))
+    )
+    return (
+        rows.sort("period_end").select(pl.col("period_end").cast(str), "value").rows()
+    )
+
+
+def test_lines_that_cannot_check_a_year_on_another_basis_keep_no_reprints() -> None:
+    out = quarterly.run(reprinted_on_another_basis())
+    assert year_2010(out, "Net Income", "Income Statement") == [
+        ("2010-09-30", D(32)),
+        ("2010-12-31", D(37)),
+    ]
+    # The cash flow statement's third quarter would be 93 - 77 = 16, the
+    # nine months as filed less the half year as restated.
+    assert year_2010(out, "Net Income", "Cash Flow Statement") == [
+        ("2010-12-31", D(37)),
+    ]
+    assert [p for p, _ in year_2010(out, "EPS", "Income Statement")] == [
+        "2010-09-30",
+        "2010-12-31",
+    ]
+    # Capital spending's nine months were reprinted at the 9 filed, so the
+    # restatement did not touch it and its reprints stay.
+    assert year_2010(out, "Capex", "Cash Flow Statement") == [
+        ("2010-03-31", D(3)),
+        ("2010-06-30", D(3)),
+        ("2010-09-30", D(3)),
+        ("2010-12-31", D(3)),
+    ]
+    # Other income adds up to its own nine months, so its reprints stay.
+    assert year_2010(out, "Other income", "Income Statement") == [
+        ("2010-03-31", D(3)),
+        ("2010-06-30", D(3)),
+        ("2010-09-30", D(3)),
+        ("2010-12-31", D(3)),
+    ]

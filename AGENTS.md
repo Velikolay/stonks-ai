@@ -475,6 +475,21 @@ after the quarters beside it and may be on another basis:
   share count than the quarters beside it, and kept as printed otherwise
   (Visa's fiscal 2009 first and second quarters, beside a third quarter
   filed on the same count).
+- A year whose net income misses its checkpoint with every quarter there
+  (`contradicted_years`) has its reprints on another basis. There a line
+  keeps its prior quarters only when its own figures confirm them: a
+  checkpoint adds up, or next year reprinted the amounts the year filed at
+  the values filed (Apple's fiscal 2009 operating cash flow, nine months
+  of 7,049 million either way). Otherwise it keeps none, and the quarter
+  after them does not subtract them: per-share amounts (Apple's fiscal
+  2010 10-Qs reprinted fiscal 2009's first quarter at 2.50 diluted,
+  restated, where Apple filed 1.78) and year-to-date lines such as the
+  cash flow statement's net income (Apple's fiscal 2009 nine months as
+  filed, 4,039, less the half year restated, 3,875, gave a third quarter
+  of 164 against the 1,229 filed) and depreciation (506 filed, 531
+  reprinted). Net income counts as `NetIncomeLoss` or `ProfitLoss` only:
+  income allocated to participating securities does not add up (Meta's
+  2012). Share counts and balances keep their reprints.
 - A prior year whose 10-K source restated it (a 10-K and its 10-K/A print it
   differently) keeps no quarter printed before the restatement.
 - Every quarter before the first filing must reach the series' first own
