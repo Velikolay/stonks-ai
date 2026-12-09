@@ -20,6 +20,20 @@ duplicate row. A slot whose latest filing still reports two values is dropped
 entirely. If a
 line item is missing and appears nowhere else, check here.
 
+`07`'s last section lists quarters shown with the other sign from the one
+filed: a year that moved onto next year's reprints where one of the two
+filings tagged the line with the wrong sign. Both bases add up to the year,
+so that proves nothing. Check a working-capital line against the quarter's
+change on the balance sheet (NVIDIA's FY2014 receivables: the shown
+quarters match it, the filed ones are reversed), and any other line against
+its sign in other years and the size of its Q4 as filed (Netflix's 2011
+content additions: negative in the 10-Qs only, a filed Q4 of 3,665 million
+against a year of 2,321). Two concepts with opposite conventions on one
+label (Tesla's `DecreaseInRestrictedCash` beside
+`IncreaseDecreaseInRestrictedCash`, Visa's `InterestIncomeExpenseNet` beside
+`InterestExpense`) are the usual cause; the fix for those is a weight, see
+`07`'s weights query.
+
 `11` catches years that pass `08` but still look wrong: a Q4 whose sign flips
 against Q1–Q3, a Q4 that is more than 3× any earlier quarter, the same Q4
 pattern repeating across years, a yearly value more than 5× the series median,

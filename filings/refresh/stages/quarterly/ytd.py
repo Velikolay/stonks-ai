@@ -209,6 +209,10 @@ class Reduced:
     q3_ytd: Optional[Decimal]
     #: A published Q3 beside its nine-month total: Q4 subtracts that total.
     prefer_ytd_anchor: bool
+    #: A prior quarter hidden because the year as filed contradicts it: its
+    #: own complete checkpoint misses, or net income's does and nothing of
+    #: its own confirms it. A year that moves onto the reprints shows it.
+    off_basis: bool = False
 
 
 @dataclass
@@ -221,6 +225,13 @@ class PriorQuarters:
     exact: dict[int, Decimal] = field(default_factory=dict)
     #: Hidden, and not subtracted by the quarter after it.
     unlinked: set[int] = field(default_factory=set)
+    #: Hidden where a complete checkpoint of its own misses.
+    contradicted: set[int] = field(default_factory=set)
+
+    @property
+    def off_basis(self) -> set[int]:
+        """Hidden because the year as filed contradicts it."""
+        return self.contradicted | self.unlinked
 
 
 def _years(ordered: Sequence[Amount]) -> dict[date, list[Amount]]:
@@ -246,7 +257,8 @@ def _checkpoints(
 def on_own_basis(
     ordered: Sequence[Amount], off_years: frozenset[date] = frozenset()
 ) -> PriorQuarters:
-    """Prior quarters to hide, new values, and the hidden ones not to subtract.
+    """Prior quarters to hide, new values, the hidden ones not to subtract,
+    and the hidden ones the year as filed contradicts.
 
     A prior quarter was printed a year later than the quarters beside it,
     possibly on another basis. Every published quarter printed beside its
@@ -290,6 +302,7 @@ def on_own_basis(
     """
     decided = PriorQuarters()
     hidden, exact, unlinked = decided.hidden, decided.exact, decided.unlinked
+    contradicted = decided.contradicted
     reprints = _reprints(ordered) if off_years else {}
     for year_end, year in _years(ordered).items():
         priors = [a.row_nr for a in year if a.is_prior]
@@ -310,6 +323,8 @@ def on_own_basis(
                 checked.update(a.row_nr for a in earlier if a.is_prior)
             else:
                 hidden.update(a.row_nr for a in earlier if a.is_prior)
+                if _complete(earlier, checkpoint):
+                    contradicted.update(a.row_nr for a in earlier if a.is_prior)
             last = (before, earlier)
         if off_basis and not any(a.is_non_additive for a in year):
             unchecked = {p for p in priors if p not in checked and p not in hidden}
@@ -423,7 +438,14 @@ def reduce_series(
     priors = on_own_basis(ordered, off_years)
     for amount in ordered:
         if amount.row_nr in priors.hidden:
-            yield Reduced(amount.row_nr, amount.value, True, None, False)
+            yield Reduced(
+                amount.row_nr,
+                amount.value,
+                True,
+                None,
+                False,
+                amount.row_nr in priors.off_basis,
+            )
             previous = None if amount.row_nr in priors.unlinked else amount
             continue
         if amount.row_nr in priors.exact:
@@ -468,7 +490,23 @@ REDUCED_SCHEMA = {
     "drop_ytd": pl.Boolean,
     "q3_ytd": DECIMAL,
     "prefer_ytd_anchor": pl.Boolean,
+    "off_basis": pl.Boolean,
 }
+
+
+def unreduced() -> list[pl.Expr]:
+    """The reduction's columns for a row no series reduced: a section
+    header, or a quarter taken as printed."""
+    return [
+        pl.lit(None, DECIMAL).alias("anchor_value"),
+        pl.lit(False).alias("is_non_additive"),
+        pl.lit(False).alias("is_per_share"),
+        is_prior_filing(pl.col("filing_id")).alias("is_prior"),
+        pl.lit(False).alias("drop_ytd"),
+        pl.lit(None, DECIMAL).alias("q3_ytd"),
+        pl.lit(False).alias("prefer_ytd_anchor"),
+        pl.lit(False).alias("off_basis"),
+    ]
 
 
 def discrete_quarters(
@@ -524,7 +562,14 @@ def discrete_quarters(
     )
     reduced = frame_of(
         (
-            (r.row_nr, r.value, r.drop_ytd, r.q3_ytd, r.prefer_ytd_anchor)
+            (
+                r.row_nr,
+                r.value,
+                r.drop_ytd,
+                r.q3_ytd,
+                r.prefer_ytd_anchor,
+                r.off_basis,
+            )
             for series in by_series.values()
             for r in reduce_series(series, off_years)
         ),
@@ -537,13 +582,7 @@ def discrete_quarters(
     )
 
     headers = quarters.filter(pl.col("is_abstract")).with_columns(
-        pl.lit(None, DECIMAL).alias("anchor_value"),
+        *unreduced(),
         pl.lit(None, pl.Date).alias("annual_period_end"),
-        pl.lit(False).alias("is_non_additive"),
-        pl.lit(False).alias("is_per_share"),
-        is_prior_filing(pl.col("filing_id")).alias("is_prior"),
-        pl.lit(False).alias("drop_ytd"),
-        pl.lit(None, DECIMAL).alias("q3_ytd"),
-        pl.lit(False).alias("prefer_ytd_anchor"),
     )
     return pl.concat([amounts, headers.select(amounts.columns)])

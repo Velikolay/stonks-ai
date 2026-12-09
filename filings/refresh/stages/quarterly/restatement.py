@@ -1,20 +1,24 @@
 """Moving a year's quarters onto next year's comparatives.
 
 Next year's 10-Qs reprint this year's quarters as comparatives. An
-undimensioned income-statement line's year moves onto them when they still
-fit under its 10-K (the 10-K less them keeps its sign) and either
+undimensioned income or cash flow line's year moves onto them when they
+still fit under its 10-K (the 10-K less them keeps its sign) and either
 
 - its own first three quarters overshoot the 10-K by more than 5%, so Q4
-  would reverse the year, or
+  would reverse the year (not where some of them are prior periods, or a
+  cash flow line, which can reverse in Q4), or
 - next year's 10-K reprinted the year unchanged while next year's 10-Qs
   reprinted the quarters otherwise, so the 10-K already stood on the
   comparatives' basis and the year less its own quarters would mix two.
 
 The comparatives then replace the three quarters and Q4 becomes the 10-K
 minus them. Each line is read and decided on its own (:func:`line_years`,
-:func:`moved_years`). Per-share amounts and share counts stay on the filed
-quarters. A moved quarter's members follow axis by axis onto next year's
-reprint of them when it adds up to the restated quarter
+:func:`moved_years`); a cash flow line, whose 10-Qs print years to date, on
+its nine months (:func:`ytd_years`). Share counts stay on the filed
+quarters, and per-share amounts too unless the shares check that they
+follow net income (:mod:`.restated_eps`). A moved quarter's members follow
+axis by axis onto next year's reprint of them when it adds up to the
+restated quarter, or, for a per-share line, whole
 (:func:`with_restated_members`).
 
 A year that does not move keeps its quarters as filed, and the comparative
@@ -45,6 +49,7 @@ from ...rules.periods import (
 from ...rules.prior_periods import is_prior_filing
 from ...rules.rounding import reprint_tolerance, reprint_tolerance_of
 from ...rules.units import is_per_share
+from .ytd import unreduced
 
 LINE = ["company_id", "statement", "normalized_label"]
 #: Most members beside a known split whose combinations are tried.
@@ -60,6 +65,23 @@ def _income_lines() -> pl.Expr:
         (pl.col("statement") == "Income Statement")
         & (pl.col("axis") == "")
         & ~pl.col("is_abstract")
+    )
+
+
+def _cash_flow_lines() -> pl.Expr:
+    """Undimensioned cash flow amounts: lines decided on their year to date."""
+    return (
+        (pl.col("statement") == "Cash Flow Statement")
+        & (pl.col("axis") == "")
+        & ~pl.col("is_abstract")
+    )
+
+
+def reprints_a_year_back() -> pl.Expr:
+    """A fact that carries its period's figure of a year before."""
+    return pl.col("comparative_value").is_not_null() & within(
+        days_between(pl.col("period_end"), pl.col("comparative_period_end")),
+        YEAR_GAP_DAYS,
     )
 
 
@@ -102,6 +124,8 @@ class OwnQuarter:
     fiscal_tag: int
     fiscal_quarter: int
     value: Decimal
+    #: A prior period's copy of next year's comparative, not a quarter filed.
+    is_prior: bool = False
 
 
 @dataclass(slots=True)
@@ -196,6 +220,13 @@ class YearBasis:
     #: Half the rounding unit of each comparative, summed: how far a reprint
     #: rounded coarser than the quarters filed can be off without restating.
     rounding: Decimal = Decimal(0)
+    #: Some quarters are prior periods: copies of the comparatives, so the
+    #: own quarters' total mixes two bases and says nothing of the 10-K.
+    partial: bool = False
+    #: Decided on year-to-date totals (a cash flow line, whose 10-Qs print
+    #: no quarter): ``own`` is the nine months filed. A nine months past the
+    #: year is no overshoot there, as a cash flow can reverse in Q4.
+    by_ytd: bool = False
 
     @property
     def statement_year(self) -> tuple:
@@ -266,6 +297,65 @@ def line_years(
             replacements={q.period_end: c.value for q, c in year},
             sources={q.period_end: c.filing_id for q, c in year},
             rounding=sum((reprint_tolerance_of(c.value) for _, c in year), Decimal(0)),
+            partial=any(q.is_prior for q, _ in year),
+        )
+
+
+def ytd_years(
+    nines: Sequence[OwnQuarter],
+    comparatives: Sequence[Comparative],
+    annuals: Sequence[Annual],
+) -> Iterator[YearBasis]:
+    """The years of one cash flow line: its nine months filed beside next year's.
+
+    A cash flow line's 10-Qs print years to date, so its year is judged on
+    the nine months: Apple's fiscal 2009 net income, 4,039 million filed in
+    its third-quarter 10-Q, 5,703 as the fiscal 2010 10-Q reprinted it on
+    the 10-K/A's basis. The reprint's three quarters replace the year's.
+
+    Cash flow facts are tagged with either sign. AMD's 2013 10-Qs reprinted
+    its 2012 nine months of receivables as 237 million, where its 2012 10-Q
+    and 10-K gave -237 and -290; Netflix's 2011 10-Q gave content additions
+    as -1,344 million, against 2,320 for the year and the 2012 reprint's
+    1,344. Where the nine months and the reprint differ in sign, the line
+    follows only a reprint with the year's sign.
+    """
+    printed = comparative_quarters(comparatives)
+    tenks = annual_figures(annuals)
+    ends = sorted(printed)
+    for fiscal_tag, same in grouped(nines, lambda n: n.fiscal_tag).items():
+        if len(same) != 1 or len(tenks.get(fiscal_tag, ())) != 1:
+            continue
+        nine = same[0]
+        q2 = next((e for e in ends if consecutive_quarters(nine.period_end, e)), None)
+        q1 = q2 and next((e for e in ends if consecutive_quarters(q2, e)), None)
+        if q1 is None or q2 is None:
+            continue
+        quarters = {e: printed.get(e, []) for e in (q1, q2, nine.period_end)}
+        if any(len(r) != 1 for r in quarters.values()):
+            continue
+        reprints = {e: r[0] for e, r in quarters.items()}
+        annual, next_annual = tenks[fiscal_tag][0]
+        comparative = sum((r.value for r in reprints.values()), Decimal(0))
+        if _sign(comparative) != _sign(nine.value) and _sign(comparative) != _sign(
+            annual
+        ):
+            # One of the two is tagged with the other sign; the 10-K, which
+            # the next 10-K reprinted, says the reprint is.
+            continue
+        yield YearBasis(
+            line=nine.line,
+            fiscal_tag=fiscal_tag,
+            annual=annual,
+            next_annual=next_annual,
+            own=nine.value,
+            comparative=comparative,
+            replacements={e: r.value for e, r in reprints.items()},
+            sources={e: r.filing_id for e, r in reprints.items()},
+            rounding=sum(
+                (reprint_tolerance_of(r.value) for r in reprints.values()), Decimal(0)
+            ),
+            by_ytd=True,
         )
 
 
@@ -279,7 +369,12 @@ def moved_years(years: Iterable[YearBasis]) -> list[YearBasis]:
     (Uber's 2020 revenue, Meta's 2016 net income). Either way, the
     comparatives must fit.
     """
-    return [y for y in years if y.comparatives_fit and (y.overshoots or y.can_follow)]
+    return [
+        y
+        for y in years
+        if y.comparatives_fit
+        and ((y.overshoots and not y.partial and not y.by_ytd) or y.can_follow)
+    ]
 
 
 # --- Frames in and out -------------------------------------------------------
@@ -288,28 +383,24 @@ def moved_years(years: Iterable[YearBasis]) -> list[YearBasis]:
 def paired_years(
     quarters: pl.DataFrame, discrete: pl.DataFrame, tagged: pl.DataFrame
 ) -> list[YearBasis]:
-    """Every income line's years that next year's 10-Qs reprinted in full."""
+    """Every income and cash flow line's years that next year's 10-Qs
+    reprinted in full."""
     comparatives = quarters.filter(
-        _income_lines()
-        & pl.col("comparative_value").is_not_null()
-        & within(
-            days_between(pl.col("period_end"), pl.col("comparative_period_end")),
-            YEAR_GAP_DAYS,
-        )
+        (_income_lines() | _cash_flow_lines()) & reprints_a_year_back()
     )
     own = discrete.filter(
         _income_lines()
         & pl.col("fiscal_quarter").is_in([1, 2, 3])
         & pl.col("fiscal_tag").is_not_null()
         & pl.col("value").is_not_null()
-        & ~pl.col("drop_ytd")
+        & (~pl.col("drop_ytd") | pl.col("off_basis"))
         & ~pl.col("is_comparative_backfill")
         & ~pl.col("is_non_additive")
         & ~is_per_share()
     )
     annual = tagged.filter(
         pl.col("source_type").is_in(ANNUAL_FORMS)
-        & _income_lines()
+        & (_income_lines() | _cash_flow_lines())
         & (pl.col("period") == "YTD")
     )
     own_by_line = grouped(records(own, OwnQuarter, key=LINE), lambda r: r.line)
@@ -317,11 +408,31 @@ def paired_years(
         records(comparatives, Comparative, key=LINE), lambda r: r.line
     )
     annual_by_line = grouped(records(annual, Annual, key=LINE), lambda r: r.line)
-    return [
+    income = [
         year
         for line, own_quarters in own_by_line.items()
         for year in line_years(
             own_quarters,
+            printed_by_line.get(line, []),
+            annual_by_line.get(line, []),
+        )
+    ]
+    nines = discrete.filter(
+        _cash_flow_lines()
+        & (pl.col("fiscal_quarter") == 3)
+        & pl.col("fiscal_tag").is_not_null()
+        & pl.col("q3_ytd").is_not_null()
+        & ~pl.col("is_prior")
+        & ~pl.col("is_comparative_backfill")
+        & ~pl.col("is_non_additive")
+        & ~is_per_share()
+    ).with_columns(pl.col("q3_ytd").alias("value"))
+    nines_by_line = grouped(records(nines, OwnQuarter, key=LINE), lambda r: r.line)
+    return income + [
+        year
+        for line, own_nines in nines_by_line.items()
+        for year in ytd_years(
+            own_nines,
             printed_by_line.get(line, []),
             annual_by_line.get(line, []),
         )
@@ -363,6 +474,58 @@ def _reprints(years: Sequence[YearBasis], value: str, filing: str) -> pl.DataFra
     )
 
 
+def with_moved_priors(
+    discrete: pl.DataFrame, moved: Sequence[YearBasis]
+) -> pl.DataFrame:
+    """``discrete`` with the hidden quarters of moved years shown.
+
+    A prior quarter is a copy of next year's comparative. It is off basis
+    when the year as filed contradicts it, which is the restated basis
+    showing through; once the year moves onto that basis it is the quarter:
+    Apple's fiscal 2009 first and second quarters, from its fiscal 2010
+    10-Qs. A cash flow line's year to date that subtracted no quarter
+    (Apple's nine months, beside a half year on another basis) becomes its
+    third quarter as next year reprinted it.
+    """
+    if not moved:
+        return discrete
+    periods = _reprints(moved, "_restated", "_restated_filing").join(
+        frame_of(
+            ((*y.line, y.by_ytd) for y in moved),
+            {
+                "company_id": pl.Int32,
+                "statement": pl.String,
+                "normalized_label": pl.String,
+                "_by_ytd": pl.Boolean,
+            },
+        ).unique(),
+        on=LINE,
+    )
+    joined = discrete.join(
+        periods.select(*LINE, "period_end", "_restated", "_by_ytd"),
+        on=[*LINE, "period_end"],
+        how="left",
+    )
+    moved_here = pl.col("_restated").is_not_null()
+    ytd = (
+        pl.col("_by_ytd").fill_null(False)
+        & pl.col("drop_ytd")
+        & ~pl.col("is_prior")
+        & (pl.col("period") == "YTD")
+        & (pl.col("axis") == "")
+        & ~pl.col("is_comparative_backfill")
+    )
+    shown = moved_here & (pl.col("off_basis") | ytd)
+    return joined.with_columns(
+        pl.when(moved_here & ytd)
+        .then(pl.col("_restated"))
+        .otherwise(pl.col("value"))
+        .alias("value"),
+        pl.when(shown).then(False).otherwise(pl.col("drop_ytd")).alias("drop_ytd"),
+        pl.when(shown).then(False).otherwise(pl.col("off_basis")).alias("off_basis"),
+    ).drop("_restated", "_by_ytd")
+
+
 def with_restated_values(
     discrete: pl.DataFrame,
     moved: Sequence[YearBasis],
@@ -383,27 +546,32 @@ def with_restated_values(
         & ~pl.col("is_abstract")
         & ~pl.col("drop_ytd")
         & ~pl.col("is_comparative_backfill")
-        # Per-share amounts stay on the filed quarters, as they are not
-        # detected as moved either: a line that follows a moved year would
-        # take a later 10-Q's split-adjusted reprint (Tesla's 2022 EPS, 2.86
-        # as filed against the 0.95 the 2023 10-Q reprinted after the split).
-        & ~is_per_share()
     )
+    # A later 10-Q's per-share reprint can be split-adjusted (Tesla's 2022
+    # EPS, 2.86 as filed against the 0.95 the 2023 10-Q reprinted after the
+    # split), so it is kept beside a quarter only where a moved year's EPS
+    # follows (:mod:`.restated_eps`), which checks it against the shares.
+    beside = eligible & ~is_per_share()
     joined = discrete.join(restated, on=[*LINE, "period_end"], how="left").join(
         later, on=[*LINE, "period_end"], how="left"
     )
     # A reprint in millions of a quarter filed in thousands differs by its
-    # rounding alone, which restates nothing.
-    differs = (pl.col("reprint") - pl.col("value")).abs() > pl.max_horizontal(
+    # rounding alone, and one tagged with the other sign by its sign alone
+    # (Netflix's 2012 10-Qs reprinting content additions as positive); either
+    # restates nothing.
+    tolerance = pl.max_horizontal(
         pl.col("value").abs() / 1000,
         pl.lit(1, DECIMAL),
         reprint_tolerance(pl.col("reprint")),
     )
+    differs = ((pl.col("reprint") - pl.col("value")).abs() > tolerance) & (
+        (pl.col("reprint") + pl.col("value")).abs() > tolerance
+    )
     return joined.with_columns(
         pl.when(eligible).then(pl.col("restated")).alias("restated_value"),
         pl.when(eligible).then(pl.col("restated_filing")).alias("restated_filing_id"),
-        pl.when(eligible & differs).then(pl.col("reprint")).alias("reprint_value"),
-        pl.when(eligible & differs)
+        pl.when(beside & differs).then(pl.col("reprint")).alias("reprint_value"),
+        pl.when(beside & differs)
         .then(pl.col("reprint_filing"))
         .alias("reprint_filing_id"),
     ).drop("restated", "restated_filing", "reprint", "reprint_filing")
@@ -468,6 +636,12 @@ def following_members(
     restated the line printed the members too (dedup hid them as a recast);
     they replace the quarter's members on that axis when they add up to the
     restated quarter. The earliest such 10-Q wins.
+
+    Members of a per-share line (EPS by class of stock) add up to nothing,
+    and the line followed because the shares checked its reprints, so they
+    take the earliest reprint as it is, where all three quarters have one:
+    Meta's 2016 Class A and B diluted EPS, 0.60, 0.78 and 0.90 as its 2017
+    10-Qs reprinted them, beside a Q4 of 1.21.
     """
     replaced = frame_of(
         (
@@ -501,6 +675,7 @@ def following_members(
         )
         .join(replaced, on=[*LINE, "period_end"], how="inner")
         .join(later, on="filing_id", how="inner")
+        .with_columns(is_per_share().alias("_per_share"))
         .filter(
             within(
                 days_between(pl.col("reprint_period_end"), pl.col("period_end")),
@@ -530,7 +705,9 @@ def following_members(
             by_filing.items(), key=lambda f: (f[1][0]["filing_date"], f[0])
         ):
             values = {m["member"]: m["value"] for m in members}
-            if reprint_adds_up(values, restated, axis_splits):
+            if members[0]["_per_share"] or reprint_adds_up(
+                values, restated, axis_splits
+            ):
                 chosen.append((*key[:-1], filing_id))
                 break
     picked = frame_of(
@@ -544,7 +721,71 @@ def following_members(
             "filing_id": pl.Int32,
         },
     )
-    return candidates.join(picked, on=[*slot, "filing_id"], how="semi")
+    followed = candidates.join(picked, on=[*slot, "filing_id"], how="semi")
+    # A per-share member series follows its year whole or not at all: each
+    # of Q1-Q3 followed now or a prior period, which is a reprint already.
+    series = [*LINE, "axis", "member", "fiscal_tag"]
+    priors = normalized.filter(
+        is_prior_filing(pl.col("filing_id"))
+        & (pl.col("period") == "Q")
+        & (pl.col("axis") != "")
+    ).join(replaced, on=[*LINE, "period_end"], how="inner")
+    whole = (
+        pl.concat(
+            [
+                followed.filter(pl.col("_per_share")).select(*series, "period_end"),
+                priors.select(*series, "period_end"),
+            ]
+        )
+        .group_by(series)
+        .agg(pl.col("period_end").n_unique().alias("_quarters"))
+        .filter(pl.col("_quarters") == 3)
+    )
+    return pl.concat(
+        [
+            followed.filter(~pl.col("_per_share")),
+            followed.filter(pl.col("_per_share")).join(whole, on=series, how="semi"),
+        ]
+    ).drop("_per_share")
+
+
+def _with_prior_members_restated(
+    restated: pl.DataFrame, moved: Sequence[YearBasis]
+) -> pl.DataFrame:
+    """A moved quarter's prior-period members on the restated basis.
+
+    A prior period is a copy of next year's comparative, a reprint already,
+    so Q4 subtracts it among the three restated quarters (Meta's 2016 Class
+    A EPS, whose first two quarters of 2016 are reprints only in effect).
+    """
+    quarters = _reprints(moved, "_restated", "_restated_filing").select(
+        *LINE, "period_end"
+    )
+    prior_member = (
+        pl.col("is_prior")
+        & (pl.col("axis") != "")
+        & pl.col("restated_value").is_null()
+        & pl.col("_moved")
+    )
+    return (
+        restated.join(
+            quarters.with_columns(pl.lit(True).alias("_moved")),
+            on=[*LINE, "period_end"],
+            how="left",
+        )
+        .with_columns(pl.col("_moved").fill_null(False))
+        .with_columns(
+            pl.when(prior_member)
+            .then(pl.col("value"))
+            .otherwise(pl.col("restated_value"))
+            .alias("restated_value"),
+            pl.when(prior_member)
+            .then(pl.col("filing_id"))
+            .otherwise(pl.col("restated_filing_id"))
+            .alias("restated_filing_id"),
+        )
+        .drop("_moved")
+    )
 
 
 def with_restated_members(
@@ -560,6 +801,7 @@ def with_restated_members(
     line, and their value as ``restated_value``, so Q4 subtracts the three
     restated quarters on that axis.
     """
+    restated = _with_prior_members_restated(restated, moved)
     reprints = following_members(moved, normalized, filings, breakdowns)
     if reprints.is_empty():
         return restated
@@ -586,21 +828,26 @@ def with_restated_members(
         reprints.drop([c for c in line_cols if c in reprints.columns], strict=False)
         .join(context, on=[*LINE, "period_end"], how="inner")
         .with_columns(
+            *unreduced(),
             pl.lit("calculated").alias("source_type"),
             pl.lit(False).alias("is_comparative_backfill"),
-            pl.lit(None, DECIMAL).alias("anchor_value"),
-            pl.lit(False).alias("is_non_additive"),
-            pl.lit(False).alias("is_per_share"),
-            is_prior_filing(pl.col("filing_id")).alias("is_prior"),
-            pl.lit(False).alias("drop_ytd"),
-            pl.lit(None, DECIMAL).alias("q3_ytd"),
-            pl.lit(False).alias("prefer_ytd_anchor"),
             pl.lit(False).alias("is_duplicate"),
             pl.col("value").alias("restated_value"),
             pl.col("filing_id").alias("restated_filing_id"),
             pl.col("value").alias("reprint_value"),
             pl.col("filing_id").alias("reprint_filing_id"),
         )
+    )
+    # A reprint from the filing the quarter already came from keeps the
+    # nine months printed beside it, which Q4 subtracts (Apple's fiscal
+    # 2009 regions: Q1 and Q2 have no split, only the nine months do).
+    nine = restated.filter(pl.col("q3_ytd").is_not_null()).select(
+        *slot, "member", "filing_id", pl.col("q3_ytd").alias("_q3_ytd")
+    )
+    added = (
+        added.join(nine, on=[*slot, "member", "filing_id"], how="left")
+        .with_columns(pl.coalesce("_q3_ytd", "q3_ytd").alias("q3_ytd"))
+        .drop("_q3_ytd")
     )
     kept = restated.join(added.select(slot).unique(), on=slot, how="anti")
     return pl.concat(

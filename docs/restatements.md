@@ -43,12 +43,13 @@ quarter. A quarter column is that quarter; a year-to-date comparative is
 reduced by the cumulative comparative of the quarter before it in the same
 filing year (`comparative_quarters` in
 [restatement.py](../filings/refresh/stages/quarterly/restatement.py)). Only
-undimensioned Income Statement amounts are compared, and only in a year where
-the line filed each of its first three quarters once, next year's 10-Qs
-reprinted each once, and one 10-K closed the year (`line_years`). Balance
-Sheet and Cash Flow lines, per-share amounts and share counts have no
-quarterly `restated_value`. A member gets one only in a year that moved
-(below).
+undimensioned Income Statement and Cash Flow amounts are compared. An
+income line is compared only in a year where it filed each of its first
+three quarters once, next year's 10-Qs reprinted each once, and one 10-K
+closed the year (`line_years`); a cash flow line on its nine months. Balance
+Sheet lines and share counts have no quarterly `restated_value`. A Cash
+Flow line is compared on its year to date (below), and a per-share amount
+and a member get one only in a year that moved.
 
 **Of a year:** the first later annual report that prints the year
 (`later_prints` in [yearly.py](../filings/refresh/stages/yearly.py)). For a
@@ -100,17 +101,50 @@ The Q4 as filed, 2,226, was never a real quarter; Uber's release reported
 and net income, NVIDIA's fiscal 2017 net income, and Tesla's 2024 net
 income moved the same way.
 
+A year's own quarters can include prior periods: quarters no XBRL filing of
+the year printed, which exist only as next year's comparatives (see
+"Periods before the first filing"). They are copies of the comparatives
+they pair with, so the own quarters' total is half restated and its
+overshoot says nothing: such a year moves only in the second case. Apple's
+fiscal 2009 has XBRL from its third quarter. Its first two quarters are the
+fiscal 2010 10-Qs' reprints, restated with the 10-K/A; its first three
+quarters as next year printed them are 30,698 million, and the fiscal 2010
+10-K reprinted the year as the 10-K/A had, 42,905:
+
+| Quarter of fiscal 2009 | `value` | `original_value` | `restated_value` |
+| --- | --- | --- | --- |
+| Q1 | 11,880 | | 11,880 |
+| Q2 | 9,084 | | 9,084 |
+| Q3 | 9,734 | 8,337 | 9,734 |
+| Q4 | 12,207 | 9,870 | 12,207 |
+
+A prior quarter is hidden while its year does not add up as filed: every
+earlier quarter is there and their total is not the year to date less the
+quarter beside it (`on_own_basis` in
+[ytd.py](../filings/refresh/stages/quarterly/ytd.py) marks it `off_basis`).
+Moving the year shows it, as its restated figure. A year missing a quarter
+says nothing of its basis, so its prior quarters never move it.
+
 A year does not move when:
 
-- its quarters and comparatives do not pair one to one. Apple's fiscal 2009
-  has only its third quarter in XBRL, so it stays as filed (see "Amended
-  annual reports" below);
+- its quarters and comparatives do not pair one to one;
 - the comparatives would themselves overshoot the 10-K;
 - the next 10-K restated the year too. Nothing then shows which basis this
   10-K stood on, so the quarters stay as filed and the later print is kept in
   `restated_value`;
 - the line is a per-share amount or a share count. A later 10-Q reprints EPS
-  adjusted for a split, which is not a restatement of the quarter.
+  adjusted for a split, which is not a restatement of the quarter; EPS
+  follows net income instead (below).
+
+A cash flow statement's 10-Qs print years to date, so its quarters cannot
+overshoot: a cash flow line is paired on the nine months, its own against
+the three quarters next year's 10-Qs reprinted (`ytd_years` in
+[restatement.py](../filings/refresh/stages/quarterly/restatement.py)), and
+it moves only when it can follow: the next 10-K reprinted the year
+unchanged while the 10-Qs reprinted the nine months otherwise. Apple's
+fiscal 2009 cash flow statement opens with net income of 4,039 million for
+the nine months as filed, 5,703 as the fiscal 2010 10-Qs reprinted it on
+the 10-K/A's basis, and the fiscal 2010 10-K reprinted the 10-K/A's year.
 
 Moving a year trades the fourth quarter the release printed for one
 consistent with the restated quarters. Tesla's 2025 10-Qs restated the 2024
@@ -136,6 +170,37 @@ restated nine months) where the release printed 2,317, which stays in
   printed keeps a row with its original value and no `value`. A member only
   the reprint has shows its value and has no original.
 
+- **EPS** follows a year whose net income moved (`following_eps` in
+  [restated_eps.py](../filings/refresh/stages/quarterly/restated_eps.py)).
+  A per-share reprint can stand on another share count than the quarter,
+  after a split, so each of the three quarters follows only where its
+  reprint is the restated net income over the quarter's own weighted
+  count, within 2 cents or 3%, and the line follows only where all three
+  do. Q4 is the year less them, then checked like a Q4 as filed
+  (`with_restated_q4`): the next 10-K's tag of the quarter where it lies
+  within 10 cents or 10% and no split came between the two 10-Ks, else
+  the restated net income over Q4's backed-out count where it agrees. The
+  count is backed out of the counts next year's 10-Qs reprinted for the
+  first three quarters: Meta's 2017 10-Qs reprinted 2016's diluted counts
+  after ASU 2016-09 at 2,905, 2,921 and 2,931 million against 2,888, 2,904
+  and 2,915 filed, so Q4's is 2,943 million and its EPS 1.21, as Meta
+  reported, where the counts filed gave 1.19. Where neither the tag nor
+  the count confirms Q4, the year's EPS goes back to its quarters as
+  filed: the subtraction alone is no Q4, and a 10-K/A that restated net
+  income and printed no EPS would leave it the original year less the
+  reprints. EPS by class of stock follows with its line onto the same
+  reprints, all three quarters or none (a prior period counts, as it is a
+  reprint already), and goes back with it. Apple's fiscal 2010 10-Qs reprinted
+  fiscal 2009's quarters at 2.50, 1.79 and 2.01 diluted (2,255, 1,620 and
+  1,828 million over 901, 904 and 909 million shares), and its fiscal 2010
+  10-K tagged the fourth at 2.77, where 9.08 less them gave 2.78.
+
+So a moved quarter's income statement, cash flow statement and EPS stand
+on one basis wherever each line's reprints check: Apple's fourth quarter
+of fiscal 2009 shows net income of 2,532 million on both statements and
+2.77 diluted EPS, restated, with the 1,665 and 1.82 filed in
+`original_value`. A line whose reprints do not check stays as filed.
+
 One case needs a rewrite. A reprint that carves members out of one the 10-K
 prints leaves that member's fourth quarter wrong: Uber's 2021 10-Qs took
 France and Australia out of All other countries, which the FY2020 10-K still
@@ -157,15 +222,32 @@ against the 10-K's 36,537. Its third-quarter 10-Q had filed nine months of
 reported, and net income of 1,665.
 
 Only amounts for the year swap: a fourth-quarter balance stays the
-amendment's, as in the yearly table. A year that moved onto next year's
-comparatives keeps the amendment, whose basis the comparatives are on. An
-amendment within rounding of the 10-K changes nothing.
+amendment's, as in the yearly table. A line whose year moved onto next
+year's comparatives keeps the amendment, whose basis the comparatives are
+on, and the year's other lines take the original: Apple's fiscal 2009
+revenue, operating and net income moved, so their fourth quarter is the
+10-K/A less the fiscal 2010 10-Qs' reprints, and so did its EPS and the
+cash flow lines the amendment restated, while other income and the cash
+flow lines it left alone subtract the quarters filed from the 10-K. An amendment
+within rounding of the 10-K changes nothing.
 
-The year and its fourth quarter then stand on two bases, and diagnostic `08`
-lists the year. Apple's fiscal 2009 segments come only from the fiscal 2010
-filings' reprints (neither the 10-K nor the 10-K/A tagged them), so they sum
-to the restated 12,207 above the line's 9,870, as its third quarter's
-reprinted segments (9,734) already stood above the 8,337 filed.
+One quarter's rows can then come from two filings, while each row's parent
+is a fact of its own filing. A row whose parent is not in the table points
+at the row that holds that line's period from the other filing
+(`with_parents_in_table` in
+[quarterly/](../filings/refresh/stages/quarterly/__init__.py)): Apple's
+fourth-quarter operating expenses, from the 10-K, sit under operating
+income from the 10-K/A. That row is on the parent's concept where the table
+has one, else on the concept the line holds there (a 10-K/A that tags net
+income as `ProfitLoss`), and never the row itself: a parent tagged under
+another concept of the child's own label (Amazon's foreign currency
+translation, tagged two ways) leaves the child where it pointed.
+
+A year whose lines did not move stands on two bases, the amendment's year
+beside the original's fourth quarter, and diagnostic `08` lists it.
+Apple's fiscal 2009 segments come only from the fiscal 2010 filings'
+reprints (neither the 10-K nor the 10-K/A tagged them); with the year
+moved they sum to the line in every quarter, the fourth to 12,207.
 
 ## Years are shown as filed
 
@@ -254,15 +336,16 @@ own time, so its year must add up as filed or the quarter is left out (see
 AGENTS.md). Where net income's year does not, a per-share or year-to-date
 line, which has no checkpoint of its own, leaves out its prior quarters
 too, unless next year reprinted its own amounts of the year unchanged.
-Apple's fiscal 2009 has XBRL from its third quarter: its first two
-quarters' EPS and cash flow from the fiscal 2010 10-Qs are on the 10-K/A's
-restated basis, and its cash flow statement's third quarter of net income
-would be the nine months as filed less that restated half year, 164 million
-against the 1,229 filed. Net income, depreciation, deferred revenue,
-deferred taxes and the other assets and liabilities lose their first three
-quarters there; receivables, inventories, payables and operating,
-investing and financing cash flow, which the restatement left alone, keep
-them, and so do the share counts.
+A year that moves shows them restated instead. Apple's fiscal 2009 has
+XBRL from its third quarter: its first two quarters' EPS and cash flow from
+the fiscal 2010 10-Qs are on the 10-K/A's restated basis, and its cash flow
+statement's third quarter of net income would be the nine months as filed
+less that restated half year, 164 million against the 1,229 filed. Its
+net income, EPS and the cash flow lines the amendment restated move onto
+the fiscal 2010 reprints, all four quarters; receivables, inventories,
+payables and operating, investing and financing cash flow, which the
+restatement left alone, keep their quarters as filed, and so do the share
+counts.
 
 ## API
 

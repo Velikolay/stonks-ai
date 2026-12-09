@@ -14,6 +14,8 @@ writes ``quarterly_financials``.
    agrees with the subtraction.
 6. :mod:`.tagged`: Q4 EPS as the year's own 10-K tagged it, where it did
    (fiscal years before 2021).
+7. :mod:`.restated_eps`: a moved year's EPS follows its net income onto
+   next year's reprints, and its restated Q4 is checked like steps 5-6.
 
 Steps 3 and 4 run twice when a year moved: once restated, which is the
 table's ``value``, and once as filed, which is ``original_value``
@@ -44,7 +46,7 @@ from ...rules.prior_periods import (
 )
 from ...rules.rewrites import apply_rewrites
 from ...rules.splits import ShareBasis, company_splits
-from .eps import with_q4_from_shares
+from .eps import FILED_SOURCE_TYPE, with_q4_from_shares
 from .q4 import (
     annual_members,
     by_year_frame,
@@ -54,10 +56,12 @@ from .q4 import (
     quarters_by_year,
     sources_frame,
 )
+from .restated_eps import following_eps, with_restated_q4
 from .restatement import (
     moved_frame,
     moved_years,
     paired_years,
+    with_moved_priors,
     with_restated_members,
     with_restated_values,
 )
@@ -201,9 +205,35 @@ def on_both_bases(shown: pl.DataFrame, filed: pl.DataFrame) -> pl.DataFrame:
         *ROW_KEY,
         pl.col("value").alias("_filed_value"),
         pl.col("filing_id").alias("_filed_filing_id"),
+        pl.col("source_type").alias(FILED_SOURCE_TYPE),
     )
     as_filed = as_filed.unique(subset=ROW_KEY, keep="first", maintain_order=True)
+    # A year moved onto a 10-K/A that tags a line under another concept than
+    # the original 10-K gives its Q4 that concept: the two rows are one row.
+    by_label = _paired_on_label(shown, as_filed)
     joined = shown.join(as_filed, on=ROW_KEY, how="left", nulls_equal=True)
+    joined = (
+        joined.join(
+            by_label.select(
+                *ROW_KEY, "_label_value", "_label_filing_id", "_label_source_type"
+            ),
+            on=ROW_KEY,
+            how="left",
+            nulls_equal=True,
+        )
+        .with_columns(
+            pl.coalesce("_filed_value", "_label_value").alias("_filed_value"),
+            pl.coalesce("_filed_filing_id", "_label_filing_id").alias(
+                "_filed_filing_id"
+            ),
+        )
+        .with_columns(
+            pl.coalesce(FILED_SOURCE_TYPE, "_label_source_type").alias(
+                FILED_SOURCE_TYPE
+            )
+        )
+        .drop("_label_value", "_label_filing_id", "_label_source_type")
+    )
     moved = (
         ~pl.col("is_abstract")
         & pl.col("value").is_not_null()
@@ -234,10 +264,17 @@ def on_both_bases(shown: pl.DataFrame, filed: pl.DataFrame) -> pl.DataFrame:
     dropped = (
         filed.filter(~pl.col("is_abstract") & pl.col("value").is_not_null())
         .join(shown.select(ROW_KEY), on=ROW_KEY, how="anti", nulls_equal=True)
+        .join(
+            by_label.select(*_LINE_KEY, pl.col("_filed_concept").alias("concept")),
+            on=ROW_KEY,
+            how="anti",
+            nulls_equal=True,
+        )
         .join(shown.select("id"), on="id", how="anti")
         .with_columns(
             pl.col("value").alias("original_value"),
             pl.col("filing_id").alias("original_filing_id"),
+            pl.col("source_type").alias(FILED_SOURCE_TYPE),
             pl.lit(None, QUARTERLY_FINANCIALS.schema["value"]).alias("value"),
             pl.lit(None, QUARTERLY_FINANCIALS.schema["value"]).alias("restated_value"),
             pl.lit(None, QUARTERLY_FINANCIALS.schema["restated_filing_id"]).alias(
@@ -247,6 +284,85 @@ def on_both_bases(shown: pl.DataFrame, filed: pl.DataFrame) -> pl.DataFrame:
         .unique(subset=ROW_KEY, keep="first", maintain_order=True)
     )
     return pl.concat([both, dropped.select(both.columns)])
+
+
+#: A row's key without its concept: one line's period on one cut.
+_LINE_KEY = [c for c in ROW_KEY if c != "concept"]
+
+
+def _paired_on_label(shown: pl.DataFrame, as_filed: pl.DataFrame) -> pl.DataFrame:
+    """Shown rows with no as-filed row of their concept, each beside the one
+    as-filed row of their label and period that no shown row has."""
+    unmatched_shown = shown.filter(~pl.col("is_abstract")).join(
+        as_filed.select(ROW_KEY), on=ROW_KEY, how="anti", nulls_equal=True
+    )
+    unmatched_filed = as_filed.join(
+        shown.select(ROW_KEY), on=ROW_KEY, how="anti", nulls_equal=True
+    )
+    one = pl.len().over(_LINE_KEY) == 1
+    return (
+        unmatched_shown.select(ROW_KEY)
+        .filter(one)
+        .join(
+            unmatched_filed.filter(one).select(
+                *_LINE_KEY,
+                pl.col("concept").alias("_filed_concept"),
+                pl.col("_filed_value").alias("_label_value"),
+                pl.col("_filed_filing_id").alias("_label_filing_id"),
+                pl.col(FILED_SOURCE_TYPE).alias("_label_source_type"),
+            ),
+            on=_LINE_KEY,
+            how="inner",
+            nulls_equal=True,
+        )
+    )
+
+
+def with_parents_in_table(rows: pl.DataFrame, facts: pl.DataFrame) -> pl.DataFrame:
+    """``rows`` whose parent is not in the table pointed at the row that is.
+
+    A row's parent is a fact of its own filing. Where the table holds that
+    line's period from another filing, the row points there: a year moved
+    onto a 10-K/A takes its moved lines from the amendment and the others
+    from the original 10-K (Apple's fiscal 2009 operating expenses under
+    operating income), on the same concept where the table has it, else on
+    the concept the line holds there.
+    """
+    slot = ["statement", "normalized_label", "axis", "member", "period_end"]
+    missing = (
+        rows.filter(pl.col("parent_id").is_not_null())
+        .select("parent_id")
+        .unique()
+        .join(rows.select(pl.col("id").alias("parent_id")), on="parent_id", how="anti")
+    )
+    if missing.is_empty():
+        return rows
+    parents = facts.join(
+        missing, left_on="id", right_on="parent_id", how="semi"
+    ).select(pl.col("id").alias("_parent"), "concept", *slot)
+    # The line, on its own concept where the table has it: an amendment
+    # can tag the line under another (ProfitLoss for NetIncomeLoss).
+    twins = parents.join(
+        rows.select(pl.col("id").alias("_twin"), pl.col("concept").alias("_c"), *slot),
+        on=slot,
+        how="inner",
+        nulls_equal=True,
+    ).select("_parent", "_twin", (pl.col("_c") != pl.col("concept")).alias("_other"))
+    # Per row: a parent on another concept of the row's own label can have
+    # the row as its only twin, and a row is never its own parent.
+    picked = (
+        rows.select("id", pl.col("parent_id").alias("_parent"))
+        .join(twins, on="_parent", how="inner")
+        .filter(pl.col("_twin") != pl.col("id"))
+        .sort("id", "_other", "_twin")
+        .group_by("id", maintain_order=True)
+        .agg(pl.col("_twin").first())
+    )
+    return (
+        rows.join(picked, on="id", how="left")
+        .with_columns(pl.coalesce("_twin", "parent_id").alias("parent_id"))
+        .drop("_twin")
+    )
 
 
 def run(data: CompanyData) -> pl.DataFrame:
@@ -269,8 +385,9 @@ def run(data: CompanyData) -> pl.DataFrame:
     )
     reprinted = paired_years(quarters, discrete, tagged)
     moved = moved_years(reprinted)
+    moved = [*moved, *following_eps(moved, quarters, discrete)]
     restated = with_restated_members(
-        with_restated_values(discrete, moved, reprinted),
+        with_restated_values(with_moved_priors(discrete, moved), moved, reprinted),
         moved,
         normalized,
         filings,
@@ -280,10 +397,16 @@ def run(data: CompanyData) -> pl.DataFrame:
     # original 10-K's basis: as filed, Q4 subtracts them from the original.
     # A year that moved onto next year's comparatives is on the amendment's.
     amended = restating_amendments(normalized, filings)
-    moved_tags = sorted({y.fiscal_tag for y in moved})
-    shown_facts = as_originally_filed(
-        normalized, amended.filter(~pl.col("original_id").is_in(moved_tags))
+    restated_lines = pl.DataFrame(
+        [(y.line[1], y.line[2], y.fiscal_tag) for y in moved],
+        schema={
+            "statement": pl.String,
+            "normalized_label": pl.String,
+            "original_id": amended.schema["original_id"],
+        },
+        orient="row",
     )
+    shown_facts = as_originally_filed(normalized, amended, restated_lines)
     filed_facts = as_originally_filed(normalized, amended)
     shown = presentation(data, restated, moved, shown_facts, tags, filings, trace=True)
     if moved or not amended.is_empty():
@@ -310,10 +433,22 @@ def run(data: CompanyData) -> pl.DataFrame:
         data.table("source_documents"),
         data.table("document_cells"),
     )
-    result = as_reprints(
-        with_reprinted_fourth_quarters(
-            attached_early_quarters(result, filings, [*SERIES, "is_abstract"])
-        )
+    result = with_restated_q4(
+        result,
+        normalized,
+        filings,
+        data.table("stock_splits"),
+        data.company_id,
+        data.table("source_documents"),
+        data.table("document_cells"),
+    ).drop(FILED_SOURCE_TYPE)
+    result = with_parents_in_table(
+        as_reprints(
+            with_reprinted_fourth_quarters(
+                attached_early_quarters(result, filings, [*SERIES, "is_abstract"])
+            )
+        ),
+        normalized,
     )
     return apply_rewrites(
         result, data.table("financial_rewrites"), "quarterly", data.company_id

@@ -100,6 +100,23 @@ def test_share_counts_are_never_differenced() -> None:
     assert reduced(rows)[1] == (D(100), False, None)
 
 
+def test_only_a_complete_year_that_disagrees_puts_its_priors_off_basis() -> None:
+    def hidden(rows: list[Amount]) -> list[tuple]:
+        return [(r.drop_ytd, r.off_basis) for r in reduce_series(rows)][:-1]
+
+    q3 = amount(9, Q3, "Q", 30, anchor_value=D(90))
+    # Next year reprinted Q1 and Q2 at 38 and 39, where the nine months
+    # less Q3 are 60: the reprints are on another basis.
+    restated = [
+        amount(0, Q1, "Q", 38, is_prior=True),
+        amount(1, Q2, "Q", 39, is_prior=True),
+        q3,
+    ]
+    assert hidden(restated) == [(True, True), (True, True)]
+    # Without Q1 nothing can be told of Q2's basis.
+    assert hidden([amount(1, Q2, "Q", 39, is_prior=True), q3]) == [(True, False)]
+
+
 def test_opening_ytd_is_backfilled_from_a_later_comparative() -> None:
     def row(nr: int, end: date, period: str, comparative: Optional[date]) -> Opening:
         return Opening(
@@ -195,6 +212,16 @@ def test_a_10k_on_next_year_s_basis_moves_its_quarters() -> None:
     # Restated by next year's 10-K too: the comparatives are on a basis the
     # 10-K is not.
     assert moved_years([year("Cost", 600, 450, 420, next_annual=D(610))]) == []
+
+
+def test_a_year_with_prior_quarters_moves_only_when_it_can_follow() -> None:
+    # Two of the own quarters are copies of the comparatives, so their total
+    # overshooting the 10-K says nothing; next year's 10-K reprinting the
+    # year unchanged still does.
+    partial = year("Revenue", 1000, 1100, 700, partial=True)
+    assert moved_years([partial]) == []
+    partial.next_annual = D(1000)
+    assert moved_years([partial]) == [partial]
 
 
 def test_comparatives_that_reverse_the_year_do_not_move_it() -> None:

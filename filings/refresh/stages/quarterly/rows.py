@@ -6,6 +6,8 @@ Every 10-Q is tagged with the 10-K that closes its fiscal year (the first
 
 from __future__ import annotations
 
+from typing import Optional
+
 import polars as pl
 
 from ...inputs import CompanyData
@@ -183,7 +185,11 @@ def restating_amendments(facts: pl.DataFrame, filings: pl.DataFrame) -> pl.DataF
     ).unique(maintain_order=True)
 
 
-def as_originally_filed(facts: pl.DataFrame, amendments: pl.DataFrame) -> pl.DataFrame:
+def as_originally_filed(
+    facts: pl.DataFrame,
+    amendments: pl.DataFrame,
+    restated_lines: Optional[pl.DataFrame] = None,
+) -> pl.DataFrame:
     """``facts`` with each restating amendment's year back on the original 10-K.
 
     Where the original prints a slot the amendment also prints, the
@@ -194,6 +200,11 @@ def as_originally_filed(facts: pl.DataFrame, amendments: pl.DataFrame) -> pl.Dat
     are swapped: a Q4 balance is the amendment's, as the yearly table shows
     it. With two amendments, the slot's flag is the one dedup kept, if any;
     with two original rows in one slot, the lowest id takes it.
+
+    ``restated_lines`` (``statement``, ``normalized_label``, ``original_id``)
+    keep the amendment: lines whose year moved onto next year's
+    comparatives, which stand on the amendment's basis. Every other line of
+    that year stays on the original.
     """
     if amendments.is_empty():
         return facts
@@ -202,6 +213,12 @@ def as_originally_filed(facts: pl.DataFrame, amendments: pl.DataFrame) -> pl.Dat
     ).unique()
     flows = (pl.col("statement") != "Balance Sheet") & pl.col("period").is_not_null()
     amended = facts.filter(flows).join(own_year, on=["filing_id", "period_end"])
+    if restated_lines is not None and not restated_lines.is_empty():
+        amended = amended.join(
+            restated_lines,
+            on=["statement", "normalized_label", "original_id"],
+            how="anti",
+        )
     printed = (
         facts.filter(flows)
         .select(*TWIN, pl.col("filing_id").alias("original_id"))

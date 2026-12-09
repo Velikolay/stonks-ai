@@ -494,7 +494,8 @@ after the quarters beside it and may be on another basis:
   of 164 against the 1,229 filed) and depreciation (506 filed, 531
   reprinted). Net income counts as `NetIncomeLoss` or `ProfitLoss` only:
   income allocated to participating securities does not add up (Meta's
-  2012). Share counts and balances keep their reprints.
+  2012). Share counts and balances keep their reprints. A line whose year
+  moves onto next year's comparatives (below) shows them restated instead.
 - A prior year whose 10-K source restated it (a 10-K and its 10-K/A print it
   differently) keeps no quarter printed before the restatement.
 - Every quarter before the first filing must reach the series' first own
@@ -578,8 +579,32 @@ costs by product; `with_restated_members` in
 whose reprint does not add up keeps its filed members. A reprint that carves
 members out of one the 10-K prints (Uber's 2021 10-Qs taking France and
 Australia out of All other countries) leaves that member's Q4 wrong; a
-`financial-rewrites.csv` row sets it. Per-share
-amounts and share counts stay on the filed quarters. Moving a year trades the
+`financial-rewrites.csv` row sets it. A cash flow line, whose 10-Qs
+print years to date, is paired on its nine months against the three
+quarters next year's 10-Qs reprinted (`ytd_years` in
+[restatement.py](filings/refresh/stages/quarterly/restatement.py)) and
+moves only when it can follow. Its facts are tagged with either sign, so
+where the nine months and the reprint differ in sign it follows only a
+reprint with the year's sign: AMD's 2013 10-Qs reprinted 2012's
+receivables as 237 million against the -237 and -290 its 2012 10-Q and
+10-K gave. EPS follows a year whose net income moved where each of its
+three reprints is the restated net income over the quarter's own share
+count, within 2 cents or 3%, which a split-adjusted reprint is not; its
+Q4 is then checked like one as filed, by the next 10-K's tag of the
+quarter (with no split between the two 10-Ks), else the restated net
+income over Q4's count, backed out of the counts next year's 10-Qs
+reprinted for Q1-Q3 (Meta's 2016 after ASU 2016-09: 1.21 as reported,
+where the counts filed gave 1.19). Where neither agrees, or neither
+exists, the year's EPS stays as filed: the subtraction alone is no Q4, and
+a 10-K/A that printed no EPS leaves Q4 the original year less the reprints
+([restated_eps.py](filings/refresh/stages/quarterly/restated_eps.py)).
+Apple's fiscal 2009 shows 2.50, 1.79, 2.01 and 2.77 diluted, as its
+fiscal 2010 10-K tagged them. Its members (EPS by class of stock) follow
+with it onto the same 10-Qs' reprints, all three quarters or none, so
+Meta's 2016 Class A and B diluted EPS read 0.60, 0.78, 0.90 and 1.21 like
+the line; with the line back as filed, they go back too. Share counts stay
+on the filed quarters.
+Moving a year trades the
 release's Q4 for one consistent with the restated quarters: Tesla's Q4 2024
 net income is 2,128, the 10-K less the 2025 10-Qs' restated nine months,
 where the release printed 2,317, which stays as its `original_value`. Q4 is
@@ -638,8 +663,9 @@ Q4 either. A line is per-share by its unit or, as the
 parser reads it, by its concept name (filers' EPS units include `shares` and
 `unit16`); one per-share fact makes the whole line per-share, since S&P
 Global's 10-Qs tag dividends per share in `usd` and its 10-Ks in
-`usdPerShare`. A per-share line never follows a restated year onto a later
-10-Q's reprint: Tesla's 2022 quarters stay as filed, not split-adjusted.
+`usdPerShare`. A per-share line follows a restated year onto a later
+10-Q's reprint only where the share counts check each quarter (above):
+Tesla's 2022 quarters stay as filed, not split-adjusted.
 A per-share Q4 (EPS) is the first of three that applies, each later one
 the check on the one before:
 
@@ -1066,7 +1092,7 @@ drift that way, so when the two disagree, trust the audit and fix the query.
 | `04_period_gaps.sql` | Missing years and quarters inside otherwise continuous series |
 | `05_rollups.sql` | Parents that do not equal the weighted sum of children; synthetic subtotals stuck at zero |
 | `06_orphans.sql` | `parent_id` and `abstract_id` pointing at rows that do not exist |
-| `07_sign_flips.sql` | Series that change sign between periods; labels carrying conflicting weights |
+| `07_sign_flips.sql` | Series that change sign between periods; labels carrying conflicting weights; quarters a moved year shows with the other sign from the one filed |
 | `08_quarterly_vs_annual.sql` | Fiscal years where four quarters do not sum to the 10-K figure |
 | `09_conflicting_facts.sql` | Slots where filings disagree. Dedup keeps the latest filing; a conflict inside that filing is dropped |
 | `10_unlinked_series.sql` | Series that should be one series: renames the inference step failed to link |

@@ -58,3 +58,29 @@ GROUP BY company_id, statement, normalized_label
 HAVING COUNT(DISTINCT SIGN(weight)) > 1
 ORDER BY company_id, statement, normalized_label
 LIMIT 50;
+
+\echo '--- Quarters shown with the other sign from the one filed ---'
+-- A year that moved onto next year's reprints can show a quarter with the
+-- other sign from the one filed: one of the two filings tagged it with the
+-- wrong sign, and the move follows the reprint whose sign matches the 10-K.
+-- Both bases add up to the year, so confirm each against the balance sheet
+-- (a working-capital change) or the line's sign in other years (NVIDIA's
+-- FY2014 receivables match the balance sheet's change; Netflix's 2011
+-- content additions were negative in its 10-Qs only).
+SELECT
+    company_id,
+    statement,
+    normalized_label,
+    fiscal_year,
+    COUNT(*) AS quarters,
+    array_agg(value ORDER BY period_end) AS shown,
+    array_agg(original_value ORDER BY period_end) AS filed
+FROM derived.quarterly_financials
+WHERE NOT is_abstract
+  AND axis = ''
+  AND original_value <> 0
+  AND value = -original_value
+  AND value = restated_value
+GROUP BY company_id, statement, normalized_label, fiscal_year
+ORDER BY company_id, statement, normalized_label, fiscal_year
+LIMIT 50;
