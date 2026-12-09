@@ -2,8 +2,9 @@
 
 Until the SEC dropped selected quarterly data from the 10-K (fiscal years
 ending in 2021), a 10-K printed each quarter of the year, and its XBRL tags
-the fourth quarter's EPS for the three months to the year's end. No year
-bounds it: a later 10-K that tags the quarter is used the same way. That is
+the fourth quarter's EPS for the three months to the year's end. No fiscal
+year bounds it: a 10-K after 2021 that still tags the quarter is used the
+same way. That is
 the filer's figure, so it replaces the Q4 the quarterly stage derived
 (:mod:`.eps`, :mod:`.q4`): Mastercard's fourth quarter of 2011 earned 19
 million, 0.15 a share, where the year less nine months gave 20 million and
@@ -14,7 +15,10 @@ The figure is read from EDGAR's company facts for that 10-K (document type
 ``xbrl``, :mod:`filings.documents.xbrl_facts`), which the KPI tables read
 too. Only the 10-K that closed the year counts: a later 10-K reprints the
 quarter on its own share count (Mastercard's FY2013 10-K, after its 10-for-1
-split, gives 2011's diluted EPS as 1.48 for the year).
+split, gives 2011's diluted EPS as 1.48 for the year). A year that moved
+onto next year's comparatives is the exception: its Q4 stands on the next
+10-K's basis, and that 10-K's tag is checked against it
+(:func:`.restated_eps.with_restated_q4`).
 
 A filer can tag its quarterly table on the wrong dates: Amazon's FY2012
 10-K gives 2012's quarters 2011's figures (Q4 0.38, against the 0.21 it
@@ -31,6 +35,7 @@ from decimal import Decimal
 
 import polars as pl
 
+from ...rules.periods import YEAR_GAP_DAYS, days_between, within
 from ...rules.prior_periods import is_prior_filing
 from .eps import EPS, as_filed, with_q4s
 
@@ -45,9 +50,13 @@ SCHEMA = {
 
 
 def tagged_q4(
-    filings: pl.DataFrame, documents: pl.DataFrame, cells: pl.DataFrame
+    filings: pl.DataFrame,
+    documents: pl.DataFrame,
+    cells: pl.DataFrame,
+    year_back: bool = False,
 ) -> pl.DataFrame:
-    """Each 10-K's own three-month EPS for the quarter ending on its year end.
+    """Each 10-K's own three-month EPS for the quarter ending on its year end,
+    or with ``year_back`` on the year end before its own.
 
     Columns ``concept``, ``period_end``, ``tagged_value`` and
     ``tagged_filing_id``; one row per concept and period, from the 10-K
@@ -62,9 +71,11 @@ def tagged_q4(
     ).select(
         pl.col("id").alias("tagged_filing_id"),
         pl.col("number").alias("accession"),
-        pl.col("fiscal_period_end").alias("period_end"),
+        pl.col("fiscal_period_end").alias("_own_end"),
         "filing_date",
     )
+    gap = days_between(pl.col("_own_end"), pl.col("period_end"))
+    own_year = within(gap, YEAR_GAP_DAYS) if year_back else gap == 0
     docs = documents.filter(
         (pl.col("document_type") == "xbrl") & (pl.col("form_type") == "10-K")
     ).select(pl.col("id").alias("document_id"), "accession")
@@ -82,8 +93,8 @@ def tagged_q4(
             pl.col("value").round(6).cast(SCHEMA["tagged_value"]).alias("tagged_value"),
         )
         .join(docs, on="document_id")
-        # The 10-K whose own year ends on the quarter's end.
-        .join(annual, on=["accession", "period_end"])
+        .join(annual, on="accession")
+        .filter(own_year)
         .sort("filing_date", "tagged_filing_id", "document_id")
         .unique(subset=["concept", "period_end"], keep="first", maintain_order=True)
     )

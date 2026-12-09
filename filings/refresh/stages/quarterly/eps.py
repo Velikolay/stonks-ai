@@ -247,26 +247,34 @@ def as_filed() -> pl.Expr:
     return pl.coalesce("original_value", "value")
 
 
-def with_q4s(table: pl.DataFrame, q4s: pl.DataFrame) -> pl.DataFrame:
-    """``table`` with Q4s replaced on the as-filed basis.
+#: The source type of a row's as-filed figure, carried while the Q4s are
+#: settled so a line sent back to its quarters as filed gets it back.
+FILED_SOURCE_TYPE = "_filed_source_type"
+
+
+def with_q4s(
+    table: pl.DataFrame, q4s: pl.DataFrame, basis: str = "original"
+) -> pl.DataFrame:
+    """``table`` with Q4s replaced on one basis, as filed by default.
 
     ``q4s`` has ``id``, ``q4`` and optionally ``q4_filing_id`` and
-    ``q4_source_type``. The as-filed figure (:func:`as_filed`) is replaced;
-    ``value`` with it where it shows that figure, with the filing and source
-    type when given. A restated ``value`` stays.
+    ``q4_source_type``. The basis's figure (``original_value`` or
+    ``restated_value``) is replaced; ``value`` with it where it shows that
+    figure, with the filing and source type when given. The other basis
+    stays.
     """
     if q4s.is_empty():
         return table
     for name, dtype in (("q4_filing_id", pl.Int64), ("q4_source_type", pl.Utf8)):
         if name not in q4s.columns:
             q4s = q4s.with_columns(pl.lit(None, dtype).alias(name))
+    figure, filing = f"{basis}_value", f"{basis}_filing_id"
     joined = table.join(q4s, on="id", how="left")
     hit = pl.col("q4").is_not_null()
     shown = hit & (
-        pl.col("original_value").is_null()
-        | (pl.col("value") == pl.col("original_value"))
+        pl.col(figure).is_null() | (pl.col("value") == pl.col(figure))
     ).fill_null(False)
-    filed = hit & pl.col("original_value").is_not_null()
+    on_basis = hit & pl.col(figure).is_not_null()
 
     def replace(column: str, new: str, where: pl.Expr) -> pl.Expr:
         dtype = table.schema[column]
@@ -279,17 +287,27 @@ def with_q4s(table: pl.DataFrame, q4s: pl.DataFrame) -> pl.DataFrame:
 
     return joined.with_columns(
         replace("value", "q4", shown),
-        replace("original_value", "q4", filed),
+        replace(figure, "q4", on_basis),
         replace("filing_id", "q4_filing_id", shown),
         replace("source_type", "q4_source_type", shown),
-        replace("original_filing_id", "q4_filing_id", filed),
+        replace(filing, "q4_filing_id", on_basis),
+        *(
+            [replace(FILED_SOURCE_TYPE, "q4_source_type", on_basis)]
+            if basis == "original" and FILED_SOURCE_TYPE in table.columns
+            else []
+        ),
     ).select(table.columns)
 
 
 def _years(
-    table: pl.DataFrame, facts: pl.DataFrame, filings: pl.DataFrame
+    table: pl.DataFrame,
+    facts: pl.DataFrame,
+    filings: pl.DataFrame,
+    basis: Optional[pl.Expr] = None,
 ) -> tuple[dict[int, Year], dict[int, date]]:
-    """Each fiscal year's inputs, and each year's end."""
+    """Each fiscal year's inputs, and each year's end.
+
+    ``basis`` is the figure read, as filed (:func:`as_filed`) by default."""
     filed = dict(filings.select("id", "filing_date").iter_rows())
     # A share count's own quarter where the 10-Q printed it beside the year
     # to date: the table keeps one of the two (:mod:`.rows`).
@@ -318,7 +336,7 @@ def _years(
             )
         )
         .with_columns(
-            as_filed().alias("_value"),
+            (as_filed() if basis is None else basis).alias("_value"),
             pl.coalesce("original_filing_id", "filing_id").alias("_filing_id"),
             # First found wins: the preferred numerator, a us-gaap count.
             pl.col("concept").replace_strict(preference, default=99).alias("_rank"),

@@ -132,7 +132,10 @@ def quarters_by_year(
         ~pl.col("is_abstract") & pl.col("fiscal_tag").is_not_null()
     ).join(dates, on="filing_id", how="inner")
     rows = basis.flag(
-        basis.on_first_count(rows, "filing_date", ["value", "q3_ytd"]), "per_share"
+        basis.on_first_count(
+            rows, "filing_date", ["value", "q3_ytd", "restated_value"]
+        ),
+        "per_share",
     )
     by_member = grouped(
         records(rows, Quarter, key=MEMBER_YEAR), lambda q: q.member_year
