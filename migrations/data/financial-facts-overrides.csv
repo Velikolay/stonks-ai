@@ -193,3 +193,5 @@ id,company_id,concept,statement,axis,member,label,form_type,from_period,to_perio
 200,2,us-gaap:EarningsPerShareBasic,Income Statement,us-gaap:StatementClassOfStockAxis,us-gaap:CommonClassAMember,,,2015-04-01,2017-12-31,us-gaap:EarningsPerShareBasic,__EMPTY__,__EMPTY__,__EMPTY__,,False,clone,,
 201,11,us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding,Income Statement,us-gaap:StatementClassOfStockAxis,us-gaap:CommonClassAMember,,,,,us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding,__EMPTY__,__EMPTY__,__EMPTY__,,False,clone,,
 202,11,us-gaap:WeightedAverageNumberOfSharesOutstandingBasic,Income Statement,us-gaap:StatementClassOfStockAxis,us-gaap:CommonClassAMember,,,,,us-gaap:WeightedAverageNumberOfSharesOutstandingBasic,__EMPTY__,__EMPTY__,__EMPTY__,,False,clone,,
+203,9,us-gaap:EarningsPerShareBasic,Income Statement,__EMPTY__,__EMPTY__,,10-Q,,,us-gaap:EarningsPerShareBasic,,,,-1,False,,2012-09-30,2012-09-30
+204,9,us-gaap:EarningsPerShareDiluted,Income Statement,__EMPTY__,__EMPTY__,,10-Q,,,us-gaap:EarningsPerShareDiluted,,,,-1,False,,2012-09-30,2012-09-30
