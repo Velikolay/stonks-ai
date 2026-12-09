@@ -291,6 +291,8 @@ JOIN LATERAL (
     LIMIT 1
 ) p ON true
 WHERE s.source = 'statement'
+  -- A reprint of a period before the first filing is no first print.
+  AND s.source_quote NOT LIKE '%, as reprinted in the %'
   AND s.axis = ''
   AND abs(p.value - s.value) > 0.005 * greatest(abs(s.value), 1)
 ORDER BY s.company_id, s.kpi, s.fiscal_year, s.fiscal_quarter, s.period_months

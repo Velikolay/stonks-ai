@@ -40,6 +40,7 @@ from ...rules.prior_periods import (
     as_reprints,
     attached_early_quarters,
     filings_with_prior,
+    with_reprinted_fourth_quarters,
 )
 from ...rules.rewrites import apply_rewrites
 from ...rules.splits import ShareBasis, company_splits
@@ -310,7 +311,9 @@ def run(data: CompanyData) -> pl.DataFrame:
         data.table("document_cells"),
     )
     result = as_reprints(
-        attached_early_quarters(result, filings, [*SERIES, "is_abstract"])
+        with_reprinted_fourth_quarters(
+            attached_early_quarters(result, filings, [*SERIES, "is_abstract"])
+        )
     )
     return apply_rewrites(
         result, data.table("financial_rewrites"), "quarterly", data.company_id

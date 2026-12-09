@@ -31,6 +31,7 @@ from decimal import Decimal
 
 import polars as pl
 
+from ...rules.prior_periods import is_prior_filing
 from .eps import EPS, as_filed, with_q4s
 
 TOLERANCE = Decimal("0.10")
@@ -54,7 +55,11 @@ def tagged_q4(
     """
     if cells.is_empty() or documents.is_empty():
         return pl.DataFrame(schema=SCHEMA)
-    annual = filings.filter(pl.col("form_type") == "10-K").select(
+    # A prior filing copies its source's accession: the later 10-K that
+    # printed the year, whose tag of it is a reprint.
+    annual = filings.filter(
+        (pl.col("form_type") == "10-K") & ~is_prior_filing(pl.col("id"))
+    ).select(
         pl.col("id").alias("tagged_filing_id"),
         pl.col("number").alias("accession"),
         pl.col("fiscal_period_end").alias("period_end"),

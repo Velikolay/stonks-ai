@@ -102,3 +102,37 @@ def test_a_quarter_tagged_on_the_wrong_dates_is_not_used() -> None:
     )
     result = with_tagged_q4(table, FILINGS, DOCUMENTS, _cells((10, 3, "0.38")))
     assert result["value"][0] == D("0.21")
+
+
+def test_a_prior_filing_is_not_the_10k_that_closed_its_year() -> None:
+    """A prior filing for 2011 copies the FY2012 10-K's accession, whose
+    tag of 2011's fourth quarter is a reprint, not the year's own."""
+    prior = pl.DataFrame(
+        {
+            "id": [-3],
+            "number": ["0001141391-13-000003"],
+            "form_type": ["10-K"],
+            "fiscal_period_end": [YEAR_END],
+            "filing_date": [date(2013, 2, 14)],
+        }
+    )
+    documents = pl.concat(
+        [
+            DOCUMENTS,
+            pl.DataFrame(
+                {
+                    "id": [30],
+                    "accession": ["0001141391-13-000003"],
+                    "document_type": ["xbrl"],
+                    "form_type": ["10-K"],
+                }
+            ),
+        ]
+    )
+    result = with_tagged_q4(
+        _table(),
+        FILINGS.filter(pl.col("id") == 2).vstack(prior),
+        documents,
+        _cells((30, 3, "0.15")),
+    )
+    assert result["source_type"][0] == "calculated"

@@ -67,7 +67,8 @@ def _slot(row: dict[str, Any]) -> tuple:
 
 
 def _reprints_last(
-    printed: pl.DataFrame, rows_of: Callable[[pl.DataFrame], list[dict[str, Any]]]
+    printed: pl.DataFrame,
+    rows_of: Callable[[pl.DataFrame, bool], list[dict[str, Any]]],
 ) -> list[dict[str, Any]]:
     """``rows_of`` the prints as filed, then of all prints for the slots
     those leave empty.
@@ -78,12 +79,14 @@ def _reprints_last(
     98,642 million its release printed, not the 98,345 its fiscal 2010
     10-Q reprinted, and the reprint does not break the net sales and
     membership income that make its fiscal 2006-2008 totals.
+
+    ``rows_of`` takes the prints and whether reprints may take part.
     """
     if printed.is_empty() or printed.filter(is_reprint()).is_empty():
-        return rows_of(printed)
-    own = rows_of(printed.filter(~is_reprint()))
+        return rows_of(printed, True)
+    own = rows_of(printed.filter(~is_reprint()), False)
     taken = {_slot(r) for r in own}
-    return own + [r for r in rows_of(printed) if _slot(r) not in taken]
+    return own + [r for r in rows_of(printed, True) if _slot(r) not in taken]
 
 
 def _plain(value: Decimal) -> str:
@@ -424,7 +427,7 @@ def run_quarterly(data: CompanyData) -> pl.DataFrame:
     aggregation = dict(kinds.select("kpi", "aggregation").iter_rows())
     unit = dict(kinds.select("kpi", "unit").iter_rows())
 
-    def rows_of(prints: pl.DataFrame) -> list[dict[str, Any]]:
+    def rows_of(prints: pl.DataFrame, _: bool) -> list[dict[str, Any]]:
         rows = quarterly_rows(prints)
         return rows + totals_from_splits(rows, aggregation, unit)
 
@@ -567,7 +570,14 @@ def yearly_rows(rows: pl.DataFrame, quarterly: pl.DataFrame) -> list[dict[str, A
 def run_yearly(data: CompanyData) -> pl.DataFrame:
     quarterly = data.table("quarterly_kpis")
     calendar = calendar_of(data.table("filings"))
-    rows = _reprints_last(_printed(data), lambda p: yearly_rows(p, quarterly))
+    # Years as filed sum quarters as filed: a quarter derived from a reprint
+    # (a fourth quarter as the reprinted year less nine months) waits for
+    # the pass that admits reprints, where the reprinted year wins anyway.
+    filed = quarterly.filter(~is_reprint())
+    rows = _reprints_last(
+        _printed(data),
+        lambda p, reprints: yearly_rows(p, quarterly if reprints else filed),
+    )
     if not rows:
         return YEARLY_KPIS.empty()
     for r in rows:

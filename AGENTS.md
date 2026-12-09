@@ -454,8 +454,11 @@ filing, printed exactly a year back, gets a prior filing
 source filing's id negated, fiscal year one before the source's, and its rows
 are copies of the source's face rows carrying `comparative_value`, with the
 tree copied, plus the source's own dimension columns for that period. Each
-period has one source, the amendment first, so Apple's FY2008 comes from its
-restating FY2009 10-K/A. Copies keep their source's overrides, chain size and
+period has one source, the amendment first where it prints the period about
+as fully as the filing it amends (90% of its facts), so Apple's FY2008 comes
+from its restating FY2009 10-K/A while an amendment that reprints one
+statement is no source for the others. A prior filing never closes a year:
+the tagged Q4 EPS reads the year's own 10-K only. Copies keep their source's overrides, chain size and
 tie-break, so a label clash keeps the same winner and no later period
 changes. Yearly gains the first 10-K's prior year (Microsoft's FY2009, Uber's
 2018). Quarterly is stricter, because a prior quarter was printed a year
@@ -464,7 +467,9 @@ after the quarters beside it and may be on another basis:
 - A prior quarter is kept only when its year adds up: at every quarter
   printed beside its year to date, the earlier quarters, prior ones
   included, must total that YTD minus the quarter within rounding, or the
-  prior ones are hidden (`on_own_basis` in
+  prior ones are hidden. An earlier year to date stands for the quarters it
+  covers: a third quarter checks a Q1 reprint against the six months filed
+  beside the second, not against a second quarter alone (`on_own_basis` in
   [ytd.py](filings/refresh/stages/quarterly/ytd.py)). Amazon's Q1 2010
   10-Q reprinted 2009's operating expenses with cost of sales inside, 4,645
   against the 905 its Q2 2009 10-Q implies. A lone prior quarter that passes
@@ -508,13 +513,15 @@ printed it. Its rows carry the figure in `value` and `restated_value`, the
 source filing in `filing_id` and `restated_filing_id`, and no
 `original_value` (`as_reprints` in
 [prior_periods.py](filings/refresh/rules/prior_periods.py)), so
-`basis=original` leaves the period out. The KPI tables read lines as filed
+`basis=original` leaves the period out. A fourth quarter calculated from
+three prior quarters is a reprint too. The KPI tables read lines as filed
 but take a reprint where no document prints the slot, ranked after every
 other print (source rank `reprint`), and quote it "as reprinted in" its
 filing: Visa's fiscal 2008 diluted EPS of 0.96. The KPI periods are derived
 from the prints as filed first, and a reprint only fills a quarter or year
 they leave empty, so it never replaces a derived quarter or breaks a total
-from a split (Walmart's fiscal 2009 third quarter keeps the 98,642 million
+from a split, and a year from the prints as filed sums only quarters as
+filed (Walmart's fiscal 2009 third quarter keeps the 98,642 million
 its release printed, not the restated 98,345).
 
 The API sends a breakdown's `fiscal_years` from the first annual report on

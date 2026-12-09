@@ -131,6 +131,32 @@ def test_the_first_10k_comparative_is_the_prior_year() -> None:
     assert by_label["Revenue"]["parent_id"] == by_label["Gross"]["id"]
 
 
+def test_an_amendment_that_prints_one_statement_is_no_source_for_the_rest() -> None:
+    """A 10-K/A that only tags a share count leaves the prior year to the 10-K."""
+    options = dict(
+        concept="us-gaap:Options",
+        label="Options",
+        unit="shares",
+        statement="Statement of Equity",
+    )
+    data = run(
+        filings=[filing(2010, q) for q in (1, 2, 3, 4)]
+        + [filing(2010, 4, "10-K/A", id=2010400, filed="2011-05-01")],
+        financial_facts=[
+            *first_year_filed_from_q1(),
+            fact(8, 20104, 2010, 4, 5, 721, **options),
+            fact(9, 2010400, 2010, 4, 5, 712, form_type="10-K/A", **options),
+        ],
+    )
+    assert revenue(yearly.run(data))[0] == ("2009-12-31", D(90))
+    assert revenue(quarterly.run(data))[:4] == [
+        ("2009-03-31", D(20)),
+        ("2009-06-30", D(21)),
+        ("2009-09-30", D(22)),
+        ("2009-12-31", D(90 - 63)),
+    ]
+
+
 def test_a_year_of_prior_quarters_closes_on_the_prior_10k() -> None:
     """A company first filing in Q1 gets the year before: Q4 is the 10-K less nine months."""
     data = run(
@@ -482,3 +508,89 @@ def test_lines_that_cannot_check_a_year_on_another_basis_keep_no_reprints() -> N
         ("2010-09-30", D(3)),
         ("2010-12-31", D(3)),
     ]
+
+
+def test_a_prior_quarter_adds_up_with_an_own_six_months() -> None:
+    """A Q2 10-Q that tagged only the six months (61) stands for its two
+    quarters: the reprinted first quarter, 30, adds up to 93 less 32."""
+    out = quarterly.run(
+        run(
+            filings=[filing(2010, q) for q in (2, 3, 4)] + [filing(2011, 1)],
+            financial_facts=[
+                fact(3, 20102, 2010, 2, 61, None),
+                fact(4, 20103, 2010, 3, 32, None, period="Q"),
+                fact(5, 20103, 2010, 3, 93, None),
+                fact(6, 20104, 2010, 4, 130, None),
+                fact(7, 20111, 2011, 1, 40, 30, period="Q"),
+            ],
+        )
+    )
+    assert revenue(out)[:4] == [
+        ("2010-03-31", D(30)),
+        ("2010-06-30", D(31)),
+        ("2010-09-30", D(32)),
+        ("2010-12-31", D(37)),
+    ]
+
+
+def test_income_available_to_common_does_not_contradict_a_year() -> None:
+    """Quarters tagged as income available to common stockholders do not
+    add up with net income's reprint, which says nothing of the year's
+    basis: other lines keep their prior quarters."""
+    own = dict(
+        concept="us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic",
+        label="Net Income",
+    )
+    income = dict(concept="us-gaap:NetIncomeLoss", label="Net Income")
+    capex = dict(
+        statement="Cash Flow Statement", concept="us-gaap:Capex", label="Capex"
+    )
+    out = quarterly.run(
+        run(
+            filings=[filing(2010, q) for q in (2, 3, 4)] + [filing(2011, 1)],
+            financial_facts=[
+                fact(1, 20102, 2010, 2, 31, None, period="Q", **own),
+                fact(2, 20102, 2010, 2, 60, None, **own),
+                fact(3, 20103, 2010, 3, 32, None, period="Q", **own),
+                fact(4, 20103, 2010, 3, 92, None, **own),
+                fact(5, 20104, 2010, 4, 130, None, **income),
+                fact(6, 20111, 2011, 1, 40, 30, period="Q", **income),
+                fact(11, 20102, 2010, 2, 6, None, **capex),
+                fact(12, 20103, 2010, 3, 9, None, **capex),
+                fact(13, 20104, 2010, 4, 12, None, **capex),
+                fact(14, 20111, 2011, 1, 4, 3, period="Q", **capex),
+            ],
+        )
+    )
+    assert [v for _, v in year_2010(out, "Capex", "Cash Flow Statement")] == [
+        D(3),
+        D(3),
+        D(3),
+        D(3),
+    ]
+
+
+def test_a_fourth_quarter_less_three_reprints_is_itself_a_reprint() -> None:
+    """A company first filing a 10-K has its first year's quarters only as
+    reprints, so that year's Q4 (130 less 93) has no figure as filed."""
+    out = quarterly.run(
+        run(
+            filings=[filing(2010, 4)] + [filing(2011, q) for q in (1, 2, 3, 4)],
+            financial_facts=[
+                fact(6, 20104, 2010, 4, 130, 90),
+                fact(7, 20111, 2011, 1, 40, 30, period="Q"),
+                fact(8, 20112, 2011, 2, 41, 31, period="Q"),
+                fact(9, 20112, 2011, 2, 81, 61),
+                fact(10, 20113, 2011, 3, 42, 32, period="Q"),
+                fact(11, 20113, 2011, 3, 123, 93),
+                fact(12, 20114, 2011, 4, 170, 130),
+            ],
+        )
+    )
+    q4 = out.filter(pl.col("period_end") == date(2010, 12, 31)).row(0, named=True)
+    assert (q4["value"], q4["original_value"], q4["restated_value"]) == (
+        D(37),
+        None,
+        D(37),
+    )
+    assert q4["restated_filing_id"] == 20104

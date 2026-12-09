@@ -12,7 +12,9 @@ filing printed for that period. Its id is the source filing's id negated, so
 a row's provenance stays readable, and it takes the source's form family,
 filing date and URL, the fiscal quarter of the source and the fiscal year
 before it. Each period has one source, so a year is never stitched from two
-filings: amendments first, as dedup ranks them, then the later filing.
+filings: amendments first, as dedup ranks them, where they print the period
+about as fully as the filing they amend (90% of its facts), then the later
+filing.
 
 Its rows are copies of the source's face rows carrying the comparative as
 their value, with the statement tree copied alongside, and the source's own
@@ -100,10 +102,20 @@ def prior_sources(facts: pl.DataFrame, filings: pl.DataFrame) -> pl.DataFrame:
         ["source_filing_id"],
         [ordering.desc("facts"), ordering.desc("period_end")],
     )
+    # An amendment wins where it prints the period about as fully as the
+    # filing it amends; one that tags a single statement (a share count) is
+    # no source for the rest.
+    period = ["company_id", "family", "period_end"]
+    candidates = candidates.with_columns(
+        (pl.col("facts") * 10 >= pl.col("facts").max().over(period) * 9).alias(
+            "is_full"
+        )
+    )
     chosen = ordering.distinct_on(
         candidates,
-        ["company_id", "family", "period_end"],
+        period,
         [
+            ordering.desc("is_full"),
             ordering.desc("is_amendment"),
             ordering.desc("filing_date"),
             ordering.desc("source_filing_id"),
@@ -374,6 +386,56 @@ def attached_early_quarters(
 
 
 # --- Both bases: a prior period is a reprint ------------------------------------
+
+
+def with_reprinted_fourth_quarters(rows: pl.DataFrame) -> pl.DataFrame:
+    """Quarterly ``rows`` with a fourth quarter derived from reprints alone
+    on the restated basis only.
+
+    A company whose first filing is a 10-K has its first year's quarters
+    only as the next year's 10-Qs reprinted them, so that year's Q4 is the
+    10-K less three reprints: no filing gave it as filed. It is shown, with
+    ``restated_value``, and its ``original_value`` is null, as for the
+    quarters themselves (:func:`as_reprints`).
+    """
+    year = ["statement", "normalized_label", "axis", "member", "fiscal_year"]
+    reprinted = (
+        rows.filter(
+            (pl.col("fiscal_quarter") < 4)
+            & is_prior_filing(pl.col("filing_id")).fill_null(False)
+        )
+        .group_by(year)
+        .agg(pl.col("fiscal_quarter").n_unique().alias("_reprinted"))
+        .filter(pl.col("_reprinted") == 3)
+        .select(*year, pl.lit(True).alias("_from_reprints"))
+    )
+    if reprinted.is_empty():
+        return rows
+    hit = (
+        (pl.col("fiscal_quarter") == 4)
+        & (pl.col("source_type") == "calculated")
+        & pl.col("_from_reprints").fill_null(False)
+        & pl.col("value").is_not_null()
+    )
+    return (
+        rows.join(reprinted, on=year, how="left", nulls_equal=True)
+        .with_columns(
+            pl.when(hit)
+            .then(pl.col("value"))
+            .otherwise("restated_value")
+            .alias("restated_value"),
+            pl.when(hit)
+            .then(pl.col("filing_id"))
+            .otherwise("restated_filing_id")
+            .alias("restated_filing_id"),
+            pl.when(hit).then(None).otherwise("original_value").alias("original_value"),
+            pl.when(hit)
+            .then(None)
+            .otherwise("original_filing_id")
+            .alias("original_filing_id"),
+        )
+        .drop("_from_reprints")
+    )
 
 
 def as_reprints(rows: pl.DataFrame) -> pl.DataFrame:

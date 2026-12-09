@@ -172,7 +172,9 @@ def _lines(data: CompanyData, labels: set[str]) -> pl.DataFrame:
                 # A restated figure and none as filed: a period before the
                 # company's first XBRL filing, known only from a later
                 # filing's comparative. It is no first print, so it fills
-                # only a slot no document prints and anchors no table.
+                # only a slot no document prints, and diagnostic 17 checks
+                # no print against it; where a release matches it, it still
+                # tells the release's unstated scale.
                 (
                     pl.col("original_value").is_null()
                     & pl.col("restated_value").is_not_null()

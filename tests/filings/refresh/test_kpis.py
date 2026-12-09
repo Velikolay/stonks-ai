@@ -652,6 +652,45 @@ def test_a_reprint_neither_beats_nor_feeds_a_derived_quarter():
     ]
 
 
+def test_a_year_as_filed_is_not_summed_onto_a_reprinted_fourth_quarter():
+    # Releases print Q1, six and nine months; the year and its fourth
+    # quarter exist only as reprints. Q1-Q3 as filed plus a Q4 derived from
+    # the restated year is on no basis; the reprinted year stands.
+    data = _data(
+        [
+            _flow(1, 10, "Q1", 10, "Q1 2025", 3),
+            _flow(2, 10, "6M", 25, "Q2 2025", 6),
+            _flow(3, 10, "9M", 45, "Q3 2025", 9),
+        ]
+    )
+    rows = normalized.run(data)
+    q1 = rows.filter(pl.col("period_months") == 3).row(0, named=True)
+    year = {
+        **_reprinted(q1, 4, 100),
+        "id": q1["id"] + 40,
+        "period_months": 12,
+        "source_quote": (
+            "us-gaap:Revenues | FY 2025, as reprinted in the 10-K filed "
+            "2026-02-01 | 100"
+        ),
+    }
+    q4 = {
+        **_reprinted(q1, 4, 52),
+        "source_type": "calculated",
+        "source_quote": (
+            "us-gaap:Revenues | FY 2025 less nine months (Q4), as reprinted "
+            "in the 10-K filed 2026-02-01 | 52"
+        ),
+    }
+    data.put(
+        "kpi_facts_normalized",
+        pl.concat([rows, pl.DataFrame([q4, year], schema=rows.schema)]),
+    )
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    yearly = periods.run_yearly(data)
+    assert yearly.select("value", "source").rows() == [(Decimal(100), "statement")]
+
+
 def test_an_unstated_scale_is_read_from_the_anchor_that_matches_xbrl():
     out = _anchored(
         [
