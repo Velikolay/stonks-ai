@@ -198,7 +198,7 @@ def with_restated_q4(
     table: pl.DataFrame,
     facts: pl.DataFrame,
     filings: pl.DataFrame,
-    splits: Optional[pl.DataFrame],
+    splits: pl.DataFrame,
     company_id: int,
     documents: pl.DataFrame,
     cells: pl.DataFrame,

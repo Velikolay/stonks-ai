@@ -7,7 +7,7 @@ the edit-override / refresh loop repeatable without a full ``make db-reset``.
 Usage:
     python -m filings.scripts.seed_overrides
         [--tables concept,dimension,facts,breakdowns,rewrites,
-                  kpi_definitions,kpi_mappings,kpi_manual_facts,stock_splits] [--dry-run]
+                  kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides] [--dry-run]
 
 The figures the model reads from prose are not here: they live in
 ``raw.kpi_prose_facts`` and their decisions in ``review`` (see
@@ -34,6 +34,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from filings.db import _to_async_url
 from filings.pg_schemas import qualified, reflect
+from filings.splits.resolve import DELETE, PIN
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +48,7 @@ REWRITES_CSV = DATA_DIR / "financial-rewrites.csv"
 KPI_DEFINITIONS_CSV = DATA_DIR / "kpi-definitions.csv"
 KPI_MAPPINGS_CSV = DATA_DIR / "kpi-mappings.csv"
 KPI_MANUAL_FACTS_CSV = DATA_DIR / "kpi-manual-facts.csv"
-STOCK_SPLITS_CSV = DATA_DIR / "stock-splits.csv"
+STOCK_SPLIT_OVERRIDES_CSV = DATA_DIR / "stock-split-overrides.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
@@ -57,7 +58,7 @@ REWRITES_TABLE = "financial_rewrites"
 KPI_DEFINITIONS_TABLE = "kpi_definitions"
 KPI_MAPPINGS_TABLE = "kpi_mappings"
 KPI_MANUAL_FACTS_TABLE = "kpi_manual_facts"
-STOCK_SPLITS_TABLE = "stock_splits"
+STOCK_SPLIT_OVERRIDES_TABLE = "stock_split_overrides"
 
 TABLE_CHOICES = {
     "concept": (CONCEPT_TABLE, CONCEPT_CSV),
@@ -68,7 +69,7 @@ TABLE_CHOICES = {
     "kpi_definitions": (KPI_DEFINITIONS_TABLE, KPI_DEFINITIONS_CSV),
     "kpi_mappings": (KPI_MAPPINGS_TABLE, KPI_MAPPINGS_CSV),
     "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, KPI_MANUAL_FACTS_CSV),
-    "stock_splits": (STOCK_SPLITS_TABLE, STOCK_SPLITS_CSV),
+    "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, STOCK_SPLIT_OVERRIDES_CSV),
 }
 
 _KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
@@ -488,23 +489,22 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
     return parsed
 
 
-def parse_stock_split_rows(path: Path = STOCK_SPLITS_CSV) -> List[dict]:
-    """Parse the stock splits; each names the document that announced it."""
+def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]:
+    """Parse the stock split overrides. A ``pin`` (the default) adds a split
+    or fixes its date and names the document that announced it; a ``delete``
+    vetoes the split the sources show on that date and ratio, and its quote
+    says why."""
     parsed = []
     for row_num, row in _read_csv(path, strict=True):
         _require(
             row,
-            [
-                "id",
-                "company_id",
-                "effective_date",
-                "new_shares",
-                "old_shares",
-                "source_url",
-                "quote",
-            ],
+            ["id", "company_id", "effective_date", "new_shares", "old_shares"],
             row_num,
         )
+        action = (_optional(row.get("action")) or PIN).lower()
+        if action not in (PIN, DELETE):
+            raise SeedError(f"Row {row_num}: action must be {PIN} or {DELETE}")
+        _require(row, ["source_url", "quote"] if action == PIN else ["quote"], row_num)
         new, old = (
             _parse_int(row[c], row_num, c) for c in ("new_shares", "old_shares")
         )
@@ -519,7 +519,8 @@ def parse_stock_split_rows(path: Path = STOCK_SPLITS_CSV) -> List[dict]:
                 ),
                 "new_shares": new,
                 "old_shares": old,
-                "source_url": row["source_url"].strip(),
+                "action": action,
+                "source_url": _optional(row.get("source_url")) or "",
                 "quote": row["quote"].strip(),
             }
         )
@@ -690,7 +691,7 @@ async def seed(tables: Sequence[str], dry_run: bool) -> None:
         "kpi_definitions": (KPI_DEFINITIONS_TABLE, parse_kpi_definition_rows),
         "kpi_mappings": (KPI_MAPPINGS_TABLE, parse_kpi_mapping_rows),
         "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, parse_kpi_manual_fact_rows),
-        "stock_splits": (STOCK_SPLITS_TABLE, parse_stock_split_rows),
+        "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, parse_stock_split_rows),
     }
     parsed = {name: (parsers[name][0], parsers[name][1]()) for name in tables}
 

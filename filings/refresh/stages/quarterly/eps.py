@@ -20,7 +20,7 @@ The count is backed out only where that is sound:
 - each quarter's count is its own: a 10-Q that printed the year to date
   beside the quarter (Moody's fiscal 2023 third quarter) is read at the
   quarter, and one that printed only the year to date leaves the year out;
-- every count is put on the 10-K's, across a split in ``stock-splits.csv``
+- every count is put on the 10-K's, across a split in ``filing_splits``
   between a 10-Q and it (:func:`splits_after`);
 - a count tagged in thousands (NVIDIA's early 10-Qs, 549,574 diluted
   shares) is put on shares where the quarter's net income over its EPS
@@ -378,7 +378,7 @@ def with_q4_from_shares(
     table: pl.DataFrame,
     facts: pl.DataFrame,
     filings: pl.DataFrame,
-    splits: Optional[pl.DataFrame],
+    splits: pl.DataFrame,
     company_id: int,
 ) -> pl.DataFrame:
     """``table`` with each calculated Q4 EPS taken from net income and shares

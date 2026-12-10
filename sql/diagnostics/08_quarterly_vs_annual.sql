@@ -16,8 +16,9 @@ WITH splits_before AS (
     SELECT f.id AS filing_id,
            COALESCE(ROUND(EXP(SUM(LN(s.new_shares::numeric / s.old_shares))), 6), 1) AS factor
     FROM core.filings f
-    LEFT JOIN config.stock_splits s
+    LEFT JOIN derived.filing_splits s
         ON s.company_id = f.company_id AND s.effective_date <= f.filing_date
+       AND s.is_applied
     GROUP BY f.id
 ),
 per_share_lines AS (

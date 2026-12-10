@@ -27,7 +27,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "usd_exchange_rates",
     ),
     "raw": ("financial_facts", "financial_fact_dimensions", "kpi_prose_facts"),
-    "docs": ("source_documents", "document_cells"),
+    "docs": ("source_documents", "document_cells", "document_split_mentions"),
     "config": (
         "concept_normalization_overrides",
         "dimension_normalization_overrides",
@@ -37,7 +37,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "kpi_definitions",
         "kpi_mappings",
         "kpi_manual_facts",
-        "stock_splits",
+        "stock_split_overrides",
     ),
     "derived": (
         "financial_facts_overridden",
@@ -46,6 +46,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "dimension_normalization",
         "financial_facts_normalized",
         "dimension_breakdowns",
+        "filing_splits",
         "quarterly_financials",
         "yearly_financials",
         "kpi_facts_normalized",
@@ -53,6 +54,8 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "half_yearly_kpis",
         "yearly_kpis",
         "kpi_guidance",
+        "document_splits",
+        "stock_splits",
     ),
     "review": ("kpi_fact_decisions", "data_issues"),
 }

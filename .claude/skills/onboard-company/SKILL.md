@@ -45,13 +45,18 @@ and each refresh stage do. Paths are relative to the repository root.
 4. `make diagnose COMPANY_IDS=<id> FILES=01` and confirm there are no
    missing 10-K years and no filings without facts. EDGAR carries XBRL from
    about 2009, so "full history" means everything tagged.
-5. Record every stock split since the first filing in
-   `migrations/data/stock-splits.csv`: effective date, ratio, and the
-   document and sentence that announced it, then `make overrides-load`.
-   Q4 EPS puts each quarter on the 10-K's share count from that file, so a
-   missing split gives a wrong Q4 rather than none. After the refresh,
-   `11`'s "Share counts that jump by a split ratio" must list nothing for
-   the company.
+5. Check the company's stock splits. The refresh finds them in the
+   filings' reprints (`derived.filing_splits`, which Q4 EPS reads), and
+   after `make documents-ingest`, `make documents-extract` and `make refresh
+   STAGES=splits`, in the releases' tables and sentences too
+   (`derived.stock_splits`, which the KPI charts mark). Nothing needs
+   recording when the sources agree. `11`'s "Stock splits whose sources
+   disagree" must list nothing for the company; each conflict and its fix
+   is in fix-statements' reading-diagnostics. A `pin` row in
+   `migrations/data/stock-split-overrides.csv` gives a split its
+   announcement's date and quote, a `delete` row vetoes one; then `make
+   overrides-load` and a full `make refresh COMPANY_IDS=<id>`, since
+   `STAGES=splits` does not rebuild the statements' `filing_splits`.
 
 ## Phase 2: Statements
 

@@ -64,7 +64,6 @@ _SCHEMA = {
     "kpi_definitions": "config",
     "kpi_mappings": "config",
     "kpi_manual_facts": "config",
-    "stock_splits": "config",
     "kpi_prose_facts": "raw",
     "kpi_fact_decisions": "review",
     "kpi_facts_normalized": "derived",
@@ -348,26 +347,6 @@ def upgrade() -> None:
         schema="config",
     )
 
-    # A stock split, so per-share charts can mark where the share count
-    # changed: every per-share figure stays as first printed.
-    op.create_table(
-        "stock_splits",
-        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
-        sa.Column("company_id", sa.Integer(), nullable=False),
-        sa.Column("effective_date", sa.Date(), nullable=False),
-        # new_shares for old_shares: 7 for 1, or 1 for 10 for a reverse split.
-        sa.Column("new_shares", sa.Integer(), nullable=False),
-        sa.Column("old_shares", sa.Integer(), nullable=False),
-        sa.Column("source_url", sa.String(), nullable=False),
-        sa.Column("quote", sa.String(), nullable=False),
-        *_timestamps(),
-        sa.PrimaryKeyConstraint("id"),
-        sa.ForeignKeyConstraint(
-            ["company_id"], ["core.companies.id"], name="fk_stock_splits_company_id"
-        ),
-        schema="config",
-    )
-
     for table in ("source_documents", "kpi_definitions", "kpi_mappings"):
         op.execute(
             f"""
@@ -505,7 +484,6 @@ def downgrade() -> None:
             f"ON {_SCHEMA[table]}.{table}"
         )
     for table in (
-        "stock_splits",
         "kpi_manual_facts",
         "kpi_fact_decisions",
         "kpi_prose_facts",

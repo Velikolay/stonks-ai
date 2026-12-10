@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Iterable, Optional
 
+#: The forms that report a fiscal period, amendments included.
+PERIODIC_FORMS = ("10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A")
 ANNUAL_FORMS = frozenset({"10-K", "10-K/A", "20-F", "20-F/A"})
 
 #: A quarter is a quarter of a year, in days.

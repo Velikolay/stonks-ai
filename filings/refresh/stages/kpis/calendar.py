@@ -8,9 +8,7 @@ from typing import Optional
 
 import polars as pl
 
-from filings.fiscal_periods import FilingPeriod, FiscalCalendar
-
-PERIODIC_FORMS = ("10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A")
+from filings.fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
 
 _QUARTER_LABEL = re.compile(r"^Q([1-4]) (\d{4})$")
 _YEAR_LABEL = re.compile(r"^FY (\d{4})$")
