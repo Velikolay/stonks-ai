@@ -724,8 +724,14 @@ def _eps_year(*splits: tuple[str, int]):
             row(3, 2022, 3, D("0.95"), period="Q", **eps),
             row(4, 2022, 4, D("3.62"), **eps),
         ],
-        stock_splits=[
-            {"company_id": 1, "effective_date": day, "new_shares": new, "old_shares": 1}
+        filing_splits=[
+            {
+                "company_id": 1,
+                "effective_date": day,
+                "new_shares": new,
+                "old_shares": 1,
+                "is_applied": True,
+            }
             for day, new in splits
         ],
     )
@@ -741,6 +747,38 @@ def test_q4_eps_puts_quarters_filed_before_a_split_on_the_10ks_share_count() -> 
     rows = series(quarterly.run(_eps_year(("2022-08-24", 3))), "Diluted EPS")
     assert [v for _, v, _ in rows[:3]] == [D("2.86"), D("1.95"), D("0.95")]
     assert rows[-1] == ("2022-12-31", D("1.0667"), "calculated")
+
+
+def test_q4_eps_puts_quarters_filed_before_a_reverse_split_on_the_10ks_count() -> None:
+    """A 1-for-10 reverse split between the Q2 and Q3 10-Qs: Q1's -0.30 and
+    Q2's -0.20 are -3.00 and -2.00 on the 10-K's count, so Q4 is
+    -10.00 - (-3.00 - 2.00 - 2.50) = -2.50. The quarters stay as filed."""
+    eps = {
+        "concept": "us-gaap:EarningsPerShareDiluted",
+        "normalized_label": "Diluted EPS",
+    }
+    data = company(
+        filings=filings(2022),
+        financial_facts_normalized=[
+            row(1, 2022, 1, D("-0.30"), period="Q", **eps),
+            row(2, 2022, 2, D("-0.20"), period="Q", **eps),
+            row(3, 2022, 3, D("-2.50"), period="Q", **eps),
+            row(4, 2022, 4, D("-10.00"), **eps),
+        ],
+        filing_splits=[
+            {
+                "company_id": 1,
+                "effective_date": "2022-08-24",
+                "new_shares": 1,
+                "old_shares": 10,
+                "is_applied": True,
+            }
+        ],
+    )
+    rows = series(quarterly.run(data), "Diluted EPS")
+    assert [v for _, v, _ in rows[:3]] == [D("-0.30"), D("-0.20"), D("-2.50")]
+    assert rows[-1][0] == "2022-12-31" and rows[-1][2] == "calculated"
+    assert rows[-1][1] == D("-2.5")
 
 
 def test_q4_eps_of_a_year_mixing_profit_and_loss_is_derived() -> None:
@@ -821,12 +859,13 @@ def test_a_line_whose_10qs_tag_no_per_share_unit_is_still_per_share() -> None:
             row(3, 2022, 3, D("0.225"), period="Q", unit="usd", **dividend),
             row(4, 2022, 4, D("0.9"), unit="usdPerShare", **dividend),
         ],
-        stock_splits=[
+        filing_splits=[
             {
                 "company_id": 1,
                 "effective_date": "2005-05-17",
                 "new_shares": 2,
                 "old_shares": 1,
+                "is_applied": True,
             }
         ],
     )
@@ -855,12 +894,13 @@ def test_a_per_share_section_header_does_not_make_its_line_per_share() -> None:
                 is_abstract=True,
             ),
         ],
-        stock_splits=[
+        filing_splits=[
             {
                 "company_id": 1,
                 "effective_date": "2022-08-24",
                 "new_shares": 3,
                 "old_shares": 1,
+                "is_applied": True,
             }
         ],
     )

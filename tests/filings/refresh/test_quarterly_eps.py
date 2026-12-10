@@ -28,6 +28,7 @@ NO_SPLITS = pl.DataFrame(
         "effective_date": pl.Date,
         "new_shares": pl.Int32,
         "old_shares": pl.Int32,
+        "is_applied": pl.Boolean,
     }
 )
 # 90, 91 and 92 days at 100 basic and 102 diluted, then 92 days at 104 and
@@ -62,6 +63,7 @@ def test_a_10q_filed_before_a_split_is_put_on_the_10ks_count() -> None:
             "effective_date": [date(2024, 1, 15)],
             "new_shares": [2],
             "old_shares": [1],
+            "is_applied": [True],
         }
     ).cast({"company_id": pl.Int32, "new_shares": pl.Int32, "old_shares": pl.Int32})
     halved = tuple(c / 2 for c in BASIC[:3]) + (BASIC[3],)
@@ -188,20 +190,20 @@ def _q4(table: pl.DataFrame) -> Decimal:
 
 
 def test_the_subtraction_yields_where_the_two_agree() -> None:
-    result = with_q4_from_shares(_table(D("0.5000")), _facts(), FILINGS, None, 1)
+    result = with_q4_from_shares(_table(D("0.5000")), _facts(), FILINGS, NO_SPLITS, 1)
     assert _q4(result) == D("0.49")
     assert result["original_value"][-1] == D("0.49")
 
 
 def test_the_subtraction_stands_where_they_disagree() -> None:
-    result = with_q4_from_shares(_table(D("0.6000")), _facts(), FILINGS, None, 1)
+    result = with_q4_from_shares(_table(D("0.6000")), _facts(), FILINGS, NO_SPLITS, 1)
     assert _q4(result) == D("0.60")
 
 
 def test_net_income_tagged_as_profit_loss_is_read() -> None:
     """Visa tags its net income as ``ProfitLoss``."""
     table = _table(D("0.5000"), income="us-gaap:ProfitLoss")
-    assert _q4(with_q4_from_shares(table, _facts(), FILINGS, None, 1)) == D("0.49")
+    assert _q4(with_q4_from_shares(table, _facts(), FILINGS, NO_SPLITS, 1)) == D("0.49")
 
 
 def test_a_third_quarter_count_is_the_quarters_not_the_nine_months() -> None:
@@ -209,13 +211,15 @@ def test_a_third_quarter_count_is_the_quarters_not_the_nine_months() -> None:
     average; the 10-Q's own quarter is beside it in the facts."""
     table = _table(D("0.5000"), q3_basic=D(10))
     nine_months = [("2", "YTD", D(10)), ("q3", "Q", D(100))]
-    result = with_q4_from_shares(table, _facts(nine_months), FILINGS, None, 1)
+    result = with_q4_from_shares(table, _facts(nine_months), FILINGS, NO_SPLITS, 1)
     assert _q4(result) == D("0.49")
 
 
 def test_a_count_with_no_quarter_beside_its_nine_months_leaves_the_year() -> None:
     table = _table(D("0.5000"), q3_basic=D(10))
-    result = with_q4_from_shares(table, _facts([("2", "YTD", D(10))]), FILINGS, None, 1)
+    result = with_q4_from_shares(
+        table, _facts([("2", "YTD", D(10))]), FILINGS, NO_SPLITS, 1
+    )
     assert _q4(result) == D("0.50")
 
 

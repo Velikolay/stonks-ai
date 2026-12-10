@@ -295,42 +295,49 @@ WHERE years >= 5
 ORDER BY company_id, statement, normalized_label, fiscal_year
 LIMIT 50;
 
-\echo '--- Share counts that jump by a split ratio with no split in stock-splits.csv ---'
--- A per-share Q4 puts each quarter on the 10-K's share count with the splits
--- in migrations/data/stock-splits.csv; a split missing there leaves the
--- quarters on another count and the Q4 far off. A split moves the weighted
--- diluted share count between two quarters by a whole ratio (2 to 20); an
--- IPO or a merger by an arbitrary one (Uber 2019: 2.45 and 1.53).
-WITH shares AS (
-    SELECT
-        q.company_id,
-        q.period_end,
-        q.value,
-        LAG(q.value) OVER w AS prev_value,
-        LAG(q.period_end) OVER w AS prev_end
-    FROM derived.quarterly_financials q
-    WHERE q.axis = ''
-      AND NOT q.is_abstract
-      AND q.value > 0
-      AND split_part(q.concept, ':', 2) ~* '^WeightedAverage\w*Diluted\w*Share'
-      AND split_part(q.concept, ':', 2) !~* 'Adjustment'  -- incremental shares, not a count
-    WINDOW w AS (PARTITION BY q.company_id, q.concept ORDER BY q.period_end)
-),
-jumps AS (
-    SELECT *, GREATEST(value / prev_value, prev_value / value) AS ratio
-    FROM shares
-    WHERE prev_value > 0
-)
-SELECT company_id, prev_end, period_end, prev_value, value, ROUND(ratio, 2) AS ratio
-FROM jumps j
-WHERE ratio >= 1.9
-  AND ratio <= 50
-  AND ABS(ratio - ROUND(ratio)) <= 0.03 * ratio
-  AND NOT EXISTS (
-      SELECT 1 FROM config.stock_splits s
-      WHERE s.company_id = j.company_id
-        AND s.effective_date > j.prev_end - 120
-        AND s.effective_date <= j.period_end + 120
-  )
-ORDER BY company_id, period_end
+\echo '--- Stock splits whose sources disagree, or that an override decides against them ---'
+-- Each source finds splits on its own (filings/splits/): the filings'
+-- reprints of EPS and weighted share counts, the releases' tables, and the
+-- sentences that state a split. derived.stock_splits merges them with
+-- stock-split-overrides.csv. A row here is one of:
+--   documents show it, the filings do not: after the first XBRL filing,
+--     where the filings should show it too. A release row read on two
+--     bases, or a split the filings miss: then pin it, so the statements
+--     read it too;
+--   the filings show one figure in one period: a restatement that lands
+--     on a ratio, or a split the filings show once. Applied for the KPI
+--     charts where documents confirm it; the statements need a pin;
+--   announced, not yet in effect: a sentence dates it after every document
+--     that states it;
+--   override outside the evidence: a pin whose date no source's window
+--     allows;
+--   no source shows it: a pin after the first XBRL filing that no filing
+--     reprints;
+--   override deletes no split.
+-- The statements read derived.filing_splits, the filings and the overrides
+-- alone; the KPI charts read derived.stock_splits.
+SELECT s.company_id,
+       s.effective_date,
+       s.new_shares || ':' || s.old_shares AS ratio,
+       s.conflict,
+       s.sources,
+       s.after_date,
+       s.by_date,
+       s.is_applied,
+       EXISTS (
+           SELECT 1 FROM derived.filing_splits f
+           WHERE f.company_id = s.company_id
+             AND f.new_shares = s.new_shares
+             AND f.old_shares = s.old_shares
+             AND f.is_applied
+             AND (f.effective_date = s.effective_date
+                  OR (s.effective_date > f.after_date
+                      AND s.effective_date <= f.by_date))
+       ) AS statements_apply,
+       s.override_id,
+       s.evidence_url,
+       left(s.evidence_quote, 160) AS evidence_quote
+FROM derived.stock_splits s
+WHERE s.conflict <> ''
+ORDER BY s.company_id, s.effective_date
 LIMIT 50;

@@ -32,6 +32,7 @@ from .stages import (
     facts_overridden,
     hierarchy_normalization,
     quarterly,
+    splits,
     yearly,
 )
 from .stages.kpis import guidance as kpi_guidance
@@ -50,8 +51,8 @@ class Stage:
     reads: tuple[str, ...]
     run: Callable[[CompanyData], pl.DataFrame]
     #: Stages of one group are written in one transaction. A failing ``kpi``
-    #: stage is logged and leaves the KPI tables as they were, so a KPI bug
-    #: never blocks the financial statements.
+    #: or ``splits`` stage is logged and leaves its group's tables as they
+    #: were, so a KPI or document bug never blocks the financial statements.
     group: str = "financials"
 
 
@@ -107,12 +108,19 @@ STAGES: tuple[Stage, ...] = (
         dimension_breakdowns.run,
     ),
     Stage(
+        "filing_splits",
+        s.FILING_SPLITS,
+        ("financial_facts", "filings"),
+        splits.run_filing_splits,
+    ),
+    Stage(
         "quarterly_financials",
         s.QUARTERLY_FINANCIALS,
         (
             "financial_facts_normalized",
             "filings",
             "dimension_breakdowns",
+            "filing_splits",
             "source_documents",
             "document_cells",
         ),
@@ -172,6 +180,20 @@ STAGES: tuple[Stage, ...] = (
         kpi_guidance.run,
         group="kpi",
     ),
+    Stage(
+        "document_splits",
+        s.DOCUMENT_SPLITS,
+        ("document_cells", "source_documents", "document_split_mentions"),
+        splits.run_document_splits,
+        group="splits",
+    ),
+    Stage(
+        "stock_splits",
+        s.STOCK_SPLITS,
+        ("filing_splits", "document_splits", "filings"),
+        splits.run_stock_splits,
+        group="splits",
+    ),
 )
 
 STAGE_NAMES = tuple(stage.name for stage in STAGES)
@@ -206,7 +228,7 @@ async def load_overrides(conn: asyncpg.Connection) -> dict[str, pl.DataFrame]:
 
 
 #: Groups whose failure is logged instead of failing the company.
-ISOLATED_GROUPS = ("kpi",)
+ISOLATED_GROUPS = ("kpi", "splits")
 
 
 def run_stages(

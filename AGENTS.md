@@ -72,7 +72,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | --- | --- | --- |
 | `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share |
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts` | Facts as read from the sources, never edited: XBRL, and the figures the model read from prose |
-| `docs` | `source_documents`, `document_cells` | Raw documents and their table cells |
+| `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from `migrations/data/*.csv` by `make overrides-load` |
 | `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first |
@@ -269,7 +269,8 @@ Notes other than segments (income tax, leases) are not stored.
 ## Stage reference
 
 Run in this order; each stage reads the previous one.
-[pipeline.py](filings/refresh/pipeline.py) chains all eight per company, keeps
+[pipeline.py](filings/refresh/pipeline.py) chains the nine below per company,
+then the KPI and split stages, keeps
 each stage's output in memory for the next, and writes the company's rows in
 one transaction. Several companies run at once (`--jobs`, default 4).
 
@@ -290,8 +291,16 @@ rerun one stage after a code change without recomputing the rest.
 | `dimension_normalization` | [dimension_normalization.py](filings/refresh/stages/dimension_normalization.py) | `dimension_normalization` | Infers canonical axis and member labels, then applies dimension overrides |
 | `facts_normalized` | [facts_normalized/](filings/refresh/stages/facts_normalized/) | `financial_facts_normalized` | Joins all layers, resolves hierarchy, creates synthetic rows, rolls up, deduplicates |
 | `dimension_breakdowns` | [dimension_breakdowns/](filings/refresh/stages/dimension_breakdowns/) | `dimension_breakdowns` | Infers which sets of members add up to another member or to the undimensioned line, then applies breakdown overrides |
+| `filing_splits` | [splits.py](filings/refresh/stages/splits.py) | `filing_splits` | Stock splits the filings' reprints show, with the split overrides; the statements read only these (see Stock splits below) |
 | `quarterly_financials` | [quarterly/](filings/refresh/stages/quarterly/) | `quarterly_financials` | Converts YTD to discrete quarters and derives missing quarters, restated and as filed |
 | `yearly_financials` | [yearly.py](filings/refresh/stages/yearly.py) | `yearly_financials` | Annual presentation layer from 10-K facts, with the next annual report's reprint of each figure |
+
+After them run the KPI stages (see [KPIs](#kpis-from-untagged-documents))
+and the `splits` group: `document_splits`, the splits the releases' tables
+and sentences show, and `stock_splits`, every source merged, which the KPI
+charts read. A failing KPI or split stage leaves its group's tables as they
+were and never blocks the statements. `STAGES=kpi` or `STAGES=splits` runs
+a group.
 
 Rules shared by several stages (override precedence, the two conflict rules,
 rounding tolerances, unit canonicalisation, hashed row ids, sort order and
@@ -476,7 +485,7 @@ after the quarters beside it and may be on another basis:
   takes the exact difference, so a reprint in millions keeps the year's
   digits (Mastercard's Q1 2009 investment income, 17,401 not 17,000).
 - Per-share amounts and share counts are hidden where the year's filings
-  straddle a split in `stock-splits.csv`, which puts the reprint on another
+  straddle a split in `filing_splits`, which puts the reprint on another
   share count than the quarters beside it, and kept as printed otherwise
   (Visa's fiscal 2009 first and second quarters, beside a third quarter
   filed on the same count).
@@ -693,14 +702,72 @@ quarters miss the year whenever the count moved: Tesla's 2016 shares grew
 releases printed, the nine months matched 31 of 65 to the cent where the
 quarters matched 27, and came closer in 43 and further in 21, mostly by a
 cent of rounding. Either is put on the 10-K's share count: each amount is
-first put on the count before every split in
-[stock-splits.csv](migrations/data/stock-splits.csv) that was effective
-when it was filed, then back on the 10-K's ([rules/splits.py](filings/refresh/rules/splits.py)).
+first put on the count before every split the statements apply
+(`filing_splits`, below) that was effective when it was filed, then back on
+the 10-K's ([rules/splits.py](filings/refresh/rules/splits.py)).
 Tesla's 2022 10-Qs filed Q1 2.86 and Q2 1.95 before its August 3-for-1
 split, so Q4 is 3.62 − (0.95 + 0.65 + 0.95) = 1.07, as Tesla reported (kept
 to four places, 1.0667, before the nine months: their 1.07 is on the new
-count already); the quarters stay as filed. A split missing from the CSV gives a wrong Q4, and `11` lists the diluted
-share count jumping by a whole ratio with no split recorded near it. In a year that mixes profit and loss quarters, a
+count already); the quarters stay as filed. A split the statements miss
+gives a wrong Q4.
+
+**Stock splits.** Each source finds splits on its own
+([filings/splits/](filings/splits/)), and none reads another's data:
+
+- The filings (`filing_splits`): a filing filed after a split reprints
+  earlier periods' EPS and weighted share counts at its ratio (Apple's
+  fiscal 2013 diluted EPS, 39.75 in that year's 10-K, is 5.68 in the next).
+  Basic and diluted EPS and every weighted share count are read by local
+  name in any namespace (IFRS's `DilutedEarningsLossPerShare`, Tesla's own
+  share counts); EPS from continuing or discontinued operations is not,
+  since edgartools sums it across share classes (Alphabet's 2014
+  discontinued operations reprinted at four times their value). A split is
+  confirmed where a per-share amount and a count moved, or one of them in
+  two periods, and falls between the last filing on the old count and the
+  first on the new.
+- The documents (`document_splits`): the same reprints in the earnings
+  releases' tables, which reach back to the first release stored
+  (Netflix's 2004 split, Apple's 2005 and NVIDIA's 2007 3-for-2), and the
+  sentence a release states it in ("a three-for-two stock split on
+  September 10, 2007"), which `make documents-extract` stores in
+  `docs.document_split_mentions`
+  ([split_mentions.py](filings/documents/split_mentions.py)). A sentence
+  gives the quote and the date, and alone gives Microsoft's February 2003
+  split, older than its first release stored.
+
+`stock_splits` merges both with
+[stock-split-overrides.csv](migrations/data/stock-split-overrides.csv)
+([resolve.py](filings/splits/resolve.py)). Evidence of one ratio whose
+windows overlap is one split, between the latest print on the old count
+and the earliest on the new. Its date is a pin's, else a sentence's where
+the window allows it (a sentence may date the announcement: "On January
+30, 2024, we announced ... a 3-for-1 forward split"), else the day after
+the last print on the old count. The refresh and the chart marker compare
+a split only with filing and release dates, so for all 20 splits the CSV
+held they read the derived date as they read the true one. The statements
+read `filing_splits`, the filings and the overrides alone, so a document
+never changes a financial figure. `GET /splits` reads `stock_splits`,
+places each applied split in the company's fiscal calendar, and the UI
+draws it as a dashed line on per-share charts; per-share figures stay as
+first printed. The tables are created by their own migration, `0010`.
+A `pin` row adds a split or fixes its date and names the announcement; a
+`delete` row vetoes one and says why. Both need a full `make refresh`, since
+`filing_splits` runs with the statements and `STAGES=splits` does not
+rebuild it. `11` lists each split the sources
+disagree on: documents alone after the first XBRL filing (a release row
+read on two bases, or a split the filings miss, which a pin gives the
+statements), one figure in one period (applied for the KPI charts where
+documents confirm it, never for the statements without a pin), a
+sentence dated after every document that states it (announced, not yet in
+effect), and a pin no source's window allows. A share count that only
+jumps is no split: Palantir's listing and SoFi's merger in 2021. Nor is a
+count read at another scale: Alphabet's 2021 releases print shares in
+thousands under a table in millions, which after its 20-for-1 split read
+1-for-50. Reverse splits read the same way, as 1 new share for a whole
+number of old, up to 1-for-250; a proxy's range ("between 1-for-5 and
+1-for-50") is not one.
+
+In a year that mixes profit and loss quarters, a
 loss quarter's diluted EPS uses basic shares and the remainder is only
 close. Tesla's Q4 2018 and 2019 (0.84 and 0.62 against 0.78 and 0.56)
 and Uber's Q4 2019, the year of its IPO (−0.02 against −0.64), are deleted
@@ -1096,7 +1163,7 @@ drift that way, so when the two disagree, trust the audit and fix the query.
 | `08_quarterly_vs_annual.sql` | Fiscal years where four quarters do not sum to the 10-K figure |
 | `09_conflicting_facts.sql` | Slots where filings disagree. Dedup keeps the latest filing; a conflict inside that filing is dropped |
 | `10_unlinked_series.sql` | Series that should be one series: renames the inference step failed to link |
-| `11_value_anomalies.sql` | Negative / outlier Q4s, repeating Q4 anomalies, yearly spikes, rare sign outliers, share counts jumping by a split ratio with no split in `stock-splits.csv` |
+| `11_value_anomalies.sql` | Negative / outlier Q4s, repeating Q4 anomalies, yearly spikes, rare sign outliers, stock splits whose sources disagree or that an override decides against them (`derived.stock_splits`) |
 | `12_balance_sheet_structure.sql` | BS identities and missing Current / Non-current section abstracts |
 | `13_dimension_axis_splits.sql` | Same segment under Product for one metric and ConsolidationItems/Segments for another; product-like members not remapped to Product |
 | `14_dimension_breakdowns.sql` | Exact breakdown years that do not add up in yearly_financials, axes with years no exact breakdown covers, added overrides that never add up, years a known breakdown falls short, members the chart draws with a remainder, every breakdown with its years, axes whose members add up to a member of another axis rather than the line |
@@ -1164,7 +1231,6 @@ make diagnose COMPANY_IDS=7 FILES=17
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own |
 | `kpi-manual-facts.csv` | `migrations/data/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
-| `stock-splits.csv` | `migrations/data/` | Each stock split with the document that announced it. Per-share figures stay as first printed; `GET /kpis/splits` places each split in the company's fiscal calendar, and the UI draws it as a dashed line on per-share charts |
 | `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
 | `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters, halves and years by aggregation |
 | `kpi_guidance` | [stages/kpis/guidance.py](filings/refresh/stages/kpis/guidance.py) | Every guidance issue, its actual, and the last issue before the result |

@@ -43,7 +43,7 @@ from dotenv import load_dotenv
 
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
-from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+from filings.fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
 from filings.kpis import facts_store, llm
 from filings.kpis.proposals import (
     PRINTS,
@@ -57,7 +57,6 @@ from filings.kpis.proposals import (
 )
 from filings.kpis.segments import segments_of
 from filings.refresh.io import db
-from filings.refresh.stages.kpis.calendar import PERIODIC_FORMS
 
 logger = logging.getLogger(__name__)
 

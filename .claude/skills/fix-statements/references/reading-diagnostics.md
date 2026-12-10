@@ -40,11 +40,32 @@ pattern repeating across years, a yearly value more than 5× the series median,
 or a rare negative (or positive) in an otherwise one-sided series. Prefer the
 repeating-Q4 query when triageing — one-off seasonality is common; a repeat is
 usually a systematic YTD or calculated-Q4 bug. Confirm in the filing before
-overriding. Its last section lists a diluted share count that
-jumps between two quarters by a whole ratio (2 to 50) with no split in
-`stock-splits.csv` near it: a split to add there, since Q4 EPS depends on
-it. An IPO or a merger moves the count by an arbitrary ratio and is not
-listed.
+overriding. Its last section lists stock splits whose sources disagree
+(`derived.stock_splits`, see Stock splits in AGENTS.md). Each row names
+its conflict:
+
+- *documents show it, the filings do not*: the releases or a sentence show
+  a split after the first XBRL filing. Open `evidence_url`. A real split the
+  filings missed (EPS under a concept they do not read, rounding too coarse)
+  needs a `pin` row in `stock-split-overrides.csv`, since Q4 EPS reads the
+  filings' splits only; a release row read on two bases needs a `delete`
+  row whose quote says so.
+- *the filings show one figure in one period*: open the filing. A split
+  shown once (EPS under a concept the reprints do not read, share counts
+  rounded too coarsely) needs a pin; a restatement that lands on a ratio is
+  left alone. `is_applied` says whether documents confirmed it for the KPI
+  charts; the statements never apply it without a pin.
+- *announced, not yet in effect*: leave it; the next filing confirms it.
+- *override outside the evidence* or *no source shows it*: the pin's date
+  or ratio is wrong, or the split is in a filing the parser left out.
+- *override deletes no split*: the delete's date or ratio matches nothing.
+
+After editing `stock-split-overrides.csv`, `make overrides-load` and a full
+`make refresh COMPANY_IDS=<id>`: `filing_splits` runs with the statements,
+so `STAGES=splits` alone leaves Q4 EPS on the old splits.
+
+A share count that only jumps (an IPO, a merger) is not reprinted and is
+not listed.
 
 A quarter that differs from the figure the company's release printed is not
 a defect by itself: both tables keep each figure as filed and as a later

@@ -25,6 +25,7 @@ from .financial_facts_overrides import FinancialFactsOverridesOperationsAsync
 from .issues import IssueOperationsAsync
 from .kpis import KpiReviewOperationsAsync, KpisOperationsAsync
 from .quarterly_financials import QuarterlyFinancialsOperationsAsync
+from .splits import SplitsOperationsAsync
 from .yearly_financials import YearlyFinancialsOperationsAsync
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,7 @@ class AsyncFilingsDatabase:
         self.exchange_rates = ExchangeRateOperationsAsync(self._engine, self._tables)
         self.kpis = KpisOperationsAsync(self._engine, self._tables)
         self.kpi_review = KpiReviewOperationsAsync(self._engine)
+        self.splits = SplitsOperationsAsync(self._engine)
         self.issues = IssueOperationsAsync(self._engine)
 
     async def refresh_financials_for_companies(self, company_ids: List[int]) -> None:

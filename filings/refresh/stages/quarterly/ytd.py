@@ -275,7 +275,7 @@ def on_own_basis(
 
     Per-share amounts and share counts do not add up. Their prior quarters
     are hidden where the year's filings straddle a split in
-    ``stock_splits``, which puts the reprints on another share count than
+    ``filing_splits``, which puts the reprints on another share count than
     the quarters beside them, and kept as printed otherwise: Visa's fiscal
     2009 first and second quarters, which its fiscal 2010 10-Qs reprint
     beside a third quarter filed on the same count.
@@ -518,7 +518,7 @@ def discrete_quarters(
 ) -> pl.DataFrame:
     """Every 10-Q row with its YTD reduced; headers pass through unchanged.
 
-    ``splits`` are the company's rows of ``stock_splits``. Added columns:
+    ``splits`` are the company's applied rows of ``filing_splits``. Added columns:
     ``is_non_additive``, ``is_per_share``, ``drop_ytd``, ``q3_ytd`` and
     ``prefer_ytd_anchor`` (see :class:`Reduced`).
     """

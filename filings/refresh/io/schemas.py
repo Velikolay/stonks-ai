@@ -175,6 +175,21 @@ SOURCE_DOCUMENTS = _table(
     extracted_version=INT,
 )
 
+#: Each sentence of a company's prose documents that states a split, as
+#: ``make documents-extract`` read it (:mod:`filings.documents.split_mentions`).
+DOCUMENT_SPLIT_MENTIONS = _table(
+    "document_split_mentions",
+    id=BIGINT,
+    document_id=INT,
+    company_id=INT,
+    new_shares=INT,
+    old_shares=INT,
+    effective_date=DATE,
+    month_start=DATE,
+    month_end=DATE,
+    quote=STR,
+)
+
 DOCUMENT_CELLS = _table(
     "document_cells",
     id=BIGINT,
@@ -358,13 +373,19 @@ KPI_PROSE_FACTS = _table(
 KPI_MANUAL_FACTS = _table("kpi_manual_facts", company_column=None, **_FACT_COLUMNS)
 
 #: Each stock split: per-share amounts filed before it are on the old count.
-STOCK_SPLITS = _table(
-    "stock_splits",
+#: ``stock-split-overrides.csv``: a pin adds a split or fixes its date, a
+#: delete vetoes one (:mod:`filings.splits.resolve`).
+STOCK_SPLIT_OVERRIDES = _table(
+    "stock_split_overrides",
     company_column=None,
+    id=INT,
     company_id=INT,
     effective_date=DATE,
     new_shares=INT,
     old_shares=INT,
+    action=STR,
+    source_url=STR,
+    quote=STR,
 )
 
 # --- Derived tables, in pipeline order --------------------------------------
@@ -635,6 +656,55 @@ KPI_GUIDANCE = _table(
     source=STR,
 )
 
+#: A stock split as one source shows it, judged with the overrides
+#: (:mod:`filings.splits.resolve`): ``filing_splits`` from the filings
+#: alone, which the statements read; ``stock_splits`` from every source,
+#: which the KPI charts read. ``after_date`` and ``by_date`` are the last
+#: print on the old count and the first on the new; ``evidence_url`` and
+#: ``evidence_quote`` the sources' own, beside the quote shown.
+_SPLIT_COLUMNS: dict[str, pl.DataType] = dict(
+    company_id=INT,
+    effective_date=DATE,
+    new_shares=INT,
+    old_shares=INT,
+    after_date=DATE,
+    by_date=DATE,
+    sources=STR,
+    reprints=INT,
+    periods=INT,
+    is_confirmed=BOOL,
+    is_applied=BOOL,
+    override_id=INT,
+    conflict=STR,
+    source_url=STR,
+    quote=STR,
+    evidence_url=STR,
+    evidence_quote=STR,
+)
+FILING_SPLITS = Table("filing_splits", pl.Schema(_SPLIT_COLUMNS))
+STOCK_SPLITS = Table("stock_splits", pl.Schema(_SPLIT_COLUMNS))
+
+#: The documents' evidence alone: the releases' reprints and the sentences.
+DOCUMENT_SPLITS = _table(
+    "document_splits",
+    company_id=INT,
+    source=STR,
+    new_shares=INT,
+    old_shares=INT,
+    after_date=DATE,
+    by_date=DATE,
+    stated_date=DATE,
+    month_start=DATE,
+    month_end=DATE,
+    first_published=DATE,
+    last_published=DATE,
+    is_confirmed=BOOL,
+    reprints=INT,
+    periods=INT,
+    source_url=STR,
+    quote=STR,
+)
+
 #: Override tables, loaded once per run and shared by every company.
 OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_FACTS_OVERRIDES,
@@ -646,7 +716,7 @@ OVERRIDE_TABLES: tuple[Table, ...] = (
     KPI_MAPPINGS,
     KPI_PROSE_FACTS,
     KPI_MANUAL_FACTS,
-    STOCK_SPLITS,
+    STOCK_SPLIT_OVERRIDES,
 )
 
 #: Tables the refresh writes, in pipeline order.
@@ -657,6 +727,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     DIMENSION_NORMALIZATION,
     FINANCIAL_FACTS_NORMALIZED,
     DIMENSION_BREAKDOWNS,
+    FILING_SPLITS,
     QUARTERLY_FINANCIALS,
     YEARLY_FINANCIALS,
     KPI_FACTS_NORMALIZED,
@@ -664,6 +735,8 @@ DERIVED_TABLES: tuple[Table, ...] = (
     HALF_YEARLY_KPIS,
     YEARLY_KPIS,
     KPI_GUIDANCE,
+    DOCUMENT_SPLITS,
+    STOCK_SPLITS,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -695,6 +768,17 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "half_yearly_kpis": ("id",),
     "yearly_kpis": ("id",),
     "kpi_guidance": ("id",),
+    "filing_splits": ("company_id", "effective_date", "new_shares", "old_shares"),
+    "document_splits": (
+        "company_id",
+        "source",
+        "new_shares",
+        "old_shares",
+        "after_date",
+        "stated_date",
+        "month_start",
+    ),
+    "stock_splits": ("company_id", "effective_date", "new_shares", "old_shares"),
 }
 
 TABLES: dict[str, Table] = {
@@ -706,6 +790,7 @@ TABLES: dict[str, Table] = {
         FINANCIAL_FACT_DIMENSIONS,
         SOURCE_DOCUMENTS,
         DOCUMENT_CELLS,
+        DOCUMENT_SPLIT_MENTIONS,
         *OVERRIDE_TABLES,
         *DERIVED_TABLES,
     )

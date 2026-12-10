@@ -10,15 +10,14 @@ arithmetic with each component's URL.
 from __future__ import annotations
 
 import logging
-import re
 from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Optional
-from urllib.parse import quote
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
+from api.sources import source_link
 from filings.db import AsyncFilingsDatabase
 
 logger = logging.getLogger(__name__)
@@ -31,35 +30,10 @@ filings_db: Optional[AsyncFilingsDatabase] = None
 #: no quarterly rows.
 GRANULARITIES = ("quarterly", "half_yearly", "yearly")
 
-#: Words of a quote put in a text fragment; enough to be unique on a page.
-_FRAGMENT_WORDS = 12
-
 
 def set_filings_db(db: AsyncFilingsDatabase) -> None:
     global filings_db
     filings_db = db
-
-
-def source_link(url: str, source_quote: str, kind: Optional[str] = None) -> str:
-    """``url`` with a text fragment for the start of the quoted text.
-
-    A table quote is "row label | column header | printed value": the row
-    label is the text to find. A value of ``kind`` xbrl (a statement line, a
-    tagged fact) links to its filing, which prints no such text, and a
-    calculated one names its components' URLs in its quote, so both are the
-    plain URL. Browsers without text-fragment support, and PDFs, ignore the
-    fragment.
-    """
-    if not source_quote or kind in ("xbrl", "calculated") or "#" in url:
-        return url
-    text = source_quote.split(" | ")[0].strip()
-    words = re.findall(r"\S+", text)[:_FRAGMENT_WORDS]
-    if not words:
-        return url
-    # A text fragment must percent-encode "-", "," and "&" as well; ``quote``
-    # leaves "-" alone.
-    encoded = quote(" ".join(words), safe="").replace("-", "%2D")
-    return f"{url}#:~:text={encoded}"
 
 
 #: Where a value was read, by the KPI tables' ``source``: the layer to look
@@ -218,42 +192,6 @@ async def get_kpis(
             )
         )
     return [KpiSeries(**group) for group in series.values()]
-
-
-class StockSplit(BaseModel):
-    effective_date: str
-    #: new_shares for old_shares: 7 for 1, or 1 for 10 in a reverse split.
-    new_shares: int
-    old_shares: int
-    #: The fiscal period the split falls in; per-share figures from it on
-    #: are on the new share count, those before it as first printed.
-    fiscal_year: Optional[int]
-    fiscal_quarter: Optional[int]
-    source_url: str
-    source_quote: str
-    source_link: str
-
-
-@router.get("/splits", response_model=List[StockSplit])
-async def get_splits(
-    ticker: str = Query(..., description="Company ticker symbol"),
-) -> List[StockSplit]:
-    """The company's stock splits, for marking per-share charts."""
-    company_id = await _company_id(ticker)
-    assert filings_db is not None
-    return [
-        StockSplit(
-            effective_date=r["effective_date"].isoformat(),
-            new_shares=r["new_shares"],
-            old_shares=r["old_shares"],
-            fiscal_year=r["fiscal_year"],
-            fiscal_quarter=r["fiscal_quarter"],
-            source_url=r["source_url"],
-            source_quote=r["quote"],
-            source_link=source_link(r["source_url"], r["quote"]),
-        )
-        for r in await filings_db.kpis.get_splits(company_id)
-    ]
 
 
 @router.get("/guidance", response_model=List[GuidanceIssue])

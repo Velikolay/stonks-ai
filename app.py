@@ -22,6 +22,8 @@ from api.kpi_review import router as kpi_review_router
 from api.kpi_review import set_filings_db as set_kpi_review_filings_db
 from api.kpis import router as kpis_router
 from api.kpis import set_filings_db as set_kpis_filings_db
+from api.splits import router as splits_router
+from api.splits import set_filings_db as set_splits_filings_db
 from filings.db import AsyncFilingsDatabase
 from rag_system import RAGSystem
 
@@ -55,6 +57,7 @@ async def lifespan(app: FastAPI):
         set_admin_filings_db(filings_db)
         set_companies_filings_db(filings_db)
         set_kpis_filings_db(filings_db)
+        set_splits_filings_db(filings_db)
         set_kpi_review_filings_db(filings_db)
         set_issues_filings_db(filings_db)
 
@@ -244,5 +247,6 @@ app.include_router(financials_router)
 app.include_router(admin_router)
 app.include_router(companies_router)
 app.include_router(kpis_router)
+app.include_router(splits_router)
 app.include_router(kpi_review_router)
 app.include_router(issues_router)
