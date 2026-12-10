@@ -10,7 +10,7 @@ from decimal import Decimal
 import httpx
 import pytest
 
-from api.kpis import source_link
+from api.sources import source_link
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.kpis import llm
 from filings.kpis.grounding import grounded, is_prose, number_in_quote, value_in_units

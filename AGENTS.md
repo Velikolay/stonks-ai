@@ -746,7 +746,7 @@ the last print on the old count. The refresh and the chart marker compare
 a split only with filing and release dates, so for all 20 splits the CSV
 held they read the derived date as they read the true one. The statements
 read `filing_splits`, the filings and the overrides alone, so a document
-never changes a financial figure. `GET /kpis/splits` reads `stock_splits`,
+never changes a financial figure. `GET /splits` reads `stock_splits`,
 places each applied split in the company's fiscal calendar, and the UI
 draws it as a dashed line on per-share charts; per-share figures stay as
 first printed. The tables are created by their own migration, `0010`.

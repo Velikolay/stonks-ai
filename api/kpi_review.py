@@ -16,7 +16,7 @@ from typing import Any, List, Literal, Optional
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
-from api.kpis import source_link
+from api.sources import source_link
 from filings.db import AsyncFilingsDatabase
 from filings.kpis.facts_store import REASONS
 from filings.refresh.pipeline import refresh_companies

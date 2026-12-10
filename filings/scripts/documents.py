@@ -35,11 +35,10 @@ from filings.documents import edgar, ir, mdna, split_mentions, xbrl_facts
 from filings.documents.extract import TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
-from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+from filings.fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
 from filings.parsers.doc_tables import PARSER_VERSION
 from filings.refresh.io import db
 from filings.refresh.io.schemas import DOCUMENT_CELLS
-from filings.refresh.stages.kpis.calendar import PERIODIC_FORMS
 
 logger = logging.getLogger(__name__)
 
