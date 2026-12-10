@@ -145,6 +145,7 @@ def test_an_opening_is_named_from_the_line_it_opens() -> None:
         "Stockholders' equity, ending balance": "Stockholders' equity, beginning balance",
         "Temporary equity, ending period": "Temporary equity, beginning period",
         "Balance at end of period": "Balance at beginning of period",
+        "Cash, End Of Period": "Cash, Beginning Of Period",
         "CASH, CASH EQUIVALENTS, AND RESTRICTED CASH, END OF PERIOD": (
             "CASH, CASH EQUIVALENTS, AND RESTRICTED CASH, BEGINNING OF PERIOD"
         ),

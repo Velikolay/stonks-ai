@@ -176,7 +176,9 @@ def member_id() -> pl.Expr:
 def member_groups(base: pl.DataFrame) -> pl.DataFrame:
     """Members that share a name, label or override label, as one group each.
 
-    A label is read without a footnote reference after it ("Taiwan (3)").
+    A member is named without a footnote reference after its label
+    ("Taiwan (3)"); grouping reads the label as filed, so "Other (1)" and
+    "Other (2)" stay two members.
 
     The same label on two axes that overrides sent to different cuts stays
     two members. Each row gets its group and its candidate canonical labels.
@@ -184,12 +186,8 @@ def member_groups(base: pl.DataFrame) -> pl.DataFrame:
     keys = (
         pl.concat(
             [
-                base.select("id", *LINE, label.str.to_lowercase().alias("key"))
-                for label in (
-                    pl.col("member"),
-                    without_footnote_mark(pl.col("member_label")),
-                    pl.col("normalized_member_label"),
-                )
+                base.select("id", *LINE, pl.col(c).str.to_lowercase().alias("key"))
+                for c in ("member", "member_label", "normalized_member_label")
             ]
         )
         .drop_nulls("key")

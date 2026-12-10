@@ -532,12 +532,19 @@ class CashFlowsFiled:
     def opening(self, amount: Amount) -> Optional[Decimal]:
         """What the year's earlier quarters held of a line that opens its
         year at ``amount``, where the 10-Qs say: 0 for a line they left out
-        (:meth:`opens_at_zero`), the whole line for a continuing operations
+        (:meth:`_left_out`), the whole line for a continuing operations
         line before any discontinued operations; else None."""
-        if self.opens_at_zero(amount):
-            return Decimal(0)
         earlier = self._earlier(amount)
-        if not earlier or not amount.concept.endswith(CONTINUING):
+        if earlier is None:
+            return None
+        if self._left_out(amount, earlier):
+            return Decimal(0)
+        return self._whole_before(amount, earlier)
+
+    def _whole_before(self, amount: Amount, earlier: list[date]) -> Optional[Decimal]:
+        """A continuing operations line's whole line in the 10-Q before
+        ``amount``, where the year had no discontinued operations before."""
+        if not amount.concept.endswith(CONTINUING):
             return None
         whole = amount.concept.removesuffix(CONTINUING)
         if any((p, amount.concept) in self.printed for p in earlier):
@@ -562,11 +569,10 @@ class CashFlowsFiled:
             return None
         return self.amounts.get((earlier[-1], whole))
 
-    def opens_at_zero(self, amount: Amount) -> bool:
+    def _left_out(self, amount: Amount, earlier: list[date]) -> bool:
         """Whether the line was left out of every earlier 10-Q of its year."""
         _, _, label, _, _ = amount.series
-        earlier = self._earlier(amount)
-        if earlier is None or amount.parent_concept is None:
+        if amount.parent_concept is None:
             return False
         return all(
             (p, amount.concept) not in self.printed
@@ -581,7 +587,7 @@ def cash_flows_filed(normalized: pl.DataFrame, tags: pl.DataFrame) -> CashFlowsF
     """:class:`CashFlowsFiled` from the normalized facts and the fiscal tags
     (:func:`.rows.fiscal_tags`) of the company's filings."""
     quarters = tags.filter(
-        (pl.col("id") > 0) & pl.col("fiscal_quarter").is_in([1, 2, 3])
+        ~is_prior_filing(pl.col("id")) & pl.col("fiscal_quarter").is_in([1, 2, 3])
     ).select(
         pl.col("id").alias("filing_id"),
         pl.col("fiscal_period_end").alias("period_end"),
@@ -633,10 +639,8 @@ def cash_flows_filed(normalized: pl.DataFrame, tags: pl.DataFrame) -> CashFlowsF
         sections.setdefault((period_end, total), set()).add((concept, label))
     # A 10-Q's cash flow prints years to date; a first quarter's is its
     # quarter, whichever period it is tagged with.
-    own = (
-        valued.filter(pl.col("axis") == "")
-        .sort(pl.col("period") == "YTD", descending=True)
-        .unique(["period_end", "concept"], keep="first", maintain_order=True)
+    own = valued.sort(pl.col("period") == "YTD", descending=True).unique(
+        ["period_end", "concept"], keep="first", maintain_order=True
     )
     amounts = {
         (period_end, concept): value
@@ -704,14 +708,13 @@ def reduce_series(
             amount.period_end, previous.period_end
         ):
             prior = previous.amount_to_subtract
+        # What the year's earlier quarters held, where the 10-Qs say
+        # (:class:`CashFlowsFiled`): the YTD less it is the quarter.
         opening = cash_flows.opening(amount) if opens_year else None
         if prior is None and opening is not None:
             prior = opening
         yield reduce(
-            amount,
-            opens_series=previous is None,
-            prior=prior,
-            opens_at_zero=opening is not None,
+            amount, opens_series=previous is None and opening is None, prior=prior
         )
         previous = amount
 
@@ -720,23 +723,16 @@ def reduce(
     amount: Amount,
     opens_series: bool,
     prior: Optional[Decimal],
-    opens_at_zero: bool = False,
 ) -> Reduced:
-    """One amount, given the amount a quarter before it (``prior``), if any.
-
-    ``opens_at_zero``: the earlier quarters of the year were zero
-    (:class:`CashFlowsFiled`), so the YTD is the quarter.
-    """
+    """One amount, given the amount a quarter before it (``prior``), if any."""
     reducible = amount.period == "YTD" and not amount.is_non_additive
     value = amount.value
     if reducible and prior is not None and value is not None:
         value -= prior
     # A YTD left unreduced is the opening of a series, or a Q2/Q3 whose prior
     # quarter is missing. An unreduced Q1 is that quarter.
-    drop = (
-        reducible
-        and not opens_at_zero
-        and (opens_series or (prior is None and amount.fiscal_quarter in (2, 3)))
+    drop = reducible and (
+        opens_series or (prior is None and amount.fiscal_quarter in (2, 3))
     )
 
     published_q3 = (

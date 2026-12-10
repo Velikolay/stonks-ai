@@ -14,11 +14,11 @@ from __future__ import annotations
 
 import polars as pl
 
+from ...rules import ordering
 from ...rules.ids import abs_hash_expr
-from ...rules.openings import closes_period, is_opening_fact
-
-#: Days back to the quarter before, as the YTD reduction counts them.
-_PRIOR_QUARTER = (80, 100)
+from ...rules.openings import closing_row, is_opening_fact
+from ...rules.periods import quarter_apart
+from .rows import SERIES
 
 _COMPANY = ["company_id", "statement"]
 _LINE = [*_COMPANY, "axis", "member"]
@@ -32,36 +32,30 @@ def opening_lines(normalized: pl.DataFrame) -> pl.DataFrame:
     concept's closing balance in the same column, the most common one where
     a concept was renamed over the years.
     """
-    if "preferred_label" not in normalized.columns:
-        return pl.DataFrame(
-            schema={
-                "company_id": pl.Int32,
-                "statement": pl.String,
-                "normalized_label": pl.String,
-                "closing_label": pl.String,
-            }
-        )
     slot = ["filing_id", "statement", "concept", "period_end"]
     undimensioned = normalized.filter(
         (pl.col("axis").fill_null("") == "") & ~pl.col("is_abstract")
     )
     opening = undimensioned.filter(is_opening_fact())
-    # The row its filer presented as the closing balance, where there is one:
-    # a reconciliation can print the balance again under a total's caption.
-    closes = closes_period()
     closing = (
         undimensioned.filter(~is_opening_fact())
-        .filter(closes | ~closes.any().over(slot))
+        .filter(closing_row(slot))
         .select(*slot, pl.col("normalized_label").alias("closing_label"))
     )
-    return (
+    pairs = (
         opening.join(closing, on=slot, how="inner")
         .group_by(*_COMPANY, "normalized_label", "closing_label")
         .agg(pl.len().alias("_n"), pl.col("period_end").max().alias("_last"))
-        .sort("_n", "_last", "closing_label", descending=[True, True, False])
-        .unique(subset=[*_COMPANY, "normalized_label"], keep="first")
-        .select(*_COMPANY, "normalized_label", "closing_label")
     )
+    return ordering.distinct_on(
+        pairs,
+        [*_COMPANY, "normalized_label"],
+        [
+            ordering.desc("_n"),
+            ordering.desc("_last"),
+            ordering.asc(ordering.by_text("closing_label")),
+        ],
+    ).select(*_COMPANY, "normalized_label", "closing_label")
 
 
 def is_opening_line(lines: pl.DataFrame) -> pl.Expr:
@@ -120,38 +114,30 @@ def with_quarter_openings(rows: pl.DataFrame, lines: pl.DataFrame) -> pl.DataFra
     quarters = (
         pl.concat(
             [
-                opening.select(*_LINE, "normalized_label", "period_end"),
-                closings.select(
-                    *_LINE, "normalized_label", pl.col("closed_on").alias("period_end")
-                ),
+                opening.select(*SERIES, "period_end"),
+                closings.select(*SERIES, pl.col("closed_on").alias("period_end")),
             ]
         )
         .unique()
         .join(periods, on="period_end", how="left")
     )
-    lo, hi = _PRIOR_QUARTER
     before = (
-        quarters.join(closings, on=[*_LINE, "normalized_label"], how="inner")
-        .filter(
-            (pl.col("period_end") - pl.col("closed_on"))
-            .dt.total_days()
-            .is_between(lo, hi)
-        )
+        quarters.join(closings, on=SERIES, how="inner")
+        .filter(quarter_apart(pl.col("period_end"), pl.col("closed_on")))
         .sort("closed_on")
-        .unique(subset=[*_LINE, "normalized_label", "period_end"], keep="last")
+        .unique(subset=[*SERIES, "period_end"], keep="last")
     )
     # Where the quarter printed an opening, the row keeps its own identity
     # and place in the statement; only its amount comes from the close.
     own = ["id", "concept", "label", "position", "parent_id", "abstract_id"]
-    printed = opening.select(*_LINE, "normalized_label", "period_end", *own).unique(
-        subset=[*_LINE, "normalized_label", "period_end"], keep="first"
+    printed = opening.select(*SERIES, "period_end", *own).unique(
+        subset=[*SERIES, "period_end"], keep="first"
     )
     line_place = (
         opening.sort("period_end")
-        .unique(subset=[*_LINE, "normalized_label"], keep="last")
+        .unique(subset=SERIES, keep="last")
         .select(
-            *_LINE,
-            "normalized_label",
+            *SERIES,
             pl.col("concept").alias("_line_concept"),
             pl.col("label").alias("_line_label"),
             pl.col("position").alias("_line_position"),
@@ -160,15 +146,14 @@ def with_quarter_openings(rows: pl.DataFrame, lines: pl.DataFrame) -> pl.DataFra
     derived = (
         before.join(
             printed.select(
-                *_LINE,
-                "normalized_label",
+                *SERIES,
                 "period_end",
                 *[pl.col(c).alias(f"_printed_{c}") for c in own],
             ),
-            on=[*_LINE, "normalized_label", "period_end"],
+            on=[*SERIES, "period_end"],
             how="left",
         )
-        .join(line_place, on=[*_LINE, "normalized_label"], how="left")
+        .join(line_place, on=SERIES, how="left")
         .select(
             pl.coalesce(
                 "_printed_id",
@@ -214,8 +199,8 @@ def with_quarter_openings(rows: pl.DataFrame, lines: pl.DataFrame) -> pl.DataFra
     # A printed opening with no quarter before it stands only in a first
     # quarter, where the year's opening is the quarter's.
     kept = opening.join(
-        derived.select(*_LINE, "normalized_label", "period_end"),
-        on=[*_LINE, "normalized_label", "period_end"],
+        derived.select(*SERIES, "period_end"),
+        on=[*SERIES, "period_end"],
         how="anti",
     ).filter(pl.col("fiscal_quarter") == 1)
     others = rows.filter(~is_open)

@@ -31,6 +31,7 @@ _TURNED = [
     (r"\bending (period|Period|year|Year)\b", "beginning ${1}"),
     (r"\bEnd of (the )?(period|year|Period|Year)\b", "Beginning of ${1}${2}"),
     (r"\bend of (the )?(period|year|Period|Year)\b", "beginning of ${1}${2}"),
+    (r"\bEnd Of (The )?(Period|Year)\b", "Beginning Of ${1}${2}"),
     (r"\bENDING BALANCE", "BEGINNING BALANCE"),
     (r"\bEND OF (THE )?(PERIOD|YEAR)\b", "BEGINNING OF ${1}${2}"),
 ]
@@ -48,6 +49,13 @@ def opens_period() -> pl.Expr:
 def closes_period() -> pl.Expr:
     """A row its filer presented as a balance at the end of the period."""
     return pl.col("preferred_label").fill_null("").is_in(PERIOD_END_ROLES)
+
+
+def closing_row(over: list[str]) -> pl.Expr:
+    """The row of a slot (``over``) its filer presented as the closing
+    balance, or every row of a slot that has none: a reconciliation can
+    print the balance again under a total's caption."""
+    return closes_period() | ~closes_period().any().over(over)
 
 
 def is_opening_fact() -> pl.Expr:

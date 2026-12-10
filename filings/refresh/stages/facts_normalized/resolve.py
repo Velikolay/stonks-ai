@@ -15,7 +15,7 @@ import polars as pl
 from ...rules import coexisting, ordering
 from ...rules.facts import display_axis, without_footnote_mark
 from ...rules.ids import abs_hash_expr
-from ...rules.openings import closes_period, is_opening_fact, opening_name
+from ...rules.openings import closing_row, is_opening_fact, opening_name
 from ...rules.overrides import best_concept_override
 from ...rules.units import is_currency, is_per_share_concept
 
@@ -191,7 +191,7 @@ def with_separated_lines(rows: pl.DataFrame) -> pl.DataFrame:
     """
     labelled = rows.select(
         *[c for c in coexisting.COLUMNS if c not in ("shown", "tier", "group_id")],
-        *[c for c in ("preferred_label",) if c in rows.columns],
+        "preferred_label",
         pl.col("normalized_label").alias("shown"),
         pl.when(pl.col("cno_normalized_label").is_null())
         .then(2)
@@ -209,7 +209,7 @@ def with_separated_lines(rows: pl.DataFrame) -> pl.DataFrame:
 
 
 def with_opening_balances(rows: pl.DataFrame) -> pl.DataFrame:
-    """``rows`` with ``opening_label``: the line an opening balance moves to.
+    """``rows`` with each opening balance's ``separated_label`` set to its line.
 
     A roll-forward presents one balance twice in a column (see
     :mod:`...rules.openings`), and the filing stores both under the
@@ -220,31 +220,27 @@ def with_opening_balances(rows: pl.DataFrame) -> pl.DataFrame:
     balance in dedup and the closing balance keeps the line. With no
     closing balance beside it, from its own concept's label.
     """
-    if "preferred_label" not in rows.columns:
-        return rows.with_columns(
-            pl.lit(None, pl.String).alias("preferred_label"),
-            pl.lit(None, pl.String).alias("opening_label"),
-        )
+    opening = is_opening_fact()
+    if not rows.select(opening.any()).item():
+        return rows
     slot = ["filing_id", "statement", "concept", "period_end"]
-    closing = (
-        rows.filter(~is_opening_fact() & (pl.col("axis").fill_null("") == ""))
-        .with_columns(closes_period().alias("_closes"))
-        .sort(["_closes", "position"], descending=True, nulls_last=True)
-        .unique(subset=slot, keep="first")
-        .select(
-            *slot,
-            pl.coalesce(
-                *[c for c in ("separated_label",) if c in rows.columns],
-                "normalized_label",
-            ).alias("_closing_label"),
-        )
+    closing = ordering.distinct_on(
+        rows.filter(~opening & (pl.col("axis").fill_null("") == "")).filter(
+            closing_row(slot)
+        ),
+        slot,
+        [ordering.desc("position", nulls_last=True)],
+    ).select(
+        *slot,
+        pl.coalesce("separated_label", "normalized_label").alias("_closing_label"),
     )
     return (
         rows.join(closing, on=slot, how="left")
         .with_columns(
-            pl.when(is_opening_fact())
+            pl.when(opening)
             .then(opening_name(pl.coalesce("_closing_label", "normalized_label")))
-            .alias("opening_label")
+            .otherwise("separated_label")
+            .alias("separated_label")
         )
         .drop("_closing_label")
     )
@@ -360,8 +356,6 @@ def resolve_facts(
             "normalized_label"
         )
     )
-    if "preferred_label" not in rows.columns:
-        rows = rows.with_columns(pl.lit(None, pl.String).alias("preferred_label"))
     # Lines are kept apart first, so an opening balance follows its closing
     # balance onto the label that one moved to.
     rows = with_opening_balances(
@@ -372,8 +366,6 @@ def resolve_facts(
             ],
             how="diagonal_relaxed",
         )
-    ).with_columns(
-        pl.coalesce("opening_label", "separated_label").alias("separated_label")
     )
     # A separated fact keeps no weight or unit its group inherited: those
     # came with the label it gave up. Only its concept's own override's apply.

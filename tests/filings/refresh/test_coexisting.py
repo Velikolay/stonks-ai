@@ -10,7 +10,7 @@ import polars as pl
 from filings.refresh.rules.coexisting import caption, moved_periods
 from filings.refresh.stages import facts_normalized, facts_overridden
 
-from .builders import company
+from .builders import annual_filing, company
 
 CFS = "Cash Flow Statement"
 OTHER = "us-gaap:ProceedsFromPaymentsForOtherFinancingActivities"
@@ -28,20 +28,6 @@ def fact(id: int, filing: int, concept: str, label: str, year: int, value: int) 
         "value": value,
         "period_end": f"{year}-12-31",
         "period": "YTD",
-    }
-
-
-def filing(id: int, year: int) -> dict:
-    return {
-        "id": id,
-        "filing_entity_id": 1,
-        "registry": "SEC",
-        "number": str(id),
-        "form_type": "10-K",
-        "filing_date": f"{year + 1}-02-01",
-        "fiscal_period_end": f"{year}-12-31",
-        "fiscal_year": year,
-        "fiscal_quarter": 4,
     }
 
 
@@ -71,7 +57,7 @@ def labels(facts: list[dict], **tables: Any) -> dict[int, str]:
     years = sorted({(f["filing_id"], int(f["period_end"][:4])) for f in facts})
     data = company(
         financial_facts=facts,
-        filings=[filing(id, year) for id, year in dict(years).items()],
+        filings=[annual_filing(id, year) for id, year in dict(years).items()],
         **tables,
     )
     data.put("financial_facts_overridden", facts_overridden.run(data))

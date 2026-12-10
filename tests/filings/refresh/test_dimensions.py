@@ -14,24 +14,10 @@ from filings.refresh.stages import (
 )
 from filings.refresh.stages.dimension_breakdowns.flat import _Group, matching_subsets
 
-from .builders import company
+from .builders import annual_filing, company
 
 D = Decimal
 AXIS = "srt:ProductOrServiceAxis"
-
-
-def filing(id: int, year: int) -> dict:
-    return {
-        "id": id,
-        "filing_entity_id": 1,
-        "registry": "SEC",
-        "number": str(id),
-        "form_type": "10-K",
-        "filing_date": f"{year + 1}-02-01",
-        "fiscal_period_end": f"{year}-12-31",
-        "fiscal_year": year,
-        "fiscal_quarter": 4,
-    }
 
 
 # --- Dimension normalization -------------------------------------------------
@@ -295,7 +281,7 @@ def revenue_rows(years: dict[int, dict[str, int]]) -> list[dict]:
 
 def breakdowns(years: dict[int, dict[str, int]]) -> list[tuple]:
     data = company(
-        filings=[filing(y, y) for y in years],
+        filings=[annual_filing(y, y) for y in years],
         financial_facts_normalized=revenue_rows(years),
     )
     out = dimension_breakdowns.run(data)
@@ -330,7 +316,7 @@ def test_parent_never_breaks_down_into_itself() -> None:
 
 def test_declared_breakdown_replaces_inference_for_its_parent() -> None:
     data = company(
-        filings=[filing(y, y) for y in REVENUE],
+        filings=[annual_filing(y, y) for y in REVENUE],
         financial_facts_normalized=revenue_rows(REVENUE),
         dimension_breakdown_overrides=[
             {
@@ -389,15 +375,15 @@ def test_new_segments_in_a_10q_after_the_latest_10k_are_an_interim_split() -> No
         quarter(8, 4, "2025-03-31", "New Y", 9),
     ]
     q = lambda id, end, year: {  # noqa: E731
-        **filing(id, year),
+        **annual_filing(id, year),
         "form_type": "10-Q",
         "fiscal_period_end": end,
         "fiscal_quarter": 1,
     }
     data = company(
         filings=[
-            filing(2024, 2024),
-            filing(2025, 2025),
+            annual_filing(2024, 2024),
+            annual_filing(2025, 2025),
             q(3, "2025-03-31", 2025),
             q(4, "2026-03-31", 2026),
         ],

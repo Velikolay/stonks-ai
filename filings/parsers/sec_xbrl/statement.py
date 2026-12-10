@@ -59,12 +59,7 @@ def with_own_weights(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     if frame is None or frame.empty or "weight" not in frame.columns:
         return frame
     try:
-        xbrl = statement.xbrl  # type: ignore[attr-defined]
-        statement_id = (
-            statement.canonical_type or statement.role_or_type  # type: ignore[attr-defined]
-        )
-        _, role, _ = xbrl.find_statement(statement_id)
-        tree = (getattr(xbrl, "calculation_trees", None) or {}).get(role)
+        tree = _statement_tree(statement, "calculation_trees")
     except Exception:
         logger.exception("Could not read the statement's calculation role")
         return frame
@@ -86,13 +81,15 @@ def with_own_weights(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     return frame
 
 
-def _presentation_tree(statement: object) -> Any:
+def _statement_tree(statement: object, trees: str) -> Any:
+    """The statement's tree of the kind ``trees`` names on edgartools' XBRL
+    (``calculation_trees``, ``presentation_trees``), or None."""
     xbrl = statement.xbrl  # type: ignore[attr-defined]
     statement_id = (
         statement.canonical_type or statement.role_or_type  # type: ignore[attr-defined]
     )
     _, role, _ = xbrl.find_statement(statement_id)
-    return (getattr(xbrl, "presentation_trees", None) or {}).get(role)
+    return (getattr(xbrl, trees, None) or {}).get(role)
 
 
 def presented_label_roles(tree: Any) -> dict[str, list[Optional[str]]]:
@@ -142,14 +139,15 @@ def with_label_roles(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     """
     if frame is None or frame.empty or "concept" not in frame.columns:
         return frame
+    # A tree we cannot read costs the roles, never the statement.
     try:
-        tree = _presentation_tree(statement)
+        tree = _statement_tree(statement, "presentation_trees")
+        presented = presented_label_roles(tree) if tree is not None else {}
     except Exception:
-        logger.exception("Could not read the statement's presentation role")
+        logger.exception("Could not read the statement's presentation roles")
         return frame
-    if tree is None:
+    if not presented:
         return frame
-    presented = presented_label_roles(tree)
     concepts = frame["concept"].astype(str).str.replace(":", "_", regex=False)
     dimension = (
         frame["dimension"] == True  # noqa: E712

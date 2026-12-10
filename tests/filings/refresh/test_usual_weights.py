@@ -10,26 +10,12 @@ import polars as pl
 from filings.refresh.stages import facts_normalized, facts_overridden
 from filings.refresh.stages.facts_normalized.resolve import with_usual_weights
 
-from .builders import company
+from .builders import annual_filing, company
 
 D = Decimal
 CFS = "Cash Flow Statement"
 LEASE = "us-gaap:FinanceLeasePrincipalPayments"
 FINANCING = "us-gaap:NetCashProvidedByUsedInFinancingActivities"
-
-
-def filing(id: int, year: int) -> dict:
-    return {
-        "id": id,
-        "filing_entity_id": 1,
-        "registry": "SEC",
-        "number": str(id),
-        "form_type": "10-K",
-        "filing_date": f"{year + 1}-02-01",
-        "fiscal_period_end": f"{year}-12-31",
-        "fiscal_year": year,
-        "fiscal_quarter": 4,
-    }
 
 
 def line(
@@ -70,7 +56,7 @@ def resolved(facts: list[dict]) -> dict[int, tuple[Decimal, Decimal, Decimal | N
     years = sorted({(f["filing_id"], int(f["period_end"][:4])) for f in facts})
     data = company(
         financial_facts=facts,
-        filings=[filing(id, year) for id, year in dict(years).items()],
+        filings=[annual_filing(id, year) for id, year in dict(years).items()],
     )
     data.put("financial_facts_overridden", facts_overridden.run(data))
     rows = facts_normalized.run(data).filter(pl.col("concept") == LEASE)

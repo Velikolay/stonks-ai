@@ -56,6 +56,9 @@ OPERATING_CASH_FLOW = "operating_cash_flow"
 CONTINUING_OPERATING = (
     "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
 )
+#: KPIs read by concept before their bound line's label, where the KPI is
+#: bound to that statement: KPI -> (statement, concept).
+BY_CONCEPT = {OPERATING_CASH_FLOW: ("Cash Flow Statement", CONTINUING_OPERATING)}
 #: A KPI in this unit bound to a statement line is that line's share of
 #: revenue.
 SHARE_OF_REVENUE = "percent"
@@ -260,26 +263,28 @@ def _bound(lines: pl.DataFrame, defs: pl.DataFrame) -> pl.DataFrame:
         right_on=["statement", "statement_label"],
         how="inner",
     )
+    preferred = []
     if NET_INCOME in bound["kpi"].to_list():
-        parent = _to_parent(lines).with_columns(pl.lit(NET_INCOME).alias("kpi"))
-        by_label = pl.concat(
-            [parent, by_label.join(parent, on=["kpi", *PERIOD], how="anti")],
-            how="diagonal_relaxed",
+        preferred.append(
+            _to_parent(lines).with_columns(pl.lit(NET_INCOME).alias("kpi"))
         )
-    if OPERATING_CASH_FLOW in bound["kpi"].to_list():
-        continuing = (
+    for kpi, (statement, concept) in BY_CONCEPT.items():
+        # Only where the KPI is bound to that statement's line: a company
+        # that binds it elsewhere keeps its own line.
+        if bound.filter(
+            (pl.col("kpi") == kpi) & (pl.col("statement") == statement)
+        ).is_empty():
+            continue
+        preferred.append(
             lines.filter(
-                (pl.col("statement") == "Cash Flow Statement")
-                & (pl.col("concept") == CONTINUING_OPERATING)
-            )
-            .unique(subset=PERIOD, keep="first", maintain_order=True)
-            .with_columns(pl.lit(OPERATING_CASH_FLOW).alias("kpi"))
+                (pl.col("statement") == statement) & (pl.col("concept") == concept)
+            ).with_columns(pl.lit(kpi).alias("kpi"))
         )
-        by_label = pl.concat(
-            [continuing, by_label.join(continuing, on=["kpi", *PERIOD], how="anti")],
-            how="diagonal_relaxed",
-        )
-    return by_label.unique(subset=["kpi", *PERIOD], keep="first", maintain_order=True)
+    # The first row of a KPI and period wins: a preferred line before the
+    # bound label's.
+    return pl.concat([*preferred, by_label], how="diagonal_relaxed").unique(
+        subset=["kpi", *PERIOD], keep="first", maintain_order=True
+    )
 
 
 def _amount(value: Any, unit: str) -> str:

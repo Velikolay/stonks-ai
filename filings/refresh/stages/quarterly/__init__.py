@@ -118,7 +118,7 @@ def point_in_time(annual: pl.DataFrame) -> pl.DataFrame:
     with no role (a member, or a filing whose roles did not line up) is
     known by its caption, as before roles were stored.
     """
-    role = opens_period() if "preferred_label" in annual.columns else pl.lit(False)
+    role = opens_period()
     caption = pl.col("normalized_label").fill_null("").str.contains(
         r"(?i)beginning"
     ) | pl.col("label").fill_null("").str.contains(r"(?i)beginning")

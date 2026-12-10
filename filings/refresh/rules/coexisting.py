@@ -102,7 +102,6 @@ class Concept:
     group_id: str | None
     #: 0 when the company's own override names it, 1 a global one, 2 none.
     tier: int
-    periods: int
     #: Every period end it was filed for.
     period_ends: frozenset[date] = frozenset()
     #: ``(caption, period_end)`` of each label it was filed under, latest first.
@@ -130,9 +129,9 @@ def _words(concept: str) -> str:
 def lines_printed(facts: pl.DataFrame) -> pl.DataFrame:
     """The undimensioned facts of :data:`STATEMENTS` with a value, and the
     closing balances of :data:`BALANCES`."""
-    kept = pl.col("statement").is_in(list(STATEMENTS))
-    if "preferred_label" in facts.columns:
-        kept = kept | (pl.col("statement").is_in(list(BALANCES)) & closes_period())
+    kept = pl.col("statement").is_in(list(STATEMENTS)) | (
+        pl.col("statement").is_in(list(BALANCES)) & closes_period()
+    )
     return facts.filter(
         kept
         & (pl.col("axis").fill_null("") == "")
@@ -165,14 +164,15 @@ def _concepts(labelled: pl.DataFrame, statement: str) -> dict[str, Concept]:
     latest_first = facts.sort(["period_end", "filing_id"], descending=True)
     for (name,), part in latest_first.group_by("concept", maintain_order=True):
         filed: dict[str, tuple[str, date]] = {}
-        for label, period_end in part.select("label", "period_end").iter_rows():
+        # Each distinct caption once, at its latest period.
+        captions = part.unique("label", keep="first", maintain_order=True)
+        for label, period_end in captions.select("label", "period_end").iter_rows():
             filed.setdefault(_key(label), (caption(label), period_end))
         out[name] = Concept(
             concept=name,
             label=part["shown"][0],
             group_id=part["group_id"][0],
             tier=min(part["tier"].to_list()),
-            periods=part["period_end"].n_unique(),
             period_ends=frozenset(part["period_end"].unique().to_list()),
             filed=list(filed.values()),
         )
@@ -198,9 +198,7 @@ def units(
     }
     by_unit: dict[str, list[Concept]] = {}
     for name in sorted(names):
-        c = concepts.get(name)
-        if c is None:
-            continue
+        c = concepts[name]
         by_unit.setdefault(c.group_id or f"concept:{name}", []).append(c)
     for key, members in list(by_unit.items()):
         if key.startswith("concept:"):
@@ -303,8 +301,11 @@ def separations(
             "period_end"
         ].to_list()
     )
+    by_statement: dict[str, dict[str, Concept]] = {}
     for (statement, label), clashes in sorted(collisions(labelled).items()):
-        concepts = _concepts(labelled, statement)
+        if statement not in by_statement:
+            by_statement[statement] = _concepts(labelled, statement)
+        concepts = by_statement[statement]
         lines = [
             [c for c in line if (statement, c.concept) not in moved]
             for line in units(label, clashes, concepts)
@@ -333,7 +334,7 @@ def separations(
                 False if named else fb is not None,
                 -alone(i),
                 date.min if named or fb is None else fb[1],
-                -sum(c.periods for c in line),
+                -sum(len(c.period_ends) for c in line),
                 min(c.concept for c in line),
             )
 
@@ -342,7 +343,8 @@ def separations(
             (pl.col("statement") == statement) & (pl.col("shown") == label)
         )
         for i, line in enumerate(lines):
-            if i == winner or any(c.tier == 0 for c in line):
+            # The company's own override's line, if any, is the winner.
+            if i == winner:
                 continue
             mine = [c.concept for c in line]
             theirs = under_label.filter(~pl.col("concept").is_in(mine))

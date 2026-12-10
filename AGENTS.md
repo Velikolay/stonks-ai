@@ -429,7 +429,12 @@ concept at one date, and dedup kept the opening: Apple's FY2025 cash read
 row's role as filed, `financial_facts.preferred_label`
 (`with_label_roles` in [statement.py](filings/parsers/sec_xbrl/statement.py):
 a concept's k-th row takes the k-th place the presentation tree shows it,
-and no role where the counts differ). A fact presented as
+and no role where the counts differ). A filing stored before the column
+existed reads no role, and its openings and closings collide again, so
+re-ingest every company with `--override` once (the caption overrides
+that kept Netflix's, Meta's and Uber's apart are gone). An opening and a
+closing balance are never one slot in the conflict check
+(`drop_conflicting`), whatever their captions. A fact presented as
 `periodStartLabel` is left out of label inference, where it made the slot
 disagree and named the concept after its own caption, and is named from
 the label the same filing gives the concept's closing balance

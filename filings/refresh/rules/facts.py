@@ -12,6 +12,7 @@ from enum import Enum
 import polars as pl
 
 from ..inputs import CompanyData
+from .openings import is_opening_fact
 from .signs import with_signs_their_filings_add_up
 from .units import is_per_share, is_weighted_average_shares
 
@@ -368,11 +369,14 @@ def drop_conflicting(
 ) -> pl.DataFrame:
     """Remove every fact of a slot whose values disagree under ``rule``.
 
-    ``LATEST_FILING`` needs ``filings`` for each fact's filing date.
+    ``LATEST_FILING`` needs ``filings`` for each fact's filing date. An
+    opening balance and the closing one are never one slot, whatever their
+    captions (:func:`.openings.is_opening_fact`).
     """
+    slot = [*SLOT, is_opening_fact()]
     if rule is ConflictRule.ANY_FILING:
         disagrees = pl.col("value").drop_nulls().n_unique() > 1
-        return facts.filter(~disagrees.over(SLOT))
+        return facts.filter(~disagrees.over(slot))
 
     if filings is None:
         raise ValueError("LATEST_FILING needs the filings frame")
@@ -383,4 +387,4 @@ def drop_conflicting(
     )
     latest = pl.col("filing_date") == pl.col("filing_date").max()
     disagrees = pl.col("value").filter(latest).drop_nulls().n_unique() > 1
-    return dated.filter(~disagrees.over(SLOT)).drop("filing_date")
+    return dated.filter(~disagrees.over(slot)).drop("filing_date")
