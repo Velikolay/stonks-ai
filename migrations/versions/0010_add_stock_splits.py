@@ -75,6 +75,15 @@ def upgrade() -> None:
         schema="config",
     )
 
+    op.execute(
+        """
+        CREATE TRIGGER update_stock_split_overrides_updated_at
+        BEFORE UPDATE ON config.stock_split_overrides
+        FOR EACH ROW
+        EXECUTE FUNCTION update_updated_at_column();
+        """
+    )
+
     # Each sentence of a prose document that states a stock split, rebuilt
     # by `make documents-extract` (filings/documents/split_mentions.py).
     op.create_table(
@@ -164,4 +173,8 @@ def downgrade() -> None:
     for table in ("stock_splits", "document_splits", "filing_splits"):
         op.drop_table(table, schema="derived")
     op.drop_table("document_split_mentions", schema="docs")
+    op.execute(
+        "DROP TRIGGER IF EXISTS update_stock_split_overrides_updated_at "
+        "ON config.stock_split_overrides"
+    )
     op.drop_table("stock_split_overrides", schema="config")

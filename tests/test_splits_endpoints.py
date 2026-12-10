@@ -7,7 +7,7 @@ from unittest.mock import AsyncMock
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
-from api import splits
+from api import kpis, splits
 
 
 def _client(rows):
@@ -47,7 +47,5 @@ def test_a_split_is_served_with_its_period_and_a_link_to_its_sentence():
     assert split["source_link"].startswith("https://sec.gov/q308.htm#:~:text=")
 
 
-def test_the_kpi_api_no_longer_serves_splits():
-    from api import kpis
-
+def test_the_kpi_api_serves_no_splits():
     assert not any(r.path.endswith("/splits") for r in kpis.router.routes)
