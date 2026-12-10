@@ -746,7 +746,10 @@ the last print on the old count. The refresh and the chart marker compare
 a split only with filing and release dates, so for all 20 splits the CSV
 held they read the derived date as they read the true one. The statements
 read `filing_splits`, the filings and the overrides alone, so a document
-never changes a financial figure; `GET /kpis/splits` reads `stock_splits`.
+never changes a financial figure. `GET /kpis/splits` reads `stock_splits`,
+places each applied split in the company's fiscal calendar, and the UI
+draws it as a dashed line on per-share charts; per-share figures stay as
+first printed. The tables are created by their own migration, `0010`.
 A `pin` row adds a split or fixes its date and names the announcement; a
 `delete` row vetoes one and says why. Both need a full `make refresh`, since
 `filing_splits` runs with the statements and `STAGES=splits` does not
@@ -1228,7 +1231,6 @@ make diagnose COMPANY_IDS=7 FILES=17
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own |
 | `kpi-manual-facts.csv` | `migrations/data/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
-| `stock-split-overrides.csv` | `migrations/data/` | A pin (a split and the document that announced it) or a delete over the splits the filings and documents show (see Stock splits). Per-share figures stay as first printed; `GET /kpis/splits` places each applied split of `stock_splits` in the company's fiscal calendar, and the UI draws it as a dashed line on per-share charts |
 | `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
 | `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters, halves and years by aggregation |
 | `kpi_guidance` | [stages/kpis/guidance.py](filings/refresh/stages/kpis/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
