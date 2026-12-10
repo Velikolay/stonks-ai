@@ -12,6 +12,7 @@ from enum import Enum
 import polars as pl
 
 from ..inputs import CompanyData
+from .signs import with_signs_their_filings_add_up
 from .units import is_per_share, is_weighted_average_shares
 
 #: A fact's slot: two facts here that disagree on the value conflict.
@@ -27,6 +28,17 @@ SLOT = (
     "form_type",
     "period",
 )
+
+#: A footnote reference a filer printed after a member's name ("Taiwan (3)",
+#: "Online stores (1)"): NVIDIA's fiscal 2027 10-Qs number their regions so,
+#: and the latest label naming a member renamed every period of it.
+FOOTNOTE_MARK = r"\s*\(\d{1,2}\)\s*$"
+
+
+def without_footnote_mark(label: pl.Expr) -> pl.Expr:
+    """``label`` without a trailing footnote reference."""
+    return label.str.replace(FOOTNOTE_MARK, "")
+
 
 REWRITTEN = ("concept", "weight", "axis", "member", "member_label")
 
@@ -312,16 +324,16 @@ def with_fact_overrides(data: CompanyData, include_clones: bool) -> pl.DataFrame
     (``on_real_slice``), a finer cut beside its own slot is dropped
     (``without_finer_cuts``), and so is a per-share total edgartools summed
     from share classes (``without_summed_per_share``), with the share count
-    summed from classes that earn differently (``without_summed_share_counts``);
-    an override still
+    summed from classes that earn differently (``without_summed_share_counts``).
+    Before all that, an amount a filing tagged with the wrong sign takes the
+    sign its filing's own totals call for (``signs``). An override still
     matches the fact as filed.
     """
     dimensions = data.table("financial_fact_dimensions")
+    raw = with_signs_their_filings_add_up(data.table("financial_facts"))
     facts = without_summed_share_counts(
         without_summed_per_share(
-            without_finer_cuts(
-                on_real_slice(data.table("financial_facts"), dimensions), dimensions
-            )
+            without_finer_cuts(on_real_slice(raw, dimensions), dimensions)
         )
     )
     overridden = data.table("financial_facts_overridden")

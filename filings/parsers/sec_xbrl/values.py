@@ -96,6 +96,16 @@ def fact_key(*parts: object) -> str:
     return str(uuid.uuid5(uuid.NAMESPACE_OID, "|".join(str(p) for p in parts)))
 
 
+def preferred_label(row: object) -> Optional[str]:
+    """The presentation arc's label role, as its local name (``periodStartLabel``).
+
+    Attached by ``statement.with_label_roles``; None where the row has none.
+    """
+    getter = getattr(row, "get", None)
+    role = getter("preferred_label") if getter else None
+    return role if isinstance(role, str) and role else None
+
+
 def print_sign(row: object) -> Optional[Decimal]:
     """The presentation-linkbase sign (+1 or -1); the instance amount stays in value.
 

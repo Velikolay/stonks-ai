@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
@@ -25,6 +26,7 @@ from filings.refresh.stages.quarterly.restatement import (
 )
 from filings.refresh.stages.quarterly.ytd import (
     Amount,
+    CashFlowsFiled,
     Opening,
     opening_comparative,
     reduce_series,
@@ -90,6 +92,125 @@ def test_a_published_quarter_subtracts_its_own_ytd() -> None:
 def test_a_ytd_without_the_quarter_before_is_dropped() -> None:
     rows = [amount(0, Q1, "Q", 100), amount(1, Q3, "YTD", 450)]
     assert reduced(rows)[1] == (D(450), True, D(450))
+
+
+CASH_FLOW = (1, "Cash Flow Statement", "Proceeds from debt", "", "")
+DEBT = "us-gaap:ProceedsFromIssuanceOfLongTermDebt"
+FINANCING = "us-gaap:NetCashProvidedByUsedInFinancingActivities"
+BALANCED = frozenset({(Q1, FINANCING), (Q2, FINANCING)})
+
+
+def cash_amount(row: int, end: date, value: int, **extra: Any) -> Amount:
+    fields: dict[str, Any] = dict(
+        series=CASH_FLOW, concept=DEBT, fiscal_year=2023, parent_concept=FINANCING
+    )
+    return amount(row, end, "YTD", value, **{**fields, **extra})
+
+
+def test_a_cash_flow_line_the_earlier_10qs_left_out_opens_at_its_quarter() -> None:
+    # Apple's fiscal 2023: no debt issuance in the first two 10-Qs, whose
+    # financing sections add up without it; 5,228 for nine months in the
+    # third. The nine months are the quarter.
+    filed = CashFlowsFiled({2023: frozenset({Q1, Q2})}, frozenset(), BALANCED)
+    rows = [cash_amount(0, Q3, 5228)]
+    assert [
+        (r.value, r.drop_ytd, r.q3_ytd) for r in reduce_series(rows, cash_flows=filed)
+    ] == [(D(5228), False, D(5228))]
+    # Six months in the second 10-Q, nine in the third: Q2, then Q3 less it.
+    rows = [cash_amount(0, Q2, 100), cash_amount(1, Q3, 250)]
+    assert [r.value for r in reduce_series(rows, cash_flows=filed)] == [D(100), D(150)]
+
+
+OPERATING = "us-gaap:NetCashProvidedByUsedInOperatingActivities"
+CONTINUING = "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+
+
+def test_a_continuing_operations_line_opens_at_the_whole_line_before_it() -> None:
+    # AMD's 2025: the first 10-Q prints operating cash flow, 939, and no
+    # discontinued operations; the second prints the continuing operations'
+    # half year, 2,401, beside the whole. Its second quarter is 1,462.
+    series = (10, "Cash Flow Statement", "Operating, continuing", "", "")
+    q1_only = {2025: frozenset({Q1})}
+    filed = CashFlowsFiled(
+        q1_only,
+        frozenset({(Q1, OPERATING)}),
+        amounts={(Q1, OPERATING): D(939)},
+        comparatives={(Q2, OPERATING): D(1114)},
+    )
+
+    def first(cash_flows: CashFlowsFiled, **extra: Any) -> tuple:
+        fields: dict[str, Any] = dict(
+            series=series,
+            concept=CONTINUING,
+            fiscal_year=2025,
+            parent_concept=None,
+            comparative_value=D(1114),
+        )
+        rows = [amount(0, Q2, "YTD", 2401, **{**fields, **extra})]
+        r = next(iter(reduce_series(rows, cash_flows=cash_flows)))
+        return r.value, r.drop_ytd
+
+    assert first(filed) == (D(1462), False)
+    # The first 10-Q had discontinued operations, or printed the continuing
+    # line itself, or was never stored: the half year opens nothing.
+    assert first(replace(filed, discontinued=frozenset({Q1})))[1]
+    # Unless the half year's whole is the continuing part (AMD's 2026: an
+    # adjustment for discontinued operations in the first quarter, none of
+    # their cash by the second).
+    unchanged = replace(
+        filed,
+        discontinued=frozenset({Q1}),
+        amounts={(Q1, OPERATING): D(939), (Q2, OPERATING): D(2401)},
+    )
+    assert first(unchanged) == (D(1462), False)
+    assert first(replace(filed, printed=frozenset({(Q1, CONTINUING)})))[1]
+    assert first(replace(filed, filed={2025: frozenset()}))[1]
+    # A business long held, reclassified for every period shown: the
+    # comparative a year back differs (S&P Global's Mobility in 2026).
+    assert first(filed, comparative_value=D(-559))[1]
+    assert first(replace(filed, comparatives={}))[1]
+    # Only a continuing operations line opens at its whole.
+    assert first(filed, concept=DEBT)[1]
+
+
+def test_a_cash_flow_line_still_drops_without_proof_it_was_zero() -> None:
+    def dropped(filed: CashFlowsFiled, **extra: Any) -> bool:
+        rows = [cash_amount(0, Q3, 5228, **extra)]
+        return next(iter(reduce_series(rows, cash_flows=filed))).drop_ytd
+
+    both = {2023: frozenset({Q1, Q2})}
+    assert not dropped(CashFlowsFiled(both, frozenset(), BALANCED))
+    # The first 10-Q was never ingested.
+    assert dropped(CashFlowsFiled({2023: frozenset({Q2})}, frozenset(), BALANCED))
+    # An earlier 10-Q printed the concept, or the label, under another line.
+    assert dropped(CashFlowsFiled(both, frozenset({(Q1, DEBT)}), BALANCED))
+    assert dropped(
+        CashFlowsFiled(both, frozenset({(Q2, "Proceeds from debt")}), BALANCED)
+    )
+    # The second 10-Q's financing section misses by a line it tagged and we
+    # never stored (Walmart's fiscal 2019 bond issue).
+    assert dropped(CashFlowsFiled(both, frozenset(), frozenset({(Q1, FINANCING)})))
+    # The second 10-Q printed a line the third no longer prints: the new line
+    # may be that one renamed (Moody's 2026 divestitures, 200 in both).
+    old = (
+        "us-gaap:ProceedsFromDivestitureOfBusinessesNetOfCashDivested",
+        "Divestitures, net",
+    )
+    renamed = {
+        (Q2, FINANCING): frozenset({old}),
+        (Q3, FINANCING): frozenset({(DEBT, "Proceeds from debt")}),
+    }
+    assert dropped(CashFlowsFiled(both, frozenset(), BALANCED, renamed))
+    kept = {**renamed, (Q3, FINANCING): frozenset({(DEBT, "Proceeds from debt"), old})}
+    assert not dropped(CashFlowsFiled(both, frozenset(), BALANCED, kept))
+    # A line with no total over it gives no such check.
+    assert dropped(CashFlowsFiled(both, frozenset(), BALANCED), parent_concept=None)
+    # A member, or another statement, says nothing about the quarter.
+    filed = CashFlowsFiled(both, frozenset(), BALANCED)
+    assert dropped(
+        filed, series=(1, "Cash Flow Statement", "Proceeds from debt", "Segment", "A")
+    )
+    assert dropped(filed, series=SERIES)
 
 
 def test_share_counts_are_never_differenced() -> None:

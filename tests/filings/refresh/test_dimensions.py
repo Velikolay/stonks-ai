@@ -68,6 +68,26 @@ def test_members_sharing_a_name_take_the_latest_label() -> None:
     assert out["group_id"].n_unique() == 1
 
 
+def test_a_footnote_reference_after_a_member_name_is_not_its_label() -> None:
+    # NVIDIA's fiscal 2027 10-Qs print "Taiwan (3)", "China (including Hong
+    # Kong) (4)": the latest label must not rename every period.
+    data = company(
+        financial_facts=[
+            member_fact(1, 1, 2022, "x:TWMember", "Taiwan", 10),
+            member_fact(2, 2, 2023, "x:TWMember", "Taiwan (3)", 12),
+            member_fact(3, 2, 2023, "x:OtherTW", "Taiwan (3)", 12),
+            member_fact(4, 2, 2023, "x:ClassMember", "Class 1", 5),
+        ]
+    )
+    out = dimension_normalization.run(data)
+    labels = dict(zip(out["member"], out["normalized_member_label"]))
+    assert labels == {
+        "x:TWMember": "Taiwan",
+        "x:OtherTW": "Taiwan",
+        "x:ClassMember": "Class 1",
+    }
+
+
 def test_override_relabels_the_axis_and_member() -> None:
     data = company(
         financial_facts=[member_fact(1, 1, 2023, "uber:RidesMember", "Rides", 10)],

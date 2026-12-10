@@ -25,6 +25,7 @@ from ..io.schemas import CONCEPT_NORMALIZATION
 from ..rules import ordering
 from ..rules.facts import ConflictRule, drop_conflicting, with_fact_overrides
 from ..rules.ids import md5_hex
+from ..rules.openings import ROLL_FORWARDS, closes_period, is_opening_fact
 
 COMPANY_SLOT = ("company_id", "statement")
 
@@ -40,12 +41,26 @@ def group_id_expr(concept: str, source: str) -> pl.Expr:
     )
 
 
+def closing_captions(facts: pl.DataFrame) -> pl.DataFrame:
+    """``facts`` less a filing's other rows of a concept it presents as a
+    closing balance on a roll-forward statement."""
+    if "preferred_label" not in facts.columns:
+        return facts
+    closing = closes_period() & pl.col("statement").is_in(ROLL_FORWARDS)
+    has_closing = closing.any().over("filing_id", "statement", "concept")
+    return facts.filter(~has_closing | closing)
+
+
 def grouping(facts: pl.DataFrame) -> pl.DataFrame:
     """Concepts filed under several labels, never two in one filing.
 
-    The label of the latest period wins.
+    The label of the latest period wins. A filing that presents a cash flow
+    concept as a closing balance is read by that row's caption, so a
+    reconciliation printing the balance again under a total's caption
+    (AMD's "Total cash, cash equivalents, and restricted cash") still lets
+    the concept's captions group, and "end of year" joins "end of period".
     """
-    undimensioned = facts.filter(pl.col("axis") == "")
+    undimensioned = closing_captions(facts.filter(pl.col("axis") == ""))
     latest = ordering.sort(undimensioned, [ordering.desc("period_end")])
     grouped = latest.group_by(*COMPANY_SLOT, "concept", maintain_order=True).agg(
         pl.col("label").first().alias("normalized_label"),
@@ -352,9 +367,14 @@ def apply_overrides(rows: pl.DataFrame, overrides: pl.DataFrame) -> pl.DataFrame
 
 
 def run(data: CompanyData) -> pl.DataFrame:
-    facts = drop_conflicting(
-        with_fact_overrides(data, include_clones=False), ConflictRule.ANY_FILING
-    )
+    # An opening balance is the concept's amount a period earlier, under the
+    # column it opens: beside the closing balance it would make the slot
+    # disagree and drop both, and its caption is the opening line's, not
+    # the concept's. ``facts_normalized`` names it from the closing line.
+    facts = with_fact_overrides(data, include_clones=False)
+    if "preferred_label" in facts.columns:
+        facts = facts.filter(~is_opening_fact())
+    facts = drop_conflicting(facts, ConflictRule.ANY_FILING)
     grouped = data.keep("grouping", grouping(facts))
     labelled = labelled_facts(facts, grouped)
     candidates = data.keep(

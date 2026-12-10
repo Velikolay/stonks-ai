@@ -18,6 +18,12 @@ S&P Global's second quarter of 2025 is 1,160 less 88, its 1,072 million;
 Palantir's 2022 quarters print only "Net income attributable to common
 stockholders".
 
+Operating cash flow is the continuing operations' where the cash flow
+statement tags it apart, the figure a release headlines and free cash flow
+starts from, else the bound line. AMD's 2025 statements print both, and
+its release prints 6,493 million for continuing operations beside 1,216
+for discontinued ones, never the 7,709 they add up to.
+
 The lines are read as filed (``original_value``): the statement tables show
 a year that moved onto next year's filings restated, while a KPI is the
 figure first printed. A statement row includes the quarter the statement
@@ -44,6 +50,12 @@ from ..quarterly.restatement import OVERSHOOT
 
 REVENUE = "revenue"
 NET_INCOME = "net_income"
+OPERATING_CASH_FLOW = "operating_cash_flow"
+#: Operating cash flow of continuing operations, which a filer with
+#: discontinued operations headlines.
+CONTINUING_OPERATING = (
+    "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"
+)
 #: A KPI in this unit bound to a statement line is that line's share of
 #: revenue.
 SHARE_OF_REVENUE = "percent"
@@ -252,6 +264,19 @@ def _bound(lines: pl.DataFrame, defs: pl.DataFrame) -> pl.DataFrame:
         parent = _to_parent(lines).with_columns(pl.lit(NET_INCOME).alias("kpi"))
         by_label = pl.concat(
             [parent, by_label.join(parent, on=["kpi", *PERIOD], how="anti")],
+            how="diagonal_relaxed",
+        )
+    if OPERATING_CASH_FLOW in bound["kpi"].to_list():
+        continuing = (
+            lines.filter(
+                (pl.col("statement") == "Cash Flow Statement")
+                & (pl.col("concept") == CONTINUING_OPERATING)
+            )
+            .unique(subset=PERIOD, keep="first", maintain_order=True)
+            .with_columns(pl.lit(OPERATING_CASH_FLOW).alias("kpi"))
+        )
+        by_label = pl.concat(
+            [continuing, by_label.join(continuing, on=["kpi", *PERIOD], how="anti")],
             how="diagonal_relaxed",
         )
     return by_label.unique(subset=["kpi", *PERIOD], keep="first", maintain_order=True)

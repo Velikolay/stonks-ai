@@ -11,6 +11,12 @@ year's filing prints the missing quarter as a comparative, that comparative
 is added as a backfill row, the opening YTD reduces against it, and the
 backfill itself is not shown.
 
+On the cash flow statement a line a 10-Q leaves out was zero in that year
+to date, so a line that first appears in the year's second or third 10-Q is
+that quarter's amount: Apple's 10-Qs print no debt issuance until the third
+quarter of fiscal 2023, whose nine months of 5,228 million are the quarter
+(:class:`CashFlowsFiled`).
+
 A prior filing's quarter (see :mod:`...rules.prior_periods`) in the year of
 the company's first 10-Q was printed a year later, possibly on another
 basis than the year's own filings: Amazon's first-quarter 2010 10-Q
@@ -36,7 +42,7 @@ from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules.ids import abs_hash_expr
 from ...rules.periods import consecutive_quarters
 from ...rules.prior_periods import is_prior_filing
-from ...rules.rounding import reprint_tolerance_of
+from ...rules.rounding import reprint_tolerance, reprint_tolerance_of
 from ...rules.splits import splits_before
 from ...rules.units import is_per_share
 from .rows import SERIES, is_non_additive
@@ -175,6 +181,10 @@ class Amount:
     #: The same period a year back, as this amount's filing printed it.
     comparative_value: Optional[Decimal] = None
     comparative_period_end: Optional[date] = None
+    concept: str = ""
+    fiscal_year: Optional[int] = None
+    #: The concept of the line this amount rolls up to, if any.
+    parent_concept: Optional[str] = None
 
     @property
     def amount_to_subtract(self) -> Optional[Decimal]:
@@ -429,14 +439,253 @@ def _adds_up(earlier: Sequence[Amount], checkpoint: Amount, before: Decimal) -> 
     return abs(_total(earlier) - before) <= max(unit, abs(before) / 1000)
 
 
+CASH_FLOW = "Cash Flow Statement"
+#: The suffix of a line for continuing operations alone, beside its whole.
+CONTINUING = "ContinuingOperations"
+
+
+@dataclass(frozen=True, slots=True)
+class CashFlowsFiled:
+    """The cash flow statements a company's own 10-Qs filed, and their lines.
+
+    A line that opens its year at a second or third quarter is that
+    quarter's amount only where each earlier quarter of the year has a
+    stored 10-Q whose cash flow statement left the line out, by concept and
+    by label, dedup's duplicates included, and whose total over the line
+    adds up to its stored lines within their rounding. A 10-Q never
+    ingested, a line printed under another caption, or one the parser
+    missed says nothing about the quarter: Walmart's fiscal 2019
+    second-quarter 10-Q tags the June 2018 bond issue of 15,851 million,
+    which was never stored, and its financing total misses by that much.
+    Every line the earlier 10-Q printed under that total must be printed
+    under it again, by concept or by label, or the new line may be one of
+    them renamed: Moody's 2026 second-quarter "Cash received upon business
+    divestitures, net of cash transferred", 200, is the third quarter's
+    "Cash received upon business divestitures", 200, under another concept.
+    Only undimensioned lines: a member a note tags now and then was not
+    zero where the note is silent.
+
+    A continuing operations line (``...ContinuingOperations``) that opens
+    its year at a second or third quarter opens at its whole line's year
+    to date instead, where every earlier 10-Q of the year printed the whole
+    line and no continuing operations line, and either the later 10-Q
+    prints the whole year to date as the continuing part, or the earlier
+    10-Qs printed no flow of discontinued operations and the later one
+    prints the same comparative a year back for both, so the business it
+    discontinued is new: those quarters had none, so the whole was the
+    continuing part. A business long held is reclassified for every period
+    shown, and a 10-Q before that says nothing (S&P Global's Mobility in
+    2026). A balance "including discontinued operations" is no such flow. AMD's operating cash flow from continuing operations starts at
+    its 2025 half year, 2,401 million, after the ZT Systems manufacturing
+    business went to discontinued operations; its first quarter's 10-Q
+    printed 939 as the whole, so the second quarter is 1,462, as AMD
+    reported.
+    """
+
+    #: Fiscal year -> period ends of the 10-Qs that filed a cash flow statement.
+    filed: dict[int, frozenset[date]] = field(default_factory=dict)
+    #: (10-Q period end, concept or normalized label) of every line printed.
+    printed: frozenset[tuple[date, str]] = frozenset()
+    #: (10-Q period end, concept) of every total there that adds up.
+    balanced: frozenset[tuple[date, str]] = frozenset()
+    #: (10-Q period end, concept of a total) -> (concept, normalized label)
+    #: of each line under it.
+    sections: dict[tuple[date, str], frozenset[tuple[str, str]]] = field(
+        default_factory=dict
+    )
+    #: (10-Q period end, concept) -> the undimensioned amount printed.
+    amounts: dict[tuple[date, str], Decimal] = field(default_factory=dict)
+    #: (10-Q period end, concept) -> its comparative a year back.
+    comparatives: dict[tuple[date, str], Decimal] = field(default_factory=dict)
+    #: Period ends of the 10-Qs that printed a flow of discontinued operations.
+    discontinued: frozenset[date] = frozenset()
+
+    def _carried_on(self, earlier: date, later: date, total: str) -> bool:
+        """Every line under ``total`` in ``earlier``'s 10-Q is under it in ``later``'s."""
+        now = {name for line in self.sections.get((later, total), ()) for name in line}
+        return all(
+            concept in now or label in now
+            for concept, label in self.sections.get((earlier, total), ())
+        )
+
+    def _earlier(self, amount: Amount) -> Optional[list[date]]:
+        """The period ends of the year's earlier 10-Qs, where every one is
+        stored and ``amount`` is an undimensioned cash flow YTD that could
+        open its year there; else None."""
+        _, statement, _, axis, _ = amount.series
+        if (
+            statement != CASH_FLOW
+            or axis != ""
+            or amount.period != "YTD"
+            or amount.is_prior
+            or amount.fiscal_year is None
+            or amount.fiscal_quarter not in (2, 3)
+        ):
+            return None
+        earlier = sorted(
+            p for p in self.filed.get(amount.fiscal_year, ()) if p < amount.period_end
+        )
+        if len(earlier) != amount.fiscal_quarter - 1:
+            return None
+        return earlier
+
+    def opening(self, amount: Amount) -> Optional[Decimal]:
+        """What the year's earlier quarters held of a line that opens its
+        year at ``amount``, where the 10-Qs say: 0 for a line they left out
+        (:meth:`opens_at_zero`), the whole line for a continuing operations
+        line before any discontinued operations; else None."""
+        if self.opens_at_zero(amount):
+            return Decimal(0)
+        earlier = self._earlier(amount)
+        if not earlier or not amount.concept.endswith(CONTINUING):
+            return None
+        whole = amount.concept.removesuffix(CONTINUING)
+        if any((p, amount.concept) in self.printed for p in earlier):
+            return None
+        # The year so far had no discontinued operations' cash where this
+        # 10-Q prints the whole as the continuing part. Else the earlier
+        # 10-Qs must print none, and none can have existed a year back: a
+        # business classified as discontinued is reclassified for every
+        # period shown (S&P Global's Mobility in its 2026 third-quarter
+        # 10-Q, 347 million of continuing operations against a whole of
+        # 734, and 2025's -559 against -6), so a 10-Q before it says
+        # nothing, unless the business is new (AMD's ZT Systems: 2024's
+        # 1,114 is both).
+        key = (amount.period_end, whole)
+        none_since = self.amounts.get(key) == amount.value
+        new_since = (
+            amount.comparative_value is not None
+            and self.comparatives.get(key) == amount.comparative_value
+            and not any(p in self.discontinued for p in earlier)
+        )
+        if not (none_since or new_since):
+            return None
+        return self.amounts.get((earlier[-1], whole))
+
+    def opens_at_zero(self, amount: Amount) -> bool:
+        """Whether the line was left out of every earlier 10-Q of its year."""
+        _, _, label, _, _ = amount.series
+        earlier = self._earlier(amount)
+        if earlier is None or amount.parent_concept is None:
+            return False
+        return all(
+            (p, amount.concept) not in self.printed
+            and (p, label) not in self.printed
+            and (p, amount.parent_concept) in self.balanced
+            and self._carried_on(p, amount.period_end, amount.parent_concept)
+            for p in earlier
+        )
+
+
+def cash_flows_filed(normalized: pl.DataFrame, tags: pl.DataFrame) -> CashFlowsFiled:
+    """:class:`CashFlowsFiled` from the normalized facts and the fiscal tags
+    (:func:`.rows.fiscal_tags`) of the company's filings."""
+    quarters = tags.filter(
+        (pl.col("id") > 0) & pl.col("fiscal_quarter").is_in([1, 2, 3])
+    ).select(
+        pl.col("id").alias("filing_id"),
+        pl.col("fiscal_period_end").alias("period_end"),
+        "fiscal_year",
+    )
+    printed = normalized.filter(
+        (pl.col("statement") == CASH_FLOW)
+        & ~pl.col("is_abstract")
+        & (pl.col("axis") == "")
+    ).join(quarters, on=["filing_id", "period_end"])
+    filed: dict[int, set[date]] = {}
+    for year, period_end in (
+        printed.select("fiscal_year", "period_end").unique().iter_rows()
+    ):
+        filed.setdefault(year, set()).add(period_end)
+    names = pl.concat(
+        [
+            printed.select("period_end", pl.col("concept").alias("name")),
+            printed.select("period_end", pl.col("normalized_label").alias("name")),
+        ]
+    ).unique()
+    valued = printed.filter(pl.col("value").is_not_null())
+    children = (
+        valued.filter(pl.col("parent_id").is_not_null())
+        .group_by("parent_id")
+        .agg(
+            (pl.col("value") * pl.col("weight").fill_null(1)).sum().alias("lines"),
+            reprint_tolerance(pl.col("value")).sum().alias("rounding"),
+        )
+    )
+    balanced = (
+        valued.join(children, left_on="id", right_on="parent_id")
+        .filter(
+            (pl.col("value") - pl.col("lines")).abs()
+            <= pl.col("rounding") + reprint_tolerance(pl.col("value"))
+        )
+        .select("period_end", "concept")
+        .unique()
+    )
+    totals = printed.select(
+        pl.col("id").alias("parent_id"), pl.col("concept").alias("total")
+    ).unique("parent_id")
+    sections: dict[tuple[date, str], set[tuple[str, str]]] = {}
+    for period_end, total, concept, label in (
+        printed.join(totals, on="parent_id")
+        .select("period_end", "total", "concept", "normalized_label")
+        .iter_rows()
+    ):
+        sections.setdefault((period_end, total), set()).add((concept, label))
+    # A 10-Q's cash flow prints years to date; a first quarter's is its
+    # quarter, whichever period it is tagged with.
+    own = (
+        valued.filter(pl.col("axis") == "")
+        .sort(pl.col("period") == "YTD", descending=True)
+        .unique(["period_end", "concept"], keep="first", maintain_order=True)
+    )
+    amounts = {
+        (period_end, concept): value
+        for period_end, concept, value in own.select(
+            "period_end", "concept", "value"
+        ).iter_rows()
+    }
+    comparatives = {
+        (period_end, concept): value
+        for period_end, concept, value in own.filter(
+            pl.col("comparative_value").is_not_null()
+        )
+        .select("period_end", "concept", "comparative_value")
+        .iter_rows()
+    }
+    # A flow of discontinued operations, not a balance including them
+    # (``CashAndCashEquivalentsAtCarryingValueIncludingDiscontinuedOperations``).
+    discontinued = (
+        printed.filter(
+            pl.col("concept").str.contains("DiscontinuedOperation")
+            & ~pl.col("concept").str.contains("Including")
+        )
+        .get_column("period_end")
+        .unique()
+    )
+    return CashFlowsFiled(
+        {year: frozenset(ends) for year, ends in filed.items()},
+        frozenset(names.iter_rows()),
+        frozenset(balanced.iter_rows()),
+        {key: frozenset(lines) for key, lines in sections.items()},
+        amounts,
+        comparatives,
+        frozenset(discontinued.to_list()),
+    )
+
+
 def reduce_series(
-    amounts: Sequence[Amount], off_years: frozenset[date] = frozenset()
+    amounts: Sequence[Amount],
+    off_years: frozenset[date] = frozenset(),
+    cash_flows: CashFlowsFiled = CashFlowsFiled(),
 ) -> Iterator[Reduced]:
     """Every amount of one series as a discrete quarter, in period order."""
     previous: Optional[Amount] = None
     ordered = sorted(amounts, key=lambda a: a.period_end)
     priors = on_own_basis(ordered, off_years)
+    years: set[Optional[int]] = set()
     for amount in ordered:
+        opens_year = amount.fiscal_year not in years
+        years.add(amount.fiscal_year)
         if amount.row_nr in priors.hidden:
             yield Reduced(
                 amount.row_nr,
@@ -455,20 +704,39 @@ def reduce_series(
             amount.period_end, previous.period_end
         ):
             prior = previous.amount_to_subtract
-        yield reduce(amount, opens_series=previous is None, prior=prior)
+        opening = cash_flows.opening(amount) if opens_year else None
+        if prior is None and opening is not None:
+            prior = opening
+        yield reduce(
+            amount,
+            opens_series=previous is None,
+            prior=prior,
+            opens_at_zero=opening is not None,
+        )
         previous = amount
 
 
-def reduce(amount: Amount, opens_series: bool, prior: Optional[Decimal]) -> Reduced:
-    """One amount, given the amount a quarter before it (``prior``), if any."""
+def reduce(
+    amount: Amount,
+    opens_series: bool,
+    prior: Optional[Decimal],
+    opens_at_zero: bool = False,
+) -> Reduced:
+    """One amount, given the amount a quarter before it (``prior``), if any.
+
+    ``opens_at_zero``: the earlier quarters of the year were zero
+    (:class:`CashFlowsFiled`), so the YTD is the quarter.
+    """
     reducible = amount.period == "YTD" and not amount.is_non_additive
     value = amount.value
     if reducible and prior is not None and value is not None:
         value -= prior
     # A YTD left unreduced is the opening of a series, or a Q2/Q3 whose prior
     # quarter is missing. An unreduced Q1 is that quarter.
-    drop = reducible and (
-        opens_series or (prior is None and amount.fiscal_quarter in (2, 3))
+    drop = (
+        reducible
+        and not opens_at_zero
+        and (opens_series or (prior is None and amount.fiscal_quarter in (2, 3)))
     )
 
     published_q3 = (
@@ -515,6 +783,7 @@ def discrete_quarters(
     anchors: pl.DataFrame,
     filings: pl.DataFrame,
     splits: pl.DataFrame,
+    cash_flows: CashFlowsFiled = CashFlowsFiled(),
 ) -> pl.DataFrame:
     """Every 10-Q row with its YTD reduced; headers pass through unchanged.
 
@@ -531,11 +800,15 @@ def discrete_quarters(
         pl.col("id").alias("filing_id"), pl.col("filing_date").alias("_filed")
     )
     share_basis = splits_before(splits, pl.col("_filed"))
+    parents = quarters.select(
+        pl.col("id").alias("parent_id"), pl.col("concept").alias("parent_concept")
+    ).unique("parent_id")
     amounts = (
         pl.concat([quarters.filter(~pl.col("is_abstract")), backfill])
         .join(anchors, on=keys, how="left")
         .join(annual, on="fiscal_tag", how="left")
         .join(filed, on="filing_id", how="left")
+        .join(parents, on="parent_id", how="left")
         .with_columns(
             is_non_additive().alias("is_non_additive"),
             is_per_share().alias("is_per_share"),
@@ -571,14 +844,14 @@ def discrete_quarters(
                 r.off_basis,
             )
             for series in by_series.values()
-            for r in reduce_series(series, off_years)
+            for r in reduce_series(series, off_years, cash_flows)
         ),
         REDUCED_SCHEMA,
     )
     amounts = (
         amounts.drop("value")
         .join(reduced, on=ROW)
-        .drop(ROW, "share_basis", "is_net_income")
+        .drop(ROW, "share_basis", "is_net_income", "parent_concept")
     )
 
     headers = quarters.filter(pl.col("is_abstract")).with_columns(

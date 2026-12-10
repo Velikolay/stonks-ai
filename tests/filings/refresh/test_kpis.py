@@ -911,6 +911,78 @@ def test_net_income_is_the_parents_share():
     ]
 
 
+def test_operating_cash_flow_is_the_continuing_operations_where_tagged_apart():
+    # AMD's 2025: the statement prints continuing and discontinued operations
+    # and their total; the release headlines continuing operations alone.
+    from filings.refresh.inputs import CompanyData
+    from filings.refresh.stages.kpis.statements import statement_rows
+
+    defs = frame(
+        "kpi_definitions",
+        [
+            {
+                "kpi": "operating_cash_flow",
+                "label": "Operating Cash Flow",
+                "category": "operating",
+                "aggregation": "flow",
+                "statement": "Cash Flow Statement",
+                "statement_label": "Operating Cash Flow",
+            }
+        ],
+    )
+    data = CompanyData(1)
+    data.put(
+        "filings",
+        frame(
+            "filings",
+            [
+                {
+                    "id": 1,
+                    "form_type": "10-Q",
+                    "public_url": "https://sec.gov/1.htm",
+                    "filing_date": "2025-11-01",
+                }
+            ],
+        ),
+    )
+    cfs = {"statement": "Cash Flow Statement", "fiscal_year": 2025, "filing_id": 1}
+    data.put(
+        "quarterly_financials",
+        frame(
+            "quarterly_financials",
+            [
+                {
+                    **cfs,
+                    "id": 1,
+                    "concept": "us-gaap:NetCashProvidedByUsedInOperatingActivities",
+                    "normalized_label": "Operating Cash Flow",
+                    "fiscal_quarter": 2,
+                    "value": 1_900,
+                },
+                {
+                    **cfs,
+                    "id": 2,
+                    "concept": "us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations",
+                    "normalized_label": "Net cash provided by operating activities of continuing operations",
+                    "fiscal_quarter": 2,
+                    "value": 1_500,
+                },
+                # Q1: one total, read by its label.
+                {
+                    **cfs,
+                    "id": 3,
+                    "concept": "us-gaap:NetCashProvidedByUsedInOperatingActivities",
+                    "normalized_label": "Operating Cash Flow",
+                    "fiscal_quarter": 1,
+                    "value": 900,
+                },
+            ],
+        ),
+    )
+    out = statement_rows(data, defs).sort("fiscal_quarter")
+    assert [float(v) for v in out["value"]] == [900, 1_500]
+
+
 def test_a_statement_quote_says_how_the_quarter_was_read():
     from filings.refresh.inputs import CompanyData
     from filings.refresh.stages.kpis.statements import statement_rows

@@ -75,6 +75,7 @@ def synthetic_parents(
         ZERO.alias("comparative_value"),
         pl.col("cno_weight").alias("weight"),
         pl.lit(None, pl.Decimal(38, 10)).alias("print_sign"),
+        pl.lit(None, pl.String).alias("preferred_label"),
         unit.alias("unit"),
         pl.lit("").alias("axis"),
         pl.lit("").alias("member"),

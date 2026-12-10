@@ -244,7 +244,12 @@ revenue splits the revenue line:
 Such a line links to revenue through its axis and member. Member labels are
 inferred per line, so two lines normally agree because the filer labels a
 member the same way everywhere; a `dimension-normalization-overrides.csv` row
-applies on every statement and settles a disagreement.
+applies on every statement and settles a disagreement. A footnote reference
+after a member's name is not part of it (`without_footnote_mark` in
+[rules/facts.py](filings/refresh/rules/facts.py)): NVIDIA's fiscal 2027
+10-Qs print "Taiwan (3)" and "United States (2)", and as the latest label
+they renamed every period of its regions and broke its declared
+breakdowns. The stored fact keeps the label as filed.
 
 Segment notes often tag a segment's amount twice over: `ConsolidationItemsAxis
 = OperatingSegmentsMember` (the whole of the segments) beside the segment on
@@ -318,6 +323,135 @@ line with a single stable label has no row there, which is not a defect: a
 global override is applied later, directly, in the `facts_normalized`
 stage. You need an override when both signals
 fail and the presentation label is still the raw filing label.
+
+On the cash flow statement, two concepts one filing prints side by side
+with different amounts never end on one label, or dedup would keep one
+line and drop the other ([rules/coexisting.py](filings/refresh/rules/coexisting.py)).
+A chain can join them transitively (Apple's commercial paper chained into
+other financing activities, which a global override names), and a filer
+can print one caption twice (Visa's "Client incentives" for the
+amortization and for the change in the balance, which left operating cash
+flow 1.4 to 17.7 billion short of its lines). `facts_normalized` decides
+it per fact, after the labels resolve. The contenders are lines, an
+inferred group each, split where its own members were printed apart. One
+the company's own override names keeps the label; else one a global
+override names (AMD prints operating cash flow beside its continuing
+operations' from 2025, where six other filers tag the latter alone); else
+one with no other caption to fall back on; else the one printed alone
+under the label in more periods; else the one whose other caption is
+oldest. The rest take the latest caption they were filed under that no
+other line shows, note references aside ("Amortization of client
+incentives"), with the concept's name beside the label where there is
+none. That label beats a global override's.
+
+A concept can change its meaning from one filing to the next, so a line
+moves only where it was a line of its own: in the periods another concept
+shares the label, and, when that is at least half its periods, also
+before the others begin or after they end. Broadcom's `NetIncomeLoss` is
+the cash flow's net income until 2016 and sits beside `ProfitLoss` only
+in the 2017 second-quarter 10-Q, so only that quarter moves. Apple's
+commercial paper sits beside other financing from 2019 and moves back to
+2014. Netflix's 10-Ks tag option proceeds as
+`ProceedsFromIssuanceOfCommonStock` from 2013, which the FY2011 and FY2012
+10-Ks used for the public offering, so the concept with fewer periods
+alone (the incentive-plan proceeds) moves in those two years and its
+first quarter of 2013 stays in the series. A year to date runs back to
+the start of its year, so the line's earlier quarters of that fiscal
+year move with it, unless the other line printed a year to date between
+them: S&P Global's 10-Ks print the legal settlements charge beside the
+change in the accrual under one caption, and its 10-Qs the charge alone,
+so the charge's quarters move with its 10-K figure, while Broadcom's
+first-quarter fiscal 2016 dividends stay under the line that prints the
+half year. A quarter the other line reprints as a comparative is part of
+its series and stays too: Palantir's sales of marketable securities run to
+the third quarter of 2022, and the combined sales and redemption line
+after them reprints 2022's first two quarters. Two lines the company's own
+overrides name alike stay as they are: the overrides disagree, and `03`
+lists the pair. A concept that changes meaning between the 10-Qs and the
+10-Ks of one year (NVIDIA's accrued and other liabilities, 2015-2020)
+needs a fact override. The other statements repeat captions on purpose
+(comprehensive income's "Income tax effect" per component) and are not
+separated, except the statement of equity's balances (Opening balances,
+below).
+
+**Signs.** A filer now and then tags a cash flow line with the opposite
+sign, and the next filing reprints it put right: Tesla's FY2021 10-K tags
+the change in receivables as -130 and debt repayments as -14,167, both
+with weight -1, which its FY2022 10-K reprints as 130 and 14,167, and its
+Q1 2021 10-Q does the same. Which print is wrong is settled by the
+filing that printed it ([rules/signs.py](filings/refresh/rules/signs.py)):
+an amount another filing prints at exactly the opposite value, with the
+same concept, cut, weight and period, is a candidate, and the candidates
+under one parent flip when the parent does not equal its children's
+weighted sum as filed and does, within 0.5%, with them flipped. The
+comparative column is checked the same way, so a reprint that is the
+inverted one flips instead (Tesla's Q1 2021 10-Q reprinting Q1 2020).
+Every stage reads the corrected amounts (`with_fact_overrides`); where
+neither reading adds up, the facts stay as filed.
+
+A filer also changes a line's sign convention between filings, value and
+weight together, so the line still adds up but the value shown changes
+sign: Tesla tagged its finance lease payments as -2.8 to -180.8 with
+weight +1 until 2018 and as 321 to 439 with weight -1 after, NVIDIA its
+capital expenditure, Netflix its content additions. A line whose own
+weights differ takes the weight most of its filings tag, the latest on a
+tie, then +1, and a filing's facts on the other weight are negated onto it
+(`with_usual_weights` in
+[resolve.py](filings/refresh/stages/facts_normalized/resolve.py)). Value
+times weight, which every rollup reads, does not change, and a quarter
+derived from a 10-Q and a 10-K on two conventions now subtracts like from
+like. The print sign is negated with the value, so the two still give the
+figure printed. A weight set by an override is never moved, and a line
+moves only in filings that put it under the parent line its usual weight
+sits under, since a weight is relative to its parent: most income
+statement lines with two weights were moved under another subtotal, and
+keep theirs. A filing that tags one line with both weights printed two
+lines under one caption and is left out: Moody's 2012 comprehensive
+income prints "Net change" under hedges (+1) and under pensions (-1), and
+the two tied, so which one moved changed from one refresh to the next.
+
+**Opening balances.** A roll-forward presents one balance twice in a
+column: the cash flow statement's cash at the start and at the end of the
+period, the statement of equity's balances. edgartools puts the opening
+amount (an instant a period earlier) under the column it opens and leaves
+the presentation arc's role out of its table, so both arrived as one
+concept at one date, and dedup kept the opening: Apple's FY2025 cash read
+29,943 million instead of 35,934. The parser now stores each undimensioned
+row's role as filed, `financial_facts.preferred_label`
+(`with_label_roles` in [statement.py](filings/parsers/sec_xbrl/statement.py):
+a concept's k-th row takes the k-th place the presentation tree shows it,
+and no role where the counts differ). A fact presented as
+`periodStartLabel` is left out of label inference, where it made the slot
+disagree and named the concept after its own caption, and is named from
+the label the same filing gives the concept's closing balance
+(`with_opening_balances` in
+[resolve.py](filings/refresh/stages/facts_normalized/resolve.py),
+[rules/openings.py](filings/refresh/rules/openings.py)): the line's
+period-end wording turned round ("Cash and cash equivalents, end of
+period" opens as "..., beginning of period", "Ending Balance" as
+"Beginning Balance"), else " at Beginning of Period" added. The closing
+balance keeps the line, and grouping reads a filing's closing caption
+where it prints the balance again under another (AMD's reconciliation
+total), so "end of year" and "end of period" are one line. A 10-Q's opening balance is its year's, so a
+quarter opens at its line's close the quarter before, Q4 included, the
+line paired with its opening by the filings that print both; with no
+quarter before, only a first quarter keeps the printed one
+([quarterly/openings.py](filings/refresh/stages/quarterly/openings.py)).
+A filing whose cash flow tags no opening (Uber's 10-Ks to FY2023) has no
+such line that year. The cash flow statement and the statement of equity
+are the roll-forwards (`ROLL_FORWARDS`); a role printed in parentheses
+(`negatedPeriodStartLabel`) counts the same. Before roles were stored, a
+company's equity balances read under five to twenty-four captions; each
+now has one opening and one closing line. A statement of equity captions
+every balance "Ending balance", so where a filing prints two under it
+(Uber's total equity beside its redeemable noncontrolling interests) the
+closing balances are kept apart like cash flow lines (`BALANCES` in
+[rules/coexisting.py](filings/refresh/rules/coexisting.py)), and each
+opening follows its closing balance's label: Uber's mezzanine equity
+reads "Mezzanine equity, ending balance", as its 10-Ks to FY2020 called
+it, and its total equity closes at the balance sheet's 27,918 million.
+The equity statement's total may include noncontrolling interests where
+the balance sheet's does not (Tesla's 82,807 beside 82,137 and 670).
 
 **Synthetic rows.** When an override names a `parent_concept` or
 `abstract_concept` that is not a real fact in that filing, the refresh invents
@@ -556,7 +690,35 @@ member). A YTD with no earlier quarter in the series is not a quarter and is
 left out of the quarterly table, unless the next year's filing reports that
 missing period as a comparative. That comparative is added as a
 `comparative_backfill` prior period, so the opening YTD reduces to one
-quarter, and the backfill row is filtered out of the result. A year's
+quarter, and the backfill row is filtered out of the result. On the cash
+flow statement a line a 10-Q leaves out was zero in that year to date, so
+an undimensioned line that opens its year at the second or third 10-Q is
+that quarter: Apple's 10-Qs print no debt issuance until the third quarter
+of fiscal 2023, whose nine months of 5,228 million are Q3, and Q4 is the
+10-K less them, 0 (`CashFlowsFiled` in
+[ytd.py](filings/refresh/stages/quarterly/ytd.py)). Only where every
+earlier quarter of the year has a stored 10-Q whose cash flow statement
+left the line out, by concept and by label, duplicates included; whose
+total over the line adds up to its stored lines within their rounding
+(Walmart's fiscal 2019 second-quarter 10-Q tags its 15,851 million bond
+issue, which the parser never stored); and whose lines under that total
+all reappear in the later 10-Q, by concept or label (Moody's 2026
+divestitures, 200 under one caption in the second quarter and another in
+the third). Otherwise the YTD is dropped as before. A continuing
+operations line (`...ContinuingOperations`) that opens its year at a later
+10-Q opens at the whole line's year to date in the 10-Q before, where the
+earlier 10-Qs printed the whole line and not the continuing one, and
+either the later 10-Q prints the whole as the continuing part, or the
+earlier ones printed no flow of discontinued operations (a balance
+"including" them is none) and the later one prints the same comparative
+for both, so the business discontinued is new. AMD's 2025 operating cash
+flow from continuing operations starts at the half year, 2,401 million,
+beside a 2024 comparative of 1,114 for both, and its first 10-Q printed
+the whole as 939, so the second quarter is 1,462, as AMD reported. A
+business long held is reclassified for every period shown, so the 10-Qs
+before say nothing: S&P Global's 2026 third-quarter 10-Q moved Mobility
+out of the year to date (continuing 347 million, whole 734; 2025's -559
+against -6), and its continuing line opens at nine months, dropped. A year's
 undimensioned income statement line moves onto the next year's quarterly
 comparatives when they still fit under its 10-K (the 10-K less them keeps its
 sign), and either its own first three quarters overshoot the 10-K by more
@@ -1343,7 +1505,10 @@ less the noncontrolling interests' line, since filers that print both put
 `ProfitLoss` on the statement's "Net Income" line (S&P Global's second
 quarter of 2025: 1,160 less 88 is its 1,072 million), else the bound line
 (Palantir's 2022 quarters print only "Net income attributable to common
-stockholders"). [statements.py](filings/refresh/stages/kpis/statements.py)
+stockholders"). Operating cash flow is the continuing operations' where a
+filing tags them apart, the figure releases headline (AMD's 2025: 6,493
+million, not the 7,709 with discontinued operations), and the whole line
+where none were. [statements.py](filings/refresh/stages/kpis/statements.py)
 is the one reader of these lines for the KPI tables, the guidance's actuals
 and the model's checks.
 

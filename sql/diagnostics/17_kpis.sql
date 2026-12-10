@@ -59,31 +59,58 @@ LIMIT 100;
 \echo '--- Unmapped row labels by frequency ---'
 -- Row labels of period columns that no mapping matches, printed in at least
 -- three documents. The candidates for new rows in kpi-mappings.csv.
-WITH labels AS (
+-- One row per label and document first: counting distinct documents over
+-- every cell sorted all 1.5 million of them.
+WITH printed AS (
     SELECT
         f.company_id,
         f.row_label,
-        COUNT(DISTINCT f.document_id) AS documents,
-        MIN(d.published_date) AS first_published,
-        MAX(d.published_date) AS last_published,
-        MIN(f.row_path) AS sample_path,
-        MIN(f.unit) AS sample_unit
+        f.document_id,
+        MIN(f.row_path) AS row_path,
+        MIN(f.unit) AS unit
     FROM docs.document_cells f
-    JOIN docs.source_documents d ON d.id = f.document_id
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
       AND length(f.row_label) BETWEEN 3 AND 120
-    GROUP BY f.company_id, f.row_label
+    GROUP BY f.company_id, f.row_label, f.document_id
+),
+labels AS MATERIALIZED (
+    SELECT
+        p.company_id,
+        p.row_label,
+        COUNT(*) AS documents,
+        MIN(d.published_date) AS first_published,
+        MAX(d.published_date) AS last_published,
+        MIN(p.row_path) AS sample_path,
+        MIN(p.unit) AS sample_unit
+    FROM printed p
+    JOIN docs.source_documents d ON d.id = p.document_id
+    GROUP BY p.company_id, p.row_label
+    HAVING COUNT(*) >= 3
+),
+-- Each mapping tests its pattern against every label in turn, so the
+-- pattern is compiled once. Postgres caches 32 compiled expressions, and
+-- testing each label against the several hundred patterns in turn
+-- recompiled every one of them. OFFSET 0 keeps the planner from flattening
+-- the lateral, which put the labels outermost again.
+mapped AS MATERIALIZED (
+    SELECT DISTINCT l.company_id, l.row_label
+    FROM config.kpi_mappings m
+    CROSS JOIN LATERAL (
+        SELECT l.company_id, l.row_label
+        FROM labels l
+        WHERE (l.company_id = m.company_id OR m.company_id = 0)
+          AND btrim(l.row_label) ~* ('^(' || m.row_pattern || ')$')
+        OFFSET 0
+    ) l
 )
 SELECT l.*
 FROM labels l
-WHERE l.documents >= 3
-  AND NOT EXISTS (
-      SELECT 1
-      FROM config.kpi_mappings m
-      WHERE m.company_id IN (0, l.company_id)
-        AND btrim(l.row_label) ~* ('^(' || m.row_pattern || ')$')
-  )
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM mapped x
+    WHERE x.company_id = l.company_id AND x.row_label = l.row_label
+)
 ORDER BY l.company_id, l.documents DESC, l.row_label
 LIMIT 100;
 
@@ -93,23 +120,43 @@ LIMIT 100;
 -- query repeats the mapping conditions (the column kind it reads, and a
 -- percent KPI taking percent cells only) but not their precedence, so a cell
 -- a bounded or ignore row took out is listed too.
+WITH labels AS MATERIALIZED (
+    SELECT DISTINCT company_id, btrim(row_label) AS label, column_kind
+    FROM docs.document_cells
+    WHERE value IS NOT NULL
+),
+-- Row patterns are matched against the distinct labels, one mapping at a
+-- time, as above; the cells then join on the label.
+matched AS MATERIALIZED (
+    SELECT l.company_id, l.label, l.column_kind, m.id AS mapping_id
+    FROM config.kpi_mappings m
+    CROSS JOIN LATERAL (
+        SELECT l.*
+        FROM labels l
+        WHERE (l.company_id = m.company_id OR m.company_id = 0)
+          AND l.column_kind = m.column_kind
+          AND l.label ~* ('^(' || m.row_pattern || ')$')
+        OFFSET 0
+    ) l
+    WHERE m.kpi <> 'ignore'
+)
 SELECT
     f.company_id,
     m.kpi,
     f.column_header,
     COUNT(*) AS cells,
     MIN(d.url) AS sample_url
-FROM docs.document_cells f
+FROM matched x
+JOIN config.kpi_mappings m ON m.id = x.mapping_id
+JOIN docs.document_cells f
+  ON f.company_id = x.company_id
+ AND btrim(f.row_label) = x.label
+ AND f.column_kind = x.column_kind
 JOIN docs.source_documents d ON d.id = f.document_id
-JOIN config.kpi_mappings m
-  ON m.company_id IN (0, f.company_id)
- AND m.kpi <> 'ignore'
- AND btrim(f.row_label) ~* ('^(' || m.row_pattern || ')$')
  AND (m.path_pattern IS NULL
       OR (f.row_path || ' > ' || f.table_title) ~* m.path_pattern)
  AND (m.document_type IS NULL OR m.document_type = d.document_type)
  AND (m.column_pattern IS NULL OR coalesce(f.column_header, '') ~* m.column_pattern)
- AND m.column_kind = f.column_kind
 -- The company's definition, else the global one.
 JOIN LATERAL (
     SELECT d2.unit
@@ -257,45 +304,47 @@ LIMIT 200;
 -- the wrong period or read at the wrong scale, or a mapping caught the wrong
 -- row. A calculated statement quarter that misses is usually a restated year
 -- less nine months as filed: see source_type.
-SELECT
-    s.company_id,
-    s.kpi,
-    s.fiscal_year,
-    s.fiscal_quarter,
-    s.period_months,
-    p.value AS release_value,
-    s.value AS xbrl_value,
-    s.source_type,
-    p.source,
-    p.source_url
-FROM derived.kpi_facts_normalized s
+-- The closest print is one hash join and DISTINCT ON: a lateral lookup per
+-- statement row read each company's prints again for every row.
+WITH closest AS (
+    SELECT DISTINCT ON (s.id)
+        s.company_id,
+        s.kpi,
+        s.fiscal_year,
+        s.fiscal_quarter,
+        s.period_months,
+        p.value AS release_value,
+        s.value AS xbrl_value,
+        s.source_type,
+        p.source,
+        p.source_url
+    FROM derived.kpi_facts_normalized s
+    JOIN derived.kpi_facts_normalized p
+      ON p.company_id = s.company_id
+     AND p.kpi = s.kpi
+     AND p.fiscal_year = s.fiscal_year
+     AND p.fiscal_quarter = s.fiscal_quarter
+     AND p.period_months = s.period_months
+     AND p.axis = ''
+     AND p.source IN ('table', 'company_facts')
+    WHERE s.source = 'statement'
+      -- A reprint of a period before the first filing is no first print.
+      AND s.source_quote NOT LIKE '%, as reprinted in the %'
+      AND s.axis = ''
+    ORDER BY s.id, abs(p.value - s.value), p.published_date, p.source_url
+)
+SELECT c.*
+FROM closest c
 -- The company's definition, else the global one: both would list a row twice.
 JOIN LATERAL (
     SELECT d.check_prints
     FROM config.kpi_definitions d
-    WHERE d.kpi = s.kpi AND d.company_id IN (0, s.company_id)
+    WHERE d.kpi = c.kpi AND d.company_id IN (0, c.company_id)
     ORDER BY d.company_id DESC
     LIMIT 1
 ) def ON def.check_prints
-JOIN LATERAL (
-    SELECT p.value, p.source, p.source_url
-    FROM derived.kpi_facts_normalized p
-    WHERE p.company_id = s.company_id
-      AND p.kpi = s.kpi
-      AND p.axis = ''
-      AND p.fiscal_year = s.fiscal_year
-      AND p.fiscal_quarter = s.fiscal_quarter
-      AND p.period_months = s.period_months
-      AND p.source IN ('table', 'company_facts')
-    ORDER BY abs(p.value - s.value), p.published_date
-    LIMIT 1
-) p ON true
-WHERE s.source = 'statement'
-  -- A reprint of a period before the first filing is no first print.
-  AND s.source_quote NOT LIKE '%, as reprinted in the %'
-  AND s.axis = ''
-  AND abs(p.value - s.value) > 0.005 * greatest(abs(s.value), 1)
-ORDER BY s.company_id, s.kpi, s.fiscal_year, s.fiscal_quarter, s.period_months
+WHERE abs(c.release_value - c.xbrl_value) > 0.005 * greatest(abs(c.xbrl_value), 1)
+ORDER BY c.company_id, c.kpi, c.fiscal_year, c.fiscal_quarter, c.period_months
 LIMIT 200;
 
 \echo '--- Flow KPIs whose four quarters do not sum to the year ---'
