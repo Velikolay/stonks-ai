@@ -126,7 +126,7 @@ def test_parse_facts_clone_requires_a_dimension(tmp_path):
 
 
 def test_parse_stock_splits_names_new_and_old_shares(tmp_path):
-    path = tmp_path / "stock-splits.csv"
+    path = tmp_path / "stock-split-overrides.csv"
     path.write_text(
         "id,company_id,effective_date,new_shares,old_shares,source_url,quote\n"
         "1,7,2015-07-14,7,1,https://ir.example.com/a.htm,a seven-for-one stock split\n"
@@ -134,10 +134,31 @@ def test_parse_stock_splits_names_new_and_old_shares(tmp_path):
     (row,) = parse_stock_split_rows(path)
     assert (row["new_shares"], row["old_shares"]) == (7, 1)
     assert row["effective_date"].isoformat() == "2015-07-14"
+    assert row["action"] == "pin"
+
+
+def test_parse_stock_splits_reads_a_delete_with_its_reason(tmp_path):
+    path = tmp_path / "stock-split-overrides.csv"
+    path.write_text(
+        "id,company_id,effective_date,new_shares,old_shares,action,source_url,quote\n"
+        "1,5,2016-05-01,3,7,delete,,a release row read on two bases\n"
+    )
+    (row,) = parse_stock_split_rows(path)
+    assert (row["action"], row["source_url"]) == ("delete", "")
+
+
+def test_parse_stock_splits_requires_a_pins_source(tmp_path):
+    path = tmp_path / "stock-split-overrides.csv"
+    path.write_text(
+        "id,company_id,effective_date,new_shares,old_shares,action,source_url,quote\n"
+        "1,7,2015-07-14,7,1,pin,,a seven-for-one stock split\n"
+    )
+    with pytest.raises(SeedError, match="source_url"):
+        parse_stock_split_rows(path)
 
 
 def test_parse_stock_splits_rejects_a_ratio_that_changes_nothing(tmp_path):
-    path = tmp_path / "stock-splits.csv"
+    path = tmp_path / "stock-split-overrides.csv"
     path.write_text(
         "id,company_id,effective_date,new_shares,old_shares,source_url,quote\n"
         "1,7,2015-07-14,1,1,https://ir.example.com/a.htm,q\n"

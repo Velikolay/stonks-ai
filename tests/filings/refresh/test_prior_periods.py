@@ -388,7 +388,7 @@ def eps_q2_filer(splits: list[dict]) -> Any:
             fact(6, 20104, 2010, 4, D("1.30"), None, **eps),
             fact(7, 20111, 2011, 1, D("0.40"), D("0.30"), period="Q", **eps),
         ],
-        stock_splits=splits,
+        filing_splits=splits,
     )
 
 
@@ -405,6 +405,7 @@ def test_a_prior_per_share_quarter_across_a_split_is_left_out() -> None:
         "effective_date": "2010-12-01",
         "new_shares": 2,
         "old_shares": 1,
+        "is_applied": True,
     }
     out = quarterly.run(eps_q2_filer([split]))
     assert revenue(out, "Diluted EPS")[0] == ("2010-06-30", D("0.31"))
@@ -745,7 +746,7 @@ def restated_after_a_late_first_10q(
         + [filing(2010, 4, "10-K/A", id=2010400, filed="2011-03-01")]
         + [filing(2011, q) for q in (1, 2, 3, 4)],
         financial_facts=facts,
-        stock_splits=list(splits),
+        filing_splits=list(splits),
         **tables,
     )
 
@@ -812,6 +813,7 @@ def test_a_moved_eps_q4_after_an_old_split_stays_on_one_count() -> None:
         "effective_date": "2005-06-01",
         "new_shares": 3,
         "old_shares": 1,
+        "is_applied": True,
     }
     out = quarterly.run(restated_after_a_late_first_10q(shares=True, splits=(split,)))
     assert moved_2010(out, "EPS")[-1] == (D("0.43"), D("0.37"))
@@ -974,6 +976,7 @@ def test_a_next_10k_tag_after_a_split_is_not_the_moved_q4() -> None:
         "effective_date": "2011-12-01",
         "new_shares": 21,
         "old_shares": 20,
+        "is_applied": True,
     }
     out = quarterly.run(
         restated_after_a_late_first_10q(

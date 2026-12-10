@@ -22,7 +22,7 @@ places, more than any filer prints.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Optional, Sequence
+from typing import Sequence
 
 import polars as pl
 
@@ -33,18 +33,10 @@ _PER_SHARE = "_per_share_line"
 PER_SHARE_DECIMALS = 4
 
 
-def company_splits(splits: Optional[pl.DataFrame], company_id: int) -> pl.DataFrame:
-    """One company's rows of ``stock_splits``; none when the table is absent."""
-    if splits is None:
-        splits = pl.DataFrame(
-            schema={
-                "company_id": pl.Int32,
-                "effective_date": pl.Date,
-                "new_shares": pl.Int32,
-                "old_shares": pl.Int32,
-            }
-        )
-    return splits.filter(pl.col("company_id") == company_id)
+def company_splits(splits: pl.DataFrame, company_id: int) -> pl.DataFrame:
+    """One company's applied splits of ``filing_splits``: the filings' own
+    evidence and the overrides, never a document's."""
+    return splits.filter((pl.col("company_id") == company_id) & pl.col("is_applied"))
 
 
 def splits_before(splits: pl.DataFrame, filed: pl.Expr) -> pl.Expr:
@@ -76,7 +68,7 @@ class ShareBasis:
     @classmethod
     def of(
         cls,
-        splits: Optional[pl.DataFrame],
+        splits: pl.DataFrame,
         company_id: int,
         facts: pl.DataFrame,
         keys: Sequence[str],

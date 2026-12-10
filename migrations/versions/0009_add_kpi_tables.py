@@ -64,7 +64,11 @@ _SCHEMA = {
     "kpi_definitions": "config",
     "kpi_mappings": "config",
     "kpi_manual_facts": "config",
-    "stock_splits": "config",
+    "stock_split_overrides": "config",
+    "document_split_mentions": "docs",
+    "filing_splits": "derived",
+    "document_splits": "derived",
+    "stock_splits": "derived",
     "kpi_prose_facts": "raw",
     "kpi_fact_decisions": "review",
     "kpi_facts_normalized": "derived",
@@ -154,6 +158,35 @@ def upgrade() -> None:
         "ix_document_cells_document_id",
         "document_cells",
         ["document_id"],
+        schema="docs",
+    )
+
+    # Each sentence of a prose document that states a stock split, rebuilt
+    # by `make documents-extract` (filings/documents/split_mentions.py).
+    op.create_table(
+        "document_split_mentions",
+        sa.Column("id", sa.BigInteger(), nullable=False),
+        sa.Column("document_id", sa.Integer(), nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("new_shares", sa.Integer(), nullable=False),
+        sa.Column("old_shares", sa.Integer(), nullable=False),
+        sa.Column("effective_date", sa.Date(), nullable=True),
+        sa.Column("month_start", sa.Date(), nullable=True),
+        sa.Column("month_end", sa.Date(), nullable=True),
+        sa.Column("quote", sa.String(), nullable=False),
+        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["document_id"],
+            ["docs.source_documents.id"],
+            name="fk_document_split_mentions_document_id",
+            ondelete="CASCADE",
+        ),
+        schema="docs",
+    )
+    op.create_index(
+        "ix_document_split_mentions_company_id",
+        "document_split_mentions",
+        ["company_id"],
         schema="docs",
     )
 
@@ -348,22 +381,31 @@ def upgrade() -> None:
         schema="config",
     )
 
-    # A stock split, so per-share charts can mark where the share count
-    # changed: every per-share figure stays as first printed.
+    # A person's word on a stock split, over what the filings and documents
+    # show (filings/splits/resolve.py): a pin adds a split or fixes its date,
+    # a delete vetoes one.
     op.create_table(
-        "stock_splits",
+        "stock_split_overrides",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("company_id", sa.Integer(), nullable=False),
         sa.Column("effective_date", sa.Date(), nullable=False),
         # new_shares for old_shares: 7 for 1, or 1 for 10 for a reverse split.
         sa.Column("new_shares", sa.Integer(), nullable=False),
         sa.Column("old_shares", sa.Integer(), nullable=False),
+        sa.Column(
+            "action", sa.String(), nullable=False, server_default=sa.text("'pin'")
+        ),
         sa.Column("source_url", sa.String(), nullable=False),
         sa.Column("quote", sa.String(), nullable=False),
         *_timestamps(),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
-            ["company_id"], ["core.companies.id"], name="fk_stock_splits_company_id"
+            ["company_id"],
+            ["core.companies.id"],
+            name="fk_stock_split_overrides_company_id",
+        ),
+        sa.CheckConstraint(
+            "action IN ('pin', 'delete')", name="ck_stock_split_overrides_action"
         ),
         schema="config",
     )
@@ -489,9 +531,67 @@ def upgrade() -> None:
         "ix_kpi_guidance_company_id", "kpi_guidance", ["company_id"], schema="derived"
     )
 
+    # Stock splits as the filings alone show them, which the statements read,
+    # and from every source, which the KPI charts read (filings/splits/).
+    for name in ("filing_splits", "stock_splits"):
+        op.create_table(
+            name,
+            sa.Column("company_id", sa.Integer(), nullable=False),
+            sa.Column("effective_date", sa.Date(), nullable=False),
+            sa.Column("new_shares", sa.Integer(), nullable=False),
+            sa.Column("old_shares", sa.Integer(), nullable=False),
+            # The last print on the old count and the first on the new.
+            sa.Column("after_date", sa.Date(), nullable=True),
+            sa.Column("by_date", sa.Date(), nullable=True),
+            sa.Column("sources", sa.String(), nullable=False),
+            sa.Column("reprints", sa.Integer(), nullable=False),
+            sa.Column("periods", sa.Integer(), nullable=False),
+            sa.Column("is_confirmed", sa.Boolean(), nullable=False),
+            sa.Column("is_applied", sa.Boolean(), nullable=False),
+            sa.Column("override_id", sa.Integer(), nullable=True),
+            sa.Column("conflict", sa.String(), nullable=False),
+            sa.Column("source_url", sa.String(), nullable=False),
+            sa.Column("quote", sa.String(), nullable=False),
+            sa.Column("evidence_url", sa.String(), nullable=False),
+            sa.Column("evidence_quote", sa.String(), nullable=False),
+            sa.PrimaryKeyConstraint(
+                "company_id", "effective_date", "new_shares", "old_shares"
+            ),
+            schema="derived",
+        )
+    op.create_table(
+        "document_splits",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("new_shares", sa.Integer(), nullable=False),
+        sa.Column("old_shares", sa.Integer(), nullable=False),
+        sa.Column("after_date", sa.Date(), nullable=True),
+        sa.Column("by_date", sa.Date(), nullable=True),
+        sa.Column("stated_date", sa.Date(), nullable=True),
+        sa.Column("month_start", sa.Date(), nullable=True),
+        sa.Column("month_end", sa.Date(), nullable=True),
+        sa.Column("first_published", sa.Date(), nullable=True),
+        sa.Column("last_published", sa.Date(), nullable=True),
+        sa.Column("is_confirmed", sa.Boolean(), nullable=False),
+        sa.Column("reprints", sa.Integer(), nullable=False),
+        sa.Column("periods", sa.Integer(), nullable=False),
+        sa.Column("source_url", sa.String(), nullable=False),
+        sa.Column("quote", sa.String(), nullable=False),
+        schema="derived",
+    )
+    op.create_index(
+        "ix_document_splits_company_id",
+        "document_splits",
+        ["company_id"],
+        schema="derived",
+    )
+
 
 def downgrade() -> None:
     for table in (
+        "stock_splits",
+        "document_splits",
+        "filing_splits",
         "kpi_guidance",
         "half_yearly_kpis",
         "yearly_kpis",
@@ -505,12 +605,13 @@ def downgrade() -> None:
             f"ON {_SCHEMA[table]}.{table}"
         )
     for table in (
-        "stock_splits",
+        "stock_split_overrides",
         "kpi_manual_facts",
         "kpi_fact_decisions",
         "kpi_prose_facts",
         "kpi_mappings",
         "kpi_definitions",
+        "document_split_mentions",
         "document_cells",
         "source_documents",
     ):

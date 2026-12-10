@@ -132,7 +132,7 @@ db-stop:
 db-init:
 	@echo "🗄️  Initializing database..."
 	alembic upgrade head
-	python -m filings.scripts.seed_overrides --tables kpi_definitions,kpi_mappings,kpi_manual_facts,stock_splits
+	python -m filings.scripts.seed_overrides --tables kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides
 
 # Dropping every table loses the review schema, which nothing rebuilds: the
 # reset dumps it to backups/ first and says how to put it back.

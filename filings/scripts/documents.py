@@ -11,7 +11,9 @@ in ``source_documents``. A document already stored is
 skipped before anything is downloaded, so re-running is cheap and picks up
 only what is new. ``extract`` parses the tables of every stored HTML or XLSX
 document whose extraction is missing or older than the parser, replacing its
-``document_cells`` rows. Then ``make refresh STAGES=kpi`` maps them to KPIs.
+``document_cells`` rows, and rebuilds the company's sentences that state a
+stock split (``document_split_mentions``). Then ``make refresh STAGES=kpi``
+maps the cells to KPIs, and ``STAGES=splits`` reads the splits.
 """
 
 from __future__ import annotations
@@ -29,7 +31,7 @@ from typing import Optional, Sequence
 import asyncpg
 from dotenv import load_dotenv
 
-from filings.documents import edgar, ir, mdna, xbrl_facts
+from filings.documents import edgar, ir, mdna, split_mentions, xbrl_facts
 from filings.documents.extract import TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
@@ -534,7 +536,11 @@ async def _run(args: argparse.Namespace) -> int:
                     print(f"company {company_id}: stored {summary}")
                 else:
                     docs, cells = await extract(conn, company_id, store, args.force)
-                    print(f"company {company_id}: {docs} documents, {cells} cells")
+                    splits = await split_mentions.rebuild(conn, company_id, store)
+                    print(
+                        f"company {company_id}: {docs} documents, {cells} cells, "
+                        f"{splits} sentences stating a split"
+                    )
             except Exception:  # noqa: BLE001 - one company must not stop the run
                 logger.exception(
                     "documents %s of company %s failed", args.command, company_id

@@ -86,7 +86,8 @@ class KpisOperationsAsync:
             return [dict(r._mapping) for r in result]
 
     async def get_splits(self, company_id: int) -> list[dict[str, Any]]:
-        """The company's stock splits, each in the first fiscal period whose
+        """The company's stock splits from every source (``derived.stock_splits``,
+        applied), each in the first fiscal period whose
         figures came out after it: the first quarter or year whose earnings
         release (the first EDGAR 8-K within 100 days of its end, as the
         document ingest dates releases) or, without one, whose end falls on
@@ -95,7 +96,7 @@ class KpisOperationsAsync:
         sql = (
             "SELECT s.effective_date, s.new_shares, s.old_shares, s.source_url, "
             "s.quote, p.fiscal_year, p.fiscal_quarter "
-            "FROM config.stock_splits s LEFT JOIN LATERAL ("
+            "FROM derived.stock_splits s LEFT JOIN LATERAL ("
             "SELECT f.fiscal_year, coalesce(f.fiscal_quarter, 4) AS fiscal_quarter "
             "FROM (SELECT DISTINCT fiscal_year, fiscal_quarter, fiscal_period_end "
             "FROM core.filings WHERE company_id = s.company_id "
@@ -107,7 +108,8 @@ class KpisOperationsAsync:
             "AND d.published_date <= f.fiscal_period_end + 100) r ON true "
             "WHERE coalesce(r.released, f.fiscal_period_end) > s.effective_date "
             "ORDER BY f.fiscal_period_end LIMIT 1) p ON true "
-            "WHERE s.company_id = :company_id ORDER BY s.effective_date"
+            "WHERE s.company_id = :company_id AND s.is_applied "
+            "ORDER BY s.effective_date"
         )
         async with self.engine.connect() as conn:
             splits = [

@@ -170,7 +170,7 @@ def presentation(
     keep = data.keep if trace else (lambda _name, frame: frame)
 
     basis = ShareBasis.of(
-        data.table("stock_splits"), data.company_id, normalized, SERIES
+        data.table("filing_splits"), data.company_id, normalized, SERIES
     )
     by_year = quarters_by_year(quarters, filings, basis)
     by_year_rows = keep("quarters_by_year", by_year_frame(by_year))
@@ -380,7 +380,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             backfill,
             ytd_anchors(data),
             filings,
-            company_splits(data.table("stock_splits"), data.company_id),
+            company_splits(data.table("filing_splits"), data.company_id),
         ),
     )
     reprinted = paired_years(quarters, discrete, tagged)
@@ -426,7 +426,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             on_both_bases(shown, filed),
             normalized,
             filings,
-            data.table("stock_splits"),
+            data.table("filing_splits"),
             data.company_id,
         ),
         filings,
@@ -437,7 +437,7 @@ def run(data: CompanyData) -> pl.DataFrame:
         result,
         normalized,
         filings,
-        data.table("stock_splits"),
+        data.table("filing_splits"),
         data.company_id,
         data.table("source_documents"),
         data.table("document_cells"),
