@@ -72,3 +72,18 @@ def company(**tables: Iterable[Mapping[str, Any]]) -> CompanyData:
     for name, rows in tables.items():
         data.put(name, frame(name, rows))
     return data
+
+
+def annual_filing(id: int, year: int) -> dict[str, Any]:
+    """A calendar-year 10-K of filing entity 1, filed the February after."""
+    return {
+        "id": id,
+        "filing_entity_id": 1,
+        "registry": "SEC",
+        "number": str(id),
+        "form_type": "10-K",
+        "filing_date": f"{year + 1}-02-01",
+        "fiscal_period_end": f"{year}-12-31",
+        "fiscal_year": year,
+        "fiscal_quarter": 4,
+    }

@@ -42,6 +42,7 @@ class FinancialFactBase(BaseModel):
     comparative_value: Optional[Decimal] = Field(None, decimal_places=5)
     weight: Optional[Decimal] = None
     print_sign: Optional[Decimal] = None
+    preferred_label: Optional[str] = None
     unit: Optional[str] = None
     axis: Optional[str] = None
     member: Optional[str] = None

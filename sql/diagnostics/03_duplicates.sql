@@ -63,6 +63,10 @@ SELECT
     array_agg(DISTINCT normalized_label) AS labels
 FROM derived.financial_facts_normalized
 WHERE NOT is_duplicate
+  -- An opening balance of a roll-forward is its concept on a line of its
+  -- own, by design (rules/openings.py ROLL_FORWARDS), not a split.
+  AND NOT (statement IN ('Cash Flow Statement', 'Statement of Equity') AND axis = ''
+           AND COALESCE(preferred_label, '') IN ('periodStartLabel', 'negatedPeriodStartLabel'))
 GROUP BY company_id, statement, concept, axis, member
 HAVING COUNT(DISTINCT normalized_label) > 1
 ORDER BY label_count DESC

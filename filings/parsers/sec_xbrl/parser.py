@@ -13,7 +13,12 @@ from .context import FilingContext, fiscal_focus, is_shell_company
 from .frame_cache import filing_frames
 from .measures import segment_measures
 from .segments import disclosure_notes, segment_disclosure_facts
-from .statement import parse_statement, statement_frame, with_own_weights
+from .statement import (
+    parse_statement,
+    statement_frame,
+    with_label_roles,
+    with_own_weights,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -121,6 +126,7 @@ class SECXBRLParser:
             frame = statement_frame(statement, with_dimensions=spec.with_dimensions)
             # Our rule, applied to the cached edgartools table, not stored in it.
             frame = with_own_weights(frame, statement)
+            frame = with_label_roles(frame, statement)
         except Exception:
             logger.exception("Could not read %s for %s", spec.name, accession)
             return []

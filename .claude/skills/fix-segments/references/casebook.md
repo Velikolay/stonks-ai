@@ -16,6 +16,7 @@ Rows of chart-audit's last list, `make chart-audit`'s "axes that do not add up".
 
 | What the axis list shows | Where the cause shows | Usual fix |
 | --- | --- | --- |
+| An axis that added up until a new filing, with every period's members renamed at once ("Taiwan (3)") | `14`: declared breakdowns that never add up | The new filing printed a footnote number after each member, and the latest label names the member. Handled in code: `without_footnote_mark` drops a trailing " (n)" when a member is named (NVIDIA's fiscal 2027 10-Qs). Write no override. A marker in another form ("Taiwan*", "(a)") is not stripped: extend the rule, with a test, rather than overriding each member |
 | `0/n no_breakdown` on an axis whose members exist every year | `16`: distinct members of one filing merged into one label | A filing's label linkbase crossed its labels (AMD's FY2024 10-K): fact overrides onto the members' own labels, bounded by filing period |
 | `0/n no_breakdown`, members adding up to a member of another axis | `14`: axes whose members add up to a member of another axis | Clone the remaining member onto the axis (TSMC's non-wafer revenue on Technology) |
 | `unsplit` for years where the other cut has every member | `15`: revenue facts cut two ways but stored on one cut only | Clone the facts onto the other cut's member (Netflix's streaming regions onto Product) |

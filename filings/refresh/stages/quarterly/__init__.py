@@ -38,6 +38,7 @@ import polars as pl
 
 from ...inputs import CompanyData
 from ...io.schemas import QUARTERLY_FINANCIALS
+from ...rules.openings import opens_period
 from ...rules.prior_periods import (
     as_reprints,
     attached_early_quarters,
@@ -47,6 +48,7 @@ from ...rules.prior_periods import (
 from ...rules.rewrites import apply_rewrites
 from ...rules.splits import ShareBasis, company_splits
 from .eps import FILED_SOURCE_TYPE, with_q4_from_shares
+from .openings import opening_lines, with_quarter_openings
 from .q4 import (
     annual_members,
     by_year_frame,
@@ -77,7 +79,7 @@ from .rows import (
     ytd_anchors,
 )
 from .tagged import with_tagged_q4
-from .ytd import comparative_backfill, discrete_quarters
+from .ytd import cash_flows_filed, comparative_backfill, discrete_quarters
 
 COLUMNS = QUARTERLY_FINANCIALS.columns
 
@@ -110,16 +112,22 @@ def point_in_time(annual: pl.DataFrame) -> pl.DataFrame:
     """10-K rows that pass through as Q4: balances, share counts and headers.
 
     A header filed only on the 10-K is kept because lines point at it.
-    Year-start balances ("beginning ...") are not Q4 and stay out.
+    A year's opening balance is not Q4's, and stays out: on any statement
+    its filer presented it as ``periodStartLabel``, and on the cash flow
+    statement the quarter opens where Q3 closed (:mod:`.openings`). A row
+    with no role (a member, or a filing whose roles did not line up) is
+    known by its caption, as before roles were stored.
     """
-    beginning = pl.col("normalized_label").fill_null("").str.contains(
+    role = opens_period()
+    caption = pl.col("normalized_label").fill_null("").str.contains(
         r"(?i)beginning"
     ) | pl.col("label").fill_null("").str.contains(r"(?i)beginning")
+    opening = role | caption
     return annual.filter(
         (pl.col("statement") == "Balance Sheet")
         | pl.col("is_abstract")
         | is_weighted_average_shares()
-        | (pl.col("period").is_null() & ~beginning)
+        | (pl.col("period").is_null() & ~opening)
     )
 
 
@@ -381,6 +389,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             ytd_anchors(data),
             filings,
             company_splits(data.table("filing_splits"), data.company_id),
+            cash_flows_filed(normalized, tags),
         ),
     )
     reprinted = paired_years(quarters, discrete, tagged)
@@ -451,5 +460,8 @@ def run(data: CompanyData) -> pl.DataFrame:
         normalized,
     )
     return apply_rewrites(
-        result, data.table("financial_rewrites"), "quarterly", data.company_id
+        with_quarter_openings(result, opening_lines(normalized)),
+        data.table("financial_rewrites"),
+        "quarterly",
+        data.company_id,
     )

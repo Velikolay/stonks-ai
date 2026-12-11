@@ -22,7 +22,11 @@ from filings.parsers.sec_xbrl.segments import (
     disclosure_notes,
     segment_disclosure_facts,
 )
-from filings.parsers.sec_xbrl.statement import parse_statement, with_own_weights
+from filings.parsers.sec_xbrl.statement import (
+    parse_statement,
+    with_label_roles,
+    with_own_weights,
+)
 
 
 class TestSECXBRLParser:
@@ -1740,3 +1744,78 @@ class TestOwnWeights:
         statement.xbrl.calculation_trees = {}
 
         assert with_own_weights(frame, statement) is frame
+
+
+class TestLabelRoles:
+    """Each undimensioned row takes the label role its filer presented it with."""
+
+    START = "http://www.xbrl.org/2003/role/periodStartLabel"
+    END = "http://www.xbrl.org/2003/role/periodEndLabel"
+    TOTAL = "http://www.xbrl.org/2003/role/totalLabel"
+    CASH = "us-gaap_CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+    CHANGE = "us-gaap_CashPeriodIncreaseDecrease"
+
+    @classmethod
+    def _statement(cls) -> Mock:
+        # Apple's cash flow: the cash balance presented twice under the root,
+        # once opening and once closing; one node holds both references.
+        def node(children=(), roles=(), preferred=None):
+            return Mock(
+                children=list(children),
+                child_preferred_labels=list(roles),
+                preferred_label=preferred,
+            )
+
+        tree = Mock(root_element_ids=["root"], root_element_id="root")
+        tree.all_nodes = {
+            "root": node(
+                [cls.CASH, cls.CHANGE, cls.CASH], [cls.START, cls.TOTAL, cls.END]
+            ),
+            cls.CASH: node(preferred=cls.END),
+            cls.CHANGE: node(preferred=cls.TOTAL),
+        }
+        statement = Mock(canonical_type="CashFlowStatement")
+        statement.xbrl.find_statement.return_value = (
+            [],
+            "role/cf",
+            "CashFlowStatement",
+        )
+        statement.xbrl.presentation_trees = {"role/cf": tree}
+        return statement
+
+    def test_opening_and_closing_balances_keep_their_roles(self):
+        frame = pd.DataFrame(
+            {
+                "concept": [self.CASH, self.CHANGE, self.CASH, self.CASH],
+                "dimension": [False, False, False, True],
+                "2025-09-27 (FY)": [29943.0, 5991.0, 35934.0, 1.0],
+            }
+        )
+
+        result = with_label_roles(frame, self._statement())
+
+        assert result["preferred_label"].tolist() == [
+            "periodStartLabel",
+            "totalLabel",
+            "periodEndLabel",
+            None,
+        ]
+        assert "preferred_label" not in frame.columns
+
+    def test_a_dropped_reference_leaves_the_roles_unknown(self):
+        # The table printed the balance once: which reference it is, the
+        # count cannot say, and a guess would mislabel the closing balance.
+        frame = pd.DataFrame(
+            {"concept": [self.CASH, self.CHANGE], "dimension": [False, False]}
+        )
+
+        result = with_label_roles(frame, self._statement())
+
+        assert result["preferred_label"].tolist() == [None, "totalLabel"]
+
+    def test_no_presentation_role_keeps_the_frame(self):
+        frame = pd.DataFrame({"concept": [self.CASH]})
+        statement = self._statement()
+        statement.xbrl.presentation_trees = {}
+
+        assert with_label_roles(frame, statement) is frame

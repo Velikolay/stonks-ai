@@ -59,12 +59,7 @@ def with_own_weights(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     if frame is None or frame.empty or "weight" not in frame.columns:
         return frame
     try:
-        xbrl = statement.xbrl  # type: ignore[attr-defined]
-        statement_id = (
-            statement.canonical_type or statement.role_or_type  # type: ignore[attr-defined]
-        )
-        _, role, _ = xbrl.find_statement(statement_id)
-        tree = (getattr(xbrl, "calculation_trees", None) or {}).get(role)
+        tree = _statement_tree(statement, "calculation_trees")
     except Exception:
         logger.exception("Could not read the statement's calculation role")
         return frame
@@ -83,6 +78,100 @@ def with_own_weights(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
         own.get(concept, weight)
         for concept, weight in zip(frame["concept"], frame["weight"])
     ]
+    return frame
+
+
+def _statement_tree(statement: object, trees: str) -> Any:
+    """The statement's tree of the kind ``trees`` names on edgartools' XBRL
+    (``calculation_trees``, ``presentation_trees``), or None."""
+    xbrl = statement.xbrl  # type: ignore[attr-defined]
+    statement_id = (
+        statement.canonical_type or statement.role_or_type  # type: ignore[attr-defined]
+    )
+    _, role, _ = xbrl.find_statement(statement_id)
+    return (getattr(xbrl, trees, None) or {}).get(role)
+
+
+def presented_label_roles(tree: Any) -> dict[str, list[Optional[str]]]:
+    """Each concept's label role at every place the tree presents it, in order.
+
+    The role is the presentation arc's ``preferredLabel``, as its local
+    name: a cash flow statement presents its cash balance twice, once as
+    ``periodStartLabel`` and once as ``periodEndLabel``. A node keyed by
+    element holds one role, so a concept presented twice reads each
+    reference's role from its parent's ``child_preferred_labels``, the way
+    edgartools renders the statement.
+    """
+    roles: dict[str, list[Optional[str]]] = {}
+
+    def local(role: Optional[str]) -> Optional[str]:
+        return role.rsplit("/", 1)[-1] if role else None
+
+    def walk(element: str, role: Optional[str], path: frozenset[str]) -> None:
+        node = tree.all_nodes.get(element)
+        if node is None or element in path:
+            return
+        roles.setdefault(element, []).append(local(role))
+        own = node.child_preferred_labels or []
+        for i, child in enumerate(node.children):
+            child_node = tree.all_nodes.get(child)
+            child_role = own[i] if i < len(own) else None
+            if child_role is None and child_node is not None:
+                child_role = child_node.preferred_label
+            walk(child, child_role, path | {element})
+
+    for root in getattr(tree, "root_element_ids", None) or [tree.root_element_id]:
+        node = tree.all_nodes.get(root)
+        walk(root, node.preferred_label if node is not None else None, frozenset())
+    return roles
+
+
+def with_label_roles(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
+    """Give each undimensioned row the label role its filer presented it with.
+
+    edgartools reads the presentation arcs' ``preferredLabel`` to place a
+    cash balance's opening amount under the period it opens, but its table
+    leaves the role out, so the opening and the closing balance arrive as
+    one concept twice in one column. The role, stored as filed in
+    ``preferred_label``, is what tells them apart. A concept's k-th row
+    takes the k-th place the tree presents it at; where the counts differ
+    and its places disagree, its rows get no role.
+    """
+    if frame is None or frame.empty or "concept" not in frame.columns:
+        return frame
+    # A tree we cannot read costs the roles, never the statement.
+    try:
+        tree = _statement_tree(statement, "presentation_trees")
+        presented = presented_label_roles(tree) if tree is not None else {}
+    except Exception:
+        logger.exception("Could not read the statement's presentation roles")
+        return frame
+    if not presented:
+        return frame
+    concepts = frame["concept"].astype(str).str.replace(":", "_", regex=False)
+    dimension = (
+        frame["dimension"] == True  # noqa: E712
+        if "dimension" in frame.columns
+        else pd.Series(False, index=frame.index)
+    )
+    counts = concepts[~dimension].value_counts()
+    seen: dict[str, int] = {}
+    roles: list[Optional[str]] = []
+    for concept, is_dimension in zip(concepts, dimension):
+        places = presented.get(concept, [])
+        if is_dimension or not places:
+            roles.append(None)
+            continue
+        k = seen.get(concept, 0)
+        seen[concept] = k + 1
+        if counts.get(concept, 0) == len(places):
+            roles.append(places[k])
+        elif len(set(places)) == 1:
+            roles.append(places[0])
+        else:
+            roles.append(None)
+    frame = frame.copy()
+    frame["preferred_label"] = roles
     return frame
 
 

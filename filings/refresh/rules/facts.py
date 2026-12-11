@@ -12,6 +12,8 @@ from enum import Enum
 import polars as pl
 
 from ..inputs import CompanyData
+from .openings import is_opening_fact
+from .signs import with_signs_their_filings_add_up
 from .units import is_per_share, is_weighted_average_shares
 
 #: A fact's slot: two facts here that disagree on the value conflict.
@@ -27,6 +29,17 @@ SLOT = (
     "form_type",
     "period",
 )
+
+#: A footnote reference a filer printed after a member's name ("Taiwan (3)",
+#: "Online stores (1)"): NVIDIA's fiscal 2027 10-Qs number their regions so,
+#: and the latest label naming a member renamed every period of it.
+FOOTNOTE_MARK = r"\s*\(\d{1,2}\)\s*$"
+
+
+def without_footnote_mark(label: pl.Expr) -> pl.Expr:
+    """``label`` without a trailing footnote reference."""
+    return label.str.replace(FOOTNOTE_MARK, "")
+
 
 REWRITTEN = ("concept", "weight", "axis", "member", "member_label")
 
@@ -312,16 +325,16 @@ def with_fact_overrides(data: CompanyData, include_clones: bool) -> pl.DataFrame
     (``on_real_slice``), a finer cut beside its own slot is dropped
     (``without_finer_cuts``), and so is a per-share total edgartools summed
     from share classes (``without_summed_per_share``), with the share count
-    summed from classes that earn differently (``without_summed_share_counts``);
-    an override still
+    summed from classes that earn differently (``without_summed_share_counts``).
+    Before all that, an amount a filing tagged with the wrong sign takes the
+    sign its filing's own totals call for (``signs``). An override still
     matches the fact as filed.
     """
     dimensions = data.table("financial_fact_dimensions")
+    raw = with_signs_their_filings_add_up(data.table("financial_facts"))
     facts = without_summed_share_counts(
         without_summed_per_share(
-            without_finer_cuts(
-                on_real_slice(data.table("financial_facts"), dimensions), dimensions
-            )
+            without_finer_cuts(on_real_slice(raw, dimensions), dimensions)
         )
     )
     overridden = data.table("financial_facts_overridden")
@@ -356,11 +369,14 @@ def drop_conflicting(
 ) -> pl.DataFrame:
     """Remove every fact of a slot whose values disagree under ``rule``.
 
-    ``LATEST_FILING`` needs ``filings`` for each fact's filing date.
+    ``LATEST_FILING`` needs ``filings`` for each fact's filing date. An
+    opening balance and the closing one are never one slot, whatever their
+    captions (:func:`.openings.is_opening_fact`).
     """
+    slot = [*SLOT, is_opening_fact()]
     if rule is ConflictRule.ANY_FILING:
         disagrees = pl.col("value").drop_nulls().n_unique() > 1
-        return facts.filter(~disagrees.over(SLOT))
+        return facts.filter(~disagrees.over(slot))
 
     if filings is None:
         raise ValueError("LATEST_FILING needs the filings frame")
@@ -371,4 +387,4 @@ def drop_conflicting(
     )
     latest = pl.col("filing_date") == pl.col("filing_date").max()
     disagrees = pl.col("value").filter(latest).drop_nulls().n_unique() > 1
-    return dated.filter(~disagrees.over(SLOT)).drop("filing_date")
+    return dated.filter(~disagrees.over(slot)).drop("filing_date")

@@ -23,7 +23,12 @@ import polars as pl
 from ..inputs import CompanyData
 from ..io.schemas import DIMENSION_NORMALIZATION
 from ..rules import ordering
-from ..rules.facts import ConflictRule, drop_conflicting, with_fact_overrides
+from ..rules.facts import (
+    ConflictRule,
+    drop_conflicting,
+    with_fact_overrides,
+    without_footnote_mark,
+)
 from ..rules.graph import component_frame
 from ..rules.ids import md5_hex
 
@@ -171,6 +176,10 @@ def member_id() -> pl.Expr:
 def member_groups(base: pl.DataFrame) -> pl.DataFrame:
     """Members that share a name, label or override label, as one group each.
 
+    A member is named without a footnote reference after its label
+    ("Taiwan (3)"); grouping reads the label as filed, so "Other (1)" and
+    "Other (2)" stay two members.
+
     The same label on two axes that overrides sent to different cuts stays
     two members. Each row gets its group and its candidate canonical labels.
     """
@@ -198,9 +207,9 @@ def member_groups(base: pl.DataFrame) -> pl.DataFrame:
     groups = component_frame(base["id"], edges["id"], edges["id_2"], "id", "group_id")
     return base.join(groups, on="id").with_columns(
         pl.coalesce("normalized_axis_label", "axis").alias("canonical_axis"),
-        pl.coalesce("normalized_member_label", "member_label").alias(
-            "canonical_member"
-        ),
+        pl.coalesce(
+            "normalized_member_label", without_footnote_mark(pl.col("member_label"))
+        ).alias("canonical_member"),
         pl.col("period_end").max().over("group_id").alias("group_max_period_end"),
     )
 
@@ -258,9 +267,9 @@ def chainable_facts(facts: pl.DataFrame, grouped: pl.DataFrame) -> pl.DataFrame:
     hit = pl.col("period_end") <= pl.col("group_max_period_end")
     labelled = joined.with_columns(
         pl.coalesce(pl.when(hit).then("g_axis"), "axis").alias("normalized_axis_label"),
-        pl.coalesce(pl.when(hit).then("g_member"), "member_label").alias(
-            "normalized_member_label"
-        ),
+        pl.coalesce(
+            pl.when(hit).then("g_member"), without_footnote_mark(pl.col("member_label"))
+        ).alias("normalized_member_label"),
         (pl.col("value") * pl.col("weight")).alias("normalized_value"),
         (pl.col("comparative_value") * pl.col("weight")).alias(
             "normalized_comparative_value"

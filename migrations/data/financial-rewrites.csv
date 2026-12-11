@@ -12,3 +12,8 @@ company_id,statement,normalized_label,axis,member,period_end,granularity,action,
 5,Income Statement,Diluted EPS,,,2019-12-31,quarterly,delete,
 6,Income Statement,Diluted EPS,,,2019-12-31,quarterly,delete,
 6,Income Statement,Basic EPS,,,2019-12-31,quarterly,delete,
+5,Cash Flow Statement,Purchase of intangible assets,,,2021-12-31,yearly,set,0
+5,Cash Flow Statement,Purchases of digital assets,,,2021-12-31,yearly,set,1500000000
+5,Cash Flow Statement,"Purchases of solar energy systems, net of sales",,,2021-12-31,yearly,set,32000000
+5,Cash Flow Statement,Purchases of digital assets,,,2021-12-31,quarterly,set,0
+5,Cash Flow Statement,"Purchases of solar energy systems, net of sales",,,2021-12-31,quarterly,set,4000000
