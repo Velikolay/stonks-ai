@@ -203,6 +203,15 @@ is not primed after its first answer. Each run prints the tokens it was
 billed for, the share read from the provider's cache and, through
 OpenRouter, the cost. The model name keys the answer cache and is required.
 
+**No reasoning.** Extraction and the verifier run with reasoning off. The
+verifier with effort "low" lost on dev (2026-12-04: production 1,200 right
+and 64 wrong against 1,196 and 68, about four times slower), and its
+reasoning tokens were three quarters of a run's cost when a session's
+settings turned it back on by copying an example. A setting that turns
+reasoning on is refused, and an answer that reports reasoning tokens stops
+the run, unless `KPI_LLM_REASONING=1` names the run an experiment. Score
+such an experiment like any other, with `BASE=` a run without it.
+
 ## Tuning a catalog in rounds
 
 After KPI definitions are added, or when a change moved the scores, work in
