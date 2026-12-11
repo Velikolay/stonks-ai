@@ -39,6 +39,12 @@ async def run(
     printed = 0
     failed: list[str] = []
     try:
+        # A section whose materialized CTE the filter below cannot reach
+        # reads the companies from here (``17``'s row labels).
+        await conn.execute(
+            "SELECT set_config('diagnose.companies', $1, false)",
+            "{" + ",".join(str(c) for c in companies) + "}",
+        )
         for file, title, sql in diagnostic_queries():
             if files and not any(file.startswith(prefix) for prefix in files):
                 continue

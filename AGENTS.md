@@ -1359,7 +1359,11 @@ warning rather than failing the load, so overrides can be written ahead of time.
 `make diagnose COMPANY_IDS=7` runs every section of
 [sql/diagnostics/](sql/diagnostics/) filtered to those companies, without the
 files' `LIMIT`, and prints only the sections that return rows (at most 200
-rows each). `FILES=14,16` restricts it to files by prefix. Use it, not the
+rows each). Its filter wraps each query, so Postgres never applies it
+inside a materialized CTE; such a section reads the companies from the
+session setting `diagnose.companies` the runner sets, an array that is
+unset under plain `psql` and then means every company (`17`'s row labels).
+`FILES=14,16` restricts it to files by prefix. Use it, not the
 plain target: plain `make diagnose` runs each file through `psql` for every
 company, most queries `LIMIT` 50, and on a populated database that first page
 belongs to other filers. Microsoft's negative Q4 FY2023 Other was in `11` all

@@ -72,6 +72,11 @@ WITH printed AS (
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
       AND length(f.row_label) BETWEEN 3 AND 120
+      -- make diagnose's companies (see the runner, filings/refresh/parity/
+      -- diagnose.py): its filter outside the query never reaches a
+      -- materialized CTE. Unset, every company.
+      AND (nullif(current_setting('diagnose.companies', true), '') IS NULL
+           OR f.company_id = ANY(current_setting('diagnose.companies', true)::int[]))
     GROUP BY f.company_id, f.row_label, f.document_id
 ),
 labels AS MATERIALIZED (
@@ -124,6 +129,9 @@ WITH labels AS MATERIALIZED (
     SELECT DISTINCT company_id, btrim(row_label) AS label, column_kind
     FROM docs.document_cells
     WHERE value IS NOT NULL
+      -- make diagnose's companies, as above.
+      AND (nullif(current_setting('diagnose.companies', true), '') IS NULL
+           OR company_id = ANY(current_setting('diagnose.companies', true)::int[]))
 ),
 -- Row patterns are matched against the distinct labels, one mapping at a
 -- time, as above; the cells then join on the label.
