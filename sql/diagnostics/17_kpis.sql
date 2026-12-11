@@ -61,22 +61,24 @@ LIMIT 100;
 -- three documents. The candidates for new rows in kpi-mappings.csv.
 -- One row per label and document first: counting distinct documents over
 -- every cell sorted all 1.5 million of them.
-WITH printed AS (
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py): its filter outside the query
+    -- never reaches a materialized CTE. NULL under plain psql: every company.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+printed AS (
     SELECT
         f.company_id,
         f.row_label,
         f.document_id,
         MIN(f.row_path) AS row_path,
         MIN(f.unit) AS unit
-    FROM docs.document_cells f
+    FROM docs.document_cells f, scope
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
       AND length(f.row_label) BETWEEN 3 AND 120
-      -- make diagnose's companies (see the runner, filings/refresh/parity/
-      -- diagnose.py): its filter outside the query never reaches a
-      -- materialized CTE. Unset, every company.
-      AND (nullif(current_setting('diagnose.companies', true), '') IS NULL
-           OR f.company_id = ANY(current_setting('diagnose.companies', true)::int[]))
+      AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
     GROUP BY f.company_id, f.row_label, f.document_id
 ),
 labels AS MATERIALIZED (
@@ -125,13 +127,17 @@ LIMIT 100;
 -- query repeats the mapping conditions (the column kind it reads, and a
 -- percent KPI taking percent cells only) but not their precedence, so a cell
 -- a bounded or ignore row took out is listed too.
-WITH labels AS MATERIALIZED (
-    SELECT DISTINCT company_id, btrim(row_label) AS label, column_kind
-    FROM docs.document_cells
-    WHERE value IS NOT NULL
-      -- make diagnose's companies, as above.
-      AND (nullif(current_setting('diagnose.companies', true), '') IS NULL
-           OR company_id = ANY(current_setting('diagnose.companies', true)::int[]))
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py): its filter outside the query
+    -- never reaches a materialized CTE. NULL under plain psql: every company.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+labels AS MATERIALIZED (
+    SELECT DISTINCT f.company_id, btrim(f.row_label) AS label, f.column_kind
+    FROM docs.document_cells f, scope
+    WHERE f.value IS NOT NULL
+      AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
 ),
 -- Row patterns are matched against the distinct labels, one mapping at a
 -- time, as above; the cells then join on the label.

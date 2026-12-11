@@ -1360,9 +1360,11 @@ warning rather than failing the load, so overrides can be written ahead of time.
 [sql/diagnostics/](sql/diagnostics/) filtered to those companies, without the
 files' `LIMIT`, and prints only the sections that return rows (at most 200
 rows each). Its filter wraps each query, so Postgres never applies it
-inside a materialized CTE; such a section reads the companies from the
-session setting `diagnose.companies` the runner sets, an array that is
-unset under plain `psql` and then means every company (`17`'s row labels).
+inside a materialized CTE. Such a section reads the companies the runner
+puts in the session setting `diagnose.companies`, once, in a `scope` CTE
+(`nullif(current_setting('diagnose.companies', true), '')::int[]`), and
+filters on `scope.companies IS NULL OR company_id = ANY(scope.companies)`:
+NULL under plain `psql`, every company (`17`'s row labels).
 `FILES=14,16` restricts it to files by prefix. Use it, not the
 plain target: plain `make diagnose` runs each file through `psql` for every
 company, most queries `LIMIT` 50, and on a populated database that first page
