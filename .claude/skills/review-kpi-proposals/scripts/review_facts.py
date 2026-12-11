@@ -1,6 +1,6 @@
 """Bulk review of a company's prose facts (raw.kpi_prose_facts).
 
-The procedure is in ../references/bulk-review.md. Run from the repository
+The procedure is in ../SKILL.md (review-kpi-proposals). Run from the repository
 root with the venv's Python; DATABASE_URL comes from .env.
 
     review_facts.py triage --companies 7,11 --out DIR [--all]
@@ -307,7 +307,12 @@ async def show(fact_id: int, before: int, after: int) -> None:
         f"Q{r['fiscal_quarter']} = {r['value'] if r['value'] is not None else (r['low'], r['high'])}"
     )
     print(f"{r['document_type']} {r['published_date']} {r['source_url']}")
-    at = text.find(quote[:60])
+    # The whole quote first: a company and a segment sentence often open
+    # alike ("Google revenues ...", "Paid Clicks - ..."), and the first 60
+    # characters found the wrong one.
+    at = text.find(quote)
+    if at < 0:
+        at = text.find(quote[:60])
     if at < 0:
         print("QUOTE NOT FOUND verbatim; quote:", quote)
         return

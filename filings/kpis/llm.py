@@ -616,8 +616,35 @@ def _on_another_basis(spec: KpiSpec, sentence: str) -> bool:
     return False
 
 
+#: A sentence that leaves its measure to the one before: "For 2026, we
+#: forecast revenue of $50.7B-$51.7B. This represents 12%-14% year over year
+#: growth (or 11%-13% F/X neutral growth)".
+_REFERS_BACK = re.compile(
+    r"(?:this|that|which)\s+(?:represents|represented|equates|equated|implies|"
+    r"implied|translates|translated|means)\b",
+    re.I,
+)
+
+
+def referred_to(text: str, at: int) -> str:
+    """The sentence before ``at`` when the sentence at ``at`` refers back to
+    it ("This represents ..."), else ""."""
+    lead = len(text) - len(text[at:].lstrip(_LEAD))
+    if not _REFERS_BACK.match(text, lead):
+        return ""
+    before = text[max(0, at - SNIPPET_CHARS) : at].rstrip()
+    # The last sentence end before it, at a line break too: "... free cash
+    # flow.\nFor 2026, we forecast revenue of $50.7B-$51.7B."
+    ends = [m.end() for m in re.finditer(r"[.?!][\"”’)]?\s+", before[:-1])]
+    return before[ends[-1] if ends else 0 :].strip()
+
+
 def names_kpi(
-    spec: KpiSpec, sentence: str, section: str = "", currency: str = ""
+    spec: KpiSpec,
+    sentence: str,
+    section: str = "",
+    currency: str = "",
+    before: str = "",
 ) -> bool:
     """The sentence names the KPI, read in its section.
 
@@ -630,6 +657,10 @@ def names_kpi(
     pattern: an adjective is about the line it stands before, and near
     another line it is mostly not about that one ("Adjusted net income of
     $243 million, with $0.18 EPS").
+
+    ``before`` is the sentence a "This represents ..." sentence refers back
+    to (:func:`referred_to`): a KPI it does not name alone is named by the
+    two read as one clause.
     """
     if spec.matches(sentence):
         return True
@@ -653,7 +684,15 @@ def names_kpi(
         # otherwise noted", "Revenue was $3.2 billion, down 15%" names the
         # constant-currency rate.
         return True
-    return bool(spec.twin) and _on_another_basis(spec, sentence)
+    if bool(spec.twin) and _on_another_basis(spec, sentence):
+        return True
+    if before and not names_kpi(spec, before, section, currency):
+        # "This represents 15%-16% growth, or 16%-17% on a F/X neutral
+        # basis" names revenue growth through the sentence before it, which
+        # does not name the KPI alone: read the two as one clause.
+        joined = f"{before.rstrip().rstrip('.')}, {sentence}"
+        return names_kpi(spec, joined, section, currency)
+    return False
 
 
 #: A month name just before a number: the number is a date's day or year
@@ -957,11 +996,12 @@ def snippets(
             )
             section = section_basis(text, a)
             currency = preface_basis(text, a)
+            before = referred_to(text, a)
             of_segment = bool(segments) and names_segment(f"{heading} {body}", segments)
             named = tuple(
                 spec.kpi
                 for spec in kpis
-                if names_kpi(spec, body, section, currency)
+                if names_kpi(spec, body, section, currency, before)
                 and (ahead or of_segment or spec.kpi not in forward_only)
             )
             if not named:

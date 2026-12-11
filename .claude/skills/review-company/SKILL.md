@@ -56,7 +56,8 @@ fixing anything:
 | `00`: an open issue a reader reported, by its `area` (below) | `fix-statements` for `statement`, `fix-segments` for `segment`, `fix-kpis` for `kpi` |
 | `01`–`12`: coverage, unmapped concepts, duplicates, gaps, rollups, orphans, signs, quarters vs 10-K, conflicts, unlinked series, anomalies, Balance Sheet | `fix-statements` |
 | `13`–`16`, and chart-audit's axes that do not add up and its breaks | `fix-segments` |
-| `17`, KPI tables, and proposed KPI rows to review | `fix-kpis` (all of a company's facts at once: its `references/bulk-review.md`) |
+| `17`, KPI tables and mappings | `fix-kpis` |
+| Proposed KPI rows to review (`raw.kpi_prose_facts` with no decision) | `review-kpi-proposals` |
 | Extraction precision or recall, `make kpi-eval` | `improve-kpi-extraction` |
 | A raw fact that is right but normalized wrong in a way no override can express; a fact in the filing's XBRL that is missing from `financial_facts`; one override that behaves differently for two companies | `debug-pipeline-code` |
 

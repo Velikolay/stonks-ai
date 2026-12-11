@@ -1,6 +1,6 @@
 ---
 name: fix-kpis
-description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources) and taking it to high precision and recall, mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and reviewing proposed rows from the model. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-manual-facts.csv, reviewing the model's facts in raw.kpi_prose_facts, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
+description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources) and taking it to high precision and recall, mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and manual facts. Deciding the model's proposed facts is the review-kpi-proposals skill. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-manual-facts.csv, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
 ---
 
 # Fix KPIs
@@ -57,7 +57,7 @@ Work `17`'s sections in this order, since each one's fix changes the next
 6. **KPI prints that disagree** and **One KPI quarter off beside its
    neighbours**: a restatement (explain it, naming both documents) or a
    wrong placement or scale.
-7. **Extracted facts awaiting review**: review them (below). **Guidance with
+7. **Extracted facts awaiting review**: decide them with `review-kpi-proposals`. **Guidance with
    no result** usually means the result's period hasn't been extracted yet.
 
 ## Mapping a KPI
@@ -103,32 +103,33 @@ Before writing a mapping, check [references/casebook.md](references/casebook.md)
 many KPI tables cannot be mapped yet for a parser or schema reason, and
 the casebook says which.
 
-## Reviewing proposed rows
+## Proposed rows and manual facts
 
-To review all of a company's facts at once (after onboarding's
-`kpi-propose`, after a change re-proposed them, or when asked to review a
-company's KPI pages), follow
-[references/bulk-review.md](references/bulk-review.md): re-propose,
-triage every fact against tables, statements and other documents
-(`scripts/review_facts.py`), group the claims, review them in parallel with
-a shared brief, apply, file a data issue for every problem, fix at the
-extractor first, then find the data gaps and score the whole system. What
-follows is how one fact is judged, which that procedure applies at scale.
-
-The model's facts are in `raw.kpi_prose_facts`, never edited. A fact is
-proposed until `review.kpi_fact_decisions` holds its decision; nothing
-rebuilds either table, so back them up with `make review-backup
-DEST=<dir>`. Review one by opening its `source_url` and finding its quote,
-then accept or reject it (`POST /admin/kpi-review/decide?ticker=<T>` with
-`{"ids": [...], "status": "rejected", "reason": "part"}`). Give a
-rejection its reason, from the error names `kpi-eval` prints (`part`,
-`other basis`, `period`, `second value`, `another kpi`, `kind`, `sign`,
-`not a fact`): counted, they say what to fix in the extraction next. Never
-accept a row whose quote you did not find.
+Deciding the model's facts, one or thousands, is the
+[review-kpi-proposals](../review-kpi-proposals/SKILL.md) skill: re-propose
+with current code, triage every fact against tables, statements and other
+documents, review grouped claims in parallel with a shared brief, apply,
+file a data issue for every problem, fix at the extractor, then find the
+data gaps. The model's facts are in `raw.kpi_prose_facts`, never edited; a
+fact is proposed until `review.kpi_fact_decisions` holds its decision, and
+nothing rebuilds either table, so back them up with `make review-backup
+DEST=<dir>`.
 
 A figure no run can find (a number read off a chart, one stated only in a
 footnote) goes in `migrations/data/kpi-manual-facts.csv` with its source
-and quote, and `make overrides-load`; every row there is used. After a
+and quote, and `make overrides-load`; every row there is used. A manual
+row is a gap in the extractor until shown otherwise: label its document
+into `dev` and try a general fix (`improve-kpi-extraction`) first, and
+delete the row once the extractor finds the fact.
+`scripts/manual_facts_audit.py` says for every row whether its sentence is
+shown to the model (`--offline`, free) and whether the production path
+finds it, drops it or skips it. On 2026-12-11 it showed 58 of 128 rows
+found by then (Alphabet's employees and Gemini milestones, NVIDIA's
+revenue guidance, Netflix's hours viewed) and two fixes for the rest. Rows that stay are
+those no general rule can reach: boilerplate read by `method` `pattern`
+onto an axis the model cannot write (Alphabet's paid clicks on
+`Property`), and figures whose basis only another document gives
+(Walmart's transcripts saying "EPS" for adjusted EPS). After a
 change to the prompt or the checks, `make kpi-propose REPLACE=1` replaces
 the undecided proposals of its scope instead of adding the new run's
 beside them; decided facts stay either way.

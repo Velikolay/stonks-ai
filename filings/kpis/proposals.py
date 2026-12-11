@@ -531,7 +531,9 @@ def _sentence_problem(
     if proposal.kind == "actual" and clauses.bare_row(proposal.quote):
         return "quote is a table's row"
     where = clauses.setting(full_text, proposal.quote)
-    if not llm.names_kpi(spec, proposal.quote, where.section, where.currency):
+    at = full_text.find(proposal.quote)
+    before = llm.referred_to(full_text, at) if at > 0 else ""
+    if not llm.names_kpi(spec, proposal.quote, where.section, where.currency, before):
         return f"quote does not name the KPI ({spec.pattern})"
     if not spec.holds(proposal.fiscal_year):
         return (
