@@ -33,6 +33,8 @@ from filings.refresh.stages.quarterly.ytd import (
     Amount,
     CashFlowsFiled,
     Opening,
+    annual_openings,
+    cash_flows_filed,
     opening_comparative,
     reduce_series,
 )
@@ -216,6 +218,168 @@ def test_a_cash_flow_line_still_drops_without_proof_it_was_zero() -> None:
         filed, series=(1, "Cash Flow Statement", "Proceeds from debt", "Segment", "A")
     )
     assert dropped(filed, series=SERIES)
+
+
+def test_a_total_retagged_between_10qs_is_found_by_its_label() -> None:
+    # Apple's fiscal 2014: the first 10-Q tags its financing total
+    # NetCashProvidedByUsedInFinancingActivities, the third
+    # ...ContinuingOperations, and prints the May 2014 bond issue, 11,960
+    # million for nine months, as the quarter's.
+    continuing = FINANCING + "ContinuingOperations"
+    balanced = frozenset(
+        {(Q1, FINANCING), (Q1, "Financing"), (Q2, FINANCING), (Q2, "Financing")}
+    )
+    filed = CashFlowsFiled({2023: frozenset({Q1, Q2})}, frozenset(), balanced)
+    by_label = [
+        cash_amount(0, Q3, 11960, parent_concept=continuing, parent_label="Financing")
+    ]
+    assert [r.value for r in reduce_series(by_label, cash_flows=filed)] == [D(11960)]
+    by_concept_alone = [cash_amount(0, Q3, 11960, parent_concept=continuing)]
+    assert next(iter(reduce_series(by_concept_alone, cash_flows=filed))).drop_ytd
+
+
+def test_a_10k_line_the_three_10qs_left_out_had_nine_months_of_zero() -> None:
+    # Microsoft's fiscal 2015: no asset impairments in its three 10-Qs, 7,498
+    # million in the 10-K (the Nokia write-down), all of it the fourth
+    # quarter's.
+    balanced = frozenset({(Q1, FINANCING), (Q2, FINANCING), (Q3, FINANCING)})
+    three = CashFlowsFiled({2023: frozenset({Q1, Q2, Q3})}, frozenset(), balanced)
+    # The 10-K's year as the reduction reads a 10-Q's year to date.
+    year = cash_amount(0, Q1, 7498, period_end=FY, fiscal_quarter=4)
+    assert three.opening(year) == D(0)
+    # A 10-Q missing, or one that printed the line, says nothing.
+    two = CashFlowsFiled({2023: frozenset({Q1, Q2})}, frozenset(), balanced)
+    assert two.opening(year) is None
+    printed = CashFlowsFiled(three.filed, frozenset({(Q2, DEBT)}), balanced)
+    assert printed.opening(year) is None
+    # Next year's 10-Qs reprint the line's first nine months, by concept or
+    # by label: the 10-Qs folded it into another line (Tesla's 2024 loss on
+    # digital assets), and the 10-K's year is not the fourth quarter's.
+    for name in (DEBT, "Proceeds from debt"):
+        reprinted = CashFlowsFiled(
+            three.filed, frozenset(), balanced, reprinted=frozenset({(Q3, name)})
+        )
+        assert reprinted.opening(year) is None
+    # A later filing's reprint of another period says nothing.
+    elsewhere = CashFlowsFiled(
+        three.filed, frozenset(), balanced, reprinted=frozenset({(FY, DEBT)})
+    )
+    assert elsewhere.opening(year) == D(0)
+
+
+def test_annual_openings_key_the_10k_line_by_its_member_year() -> None:
+    balanced = frozenset({(Q1, FINANCING), (Q2, FINANCING), (Q3, FINANCING)})
+    filed = CashFlowsFiled({2023: frozenset({Q1, Q2, Q3})}, frozenset(), balanced)
+    annual = pl.DataFrame(
+        {
+            "company_id": [1, 1],
+            "statement": ["Cash Flow Statement"] * 2,
+            "normalized_label": ["Proceeds from debt", "Proceeds from debt"],
+            "axis": ["", "Segment"],
+            "member": ["", "A"],
+            "fiscal_tag": [40, 40],
+            "period_end": [FY, FY],
+            "period": ["YTD", "YTD"],
+            "value": [D(7498), D(7498)],
+            "fiscal_quarter": [4, 4],
+            "filing_id": [40, 40],
+            "comparative_value": [None, None],
+            "concept": [DEBT, DEBT],
+            "fiscal_year": [2023, 2023],
+            "parent_id": [9, 9],
+            "is_abstract": [False, False],
+        },
+        schema_overrides={
+            "value": pl.Decimal(38, 4),
+            "comparative_value": pl.Decimal(38, 4),
+        },
+    )
+    normalized = pl.DataFrame(
+        {"id": [9], "concept": [FINANCING], "normalized_label": ["Financing"]}
+    )
+    # The member says nothing: a note tags it now and then.
+    assert annual_openings(annual, normalized, filed) == {
+        (1, "Cash Flow Statement", "Proceeds from debt", "", "", 40): D(0)
+    }
+
+
+Q1_NEXT = date(2024, 3, 31)
+
+
+def _cf_fact(
+    id: int,
+    filing: int,
+    end: date,
+    concept: str,
+    label: str,
+    value: int,
+    parent: Optional[int] = None,
+    comparative: Optional[tuple[date, int]] = None,
+) -> dict[str, object]:
+    return dict(
+        id=id,
+        filing_id=filing,
+        period_end=end,
+        concept=concept,
+        normalized_label=label,
+        value=D(value),
+        parent_id=parent,
+        weight=1.0,
+        statement="Cash Flow Statement",
+        axis="",
+        is_abstract=False,
+        period="YTD",
+        comparative_value=None if comparative is None else D(comparative[1]),
+        comparative_period_end=None if comparative is None else comparative[0],
+    )
+
+
+def test_cash_flows_filed_reads_the_10k_sections_but_counts_10qs_alone() -> None:
+    facts = [
+        _cf_fact(1, 10, Q1, FINANCING, "Financing", -5),
+        _cf_fact(2, 10, Q1, "us-gaap:PaymentsOfDividends", "Dividends", -5, 1),
+        _cf_fact(3, 40, FY, FINANCING + "ContinuingOperations", "Financing", 7480),
+        _cf_fact(4, 40, FY, "us-gaap:PaymentsOfDividends", "Dividends", -20, 3),
+        _cf_fact(5, 40, FY, DEBT, "Proceeds from debt", 7500, 3),
+        # Next year's first 10-Q reprints the first quarter's dividends, and
+        # a line at zero, which says nothing.
+        _cf_fact(
+            6,
+            50,
+            Q1_NEXT,
+            "us-gaap:PaymentsOfDividends",
+            "Dividends",
+            -6,
+            None,
+            (Q1, -5),
+        ),
+        _cf_fact(7, 50, Q1_NEXT, DEBT, "Proceeds from debt", 10, None, (Q1, 0)),
+    ]
+    normalized = pl.DataFrame(
+        facts,
+        schema_overrides={
+            "value": pl.Decimal(38, 4),
+            "comparative_value": pl.Decimal(38, 4),
+        },
+    )
+    tags = pl.DataFrame(
+        {
+            "id": [10, 40, 50],
+            "fiscal_quarter": [1, 4, 1],
+            "fiscal_period_end": [Q1, FY, Q1_NEXT],
+            "fiscal_year": [2023, 2023, 2024],
+        }
+    )
+    filed = cash_flows_filed(normalized, tags)
+    assert filed.filed == {2023: frozenset({Q1}), 2024: frozenset({Q1_NEXT})}
+    assert filed.reprinted == {
+        (Q1, "us-gaap:PaymentsOfDividends"),
+        (Q1, "Dividends"),
+    }
+    assert {(Q1, FINANCING), (Q1, "Financing")} <= filed.balanced
+    dividends = ("us-gaap:PaymentsOfDividends", "Dividends")
+    assert dividends in filed.sections[(FY, "Financing")]
+    assert filed._carried_on(Q1, FY, "Financing")
 
 
 def test_share_counts_are_never_differenced() -> None:

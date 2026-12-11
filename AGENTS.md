@@ -752,15 +752,31 @@ an undimensioned line that opens its year at the second or third 10-Q is
 that quarter: Apple's 10-Qs print no debt issuance until the third quarter
 of fiscal 2023, whose nine months of 5,228 million are Q3, and Q4 is the
 10-K less them, 0 (`CashFlowsFiled` in
-[ytd.py](filings/refresh/stages/quarterly/ytd.py)). Only where every
-earlier quarter of the year has a stored 10-Q whose cash flow statement
-left the line out, by concept and by label, duplicates included; whose
-total over the line adds up to its stored lines within their rounding
-(Walmart's fiscal 2019 second-quarter 10-Q tags its 15,851 million bond
-issue, which the parser never stored); and whose lines under that total
-all reappear in the later 10-Q, by concept or label (Moody's 2026
-divestitures, 200 under one caption in the second quarter and another in
-the third). Otherwise the YTD is dropped as before. A continuing
+[ytd.py](filings/refresh/stages/quarterly/ytd.py)). A line that opens its
+year in the 10-K had nine months of zero, and its Q4 is the year
+(`annual_openings`): Microsoft's fiscal 2015 10-Qs print no asset
+impairments, and the 10-K's 7,498 million, the Nokia write-down, are the
+fourth quarter's. Only where every earlier quarter of the year has a
+stored 10-Q whose cash flow statement left the line out, by concept and
+by label, duplicates included; whose total over the line adds up to its
+stored lines within their rounding (Walmart's fiscal 2019 second-quarter
+10-Q tags its 15,851 million bond issue, which the parser never stored);
+and whose lines under that total all reappear in the later 10-Q or the
+10-K, by concept or label (Moody's 2026 divestitures, 200 under one
+caption in the second quarter and another in the third). The total is
+found by its concept or its label, since filers retag it: Apple's first
+fiscal 2014 10-Q tags its financing total
+`NetCashProvidedByUsedInFinancingActivities` and the third
+`...ContinuingOperations`, which prints the May 2014 bond issue, 11,960
+million, as the third quarter's. And no later filing may reprint the
+line, by concept or label, at an amount other than zero for one of those
+earlier quarters: the 10-Qs then folded it into another line, and the
+year to date is not the quarter's. Tesla's 2024 10-Qs print no loss on
+digital assets and its 10-K 589 million, which its 2025 10-Qs reprint
+partly in 2024's first nine months; 27 of the 92 10-K-only lines next
+year's 10-Qs reprint were such folds. Otherwise the YTD is dropped, and the
+10-K line gets no Q4, as before. The quarters before such a line opens
+stay empty, not zero rows, so `04` and `08` list its years. A continuing
 operations line (`...ContinuingOperations`) that opens its year at a later
 10-Q opens at the whole line's year to date in the 10-Q before, where the
 earlier 10-Qs printed the whole line and not the continuing one, and
