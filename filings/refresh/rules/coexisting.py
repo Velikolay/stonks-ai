@@ -60,10 +60,14 @@ YEAR_TO_DATE = timedelta(days=330)
 #: Forms whose period end closes a fiscal year.
 ANNUAL = r"^(10-K|20-F|40-F)"
 
-#: Statements whose side-by-side lines are kept apart. The cash flow
-#: statement prints each line once; elsewhere a filer repeats captions on
-#: purpose (comprehensive income's "Income tax effect" per component), and
-#: separating them is a decision of its own.
+#: Statements whose side-by-side lines are kept apart even under one
+#: caption. The cash flow statement prints each line once; elsewhere a filer
+#: repeats captions on purpose (comprehensive income's "Income tax effect"
+#: per component), so two lines there are kept apart only where the filing
+#: captions them apart and overrides name at most one of them
+#: (:func:`collisions`): Moody's comprehensive income prints the
+#: amortization of its pension losses beside the net actuarial losses of
+#: the year, which chaining gave one label.
 STATEMENTS = frozenset({"Cash Flow Statement"})
 
 #: Statements whose balances alone are kept apart. A statement of equity
@@ -127,28 +131,68 @@ def _words(concept: str) -> str:
 
 
 def lines_printed(facts: pl.DataFrame) -> pl.DataFrame:
-    """The undimensioned facts of :data:`STATEMENTS` with a value, and the
-    closing balances of :data:`BALANCES`."""
-    kept = pl.col("statement").is_in(list(STATEMENTS)) | (
+    """The undimensioned facts with a value, each with ``any_caption``:
+    whether two of them under one caption are two lines (every fact of
+    :data:`STATEMENTS`, the closing balances of :data:`BALANCES`) or only
+    two under captions of their own. Opening balances never reach here
+    (:func:`...stages.facts_normalized.resolve.with_opening_balances`)."""
+    any_caption = pl.col("statement").is_in(list(STATEMENTS)) | (
         pl.col("statement").is_in(list(BALANCES)) & closes_period()
     )
     return facts.filter(
-        kept
-        & (pl.col("axis").fill_null("") == "")
+        (pl.col("axis").fill_null("") == "")
         & pl.col("value").is_not_null()
         & ~pl.col("is_abstract").fill_null(False)
+    ).with_columns(any_caption.alias("any_caption"))
+
+
+def _caption_key(label: pl.Expr) -> pl.Expr:
+    """:func:`caption`, case folded, as an expression."""
+    return (
+        label.fill_null("")
+        .str.to_lowercase()
+        .str.replace(NOTE_REFERENCE.pattern, "")
+        .str.strip_chars()
     )
 
 
 def collisions(labelled: pl.DataFrame) -> dict[tuple[str, str], list[frozenset[str]]]:
-    """``(statement, label)`` to each set of concepts one filing prints apart under it."""
+    """``(statement, label)`` to each set of concepts one filing prints apart under it.
+
+    Outside :data:`STATEMENTS` and the balances of :data:`BALANCES` a set
+    counts only where each concept carries a caption of its own in that
+    filing, since one caption printed twice there is a filer's choice, and
+    where overrides name at most one of them. An override, the company's or
+    a global one, names one line by every concept it lists, and which of two
+    a filer prints side by side is the line is that row's decision: Tesla
+    tags total revenues as ``Revenues`` and, from 2019, its revenue from
+    contracts as ``RevenueFromContractWithCustomerExcludingAssessedTax``,
+    which alone carries its revenue after mid-2023.
+    """
     clashing = (
         labelled.group_by("statement", "filing_id", "period_end", "period", "shown")
         .agg(
             pl.col("concept").unique().alias("concepts"),
             pl.col("value").n_unique().alias("values"),
+            _caption_key(pl.col("label")).n_unique().alias("captions"),
+            pl.struct(_caption_key(pl.col("label")), "concept")
+            .n_unique()
+            .alias("owned"),
+            pl.col("concept").filter(pl.col("tier") < 2).n_unique().alias("named"),
+            pl.col("any_caption").all(),
         )
-        .filter((pl.col("concepts").list.len() > 1) & (pl.col("values") > 1))
+        .filter(
+            (pl.col("concepts").list.len() > 1)
+            & (pl.col("values") > 1)
+            & (
+                pl.col("any_caption")
+                | (
+                    # No caption printed for two of them.
+                    (pl.col("owned") == pl.col("captions"))
+                    & (pl.col("named") < 2)
+                )
+            )
+        )
     )
     found: dict[tuple[str, str], set[frozenset[str]]] = {}
     for statement, label, concepts in clashing.select(

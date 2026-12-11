@@ -21,6 +21,7 @@ from filings.refresh.stages.quarterly.q4 import (
 )
 from filings.refresh.stages.quarterly.restatement import (
     YearBasis,
+    in_whole_sections,
     moved_years,
     reprint_adds_up,
 )
@@ -343,6 +344,128 @@ def test_a_year_with_prior_quarters_moves_only_when_it_can_follow() -> None:
     assert moved_years([partial]) == []
     partial.next_annual = D(1000)
     assert moved_years([partial]) == [partial]
+
+
+def cash_year(label: str, own: int, comparative: int) -> YearBasis:
+    return year(
+        label,
+        1000,
+        own,
+        comparative,
+        line=(1, "Cash Flow Statement", label),
+        next_annual=D(1000),
+        by_ytd=True,
+    )
+
+
+INVESTING = "Investing Cash Flow"
+
+
+def parents_of(*labels: str, weight: int = 1) -> dict[tuple, tuple[str, D]]:
+    return {
+        (1, "Cash Flow Statement", label, 10): (INVESTING, D(weight))
+        for label in labels
+    }
+
+
+def test_a_line_moves_only_with_its_section() -> None:
+    # Meta's 2022 10-Qs folded 2021's non-marketable equity payments (46)
+    # into other investing; the payments line printed no reprint and
+    # investing activities stayed as filed, so other investing stays too.
+    other = cash_year("Other investing", 160, 206)
+    total = cash_year(INVESTING, -13399, -13399)
+    assert (
+        in_whole_sections([other], [other, total], parents_of("Other investing")) == []
+    )
+
+
+def test_a_reclassification_moves_whole() -> None:
+    # NVIDIA's 2022 payables and accrued liabilities, -89 and +89.
+    payables = cash_year("Accounts payable", 500, 411)
+    accrued = cash_year("Accrued liabilities", 300, 389)
+    total = cash_year(INVESTING, 2000, 2000)
+    moved = in_whole_sections(
+        [payables, accrued],
+        [payables, accrued, total],
+        parents_of("Accounts payable", "Accrued liabilities"),
+    )
+    assert moved == [payables, accrued]
+
+
+def test_a_line_that_subtracts_moves_its_section_the_other_way() -> None:
+    # Alphabet's 2023: the 2024 10-Qs reprinted depreciation 500 lower and
+    # other items (subtracted) 500 lower in value, and operating cash flow
+    # unchanged.
+    depreciation = cash_year("Depreciation", 3671, 3171)
+    other = cash_year("Other items", 262, -238)
+    total = cash_year(INVESTING, 2000, 2000)
+    parents = {
+        **parents_of("Depreciation"),
+        **parents_of("Other items", weight=-1),
+    }
+    moved = in_whole_sections(
+        [depreciation, other], [depreciation, other, total], parents
+    )
+    assert moved == [depreciation, other]
+
+
+def test_lines_follow_a_total_next_year_restated() -> None:
+    # S&P Global's 2012: next year's 10-Qs restated operating cash flow
+    # without McGraw-Hill Education, and its lines by other amounts than
+    # the total; the year stands on that basis, so its lines follow.
+    capex = cash_year("Capital spending", 198, 175)
+    total = cash_year(INVESTING, -200, -150)
+    moved = in_whole_sections(
+        [capex, total], [capex, total], parents_of("Capital spending")
+    )
+    assert moved == [capex, total]
+    # The total is itself a line of net change in cash, which next year
+    # reprinted unchanged: the business moved to a discontinued line the
+    # year's own 10-Qs never printed. The total still moves.
+    net = cash_year("Net change", 500, 500)
+    parents = {
+        **parents_of("Capital spending"),
+        (1, "Cash Flow Statement", INVESTING, 10): ("Net change", D(1)),
+    }
+    assert in_whole_sections([capex, total], [capex, total, net], parents) == [
+        capex,
+        total,
+    ]
+
+
+def test_a_reprint_that_puts_a_sign_right_is_no_move_between_lines() -> None:
+    # Netflix's 2011 content additions: -1,344 filed, 1,344 reprinted.
+    content = cash_year("Additions to content", -1344, 1344)
+    total = cash_year(INVESTING, -2000, -2000)
+    moved = in_whole_sections(
+        [content], [content, total], parents_of("Additions to content")
+    )
+    assert moved == [content]
+
+
+def test_a_subtotal_counts_toward_its_section() -> None:
+    # 46 moves from a line into a subtotal beside it; the total stays.
+    subtotal = cash_year("Securities, net", 100, 146)
+    leaf = cash_year("Other investing", 60, 14)
+    total = cash_year(INVESTING, 2000, 2000)
+    parents = {
+        **parents_of("Securities, net", "Other investing"),
+        (1, "Cash Flow Statement", "Sales of securities", 10): (
+            "Securities, net",
+            D(1),
+        ),
+    }
+    moved = in_whole_sections([subtotal, leaf], [subtotal, leaf, total], parents)
+    assert moved == [subtotal, leaf]
+
+
+def test_an_income_line_or_an_unreprinted_total_is_not_checked() -> None:
+    revenue = year("Revenue", 1000, 1100, 700)
+    other = cash_year("Other investing", 160, 206)
+    moved = in_whole_sections(
+        [revenue, other], [revenue, other], parents_of("Other investing")
+    )
+    assert moved == [revenue, other]
 
 
 def test_comparatives_that_reverse_the_year_do_not_move_it() -> None:

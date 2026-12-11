@@ -377,6 +377,109 @@ def moved_years(years: Iterable[YearBasis]) -> list[YearBasis]:
     ]
 
 
+def in_whole_sections(
+    moved: Sequence[YearBasis],
+    reprinted: Sequence[YearBasis],
+    parents: dict[tuple, tuple[str, Decimal]],
+) -> list[YearBasis]:
+    """``moved`` without the cash flow years that would split a section
+    next year's 10-Qs left as it was.
+
+    Next year's 10-Qs can move an amount from one line to another, leaving
+    the section's total as it was: Meta's 2022 10-Qs folded 2021's
+    payments for non-marketable equity investments, 46 million in the
+    third quarter, into other investing activities. Other investing could
+    follow the reprint, but the payments line printed no reprint and stayed
+    as filed, so the quarter counted the 46 million twice and investing
+    activities no longer added up. Where next year reprinted a section's
+    total unchanged, its lines move only where, each by its weight under the
+    total, they leave it unchanged too: a reclassification moves whole
+    (NVIDIA's 2022 payables and accrued liabilities, -89 and +89 million)
+    or not at all. A subtotal's change counts toward its section, but it
+    moves on its own terms, as does a line whose reprint only puts its sign
+    right (Netflix's 2011 content additions). A total next year restated
+    moves its year on its own terms, and its lines with it: S&P Global's 2012 10-K left out McGraw-Hill
+    Education, so the year stands on the comparatives' basis, and lines held
+    as filed would make the fourth quarter the restated year less nine
+    months filed on the old one. ``parents`` names each line-year's parent
+    line and the line's weight under it; a line without one, or whose parent
+    next year did not reprint, is not checked.
+    """
+    totals = {(*y.line, y.fiscal_tag): y for y in reprinted if y.by_ytd}
+    sums = {(*key[:2], parent, key[3]) for key, (parent, _) in parents.items()}
+    sections: dict[tuple, list[tuple[YearBasis, Decimal]]] = {}
+    for y in moved:
+        own = (*y.line, y.fiscal_tag)
+        if not y.by_ytd or own not in parents or _sign_only(y):
+            continue
+        parent, weight = parents[own]
+        key = (*y.line[:2], parent, y.fiscal_tag)
+        if key in totals:
+            sections.setdefault(key, []).append((y, weight))
+
+    held: set[int] = set()
+    for key, lines in sections.items():
+        total = totals[key]
+        allowance = max(total.tolerance, total.rounding)
+        if abs(total.comparative - total.own) > allowance:
+            continue
+        moved_by = sum((w * (y.comparative - y.own) for y, w in lines), Decimal(0))
+        if abs(moved_by) > allowance + sum((y.rounding for y, _ in lines), Decimal(0)):
+            # A subtotal counts toward its section and moves on its own terms.
+            held.update(id(y) for y, _ in lines if (*y.line, y.fiscal_tag) not in sums)
+    return [y for y in moved if id(y) not in held]
+
+
+def _sign_only(y: YearBasis) -> bool:
+    """Next year reprinted the nine months at the other sign: a tag's sign
+    put right (:func:`ytd_years`), not an amount moved between lines."""
+    return abs(y.comparative + y.own) <= max(y.tolerance, y.rounding)
+
+
+def line_parents(
+    normalized: pl.DataFrame, tags: pl.DataFrame
+) -> dict[tuple, tuple[str, Decimal]]:
+    """Each undimensioned cash flow line's parent line in each fiscal year,
+    with the line's weight under it.
+
+    The parent the year's own 10-Qs and 10-K put it under most often, the
+    latest filing on a tie.
+    """
+    lines = normalized.filter(
+        _cash_flow_lines() & ~pl.col("is_duplicate") & pl.col("parent_id").is_not_null()
+    )
+    parents = normalized.select(
+        pl.col("id").alias("parent_id"), pl.col("normalized_label").alias("_parent")
+    )
+    years = tags.select(pl.col("id").alias("filing_id"), "fiscal_tag").filter(
+        pl.col("fiscal_tag").is_not_null()
+    )
+    counted = (
+        lines.join(parents, on="parent_id")
+        .join(years, on="filing_id")
+        .group_by(*LINE, "fiscal_tag", "_parent")
+        .agg(
+            pl.len().alias("_n"),
+            pl.col("filing_id").max().alias("_latest"),
+            pl.col("weight").sort_by("filing_id").drop_nulls().last().alias("_weight"),
+        )
+    )
+    chosen = ordering.distinct_on(
+        counted,
+        [*LINE, "fiscal_tag"],
+        [ordering.desc("_n"), ordering.desc("_latest"), ordering.asc("_parent")],
+    )
+    return {
+        (company_id, statement, label, fiscal_tag): (
+            parent,
+            Decimal(1) if weight is None else Decimal(weight),
+        )
+        for company_id, statement, label, fiscal_tag, parent, weight in chosen.select(
+            *LINE, "fiscal_tag", "_parent", "_weight"
+        ).iter_rows()
+    }
+
+
 # --- Frames in and out -------------------------------------------------------
 
 

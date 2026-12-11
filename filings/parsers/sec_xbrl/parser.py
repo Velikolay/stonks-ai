@@ -17,6 +17,7 @@ from .statement import (
     parse_statement,
     statement_frame,
     with_label_roles,
+    with_own_labels,
     with_own_weights,
 )
 
@@ -127,6 +128,7 @@ class SECXBRLParser:
             # Our rule, applied to the cached edgartools table, not stored in it.
             frame = with_own_weights(frame, statement)
             frame = with_label_roles(frame, statement)
+            frame = with_own_labels(frame, statement)
         except Exception:
             logger.exception("Could not read %s for %s", spec.name, accession)
             return []

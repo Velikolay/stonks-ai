@@ -3,8 +3,9 @@
 -- Normalization keeps the latest filing in the group and drops the earlier
 -- facts. A group whose latest filing still reports two values is dropped
 -- entirely. A quarter and its year-to-date total share a date and are not a
--- conflict, because period is part of the group. Nothing downstream reports
--- which value won, so check it here.
+-- conflict, because period is part of the group, and neither are an opening
+-- and a closing balance under one caption (opening). Nothing downstream
+-- reports which value won, so check it here.
 
 \echo '--- Fact groups where filings report conflicting values ---'
 WITH base AS (
@@ -21,7 +22,9 @@ WITH base AS (
         ff.form_type,
         ff.period,
         ff.filing_id,
-        ff.value
+        ff.value,
+        COALESCE(ff.preferred_label, '') IN ('periodStartLabel', 'negatedPeriodStartLabel')
+            AS opening
     FROM raw.financial_facts ff
     LEFT JOIN derived.financial_facts_overridden ffo
         ON ffo.id = ff.id
@@ -38,6 +41,7 @@ SELECT
     period_end,
     form_type,
     period,
+    opening,
     COUNT(*) AS facts,
     COUNT(DISTINCT value) AS distinct_values,
     array_agg(DISTINCT value) AS values,
@@ -53,7 +57,8 @@ GROUP BY
     member_label,
     period_end,
     form_type,
-    period
+    period,
+    opening
 HAVING COUNT(DISTINCT value) > 1
 ORDER BY distinct_values DESC, company_id, statement, concept
 LIMIT 50;

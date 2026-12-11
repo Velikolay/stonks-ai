@@ -175,6 +175,80 @@ def with_label_roles(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     return frame
 
 
+#: The label roles edgartools reads before a concept's standard label.
+TERSE_ROLE = "terseLabel"
+STANDARD_ROLE = "label"
+
+
+def own_label(
+    labels: dict[str, str], role: Optional[str], standard: Optional[str] = None
+) -> Optional[str]:
+    """The caption the filer gave a row: edgartools' choice, before its swap.
+
+    edgartools takes the role the presentation names, then the terse label,
+    then the standard one, and where it reaches the standard label it shows
+    its own standardized caption instead (``select_display_label``). The
+    mapping behind that caption is wrong for many concepts: Walmart's 2008-
+    2010 filings define only standard labels, and their short-term
+    borrowings, other financing and capital leases all read "Net Cash from
+    Financing Activities", their interest paid "Interest Expense".
+    """
+    by_role = {uri.rsplit("/", 1)[-1]: text for uri, text in labels.items() if text}
+    for key in (role, TERSE_ROLE):
+        if key and key in by_role:
+            return by_role[key]
+    if standard:
+        return standard
+    return by_role.get(STANDARD_ROLE) or next(iter(by_role.values()), None)
+
+
+def with_own_labels(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
+    """Give each undimensioned row the caption its filer gave it.
+
+    A row whose label is none of its concept's own labels carries
+    edgartools' standardized caption (:func:`own_label`) and takes the
+    filer's, by its role from :func:`with_label_roles`. A row whose label is
+    the filer's is left as it is.
+    """
+    if frame is None or frame.empty or "concept" not in frame.columns:
+        return frame
+    try:
+        tree = _statement_tree(statement, "presentation_trees")
+    except Exception:
+        logger.exception("Could not read the statement's presentation labels")
+        return frame
+    if tree is None:
+        return frame
+    nodes = tree.all_nodes
+    dimension = (
+        frame["dimension"] == True  # noqa: E712
+        if "dimension" in frame.columns
+        else pd.Series(False, index=frame.index)
+    )
+    roles = (
+        frame["preferred_label"]
+        if "preferred_label" in frame.columns
+        else pd.Series(None, index=frame.index)
+    )
+    relabelled: list[object] = []
+    for concept, label, role, is_dimension in zip(
+        frame["concept"].astype(str).str.replace(":", "_", regex=False),
+        frame["label"],
+        roles,
+        dimension,
+    ):
+        node = None if is_dimension else nodes.get(concept)
+        labels = dict(getattr(node, "labels", None) or {}) if node is not None else {}
+        standard = getattr(node, "standard_label", None) if node is not None else None
+        if not labels or label in labels.values() or label == standard:
+            relabelled.append(label)
+            continue
+        relabelled.append(own_label(labels, role, standard) or label)
+    frame = frame.copy()
+    frame["label"] = pd.Series(relabelled, index=frame.index)
+    return frame
+
+
 def attach_dimension_metadata(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     """Copy dimension coordinates from the raw statement rows onto the grid.
 

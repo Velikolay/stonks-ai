@@ -284,3 +284,86 @@ def test_two_equity_balances_under_one_caption_stay_two_lines_with_their_opening
     assert out[7] == "Beginning balance"
     assert out[6] == "Mezzanine equity, ending balance"
     assert out[5] == "Mezzanine equity, beginning balance"
+
+
+OCI = "Comprehensive Income"
+AMORTIZATION = "us-gaap:OtherComprehensiveIncomeDefinedBenefitPlansNetUnamortizedGainLossArisingDuringPeriodNetOfTax"
+ACTUARIAL = "us-gaap:OtherComprehensiveIncomeLossReclassificationAdjustmentFromAOCIPensionAndOtherPostretirementBenefitPlansNetOfTax"
+
+
+def on_oci(row: dict) -> dict:
+    return {**row, "statement": OCI}
+
+
+def test_lines_another_statement_captions_apart_stay_apart() -> None:
+    """Moody's comprehensive income: chaining gave the amortization of its
+    pension losses and the year's net actuarial losses one label."""
+    amortization = "Amortization of actuarial losses included in net income"
+    out = labels(
+        [
+            on_oci(fact(1, 1, AMORTIZATION, amortization, 2014, 4)),
+            on_oci(fact(2, 1, ACTUARIAL, "Net actuarial losses", 2014, -56)),
+            on_oci(fact(3, 2, ACTUARIAL, amortization, 2024, -3)),
+        ],
+        concept_normalization=[
+            on_oci(group(AMORTIZATION, amortization, "g")),
+            on_oci(group(ACTUARIAL, amortization, "g")),
+        ],
+    )
+    assert out[1] != out[2]
+    assert {out[1], out[2]} == {amortization, "Net actuarial losses"}
+
+
+def test_a_caption_another_statement_repeats_stays_one_label() -> None:
+    """Comprehensive income's "Income tax effect" per component."""
+    hedges = "us-gaap:OtherComprehensiveIncomeLossDerivativesQualifyingAsHedgesTax"
+    pensions = "us-gaap:OtherComprehensiveIncomeLossPensionAndOtherPostretirementBenefitPlansTax"
+    out = labels(
+        [
+            on_oci(fact(1, 1, hedges, "Income tax effect", 2023, 5)),
+            on_oci(fact(2, 1, pensions, "Income tax effect", 2023, -7)),
+        ]
+    )
+    assert out == {1: "Income tax effect", 2: "Income tax effect"}
+
+
+def test_a_caption_two_lines_share_keeps_them_one_label() -> None:
+    """Two concepts both printed as "Net income", one of them also under
+    another caption, are not captioned apart."""
+    a = "us-gaap:ProfitLoss"
+    b = "us-gaap:NetIncomeLoss"
+    out = labels(
+        [
+            on_oci(fact(1, 1, a, "Net income", 2023, 10)),
+            on_oci(fact(2, 1, a, "Net income for EPS", 2022, 9)),
+            on_oci(fact(3, 1, b, "Net income", 2023, 8)),
+        ],
+        concept_normalization=[
+            on_oci(group(a, "Net income", "g")),
+            on_oci(group(b, "Net income", "g")),
+        ],
+    )
+    assert out[1] == out[3] == "Net income"
+
+
+def on_income(row: dict) -> dict:
+    return {**row, "statement": "Income Statement"}
+
+
+def test_two_lines_global_overrides_name_alike_stay_one_line_elsewhere() -> None:
+    """Tesla prints total revenues (``Revenues``) beside its revenue from
+    contracts, which a global row also names Revenue: outside the cash flow
+    statement that row decides, and the separation leaves them alone."""
+    contracts = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+    revenues = "us-gaap:Revenues"
+    out = labels(
+        [
+            on_income(fact(1, 1, revenues, "Total revenues", 2023, 96773)),
+            on_income(fact(2, 1, contracts, "Total automotive revenues", 2023, 82419)),
+        ],
+        concept_normalization_overrides=[
+            on_income(override(revenues, "Revenue")),
+            on_income(override(contracts, "Revenue")),
+        ],
+    )
+    assert out == {1: "Revenue", 2: "Revenue"}

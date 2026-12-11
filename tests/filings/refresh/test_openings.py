@@ -183,6 +183,65 @@ def test_a_closing_balance_printed_again_as_a_total_still_groups_its_captions() 
     ]
 
 
+def test_a_balance_is_named_by_its_closing_caption_over_a_later_unroled_one() -> None:
+    """Broadcom's fiscal 2016 and 2017 10-Ks declare no roles on their
+    statement of equity and caption its total equity with a balance sheet
+    total; the 10-Ks before named it as the closing balance."""
+    from filings.refresh.stages.concept_normalization import grouping
+
+    equity = "us-gaap:StockholdersEquity"
+
+    def fact(filing: int, year: int, label: str, role: str | None) -> dict:
+        return {
+            "company_id": 14,
+            "filing_id": filing,
+            "statement": "Statement of Equity",
+            "concept": equity,
+            "label": label,
+            "preferred_label": role,
+            "axis": "",
+            "period_end": date(year, 10, 31),
+        }
+
+    facts = pl.DataFrame(
+        [
+            fact(
+                1, 2015, "Total shareholders' equity, Ending Balance", "periodEndLabel"
+            ),
+            fact(2, 2017, "Total liabilities and shareholders' equity", "terseLabel"),
+        ]
+    )
+    out = grouping(facts)
+    assert out.select("concept", "normalized_label").rows() == [
+        (equity, "Total shareholders' equity, Ending Balance")
+    ]
+
+    # Only a roll-forward has closing balances: Walmart's fiscal 2011 filings
+    # give the noncontrolling interests' share on comprehensive income a
+    # period-end role, and the latest caption still names the line.
+    nci = "us-gaap:NetIncomeLossAttributableToNoncontrollingInterest"
+    flows = pl.DataFrame(
+        [
+            {
+                **fact(1, 2011, "Consolidated net income", "negatedPeriodEndLabel"),
+                "concept": nci,
+            },
+            {
+                **fact(
+                    2,
+                    2026,
+                    "Consolidated net (income) loss attributable to noncontrolling interest",
+                    "negatedTerseLabel",
+                ),
+                "concept": nci,
+            },
+        ]
+    ).with_columns(statement=pl.lit("Comprehensive Income"))
+    assert grouping(flows).select("normalized_label").item() == (
+        "Consolidated net (income) loss attributable to noncontrolling interest"
+    )
+
+
 def test_opening_lines_pair_each_opening_with_its_filings_closing_line() -> None:
     def fact(id: int, label: str, role: str) -> dict:
         return {
