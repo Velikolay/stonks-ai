@@ -1473,7 +1473,35 @@ def _extra_body(name: str = "KPI_LLM_EXTRA_BODY") -> Optional[dict[str, Any]]:
         raise ValueError(f"{name} is not JSON: {e}") from e
     if body is not None and not isinstance(body, dict):
         raise ValueError(f"{name} is not a JSON object: {raw}")
+    if body and _reasons(body) and not reasoning_allowed():
+        raise ValueError(
+            f"{name} turns reasoning on: {raw}. Extraction and the verifier "
+            "run without it (it lost on dev on 2026-12-04 and its tokens are "
+            "most of a run's cost); set KPI_LLM_REASONING=1 for an experiment"
+        )
     return body
+
+
+def reasoning_allowed() -> bool:
+    """``KPI_LLM_REASONING=1`` lets a request reason, for an experiment
+    scored on the golden set. Off, a setting that turns reasoning on is
+    refused and an answer that reasoned stops the run."""
+    return os.getenv("KPI_LLM_REASONING", "") == "1"
+
+
+def _reasons(body: dict[str, Any]) -> bool:
+    """The request settings turn the model's reasoning on: OpenRouter's
+    ``reasoning`` with an effort other than "none", ``enabled`` or a token
+    budget, or a chat template's ``enable_thinking`` (Qwen on llama-server)."""
+    reasoning = body.get("reasoning")
+    if isinstance(reasoning, dict):
+        effort = reasoning.get("effort")
+        if effort not in (None, "none") or reasoning.get("enabled") is True:
+            return True
+        if (reasoning.get("max_tokens") or 0) > 0:
+            return True
+    template = body.get("chat_template_kwargs")
+    return isinstance(template, dict) and template.get("enable_thinking") is True
 
 
 def _answer(response: Any, max_tokens: int) -> tuple[dict[str, Any], Optional[int]]:
@@ -1593,8 +1621,16 @@ def openai_ask(
             response = create(text, json_schema)
         except (AuthenticationError, PermissionDeniedError, NotFoundError) as e:
             raise ConfigError(f"{url} with model {name}: {e}") from e
+        billed = _usage(response)
         with lock:
-            usage.update(_usage(response))
+            usage.update(billed)
+        if billed["reasoning"] and not reasoning_allowed():
+            # A provider that reasons by default when the settings do not say.
+            raise ConfigError(
+                f"{url} with model {name} reasoned ({billed['reasoning']} tokens) "
+                f"though reasoning is off: say so in {extra_body_from}, e.g. "
+                '{"reasoning": {"effort": "none"}}, or set KPI_LLM_REASONING=1'
+            )
         return _answer(response, max_tokens)
 
     def prime(opening: str) -> None:
@@ -1729,7 +1765,8 @@ def verifier_ask(ask: CachedAsk, base_url: Optional[str] = None) -> CachedAsk:
 
     The extractor's own, unless ``KPI_LLM_VERIFY_MODEL`` or
     ``KPI_LLM_VERIFY_EXTRA_BODY`` gives the verifier a model or request
-    settings of its own (a larger model, reasoning turned on). Its answers
+    settings of its own (a larger model; reasoning only as an experiment,
+    :func:`reasoning_allowed`). Its answers
     are then keyed by those, and the extractor's stay cached as they were.
     """
     model = os.getenv("KPI_LLM_VERIFY_MODEL") or ""
