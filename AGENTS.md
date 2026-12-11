@@ -126,7 +126,8 @@ starting that kind of task.
 | Something looks wrong, or check a company or all of them; holds the stop condition | [review-company](.claude/skills/review-company/SKILL.md) |
 | Statement lines, labels, tree, signs, Balance Sheet (`01`-`12`) | [fix-statements](.claude/skills/fix-statements/SKILL.md) |
 | Segment, product and geographic splits and charts (`13`-`16`, chart-audit) | [fix-segments](.claude/skills/fix-segments/SKILL.md) |
-| KPI mapping, gaps, anchors, reviewing proposals (`17`) | [fix-kpis](.claude/skills/fix-kpis/SKILL.md) |
+| KPI mapping, gaps, anchors, manual facts (`17`) | [fix-kpis](.claude/skills/fix-kpis/SKILL.md) |
+| Decide the model's proposed KPI facts, file their issues, fix their causes | [review-kpi-proposals](.claude/skills/review-kpi-proposals/SKILL.md) |
 | The model tier's precision and recall (`kpi-eval`) | [improve-kpi-extraction](.claude/skills/improve-kpi-extraction/SKILL.md) |
 | Parser and refresh code, when no override can express the fix | [debug-pipeline-code](.claude/skills/debug-pipeline-code/SKILL.md) |
 | Record what a task taught in the right place | [update-pipeline-skills](.claude/skills/update-pipeline-skills/SKILL.md) |
@@ -1683,8 +1684,10 @@ issue names. A derived quarter or year keeps the source of the figure it
 starts from. The API also gives each series its page section, `group`
 (`gaap_results` for an anchor or a statement-bound KPI, else its category),
 and `display_order`, so the KPI page holds no list of its own. Revenue is total revenues: Walmart's and Costco's
-own `revenue` rows leave net sales out of the quote pattern, and Walmart's
-fiscal 2007-2011 totals come from its net sales and membership income rows.
+own `revenue` rows leave net sales out of the quote pattern, and so do their
+`revenue_growth` and `organic_revenue_growth` rows, since net sales growth
+is another measure. Walmart's fiscal 2007-2011 totals come from its net
+sales and membership income rows.
 
 **The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
@@ -1703,7 +1706,12 @@ names its GAAP line in a clause put on another basis ("operating income,
 excluding restructuring charges, was", "before special items", "pro
 forma"; `names_kpi` in [llm.py](filings/kpis/llm.py)), whatever words the
 KPI's own pattern lists; "adjusted" and "non-GAAP" stay with the pattern,
-since near another line they are mostly not about it. Where a table already prints a KPI for the quarter a
+since near another line they are mostly not about it. A sentence that
+leaves its measure to the one before ("This represents", "That equates
+to", "Which implies") is read with it for a KPI that sentence does not
+name alone: Netflix's "For 2026, we forecast revenue of $50.7B-$51.7B.
+This represents 12%-14% year over year growth (or 11%-13% F/X neutral
+growth)" (`referred_to` in [llm.py](filings/kpis/llm.py)). Where a table already prints a KPI for the quarter a
 document reports on, only its forward-looking sentences are shown: prose can
 add guidance there and nothing else. A bullet looks ahead when the lead-in
 that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of

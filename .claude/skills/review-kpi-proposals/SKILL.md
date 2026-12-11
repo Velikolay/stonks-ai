@@ -1,15 +1,25 @@
-# Bulk review of a company's KPI prose facts
+---
+name: review-kpi-proposals
+description: Review the KPI facts the model proposed from prose in this pipeline (raw.kpi_prose_facts) and decide every one, accept or reject with a reason, then file a data issue for each problem, fix what the errors teach at the extractor, and find the data gaps left. Use it after `make kpi-propose` (onboarding phase 4, or after a change to the model tier re-proposed a company), whenever a user asks to review, accept or reject a company's proposed KPIs or guidance, to clear the review queue or the `?review=1` page, or says a company's KPI review is behind, even when they name one KPI only.
+---
+
+# Review KPI proposals
 
 How to decide every prose fact of one or more companies, fix what the
-errors teach at the extractor, and find the data gaps that are left. It
-stands on its own: run it when onboarding a company (`onboard-company`
-phase 4, after `kpi-propose`), after a change to the model tier that
-re-proposed a company's facts, or whenever the user asks for a company's KPI
-pages to be reviewed. One fact at a time on the KPI page (`?review=1`) is
-the same job by hand; this is the way through thousands.
+errors teach at the extractor, and find the data gaps that are left. Run it
+when onboarding a company (`onboard-company` phase 4, after `kpi-propose`),
+after a change to the model tier that re-proposed a company's facts, or
+whenever the user asks for a company's KPI pages to be reviewed. One fact at
+a time on the KPI page (`?review=1`) is the same job by hand; this is the
+way through thousands.
+
+Related skills: `fix-kpis` (mappings, catalog, `17` and its stop
+condition, which this one ends on), `improve-kpi-extraction` (every change
+to the checks, patterns, prompt or examples is measured there),
+`review-company` (sends a company's KPI findings here).
 
 Paths are relative to the repository root, and Python is the venv's
-(`venv/bin/python`). The script is `.claude/skills/fix-kpis/scripts/review_facts.py`;
+(`venv/bin/python`). The script is `.claude/skills/review-kpi-proposals/scripts/review_facts.py`;
 work files go in the session scratchpad, never in the repository. It was
 first run on Netflix, Visa, Uber and Walmart (2026-12-07): 7,500 facts,
 12% rejected, 15 data issues, and a dozen extractor fixes.
@@ -39,7 +49,14 @@ first run on Netflix, Visa, Uber and Walmart (2026-12-07): 7,500 facts,
 
 ## 1. Re-propose with current code
 
-The facts to review should be the ones the current extractor makes:
+The facts to review should be the ones the current extractor makes. A
+company's facts can be older than fixes to the extractor: check when they
+were proposed (`SELECT company_id, max(created_at) FROM
+raw.kpi_prose_facts GROUP BY 1`) against `git log --since=<that date> --
+filings/kpis filings/scripts/kpi_propose.py`. Netflix's facts of
+2026-12-07 01:00 predated the fix that stopped a region's table row from
+hiding the company's result in prose, and its F/X-neutral revenue growth
+from 2024 and ARM growth from 2017 were never proposed until a re-run.
 
 ```bash
 set -a; source .env; set +a   # plus the model settings from the user's memory
@@ -56,7 +73,7 @@ re-run after a check change costs nothing.
 ## 2. Triage: evidence for every fact
 
 ```bash
-R=.claude/skills/fix-kpis/scripts/review_facts.py
+R=.claude/skills/review-kpi-proposals/scripts/review_facts.py
 venv/bin/python $R triage --companies 7,11 --out $SCRATCH/review   # --all to re-judge decided facts
 ```
 
@@ -73,6 +90,23 @@ Each fact gets a verdict from evidence no reader has to look up:
 Read the contradicted and unbacked ones first and hardest. Backed and
 agreeing facts still need their sentence read (a segment's figure can equal
 the company's last quarter), but a reviewer can move through them fast.
+
+### Judging one fact
+
+Open its `source_url`, find its quote, and read the sentence in its
+paragraph, not alone. Never accept a row whose quote you did not find. The
+common wrong proposals are a segment's figure taken for the company's, the
+other GAAP basis, a prior-year comparative, and a prior guidance range
+quoted in a result. One decision by hand goes through `POST
+/admin/kpi-review/decide?ticker=<T>` with `{"ids": [...], "status":
+"rejected", "reason": "part"}`; the reasons are the error names `kpi-eval`
+prints (`part`, `other basis`, `period`, `second value`, `another kpi`,
+`kind`, `sign`, `not a fact`), so counted they say what to fix next.
+
+A figure is a floor, not a value, when the sentence says "over", "more
+than" or "crossed" (Netflix's "crossed the 325M paid memberships
+milestone"): accept it only where the KPI has no exact print for the
+period, and say so in the decision.
 
 ## 3. Group the claims and split the work
 
@@ -98,7 +132,7 @@ prompt; the agent reads the file.
 > "part", "why": "<10 words>"}`.
 >
 > Read the quote in its document whenever the verdict is not `backed`:
-> `venv/bin/python .claude/skills/fix-kpis/scripts/review_facts.py doc <id>`
+> `venv/bin/python .claude/skills/review-kpi-proposals/scripts/review_facts.py doc <id>`
 > prints the text before it (heading, paragraph label, the bullet's lead-in).
 > The KPI's meaning is its definition in `migrations/data/kpi-definitions.csv`
 > (company row over the global one).

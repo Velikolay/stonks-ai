@@ -93,8 +93,8 @@ make diagnose COMPANY_IDS=<id> FILES=17
    hours on the local model. Confirm with the user before starting it, and on
    a laptop run it under `caffeinate -ims` on AC power.
 5. Accept the guidance a rule allows: `make kpi-accept COMPANY_IDS=<id>`
-   lists it, `WRITE=1` accepts it. The rest is reviewed (`fix-kpis`): every
-   fact, with `fix-kpis/references/bulk-review.md` (triage, grouped review,
+   lists it, `WRITE=1` accepts it. The rest is reviewed: every
+   fact, with `review-kpi-proposals` (triage, grouped review,
    data issues, extractor fixes, gaps), or by the user on the KPI page with
    `?review=1` when the facts are few. Send
    errors of a new kind through `improve-kpi-extraction`. Run

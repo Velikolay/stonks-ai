@@ -2277,3 +2277,49 @@ def test_names_segment_matches_whole_words_and_either_apostrophe():
     segments = (("Business Segment", "Sam's Club"), ("Business Segment", "MA"))
     assert llm.names_segment("Sam’s Club comp sales grew 6.2%", segments)
     assert not llm.names_segment("Mastercard margins", segments)
+
+
+def test_a_sentence_that_refers_back_names_the_kpi_of_the_one_before():
+    organic = llm.KpiSpec(
+        "organic_revenue_growth",
+        "Organic Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"(revenues?)(?:[^.;]|\.(?=\s?\d)){0,160}?(f/?x[- ]neutral)",
+    )
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    text = (
+        "We will keep growing free cash flow.\nFor 2026, we forecast revenue of "
+        "$50.7B-$51.7B. This represents 12%-14% "
+        "year over year growth (or 11%-13% F/X neutral growth). Margins rose. "
+        "We expect revenue of $12B. It grew 5% on a F/X neutral basis."
+    )
+    at = text.find("This represents")
+    assert llm.referred_to(text, at).startswith("For 2026, we forecast revenue")
+    # Only "This/That/Which represents, equates, implies, ..." refers back.
+    assert llm.referred_to(text, text.find("It grew")) == ""
+    found = llm.snippets(text, [organic, revenue])
+    (back,) = [s for s in found if s.text.startswith("This represents")]
+    # The figure is the sentence's own; revenue stays with the sentence
+    # that names it alone.
+    assert back.kpis == ("organic_revenue_growth",)
+    growth = llm.KpiSpec(
+        "revenue_growth",
+        "Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"revenues?(?:[^.;]|\.(?=\s?\d)){0,120}?\b(grow|growth)|\bgrowing\b(?:[^.;]){0,80}?revenue",
+    )
+    # The sentence before ends at a line break too, so "growing" two
+    # sentences back does not name revenue growth by itself.
+    assert llm.names_kpi(
+        growth, text[at:].split(")")[0], before=llm.referred_to(text, at)
+    )
+    assert not any(s.text.startswith("It grew") for s in found)
+    sentence = "This represents 15%-16% growth, or 16%-17% on a F/X neutral basis."
+    assert not llm.names_kpi(organic, sentence)
+    assert llm.names_kpi(organic, sentence, before="We forecast revenue of $45B.")
+    # A sentence before that names the KPI itself lends nothing.
+    assert not llm.names_kpi(
+        organic, "This represents 3% growth.", before="Revenue rose 5% F/X neutral."
+    )
