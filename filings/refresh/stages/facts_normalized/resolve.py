@@ -15,7 +15,12 @@ import polars as pl
 from ...rules import coexisting, ordering
 from ...rules.facts import display_axis, without_footnote_mark
 from ...rules.ids import abs_hash_expr
-from ...rules.openings import closing_row, is_opening_fact, opening_name
+from ...rules.openings import (
+    closing_row,
+    is_opening_fact,
+    opening_name,
+    with_opened_concept,
+)
 from ...rules.overrides import best_concept_override
 from ...rules.units import is_currency, is_per_share_concept
 
@@ -217,8 +222,10 @@ def with_opening_balances(rows: pl.DataFrame) -> pl.DataFrame:
     ``periodStartLabel`` is the opening balance. It is named from the line
     it opens, the label the same filing's closing balance of the concept
     carries (:func:`opening_name`), so it never competes with the closing
-    balance in dedup and the closing balance keeps the line. With no
-    closing balance beside it, from its own concept's label.
+    balance in dedup and the closing balance keeps the line. The closing
+    balance is the concept's own, or the column's one closing balance under
+    another concept (:func:`with_opened_concept`). With none beside it,
+    from its own concept's label.
     """
     opening = is_opening_fact()
     if not rows.select(opening.any()).item():
@@ -235,14 +242,20 @@ def with_opening_balances(rows: pl.DataFrame) -> pl.DataFrame:
         pl.coalesce("separated_label", "normalized_label").alias("_closing_label"),
     )
     return (
-        rows.join(closing, on=slot, how="left")
+        with_opened_concept(rows)
+        .join(
+            closing,
+            left_on=["filing_id", "statement", "opened_concept", "period_end"],
+            right_on=slot,
+            how="left",
+        )
         .with_columns(
             pl.when(opening)
             .then(opening_name(pl.coalesce("_closing_label", "normalized_label")))
             .otherwise("separated_label")
             .alias("separated_label")
         )
-        .drop("_closing_label")
+        .drop("_closing_label", "opened_concept")
     )
 
 

@@ -451,8 +451,22 @@ quarter opens at its line's close the quarter before, Q4 included, the
 line paired with its opening by the filings that print both; with no
 quarter before, only a first quarter keeps the printed one
 ([quarterly/openings.py](filings/refresh/stages/quarterly/openings.py)).
-A filing whose cash flow tags no opening (Uber's 10-Ks to FY2023) has no
-such line that year. The cash flow statement and the statement of equity
+An opening is the balance of its own concept, or, where its column holds
+exactly one opening and one closing balance that the other leaves
+unmatched, of that closing balance's concept (`with_opened_concept` in
+[rules/openings.py](filings/refresh/rules/openings.py)): Uber's 10-Qs open
+at cash including the disposal group held for sale and close at cash
+excluding it, and its openings were a line of their own repeating the
+year's opening every quarter. A year whose 10-K printed no opening opens
+at its line's close the year before, as a calculated row
+(`with_year_openings` in [yearly.py](filings/refresh/stages/yearly.py)):
+Uber's FY2019-2023 10-Ks tag that opening under the other concept with no
+role, so edgartools places it in the prior year's column and it is never
+stored. Only where the year's filings printed the line's opening or no
+opening on that statement at all: Meta's and AMD's cash and cash
+equivalents stay in their cash flows after restricted cash joined the
+balance, and their filings open that other line. A printed opening stays
+as filed. The cash flow statement and the statement of equity
 are the roll-forwards (`ROLL_FORWARDS`); a role printed in parentheses
 (`negatedPeriodStartLabel`) counts the same. Before roles were stored, a
 company's equity balances read under five to twenty-four captions; each
