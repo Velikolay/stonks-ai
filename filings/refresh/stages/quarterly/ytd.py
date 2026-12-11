@@ -473,7 +473,15 @@ class CashFlowsFiled:
     divestitures, net of cash transferred", 200, is the third quarter's
     "Cash received upon business divestitures", 200, under another concept.
     Only undimensioned lines: a member a note tags now and then was not
-    zero where the note is silent.
+    zero where the note is silent. And no later filing may reprint the
+    line, by concept or by label, at an amount other than zero for one of
+    those quarters: the 10-Qs then folded it into another line that the
+    10-K or a later 10-Q broke it out of, and its year to date is not the
+    quarter's. Tesla's 2024 10-Qs print no loss on digital assets, its 10-K
+    prints 589 million, and its 2025 10-Qs reprint 2024's first nine
+    months of the line; Apple's fiscal 2010 vendor non-trade receivables
+    open at its third 10-Q, which next year reprints at 47 million for the
+    first quarter.
 
     A continuing operations line (``...ContinuingOperations``) that opens
     its year at a second or third quarter opens at its whole line's year
@@ -510,6 +518,9 @@ class CashFlowsFiled:
     comparatives: dict[tuple[date, str], Decimal] = field(default_factory=dict)
     #: Period ends of the 10-Qs that printed a flow of discontinued operations.
     discontinued: frozenset[date] = frozenset()
+    #: (period end, concept or normalized label) of every line a later
+    #: filing reprints, as its comparative, at an amount other than zero.
+    reprinted: frozenset[tuple[date, str]] = frozenset()
 
     def _carried_on(self, earlier: date, later: date, total: str) -> bool:
         """Every line under ``total`` in ``earlier``'s 10-Q is under it in ``later``'s."""
@@ -586,9 +597,12 @@ class CashFlowsFiled:
         totals = [t for t in (amount.parent_concept, amount.parent_label) if t]
         if not totals:
             return False
+        names = (amount.concept, label)
         return all(
-            (p, amount.concept) not in self.printed
-            and (p, label) not in self.printed
+            not any(
+                (p, name) in self.printed or (p, name) in self.reprinted
+                for name in names
+            )
             and any(
                 (p, total) in self.balanced
                 and self._carried_on(p, amount.period_end, total)
@@ -692,6 +706,24 @@ def cash_flows_filed(normalized: pl.DataFrame, tags: pl.DataFrame) -> CashFlowsF
         .get_column("period_end")
         .unique()
     )
+    # Next year's 10-Qs reprint this year's quarters as their comparatives.
+    lines = normalized.filter(
+        (pl.col("statement") == CASH_FLOW)
+        & ~pl.col("is_abstract")
+        & (pl.col("axis") == "")
+        & ~is_prior_filing(pl.col("filing_id"))
+        & pl.col("comparative_value").is_not_null()
+        & (pl.col("comparative_value") != 0)
+    )
+    reprinted = pl.concat(
+        [
+            lines.select(
+                pl.col("comparative_period_end").alias("period_end"),
+                pl.col(name).alias("name"),
+            )
+            for name in ("concept", "normalized_label")
+        ]
+    ).unique()
     return CashFlowsFiled(
         {year: frozenset(ends) for year, ends in filed.items()},
         frozenset(names.iter_rows()),
@@ -700,6 +732,7 @@ def cash_flows_filed(normalized: pl.DataFrame, tags: pl.DataFrame) -> CashFlowsF
         amounts,
         comparatives,
         frozenset(discontinued.to_list()),
+        frozenset(reprinted.iter_rows()),
     )
 
 
