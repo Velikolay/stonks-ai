@@ -255,6 +255,8 @@ def test_the_verifier_has_its_own_model_and_settings_keyed_apart(tmp_path, monke
     assert ask.path("text", {}).name == f"{old_key}.json"
     # Unset, the verifier asks the extractor's model.
     assert llm.verifier_ask(ask) is ask
+    # A verifier that reasons is an experiment, allowed only by name.
+    monkeypatch.setenv("KPI_LLM_REASONING", "1")
     monkeypatch.setenv("KPI_LLM_VERIFY_EXTRA_BODY", '{"reasoning": {"effort": "low"}}')
     monkeypatch.setenv("KPI_LLM_BASE_URL", "http://127.0.0.1:9/v1")
     verifier = llm.verifier_ask(ask)
@@ -2323,3 +2325,42 @@ def test_a_sentence_that_refers_back_names_the_kpi_of_the_one_before():
     assert not llm.names_kpi(
         organic, "This represents 3% growth.", before="Revenue rose 5% F/X neutral."
     )
+
+
+def test_settings_that_turn_reasoning_on_are_refused_unless_an_experiment(
+    monkeypatch,
+):
+    monkeypatch.delenv("KPI_LLM_REASONING", raising=False)
+    off = '{"reasoning": {"effort": "none"}, "provider": {"only": ["x"]}}'
+    monkeypatch.setenv("KPI_LLM_EXTRA_BODY", off)
+    assert llm._extra_body()["reasoning"] == {"effort": "none"}
+    for on in (
+        '{"reasoning": {"effort": "low"}}',
+        '{"reasoning": {"enabled": true}}',
+        '{"reasoning": {"max_tokens": 2000}}',
+        '{"chat_template_kwargs": {"enable_thinking": true}}',
+    ):
+        monkeypatch.setenv("KPI_LLM_VERIFY_EXTRA_BODY", on)
+        with pytest.raises(ValueError, match="turns reasoning on"):
+            llm._extra_body("KPI_LLM_VERIFY_EXTRA_BODY")
+    monkeypatch.setenv("KPI_LLM_REASONING", "1")
+    assert llm._extra_body("KPI_LLM_VERIFY_EXTRA_BODY")
+
+
+def test_an_answer_that_reasoned_stops_the_run_unless_an_experiment(monkeypatch):
+    monkeypatch.delenv("KPI_LLM_REASONING", raising=False)
+    usage = {
+        "prompt_tokens": 10,
+        "completion_tokens": 50,
+        "total_tokens": 60,
+        "completion_tokens_details": {"reasoning_tokens": 40},
+    }
+    ask, _ = _server(monkeypatch, (200, _completion('{"facts": []}', usage=usage)))
+    with pytest.raises(llm.ConfigError, match="reasoned"):
+        ask("prompt", {})
+    monkeypatch.setenv("KPI_LLM_REASONING", "1")
+    assert ask("prompt", {}) == {"facts": []}
+    usage["completion_tokens_details"]["reasoning_tokens"] = 0
+    monkeypatch.delenv("KPI_LLM_REASONING")
+    ask, _ = _server(monkeypatch, (200, _completion('{"facts": []}', usage=usage)))
+    assert ask("prompt", {}) == {"facts": []}
