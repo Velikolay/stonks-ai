@@ -50,6 +50,7 @@ from ...rules.splits import ShareBasis, company_splits
 from .eps import FILED_SOURCE_TYPE, with_q4_from_shares
 from .openings import with_quarter_openings
 from .q4 import (
+    FirstThree,
     annual_members,
     by_year_frame,
     dimension_q4,
@@ -82,7 +83,13 @@ from .rows import (
     ytd_anchors,
 )
 from .tagged import with_tagged_q4
-from .ytd import cash_flows_filed, comparative_backfill, discrete_quarters
+from .ytd import (
+    CashFlowsFiled,
+    annual_openings,
+    cash_flows_filed,
+    comparative_backfill,
+    discrete_quarters,
+)
 
 COLUMNS = QUARTERLY_FINANCIALS.columns
 
@@ -170,12 +177,14 @@ def presentation(
     normalized: pl.DataFrame,
     tags: pl.DataFrame,
     filings: pl.DataFrame,
+    cash_flows: CashFlowsFiled,
     trace: bool,
 ) -> pl.DataFrame:
     """The quarterly table on one basis: ``quarters`` and the Q4s they leave.
 
     ``normalized`` are the facts whose 10-Ks the Q4s subtract from;
-    ``filings`` include the prior ones.
+    ``filings`` include the prior ones. A cash flow line the year's 10-Qs
+    left out subtracts what they held of it (:func:`.ytd.annual_openings`).
     """
     annual = annual_rows(tagged_rows(data, tags, normalized))
     keep = data.keep if trace else (lambda _name, frame: frame)
@@ -184,6 +193,8 @@ def presentation(
         data.table("filing_splits"), data.company_id, normalized, SERIES
     )
     by_year = quarters_by_year(quarters, filings, basis)
+    for key, nine in annual_openings(annual, normalized, cash_flows).items():
+        by_year.setdefault(key, FirstThree(nine, None))
     by_year_rows = keep("quarters_by_year", by_year_frame(by_year))
     members = annual_members(normalized, filings, basis)
     nines = nine_months(
@@ -382,6 +393,7 @@ def run(data: CompanyData) -> pl.DataFrame:
     tags = fiscal_tags(filings)
     tagged = tagged_rows(data, tags)
     quarters = quarter_rows(tagged)
+    cash_flows = cash_flows_filed(normalized, tags)
 
     backfill = comparative_backfill(quarters)
     discrete = data.keep(
@@ -392,7 +404,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             ytd_anchors(data),
             filings,
             company_splits(data.table("filing_splits"), data.company_id),
-            cash_flows_filed(normalized, tags),
+            cash_flows,
         ),
     )
     reprinted = paired_years(quarters, discrete, tagged)
@@ -425,7 +437,9 @@ def run(data: CompanyData) -> pl.DataFrame:
     )
     shown_facts = as_originally_filed(normalized, amended, restated_lines)
     filed_facts = as_originally_filed(normalized, amended)
-    shown = presentation(data, restated, moved, shown_facts, tags, filings, trace=True)
+    shown = presentation(
+        data, restated, moved, shown_facts, tags, filings, cash_flows, trace=True
+    )
     if moved or not amended.is_empty():
         filed = presentation(
             data,
@@ -434,6 +448,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             filed_facts,
             tags,
             filings,
+            cash_flows,
             trace=False,
         )
     else:
