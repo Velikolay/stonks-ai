@@ -156,48 +156,51 @@ def _caption_key(label: pl.Expr) -> pl.Expr:
     )
 
 
-def collisions(labelled: pl.DataFrame) -> dict[tuple[str, str], list[frozenset[str]]]:
-    """``(statement, label)`` to each set of concepts one filing prints apart under it.
-
-    Outside :data:`STATEMENTS` and the balances of :data:`BALANCES` a set
-    counts only where each concept carries a caption of its own in that
-    filing, since one caption printed twice there is a filer's choice, and
-    where overrides name at most one of them. An override, the company's or
-    a global one, names one line by every concept it lists, and which of two
-    a filer prints side by side is the line is that row's decision: Tesla
-    tags total revenues as ``Revenues`` and, from 2019, its revenue from
-    contracts as ``RevenueFromContractWithCustomerExcludingAssessedTax``,
-    which alone carries its revenue after mid-2023.
-    """
-    clashing = (
-        labelled.group_by("statement", "filing_id", "period_end", "period", "shown")
+def _clashes(rows: pl.DataFrame, *also: pl.Expr) -> pl.DataFrame:
+    """Each filing column's concepts printed at different values under one
+    label, where ``also`` holds."""
+    return (
+        rows.group_by("statement", "filing_id", "period_end", "period", "shown")
         .agg(
             pl.col("concept").unique().alias("concepts"),
             pl.col("value").n_unique().alias("values"),
-            _caption_key(pl.col("label")).n_unique().alias("captions"),
-            pl.struct(_caption_key(pl.col("label")), "concept")
-            .n_unique()
-            .alias("owned"),
+            pl.col("_caption").n_unique().alias("captions"),
+            pl.struct("_caption", "concept").n_unique().alias("owned"),
             pl.col("concept").filter(pl.col("tier") < 2).n_unique().alias("named"),
-            pl.col("any_caption").all(),
         )
-        .filter(
-            (pl.col("concepts").list.len() > 1)
-            & (pl.col("values") > 1)
-            & (
-                pl.col("any_caption")
-                | (
-                    # No caption printed for two of them.
-                    (pl.col("owned") == pl.col("captions"))
-                    & (pl.col("named") < 2)
-                )
-            )
-        )
+        .filter((pl.col("concepts").list.len() > 1) & (pl.col("values") > 1), *also)
+        .select("statement", "shown", "concepts")
+    )
+
+
+def collisions(labelled: pl.DataFrame) -> dict[tuple[str, str], list[frozenset[str]]]:
+    """``(statement, label)`` to each set of concepts one filing prints apart under it.
+
+    The facts of :data:`STATEMENTS` and the balances of :data:`BALANCES`
+    clash whatever their captions. Any facts clash where each concept
+    carries a caption of its own in that filing, since one caption printed
+    twice is otherwise a filer's choice, and where overrides name at most
+    one of them. An override, the company's or a global one, names one line
+    by every concept it lists, and which of two a filer prints side by side
+    is the line is that row's decision: Tesla tags total revenues as
+    ``Revenues`` and, from 2019, its revenue from contracts as
+    ``RevenueFromContractWithCustomerExcludingAssessedTax``, which alone
+    carries its revenue after mid-2023. The two rules are applied apart, so
+    a fact under a balance's caption that is no balance leaves the balances
+    clashing.
+    """
+    rows = labelled.with_columns(_caption_key(pl.col("label")).alias("_caption"))
+    clashing = pl.concat(
+        [
+            _clashes(rows.filter(pl.col("any_caption"))),
+            # No caption printed for two of them.
+            _clashes(
+                rows, (pl.col("owned") == pl.col("captions")) & (pl.col("named") < 2)
+            ),
+        ]
     )
     found: dict[tuple[str, str], set[frozenset[str]]] = {}
-    for statement, label, concepts in clashing.select(
-        "statement", "shown", "concepts"
-    ).iter_rows():
+    for statement, label, concepts in clashing.iter_rows():
         found.setdefault((statement, label), set()).add(frozenset(concepts))
     return {k: sorted(v, key=sorted) for k, v in found.items()}
 

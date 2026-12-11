@@ -381,53 +381,98 @@ def in_whole_sections(
     moved: Sequence[YearBasis],
     reprinted: Sequence[YearBasis],
     parents: dict[tuple, tuple[str, Decimal]],
+    dropped: Sequence[Dropped],
 ) -> list[YearBasis]:
-    """``moved`` without the cash flow years that would split a section
-    next year's 10-Qs left as it was.
+    """``moved`` with each cash flow section on one basis where next year's
+    10-Qs folded a line into others.
 
-    Next year's 10-Qs can move an amount from one line to another, leaving
-    the section's total as it was: Meta's 2022 10-Qs folded 2021's
-    payments for non-marketable equity investments, 46 million in the
-    third quarter, into other investing activities. Other investing could
-    follow the reprint, but the payments line printed no reprint and stayed
-    as filed, so the quarter counted the 46 million twice and investing
-    activities no longer added up. Where next year reprinted a section's
-    total unchanged, its lines move only where, each by its weight under the
-    total, they leave it unchanged too: a reclassification moves whole
-    (NVIDIA's 2022 payables and accrued liabilities, -89 and +89 million)
-    or not at all. A subtotal's change counts toward its section, but it
-    moves on its own terms, as does a line whose reprint only puts its sign
-    right (Netflix's 2011 content additions). A total next year restated
-    moves its year on its own terms, and its lines with it: S&P Global's 2012 10-K left out McGraw-Hill
-    Education, so the year stands on the comparatives' basis, and lines held
-    as filed would make the fourth quarter the restated year less nine
-    months filed on the old one. ``parents`` names each line-year's parent
-    line and the line's weight under it; a line without one, or whose parent
-    next year did not reprint, is not checked.
+    A cash flow line moves where next year's 10-K reprinted its year
+    unchanged and next year's 10-Qs did not (:attr:`YearBasis.can_follow`),
+    which says the 10-K stood on the comparatives' basis. Where next year's
+    10-Qs left a line out (:func:`dropped_years`) and reprinted its section's
+    total unchanged, and the line's nine months, more than the total's
+    rounding, account for what the moved lines changed by, each by its
+    weight under the total, the line was folded into them, and the year's
+    10-K says which basis it stood on:
+
+    - It printed the folded line, so the moved lines stay as filed. Meta's
+      2022 10-Qs folded 2021's purchases of equity investments, 46 million
+      in the nine months, into other investing activities (160 filed, 206
+      reprinted), and both 10-Ks print the two lines apart (47 and 284).
+      Moved, other investing counted the 46 million a second time.
+    - It did not, so the folded line follows them, onto nothing: its
+      quarters are restated at zero, which keeps the one filed beside it.
+      Alphabet's 2024 10-Qs folded 2023's amortization of intangible assets
+      into depreciation and other items, 373 million net, and its 2023 10-K
+      prints no such line. Held, Q4 depreciation was the 10-K less nine
+      months filed on the old basis, 1,936 million against the 3,316 the
+      restated quarters leave.
+
+    A subtotal moves on its own terms, as does a line whose reprint only
+    puts its sign right (Netflix's 2011 content additions). ``parents``
+    names each line-year's parent line and the line's weight under it.
     """
     totals = {(*y.line, y.fiscal_tag): y for y in reprinted if y.by_ytd}
     sums = {(*key[:2], parent, key[3]) for key, (parent, _) in parents.items()}
-    sections: dict[tuple, list[tuple[YearBasis, Decimal]]] = {}
+
+    def section(key: tuple) -> Optional[tuple[tuple, Decimal]]:
+        if key not in parents:
+            return None
+        parent, weight = parents[key]
+        total = (*key[:2], parent, key[3])
+        return (total, weight) if total in totals else None
+
+    folded: dict[tuple, list[tuple[Dropped, Decimal]]] = {}
+    for d in dropped:
+        if found := section((*d.line, d.fiscal_tag)):
+            folded.setdefault(found[0], []).append((d, found[1]))
+    changed: dict[tuple, list[tuple[YearBasis, Decimal]]] = {}
     for y in moved:
         own = (*y.line, y.fiscal_tag)
-        if not y.by_ytd or own not in parents or _sign_only(y):
-            continue
-        parent, weight = parents[own]
-        key = (*y.line[:2], parent, y.fiscal_tag)
-        if key in totals:
-            sections.setdefault(key, []).append((y, weight))
+        if y.by_ytd and not _sign_only(y) and (found := section(own)):
+            if found[0] in folded:
+                changed.setdefault(found[0], []).append((y, found[1]))
 
     held: set[int] = set()
-    for key, lines in sections.items():
+    following: list[YearBasis] = []
+    for key, lines in changed.items():
         total = totals[key]
         allowance = max(total.tolerance, total.rounding)
         if abs(total.comparative - total.own) > allowance:
             continue
+        allowance += sum((y.rounding for y, _ in lines), Decimal(0))
         moved_by = sum((w * (y.comparative - y.own) for y, w in lines), Decimal(0))
-        if abs(moved_by) > allowance + sum((y.rounding for y, _ in lines), Decimal(0)):
-            # A subtotal counts toward its section and moves on its own terms.
-            held.update(id(y) for y, _ in lines if (*y.line, y.fiscal_tag) not in sums)
-    return [y for y in moved if id(y) not in held]
+        for in_annual in (True, False):
+            lines_out = [(d, w) for d, w in folded[key] if d.in_annual == in_annual]
+            out_by = sum((w * d.nine for d, w in lines_out), Decimal(0))
+            # A fold moves more than rounding: lines that offset each other
+            # beside a line of a million left out are a reclassification.
+            if abs(out_by) <= allowance or abs(moved_by - out_by) > allowance:
+                continue
+            if in_annual:
+                # A subtotal counts toward its section and moves on its own terms.
+                held.update(
+                    id(y) for y, _ in lines if (*y.line, y.fiscal_tag) not in sums
+                )
+            else:
+                following += [_onto_nothing(d) for d, _ in lines_out]
+            break
+    return [y for y in moved if id(y) not in held] + following
+
+
+def _onto_nothing(d: Dropped) -> YearBasis:
+    """A folded line's year, restated at zero in each quarter."""
+    return YearBasis(
+        line=d.line,
+        fiscal_tag=d.fiscal_tag,
+        annual=Decimal(0),
+        next_annual=None,
+        own=d.nine,
+        comparative=Decimal(0),
+        replacements={e: Decimal(0) for e in d.reprinted_by},
+        sources=dict(d.reprinted_by),
+        by_ytd=True,
+    )
 
 
 def _sign_only(y: YearBasis) -> bool:
@@ -472,7 +517,7 @@ def line_parents(
     return {
         (company_id, statement, label, fiscal_tag): (
             parent,
-            Decimal(1) if weight is None else Decimal(weight),
+            Decimal(1) if weight is None else Decimal(str(weight)),
         )
         for company_id, statement, label, fiscal_tag, parent, weight in chosen.select(
             *LINE, "fiscal_tag", "_parent", "_weight"
@@ -488,9 +533,7 @@ def paired_years(
 ) -> list[YearBasis]:
     """Every income and cash flow line's years that next year's 10-Qs
     reprinted in full."""
-    comparatives = quarters.filter(
-        (_income_lines() | _cash_flow_lines()) & reprints_a_year_back()
-    )
+    comparatives = _comparatives(quarters)
     own = discrete.filter(
         _income_lines()
         & pl.col("fiscal_quarter").is_in([1, 2, 3])
@@ -501,11 +544,7 @@ def paired_years(
         & ~pl.col("is_non_additive")
         & ~is_per_share()
     )
-    annual = tagged.filter(
-        pl.col("source_type").is_in(ANNUAL_FORMS)
-        & (_income_lines() | _cash_flow_lines())
-        & (pl.col("period") == "YTD")
-    )
+    annual = _annuals(tagged)
     own_by_line = grouped(records(own, OwnQuarter, key=LINE), lambda r: r.line)
     printed_by_line = grouped(
         records(comparatives, Comparative, key=LINE), lambda r: r.line
@@ -520,17 +559,9 @@ def paired_years(
             annual_by_line.get(line, []),
         )
     ]
-    nines = discrete.filter(
-        _cash_flow_lines()
-        & (pl.col("fiscal_quarter") == 3)
-        & pl.col("fiscal_tag").is_not_null()
-        & pl.col("q3_ytd").is_not_null()
-        & ~pl.col("is_prior")
-        & ~pl.col("is_comparative_backfill")
-        & ~pl.col("is_non_additive")
-        & ~is_per_share()
-    ).with_columns(pl.col("q3_ytd").alias("value"))
-    nines_by_line = grouped(records(nines, OwnQuarter, key=LINE), lambda r: r.line)
+    nines_by_line = grouped(
+        records(_nines(discrete), OwnQuarter, key=LINE), lambda r: r.line
+    )
     return income + [
         year
         for line, own_nines in nines_by_line.items()
@@ -540,6 +571,108 @@ def paired_years(
             annual_by_line.get(line, []),
         )
     ]
+
+
+def _comparatives(quarters: pl.DataFrame) -> pl.DataFrame:
+    """Next year's 10-Qs' comparatives of income and cash flow lines."""
+    return quarters.filter(
+        (_income_lines() | _cash_flow_lines()) & reprints_a_year_back()
+    )
+
+
+def _annuals(tagged: pl.DataFrame) -> pl.DataFrame:
+    """The 10-K figures of income and cash flow lines."""
+    return tagged.filter(
+        pl.col("source_type").is_in(ANNUAL_FORMS)
+        & (_income_lines() | _cash_flow_lines())
+        & (pl.col("period") == "YTD")
+    )
+
+
+def _nines(discrete: pl.DataFrame) -> pl.DataFrame:
+    """Each cash flow line's nine months filed, as ``value``."""
+    return discrete.filter(
+        _cash_flow_lines()
+        & (pl.col("fiscal_quarter") == 3)
+        & pl.col("fiscal_tag").is_not_null()
+        & pl.col("q3_ytd").is_not_null()
+        & ~pl.col("is_prior")
+        & ~pl.col("is_comparative_backfill")
+        & ~pl.col("is_non_additive")
+        & ~is_per_share()
+    ).with_columns(pl.col("q3_ytd").alias("value"))
+
+
+@dataclass(slots=True)
+class Dropped:
+    """A cash flow line-year next year's 10-Qs left out of their reprint."""
+
+    line: tuple
+    fiscal_tag: int
+    #: The nine months filed.
+    nine: Decimal
+    #: The year's 10-K printed the line too.
+    in_annual: bool
+    #: Period end of each of the year's quarters to the 10-Q that reprinted
+    #: its statement without the line.
+    reprinted_by: dict[date, int]
+
+
+def dropped_years(
+    quarters: pl.DataFrame, discrete: pl.DataFrame, tagged: pl.DataFrame
+) -> list[Dropped]:
+    """Each cash flow line-year whose nine months next year's 10-Qs left out.
+
+    The year's third-quarter 10-Q prints the line, and next year's
+    third-quarter 10-Q reprints the statement's nine months without it:
+    Meta's purchases of equity investments, 46 million in 2021's nine
+    months, which the 2022 10-Qs folded into other investing activities.
+    """
+    reprinted = records(
+        _comparatives(quarters).filter(_cash_flow_lines()), Comparative, key=LINE
+    )
+    printed_at = grouped(reprinted, lambda c: (*c.line[:2], c.comparative_period_end))
+    annuals = {
+        (*a.line, a.fiscal_tag)
+        for a in records(_annuals(tagged), Annual, key=LINE)
+        if a.value is not None
+    }
+    ends = {
+        statement: sorted(key[2] for key in keys)
+        for statement, keys in grouped(printed_at, lambda key: key[:2]).items()
+    }
+    found = []
+    for n in records(_nines(discrete), OwnQuarter, key=LINE):
+        statement = n.line[:2]
+        at_nine = printed_at.get((*statement, n.period_end), [])
+        if not n.value or not at_nine or n.line in {c.line for c in at_nine}:
+            continue
+        quarters_of_year = [n.period_end]
+        for _ in range(2):
+            before = next(
+                (
+                    e
+                    for e in ends[statement]
+                    if consecutive_quarters(quarters_of_year[0], e)
+                ),
+                None,
+            )
+            if before is None:
+                break
+            quarters_of_year.insert(0, before)
+        found.append(
+            Dropped(
+                line=n.line,
+                fiscal_tag=n.fiscal_tag,
+                nine=n.value,
+                in_annual=(*n.line, n.fiscal_tag) in annuals,
+                reprinted_by={
+                    e: min(c.filing_id for c in printed_at[(*statement, e)])
+                    for e in quarters_of_year
+                },
+            )
+        )
+    return found
 
 
 def moved_frame(moved: Sequence[YearBasis]) -> pl.DataFrame:

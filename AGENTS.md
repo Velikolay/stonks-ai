@@ -800,18 +800,25 @@ Australia out of All other countries) leaves that member's Q4 wrong; a
 print years to date, is paired on its nine months against the three
 quarters next year's 10-Qs reprinted (`ytd_years` in
 [restatement.py](filings/refresh/stages/quarterly/restatement.py)) and
-moves only when it can follow, and where next year's 10-Qs reprinted
-its section's total unchanged, only with its section: the section's moved
-lines, each by its weight under the total, must leave it unchanged too
-(`in_whole_sections`). A total next year restated (S&P Global's 2012
-without McGraw-Hill Education) moves its year on its own terms, and its
-lines with it. Meta's 2022 10-Qs folded 2021's payments for
-non-marketable equity investments into other investing activities; other
-investing followed while the payments line, which printed no reprint,
-stayed, so the third quarter counted 46 million twice beside an investing
-total that was never restated. A reclassification between lines that
-offset moves whole (NVIDIA's 2022 payables and accrued liabilities, -89
-and +89 million). Its facts are tagged with either sign, so
+moves only when it can follow: the 10-K then stands on the comparatives'
+basis. Where next year's 10-Qs left a line out and reprinted its
+section's total unchanged, and the line's nine months, more than the
+total's rounding, account for what the moved lines changed by, each by
+its weight under the total, the line was folded into them (`in_whole_sections`, `dropped_years`), and the
+year's 10-K says which basis it stood on. Where it printed the folded
+line, the moved lines stay as filed: Meta's 2022 10-Qs folded 2021's
+purchases of equity investments, 46 million in the nine months, into
+other investing activities (160 filed, 206 reprinted), both 10-Ks print
+the two lines apart (47 and 284), and other investing moved alone counted
+the 46 million twice. Where it did not, the folded line follows them onto
+nothing, its quarters restated at zero beside the figures filed:
+Alphabet's 2024 10-Qs folded 2023's amortization of intangible assets
+into depreciation and other items, 373 million net, which its 2023 10-K
+prints no line for, so Q4 depreciation is 3,316 million, where the 10-K
+less the nine months filed gave 1,936. A total next year restated (S&P
+Global's 2012 without McGraw-Hill Education) moves its year on its own
+terms, and its lines with it, and so does a subtotal or a line whose
+reprint only puts its sign right. Its facts are tagged with either sign, so
 where the nine months and the reprint differ in sign it follows only a
 reprint with the year's sign: AMD's 2013 10-Qs reprinted 2012's
 receivables as 237 million against the -237 and -290 its 2012 10-Q and

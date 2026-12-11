@@ -92,6 +92,17 @@ def _statement_tree(statement: object, trees: str) -> Any:
     return (getattr(xbrl, trees, None) or {}).get(role)
 
 
+def _rows(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Each row's concept as the trees key it, and whether it is a dimension row."""
+    concepts = frame["concept"].astype(str).str.replace(":", "_", regex=False)
+    dimension = (
+        frame["dimension"] == True  # noqa: E712
+        if "dimension" in frame.columns
+        else pd.Series(False, index=frame.index)
+    )
+    return concepts, dimension
+
+
 def presented_label_roles(tree: Any) -> dict[str, list[Optional[str]]]:
     """Each concept's label role at every place the tree presents it, in order.
 
@@ -148,12 +159,7 @@ def with_label_roles(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
         return frame
     if not presented:
         return frame
-    concepts = frame["concept"].astype(str).str.replace(":", "_", regex=False)
-    dimension = (
-        frame["dimension"] == True  # noqa: E712
-        if "dimension" in frame.columns
-        else pd.Series(False, index=frame.index)
-    )
+    concepts, dimension = _rows(frame)
     counts = concepts[~dimension].value_counts()
     seen: dict[str, int] = {}
     roles: list[Optional[str]] = []
@@ -220,32 +226,21 @@ def with_own_labels(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     if tree is None:
         return frame
     nodes = tree.all_nodes
-    dimension = (
-        frame["dimension"] == True  # noqa: E712
-        if "dimension" in frame.columns
-        else pd.Series(False, index=frame.index)
-    )
-    roles = (
-        frame["preferred_label"]
-        if "preferred_label" in frame.columns
-        else pd.Series(None, index=frame.index)
-    )
+    concepts, dimension = _rows(frame)
+    roles = frame.get("preferred_label", pd.Series(None, index=frame.index))
     relabelled: list[object] = []
     for concept, label, role, is_dimension in zip(
-        frame["concept"].astype(str).str.replace(":", "_", regex=False),
-        frame["label"],
-        roles,
-        dimension,
+        concepts, frame["label"], roles, dimension
     ):
         node = None if is_dimension else nodes.get(concept)
-        labels = dict(getattr(node, "labels", None) or {}) if node is not None else {}
-        standard = getattr(node, "standard_label", None) if node is not None else None
+        labels = getattr(node, "labels", None) or {}
+        standard = getattr(node, "standard_label", None)
         if not labels or label in labels.values() or label == standard:
             relabelled.append(label)
-            continue
-        relabelled.append(own_label(labels, role, standard) or label)
+        else:
+            relabelled.append(own_label(labels, role, standard) or label)
     frame = frame.copy()
-    frame["label"] = pd.Series(relabelled, index=frame.index)
+    frame["label"] = relabelled
     return frame
 
 

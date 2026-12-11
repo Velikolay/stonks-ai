@@ -242,9 +242,7 @@ def test_an_opening_balance_takes_its_own_line_and_the_closing_keeps_the_cash_li
     assert out == {1: f"{cash} at Beginning of Period", 2: cash}
 
 
-def test_two_equity_balances_under_one_caption_stay_two_lines_with_their_openings() -> (
-    None
-):
+def uber_equity(*extra: tuple) -> dict[int, str]:
     """Uber's statement of equity captions its redeemable noncontrolling
     interests and its total equity "Ending balance" alike; its older 10-Ks
     called the first "Mezzanine equity, ending balance"."""
@@ -272,6 +270,7 @@ def test_two_equity_balances_under_one_caption_stay_two_lines_with_their_opening
         (6, 2, mezz, "Ending balance", 2021, 80, "periodEndLabel"),
         (7, 2, total, "Beginning balance", 2021, 12000, "periodStartLabel"),
         (8, 2, total, "Ending balance", 2021, 15000, "periodEndLabel"),
+        *extra,
     ]
     facts = []
     for id, filing_id, concept, label, year, value, role in rows:
@@ -279,11 +278,34 @@ def test_two_equity_balances_under_one_caption_stay_two_lines_with_their_opening
         row["statement"] = "Statement of Equity"
         row["preferred_label"] = role
         facts.append(row)
-    out = labels(facts)
+    return labels(facts)
+
+
+def test_two_equity_balances_under_one_caption_stay_two_lines_with_their_openings() -> (
+    None
+):
+    out = uber_equity()
     assert out[8] == "Ending balance"
     assert out[7] == "Beginning balance"
     assert out[6] == "Mezzanine equity, ending balance"
     assert out[5] == "Mezzanine equity, beginning balance"
+
+
+def test_equity_balances_stay_apart_beside_a_line_under_their_caption() -> None:
+    # A third amount under the same caption that is no balance does not
+    # merge the two balances.
+    issued = (
+        9,
+        2,
+        "us-gaap:StockIssuedDuringPeriodValueNewIssues",
+        "Ending balance",
+        2021,
+        7,
+        None,
+    )
+    out = uber_equity(issued)
+    assert out[8] == "Ending balance"
+    assert out[6] == "Mezzanine equity, ending balance"
 
 
 OCI = "Comprehensive Income"

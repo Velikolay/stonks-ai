@@ -60,6 +60,7 @@ from .q4 import (
 )
 from .restated_eps import following_eps, with_restated_q4
 from .restatement import (
+    dropped_years,
     in_whole_sections,
     line_parents,
     moved_frame,
@@ -396,7 +397,10 @@ def run(data: CompanyData) -> pl.DataFrame:
     )
     reprinted = paired_years(quarters, discrete, tagged)
     moved = in_whole_sections(
-        moved_years(reprinted), reprinted, line_parents(normalized, tags)
+        moved_years(reprinted),
+        reprinted,
+        line_parents(normalized, tags),
+        dropped_years(quarters, discrete, tagged),
     )
     moved = [*moved, *following_eps(moved, quarters, discrete)]
     restated = with_restated_members(

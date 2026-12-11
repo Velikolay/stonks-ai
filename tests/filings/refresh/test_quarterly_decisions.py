@@ -7,6 +7,8 @@ from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
 
+import polars as pl
+
 from filings.refresh.stages.quarterly.q4 import (
     AnnualMember,
     Filing,
@@ -20,7 +22,9 @@ from filings.refresh.stages.quarterly.q4 import (
     rebased_filings,
 )
 from filings.refresh.stages.quarterly.restatement import (
+    Dropped,
     YearBasis,
+    dropped_years,
     in_whole_sections,
     moved_years,
     reprint_adds_up,
@@ -368,104 +372,189 @@ def parents_of(*labels: str, weight: int = 1) -> dict[tuple, tuple[str, D]]:
     }
 
 
-def test_a_line_moves_only_with_its_section() -> None:
-    # Meta's 2022 10-Qs folded 2021's non-marketable equity payments (46)
-    # into other investing; the payments line printed no reprint and
-    # investing activities stayed as filed, so other investing stays too.
-    other = cash_year("Other investing", 160, 206)
-    total = cash_year(INVESTING, -13399, -13399)
-    assert (
-        in_whole_sections([other], [other, total], parents_of("Other investing")) == []
+MAR, JUN, SEP = date(2021, 3, 31), date(2021, 6, 30), date(2021, 9, 30)
+
+
+def dropped(label: str, nine: int, in_annual: bool) -> Dropped:
+    """A line next year's 10-Qs left out of the year's reprint."""
+    return Dropped(
+        line=(1, "Cash Flow Statement", label),
+        fiscal_tag=10,
+        nine=D(nine),
+        in_annual=in_annual,
+        reprinted_by={MAR: 18, JUN: 19, SEP: 20},
     )
 
 
-def test_a_reclassification_moves_whole() -> None:
-    # NVIDIA's 2022 payables and accrued liabilities, -89 and +89.
+#: Meta's purchases of equity investments: 46 million in 2021's nine
+#: months, which the 2022 10-Qs folded into other investing and both 10-Ks
+#: print apart.
+PURCHASES = dropped("Purchases", 46, in_annual=True)
+
+
+def test_lines_stay_where_the_10k_printed_the_line_folded_into_them() -> None:
+    # Other investing went from 160 to 206 in the reprint, investing
+    # activities stayed as filed: the 10-K is on the basis filed.
+    other = cash_year("Other investing", 160, 206)
+    total = cash_year(INVESTING, -13399, -13399)
+    parents = parents_of("Other investing", "Purchases")
+    assert in_whole_sections([other], [other, total], parents, [PURCHASES]) == []
+
+
+def test_a_folded_line_the_10k_left_out_follows_onto_nothing() -> None:
+    # Alphabet's 2023: the 2024 10-Qs folded amortization of intangible
+    # assets into depreciation and other items (subtracted), 373 million
+    # net, and the 2023 10-K prints no amortization line.
+    depreciation = cash_year("Depreciation", 10010, 8630)
+    other = cash_year("Other items", -912, -2665)
+    total = cash_year(INVESTING, 2000, 2000)
+    parents = {
+        **parents_of("Depreciation", "Amortization"),
+        **parents_of("Other items", weight=-1),
+    }
+    years = [depreciation, other]
+    amortization = dropped("Amortization", 373, in_annual=False)
+    moved = in_whole_sections(years, [*years, total], parents, [amortization])
+    assert moved[:2] == years
+    [follower] = moved[2:]
+    assert follower.line == amortization.line
+    assert follower.replacements == {MAR: D(0), JUN: D(0), SEP: D(0)}
+    assert follower.sources == {MAR: 18, JUN: 19, SEP: 20}
+
+
+def test_a_line_left_out_that_does_not_account_for_the_change_holds_nothing() -> None:
+    # NVIDIA's 2022 payables and accrued liabilities, -89 and +89: a
+    # reclassification between lines moves whole, whatever else was left out.
     payables = cash_year("Accounts payable", 500, 411)
     accrued = cash_year("Accrued liabilities", 300, 389)
     total = cash_year(INVESTING, 2000, 2000)
-    moved = in_whole_sections(
-        [payables, accrued],
-        [payables, accrued, total],
-        parents_of("Accounts payable", "Accrued liabilities"),
-    )
-    assert moved == [payables, accrued]
-
-
-def test_a_line_that_subtracts_moves_its_section_the_other_way() -> None:
-    # Alphabet's 2023: the 2024 10-Qs reprinted depreciation 500 lower and
-    # other items (subtracted) 500 lower in value, and operating cash flow
-    # unchanged.
-    depreciation = cash_year("Depreciation", 3671, 3171)
-    other = cash_year("Other items", 262, -238)
-    total = cash_year(INVESTING, 2000, 2000)
-    parents = {
-        **parents_of("Depreciation"),
-        **parents_of("Other items", weight=-1),
-    }
-    moved = in_whole_sections(
-        [depreciation, other], [depreciation, other, total], parents
-    )
-    assert moved == [depreciation, other]
+    parents = parents_of("Accounts payable", "Accrued liabilities", "Purchases")
+    years = [payables, accrued]
+    assert in_whole_sections(years, [*years, total], parents, []) == years
+    assert in_whole_sections(years, [*years, total], parents, [PURCHASES]) == years
+    # S&P Global's 2019 taxes, 18 million from one line to another, beside a
+    # legal settlements line of 1 million next year left out: no fold.
+    settlements = dropped("Purchases", 1, in_annual=True)
+    assert in_whole_sections(years, [*years, total], parents, [settlements]) == years
 
 
 def test_lines_follow_a_total_next_year_restated() -> None:
-    # S&P Global's 2012: next year's 10-Qs restated operating cash flow
-    # without McGraw-Hill Education, and its lines by other amounts than
-    # the total; the year stands on that basis, so its lines follow.
-    capex = cash_year("Capital spending", 198, 175)
+    # S&P Global's 2012: next year's 10-Qs restated investing activities
+    # without McGraw-Hill Education; the year stands on that basis, so its
+    # lines follow, whatever line was left out.
+    other = cash_year("Other investing", 160, 206)
     total = cash_year(INVESTING, -200, -150)
-    moved = in_whole_sections(
-        [capex, total], [capex, total], parents_of("Capital spending")
-    )
-    assert moved == [capex, total]
-    # The total is itself a line of net change in cash, which next year
-    # reprinted unchanged: the business moved to a discontinued line the
-    # year's own 10-Qs never printed. The total still moves.
-    net = cash_year("Net change", 500, 500)
-    parents = {
-        **parents_of("Capital spending"),
-        (1, "Cash Flow Statement", INVESTING, 10): ("Net change", D(1)),
-    }
-    assert in_whole_sections([capex, total], [capex, total, net], parents) == [
-        capex,
-        total,
-    ]
+    parents = parents_of("Other investing", "Purchases")
+    moved = in_whole_sections([other, total], [other, total], parents, [PURCHASES])
+    assert moved == [other, total]
 
 
 def test_a_reprint_that_puts_a_sign_right_is_no_move_between_lines() -> None:
     # Netflix's 2011 content additions: -1,344 filed, 1,344 reprinted.
     content = cash_year("Additions to content", -1344, 1344)
+    other = cash_year("Other investing", 160, 206)
     total = cash_year(INVESTING, -2000, -2000)
+    parents = parents_of("Additions to content", "Other investing", "Purchases")
     moved = in_whole_sections(
-        [content], [content, total], parents_of("Additions to content")
+        [content, other], [content, other, total], parents, [PURCHASES]
     )
     assert moved == [content]
 
 
-def test_a_subtotal_counts_toward_its_section() -> None:
-    # 46 moves from a line into a subtotal beside it; the total stays.
+def test_a_subtotal_counts_toward_its_section_and_moves_on_its_own_terms() -> None:
     subtotal = cash_year("Securities, net", 100, 146)
-    leaf = cash_year("Other investing", 60, 14)
     total = cash_year(INVESTING, 2000, 2000)
     parents = {
-        **parents_of("Securities, net", "Other investing"),
+        **parents_of("Securities, net", "Purchases"),
         (1, "Cash Flow Statement", "Sales of securities", 10): (
             "Securities, net",
             D(1),
         ),
     }
-    moved = in_whole_sections([subtotal, leaf], [subtotal, leaf, total], parents)
-    assert moved == [subtotal, leaf]
+    moved = in_whole_sections([subtotal], [subtotal, total], parents, [PURCHASES])
+    assert moved == [subtotal]
 
 
 def test_an_income_line_or_an_unreprinted_total_is_not_checked() -> None:
     revenue = year("Revenue", 1000, 1100, 700)
     other = cash_year("Other investing", 160, 206)
-    moved = in_whole_sections(
-        [revenue, other], [revenue, other], parents_of("Other investing")
-    )
+    parents = parents_of("Other investing", "Purchases")
+    moved = in_whole_sections([revenue, other], [revenue, other], parents, [PURCHASES])
     assert moved == [revenue, other]
+
+
+def _cash_row(label: str, **columns: object) -> dict[str, object]:
+    return {
+        "company_id": 1,
+        "statement": "Cash Flow Statement",
+        "normalized_label": label,
+        "axis": "",
+        "is_abstract": False,
+        **columns,
+    }
+
+
+def test_dropped_years_are_the_lines_next_year_left_out() -> None:
+    discrete = pl.DataFrame(
+        [
+            _cash_row(
+                label,
+                concept="us-gaap:X",
+                unit="usd",
+                period_end=SEP,
+                fiscal_tag=10,
+                fiscal_quarter=3,
+                value=D(0),
+                q3_ytd=D(ytd),
+                is_prior=False,
+                is_comparative_backfill=False,
+                is_non_additive=False,
+            )
+            for label, ytd in (
+                ("Other investing", 160),
+                ("Purchases", 46),
+                ("Amortization", 5),
+            )
+        ]
+    )
+    quarters = pl.DataFrame(
+        [
+            _cash_row(
+                "Other investing",
+                period_end=date(end.year + 1, end.month, end.day),
+                comparative_period_end=end,
+                comparative_value=D(206),
+                fiscal_year=2022,
+                fiscal_quarter=quarter,
+                period="YTD",
+                filing_id=filing_id,
+            )
+            for quarter, end, filing_id in ((1, MAR, 18), (2, JUN, 19), (3, SEP, 20))
+        ]
+    )
+    tagged = pl.DataFrame(
+        [
+            _cash_row(
+                label,
+                source_type="10-K",
+                period="YTD",
+                id=i,
+                period_end=date(2021, 12, 31),
+                fiscal_tag=10,
+                value=D(value),
+                comparative_period_end=None,
+                comparative_value=None,
+            )
+            for i, (label, value) in enumerate(
+                (("Other investing", 284), ("Purchases", 47))
+            )
+        ]
+    )
+    # Other investing was reprinted; only the 10-K printed purchases.
+    assert dropped_years(quarters, discrete, tagged) == [
+        dropped("Purchases", 46, in_annual=True),
+        dropped("Amortization", 5, in_annual=False),
+    ]
 
 
 def test_comparatives_that_reverse_the_year_do_not_move_it() -> None:
