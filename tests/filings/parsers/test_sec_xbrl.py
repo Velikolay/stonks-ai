@@ -25,6 +25,7 @@ from filings.parsers.sec_xbrl.segments import (
 from filings.parsers.sec_xbrl.statement import (
     parse_statement,
     with_label_roles,
+    with_own_labels,
     with_own_weights,
 )
 
@@ -1819,3 +1820,93 @@ class TestLabelRoles:
         statement.xbrl.presentation_trees = {}
 
         assert with_label_roles(frame, statement) is frame
+
+
+class TestOwnLabels:
+    """An undimensioned row keeps its filer's caption, not edgartools' standard one."""
+
+    STD = "http://www.xbrl.org/2003/role/label"
+    TERSE = "http://www.xbrl.org/2003/role/terseLabel"
+    TOTAL = "http://www.xbrl.org/2003/role/totalLabel"
+    DEBT = "us-gaap_ProceedsFromRepaymentsOfShortTermDebt"
+    TOTAL_CONCEPT = "us-gaap_NetCashProvidedByUsedInFinancingActivities"
+    TAX = "us-gaap_DeferredIncomeTaxExpenseBenefit"
+
+    @classmethod
+    def _statement(cls) -> Mock:
+        # Walmart's FY2010 cash flow: short-term borrowings with a standard
+        # label only, which edgartools showed as its financing total.
+        def node(labels, standard=None):
+            return Mock(labels=labels, standard_label=standard)
+
+        tree = Mock()
+        tree.all_nodes = {
+            cls.DEBT: node(
+                {cls.STD: "Increase (decrease) in short-term borrowings, net"}
+            ),
+            cls.TOTAL_CONCEPT: node(
+                {
+                    cls.STD: "Net cash provided by (used in) financing activities",
+                    cls.TOTAL: "Net cash used in financing activities",
+                }
+            ),
+            cls.TAX: node(
+                {
+                    cls.STD: "Deferred income tax expense",
+                    cls.TERSE: "Deferred income taxes",
+                }
+            ),
+        }
+        statement = Mock(canonical_type="CashFlowStatement")
+        statement.xbrl.find_statement.return_value = (
+            [],
+            "role/cf",
+            "CashFlowStatement",
+        )
+        statement.xbrl.presentation_trees = {"role/cf": tree}
+        return statement
+
+    def test_a_standardized_caption_takes_the_filers_own(self):
+        frame = pd.DataFrame(
+            {
+                "concept": [self.DEBT, self.TOTAL_CONCEPT, self.TAX, self.DEBT],
+                "label": [
+                    "Net Cash from Financing Activities",
+                    "Net cash used in financing activities",
+                    "Income Tax Expense",
+                    "Short-term debt [Member]",
+                ],
+                "dimension": [False, False, False, True],
+                "preferred_label": [None, "totalLabel", None, None],
+            }
+        )
+
+        result = with_own_labels(frame, self._statement())
+
+        assert result["label"].tolist() == [
+            "Increase (decrease) in short-term borrowings, net",
+            "Net cash used in financing activities",
+            "Deferred income taxes",
+            "Short-term debt [Member]",
+        ]
+        assert frame["label"][0] == "Net Cash from Financing Activities"
+
+    def test_the_rows_role_picks_the_caption(self):
+        frame = pd.DataFrame(
+            {
+                "concept": [self.TOTAL_CONCEPT],
+                "label": ["Net Cash from Financing Activities"],
+                "preferred_label": ["totalLabel"],
+            }
+        )
+
+        result = with_own_labels(frame, self._statement())
+
+        assert result["label"].tolist() == ["Net cash used in financing activities"]
+
+    def test_no_presentation_tree_keeps_the_frame(self):
+        frame = pd.DataFrame({"concept": [self.DEBT], "label": ["x"]})
+        statement = self._statement()
+        statement.xbrl.presentation_trees = {}
+
+        assert with_own_labels(frame, statement) is frame

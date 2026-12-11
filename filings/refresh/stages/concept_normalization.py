@@ -25,7 +25,12 @@ from ..io.schemas import CONCEPT_NORMALIZATION
 from ..rules import ordering
 from ..rules.facts import ConflictRule, drop_conflicting, with_fact_overrides
 from ..rules.ids import md5_hex
-from ..rules.openings import ROLL_FORWARDS, closing_row, is_opening_fact
+from ..rules.openings import (
+    ROLL_FORWARDS,
+    closes_period,
+    closing_row,
+    is_opening_fact,
+)
 
 COMPANY_SLOT = ("company_id", "statement")
 
@@ -58,11 +63,24 @@ def grouping(facts: pl.DataFrame) -> pl.DataFrame:
     reconciliation printing the balance again under a total's caption
     (AMD's "Total cash, cash equivalents, and restricted cash") still lets
     the concept's captions group, and "end of year" joins "end of period".
+    A concept some filing presents as a closing balance is named by the
+    latest caption it was presented under that way: Broadcom's fiscal 2016
+    and 2017 10-Ks declare no balance roles on their statement of equity
+    and give its total equity the terse label "Total liabilities and
+    shareholders' equity", which as the latest caption named every year.
+    Only a roll-forward has closing balances: Walmart's fiscal 2011 filings
+    present the noncontrolling interests' share on comprehensive income
+    with a period-end role, captioned "Consolidated net income".
     """
     undimensioned = closing_captions(facts.filter(pl.col("axis") == ""))
     latest = ordering.sort(undimensioned, [ordering.desc("period_end")])
     grouped = latest.group_by(*COMPANY_SLOT, "concept", maintain_order=True).agg(
-        pl.col("label").first().alias("normalized_label"),
+        pl.coalesce(
+            pl.col("label")
+            .filter(closes_period() & pl.col("statement").is_in(ROLL_FORWARDS))
+            .first(),
+            pl.col("label").first(),
+        ).alias("normalized_label"),
         pl.col("period_end").max().alias("group_max_period_end"),
         pl.col("label").n_unique().alias("labels"),
         pl.struct("filing_id", "label").n_unique().alias("filing_labels"),

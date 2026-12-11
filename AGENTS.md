@@ -240,6 +240,18 @@ revenue splits the revenue line:
   stays out, which drops partial country lists and top customers.
 - A member label loses the taxonomy's trailing " [member]", which edgartools
   prints for an IFRS member without a terse label ("10-nanometer [member]").
+- An undimensioned row keeps the caption its filer gave it: the label role
+  the presentation names, else the terse label, else the standard one
+  (`with_own_labels` in [statement.py](filings/parsers/sec_xbrl/statement.py)).
+  Where edgartools reaches the standard label it shows its own standardized
+  caption instead, whatever `standard=` says, and the mapping behind it is
+  wrong for many concepts: Walmart's 2008-2010 filings define only standard
+  labels, and their short-term borrowings, other financing and capital
+  leases all read "Net Cash from Financing Activities", their land,
+  buildings and equipment "Property, Plant and Equipment", their interest
+  paid "Interest Expense". A row whose caption is one of the filer's own is
+  left as edgartools gave it. A filing stored before this keeps the
+  standardized captions until it is re-ingested with `--override`.
 
 Such a line links to revenue through its axis and member. Member labels are
 inferred per line, so two lines normally agree because the filer labels a
@@ -336,6 +348,14 @@ fail and the presentation label is still the raw filing label.
 On the cash flow statement, two concepts one filing prints side by side
 with different amounts never end on one label, or dedup would keep one
 line and drop the other ([rules/coexisting.py](filings/refresh/rules/coexisting.py)).
+On every other statement the same holds where the filing captions the two
+apart and overrides name at most one of them: Moody's
+comprehensive income prints the amortization of its pension losses beside
+the year's net actuarial losses, which chaining gave one label, and dedup
+dropped one of them in every period. An override names one line by every
+concept it lists, so which of two it keeps is that row's choice:
+Tesla prints total revenues beside its revenue from contracts, and both
+stay Revenue.
 A chain can join them transitively (Apple's commercial paper chained into
 other financing activities, which a global override names), and a filer
 can print one caption twice (Visa's "Client incentives" for the
@@ -379,9 +399,9 @@ overrides name alike stay as they are: the overrides disagree, and `03`
 lists the pair. A concept that changes meaning between the 10-Qs and the
 10-Ks of one year (NVIDIA's accrued and other liabilities, 2015-2020)
 needs a fact override. The other statements repeat captions on purpose
-(comprehensive income's "Income tax effect" per component) and are not
-separated, except the statement of equity's balances (Opening balances,
-below).
+(comprehensive income's "Income tax effect" per component), so two lines
+there under one caption are not separated, except the statement of
+equity's balances (Opening balances, below).
 
 **Signs.** A filer now and then tags a cash flow line with the opposite
 sign, and the next filing reprints it put right: Tesla's FY2021 10-K tags
@@ -446,7 +466,14 @@ period" opens as "..., beginning of period", "Ending Balance" as
 "Beginning Balance"), else " at Beginning of Period" added. The closing
 balance keeps the line, and grouping reads a filing's closing caption
 where it prints the balance again under another (AMD's reconciliation
-total), so "end of year" and "end of period" are one line. A 10-Q's opening balance is its year's, so a
+total), so "end of year" and "end of period" are one line. A concept some
+filing presents as a closing balance on a roll-forward is named by the
+latest caption it was presented under that way (elsewhere a period-end
+role is a filer's slip: Walmart's fiscal 2011 noncontrolling interests on
+comprehensive income): Broadcom's fiscal 2016 and 2017 10-Ks declare no
+roles on their statement of equity and give its total equity the terse
+label "Total liabilities and shareholders' equity", which as the latest
+caption named every year. A 10-Q's opening balance is its year's, so a
 quarter opens at its line's close the quarter before, Q4 included, the
 line paired with its opening by the filings that print both; with no
 quarter before, only a first quarter keeps the printed one
@@ -773,7 +800,25 @@ Australia out of All other countries) leaves that member's Q4 wrong; a
 print years to date, is paired on its nine months against the three
 quarters next year's 10-Qs reprinted (`ytd_years` in
 [restatement.py](filings/refresh/stages/quarterly/restatement.py)) and
-moves only when it can follow. Its facts are tagged with either sign, so
+moves only when it can follow: the 10-K then stands on the comparatives'
+basis. Where next year's 10-Qs left a line out and reprinted its
+section's total unchanged, and the line's nine months, more than the
+total's rounding, account for what the moved lines changed by, each by
+its weight under the total, the line was folded into them (`in_whole_sections`, `dropped_years`), and the
+year's 10-K says which basis it stood on. Where it printed the folded
+line, the moved lines stay as filed: Meta's 2022 10-Qs folded 2021's
+purchases of equity investments, 46 million in the nine months, into
+other investing activities (160 filed, 206 reprinted), both 10-Ks print
+the two lines apart (47 and 284), and other investing moved alone counted
+the 46 million twice. Where it did not, the folded line follows them onto
+nothing, its quarters restated at zero beside the figures filed:
+Alphabet's 2024 10-Qs folded 2023's amortization of intangible assets
+into depreciation and other items, 373 million net, which its 2023 10-K
+prints no line for, so Q4 depreciation is 3,316 million, where the 10-K
+less the nine months filed gave 1,936. A total next year restated (S&P
+Global's 2012 without McGraw-Hill Education) moves its year on its own
+terms, and its lines with it, and so does a subtotal or a line whose
+reprint only puts its sign right. Its facts are tagged with either sign, so
 where the nine months and the reprint differ in sign it follows only a
 reprint with the year's sign: AMD's 2013 10-Qs reprinted 2012's
 receivables as 237 million against the -237 and -290 its 2012 10-Q and

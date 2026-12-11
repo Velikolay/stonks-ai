@@ -82,7 +82,11 @@ stored, so every line's Q3 and Q4 were wrong), and
 `statement.with_own_weights` takes a concept's weight from the statement's own
 calculation role: edgartools gives a concept the weight of the first statement
 that presents it, so SoFi's provision for credit losses, subtracted on its
-statement of operations, was stored as subtracted on its cash flow too. It runs
+statement of operations, was stored as subtracted on its cash flow too.
+`statement.with_own_labels` puts back a filer's caption where edgartools shows
+its own standardized one: it does so for every concept whose filer defined
+only a standard label, whatever `standard=` says, and Walmart's early filings
+read "Net Cash from Financing Activities" on four unrelated lines. Both run
 on the cached table, never inside it, so the cache keeps edgartools' output. A
 same-date "(FY)" column is a
 trailing twelve months, not the year to date (Amazon's 10-Q cash flows; taking

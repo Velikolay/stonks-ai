@@ -177,3 +177,4 @@ id,company_id,concept,statement,axis,member,label,form_type,from_period,to_perio
 204,9,us-gaap:EarningsPerShareDiluted,Income Statement,__EMPTY__,__EMPTY__,,10-Q,,,us-gaap:EarningsPerShareDiluted,,,,-1,False,,2012-09-30,2012-09-30
 205,8,us-gaap:IncreaseDecreaseInAccruedLiabilitiesAndOtherOperatingLiabilities,Cash Flow Statement,__EMPTY__,__EMPTY__,Other long-term liabilities,10-Q,,,us-gaap:IncreaseDecreaseInOtherNoncurrentLiabilities,,,,,False,,,
 206,7,us-gaap:ProceedsFromIssuanceOfCommonStock,Cash Flow Statement,__EMPTY__,__EMPTY__,"Proceeds from public offering of common stock, net of issuance costs",,,,nflx:ProceedsfromPublicOfferingofCommonStock,,,,,False,,,
+207,18,us-gaap:ProceedsFromSaleAndMaturityOfMarketableSecurities,Cash Flow Statement,__EMPTY__,__EMPTY__,Proceeds from redemption of marketable securities,10-Q,2022-09-30,2022-09-30,us-gaap:ProceedsFromSaleMaturityAndCollectionsOfInvestments,,,,,False,,2022-09-30,2022-09-30
