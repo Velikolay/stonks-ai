@@ -38,7 +38,7 @@ import polars as pl
 
 from ...inputs import CompanyData
 from ...io.schemas import QUARTERLY_FINANCIALS
-from ...rules.openings import opens_period
+from ...rules.openings import opening_lines, opens_period
 from ...rules.prior_periods import (
     as_reprints,
     attached_early_quarters,
@@ -48,7 +48,7 @@ from ...rules.prior_periods import (
 from ...rules.rewrites import apply_rewrites
 from ...rules.splits import ShareBasis, company_splits
 from .eps import FILED_SOURCE_TYPE, with_q4_from_shares
-from .openings import opening_lines, with_quarter_openings
+from .openings import with_quarter_openings
 from .q4 import (
     annual_members,
     by_year_frame,

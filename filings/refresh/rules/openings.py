@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from . import ordering
+
 #: The presentation role a filer gives a balance at the start of the period.
 PERIOD_START = "periodStartLabel"
 #: The role of the same balance at the end of the period.
@@ -65,6 +67,105 @@ def is_opening_fact() -> pl.Expr:
         & (pl.col("axis").fill_null("") == "")
         & pl.col("statement").is_in(ROLL_FORWARDS)
     )
+
+
+#: The column one filing prints a roll-forward's balances in.
+_COLUMN = ["filing_id", "statement", "period_end"]
+_COMPANY = ["company_id", "statement"]
+
+
+def with_opened_concept(rows: pl.DataFrame) -> pl.DataFrame:
+    """``rows`` with ``opened_concept``: for each opening fact, the concept of
+    the balance it opens; null on every other row.
+
+    Mostly its own: the column prints the concept again as the closing
+    balance. A filer can tag the two under different concepts: Uber's
+    10-Qs open at cash including the held-for-sale disposal group and
+    close at cash excluding it. Where the column holds exactly one opening
+    with no closing of its own concept, and exactly one closing balance
+    (by role) with no opening of its own, both in one unit, the two are one
+    balance.
+    """
+    column = [*_COLUMN, "unit"]
+    plain = rows.filter(pl.col("axis").fill_null("") == "")
+    opened = plain.filter(is_opening_fact()).select(*column, "concept").unique()
+    others = plain.filter(~is_opening_fact())
+    unpaired_openings = opened.join(
+        others.select(*_COLUMN, "concept").unique(),
+        on=[*_COLUMN, "concept"],
+        how="anti",
+    ).filter(pl.len().over(_COLUMN) == 1)
+    unpaired_closings = (
+        others.filter(closes_period())
+        .select(*column, "concept")
+        .unique()
+        .join(opened, on=[*_COLUMN, "concept"], how="anti")
+        .filter(pl.len().over(_COLUMN) == 1)
+        .rename({"concept": "_closes"})
+    )
+    pairs = unpaired_openings.join(unpaired_closings, on=column, how="inner").drop(
+        "unit"
+    )
+    return (
+        rows.join(pairs, on=[*_COLUMN, "concept"], how="left")
+        .with_columns(
+            pl.when(is_opening_fact())
+            .then(pl.coalesce("_closes", "concept"))
+            .alias("opened_concept")
+        )
+        .drop("_closes")
+    )
+
+
+def opening_lines(normalized: pl.DataFrame) -> pl.DataFrame:
+    """``company_id, statement, normalized_label, closing_label``: each
+    opening line beside the line it opens.
+
+    The closing line is the label the opening's own filings give the
+    balance it opens (:func:`with_opened_concept`) in the same column, the
+    most common one where a concept was renamed over the years.
+    """
+    slot = [*_COLUMN, "concept"]
+    undimensioned = normalized.filter(
+        (pl.col("axis").fill_null("") == "") & ~pl.col("is_abstract")
+    )
+    opening = with_opened_concept(undimensioned).filter(is_opening_fact())
+    closing = (
+        undimensioned.filter(~is_opening_fact())
+        .filter(closing_row(slot))
+        .select(*slot, pl.col("normalized_label").alias("closing_label"))
+    )
+    pairs = (
+        opening.join(
+            closing,
+            left_on=[*_COLUMN, "opened_concept"],
+            right_on=slot,
+            how="inner",
+        )
+        .group_by(*_COMPANY, "normalized_label", "closing_label")
+        .agg(pl.len().alias("_n"), pl.col("period_end").max().alias("_last"))
+    )
+    return ordering.distinct_on(
+        pairs,
+        [*_COMPANY, "normalized_label"],
+        [
+            ordering.desc("_n"),
+            ordering.desc("_last"),
+            ordering.asc(ordering.by_text("closing_label")),
+        ],
+    ).select(*_COMPANY, "normalized_label", "closing_label")
+
+
+def is_opening_line(lines: pl.DataFrame) -> pl.Expr:
+    """A row of one of ``lines``' opening lines, undimensioned."""
+    labels = lines.select(
+        pl.concat_str([*_COMPANY, "normalized_label"], separator="\x1f")
+    ).to_series()
+    key = pl.concat_str(
+        [pl.col("company_id").cast(pl.String), "statement", "normalized_label"],
+        separator="\x1f",
+    )
+    return key.is_in(labels.implode()) & (pl.col("axis").fill_null("") == "")
 
 
 def opening_name(line: pl.Expr) -> pl.Expr:

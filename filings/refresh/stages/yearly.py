@@ -18,6 +18,8 @@ import polars as pl
 from ..inputs import CompanyData
 from ..io.schemas import YEARLY_FINANCIALS
 from ..rules import ordering
+from ..rules.ids import abs_hash_expr
+from ..rules.openings import is_opening_fact, is_opening_line, opening_lines
 from ..rules.periods import ANNUAL_FORMS, FOREIGN_ANNUAL_FORMS, fiscal_year_of
 from ..rules.prior_periods import as_reprints, filings_with_prior
 from ..rules.rewrites import apply_rewrites
@@ -140,12 +142,117 @@ def with_both_bases(rows: pl.DataFrame, later: pl.DataFrame) -> pl.DataFrame:
     ).drop("_later", "_later_filing_id")
 
 
+def with_year_openings(
+    rows: pl.DataFrame, lines: pl.DataFrame, opened: pl.DataFrame
+) -> pl.DataFrame:
+    """``rows`` with an opening balance for each year its report printed none.
+
+    A year opens where the year before closed. A 10-K prints that, but a
+    filer that tags the opening under another concept and gives the row no
+    role leaves it out: Uber's FY2019-2023 10-Ks tag the opening as cash
+    including the held-for-sale disposal group at the prior year's date,
+    which edgartools places in the prior year's column. Such a year opens
+    at its line's close the year before, as a calculated row, where the
+    line closed that year too, and the year's filings printed the line's
+    opening or no opening on the statement at all (``opened``: the opening
+    facts' line and ``period_end``). Uber's filings to mid-2021 give their
+    cash balances no role. A year whose filings opened another line has
+    another balance: Meta's and AMD's cash and cash equivalents stayed in
+    the cash flow after restricted cash joined the balance they roll
+    forward. A printed opening stays as filed.
+    """
+    if lines.is_empty():
+        return rows
+    lines = lines.with_columns(pl.col("company_id").cast(pl.Int32))
+    line = ["company_id", "statement", "_opening"]
+    plain = rows.filter(~pl.col("is_abstract") & (pl.col("axis") == ""))
+    closings = plain.filter(pl.col("value").is_not_null()).join(
+        lines.rename({"normalized_label": "_opening"}),
+        left_on=["company_id", "statement", "normalized_label"],
+        right_on=["company_id", "statement", "closing_label"],
+        how="inner",
+    )
+    printed = plain.filter(is_opening_line(lines)).rename(
+        {"normalized_label": "_opening"}
+    )
+    place = (
+        ordering.sort(printed, [ordering.desc("period_end"), ordering.asc("id")])
+        .unique(subset=line, keep="first")
+        .select(
+            *line,
+            pl.col("concept").alias("_concept"),
+            pl.col("label").alias("_label"),
+            pl.col("position").alias("_position"),
+            pl.col("abstract_id").alias("_abstract_id"),
+        )
+    )
+    years = closings.select(*line, "fiscal_year", "period_end").unique(
+        subset=[*line, "fiscal_year"]
+    )
+    candidates = (
+        closings.with_columns(pl.col("fiscal_year") + 1)
+        .rename({"period_end": "_closed_on"})
+        .join(years, on=[*line, "fiscal_year"], how="inner")
+        .join(
+            printed.select(*line, "fiscal_year"), on=[*line, "fiscal_year"], how="anti"
+        )
+    )
+    # The openings the year's filings printed on the statement, any line.
+    printed_in_year = (
+        candidates.select(*line, "fiscal_year", "_closed_on", "period_end")
+        .join(
+            opened.select(
+                pl.col("company_id").cast(pl.Int32),
+                "statement",
+                pl.col("normalized_label").alias("_printed"),
+                pl.col("period_end").alias("_opened_on"),
+            ),
+            on=["company_id", "statement"],
+            how="inner",
+        )
+        .filter(
+            (pl.col("_opened_on") > pl.col("_closed_on"))
+            & (pl.col("_opened_on") <= pl.col("period_end"))
+        )
+        .group_by(*line, "fiscal_year")
+        .agg((pl.col("_printed") == pl.col("_opening")).any().alias("_own"))
+    )
+    derived = (
+        candidates.join(printed_in_year, on=[*line, "fiscal_year"], how="left")
+        .filter(pl.col("_own").fill_null(True))
+        .join(place, on=line, how="left")
+        .with_columns(
+            abs_hash_expr(
+                "opening",
+                pl.col("company_id"),
+                pl.col("statement"),
+                pl.col("_opening"),
+                pl.col("period_end"),
+            ).alias("id"),
+            pl.lit(None).alias("parent_id"),
+            pl.coalesce("_concept", "concept").alias("concept"),
+            pl.coalesce("_label", "label").alias("label"),
+            pl.col("_opening").alias("normalized_label"),
+            pl.coalesce("_position", "position").alias("position"),
+            pl.col("_abstract_id").alias("abstract_id"),
+            pl.lit(False).alias("is_synthetic"),
+            pl.lit("calculated").alias("source_type"),
+        )
+    )
+    return pl.concat(
+        [rows, derived.select(rows.columns).cast(dict(rows.schema))], how="vertical"
+    )
+
+
 def run(data: CompanyData) -> pl.DataFrame:
     rows = (
         as_reprints(with_both_bases(annual_rows(data), later_prints(data)))
         .select(YEARLY_FINANCIALS.columns)
         .cast(YEARLY_FINANCIALS.dtypes)
     )
+    normalized = data.table("financial_facts_normalized")
+    opened = normalized.filter(is_opening_fact() & ~pl.col("is_abstract"))
+    rows = with_year_openings(rows, opening_lines(normalized), opened)
     return apply_rewrites(
         rows, data.table("financial_rewrites"), "yearly", data.company_id
     )

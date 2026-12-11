@@ -14,60 +14,12 @@ from __future__ import annotations
 
 import polars as pl
 
-from ...rules import ordering
 from ...rules.ids import abs_hash_expr
-from ...rules.openings import closing_row, is_opening_fact
+from ...rules.openings import is_opening_line
 from ...rules.periods import quarter_apart
 from .rows import SERIES
 
-_COMPANY = ["company_id", "statement"]
-_LINE = [*_COMPANY, "axis", "member"]
-
-
-def opening_lines(normalized: pl.DataFrame) -> pl.DataFrame:
-    """``company_id, statement, normalized_label, closing_label``: each
-    opening line beside the line it opens.
-
-    The closing line is the label the opening's own filings give the
-    concept's closing balance in the same column, the most common one where
-    a concept was renamed over the years.
-    """
-    slot = ["filing_id", "statement", "concept", "period_end"]
-    undimensioned = normalized.filter(
-        (pl.col("axis").fill_null("") == "") & ~pl.col("is_abstract")
-    )
-    opening = undimensioned.filter(is_opening_fact())
-    closing = (
-        undimensioned.filter(~is_opening_fact())
-        .filter(closing_row(slot))
-        .select(*slot, pl.col("normalized_label").alias("closing_label"))
-    )
-    pairs = (
-        opening.join(closing, on=slot, how="inner")
-        .group_by(*_COMPANY, "normalized_label", "closing_label")
-        .agg(pl.len().alias("_n"), pl.col("period_end").max().alias("_last"))
-    )
-    return ordering.distinct_on(
-        pairs,
-        [*_COMPANY, "normalized_label"],
-        [
-            ordering.desc("_n"),
-            ordering.desc("_last"),
-            ordering.asc(ordering.by_text("closing_label")),
-        ],
-    ).select(*_COMPANY, "normalized_label", "closing_label")
-
-
-def is_opening_line(lines: pl.DataFrame) -> pl.Expr:
-    """A row of one of ``lines``' opening lines, undimensioned."""
-    labels = lines.select(
-        pl.concat_str([*_COMPANY, "normalized_label"], separator="\x1f")
-    ).to_series()
-    key = pl.concat_str(
-        [pl.col("company_id").cast(pl.String), "statement", "normalized_label"],
-        separator="\x1f",
-    )
-    return key.is_in(labels.implode()) & (pl.col("axis").fill_null("") == "")
+_LINE = ["company_id", "statement", "axis", "member"]
 
 
 def with_quarter_openings(rows: pl.DataFrame, lines: pl.DataFrame) -> pl.DataFrame:

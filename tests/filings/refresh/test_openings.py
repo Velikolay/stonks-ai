@@ -8,11 +8,8 @@ from typing import Optional
 import polars as pl
 
 from filings.refresh.io.schemas import QUARTERLY_FINANCIALS
-from filings.refresh.rules.openings import opening_name
-from filings.refresh.stages.quarterly.openings import (
-    opening_lines,
-    with_quarter_openings,
-)
+from filings.refresh.rules.openings import opening_lines, opening_name
+from filings.refresh.stages.quarterly.openings import with_quarter_openings
 
 
 def lines(opening: str, closing: str) -> pl.DataFrame:
@@ -197,6 +194,7 @@ def test_opening_lines_pair_each_opening_with_its_filings_closing_line() -> None
             "normalized_label": label,
             "preferred_label": role,
             "axis": "",
+            "unit": "usd",
             "is_abstract": False,
             "period_end": date(2025, 9, 27),
         }
@@ -210,3 +208,142 @@ def test_opening_lines_pair_each_opening_with_its_filings_closing_line() -> None
     )
     out = opening_lines(normalized)
     assert out.select("normalized_label", "closing_label").rows() == [(OPENING, CASH)]
+
+
+INCLUDING = (
+    "us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+    "IncludingDisposalGroupAndDiscontinuedOperations"
+)
+
+
+def balance(id: int, concept: str, label: str, role: str, unit: str = "usd") -> dict:
+    return {
+        "id": id,
+        "company_id": 6,
+        "filing_id": 1,
+        "statement": CFS,
+        "concept": concept,
+        "normalized_label": label,
+        "separated_label": None,
+        "preferred_label": role,
+        "axis": "",
+        "unit": unit,
+        "is_abstract": False,
+        "position": id,
+        "period_end": date(2022, 9, 30),
+    }
+
+
+def test_an_opening_under_another_concept_opens_the_columns_one_closing() -> None:
+    """Uber's 10-Qs open at cash including the disposal group held for sale
+    and close at cash excluding it, under another concept."""
+    from filings.refresh.stages.facts_normalized.resolve import (
+        with_opening_balances,
+    )
+
+    normalized = pl.DataFrame(
+        [
+            balance(1, INCLUDING, "Beginning of period", "periodStartLabel"),
+            balance(2, CONCEPT, CASH, "periodEndLabel"),
+            balance(3, CONCEPT, CASH, "totalLabel"),
+        ]
+    )
+    pairs = opening_lines(normalized).select("normalized_label", "closing_label")
+    assert pairs.rows() == [("Beginning of period", CASH)]
+    named = with_opening_balances(normalized).filter(pl.col("id") == 1)
+    assert named["separated_label"].to_list() == [OPENING]
+
+
+def test_two_unpaired_openings_in_one_column_are_left_unpaired() -> None:
+    """With no single closing to pair with, neither opening guesses."""
+    normalized = pl.DataFrame(
+        [
+            balance(1, INCLUDING, "Beginning of period", "periodStartLabel"),
+            balance(2, "us-gaap:Cash", "Cash, beginning", "periodStartLabel"),
+            balance(3, CONCEPT, CASH, "periodEndLabel"),
+        ]
+    )
+    assert opening_lines(normalized).is_empty()
+
+
+def test_a_year_whose_report_printed_no_opening_opens_at_the_close_before() -> None:
+    """Uber's FY2019-2023 10-Ks leave the opening out; FY2024's prints it."""
+    from filings.refresh.io.schemas import YEARLY_FINANCIALS
+    from filings.refresh.stages.yearly import with_year_openings
+
+    def year(id: int, label: str, fy: int, value: int) -> dict:
+        return {
+            "id": id,
+            "company_id": 6,
+            "filing_id": fy,
+            "concept": CONCEPT,
+            "label": label,
+            "normalized_label": label,
+            "value": value,
+            "original_value": value,
+            "statement": CFS,
+            "axis": "",
+            "member": "",
+            "period_end": date(fy, 12, 31),
+            "fiscal_year": fy,
+            "is_abstract": False,
+            "is_synthetic": False,
+            "source_type": "10-K",
+        }
+
+    schema = YEARLY_FINANCIALS.schema
+    given = [
+        year(1, CASH, 2021, 7805),
+        year(2, CASH, 2022, 6677),
+        year(3, CASH, 2023, 7004),
+        year(4, CASH, 2024, 8610),
+        year(5, OPENING, 2024, 7004),
+    ]
+    rows = pl.DataFrame([{c: r.get(c) for c in schema} for r in given], schema=schema)
+    lines = pl.DataFrame(
+        {
+            "company_id": [6],
+            "statement": [CFS],
+            "normalized_label": [OPENING],
+            "closing_label": [CASH],
+        }
+    )
+    # 2022's filings printed no opening at all, the 2023 10-Qs the line's,
+    # and the 2025 10-Qs another line's: Meta's cash after restricted cash
+    # joined the balance.
+    opened = pl.DataFrame(
+        {
+            "company_id": [6, 6],
+            "statement": [CFS, CFS],
+            "normalized_label": [OPENING, "Restricted cash at Beginning of Period"],
+            "period_end": [date(2023, 9, 30), date(2025, 9, 30)],
+        }
+    )
+    given = [year(6, CASH, 2025, 9647)]
+    rows = pl.concat(
+        [
+            rows,
+            pl.DataFrame([{c: r.get(c) for c in schema} for r in given], schema=schema),
+        ]
+    )
+    out = with_year_openings(rows, lines, opened).filter(
+        pl.col("normalized_label") == OPENING
+    )
+    assert out.sort("fiscal_year").select(
+        "fiscal_year", "value", "source_type"
+    ).rows() == [
+        (2022, 7805, "calculated"),
+        (2023, 6677, "calculated"),
+        (2024, 7004, "10-K"),
+    ]
+
+
+def test_an_opening_and_a_closing_in_other_units_are_not_one_balance() -> None:
+    """A share count's opening never opens a balance in dollars."""
+    normalized = pl.DataFrame(
+        [
+            balance(1, INCLUDING, "Shares, beginning", "periodStartLabel", "shares"),
+            balance(2, CONCEPT, CASH, "periodEndLabel"),
+        ]
+    )
+    assert opening_lines(normalized).is_empty()
