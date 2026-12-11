@@ -195,22 +195,23 @@ LIMIT 50;
 -- same value in the same filing. Facts never stored twice are clone
 -- candidates (financial-facts-overrides.csv, action clone onto the other
 -- cut's member).
-WITH coordinates AS (
-    SELECT d.fact_id, d.axis, d.member
-    FROM raw.financial_fact_dimensions d
-    WHERE NOT d.is_default
-      AND d.axis ~* 'ProductOrService|Geographical|BusinessSegments|SegmentsAxis|GeographicalAreas|ProductsAndServices'
-),
-two_way AS (
+-- The coordinates join the dimension table on its key: a CTE of every
+-- charted coordinate was estimated at one row and scanned whole for each
+-- fact, 600 million comparisons and 40 seconds.
+WITH two_way AS (
     SELECT ff.id, ff.company_id, ff.filing_id, ff.concept, ff.axis AS stored_axis,
            other.axis AS other_axis, other.member AS other_member,
            ff.period_end, ff.period, ff.value
     FROM raw.financial_facts ff
-    JOIN coordinates mine ON mine.fact_id = ff.id AND mine.axis = ff.axis
-    JOIN coordinates other ON other.fact_id = ff.id AND other.axis <> ff.axis
+    JOIN raw.financial_fact_dimensions mine
+      ON mine.fact_id = ff.id AND mine.axis = ff.axis AND NOT mine.is_default
+    JOIN raw.financial_fact_dimensions other
+      ON other.fact_id = ff.id AND other.axis <> ff.axis AND NOT other.is_default
     WHERE ff.statement = 'Income Statement'
       AND ff.concept ~* 'revenue|sales'
       AND ff.value IS NOT NULL
+      AND ff.axis ~* 'ProductOrService|Geographical|BusinessSegments|SegmentsAxis|GeographicalAreas|ProductsAndServices'
+      AND other.axis ~* 'ProductOrService|Geographical|BusinessSegments|SegmentsAxis|GeographicalAreas|ProductsAndServices'
       AND ff.filing_id NOT IN (SELECT id FROM core.filings WHERE is_shell)
       AND (SELECT COUNT(*) FROM raw.financial_fact_dimensions x
            WHERE x.fact_id = ff.id AND NOT x.is_default) = 2

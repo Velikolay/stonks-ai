@@ -22,7 +22,10 @@ WITH breakdown_years AS (
     CROSS JOIN LATERAL unnest(b.fiscal_years) AS fy
     WHERE b.source <> 'interim'
 ),
-rounded AS (
+-- Inlined into each lateral below, so it reads the table's index: as a CTE
+-- referenced twice it was materialized and scanned whole for every
+-- breakdown year, 34 seconds against 0.4.
+rounded AS NOT MATERIALIZED (
     SELECT
         y.*,
         CASE
