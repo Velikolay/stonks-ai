@@ -43,8 +43,24 @@ def selected(file: str, selectors: Optional[Sequence[str]]) -> bool:
 
 
 def unmatched(files: Sequence[str], selectors: Sequence[str]) -> list[str]:
-    """The ``--files`` selectors that pick no file."""
-    return [s for s in selectors if not any(selected(f, [s]) for f in files)]
+    """The ``--files`` selectors that pick no file.
+
+    An empty selector (``14,``) is one: as a name prefix it would pick every
+    file.
+    """
+    return [
+        s or "''"
+        for s in selectors
+        if not s or not any(selected(f, [s]) for f in files)
+    ]
+
+
+def _ids(text: str) -> list[int]:
+    """Comma-separated company ids; a blank or other entry is an error."""
+    parts = [part.strip() for part in text.split(",")]
+    if not all(part.isdigit() for part in parts):
+        raise SystemExit(f"--companies {text!r}: give comma-separated ids")
+    return [int(part) for part in parts]
 
 
 async def run(
@@ -149,7 +165,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     printed, failed = asyncio.run(
         run(
             db.database_url_from_env(),
-            [int(c) for c in args.companies.split(",")],
+            _ids(args.companies),
             [f.strip() for f in args.files.split(",")] if args.files else None,
             args.limit,
             args.search_path,

@@ -239,13 +239,16 @@ function breaks(periods, label) {
 
 const tickers = [];
 const seen = new Set();
+const pinned = new Set();
 for (const line of readFileSync(join(repo, "migrations/data/company-ids.csv"), "utf8").trim().split("\n").slice(1)) {
   const [id, ticker] = line.split(",");
+  pinned.add(ticker);
   if (seen.has(id) || (only && !only.includes(ticker))) continue;
   seen.add(id);
   tickers.push([Number(id), ticker]);
 }
-const unknown = only ? only.filter(t => !tickers.some(([, known]) => known === t)) : [];
+// Every ticker of the file counts, a company's second one (GOOG) included.
+const unknown = only ? only.filter(t => !pinned.has(t)) : [];
 if (unknown.length) {
   console.error(`chart-audit: ${unknown.join(", ")} not in migrations/data/company-ids.csv`);
   process.exit(2);
@@ -254,12 +257,19 @@ if (unknown.length) {
 const rows = args.report
   ? readFileSync(args.report, "utf8").trim().split("\n").map(l => JSON.parse(l)).filter(r => !only || only.includes(r.ticker))
   : [];
+const notIngested = new Set();
 const jobs = args.report ? [] : tickers.flatMap(([id, ticker]) =>
   ["yearly", "quarterly"].map(granularity => async () => {
     let labels;
     try {
       labels = await get("/financials/normalized-labels", { ticker, granularity, statement: "Income Statement" }, false);
     } catch (error) {
+      // A full run reads every pinned company, and a company pinned ahead of
+      // its ingest is unknown to the API; one asked for by name is an error.
+      if (!only && String(error).startsWith("404 ")) {
+        notIngested.add(ticker);
+        return;
+      }
       rows.push({ company_id: id, ticker, granularity, error: String(error) });
       return;
     }
@@ -297,6 +307,7 @@ const before = args.base
   ? coverage(readFileSync(args.base, "utf8").trim().split("\n").map(l => JSON.parse(l)))
   : null;
 console.log(args.report ? `read ${rows.length} rows from ${args.report}` : `wrote ${rows.length} rows to ${out}; ${rows.filter(r => r.error).length} errors`);
+if (notIngested.size) console.log(`not ingested, skipped: ${[...notIngested].sort().join(", ")}`);
 console.log("periods with a split that adds up / periods of the line");
 console.log("co ticker metric               yearly        quarterly");
 const lines = [...new Set([...now.all.keys()].map(k => k.split("|").slice(0, 3).join("|")))].sort(

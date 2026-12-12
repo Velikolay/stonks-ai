@@ -35,3 +35,9 @@ def test_files_are_picked_by_their_number_not_by_a_prefix_of_it():
     assert [f for f in files if selected(f, ["14_dim"])] == ["14_dimension.sql"]
     assert [f for f in files if selected(f, None)] == files
     assert unmatched(files, ["1", "99", "15_seg"]) == ["99", "15_seg"]
+
+
+def test_an_empty_selector_is_reported_not_read_as_every_file():
+    """``FILES=14,`` would otherwise run every diagnostic."""
+    files = ["01_coverage.sql", "14_dimension.sql"]
+    assert unmatched(files, ["14", ""]) == ["''"]

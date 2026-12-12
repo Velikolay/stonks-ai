@@ -17,10 +17,13 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import os
 import subprocess
 import sys
+from datetime import datetime
 from pathlib import Path
 from typing import Optional, Sequence
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import asyncpg
 
@@ -33,6 +36,25 @@ TABLES = ["raw.kpi_prose_facts"] + [f"review.{t}" for t in SCHEMAS["review"]]
 
 class RestoreError(Exception):
     """The dump cannot be restored here."""
+
+
+def pg_env(dsn: str) -> tuple[str, dict[str, str]]:
+    """``dsn`` without its password, and an environment that carries it.
+
+    pg_dump and pg_restore read ``PGPASSWORD``; on their command line the
+    password would show in the process list.
+    """
+    parts = urlsplit(dsn)
+    env = dict(os.environ)
+    if parts.password is None:
+        return dsn, env
+    env["PGPASSWORD"] = unquote(parts.password)
+    host = parts.hostname or ""
+    if ":" in host:
+        host = f"[{host}]"
+    netloc = quote(unquote(parts.username), safe="") + "@" if parts.username else ""
+    netloc += host + (f":{parts.port}" if parts.port else "")
+    return urlunsplit(parts._replace(netloc=netloc)), env
 
 
 async def _counts(conn: asyncpg.Connection) -> dict[str, int]:
@@ -69,6 +91,7 @@ async def restore(dump: Path, database_url: str) -> dict[str, int]:
                 + ", ".join(f"{t} {n}" for t, n in held.items())
                 + "); restore only into a fresh database"
             )
+        bare, env = pg_env(dsn)
         done = subprocess.run(
             [
                 "pg_restore",
@@ -76,11 +99,12 @@ async def restore(dump: Path, database_url: str) -> dict[str, int]:
                 "--single-transaction",
                 "--exit-on-error",
                 "-d",
-                dsn,
+                bare,
                 str(dump),
             ],
             capture_output=True,
             text=True,
+            env=env,
         )
         if done.returncode:
             raise RestoreError(f"pg_restore failed, nothing loaded:\n{done.stderr}")
@@ -90,10 +114,46 @@ async def restore(dump: Path, database_url: str) -> dict[str, int]:
         await conn.close()
 
 
+def backup(dest: Path, database_url: str) -> Path:
+    """Dump the review tables to a new file in ``dest``; return its path.
+
+    What ``make review-backup`` runs. pg_dump drops ``-n`` when given
+    ``-t``, so the tables are named one by one.
+    """
+    dest.mkdir(parents=True, exist_ok=True)
+    path = dest / f"review-{datetime.now():%Y%m%d-%H%M%S}.dump"
+    bare, env = pg_env(db.to_dsn(database_url))
+    tables = [arg for t in TABLES for arg in ("-t", t)]
+    done = subprocess.run(
+        ["pg_dump", bare, "-Fc", *tables, "-f", str(path)],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    if done.returncode:
+        raise RestoreError(f"pg_dump failed:\n{done.stderr}")
+    return path
+
+
 def main(argv: Optional[Sequence[str]] = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("dump", type=Path, help="A file make review-backup wrote")
+    parser.add_argument(
+        "dump",
+        type=Path,
+        help="A file make review-backup wrote, or with --backup a directory",
+    )
+    parser.add_argument(
+        "--backup", action="store_true", help="Dump the review tables into DUMP"
+    )
     args = parser.parse_args(argv)
+    if args.backup:
+        try:
+            path = backup(args.dump, db.database_url_from_env())
+        except RestoreError as error:
+            print(f"review-backup: {error}", file=sys.stderr)
+            return 2
+        print(f"wrote {path}")
+        return 0
     try:
         counts = asyncio.run(restore(args.dump, db.database_url_from_env()))
     except RestoreError as error:

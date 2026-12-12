@@ -6,12 +6,21 @@ the next id past the restored ones, and refuse to load on top of rows.
 """
 
 import shutil
-import subprocess
+from pathlib import Path
 
+import asyncpg
 import pytest
 from sqlalchemy import text
 
-from filings.scripts.review_restore import TABLES, RestoreError, restore
+from filings.refresh.io import db as refresh_db
+from filings.scripts.review_restore import (
+    TABLES,
+    RestoreError,
+    _reset_sequences,
+    backup,
+    pg_env,
+    restore,
+)
 
 ISSUE = {
     "area": "kpi",
@@ -38,18 +47,16 @@ def empty_review(test_engine):
     return test_engine
 
 
-def _dump(url: str, path) -> None:
+def _dump(url: str, dest) -> "Path":
+    """What ``make review-backup`` writes, through the same function."""
     if not shutil.which("pg_dump"):
         pytest.skip("pg_dump is not installed")
-    done = subprocess.run(
-        ["pg_dump", url, "-Fc", "-t", "raw.kpi_prose_facts", "-t", "review.*"]
-        + ["-f", str(path)],
-        capture_output=True,
-        text=True,
-    )
-    if "server version mismatch" in done.stderr:
-        pytest.skip("pg_dump is older than the server")
-    assert done.returncode == 0, done.stderr
+    try:
+        return backup(dest, url)
+    except RestoreError as error:
+        if "server version mismatch" in str(error):
+            pytest.skip("pg_dump is older than the server")
+        raise
 
 
 @pytest.mark.asyncio
@@ -58,8 +65,7 @@ async def test_a_backup_restores_whole_and_new_ids_follow_it(
 ):
     first = await db.issues.report(1, ISSUE)
     second = await db.issues.report(1, {**ISSUE, "fiscal_quarter": 4})
-    dump = tmp_path / "review.dump"
-    _dump(test_db_url, dump)
+    dump = _dump(test_db_url, tmp_path)
 
     with pytest.raises(RestoreError, match="not empty"):
         await restore(dump, test_db_url)
@@ -78,3 +84,30 @@ async def test_a_backup_restores_whole_and_new_ids_follow_it(
 async def test_a_missing_file_is_refused(test_db_url, tmp_path):
     with pytest.raises(RestoreError, match="not a file"):
         await restore(tmp_path / "none.dump", test_db_url)
+
+
+@pytest.mark.asyncio
+async def test_sequences_move_past_the_highest_id(db, empty_review, test_db_url):
+    """A restore inserts ids; the next report must not reuse one."""
+    with empty_review.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO review.data_issues (id, company_id, area, issue_type, "
+                "metric, granularity, fiscal_year, detected_by) VALUES (500, 1, "
+                "'kpi', 'bad_value', 'm', 'quarterly', 2018, 'reader')"
+            )
+        )
+    conn = await asyncpg.connect(refresh_db.to_dsn(test_db_url))
+    try:
+        await _reset_sequences(conn)
+    finally:
+        await conn.close()
+    issue = await db.issues.report(1, ISSUE)
+    assert issue["id"] == 501
+
+
+def test_the_password_goes_in_the_environment_not_the_command_line():
+    bare, env = pg_env("postgresql://rag_user:p%40ss@localhost:5432/rag_db")
+    assert bare == "postgresql://rag_user@localhost:5432/rag_db"
+    assert env["PGPASSWORD"] == "p@ss"
+    assert pg_env("postgresql://localhost/rag_db")[0] == "postgresql://localhost/rag_db"
