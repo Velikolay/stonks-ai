@@ -234,6 +234,14 @@ _PERIOD_AFTER = re.compile(r"[QH](?:\d{2}|[1-4])?\b|FY\b")
 _CENT = Decimal("0.01")
 
 
+def in_period_name(text: str, start: int, end: int) -> bool:
+    """Whether the number at ``text[start:end]`` is part of a period's name."""
+    return bool(
+        _IN_PERIOD.search(text[max(0, start - 2) : start])
+        or _PERIOD_AFTER.match(text, end)
+    )
+
+
 def _locate(
     value: Decimal,
     scale: str,
@@ -250,9 +258,7 @@ def _locate(
         if number == 0 or _DECADE.match(quote, end):
             # "Annual operating margin: Mid-60s": a decade, not 60.
             continue
-        if _IN_PERIOD.search(quote[max(0, start - 2) : start]) or _PERIOD_AFTER.match(
-            quote, end
-        ):
+        if in_period_name(quote, start, end):
             # "Q1 gross margin ... will decrease roughly 1 point": the 1 of
             # Q1 names the period, it is no figure.
             continue

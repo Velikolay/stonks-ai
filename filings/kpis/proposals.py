@@ -437,7 +437,7 @@ def half_of_quarterly(
 ) -> Optional[str]:
     """Why a six-month rate belongs to no series of the KPI, or None.
 
-    A rate, average or balance is quarterly unless the KPI already holds
+    A rate or an average is quarterly unless the KPI already holds
     halves, in that year or the one beside it, and no quarter that year: the
     effective tax rate "for the three and six months ended July 31", or
     guidance for "the remaining half of fiscal 2014", is no quarter of it,
@@ -445,9 +445,10 @@ def half_of_quarterly(
     yet drops it too. A series printed only by the half (``half_yearly_kpis``)
     keeps its halves. A flow's six months stay: the refresh takes a missing
     second quarter as the half less the first, and a flow's halves add up to
-    its year.
+    its year. So does a balance: a stock's six months end on its second
+    quarter, whose balance the refresh reads it as.
     """
-    if not proposal.fiscal_half or spec.aggregation == "flow":
+    if not proposal.fiscal_half or spec.aggregation in ("flow", "stock"):
         return None
     year = proposal.fiscal_year
     for order, printed in series.get(f"{proposal.kpi}{QUARTERS}", []):

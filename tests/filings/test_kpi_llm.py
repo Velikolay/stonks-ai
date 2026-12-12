@@ -2395,10 +2395,12 @@ def test_a_half_year_rate_of_a_quarterly_kpi_is_dropped():
     assert half_of_quarterly(half(2025), tax, series) is None
     quarter = replace(half(2021), fiscal_half=None)
     assert half_of_quarterly(quarter, tax, series) is None
-    # A flow's six months give its second quarter.
+    # A flow's six months give its second quarter, a balance's its close.
     flow = replace(half(2021), kpi="free_cash_flow")
     series[f"free_cash_flow{QUARTERS}"] = series[f"effective_tax_rate{QUARTERS}"]
     assert half_of_quarterly(flow, fcf, series) is None
+    backlog = llm.KpiSpec("backlog", "Backlog", "usd", "stock")
+    assert half_of_quarterly(replace(half(2021), kpi="backlog"), backlog, {}) is None
 
 
 def test_operating_expenses_are_not_non_operating_expense():
@@ -2413,10 +2415,13 @@ def test_operating_expenses_are_not_non_operating_expense():
         }
     for kpi in ("operating_expenses", "non_gaap_operating_expenses"):
         pattern = re.compile(rows[kpi], re.I)
-        assert not pattern.search(
+        for quote in (
             "We expect non-operating expense to be in the $200 million range, "
-            "on a non-GAAP basis."
-        ), kpi
+            "on a non-GAAP basis.",
+            "Nonoperating expenses were $12 million, on a non-GAAP basis.",
+            "Non\u2011operating expense was $3 million on a non-GAAP basis.",
+        ):
+            assert not pattern.search(quote), (kpi, quote)
         assert pattern.search(
             "Non-GAAP operating expenses are expected to be $2.8 billion."
         ), kpi

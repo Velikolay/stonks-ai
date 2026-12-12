@@ -2241,6 +2241,10 @@ def test_a_gaap_and_non_gaap_pair_gives_each_figure_its_basis():
     assert (
         _why(NG_GROSS_MARGIN, quote, "62.4", **kw) == "a GAAP figure for a non-GAAP KPI"
     )
+    # A period's name between the pair and its figures is no figure.
+    named = quote.replace("are expected", "for Q3 are expected")
+    assert _why(GROSS_MARGIN, named, "65.0", **kw) == "a non-GAAP figure for a GAAP KPI"
+    assert _why(NG_GROSS_MARGIN, named, "65.0", **kw) is None
     spaced = quote.replace("non-GAAP", "non -GAAP")
     assert (
         _why(GROSS_MARGIN, spaced, "65.0", **kw) == "a non-GAAP figure for a GAAP KPI"

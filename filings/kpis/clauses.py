@@ -1489,7 +1489,8 @@ def _paired_basis(quote: str, at: int) -> Optional[str]:
 
     "GAAP and non-GAAP gross margins are expected to be 62.4% and 65.0%,
     respectively": the first figure is GAAP, the second non-GAAP. Only a
-    pair of two figures between the bases and "respectively" is read.
+    pair of two figures between the bases and "respectively" is read; a
+    period's name between them ("for Q3") is no figure.
     """
     for pair in _BASIS_PAIR.finditer(quote):
         # "non -GAAP" as a PDF's text prints it.
@@ -1499,8 +1500,13 @@ def _paired_basis(quote: str, at: int) -> Optional[str]:
         respectively = _RESPECTIVELY.search(quote, pair.end())
         if respectively is None or at > respectively.start():
             continue
-        between = quote[pair.end() : respectively.start()]
-        figures = [pair.end() + start for start, _, _, _ in number_spans(between)]
+        # The digit of "Q3" or "FY25" names a period, no figure of the pair.
+        between = quote[: respectively.start()]
+        figures = [
+            start
+            for start, end, _, _ in number_spans(between)
+            if start >= pair.end() and not grounding.in_period_name(quote, start, end)
+        ]
         if len(figures) == 2 and at in figures:
             return first if at == figures[0] else second
     return None

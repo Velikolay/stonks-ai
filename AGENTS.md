@@ -1795,7 +1795,8 @@ the one beside it, and no quarter that year: Walmart's "three and six
 months ended" tax rates, NVIDIA's guidance for "the remaining half of
 fiscal 2014" (`half_of_quarterly`). A company with no KPI series yet drops
 them too, so the check does not wait on its tables. A flow's six months
-stay, since a missing second quarter is the half less the first. Also
+stay, since a missing second quarter is the half less the first, and so
+does a balance's, which closes the second quarter. Also
 dropped: a result whose clause opens on a month or the days into one ("In
 April, ...", "Through October 21, ..."), a growth rate from a pro forma
 period, and the non-GAAP figure of a "GAAP and non-GAAP ..., respectively"
