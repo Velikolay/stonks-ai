@@ -53,6 +53,17 @@ class Table:
         return list(self.schema.names())
 
     @property
+    def order_by(self) -> str:
+        """SQL that orders the rows the same way on every load.
+
+        By ``id`` where the table has one, else by every column, so no stage
+        sees the rows in the order Postgres happened to return them.
+        """
+        if "id" in self.columns:
+            return '"id"'
+        return ", ".join(str(i) for i in range(1, len(self.columns) + 1))
+
+    @property
     def dtypes(self) -> Mapping[Any, pl.DataType]:
         return dtypes_of(self.schema)
 

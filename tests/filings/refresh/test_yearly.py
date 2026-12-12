@@ -17,10 +17,11 @@ KEY = {
     "axis": "",
     "member": "",
 }
+CONCEPT = "us-gaap:Revenues"
 YEAR_END = date(2019, 12, 31)
 
 
-def _rows(value, is_abstract=False, filing_id=10):
+def _rows(value, is_abstract=False, filing_id=10, concept=CONCEPT):
     return pl.DataFrame(
         [
             {
@@ -29,6 +30,7 @@ def _rows(value, is_abstract=False, filing_id=10):
                 "value": Decimal(value),
                 "filing_id": filing_id,
                 "is_abstract": is_abstract,
+                "concept": concept,
             }
         ],
         schema_overrides={"value": pl.Decimal(38, 10)},
@@ -36,7 +38,7 @@ def _rows(value, is_abstract=False, filing_id=10):
 
 
 def _later(*prints):
-    """(value, filing_id, printed_in) per later print of the year."""
+    """(value, filing_id, printed_in[, concept[, is_duplicate]]) per later print."""
     return pl.DataFrame(
         [
             {
@@ -45,8 +47,10 @@ def _later(*prints):
                 "value": Decimal(v),
                 "filing_id": f,
                 "printed_in": p,
+                "concept": rest[0] if rest else CONCEPT,
+                "is_duplicate": rest[1] if len(rest) > 1 else False,
             }
-            for v, f, p in prints
+            for v, f, p, *rest in prints
         ],
         schema_overrides={"value": pl.Decimal(38, 10)},
     )
@@ -114,3 +118,44 @@ def test_a_header_has_no_value_on_either_basis():
         _later((90_000_000, 20, date(2020, 12, 31))),
     )
     assert original is None and restated is None
+
+
+NEXT_YEAR = date(2020, 12, 31)
+
+
+def test_a_report_printing_the_line_twice_reprints_the_rows_own_concept():
+    """Two concepts under one caption: the other one is no reprint of it."""
+    later = _later((130, 11, NEXT_YEAR, "us-gaap:OtherConcept"), (120, 11, NEXT_YEAR))
+    assert _bases(_rows(100), later)[2] == Decimal(120)
+    assert _bases(_rows(100), later.reverse())[2] == Decimal(120)
+
+
+def test_a_report_that_retagged_the_line_reprints_the_line_it_kept():
+    """Tesla's 2019 10-K: total revenue under a new concept, the old one a part.
+
+    The year was filed under the old concept, which the report keeps for
+    contract revenue alone.
+    """
+    old = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
+    later = _later(
+        (19_187, 11, NEXT_YEAR, old, True),
+        (21_461, 11, NEXT_YEAR, CONCEPT, False),
+    )
+    assert _bases(_rows(21_461, concept=old), later)[2] is None
+    assert _bases(_rows(21_461, concept=old), later.reverse())[2] is None
+
+
+def test_a_print_of_the_figure_filed_wins_over_the_line_dedup_kept():
+    """The report printed the year unchanged, under the line dedup dropped."""
+    later = _later(
+        (100, 11, NEXT_YEAR, CONCEPT, True),
+        (140, 11, NEXT_YEAR, CONCEPT, False),
+    )
+    assert _bases(_rows(100), later)[2] is None
+    assert _bases(_rows(100), later.reverse())[2] is None
+
+
+def test_a_report_that_also_prints_the_figure_filed_restated_nothing():
+    later = _later((100, 11, NEXT_YEAR), (140, 11, NEXT_YEAR))
+    assert _bases(_rows(100), later)[2] is None
+    assert _bases(_rows(100), later.reverse())[2] is None

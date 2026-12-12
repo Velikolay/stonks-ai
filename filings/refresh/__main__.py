@@ -51,6 +51,7 @@ async def _main(args: argparse.Namespace) -> int:
         stages=args.stages.split(",") if args.stages else None,
         jobs=args.jobs,
         dump_dir=args.dump_dir,
+        shuffle_seed=args.shuffle_inputs,
     )
     _summary(report.results)
     _failures(report)
@@ -72,6 +73,15 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         "--dump-dir",
         type=Path,
         help="Write each stage's output and traced intermediates as Parquet here",
+    )
+    parser.add_argument(
+        "--shuffle-inputs",
+        type=int,
+        metavar="SEED",
+        help=(
+            "Shuffle every table a stage reads with SEED; refresh with two "
+            "seeds and compare snapshots to find results that depend on row order"
+        ),
     )
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)

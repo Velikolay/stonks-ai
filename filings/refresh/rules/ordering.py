@@ -95,9 +95,3 @@ def row_number(
     if partition:
         number = number.over(list(partition))
     return ordered.with_columns(number.alias(name))
-
-
-def first_value(expr: IntoExpr, partition: Sequence[str]) -> pl.Expr:
-    """The first ``expr`` per partition, on a frame already sorted."""
-    e = pl.col(expr) if isinstance(expr, str) else expr
-    return e.first().over(list(partition)) if partition else e.first()

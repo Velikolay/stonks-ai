@@ -163,11 +163,13 @@ def release_prints(cells: pl.DataFrame, documents: pl.DataFrame) -> list[Print]:
 
 
 def mentions(found: pl.DataFrame, documents: pl.DataFrame) -> list[Mention]:
+    """The sentences, in order of publication, then of the text: of two a
+    document gives, the first is quoted."""
     rows = found.join(
         documents.select(pl.col("id").alias("document_id"), "published_date", "url"),
         on="document_id",
         how="inner",
-    )
+    ).sort("published_date", "document_id", "id")
     return [
         Mention(
             company_id=r["company_id"],

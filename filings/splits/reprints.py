@@ -342,8 +342,27 @@ def _narrowed(members: list[Reprint], pairs: list[Reprint]) -> tuple[Print, Prin
 
 
 def detect(prints: Iterable[Print]) -> list[Proposal]:
-    """Every split the reprints show, confirmed or not, by company and date."""
-    pairs = reprints(without_summed_per_share(list(prints)))
+    """Every split the reprints show, confirmed or not, by company and date.
+
+    The prints are put in one order first: the window a split is narrowed
+    to, and the print it quotes, follow from the order the reprints are
+    read in where they disagree, and the order rows arrive in is no reason.
+    """
+    ordered = sorted(
+        prints,
+        key=lambda p: (
+            p.company_id,
+            p.filed,
+            p.filing_id,
+            p.concept,
+            p.axis,
+            p.member,
+            p.period,
+            p.period_end,
+            p.value,
+        ),
+    )
+    pairs = reprints(without_summed_per_share(ordered))
     by_company: dict[int, list[Reprint]] = defaultdict(list)
     for r in pairs:
         by_company[r.earlier.company_id].append(r)

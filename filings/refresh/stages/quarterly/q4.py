@@ -28,6 +28,7 @@ from typing import Iterator, Optional, Sequence
 
 import polars as pl
 
+from ...io.schemas import DECIMAL
 from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules import ordering
 from ...rules.periods import ANNUAL_FORMS, QUARTERLY_FORMS, quarter_apart
@@ -38,7 +39,6 @@ from .rows import SERIES, is_weighted_average_shares
 
 AXIS_YEAR = ["company_id", "statement", "normalized_label", "axis", "fiscal_tag"]
 MEMBER_YEAR = [*SERIES, "fiscal_tag"]
-DECIMAL = pl.Decimal(38, 10)
 
 
 # --- Q1-Q3 of each member and year -------------------------------------------

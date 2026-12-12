@@ -54,6 +54,10 @@ class CompanyData:
     #: Reading another raises: run on its own, the stage would get an empty
     #: frame for it, where in a full refresh an earlier stage had loaded it.
     readable: Optional[AbstractSet[str]] = None
+    #: Shuffle every frame put here with this seed (``--shuffle-inputs``):
+    #: two seeds that give different tables show a result that depends on
+    #: the order of rows, not on their values.
+    shuffle_seed: Optional[int] = None
 
     def __contains__(self, name: str) -> bool:
         return name in self.tables
@@ -72,6 +76,8 @@ class CompanyData:
 
     def put(self, table: Table | str, frame: pl.DataFrame) -> None:
         name = table if isinstance(table, str) else table.name
+        if self.shuffle_seed is not None:
+            frame = frame.sample(fraction=1.0, shuffle=True, seed=self.shuffle_seed)
         self.tables[name] = frame
 
     def keep(self, name: str, frame: pl.DataFrame) -> pl.DataFrame:
