@@ -355,6 +355,7 @@ async def refresh_company(
     stages: Sequence[Stage],
     overrides: dict[str, pl.DataFrame],
     dump_dir: Optional[Path] = None,
+    shuffle_seed: Optional[int] = None,
 ) -> RefreshReport:
     """Load, compute and write one company, one transaction per group.
 
@@ -362,7 +363,13 @@ async def refresh_company(
     group of the company is written then. An isolated group that fails is
     in the report, and the other groups are written.
     """
-    data = CompanyData(company_id, dict(overrides), Trace(enabled=dump_dir is not None))
+    data = CompanyData(
+        company_id,
+        trace=Trace(enabled=dump_dir is not None),
+        shuffle_seed=shuffle_seed,
+    )
+    for name, frame in overrides.items():
+        data.put(name, frame)
     produced = {stage.output.name for stage in stages}
     async with pool.acquire() as conn:
         for stage in stages:
@@ -419,13 +426,16 @@ async def refresh_companies(
     stages: Optional[Sequence[str]] = None,
     jobs: int = 4,
     dump_dir: Optional[Path] = None,
+    shuffle_seed: Optional[int] = None,
 ) -> RefreshReport:
     """Refresh ``company_ids``, each company on its own; never raises for one.
 
     Every company runs to its end whatever another does. The report lists
     each company and group that failed, whose tables keep the rows they
     had; callers decide what a failure means (:meth:`RefreshReport.ok`,
-    :meth:`RefreshReport.raise_for_failures`).
+    :meth:`RefreshReport.raise_for_failures`). ``shuffle_seed`` shuffles
+    every table a stage reads, loaded or computed, to test that no result
+    depends on the order of rows.
     """
     report = RefreshReport()
     if not company_ids:
@@ -441,7 +451,7 @@ async def refresh_companies(
             async with gate:
                 try:
                     return await refresh_company(
-                        pool, company_id, selected, overrides, dump_dir
+                        pool, company_id, selected, overrides, dump_dir, shuffle_seed
                     )
                 except StageFailed as exc:
                     cause = exc.__cause__ or exc

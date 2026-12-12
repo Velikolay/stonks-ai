@@ -94,7 +94,13 @@ def later_prints(data: CompanyData) -> pl.DataFrame:
     )
     key = ["statement", "normalized_label", "axis", "member"]
     rows = facts.filter(pl.col("value").is_not_null()).select(
-        *key, "period_end", "value", "filing_id", "printed_in"
+        *key,
+        "period_end",
+        "value",
+        "filing_id",
+        "printed_in",
+        "concept",
+        "is_duplicate",
     )
     comparatives = facts.filter(
         pl.col("comparative_value").is_not_null()
@@ -105,6 +111,8 @@ def later_prints(data: CompanyData) -> pl.DataFrame:
         pl.col("comparative_value").alias("value"),
         "filing_id",
         "printed_in",
+        "concept",
+        "is_duplicate",
     )
     return pl.concat([rows, comparatives]).filter(
         pl.col("printed_in") > pl.col("period_end")
@@ -121,19 +129,46 @@ def with_both_bases(rows: pl.DataFrame, later: pl.DataFrame) -> pl.DataFrame:
     change of presentation, not a restatement. A year's quarters cannot
     always follow a restated year (the next 10-K is often on a later basis
     than the next 10-Qs), so the year shown stays as filed.
+
+    That report can print one line at several values: two concepts under
+    one caption (Alphabet's basic and diluted Class A EPS, its current and
+    non-current deferred income taxes), or the line under a new concept
+    beside the old one. The reprint is the line dedup kept in that report:
+    Tesla's 2019 10-K tags total revenue as ``Revenues`` (2018: 21,461
+    million, as filed) beside contract revenue alone (19,187), Microsoft's
+    FY2025 10-K moved its repurchase total to another concept (FY2024:
+    17,259 as filed) and kept the old one for a part (11,960). Then the
+    row's own concept, then the print nearest the figure filed, so a
+    report that also prints the filed figure restated nothing. The order
+    the rows arrive in decided it before.
     """
     key = ["statement", "normalized_label", "axis", "member", "period_end"]
-    first = ordering.distinct_on(
+    numbered = rows.with_columns(pl.int_range(pl.len()).alias("_row"))
+    candidates = numbered.select("_row", *key, "concept", "value").join(
         later.select(
             *key,
             pl.col("value").alias("_later"),
             pl.col("filing_id").alias("_later_filing_id"),
             "printed_in",
+            pl.col("concept").alias("_later_concept"),
+            pl.col("is_duplicate").alias("_later_duplicate"),
         ),
-        key,
-        [ordering.asc("printed_in"), ordering.asc("_later_filing_id")],
-    ).drop("printed_in")
-    joined = rows.join(first, on=key, how="left")
+        on=key,
+        how="inner",
+    )
+    first = ordering.distinct_on(
+        candidates,
+        ["_row"],
+        [
+            ordering.asc("printed_in"),
+            ordering.asc("_later_filing_id"),
+            ordering.asc("_later_duplicate"),
+            ordering.asc(pl.col("_later_concept") != pl.col("concept")),
+            ordering.asc((pl.col("_later") - pl.col("value")).abs()),
+            ordering.asc("_later"),
+        ],
+    ).select("_row", "_later", "_later_filing_id")
+    joined = numbered.join(first, on="_row", how="left").drop("_row")
     gap = (pl.col("_later") - pl.col("value")).abs()
     restated = (
         ~pl.col("is_abstract")

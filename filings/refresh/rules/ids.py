@@ -9,7 +9,6 @@ negative for clones, so neither collides with a stored fact's serial id.
 from __future__ import annotations
 
 import hashlib
-from typing import Iterable, Optional
 
 import polars as pl
 
@@ -30,14 +29,6 @@ def clone_id(fact_id: int, override_id: int) -> int:
 def md5_hex(text: str) -> str:
     """Hex MD5 of ``text``: the group ids of the normalization tables."""
     return hashlib.md5(text.encode("utf-8")).hexdigest()
-
-
-def join_key(parts: Iterable[Optional[object]]) -> Optional[str]:
-    """The parts joined with ``|``; any missing part gives None."""
-    values = list(parts)
-    if any(p is None for p in values):
-        return None
-    return "|".join(str(p) for p in values)
 
 
 def abs_hash_expr(*parts: pl.Expr | str) -> pl.Expr:

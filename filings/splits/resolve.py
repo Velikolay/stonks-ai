@@ -150,10 +150,15 @@ class Split:
 
     def quoted(self) -> Evidence:
         """The evidence to quote: a sentence first, then the filings' reprint,
-        then the releases'."""
+        then the releases'; of two alike, the one published first."""
 
         def rank(e: Evidence) -> tuple:
-            return (TEXT not in e.source, e.source != FILINGS, not e.is_confirmed)
+            return (
+                TEXT not in e.source,
+                e.source != FILINGS,
+                not e.is_confirmed,
+                *_order(e),
+            )
 
         return min(self.evidence, key=rank)
 
@@ -168,6 +173,20 @@ class Split:
         if self.override is not None and self.override.quote:
             return self.override.quote
         return self.quoted().quote if self.evidence else ""
+
+
+def _order(e: Evidence) -> tuple:
+    """One order for evidence, so no pick follows the order rows arrive in."""
+    return (
+        e.company_id,
+        e.first_published or e.after or date.min,
+        e.after or date.min,
+        e.by or date.min,
+        e.ratio,
+        e.source,
+        e.source_url,
+        e.quote,
+    )
 
 
 def _documents_meet(filings: Evidence, d: Evidence) -> bool:
@@ -271,8 +290,10 @@ def resolve(
     filings cannot show a split.
     """
     firsts = first_filed or {}
-    splits = [Split(e.company_id, e.ratio, filings=e) for e in filings]
-    for d in documents:
+    splits = [
+        Split(e.company_id, e.ratio, filings=e) for e in sorted(filings, key=_order)
+    ]
+    for d in sorted(documents, key=_order):
         home = next(
             (
                 s

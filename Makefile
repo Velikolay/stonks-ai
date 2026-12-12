@@ -171,7 +171,8 @@ refresh:
 	@echo "🔄 Refreshing financials..."
 	python -m filings.refresh \
 		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
-		$(if $(STAGES),--stages $(STAGES))
+		$(if $(STAGES),--stages $(STAGES)) \
+		$(if $(SHUFFLE),--shuffle-inputs $(SHUFFLE))
 
 refresh-snapshot:
 	@echo "📸 Snapshotting derived tables to $(OUT)..."

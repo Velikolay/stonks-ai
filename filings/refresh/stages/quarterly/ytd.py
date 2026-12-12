@@ -39,6 +39,7 @@ from typing import Iterator, Optional, Sequence
 
 import polars as pl
 
+from ...io.schemas import DECIMAL
 from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules.ids import abs_hash_expr
 from ...rules.periods import consecutive_quarters
@@ -48,7 +49,6 @@ from ...rules.splits import splits_before
 from ...rules.units import is_per_share
 from .rows import SERIES, is_non_additive
 
-DECIMAL = pl.Decimal(38, 10)
 #: Net income as a total, which adds up across quarters. Income available to
 #: common stockholders need not (Meta's 2012 income allocated to
 #: participating securities), so its year says nothing of the basis.

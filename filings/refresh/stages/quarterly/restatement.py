@@ -37,6 +37,7 @@ from typing import Iterable, Iterator, Optional, Sequence
 
 import polars as pl
 
+from ...io.schemas import DECIMAL
 from ...records import frame_of, grouped, records
 from ...rules import ordering
 from ...rules.periods import (
@@ -56,7 +57,6 @@ LINE = ["company_id", "statement", "normalized_label"]
 MAX_BESIDE_SPLIT = 8
 #: Own quarters this far past the 10-K would reverse the year in Q4.
 OVERSHOOT = Decimal("1.05")
-DECIMAL = pl.Decimal(38, 10)
 
 
 def _income_lines() -> pl.Expr:
@@ -227,11 +227,6 @@ class YearBasis:
     #: no quarter): ``own`` is the nine months filed. A nine months past the
     #: year is no overshoot there, as a cash flow can reverse in Q4.
     by_ytd: bool = False
-
-    @property
-    def statement_year(self) -> tuple:
-        company_id, statement, _ = self.line
-        return company_id, statement, self.fiscal_tag
 
     @property
     def tolerance(self) -> Decimal:
@@ -815,9 +810,6 @@ def with_restated_values(
 
 # --- Members follow a moved line-year ------------------------------------------
 
-#: The 10-Q that reprints a quarter a year later ends this many days after it.
-_REPRINT_DAYS = (340, 380)
-
 
 def reprint_adds_up(
     members: dict[str, Decimal], restated: Decimal, splits: Sequence[Sequence[str]]
@@ -915,7 +907,7 @@ def following_members(
         .filter(
             within(
                 days_between(pl.col("reprint_period_end"), pl.col("period_end")),
-                _REPRINT_DAYS,
+                YEAR_GAP_DAYS,
             )
         )
     )

@@ -72,6 +72,7 @@ async def load(
         clauses.append(where)
     if clauses:
         sql += " WHERE " + " AND ".join(clauses)
+    sql += f" ORDER BY {table.order_by}"
     return frame_from_records(table, await conn.fetch(sql, *args))
 
 

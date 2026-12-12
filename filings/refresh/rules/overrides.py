@@ -13,11 +13,6 @@ from . import ordering
 FACT_OVERRIDE_FILTERS = ("axis", "member", "label", "form_type")
 
 
-def for_company(overrides: pl.DataFrame, company_id: int) -> pl.DataFrame:
-    """Override rows that can apply to ``company_id``: its own and the global ones."""
-    return overrides.filter((pl.col("company_id") == company_id) | pl.col("is_global"))
-
-
 def matching_fact_overrides(
     facts: pl.DataFrame, overrides: pl.DataFrame, action: str
 ) -> pl.DataFrame:
