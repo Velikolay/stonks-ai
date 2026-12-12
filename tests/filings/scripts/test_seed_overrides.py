@@ -244,9 +244,10 @@ def test_an_ir_source_of_an_unknown_kind_is_reported(tmp_path):
         "company_id,kind,url,document_type,pattern,from_year,note\n"
         "1,q4,https://investor.example.com,,,,\n"
         "1,feed,https://investor.example.com,,,,\n"
-        "#2,wayback,example.com/*,,,,commented out\n",
+        "#2,wayback,example.com/*,,,,commented out, with a comma\n",
         encoding="utf-8",
     )
+    # The commented row's unquoted comma is no shifted column: it is skipped.
     errors = seed_overrides.ir_source_errors(path, {0, 1})
     assert len(errors) == 1 and "row 3: kind 'feed'" in errors[0]
 

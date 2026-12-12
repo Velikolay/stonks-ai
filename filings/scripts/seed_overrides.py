@@ -165,12 +165,14 @@ def _parse_int(value: Optional[str], row_num: int, column: str) -> int:
         ) from e
 
 
-def _read_csv(path: Path) -> List[tuple[int, Dict[str, str]]]:
+def _read_csv(path: Path, comments: bool = False) -> List[tuple[int, Dict[str, str]]]:
     """Read a CSV into (row_number, row) pairs, skipping fully blank lines.
 
     A row with more fields than the header is refused: an unquoted comma in
     a description, or in a pattern's ``{0,80}``, shifts every later column,
-    and the row would load with its values in the wrong ones.
+    and the row would load with its values in the wrong ones. With
+    ``comments``, a row whose first field starts with ``#`` is left out
+    before that check (``ir-sources.csv`` comments out sources not in use).
     """
     if not path.is_file():
         raise SeedError(f"CSV not found: {path}")
@@ -185,6 +187,13 @@ def _read_csv(path: Path) -> List[tuple[int, Dict[str, str]]]:
                 for value in row.values()
                 if isinstance(value, str)
             )
+        ]
+    if comments:
+        first = reader.fieldnames[0] if reader.fieldnames else None
+        rows = [
+            (row_num, row)
+            for row_num, row in rows
+            if not (row.get(first) or "").strip().startswith("#")
         ]
     for row_num, row in rows:
         if None in row:
@@ -680,10 +689,8 @@ def ir_source_errors(path: Path = IR_SOURCES_CSV, companies: Set[int] = frozense
     from filings.documents.ir import KINDS
 
     errors = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _read_csv(path, comments=True):
         company = (row.get("company_id") or "").strip()
-        if company.startswith("#"):
-            continue
         where = f"{path.name} row {row_num}"
         if not company.isdigit():
             errors.append(f"{where}: company_id {company!r} is not a number")
@@ -963,7 +970,9 @@ async def seed(
                     await _sync_concept(conn, table, rows)
                 else:
                     await _sync_simple(conn, table, rows)
-                    if "id" in table.c:
+                    # setval is not rolled back with the transaction, so a
+                    # dry run leaves the sequence alone.
+                    if "id" in table.c and not dry_run:
                         await _reset_sequence(conn, table_name)
 
                 if dry_run:
