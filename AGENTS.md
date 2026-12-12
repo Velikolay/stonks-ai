@@ -311,8 +311,13 @@ Notes other than segments (income tax, leases) are not stored.
 Run in this order; each stage reads the previous one.
 [pipeline.py](filings/refresh/pipeline.py) chains the nine below per company,
 then the KPI and split stages, keeps
-each stage's output in memory for the next, and writes the company's rows in
-one transaction. Several companies run at once (`--jobs`, default 4).
+each stage's output in memory for the next, and writes the company's rows of
+each group (the statements, `kpi`, `splits`) in one transaction. Several
+companies run at once (`--jobs`, default 4). A company that fails keeps the
+rows it had, and so does a failed `kpi` or `splits` group; the others are
+written, and the run lists every failure last and exits non-zero. A stage
+reads only the tables its `Stage.reads` declares, and the override tables:
+reading another raises, since run alone it would read that table as empty.
 
 ```bash
 make refresh COMPANY_IDS=1,2                     # every stage

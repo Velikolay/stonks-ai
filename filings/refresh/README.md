@@ -17,8 +17,11 @@ From code, call `await refresh_companies([1, 2])`. Synchronous callers such as
 tests can use `refresh_companies_sync`.
 
 A run loads each company's inputs, runs the selected stages in memory, and
-replaces the company's rows in every written table in one transaction.
-Companies run concurrently (`--jobs`, default 4). When you select only some
+replaces the company's rows in each group's tables (financials, kpi, splits)
+in one transaction per group. Companies run concurrently (`--jobs`, default
+4), and one company's failure never stops another's: `refresh_companies`
+returns a `RefreshReport` with every failure, and the command exits non-zero
+when it holds any. When you select only some
 stages, each one reads its upstream tables from the database.
 
 ## Layout

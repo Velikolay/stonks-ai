@@ -5,11 +5,18 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import sys
 from collections import defaultdict
 from pathlib import Path
 from typing import Optional, Sequence
 
-from .pipeline import STAGE_NAMES, StageResult, all_company_ids, refresh_companies
+from .pipeline import (
+    STAGE_NAMES,
+    RefreshReport,
+    StageResult,
+    all_company_ids,
+    refresh_companies,
+)
 
 
 def _summary(results: Sequence[StageResult]) -> None:
@@ -23,19 +30,31 @@ def _summary(results: Sequence[StageResult]) -> None:
             print(f"{stage:<28} {rows[stage]:>9} rows {seconds[stage]:>8.2f}s compute")
 
 
-async def _main(args: argparse.Namespace) -> None:
+def _failures(report: RefreshReport) -> None:
+    if report.failures:
+        print(
+            f"\n{len(report.failures)} failed; their tables keep the rows they had:",
+            file=sys.stderr,
+        )
+        for failure in report.failures:
+            print(f"  {failure}", file=sys.stderr)
+
+
+async def _main(args: argparse.Namespace) -> int:
     ids = (
         [int(i) for i in args.companies.split(",")]
         if args.companies
         else await all_company_ids()
     )
-    results = await refresh_companies(
+    report = await refresh_companies(
         ids,
         stages=args.stages.split(",") if args.stages else None,
         jobs=args.jobs,
         dump_dir=args.dump_dir,
     )
-    _summary(results)
+    _summary(report.results)
+    _failures(report)
+    return 0 if report.ok else 1
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
@@ -59,7 +78,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING, format="%(message)s"
     )
-    asyncio.run(_main(args))
+    sys.exit(asyncio.run(_main(args)))
 
 
 if __name__ == "__main__":

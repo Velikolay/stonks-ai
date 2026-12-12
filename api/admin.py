@@ -1624,7 +1624,30 @@ async def refresh_financials(
             companies = await filings_db.companies.get_all_companies()
             ids = [c.id for c in companies]
 
-        await filings_db.refresh_financials_for_companies(ids)
+        report = await filings_db.refresh_financials_for_companies(ids)
+        # Both views are written by the financials group; a failed KPI or
+        # splits group leaves them refreshed and is reported beside them.
+        failed = [f for f in report.failures if f.group == "financials"]
+        others = [f for f in report.failures if f.group != "financials"]
+        if failed:
+            # A failed company keeps the rows it had; the others are written.
+            message = "Failed: " + "; ".join(str(f) for f in report.failures)
+            return [
+                FinancialsRefreshResponse(
+                    message=message, view_name=view_name, success=False
+                )
+                for view_name in ("quarterly_financials", "yearly_financials")
+            ]
+        if others:
+            note = "; other groups failed: " + "; ".join(str(f) for f in others)
+            return [
+                FinancialsRefreshResponse(
+                    message=f"Refreshed {view_name}{note}",
+                    view_name=view_name,
+                    success=True,
+                )
+                for view_name in ("quarterly_financials", "yearly_financials")
+            ]
 
         return [
             FinancialsRefreshResponse(

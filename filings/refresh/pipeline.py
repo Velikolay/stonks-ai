@@ -2,10 +2,12 @@
 
 Per company: load the tables the selected stages read, run the stages in
 order in memory (each one's output feeds the next), then replace the
-company's rows in every written table inside one transaction. A stage run on
-its own reads its upstream tables from the database instead, which is how a
-single stage is rerun or debugged. Companies never read each other's rows, so
-several run at once.
+company's rows in each group's tables (financials, kpi, splits), one
+transaction per group. A stage run on its own reads its upstream tables from
+the database instead, which is how a single stage is rerun or debugged.
+Companies never read each other's rows, so several run at once, and one
+company's failure never stops another's: every failure is returned in the
+:class:`RefreshReport`.
 """
 
 from __future__ import annotations
@@ -13,7 +15,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Optional, Sequence
 
@@ -38,6 +40,10 @@ from .stages import (
 from .stages.kpis import guidance as kpi_guidance
 from .stages.kpis import normalized as kpi_normalized
 from .stages.kpis import periods as kpi_periods
+
+#: What a stage can raise. A panic inside polars is a ``BaseException``, so
+#: ``except Exception`` let it end every company's refresh.
+ERRORS = (Exception, pl.exceptions.PanicException)
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +215,58 @@ class StageResult:
     seconds: float
 
 
+@dataclass(frozen=True)
+class RefreshFailure:
+    """A group of stages one company could not compute or write.
+
+    Its tables keep the rows they had. A ``financials`` failure leaves every
+    group of the company unwritten, since the others read its tables.
+    """
+
+    company_id: int
+    group: str
+    stage: Optional[str]
+    error: str
+
+    def __str__(self) -> str:
+        where = f"stage {self.stage}" if self.stage else "loading or writing"
+        return f"company {self.company_id} {self.group} ({where}): {self.error}"
+
+
+@dataclass
+class RefreshReport:
+    """What a refresh computed, and every company and group that failed."""
+
+    results: list[StageResult] = field(default_factory=list)
+    failures: list[RefreshFailure] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.failures
+
+    def extend(self, other: "RefreshReport") -> None:
+        self.results.extend(other.results)
+        self.failures.extend(other.failures)
+
+    def raise_for_failures(self) -> None:
+        if self.failures:
+            raise RefreshError(self.failures)
+
+
+class RefreshError(RuntimeError):
+    """A refresh in which some company or group failed."""
+
+    def __init__(self, failures: Sequence[RefreshFailure]):
+        self.failures = list(failures)
+        super().__init__(
+            "refresh failed for " + "; ".join(str(failure) for failure in self.failures)
+        )
+
+
+def _error(exc: BaseException) -> str:
+    return f"{type(exc).__name__}: {exc}"
+
+
 def select_stages(names: Optional[Sequence[str]]) -> list[Stage]:
     """The named stages (or groups) in pipeline order, or all of them."""
     if not names:
@@ -227,37 +285,56 @@ async def load_overrides(conn: asyncpg.Connection) -> dict[str, pl.DataFrame]:
     return {table.name: await db.load(conn, table) for table in OVERRIDE_TABLES}
 
 
-#: Groups whose failure is logged instead of failing the company.
+#: Groups whose failure leaves the company's other groups to be written.
 ISOLATED_GROUPS = ("kpi", "splits")
+#: Tables every stage may read: the override and config tables, loaded once
+#: for every company.
+SHARED_TABLES = frozenset(table.name for table in OVERRIDE_TABLES)
+
+
+class StageFailed(Exception):
+    """A stage of a group that is not isolated raised; ``__cause__`` says why."""
+
+    def __init__(self, stage: Stage):
+        self.stage = stage
+        super().__init__(f"stage {stage.name} failed")
 
 
 def run_stages(
-    data: CompanyData, stages: Sequence[Stage], failed: Optional[set[str]] = None
+    data: CompanyData,
+    stages: Sequence[Stage],
+    failures: Optional[list[RefreshFailure]] = None,
 ) -> list[StageResult]:
     """Run ``stages`` on loaded data, storing each output back into ``data``.
 
     A stage of an isolated group that raises is logged, its group's later
-    stages are skipped, and the group's name is added to ``failed``.
+    stages are skipped, and the group is added to ``failures``. Any other
+    stage that raises raises :class:`StageFailed`. A stage that reads a table
+    it does not declare in ``Stage.reads`` raises too.
     """
     results = []
-    failed = failed if failed is not None else set()
+    failures = failures if failures is not None else []
     for stage in stages:
-        if stage.group in failed:
+        if any(f.group == stage.group for f in failures):
             continue
         data.stage = stage.name
+        data.readable = SHARED_TABLES | set(stage.reads)
         started = time.perf_counter()
         try:
             output = stage.run(data).select(stage.output.columns)
-        except Exception:
+        except ERRORS as exc:
             if stage.group not in ISOLATED_GROUPS:
-                raise
+                data.stage = data.readable = None
+                raise StageFailed(stage) from exc
             logger.exception(
                 "company %s: stage %s failed; %s tables left as they were",
                 data.company_id,
                 stage.name,
                 stage.group,
             )
-            failed.add(stage.group)
+            failures.append(
+                RefreshFailure(data.company_id, stage.group, stage.name, _error(exc))
+            )
             continue
         data.put(stage.output, output)
         results.append(
@@ -268,7 +345,7 @@ def run_stages(
                 time.perf_counter() - started,
             )
         )
-    data.stage = None
+    data.stage = data.readable = None
     return results
 
 
@@ -278,8 +355,13 @@ async def refresh_company(
     stages: Sequence[Stage],
     overrides: dict[str, pl.DataFrame],
     dump_dir: Optional[Path] = None,
-) -> list[StageResult]:
-    """Load, compute and write one company."""
+) -> RefreshReport:
+    """Load, compute and write one company, one transaction per group.
+
+    Raises when a ``financials`` stage, or writing its tables, fails: no
+    group of the company is written then. An isolated group that fails is
+    in the report, and the other groups are written.
+    """
     data = CompanyData(company_id, dict(overrides), Trace(enabled=dump_dir is not None))
     produced = {stage.output.name for stage in stages}
     async with pool.acquire() as conn:
@@ -289,11 +371,11 @@ async def refresh_company(
                     data.put(name, await db.load(conn, TABLES[name], company_id))
             produced.discard(stage.output.name)
 
-        failed: set[str] = set()
-        results = await asyncio.to_thread(run_stages, data, stages, failed)
+        failures: list[RefreshFailure] = []
+        results = await asyncio.to_thread(run_stages, data, stages, failures)
 
         for group in dict.fromkeys(stage.group for stage in stages):
-            if group in failed:
+            if any(f.group == group for f in failures):
                 continue
             try:
                 async with conn.transaction():
@@ -305,7 +387,7 @@ async def refresh_company(
                                 company_id,
                                 data.table(stage.output.name),
                             )
-            except Exception:
+            except Exception as exc:
                 if group not in ISOLATED_GROUPS:
                     raise
                 logger.exception(
@@ -313,13 +395,13 @@ async def refresh_company(
                     company_id,
                     group,
                 )
-                failed.add(group)
+                failures.append(RefreshFailure(company_id, group, None, _error(exc)))
 
     if dump_dir is not None:
         company_dir = dump_dir / str(company_id)
         data.trace.write(company_dir)
         for stage in stages:
-            if stage.group in failed:
+            if any(f.group == stage.group for f in failures):
                 continue
             data.table(stage.output.name).write_parquet(
                 company_dir / f"{stage.output.name}.parquet"
@@ -328,7 +410,7 @@ async def refresh_company(
         logger.info(
             "company %s %-28s %7d rows %6.2fs", r.company_id, r.stage, r.rows, r.seconds
         )
-    return results
+    return RefreshReport(results, failures)
 
 
 async def refresh_companies(
@@ -337,10 +419,17 @@ async def refresh_companies(
     stages: Optional[Sequence[str]] = None,
     jobs: int = 4,
     dump_dir: Optional[Path] = None,
-) -> list[StageResult]:
-    """Refresh ``company_ids``; each company is written in its own transaction."""
+) -> RefreshReport:
+    """Refresh ``company_ids``, each company on its own; never raises for one.
+
+    Every company runs to its end whatever another does. The report lists
+    each company and group that failed, whose tables keep the rows they
+    had; callers decide what a failure means (:meth:`RefreshReport.ok`,
+    :meth:`RefreshReport.raise_for_failures`).
+    """
+    report = RefreshReport()
     if not company_ids:
-        return []
+        return report
     selected = select_stages(stages)
     dsn = db.to_dsn(database_url or db.database_url_from_env())
     async with asyncpg.create_pool(dsn, min_size=1, max_size=max(1, jobs)) as pool:
@@ -348,14 +437,33 @@ async def refresh_companies(
             overrides = await load_overrides(conn)
         gate = asyncio.Semaphore(max(1, jobs))
 
-        async def one(company_id: int) -> list[StageResult]:
+        async def one(company_id: int) -> RefreshReport:
             async with gate:
-                return await refresh_company(
-                    pool, company_id, selected, overrides, dump_dir
-                )
+                try:
+                    return await refresh_company(
+                        pool, company_id, selected, overrides, dump_dir
+                    )
+                except StageFailed as exc:
+                    cause = exc.__cause__ or exc
+                    logger.error(
+                        "company %s: %s; nothing written",
+                        company_id,
+                        exc,
+                        exc_info=(type(cause), cause, cause.__traceback__),
+                    )
+                    failure = RefreshFailure(
+                        company_id, exc.stage.group, exc.stage.name, _error(cause)
+                    )
+                except ERRORS as exc:
+                    logger.exception("company %s: refresh failed", company_id)
+                    failure = RefreshFailure(
+                        company_id, "financials", None, _error(exc)
+                    )
+                return RefreshReport(failures=[failure])
 
-        batches = await asyncio.gather(*(one(c) for c in company_ids))
-    return [r for batch in batches for r in batch]
+        for company_report in await asyncio.gather(*(one(c) for c in company_ids)):
+            report.extend(company_report)
+    return report
 
 
 async def all_company_ids(database_url: Optional[str] = None) -> list[int]:

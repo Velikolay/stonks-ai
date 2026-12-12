@@ -1412,9 +1412,10 @@ def test_a_failing_kpi_stage_skips_its_group_and_never_the_statements():
             lambda data: schemas.YEARLY_FINANCIALS.empty(),
         ),
     ]
-    failed: set[str] = set()
-    results = pipeline.run_stages(company(), stages, failed)
-    assert failed == {"kpi"}
+    failures: list[pipeline.RefreshFailure] = []
+    results = pipeline.run_stages(company(), stages, failures)
+    assert [(f.group, f.stage) for f in failures] == [("kpi", "kpi_facts_normalized")]
+    assert "a KPI bug" in failures[0].error
     assert [r.stage for r in results] == ["yearly_financials"]
     assert [s.name for s in pipeline.select_stages(["kpi"])] == [
         "kpi_facts_normalized",
