@@ -19,7 +19,6 @@ from pydantic import BaseModel
 from api.sources import source_link
 from filings.db import AsyncFilingsDatabase
 from filings.kpis.facts_store import REASONS
-from filings.refresh.pipeline import refresh_companies
 
 logger = logging.getLogger(__name__)
 
@@ -157,5 +156,15 @@ async def apply(
 ) -> ApplyResult:
     """Rebuild the company's KPI tables from its decided facts."""
     company_id = await _company_id(ticker)
-    results = await refresh_companies([company_id], stages=["kpi"], jobs=1)
-    return ApplyResult(rows={r.stage: r.rows for r in results})
+    assert filings_db is not None
+    # The app's own database, not whatever DATABASE_URL the process holds.
+    report = await filings_db.refresh_financials_for_companies(
+        [company_id], stages=["kpi"]
+    )
+    if report.failures:
+        # The KPI tables keep the rows they had: the decisions are not shown.
+        raise HTTPException(
+            status_code=500,
+            detail="; ".join(str(failure) for failure in report.failures),
+        )
+    return ApplyResult(rows={r.stage: r.rows for r in report.results})

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Optional
+from typing import AbstractSet, Optional
 
 import polars as pl
 
@@ -50,12 +50,21 @@ class CompanyData:
     tables: dict[str, pl.DataFrame] = field(default_factory=dict)
     trace: Trace = field(default_factory=Trace)
     stage: Optional[str] = None
+    #: The tables the running stage declared it reads, set by the pipeline.
+    #: Reading another raises: run on its own, the stage would get an empty
+    #: frame for it, where in a full refresh an earlier stage had loaded it.
+    readable: Optional[AbstractSet[str]] = None
 
     def __contains__(self, name: str) -> bool:
         return name in self.tables
 
     def table(self, name: str) -> pl.DataFrame:
         """A table's frame; an absent table reads as empty, like an empty table."""
+        if self.readable is not None and name not in self.readable:
+            raise KeyError(
+                f"stage {self.stage} reads {name}, which it does not declare "
+                "in Stage.reads"
+            )
         frame = self.tables.get(name)
         if frame is None:
             return TABLES[name].empty()

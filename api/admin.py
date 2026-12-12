@@ -1624,7 +1624,16 @@ async def refresh_financials(
             companies = await filings_db.companies.get_all_companies()
             ids = [c.id for c in companies]
 
-        await filings_db.refresh_financials_for_companies(ids)
+        report = await filings_db.refresh_financials_for_companies(ids)
+        if report.failures:
+            # A failed company keeps the rows it had; the others are written.
+            message = "Failed: " + "; ".join(str(f) for f in report.failures)
+            return [
+                FinancialsRefreshResponse(
+                    message=message, view_name=view_name, success=False
+                )
+                for view_name in ("quarterly_financials", "yearly_financials")
+            ]
 
         return [
             FinancialsRefreshResponse(

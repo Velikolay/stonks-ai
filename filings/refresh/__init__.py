@@ -1,7 +1,8 @@
 """Recompute the derived financial tables from raw facts and override tables.
 
 ``refresh_companies`` runs every stage (or a chosen subset) for a list of
-companies and writes each company in its own transaction. See
+companies and writes each company's groups of tables (financials, kpi,
+splits) in one transaction each, and reports every failure. See
 ``filings/refresh/README.md`` for the package layout and debugging tools.
 """
 
@@ -11,10 +12,21 @@ import asyncio
 from pathlib import Path
 from typing import Optional, Sequence
 
-from .pipeline import STAGE_NAMES, STAGES, StageResult, refresh_companies
+from .pipeline import (
+    STAGE_NAMES,
+    STAGES,
+    RefreshError,
+    RefreshFailure,
+    RefreshReport,
+    StageResult,
+    refresh_companies,
+)
 
 __all__ = [
     "STAGES",
+    "RefreshError",
+    "RefreshFailure",
+    "RefreshReport",
     "STAGE_NAMES",
     "StageResult",
     "refresh_companies",
@@ -29,8 +41,11 @@ def refresh_companies_sync(
     jobs: int = 4,
     dump_dir: Optional[Path] = None,
 ) -> list[StageResult]:
-    """:func:`refresh_companies` for synchronous callers such as tests."""
-    return asyncio.run(
+    """:func:`refresh_companies` for synchronous callers such as tests.
+
+    Raises :class:`RefreshError` when any company or group failed.
+    """
+    report = asyncio.run(
         refresh_companies(
             company_ids,
             database_url=database_url,
@@ -39,3 +54,5 @@ def refresh_companies_sync(
             dump_dir=dump_dir,
         )
     )
+    report.raise_for_failures()
+    return report.results

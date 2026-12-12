@@ -230,7 +230,8 @@ async def ingest(
 
     A ``limit`` of :data:`LIMIT_ALL` loads the company's whole XBRL history.
 
-    Returns the number of ticker/form pairs and filings that failed.
+    Returns the number of ticker/form pairs, filings and refreshed company
+    groups that failed.
     """
     if limit == LIMIT_ALL:
         logger.info("Loading every available XBRL filing per ticker and form")
@@ -285,7 +286,12 @@ async def ingest(
         await _ensure_foreign_rates(database, tickers, company_ids)
         if refresh and company_ids:
             logger.info("Refreshing financials for company_ids=%s", sorted(company_ids))
-            await database.refresh_financials_for_companies(sorted(company_ids))
+            report = await database.refresh_financials_for_companies(
+                sorted(company_ids)
+            )
+            for failure in report.failures:
+                logger.error("Refresh failed: %s", failure)
+            failures += len(report.failures)
         elif refresh:
             logger.info("Nothing ingested; skipping refresh")
     finally:
