@@ -1,4 +1,4 @@
-# Reading diagnostics 01-12
+# Reading diagnostics 01-12 and 18
 
 What each statement diagnostic's rows mean and when they are a defect. The catalog of all files is in AGENTS.md, Diagnostics.
 
@@ -13,6 +13,17 @@ and `yearly_financials` or `quarterly_financials` still shows the raw label. A
 statement-of-equity or comprehensive-income concept that uses several labels in
 one filing (beginning balance, ending balance, adoption adjustments) has
 grouping disabled on purpose. Do not force it onto one label.
+
+`04`'s last two sections list a fiscal period whose rows carry two period
+ends, and a period end whose rows sit in two fiscal periods. A column a
+filing prints for another period is placed in the period that date's own
+filing declared (`on_own_fiscal_period`, `FiscalCalendar.filed_period_of`),
+so a row here means a filing's fiscal period is wrong, or the date was
+closed by no filing of the company and kept its filing's period shifted by
+whole years: read the cover corrections in the ingest log and the filings
+in `01` before anything else. A 52/53-week filer whose two dates are the
+same period end a few days apart is the one explained case; no current
+company has it.
 
 `09` deserves attention because nothing else surfaces it: when filings disagree
 on one slot, dedup keeps the latest filing and the earlier value stays on a
@@ -81,3 +92,29 @@ move and why the rest stay as filed.
 to Total Assets can look fine in `05` while the BS is still wrong. `12` asserts
 the accounting identities below and that the Current / Non-current section
 abstracts exist.
+
+`18` lists override rows that match nothing; the dimension rows are read in
+fix-segments. Each row is a fix that never applied, so the figures it was
+written for are still wrong:
+
+- A concept row whose concept no fact of the company reports: first check
+  `company-ids.csv`. A block of rows under the wrong id names the other
+  filer's concepts (`amzn:` concepts under Microsoft's id), and belongs to
+  that company. Otherwise read the concept as the filings tag it
+  (`make xbrl-facts`): a typo, or a concept the filer never used on that
+  statement. A global row (company 0) is listed when no company reports it,
+  which is harmless and only noise.
+- A fact override no fact took: its match columns name no stored fact
+  within its bounds (the axis `srt:` against `us-gaap:`, a member given as
+  its label, a `form_type` or period bound that excludes every fact), or a
+  more specific row wins every fact it matches. Query `raw.financial_facts`
+  for the company and concept, and compare each match column.
+- A rewrite whose row is not on its layer: the line, member or
+  `period_end` is spelled otherwise there (rewrites key on the normalized
+  label and axis), or a refresh renamed the line since. A delete is checked
+  only by its line and period, since it leaves no row.
+
+Moving or deleting a row changes figures: do it as any other override fix,
+refresh, and re-diagnose every company the row could touch. A row kept on
+purpose (a filer that stopped reporting a concept) stays, and the report
+says why.

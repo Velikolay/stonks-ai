@@ -18,7 +18,6 @@ tests/filings/db/
 ├── test_filings.py          # Filing operations tests
 ├── test_financial_facts.py  # Financial facts operations tests
 ├── test_integration.py      # Integration tests
-├── run_tests.py             # Test runner script
 └── README.md                # This file
 ```
 
@@ -66,17 +65,10 @@ tests/filings/db/
 ### Prerequisites
 
 1. **Database Setup**: Ensure you have a PostgreSQL database running
-2. **Test Database**: Create a test database (e.g., `rag_db_test`)
+2. **Test Database**: none to create: the fixtures drop and recreate `rag_db_test` and migrate it on every run, never touching the development database
 3. **Environment**: Activate your virtual environment
 
-### Method 1: Using the Test Runner
-
-```bash
-# From the project root
-python tests/filings/db/run_tests.py
-```
-
-### Method 2: Using pytest directly
+### Running
 
 ```bash
 # From the project root
@@ -92,7 +84,7 @@ pytest tests/filings/db/test_companies.py::TestCompanyOperations -v
 pytest tests/filings/db/test_companies.py::TestCompanyOperations::test_insert_company -v
 ```
 
-### Method 3: Using pytest with coverage
+### With coverage
 
 ```bash
 # Install pytest-cov if not already installed

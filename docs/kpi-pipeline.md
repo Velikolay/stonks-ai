@@ -1,5 +1,15 @@
 # KPI ingestion and normalization pipeline: design
 
+> **Status.** This is the design the KPI pipeline was built from; AGENTS.md
+> ("KPIs from untagged documents") describes what runs today. Some pieces
+> below were designed and never built: `make ir-discover`, `make
+> documents-audit`, `make extract-snapshot` / `extract-compare`, the
+> `ir-documents.csv` manifest and the Playwright fallback. IR documents are
+> read by `make documents-ingest SOURCES=ir` from
+> `migrations/data/ir-sources.csv`, whose kinds (`q4`, `links`, `template`,
+> `page`) are listed in AGENTS.md; parser regressions are checked with the
+> golden fixtures in `tests/filings/parsers/doc_tables/`.
+
 ## Context
 
 The existing pipeline covers what XBRL tags: the face statements and segment notes of 10-K and 10-Q filings. It misses four kinds of data that are not tagged:

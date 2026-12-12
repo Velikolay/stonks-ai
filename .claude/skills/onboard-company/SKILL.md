@@ -36,15 +36,23 @@ and each refresh stage do. Paths are relative to the repository root.
    disjoint series that look like normalization bugs. A foreign private
    issuer files a 20-F annual report and no 10-Qs (TSMC and ASML do), so its
    quarters come only from the KPI documents.
-3. Read the ingest summary. The process exits non-zero if a ticker failed.
-   Check what the log says about:
+3. Read the ingest summary. The process exits non-zero if a ticker, a
+   filing or the refresh failed, and the summary lists each failed and
+   partial accession. A failed filing was not stored (its XBRL could not be
+   read), so the next `make ingest` tries it again; re-run once for a
+   transient EDGAR error. A partial one was stored without the statements
+   that raised: debug-pipeline-code. Check what the log says about:
    - fiscal periods corrected against the year ends (normal, but read them);
    - an earlier CIK attached (Alphabet picks up Google Inc.);
    - shell filings (`filings.is_shell`, a de-SPAC like SoFi). The refresh
      skips them; confirm the company's own history starts where you expect.
 4. `make diagnose COMPANY_IDS=<id> FILES=01` and confirm there are no
    missing 10-K years and no filings without facts. EDGAR carries XBRL from
-   about 2009, so "full history" means everything tagged.
+   about 2009, so "full history" means everything tagged. A filing in
+   "Filings that produced no facts" read cleanly and held no statements: a
+   10-K/A that amends Part III only is the usual one and is expected. Any
+   other (a 10-K, 10-Q or 20-F) is a parser or source problem; open its
+   `public_url` before moving on.
 5. Check the company's stock splits. The refresh finds them in the
    filings' reprints (`derived.filing_splits`, which Q4 EPS reads), and
    after `make documents-ingest`, `make documents-extract` and `make refresh

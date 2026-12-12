@@ -28,7 +28,12 @@ the fix could touch.
 - **Fresh state**: if `git status migrations/data` shows edited CSVs, run
   `make overrides-check`, then `make overrides-load` and
   `make refresh COMPANY_IDS=<id>`. A database that wasn't refreshed shows
-  stale results, which looks like the override failed.
+  stale results, which looks like the override failed. `overrides-check`
+  lists the rows each table would gain and lose; if it says a table changed
+  since the last load, someone edited it through the admin API, and the
+  load would erase that edit: ask the user, then export it
+  (`GET /admin/*/export`) into the CSV, or load with `FORCE=1` if they say
+  it can go.
 - **API**: chart-audit needs it. Check with
   `curl -s -o /dev/null -w '%{http_code}' localhost:8000/` (200 when it is
   up). If it is
@@ -57,6 +62,7 @@ fixing anything:
 | `01`–`12`: coverage, unmapped concepts, duplicates, gaps, rollups, orphans, signs, quarters vs 10-K, conflicts, unlinked series, anomalies, Balance Sheet | `fix-statements` |
 | `13`–`16`, and chart-audit's axes that do not add up and its breaks | `fix-segments` |
 | `17`, KPI tables and mappings | `fix-kpis` |
+| `18`: override rows that match nothing | `fix-statements` for concept rows, fact overrides and rewrites; `fix-segments` for dimension rows |
 | Proposed KPI rows to review (`raw.kpi_prose_facts` with no decision) | `review-kpi-proposals` |
 | Extraction precision or recall, `make kpi-eval` | `improve-kpi-extraction` |
 | A raw fact that is right but normalized wrong in a way no override can express; a fact in the filing's XBRL that is missing from `financial_facts`; one override that behaves differently for two companies | `debug-pipeline-code` |
@@ -115,13 +121,17 @@ leave for later the same way (`POST /admin/issues/?ticker=<T>`,
 
 **Stop when**, for the company under work, `00` lists no open issue,
 coverage shows no missing 10-K
-years or empty filings, period gaps inside a real series are gone, orphaned
+years or empty filings (a Part III 10-K/A aside), period gaps inside a real
+series are gone, `04` lists no fiscal period holding rows of two period
+ends and no period end placed in two fiscal periods (a 52/53-week filer's
+one period end printed a few days apart aside), orphaned
 parents are gone, no fiscal year fails the four-quarters-sum-to-the-10-K
 check, Balance Sheet identities hold, dimension axis splits are gone, `14`
 lists no member the chart draws with a remainder, the first three queries of
 `15` list nothing for the company but explained rows, and neither `16`, nor
 the breaks, nor the axes that do not add up that `make chart-audit` prints
-list a period you have not explained. Explain each remaining rollup,
+list a period you have not explained, and `18` lists no override row of the
+company you have not explained. Explain each remaining rollup,
 sign-flip, conflicting-fact, value-anomaly, and remainder row as a
 source-data artifact. Segments get their own pass once the rest holds (the
 `fix-segments` skill). For KPIs, the `fix-kpis` skill has its own stop
