@@ -14,6 +14,9 @@ FORMS ?= 10-K,10-Q
 LIMIT ?= 0
 COMPANY_IDS ?=
 
+# The project's own Python; runs/, backups/ and notebooks/ are not code.
+PY_SOURCES = filings api tests migrations app.py run.py
+
 # Default target
 help:
 	@echo "Available commands:"
@@ -79,18 +82,18 @@ run:
 # Format code
 format:
 	@echo "🎨 Formatting code..."
-	black .
-	isort .
+	black $(PY_SOURCES)
+	isort $(PY_SOURCES)
 
 # Lint code
 lint:
 	@echo "🔍 Linting code..."
-	flake8 .
+	flake8 $(PY_SOURCES)
 
 # Type checking
 typecheck:
 	@echo "🔍 Type checking..."
-	mypy .
+	mypy
 
 # Run tests
 test:
