@@ -10,5 +10,8 @@ exclude =
     .pytest_cache,
     build,
     dist,
-    *.egg-info
+    *.egg-info,
+    backups,
+    runs,
+    notebooks
 per-file-ignores = __init__.py:F401
