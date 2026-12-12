@@ -295,6 +295,7 @@ def dimension_fact(
             comparative_period_end=comparative_end,
             period=period_type(period_col, statement, row.get("point_in_time")),
             position=None,
+            preferred_label=preferred_label(row),
         )
     except Exception:
         logger.exception("Error creating dimension fact from row %s", row)

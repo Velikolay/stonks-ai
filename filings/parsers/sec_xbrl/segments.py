@@ -43,7 +43,13 @@ from .concepts import (
     is_total_revenue_concept,
 )
 from .context import FilingContext
-from .statement import parse_statement, statement_frame, with_own_labels
+from .statement import (
+    parse_statement,
+    statement_frame,
+    with_label_roles,
+    with_own_labels,
+    with_own_weights,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -98,7 +104,9 @@ def disclosure_notes(xbrl: object) -> list[Note]:
             statement = xbrl.statements.get(role)  # type: ignore[attr-defined]
             if statement is None:
                 continue
-            frame = with_own_labels(statement_frame(statement), statement)
+            frame = with_own_weights(statement_frame(statement), statement)
+            frame = with_label_roles(frame, statement, members=True)
+            frame = with_own_labels(frame, statement)
             notes.append(Note(str(row.get("name", "")), frame))
         except Exception:
             logger.exception("Could not read segment disclosure %s", role)

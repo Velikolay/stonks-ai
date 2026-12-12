@@ -1714,7 +1714,9 @@ class TestOwnWeights:
     def _statement(nodes: dict) -> Mock:
         tree = Mock()
         tree.all_nodes = {k: Mock(weight=w) for k, w in nodes.items()}
-        statement = Mock(canonical_type="CashFlowStatement")
+        statement = Mock(
+            canonical_type="CashFlowStatement", classified_type="CashFlowStatement"
+        )
         statement.xbrl.find_statement.return_value = (
             [],
             "role/cashflow",
@@ -1746,6 +1748,31 @@ class TestOwnWeights:
 
         assert with_own_weights(frame, statement) is frame
 
+    def test_a_concept_outside_the_role_takes_its_weight_from_another(self):
+        # edgartools 6 gives a concept its own role's weight or none: Apple's
+        # cash balance on its cash flow lost the +1 the refresh chained by.
+        frame = pd.DataFrame(
+            {
+                "concept": ["us-gaap_Cash", "us-gaap_Provision", "us-gaap_Shares"],
+                "weight": [None, -1.0, None],
+            }
+        )
+        statement = self._statement({"us-gaap_Provision": 1.0})
+        note = Mock(all_nodes={"us-gaap_Cash": Mock(weight=1.0)})
+        other = Mock(all_nodes={"us-gaap_Cash": Mock(weight=-1.0)})
+        statement.xbrl.calculation_trees = {
+            "role/notes/reconciliation": note,
+            "role/cashflow": statement.xbrl.calculation_trees["role/cashflow"],
+            "role/restrictedcash": other,
+        }
+
+        result = with_own_weights(frame, statement)
+
+        # A role named like the statement's type first, then any; a concept
+        # in no role keeps none.
+        assert result["weight"].tolist()[:2] == [-1.0, 1.0]
+        assert pd.isna(result["weight"].tolist()[2])
+
 
 class TestLabelRoles:
     """Each undimensioned row takes the label role its filer presented it with."""
@@ -1775,7 +1802,9 @@ class TestLabelRoles:
             cls.CASH: node(preferred=cls.END),
             cls.CHANGE: node(preferred=cls.TOTAL),
         }
-        statement = Mock(canonical_type="CashFlowStatement")
+        statement = Mock(
+            canonical_type="CashFlowStatement", classified_type="CashFlowStatement"
+        )
         statement.xbrl.find_statement.return_value = (
             [],
             "role/cf",
@@ -1813,6 +1842,46 @@ class TestLabelRoles:
         result = with_label_roles(frame, self._statement())
 
         assert result["preferred_label"].tolist() == [None, "totalLabel"]
+
+    def test_members_take_the_role_of_the_line_they_follow(self):
+        # A note's roll-forward: each balance's segment rows follow it.
+        # edgartools 6.2+ shows the opening row's members at the opening
+        # instant, so they must not read as the closing balance.
+        frame = pd.DataFrame(
+            {
+                "concept": [self.CASH, self.CASH, self.CHANGE, self.CASH, self.CASH],
+                "dimension": [False, True, False, False, True],
+            }
+        )
+
+        result = with_label_roles(frame, self._statement(), members=True)
+
+        assert result["preferred_label"].tolist() == [
+            "periodStartLabel",
+            "periodStartLabel",
+            "totalLabel",
+            "periodEndLabel",
+            "periodEndLabel",
+        ]
+        # Face statements keep members without a role.
+        plain = with_label_roles(frame, self._statement())
+        assert plain["preferred_label"].tolist()[1] is None
+
+    def test_a_member_after_another_line_gets_no_role(self):
+        frame = pd.DataFrame(
+            {
+                "concept": [self.CASH, self.CHANGE, self.CASH],
+                "dimension": [False, True, False],
+            }
+        )
+
+        result = with_label_roles(frame, self._statement(), members=True)
+
+        assert result["preferred_label"].tolist() == [
+            "periodStartLabel",
+            None,
+            "periodEndLabel",
+        ]
 
     def test_no_presentation_role_keeps_the_frame(self):
         frame = pd.DataFrame({"concept": [self.CASH]})
@@ -1857,7 +1926,9 @@ class TestOwnLabels:
                 }
             ),
         }
-        statement = Mock(canonical_type="CashFlowStatement")
+        statement = Mock(
+            canonical_type="CashFlowStatement", classified_type="CashFlowStatement"
+        )
         statement.xbrl.find_statement.return_value = (
             [],
             "role/cf",

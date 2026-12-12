@@ -42,7 +42,7 @@ def _filing(**statements) -> SimpleNamespace:
         for name in (
             "income_statement",
             "balance_sheet",
-            "cashflow_statement",
+            "cash_flow_statement",
             "comprehensive_income",
             "statement_of_equity",
         )

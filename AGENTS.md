@@ -253,6 +253,18 @@ revenue splits the revenue line:
   paid "Interest Expense". A row whose caption is one of the filer's own is
   left as edgartools gave it. A filing stored before this keeps the
   standardized captions until it is re-ingested with `--override`.
+- A row's calculation weight is its own role's, and for a concept that role
+  does not hold, the first weight another role of the filing gives it, roles
+  of the statement's kind first (`with_own_weights` in
+  [statement.py](filings/parsers/sec_xbrl/statement.py)). edgartools 6
+  reads only the statement's own role and left 8,487 rows across the 21
+  companies with no weight, which broke chaining: Apple's cash line split
+  in two. A note amount placed on a face line takes that line's weight
+  ([measures.py](filings/parsers/sec_xbrl/measures.py)).
+- A note's member row takes the label role of the undimensioned row it
+  follows, so a roll-forward's segment opening balances (goodwill by
+  segment) are stored as `periodStartLabel` and leave the slot to the
+  closing ones (`with_label_roles(..., members=True)`).
 
 Such a line links to revenue through its axis and member. Member labels are
 inferred per line, so two lines normally agree because the filer labels a

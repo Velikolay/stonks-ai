@@ -46,38 +46,70 @@ def statement_frame(statement: object, with_dimensions: bool = True) -> pd.DataF
     return cached_frame(statement, variant, build)
 
 
+#: Words in a calculation role's URI that name a statement type, the ones
+#: edgartools 5.x matched when a concept's own role gave it no weight.
+_ROLE_KEYWORDS: dict[str, tuple[str, ...]] = {
+    "IncomeStatement": ("income", "operation"),
+    "BalanceSheet": ("balance", "position"),
+    "CashFlowStatement": ("cash",),
+}
+
+
 def with_own_weights(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     """Take each concept's weight from this statement's calculation role.
 
-    edgartools gives a concept one weight, from the first statement that
-    presents it, so a concept on the income statement and the cash flow
-    carries the income statement's weight in both: SoFi's provision for
+    Earlier edgartools gave a concept one weight, from the first statement
+    that presents it, so a concept on the income statement and the cash flow
+    carried the income statement's weight in both: SoFi's provision for
     credit losses is subtracted on its statement of operations and added
-    back on its cash flow, and was stored on the cash flow at -1. A concept
-    this statement's calculation tree lacks keeps edgartools' weight.
+    back on its cash flow, and was stored on the cash flow at -1.
+
+    A concept this role lacks (a cash balance on the cash flow, EPS on the
+    income statement) keeps edgartools' weight, and where it has none takes
+    the first weight another calculation role gives it, roles named like
+    this statement's type first: edgartools 5.x did this itself, and 6.x
+    gives such a row no weight (GH #1702). The refresh chains by value times
+    weight, and 7,697 weights of +1 and 790 of -1 went null; Apple's
+    restricted-cash balance no longer chained to the cash it renamed.
     """
     if frame is None or frame.empty or "weight" not in frame.columns:
         return frame
     try:
+        trees = getattr(statement.xbrl, "calculation_trees", None) or {}  # type: ignore[attr-defined]
         tree = _statement_tree(statement, "calculation_trees")
+        kind = str(getattr(statement, "classified_type", None) or "")
     except Exception:
         logger.exception("Could not read the statement's calculation role")
         return frame
-    if tree is None:
+    if not trees:
         return frame
-    own = {
-        concept: node.weight
-        for concept in frame["concept"].dropna().unique()
-        if (node := tree.all_nodes.get(str(concept).replace(":", "_"))) is not None
-        and node.weight is not None
-    }
-    if not own:
-        return frame
+    keywords = _ROLE_KEYWORDS.get(kind, ())
+    named = [t for r, t in trees.items() if any(k in r.lower() for k in keywords)]
+    others = [t for r, t in trees.items() if not any(k in r.lower() for k in keywords)]
+
+    def first_weight(roles: list[Any], concept: str) -> Optional[float]:
+        key = concept.replace(":", "_")
+        for role in roles:
+            node = role.all_nodes.get(key)
+            weight: Optional[float] = getattr(node, "weight", None)
+            if weight is not None:
+                return weight
+        return None
+
+    concepts = [str(c) for c in frame["concept"].dropna().unique()]
+    own = {c: first_weight([tree] if tree is not None else [], c) for c in concepts}
+    elsewhere = {c: first_weight(named + others, c) for c in concepts}
+
+    def weight(concept: object, filed: object) -> object:
+        key = str(concept)
+        if own.get(key) is not None:
+            return own[key]
+        if not pd.isna(filed):
+            return filed
+        return elsewhere.get(key)
+
     frame = frame.copy()
-    frame["weight"] = [
-        own.get(concept, weight)
-        for concept, weight in zip(frame["concept"], frame["weight"])
-    ]
+    frame["weight"] = [weight(c, w) for c, w in zip(frame["concept"], frame["weight"])]
     return frame
 
 
@@ -137,7 +169,9 @@ def presented_label_roles(tree: Any) -> dict[str, list[Optional[str]]]:
     return roles
 
 
-def with_label_roles(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
+def with_label_roles(
+    frame: pd.DataFrame, statement: object, members: bool = False
+) -> pd.DataFrame:
     """Give each undimensioned row the label role its filer presented it with.
 
     edgartools reads the presentation arcs' ``preferredLabel`` to place a
@@ -147,6 +181,12 @@ def with_label_roles(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     ``preferred_label``, is what tells them apart. A concept's k-th row
     takes the k-th place the tree presents it at; where the counts differ
     and its places disagree, its rows get no role.
+
+    With ``members``, a dimension row takes the role of the line it follows,
+    the line it breaks down: a note's roll-forward presents a segment's
+    opening balance under the line's opening. edgartools from 6.2 shows
+    that row's opening amount (the instant a period earlier) where 5.x
+    repeated the closing one, so without the role the two collide.
     """
     if frame is None or frame.empty or "concept" not in frame.columns:
         return frame
@@ -163,23 +203,29 @@ def with_label_roles(frame: pd.DataFrame, statement: object) -> pd.DataFrame:
     counts = concepts[~dimension].value_counts()
     seen: dict[str, int] = {}
     roles: list[Optional[str]] = []
+    line: tuple[Optional[str], Optional[str]] = (None, None)
     for concept, is_dimension in zip(concepts, dimension):
-        places = presented.get(concept, [])
-        if is_dimension or not places:
-            roles.append(None)
+        if is_dimension:
+            roles.append(line[1] if members and line[0] == concept else None)
             continue
-        k = seen.get(concept, 0)
-        seen[concept] = k + 1
-        if counts.get(concept, 0) == len(places):
-            roles.append(places[k])
-        elif len(set(places)) == 1:
-            roles.append(places[0])
-        else:
-            roles.append(None)
+        places = presented.get(concept, [])
+        role: Optional[str] = None
+        if places:
+            k = seen.get(concept, 0)
+            seen[concept] = k + 1
+            if counts.get(concept, 0) == len(places):
+                role = places[k]
+            elif len(set(places)) == 1:
+                role = places[0]
+        roles.append(role)
+        line = (concept, role)
     frame = frame.copy()
     frame["preferred_label"] = roles
     return frame
 
+
+#: The roles of a balance at the start of the period (in parentheses, negated).
+OPENING_ROLES = ("periodStartLabel", "negatedPeriodStartLabel")
 
 #: The label roles edgartools reads before a concept's standard label.
 TERSE_ROLE = "terseLabel"
