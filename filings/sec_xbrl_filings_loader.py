@@ -321,7 +321,10 @@ class SECXBRLFilingsLoader:
 
         except Exception as e:
             logger.error(f"Error loading filings for {ticker}: {e}")
-            return {"error": f"Failed to load filings for {ticker}: {str(e)}"}
+            return {
+                "error": f"Failed to load filings for {ticker}: {str(e)}",
+                "problems": list(self.problems),
+            }
 
     async def _correct_fiscal_periods(self, company_id: int) -> int:
         """Correct stored fiscal periods a filing cover got wrong.
@@ -647,8 +650,8 @@ class SECXBRLFilingsLoader:
         could not be read is not stored, so the next ingest tries it again;
         before, it was stored with no facts and every later ingest skipped
         it as already loaded. A re-ingest (``override``) that reads less than
-        what is stored (the XBRL, a statement, or every fact) keeps the
-        stored copy. Each such filing is recorded in :attr:`problems`.
+        what is stored (the XBRL, a statement the stored copy holds, or
+        every fact) keeps the stored copy. Each such filing is recorded in :attr:`problems`.
 
         Returns:
             Tuple of (number of facts extracted and persisted, was updated)
@@ -672,13 +675,19 @@ class SECXBRLFilingsLoader:
                 self._problem(accession, "failed", parsed.unreadable, existing_filing)
                 return 0, False
             if parsed.statement_errors and existing_filing:
-                self._problem(
-                    accession,
-                    "failed",
-                    "; ".join(parsed.statement_errors),
-                    existing_filing,
+                # Keep the stored copy only where it holds a statement the
+                # re-read lost; one that lacks them too gains the rest.
+                stored = await self.database.financial_facts.stored_statements(
+                    existing_filing.id
                 )
-                return 0, False
+                if parsed.failed_statements & stored:
+                    self._problem(
+                        accession,
+                        "failed",
+                        "; ".join(parsed.statement_errors),
+                        existing_filing,
+                    )
+                    return 0, False
 
             facts = parsed.facts
             cover_period_end = self._parse_date(filing.period_of_report)

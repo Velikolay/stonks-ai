@@ -328,6 +328,16 @@ class FinancialFactOperationsAsync:
             )
             return int((await conn.execute(stmt)).scalar_one())
 
+    async def stored_statements(self, filing_id: int) -> set[str]:
+        """The statements a filing's stored facts belong to."""
+        async with self.engine.connect() as conn:
+            stmt = (
+                select(self.financial_facts_table.c.statement)
+                .where(self.financial_facts_table.c.filing_id == filing_id)
+                .distinct()
+            )
+            return {row[0] for row in await conn.execute(stmt) if row[0]}
+
     async def delete_facts_by_filing_id(self, filing_id: int) -> bool:
         """Delete all financial facts for a specific filing."""
         try:

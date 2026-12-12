@@ -26,7 +26,7 @@ from edgar import set_identity
 from filings.db import AsyncFilingsDatabase
 from filings.exchange_rates import download_rates
 from filings.fx import reporting_currency
-from filings.sec_xbrl_filings_loader import SECXBRLFilingsLoader
+from filings.sec_xbrl_filings_loader import FilingProblem, SECXBRLFilingsLoader
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +116,9 @@ async def _load_with_retry(
     load.
     """
     result: dict = {}
+    # A filing stored partial is skipped as stored on the next attempt, so
+    # its report is carried over from the attempt that stored it.
+    partial: dict[str, FilingProblem] = {}
     for attempt in range(1, retries + 1):
         result = await loader.load_company_filings(
             ticker=ticker,
@@ -123,7 +126,12 @@ async def _load_with_retry(
             limit=limit,
             override=override,
         )
-        failed = [p for p in result.get("problems", ()) if p.kind == "failed"]
+        problems = list(result.get("problems", ()))
+        reported = {p.accession for p in problems}
+        problems += [p for a, p in partial.items() if a not in reported]
+        partial.update((p.accession, p) for p in problems if p.kind == "partial")
+        result["problems"] = problems
+        failed = [p for p in problems if p.kind == "failed"]
         # A filing that failed to read was not stored, so a plain re-run
         # downloads only those; with ``override`` it would read them all.
         if "error" not in result and not (failed and not override):

@@ -60,6 +60,11 @@ class ParsedFiling:
     #: facts hold every other statement.
     statement_errors: list[str] = field(default_factory=list)
 
+    @property
+    def failed_statements(self) -> set[str]:
+        """The names of the statements in :attr:`statement_errors`."""
+        return {error.split(": ", 1)[0] for error in self.statement_errors}
+
 
 class SECXBRLParser:
     """Parser for SEC XBRL filings (10-K, 10-Q, 20-F) using edgartools."""

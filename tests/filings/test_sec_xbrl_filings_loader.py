@@ -480,7 +480,7 @@ class TestXBRLFilingsLoader:
         assert mock_database.store_filing.call_args.kwargs["replace_id"] == 1
 
     @staticmethod
-    def _filing_loader(existing=None, parsed=None, stored_facts=0):
+    def _filing_loader(existing=None, parsed=None, stored_facts=0, statements=()):
         """A loader over a mock database holding ``existing``, if given."""
         mock_database = Mock(spec=AsyncFilingsDatabase)
         mock_database.companies = Mock()
@@ -489,6 +489,9 @@ class TestXBRLFilingsLoader:
         mock_database.filings.get_filing_by_number = AsyncMock(return_value=existing)
         mock_database.financial_facts.count_facts_by_filing_id = AsyncMock(
             return_value=stored_facts
+        )
+        mock_database.financial_facts.stored_statements = AsyncMock(
+            return_value=set(statements)
         )
         _stores(mock_database)
         loader = SECXBRLFilingsLoader(mock_database)
@@ -546,14 +549,36 @@ class TestXBRLFilingsLoader:
         loader, database, filing = self._filing_loader(
             existing=Mock(id=7),
             parsed=ParsedFiling(
-                facts=[self._fact()], statement_errors=["cash_flow: KeyError()"]
+                facts=[self._fact()],
+                statement_errors=["Cash Flow Statement: KeyError()"],
             ),
+            statements=["Income Statement", "Cash Flow Statement"],
         )
 
         await loader._load_single_filing(filing, 1, 1, override=True)
 
         database.store_filing.assert_not_called()
         assert loader.problems[0].kind == "failed"
+
+    async def test_reingest_replaces_a_copy_that_lacks_the_failed_statement(self):
+        """A stored copy missing the same statement gains what parses now.
+
+        Keeping it would hold back a parser fix of the other statements.
+        """
+        loader, database, filing = self._filing_loader(
+            existing=Mock(id=7),
+            parsed=ParsedFiling(
+                facts=[self._fact()],
+                statement_errors=["Cash Flow Statement: KeyError()"],
+            ),
+            statements=["Income Statement"],
+        )
+
+        await loader._load_single_filing(filing, 1, 1, override=True)
+
+        database.store_filing.assert_called_once()
+        assert database.store_filing.call_args.kwargs["replace_id"] == 7
+        assert [p.kind for p in loader.problems] == ["partial"]
 
     async def test_reingest_reading_no_facts_keeps_stored_copy(self):
         """A re-read with no facts does not empty a filing that has some."""

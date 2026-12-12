@@ -61,3 +61,26 @@ async def test_an_override_is_not_rerun_for_a_failed_filing():
         loader, "AAPL", "10-K", 0, True, retries=3, delay=0
     )
     assert loader.calls == 1
+
+
+@pytest.mark.asyncio
+async def test_a_partial_filing_stays_reported_after_a_retry():
+    """The retry skips the partial filing as stored, and its report stays."""
+    loader = _Loader({"problems": [_FAILED, _PARTIAL]}, {"problems": []})
+    result = await ingest_script._load_with_retry(
+        loader, "AAPL", "10-K", 0, False, retries=3, delay=0
+    )
+    assert loader.calls == 2
+    assert result["problems"] == [_PARTIAL]
+
+
+@pytest.mark.asyncio
+async def test_a_company_level_error_keeps_the_filing_problems():
+    loader = _Loader(
+        *({"error": "EDGAR down", "problems": [_PARTIAL]} for _ in range(2))
+    )
+    result = await ingest_script._load_with_retry(
+        loader, "AAPL", "10-K", 0, False, retries=2, delay=0
+    )
+    assert result["error"] == "EDGAR down"
+    assert result["problems"] == [_PARTIAL]
