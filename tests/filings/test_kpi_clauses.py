@@ -1751,13 +1751,15 @@ def test_a_name_opening_the_clause_is_a_part():
     )
     for quote, value in [
         ("In Q4, revenue grew 12% year over year.", "12"),
-        ("In January, revenue increased 7% from the prior year.", "7"),
         ("For the quarter, revenue increased 15%.", "15"),
         ("At Acme, revenue grew 18% this quarter.", "18"),
         ("In total, revenue increased 11%.", "11"),
         ("In Q4 we expect revenue growth of 12%.", "12"),
     ]:
         assert _pct(GROWTH, quote, value) is None, quote
+    # A month is no name: its figure is the month's, not a part's.
+    month = _pct(GROWTH, "In January, revenue increased 7% from the prior year.", "7")
+    assert "part" not in month and "a month's figure" in month
     # A basis opening the clause is no name either.
     assert _pct(ORGANIC, "In constant currency, revenue grew 16%.", "16") is None
 
@@ -2153,3 +2155,93 @@ def test_a_part_of_a_segment_is_not_the_segments_figure():
     part = fact("Walmart U.S. Grocery comparable sales grew 5%.")
     assert part_of_segment(part, comp, "Walmart") is not None
     assert problem(part, comp, "Walmart") is not None
+
+
+TRANSACTIONS = llm.KpiSpec(
+    "processed_transactions_growth",
+    "Processed Transactions Growth",
+    "percent",
+    "rate",
+    pattern=r"processed transactions",
+)
+
+
+def test_a_clause_that_opens_on_a_month_is_no_quarter():
+    for quote, value in [
+        ("In April, processed transactions posted growth of 12%.", "12"),
+        ("Through October 21, processed transactions posted growth of 8%.", "8"),
+        (
+            "And more recently, in April through the 14th, we're seeing similar "
+            "trends, with processed transactions growth of 8%.",
+            "8",
+        ),
+    ]:
+        assert "a month's figure" in _pct(TRANSACTIONS, quote, value), quote
+    for quote, value in [
+        # A quarter named after the month takes the figure back.
+        (
+            "In January, we closed the acquisition, and processed transactions "
+            "for the quarter grew 9%.",
+            "9",
+        ),
+        # A month that opens no clause is a date, not the figure's period.
+        (
+            "Processed transactions grew 10% in the quarter ended in March 2008.",
+            "10",
+        ),
+        (
+            "With the acquisition of Transplace in November, processed "
+            "transactions grew 24%.",
+            "24",
+        ),
+        # A month's last day closes a quarter as often as a month.
+        ("Through June 30, processed transactions grew 7%.", "7"),
+    ]:
+        assert _pct(TRANSACTIONS, quote, value) is None, quote
+    # A forecast's month dates its issue.
+    forecast = "In October, we forecasted processed transactions growth of 9%."
+    assert _why(TRANSACTIONS, forecast, "9", scale="", kind="guidance") is None
+
+
+def test_growth_from_a_pro_forma_period_is_neither_basis():
+    quote = (
+        "Net operating revenue for the full year was $6.3 billion, an increase of "
+        "21% over the prior year on a pro forma basis."
+    )
+    assert "pro forma" in _pct(GROWTH, quote, "21")
+    assert "pro forma" in _pct(
+        GROWTH,
+        "• Strong operating revenues of $1.7 billion for the fourth quarter and $6.3 "
+        "billion for the full-year, up 17% and 21% on a pro forma basis",
+        "17",
+    )
+    # The quarter's amount is the quarter's as filed.
+    quarter = (
+        "Net operating revenues in the third quarter were strong at $1.6 billion, an "
+        "increase of 18% over the third quarter of 2007 on a pro forma basis."
+    )
+    assert _why(REVENUE, quarter, "1.6") is None
+    assert "pro forma" in _pct(GROWTH, quarter, "18")
+
+
+GROSS_MARGIN = llm.KpiSpec(
+    "gross_margin", "Gross Margin", "percent", "rate", pattern=r"gross margins?"
+)
+
+
+def test_a_gaap_and_non_gaap_pair_gives_each_figure_its_basis():
+    quote = (
+        "• GAAP and non-GAAP gross margins are expected to be 62.4% and 65.0%, "
+        "respectively, plus or minus 50 basis points."
+    )
+    kw = {"scale": "", "kind": "guidance"}
+    assert _why(GROSS_MARGIN, quote, "62.4", **kw) is None
+    assert _why(GROSS_MARGIN, quote, "65.0", **kw) == "a non-GAAP figure for a GAAP KPI"
+    assert _why(NG_GROSS_MARGIN, quote, "65.0", **kw) is None
+    assert (
+        _why(NG_GROSS_MARGIN, quote, "62.4", **kw) == "a GAAP figure for a non-GAAP KPI"
+    )
+    spaced = quote.replace("non-GAAP", "non -GAAP")
+    assert (
+        _why(GROSS_MARGIN, spaced, "65.0", **kw) == "a non-GAAP figure for a GAAP KPI"
+    )

@@ -2364,3 +2364,59 @@ def test_an_answer_that_reasoned_stops_the_run_unless_an_experiment(monkeypatch)
     monkeypatch.delenv("KPI_LLM_REASONING")
     ask, _ = _server(monkeypatch, (200, _completion('{"facts": []}', usage=usage)))
     assert ask("prompt", {}) == {"facts": []}
+
+
+def test_a_half_year_rate_of_a_quarterly_kpi_is_dropped():
+    from filings.kpis.proposals import HALVES, QUARTERS, half_of_quarterly
+
+    tax = llm.KpiSpec("effective_tax_rate", "Tax Rate", "percent", "rate")
+    fcf = llm.KpiSpec("free_cash_flow", "Free Cash Flow", "usd", "flow")
+
+    def half(year, kind="actual"):
+        return llm.Proposal(
+            "effective_tax_rate", kind, year, 2, 1, Decimal("25.1"), None, None, "", "q"
+        )
+
+    # 2021 holds a printed quarter; 2023 only a calculated one.
+    series = {
+        f"effective_tax_rate{QUARTERS}": [
+            (2021 * 4 + 0, Decimal(1)),
+            (2023 * 4 + 3, Decimal(0)),
+        ]
+    }
+    assert half_of_quarterly(half(2021), tax, series) is not None
+    assert half_of_quarterly(half(2022, "guidance"), tax, series) is not None
+    assert half_of_quarterly(half(2023), tax, series) is not None
+    # Two years from any printed quarter, only a series printed by the half
+    # keeps its halves; a KPI with no series yet is quarterly.
+    assert half_of_quarterly(half(2025), tax, series) is not None
+    assert half_of_quarterly(half(2025), tax, {}) is not None
+    series[f"effective_tax_rate{HALVES}"] = [(2026, Decimal(1))]
+    assert half_of_quarterly(half(2025), tax, series) is None
+    quarter = replace(half(2021), fiscal_half=None)
+    assert half_of_quarterly(quarter, tax, series) is None
+    # A flow's six months give its second quarter.
+    flow = replace(half(2021), kpi="free_cash_flow")
+    series[f"free_cash_flow{QUARTERS}"] = series[f"effective_tax_rate{QUARTERS}"]
+    assert half_of_quarterly(flow, fcf, series) is None
+
+
+def test_operating_expenses_are_not_non_operating_expense():
+    import csv
+    import re
+
+    with open("migrations/data/kpi-definitions.csv", newline="") as f:
+        rows = {
+            r["kpi"]: r["quote_pattern"]
+            for r in csv.DictReader(f)
+            if r["company_id"] == "0"
+        }
+    for kpi in ("operating_expenses", "non_gaap_operating_expenses"):
+        pattern = re.compile(rows[kpi], re.I)
+        assert not pattern.search(
+            "We expect non-operating expense to be in the $200 million range, "
+            "on a non-GAAP basis."
+        ), kpi
+        assert pattern.search(
+            "Non-GAAP operating expenses are expected to be $2.8 billion."
+        ), kpi
