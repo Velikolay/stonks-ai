@@ -95,6 +95,10 @@ labels AS MATERIALIZED (
     GROUP BY p.company_id, p.row_label
     HAVING COUNT(*) >= 3
 ),
+-- Patterns are written for Python's re, where \b is a word boundary; in a
+-- Postgres regular expression it is a backspace, and \y is the boundary.
+-- Every pattern applied here goes through that one translation
+-- (test_kpi_patterns.py checks it against re on the mappings).
 -- Each mapping tests its pattern against every label in turn, so the
 -- pattern is compiled once. Postgres caches 32 compiled expressions, and
 -- testing each label against the several hundred patterns in turn
@@ -107,7 +111,7 @@ mapped AS MATERIALIZED (
         SELECT l.company_id, l.row_label
         FROM labels l
         WHERE (l.company_id = m.company_id OR m.company_id = 0)
-          AND btrim(l.row_label) ~* ('^(' || m.row_pattern || ')$')
+          AND btrim(l.row_label) ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
         OFFSET 0
     ) l
 )
@@ -149,7 +153,7 @@ matched AS MATERIALIZED (
         FROM labels l
         WHERE (l.company_id = m.company_id OR m.company_id = 0)
           AND l.column_kind = m.column_kind
-          AND l.label ~* ('^(' || m.row_pattern || ')$')
+          AND l.label ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
         OFFSET 0
     ) l
     WHERE m.kpi <> 'ignore'
@@ -168,9 +172,9 @@ JOIN docs.document_cells f
  AND f.column_kind = x.column_kind
 JOIN docs.source_documents d ON d.id = f.document_id
  AND (m.path_pattern IS NULL
-      OR (f.row_path || ' > ' || f.table_title) ~* m.path_pattern)
+      OR (f.row_path || ' > ' || f.table_title) ~* regexp_replace(m.path_pattern, '\\b', '\\y', 'g'))
  AND (m.document_type IS NULL OR m.document_type = d.document_type)
- AND (m.column_pattern IS NULL OR coalesce(f.column_header, '') ~* m.column_pattern)
+ AND (m.column_pattern IS NULL OR coalesce(f.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
 -- The company's definition, else the global one.
 JOIN LATERAL (
     SELECT d2.unit

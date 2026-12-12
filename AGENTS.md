@@ -75,7 +75,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from `migrations/data/*.csv` by `make overrides-load` |
 | `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables | Rebuilt by `make refresh`; never hand-edited |
-| `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first |
+| `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
 `public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
 (`derived.yearly_financials`); the Python code goes through
@@ -1424,7 +1424,10 @@ puts in the session setting `diagnose.companies`, once, in a `scope` CTE
 (`nullif(current_setting('diagnose.companies', true), '')::int[]`), and
 filters on `scope.companies IS NULL OR company_id = ANY(scope.companies)`:
 NULL under plain `psql`, every company (`17`'s row labels).
-`FILES=14,16` restricts it to files by prefix. Use it, not the
+`FILES=14,16` restricts it to files by number (`FILES=1` is `01` alone, not
+`10` to `18`), or by the start of a name; one that names no file is an
+error. Every section carries `company_id`, which a test holds; one without
+would print for every company, titled "(all companies)". Use it, not the
 plain target: plain `make diagnose` runs each file through `psql` for every
 company, most queries `LIMIT` 50, and on a populated database that first page
 belongs to other filers. Microsoft's negative Q4 FY2023 Other was in `11` all
@@ -1440,6 +1443,9 @@ in the same commit as the rule. A query that disagrees with the chart lists
 periods the chart draws correctly, teaches you to skip it, and hides the
 period it draws wrongly. `make chart-audit` runs the UI's own code and cannot
 drift that way, so when the two disagree, trust the audit and fix the query.
+It exits non-zero when a ticker is not in `company-ids.csv`, when a request
+failed (the API not running, a company it does not know), and when the UI
+module it loads has an import it does not rewrite.
 
 | File | Finds |
 | --- | --- |
@@ -1522,7 +1528,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 | `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
 | `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there), the statement line the value is read from (`statement`, `statement_label`), whether a document's print is checked against it (`check_prints`) and its place among the KPI page's GAAP results (`display_order`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
-| `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own |
+| `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own. A run where a request failed or a document was missing from the store writes what it found, skips `REPLACE`, and exits non-zero; re-running asks only what failed, the rest is cached |
 | `kpi-manual-facts.csv` | `migrations/data/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
 | `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
 | `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters, halves and years by aggregation |
@@ -1861,7 +1867,7 @@ skill.
 - Never ingest a new company with a `LIMIT`. Load its full XBRL history first; a partial history breaks comparative-value chaining and fabricates gaps and disjoint series.
 - Never `UPDATE` or `DELETE` in `financial_facts`. It is the raw record; corrections go in `financial-facts-overrides.csv`.
 - Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
-- Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
+- Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
 - Never hand-edit `financial_facts_normalized`, `quarterly_financials`, `yearly_financials`, or any `*_normalization` table. They are rebuilt on every refresh and your edit will vanish.
 - Never edit the seeded override rows inside `migrations/versions/`. Edit the CSVs and run `make overrides-load`.
 - `make overrides-load` replaces whole tables from the CSVs. Each load records a hash of every table it wrote (`config.override_loads`), and a table edited since, through the admin API or by hand, is refused: the load lists the rows it would remove, and `make overrides-check` reports the drift and exits non-zero. Export the edits with `GET /admin/*/export`, which writes the repo's CSV format (the export parses back to the same rows), and replace the CSV with it: export without `company_id`, since a filtered export holds that company's rows alone and replacing the CSV with it deletes every other company's on the next load. `FORCE=1` discards the edits.

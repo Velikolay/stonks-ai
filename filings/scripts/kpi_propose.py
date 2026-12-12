@@ -467,6 +467,15 @@ async def run(args: argparse.Namespace) -> int:
         print(line)
     if args.dry_run:
         _print_rows(added)
+    # The facts that did arrive are written, but the run is not whole: a
+    # re-run asks only what failed, the rest is cached.
+    if stats.get("failed", 0) or stats.get("missing", 0):
+        print(
+            f"incomplete: {stats.get('failed', 0)} requests failed, "
+            f"{stats.get('missing', 0)} documents missing from the store; "
+            "re-run to ask them again"
+        )
+        return 1
     return 0
 
 

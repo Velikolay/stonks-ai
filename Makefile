@@ -1,6 +1,6 @@
 .PHONY: help install format lint test clean db-init db-reset db-status \
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
-	documents-ingest documents-extract documents-backup review-backup kpi-propose kpi-accept kpi-eval doc-tables
+	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval doc-tables
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -54,6 +54,7 @@ help:
 	@echo "  documents-extract - Parse stored documents' tables into document_cells (COMPANY_IDS=, FORCE=1)"
 	@echo "  documents-backup  - Copy the document blob store to DEST= (rsync)"
 	@echo "  review-backup     - Dump the extracted KPI facts and the reported issues to DEST= (pg_dump)"
+	@echo "  review-restore    - Load a review-backup dump (SRC=) into an empty review schema"
 	@echo "  kpi-propose       - Propose KPI facts and guidance from prose with the model (COMPANY_IDS=, TYPES=, SINCE=, KPIS=, JOBS=4)"
 	@echo "  kpi-accept        - Accept proposed guidance from releases, remarks and letters that is a range or printed twice (COMPANY_IDS=, KIND=guidance, WRITE=1)"
 	@echo "  kpi-eval          - Score the model against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, PRODUCTION=1, SINCE=, UNTIL=, JOBS=8, OUT=run.json, BASE=earlier.json, V=1)"
@@ -250,7 +251,12 @@ review-backup:
 	pg_dump "$$url" -Fc $(REVIEW_TABLES) \
 		-f "$(DEST)/review-$(shell date +%Y%m%d-%H%M%S).dump"
 	@echo "Restore after the companies are ingested (the rows refer to them):"
-	@echo "  pg_restore -d \"\$$DATABASE_URL\" --data-only <file>"
+	@echo "  make review-restore SRC=<file>"
+
+# Loads a review-backup dump into an empty review schema, in one transaction.
+review-restore:
+	@test -n "$(SRC)" || (echo "Set SRC=a file review-backup wrote" && exit 2)
+	python -m filings.scripts.review_restore "$(SRC)"
 
 kpi-propose:
 	@test -n "$(COMPANY_IDS)" || (echo "Set COMPANY_IDS=1,2" && exit 2)

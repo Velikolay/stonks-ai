@@ -7,6 +7,12 @@ only sections that return rows::
 
     python -m filings.refresh.parity.diagnose --companies 4
     python -m filings.refresh.parity.diagnose --companies 2,4 --files 14,16
+
+``--files`` names files by number (``1`` is ``01_coverage.sql`` alone, not
+``10`` to ``18``) or by the start of their name; one that names no file is
+an error, so a typo does not read as a clean company. A section with no
+``company_id`` column cannot be filtered and is printed for every company,
+marked "(all companies)".
 """
 
 from __future__ import annotations
@@ -20,6 +26,25 @@ import polars as pl
 
 from ..io import db
 from .snapshot import diagnostic_queries
+
+
+def selected(file: str, selectors: Optional[Sequence[str]]) -> bool:
+    """Whether ``--files`` picks ``file``: by its number, or its name's start."""
+    if not selectors:
+        return True
+    number = file.split("_", 1)[0]
+    for selector in selectors:
+        if selector.isdigit():
+            if number.isdigit() and int(number) == int(selector):
+                return True
+        elif file.startswith(selector):
+            return True
+    return False
+
+
+def unmatched(files: Sequence[str], selectors: Sequence[str]) -> list[str]:
+    """The ``--files`` selectors that pick no file."""
+    return [s for s in selectors if not any(selected(f, [s]) for f in files)]
 
 
 async def run(
@@ -45,13 +70,18 @@ async def run(
             "SELECT set_config('diagnose.companies', $1, false)",
             "{" + ",".join(str(c) for c in companies) + "}",
         )
-        for file, title, sql in diagnostic_queries():
-            if files and not any(file.startswith(prefix) for prefix in files):
+        queries = diagnostic_queries()
+        missing = unmatched(sorted({q[0] for q in queries}), files or [])
+        if missing:
+            raise SystemExit(f"--files {','.join(missing)} names no diagnostic file")
+        for file, title, sql in queries:
+            if not selected(file, files):
                 continue
             try:
                 statement = await conn.prepare(f"SELECT * FROM ({sql}) q LIMIT 0")
                 names = [a.name for a in statement.get_attributes()]
-                if "company_id" in names:
+                scoped = "company_id" in names
+                if scoped:
                     rows = await conn.fetch(
                         f"SELECT * FROM ({sql}) q WHERE company_id = ANY($1::int[])"
                         f" LIMIT {limit + 1}",
@@ -74,7 +104,11 @@ async def run(
                 orient="row",
             )
             more = " (more rows not shown)" if len(rows) > limit else ""
-            print(f"\n=== {file} | {title} | {min(len(rows), limit)} rows{more}")
+            everyone = "" if scoped else " (all companies)"
+            print(
+                f"\n=== {file} | {title}{everyone} | "
+                f"{min(len(rows), limit)} rows{more}"
+            )
             with pl.Config(
                 tbl_rows=-1,
                 tbl_cols=-1,
@@ -104,7 +138,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--companies", required=True, help="Comma-separated ids")
     parser.add_argument(
-        "--files", help="Comma-separated file prefixes, e.g. 04,14 (default all)"
+        "--files",
+        help="Comma-separated file numbers or name prefixes, e.g. 04,14 (default all)",
     )
     parser.add_argument("--limit", type=int, default=200, help="Rows per section")
     parser.add_argument(
@@ -115,7 +150,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         run(
             db.database_url_from_env(),
             [int(c) for c in args.companies.split(",")],
-            args.files.split(",") if args.files else None,
+            [f.strip() for f in args.files.split(",")] if args.files else None,
             args.limit,
             args.search_path,
         )
