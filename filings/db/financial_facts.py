@@ -3,9 +3,9 @@
 import logging
 from typing import Optional
 
-from sqlalchemy import insert, select, update
+from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from filings.models import FinancialFact, FinancialFactCreate, PeriodType
 
@@ -79,75 +79,7 @@ class FinancialFactOperationsAsync:
         """Insert multiple financial facts and return their IDs."""
         try:
             async with self.engine.connect() as conn:
-                fact_ids = []
-                key_id_map = {}
-                for fact in facts:
-                    stmt = (
-                        insert(self.financial_facts_table)
-                        .values(
-                            company_id=fact.company_id,
-                            filing_id=fact.filing_id,
-                            form_type=fact.form_type,
-                            concept=fact.concept,
-                            label=fact.label,
-                            is_abstract=fact.is_abstract,
-                            value=fact.value,
-                            comparative_value=fact.comparative_value,
-                            weight=fact.weight,
-                            print_sign=fact.print_sign,
-                            preferred_label=fact.preferred_label,
-                            unit=fact.unit,
-                            axis=fact.axis if fact.axis is not None else "",
-                            member=fact.member if fact.member is not None else "",
-                            member_label=(
-                                fact.member_label
-                                if fact.member_label is not None
-                                else ""
-                            ),
-                            statement=(
-                                fact.statement if fact.statement is not None else ""
-                            ),
-                            period_end=fact.period_end,
-                            comparative_period_end=fact.comparative_period_end,
-                            period=(
-                                fact.period.value if fact.period is not None else None
-                            ),
-                            position=fact.position,
-                        )
-                        .returning(self.financial_facts_table.c.id)
-                    )
-
-                    result = await conn.execute(stmt)
-                    fact_id = result.scalar()
-                    fact_ids.append(fact_id)
-                    key_id_map[fact.key] = fact_id
-                    if fact.dimensions:
-                        await conn.execute(
-                            insert(self.dimensions_table),
-                            [
-                                {
-                                    "fact_id": fact_id,
-                                    "ordinal": ordinal,
-                                    "axis": dimension.axis,
-                                    "member": dimension.member,
-                                    "member_label": dimension.member_label,
-                                    "is_default": dimension.is_default,
-                                }
-                                for ordinal, dimension in enumerate(fact.dimensions)
-                            ],
-                        )
-
-                for fact, id_val in zip(facts, fact_ids):
-                    if fact.abstract_key or fact.parent_key:
-                        parent_id = key_id_map.get(fact.parent_key)
-                        abstract_id = key_id_map.get(fact.abstract_key)
-
-                        await conn.execute(
-                            update(self.financial_facts_table)
-                            .where(self.financial_facts_table.c.id == id_val)
-                            .values(parent_id=parent_id, abstract_id=abstract_id)
-                        )
-
+                fact_ids = await self.insert_facts_on(conn, facts)
                 await conn.commit()
                 logger.info(f"Inserted {len(fact_ids)} financial facts")
                 return fact_ids
@@ -155,6 +87,71 @@ class FinancialFactOperationsAsync:
         except SQLAlchemyError as e:
             logger.error(f"Error inserting financial facts batch: {e}")
             return []
+
+    async def insert_facts_on(
+        self, conn: AsyncConnection, facts: list[FinancialFactCreate]
+    ) -> list[int]:
+        """Insert ``facts`` and their dimensions on ``conn``, in its transaction."""
+        fact_ids = []
+        key_id_map = {}
+        for fact in facts:
+            stmt = (
+                insert(self.financial_facts_table)
+                .values(
+                    company_id=fact.company_id,
+                    filing_id=fact.filing_id,
+                    form_type=fact.form_type,
+                    concept=fact.concept,
+                    label=fact.label,
+                    is_abstract=fact.is_abstract,
+                    value=fact.value,
+                    comparative_value=fact.comparative_value,
+                    weight=fact.weight,
+                    print_sign=fact.print_sign,
+                    preferred_label=fact.preferred_label,
+                    unit=fact.unit,
+                    axis=fact.axis if fact.axis is not None else "",
+                    member=fact.member if fact.member is not None else "",
+                    member_label=(
+                        fact.member_label if fact.member_label is not None else ""
+                    ),
+                    statement=(fact.statement if fact.statement is not None else ""),
+                    period_end=fact.period_end,
+                    comparative_period_end=fact.comparative_period_end,
+                    period=(fact.period.value if fact.period is not None else None),
+                    position=fact.position,
+                )
+                .returning(self.financial_facts_table.c.id)
+            )
+            result = await conn.execute(stmt)
+            fact_id = result.scalar()
+            fact_ids.append(fact_id)
+            key_id_map[fact.key] = fact_id
+            if fact.dimensions:
+                await conn.execute(
+                    insert(self.dimensions_table),
+                    [
+                        {
+                            "fact_id": fact_id,
+                            "ordinal": ordinal,
+                            "axis": dimension.axis,
+                            "member": dimension.member,
+                            "member_label": dimension.member_label,
+                            "is_default": dimension.is_default,
+                        }
+                        for ordinal, dimension in enumerate(fact.dimensions)
+                    ],
+                )
+        for fact, id_val in zip(facts, fact_ids):
+            if fact.abstract_key or fact.parent_key:
+                parent_id = key_id_map.get(fact.parent_key)
+                abstract_id = key_id_map.get(fact.abstract_key)
+                await conn.execute(
+                    update(self.financial_facts_table)
+                    .where(self.financial_facts_table.c.id == id_val)
+                    .values(parent_id=parent_id, abstract_id=abstract_id)
+                )
+        return fact_ids
 
     async def get_financial_facts_by_filing(
         self, filing_id: int
@@ -322,6 +319,14 @@ class FinancialFactOperationsAsync:
                 f"Error retrieving financial facts for filing {filing_id}: {e}"
             )
             return []
+
+    async def count_facts_by_filing_id(self, filing_id: int) -> int:
+        """How many facts are stored for a filing."""
+        async with self.engine.connect() as conn:
+            stmt = select(func.count()).where(
+                self.financial_facts_table.c.filing_id == filing_id
+            )
+            return int((await conn.execute(stmt)).scalar_one())
 
     async def delete_facts_by_filing_id(self, filing_id: int) -> bool:
         """Delete all financial facts for a specific filing."""

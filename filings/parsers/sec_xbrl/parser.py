@@ -53,6 +53,12 @@ class ParsedFiling:
     fiscal_focus: tuple[Optional[int], Optional[int]] = (None, None)
     #: The cover declares a shell company (a SPAC before its merger).
     is_shell: bool = False
+    #: Why the filing's XBRL could not be read at all; the facts are then
+    #: empty because of the read, not because the filing has none.
+    unreadable: Optional[str] = None
+    #: Statements that failed to load or parse, each with its error. The
+    #: facts hold every other statement.
+    statement_errors: list[str] = field(default_factory=list)
 
 
 class SECXBRLParser:
@@ -75,9 +81,9 @@ class SECXBRLParser:
     def _parse_filing(self, filing: Filing, accession: str) -> ParsedFiling:
         try:
             xbrl = filing.xbrl()
-        except Exception:
+        except Exception as error:
             logger.exception("Could not read XBRL for %s", accession)
-            return ParsedFiling()
+            return ParsedFiling(unreadable=f"XBRL could not be read: {error!r}")
         if xbrl is None:
             logger.error("Error parsing filing %s: no XBRL", accession)
             return ParsedFiling()
@@ -90,11 +96,11 @@ class SECXBRLParser:
         notes = disclosure_notes(xbrl)
         found = 0
         for spec in STATEMENTS:
-            statement = self._statement(xbrl, spec, accession)
+            statement = self._statement(xbrl, spec, accession, parsed)
             if statement is None:
                 continue
             found += 1
-            facts = self._parse(statement, spec, context, accession)
+            facts = self._parse(statement, spec, context, accession, parsed)
             parsed.facts.extend(facts)
             if spec.with_dimensions:
                 parsed.facts.extend(segment_disclosure_facts(notes, facts, context))
@@ -111,20 +117,27 @@ class SECXBRLParser:
         return parsed
 
     @staticmethod
-    def _statement(xbrl: object, spec: StatementSpec, accession: str) -> object:
+    def _statement(
+        xbrl: object, spec: StatementSpec, accession: str, parsed: ParsedFiling
+    ) -> object:
         # Outside the try: an accessor edgartools no longer has is an API
         # break, not a filing without that statement (6.0 removed
         # ``cashflow_statement``, and every cash flow was dropped silently).
         get: Callable[[], object] = getattr(xbrl.statements, spec.accessor)  # type: ignore[attr-defined]
         try:
             return get()
-        except Exception:
+        except Exception as error:
             logger.exception("Could not read %s for %s", spec.name, accession)
+            parsed.statement_errors.append(f"{spec.name}: {error!r}")
             return None
 
     @staticmethod
     def _parse(
-        statement: object, spec: StatementSpec, context: FilingContext, accession: str
+        statement: object,
+        spec: StatementSpec,
+        context: FilingContext,
+        accession: str,
+        parsed: ParsedFiling,
     ) -> list[FinancialFactCreate]:
         try:
             frame = statement_frame(statement, with_dimensions=spec.with_dimensions)
@@ -132,8 +145,9 @@ class SECXBRLParser:
             frame = with_own_weights(frame, statement)
             frame = with_label_roles(frame, statement)
             frame = with_own_labels(frame, statement)
-        except Exception:
+        except Exception as error:
             logger.exception("Could not read %s for %s", spec.name, accession)
+            parsed.statement_errors.append(f"{spec.name}: {error!r}")
             return []
         return parse_statement(frame, spec.name, spec.with_dimensions, context)
 

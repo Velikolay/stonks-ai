@@ -12,6 +12,13 @@ from filings.parsers.sec_xbrl import ParsedFiling
 from filings.sec_xbrl_filings_loader import SECXBRLFilingsLoader
 
 
+def _stores(mock_database: Mock, filing_id: int = 1) -> None:
+    """Make ``store_filing`` store every fact it is given under ``filing_id``."""
+    mock_database.store_filing = AsyncMock(
+        side_effect=lambda filing, facts, replace_id=None: (filing_id, len(facts))
+    )
+
+
 class TestXBRLFilingsLoaderSync:
     """Sync tests for XBRLFilingsLoader (no asyncio)."""
 
@@ -229,22 +236,17 @@ class TestXBRLFilingsLoader:
         # Mock database insertions - use AsyncMock for async methods
         mock_db_filing = Mock(spec=Filing)
         mock_db_filing.id = 1
-        mock_database.filings.insert_filing = AsyncMock(return_value=1)
-        mock_database.financial_facts.insert_financial_facts_batch = AsyncMock(
-            return_value=[1, 2]
-        )
+        _stores(mock_database, filing_id=1)
 
         result = await loader._load_single_filing(mock_filing, 1, 1, override=False)
 
         assert result[0] == 2
-        mock_database.filings.insert_filing.assert_called_once()
+        mock_database.store_filing.assert_called_once()
 
-        # Verify that insert_filing was called with the correct fiscal quarter
-        call_args = mock_database.filings.insert_filing.call_args[0][0]
+        # Verify that the filing was stored with the correct fiscal quarter
+        call_args = mock_database.store_filing.call_args[0][0]
         assert call_args.fiscal_quarter == 1  # March 31st should be Q1
         assert call_args.fiscal_period_end == date(2024, 3, 31)
-
-        mock_database.financial_facts.insert_financial_facts_batch.assert_called_once()
 
     async def test_load_single_filing_uses_cover_fiscal_year(self):
         """A January year-end's April quarter keeps the year the cover declares."""
@@ -255,10 +257,7 @@ class TestXBRLFilingsLoader:
         loader = SECXBRLFilingsLoader(mock_database)
 
         mock_database.filings.get_filing_by_number = AsyncMock(return_value=None)
-        mock_database.filings.insert_filing = AsyncMock(return_value=1)
-        mock_database.financial_facts.insert_financial_facts_batch = AsyncMock(
-            return_value=[1]
-        )
+        _stores(mock_database, filing_id=1)
 
         mock_filing = Mock()
         mock_filing.accession_number = "0000104169-24-000123"
@@ -275,7 +274,7 @@ class TestXBRLFilingsLoader:
 
         await loader._load_single_filing(mock_filing, 15, 1, override=False)
 
-        call_args = mock_database.filings.insert_filing.call_args[0][0]
+        call_args = mock_database.store_filing.call_args[0][0]
         assert call_args.fiscal_year == 2025
         assert call_args.fiscal_quarter == 1
 
@@ -292,10 +291,7 @@ class TestXBRLFilingsLoader:
         loader = SECXBRLFilingsLoader(mock_database)
 
         mock_database.filings.get_filing_by_number = AsyncMock(return_value=None)
-        mock_database.filings.insert_filing = AsyncMock(return_value=1)
-        mock_database.financial_facts.insert_financial_facts_batch = AsyncMock(
-            return_value=[1, 2]
-        )
+        _stores(mock_database, filing_id=1)
 
         mock_filing = Mock()
         mock_filing.accession_number = "0001193125-13-201635"
@@ -323,17 +319,15 @@ class TestXBRLFilingsLoader:
 
         assert result == 2
         assert was_updated is False
-        call_args = mock_database.filings.insert_filing.call_args[0][0]
+        call_args = mock_database.store_filing.call_args[0][0]
         assert call_args.fiscal_period_end == date(2013, 3, 30)
         assert call_args.fiscal_quarter == 1
         assert call_args.fiscal_year == 2013
-        inserted = mock_database.financial_facts.insert_financial_facts_batch.call_args[
-            0
-        ][0]
+        inserted = mock_database.store_filing.call_args[0][1]
         assert inserted == [current, comparative]
 
     async def test_load_single_filing_new_call_args(self):
-        """Verify insert_filing call args from test_load_single_filing_new."""
+        """Verify the stored filing from test_load_single_filing_new."""
         mock_database = Mock(spec=AsyncFilingsDatabase)
         mock_database.companies = Mock()
         mock_database.filings = Mock()
@@ -341,10 +335,7 @@ class TestXBRLFilingsLoader:
         loader = SECXBRLFilingsLoader(mock_database)
 
         mock_database.filings.get_filing_by_number = AsyncMock(return_value=None)
-        mock_database.filings.insert_filing = AsyncMock(return_value=1)
-        mock_database.financial_facts.insert_financial_facts_batch = AsyncMock(
-            return_value=[1, 2]
-        )
+        _stores(mock_database, filing_id=1)
 
         mock_filing = Mock()
         mock_filing.accession_number = "0001193125-24-000001"
@@ -359,11 +350,9 @@ class TestXBRLFilingsLoader:
 
         await loader._load_single_filing(mock_filing, 1, 1, override=False)
 
-        call_args = mock_database.filings.insert_filing.call_args[0][0]
+        call_args = mock_database.store_filing.call_args[0][0]
         assert call_args.fiscal_quarter == 1  # March 31st should be Q1
         assert call_args.fiscal_period_end == date(2024, 3, 31)
-
-        mock_database.financial_facts.insert_financial_facts_batch.assert_called_once()
 
     async def test_load_single_filing_different_quarters(self):
         """Test loading filings with different fiscal quarters."""
@@ -388,16 +377,13 @@ class TestXBRLFilingsLoader:
         loader.parser.parse_filing = Mock(return_value=ParsedFiling(facts=mock_facts))
         mock_db_filing = Mock(spec=Filing)
         mock_db_filing.id = 1
-        mock_database.filings.insert_filing = AsyncMock(return_value=1)
-        mock_database.financial_facts.insert_financial_facts_batch = AsyncMock(
-            return_value=[1]
-        )
+        _stores(mock_database, filing_id=1)
 
         result = await loader._load_single_filing(mock_filing_q2, 1, 1, override=False)
         assert result[0] == 1
 
         # Verify Q2 was calculated correctly
-        call_args = mock_database.filings.insert_filing.call_args[0][0]
+        call_args = mock_database.store_filing.call_args[0][0]
         assert call_args.fiscal_quarter == 2  # June 30th should be Q2
 
         # Test Q4 filing
@@ -415,16 +401,13 @@ class TestXBRLFilingsLoader:
         loader.parser.parse_filing = Mock(
             return_value=ParsedFiling(facts=mock_facts_q4)
         )
-        mock_database.filings.insert_filing = AsyncMock(return_value=1)
-        mock_database.financial_facts.insert_financial_facts_batch = AsyncMock(
-            return_value=[1]
-        )
+        _stores(mock_database, filing_id=1)
 
         result = await loader._load_single_filing(mock_filing_q4, 1, 1, override=False)
         assert result[0] == 1
 
         # Verify Q4 was calculated correctly
-        call_args = mock_database.filings.insert_filing.call_args[0][0]
+        call_args = mock_database.store_filing.call_args[0][0]
         assert call_args.fiscal_quarter == 4  # December 31st should be Q4
 
     async def test_load_single_filing_exists(self):
@@ -485,28 +468,149 @@ class TestXBRLFilingsLoader:
         # Mock database operations - use AsyncMock for async methods
         mock_db_filing = Mock(spec=Filing)
         mock_db_filing.id = 2  # New filing ID after override
-        mock_database.filings.insert_filing = AsyncMock(return_value=2)
-        mock_database.financial_facts.insert_financial_facts_batch = AsyncMock(
-            return_value=[1, 2]
-        )
-        mock_database.financial_facts.delete_facts_by_filing_id = AsyncMock(
-            return_value=True
-        )
-        mock_database.filings.delete_filing = AsyncMock(return_value=True)
-
+        _stores(mock_database, filing_id=2)
         result, was_updated = await loader._load_single_filing(
             mock_filing, 1, 1, override=True
         )
 
         assert result == 2
         assert was_updated is True
-        # Should call delete methods first, then insert
-        mock_database.financial_facts.delete_facts_by_filing_id.assert_called_once_with(
-            1
+        # The stored copy is replaced in the same transaction as the insert.
+        mock_database.store_filing.assert_called_once()
+        assert mock_database.store_filing.call_args.kwargs["replace_id"] == 1
+
+    @staticmethod
+    def _filing_loader(existing=None, parsed=None, stored_facts=0):
+        """A loader over a mock database holding ``existing``, if given."""
+        mock_database = Mock(spec=AsyncFilingsDatabase)
+        mock_database.companies = Mock()
+        mock_database.filings = Mock()
+        mock_database.financial_facts = Mock()
+        mock_database.filings.get_filing_by_number = AsyncMock(return_value=existing)
+        mock_database.financial_facts.count_facts_by_filing_id = AsyncMock(
+            return_value=stored_facts
         )
-        mock_database.filings.delete_filing.assert_called_once_with(1)
-        mock_database.filings.insert_filing.assert_called_once()
-        mock_database.financial_facts.insert_financial_facts_batch.assert_called_once()
+        _stores(mock_database)
+        loader = SECXBRLFilingsLoader(mock_database)
+        loader.parser.parse_filing = Mock(return_value=parsed)
+        mock_filing = Mock()
+        mock_filing.accession_number = "0001193125-24-000009"
+        mock_filing.form = "10-Q"
+        mock_filing.filing_date = "2024-05-01"
+        mock_filing.period_of_report = "2024-03-31"
+        mock_filing.url = "https://example.com/filing"
+        return loader, mock_database, mock_filing
+
+    @staticmethod
+    def _fact(period_end=date(2024, 3, 31)):
+        fact = Mock(spec=FinancialFactCreate)
+        fact.period_end = period_end
+        fact.axis = None
+        return fact
+
+    async def test_unreadable_filing_is_not_stored(self):
+        """A filing whose XBRL raised is stored nowhere and reported failed.
+
+        Stored with no facts, every later ingest would skip it as loaded.
+        """
+        loader, database, filing = self._filing_loader(
+            parsed=ParsedFiling(unreadable="XBRL could not be read: Timeout()")
+        )
+
+        assert await loader._load_single_filing(filing, 1, 1, override=False) == (
+            0,
+            False,
+        )
+
+        database.store_filing.assert_not_called()
+        assert [(p.accession, p.kind) for p in loader.problems] == [
+            ("0001193125-24-000009", "failed")
+        ]
+
+    async def test_unreadable_reingest_keeps_stored_copy(self):
+        """``--override`` that cannot read the filing leaves its facts alone."""
+        existing = Mock(id=7)
+        loader, database, filing = self._filing_loader(
+            existing=existing,
+            parsed=ParsedFiling(unreadable="XBRL could not be read: Timeout()"),
+        )
+
+        await loader._load_single_filing(filing, 1, 1, override=True)
+
+        database.store_filing.assert_not_called()
+        assert loader.problems[0].kind == "failed"
+        assert "stored copy was kept" in loader.problems[0].reason
+
+    async def test_reingest_with_statement_errors_keeps_stored_copy(self):
+        """A re-read that lost a statement does not replace the full copy."""
+        loader, database, filing = self._filing_loader(
+            existing=Mock(id=7),
+            parsed=ParsedFiling(
+                facts=[self._fact()], statement_errors=["cash_flow: KeyError()"]
+            ),
+        )
+
+        await loader._load_single_filing(filing, 1, 1, override=True)
+
+        database.store_filing.assert_not_called()
+        assert loader.problems[0].kind == "failed"
+
+    async def test_reingest_reading_no_facts_keeps_stored_copy(self):
+        """A re-read with no facts does not empty a filing that has some."""
+        loader, database, filing = self._filing_loader(
+            existing=Mock(id=7), parsed=ParsedFiling(facts=[]), stored_facts=120
+        )
+
+        await loader._load_single_filing(filing, 1, 1, override=True)
+
+        database.store_filing.assert_not_called()
+        assert "120 are stored" in loader.problems[0].reason
+
+    async def test_new_filing_with_statement_errors_is_stored_partial(self):
+        """A new filing keeps the statements that parsed and is reported."""
+        loader, database, filing = self._filing_loader(
+            parsed=ParsedFiling(
+                facts=[self._fact()], statement_errors=["cash_flow: KeyError()"]
+            ),
+        )
+
+        assert await loader._load_single_filing(filing, 1, 1, override=False) == (
+            1,
+            False,
+        )
+
+        database.store_filing.assert_called_once()
+        assert [p.kind for p in loader.problems] == ["partial"]
+
+    async def test_filing_with_no_statements_is_stored_empty(self):
+        """A clean read with no statements (a Part III 10-K/A) is stored.
+
+        It is not downloaded again, and it is no problem.
+        """
+        loader, database, filing = self._filing_loader(parsed=ParsedFiling(facts=[]))
+
+        assert await loader._load_single_filing(filing, 1, 1, override=False) == (
+            0,
+            False,
+        )
+
+        database.store_filing.assert_called_once()
+        assert database.store_filing.call_args[0][1] == []
+        assert loader.problems == []
+
+    async def test_store_error_is_reported(self):
+        """A failed transaction is a failed filing, not a silent skip."""
+        loader, database, filing = self._filing_loader(
+            parsed=ParsedFiling(facts=[self._fact()])
+        )
+        database.store_filing = AsyncMock(side_effect=RuntimeError("deadlock"))
+
+        assert await loader._load_single_filing(filing, 1, 1, override=False) == (
+            0,
+            False,
+        )
+
+        assert [p.kind for p in loader.problems] == ["failed"]
 
     async def test_load_company_filings_method_override(self):
         """Test loading company filings with method-level override."""

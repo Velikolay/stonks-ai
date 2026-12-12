@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import logging
-from typing import List
+from typing import List, Optional, Sequence
 
 from sqlalchemy import MetaData
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from ..models import FilingCreate, FinancialFactCreate
 from ..pg_schemas import Reflected, reflect
 from ..refresh import refresh_companies
 from .companies import CompanyOperationsAsync
@@ -87,6 +88,35 @@ class AsyncFilingsDatabase:
         self.kpi_review = KpiReviewOperationsAsync(self._engine)
         self.splits = SplitsOperationsAsync(self._engine)
         self.issues = IssueOperationsAsync(self._engine)
+
+    async def store_filing(
+        self,
+        filing: FilingCreate,
+        facts: Sequence[FinancialFactCreate],
+        replace_id: Optional[int] = None,
+    ) -> tuple[int, int]:
+        """Store a filing and its facts in one transaction: ``(filing id, facts)``.
+
+        ``replace_id`` names a stored filing this one replaces (a re-ingest
+        with ``--override``); its facts and row go in the same transaction,
+        so a failure keeps the filing as it was stored. Raises on any
+        database error, after rolling everything back.
+        """
+        async with self._engine.begin() as conn:
+            if replace_id is not None:
+                facts_table = self._tables.tables["financial_facts"]
+                filings_table = self._tables.tables["filings"]
+                await conn.execute(
+                    facts_table.delete().where(facts_table.c.filing_id == replace_id)
+                )
+                await conn.execute(
+                    filings_table.delete().where(filings_table.c.id == replace_id)
+                )
+            filing_id = await self.filings.insert_filing_on(conn, filing)
+            for fact in facts:
+                fact.filing_id = filing_id
+            inserted = await self.financial_facts.insert_facts_on(conn, list(facts))
+        return filing_id, len(inserted)
 
     async def refresh_financials_for_companies(self, company_ids: List[int]) -> None:
         """Recompute normalization + quarterly/yearly financials for companies."""

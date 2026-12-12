@@ -108,3 +108,33 @@ def test_printed_quarter_hangs_under_its_parents_quarter():
     assert hedge_q.parent_key == "rev|IS|2025-06-30|q"
     # No printed quarter of the parent: the year-to-date parent stays.
     assert cost_q.parent_key == "opex|IS|2025-06-30"
+
+
+def test_an_unreadable_filing_says_so() -> None:
+    """XBRL that raised is not a filing without statements.
+
+    Read as empty, it was stored with no facts and never read again.
+    """
+
+    def unreadable():
+        raise TimeoutError("EDGAR timed out")
+
+    filing = SimpleNamespace(accession_number="0000000000-24-000001", xbrl=unreadable)
+    parsed = SECXBRLParser().parse_filing(filing)
+    assert parsed.facts == []
+    assert parsed.unreadable and "TimeoutError" in parsed.unreadable
+
+
+def test_a_statement_that_raises_is_named() -> None:
+    """A statement that fails to load is an error, where a missing one is not."""
+
+    def broken():
+        raise KeyError("presentation")
+
+    filing = _filing(income_statement=_income_statement())
+    filing.xbrl().statements.balance_sheet = broken
+    parsed = SECXBRLParser().parse_filing(filing)
+    assert [f.concept for f in parsed.facts] == ["us-gaap:Revenues"]
+    assert len(parsed.statement_errors) == 1
+    assert "KeyError" in parsed.statement_errors[0]
+    assert parsed.unreadable is None

@@ -112,7 +112,8 @@ async def _load_with_retry(
     """Load one ticker/form, retrying transient failures with exponential backoff.
 
     ``load_company_filings`` returns errors rather than raising, so a retry is
-    driven by the presence of an ``error`` key in the result.
+    driven by an ``error`` key in the result, or by filings that failed to
+    load.
     """
     result: dict = {}
     for attempt in range(1, retries + 1):
@@ -122,7 +123,10 @@ async def _load_with_retry(
             limit=limit,
             override=override,
         )
-        if "error" not in result:
+        failed = [p for p in result.get("problems", ()) if p.kind == "failed"]
+        # A filing that failed to read was not stored, so a plain re-run
+        # downloads only those; with ``override`` it would read them all.
+        if "error" not in result and not (failed and not override):
             return result
 
         if attempt < retries:
@@ -133,7 +137,7 @@ async def _load_with_retry(
                 retries,
                 ticker,
                 form,
-                result["error"],
+                result.get("error") or f"{len(failed)} filing(s) failed to load",
                 backoff,
             )
             await asyncio.sleep(backoff)
@@ -181,7 +185,7 @@ async def _ensure_foreign_rates(
 
 
 def _summarize(results: Sequence[dict]) -> None:
-    """Log a per-ticker/form summary table of the run."""
+    """Log a per-ticker/form summary table of the run, then every filing problem."""
     header = f"{'TICKER':<14} {'FORM':<8} {'FILINGS':>7} {'FACTS':>9}  STATUS"
     logger.info("Ingest summary:\n%s\n%s", header, "-" * len(header))
     for result in results:
@@ -192,6 +196,16 @@ def _summarize(results: Sequence[dict]) -> None:
             result.get("filings_loaded", 0),
             result.get("total_facts", 0),
             result.get("status", ""),
+        )
+    problems = [(r["ticker"], p) for r in results for p in r.get("problems", ())]
+    if problems:
+        logger.error(
+            "Filings not stored (failed) or stored without some statements "
+            "(partial):\n%s",
+            "\n".join(
+                f"{ticker:<14} {p.accession:<22} {p.kind:<8} {p.reason}"
+                for ticker, p in problems
+            ),
         )
 
 
@@ -208,7 +222,7 @@ async def ingest(
 
     A ``limit`` of :data:`LIMIT_ALL` loads the company's whole XBRL history.
 
-    Returns the number of ticker/form pairs that failed.
+    Returns the number of ticker/form pairs and filings that failed.
     """
     if limit == LIMIT_ALL:
         logger.info("Loading every available XBRL filing per ticker and form")
@@ -229,6 +243,10 @@ async def ingest(
                     loader, ticker, form, limit, override, retries, delay
                 )
                 summary = {"ticker": ticker, "form": form}
+                summary["problems"] = outcome.get("problems", [])
+                # A filing that failed to load is a failure of the run: its
+                # period is missing until a later ingest reads it.
+                failures += sum(p.kind == "failed" for p in summary["problems"])
 
                 if "error" in outcome:
                     failures += 1

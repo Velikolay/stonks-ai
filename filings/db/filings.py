@@ -5,7 +5,7 @@ from typing import List, Optional
 
 from sqlalchemy import insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from filings.models.filing import Filing, FilingCreate
 
@@ -26,33 +26,39 @@ class FilingOperationsAsync:
         """Insert a new filing and return its ID."""
         try:
             async with self.engine.connect() as conn:
-                stmt = (
-                    insert(self.filings_table)
-                    .values(
-                        company_id=filing.company_id,
-                        filing_entity_id=filing.filing_entity_id,
-                        registry=filing.registry,
-                        number=filing.number,
-                        form_type=filing.form_type,
-                        filing_date=filing.filing_date,
-                        fiscal_period_end=filing.fiscal_period_end,
-                        fiscal_year=filing.fiscal_year,
-                        fiscal_quarter=filing.fiscal_quarter,
-                        public_url=filing.public_url,
-                        is_shell=filing.is_shell,
-                    )
-                    .returning(self.filings_table.c.id)
-                )
-                result = await conn.execute(stmt)
-                filing_id = result.scalar()
+                filing_id = await self.insert_filing_on(conn, filing)
                 await conn.commit()
-                logger.info(
-                    f"Inserted filing: {filing.registry}:{filing.number} with ID: {filing_id}"
-                )
                 return filing_id
         except SQLAlchemyError as e:
             logger.error(f"Error inserting filing: {e}")
             return None
+
+    async def insert_filing_on(
+        self, conn: AsyncConnection, filing: FilingCreate
+    ) -> int:
+        """Insert ``filing`` on ``conn``, inside the caller's transaction."""
+        stmt = (
+            insert(self.filings_table)
+            .values(
+                company_id=filing.company_id,
+                filing_entity_id=filing.filing_entity_id,
+                registry=filing.registry,
+                number=filing.number,
+                form_type=filing.form_type,
+                filing_date=filing.filing_date,
+                fiscal_period_end=filing.fiscal_period_end,
+                fiscal_year=filing.fiscal_year,
+                fiscal_quarter=filing.fiscal_quarter,
+                public_url=filing.public_url,
+                is_shell=filing.is_shell,
+            )
+            .returning(self.filings_table.c.id)
+        )
+        filing_id = (await conn.execute(stmt)).scalar_one()
+        logger.info(
+            f"Inserted filing: {filing.registry}:{filing.number} with ID: {filing_id}"
+        )
+        return filing_id
 
     async def get_filing_by_id(self, filing_id: int) -> Optional[Filing]:
         """Get filing by ID."""
