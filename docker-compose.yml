@@ -23,7 +23,6 @@ services:
       - "8000:8000"
     environment:
       - DATABASE_URL=postgresql://rag_user:rag_password@postgres:5432/rag_db
-      - EDGAR_IDENTITY=${EDGAR_IDENTITY}
     depends_on:
       postgres:
         condition: service_healthy
