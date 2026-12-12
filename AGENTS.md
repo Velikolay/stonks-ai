@@ -1789,10 +1789,22 @@ report for its period (`off_anchor`; a segment's net sales said by its
 speaker is another line). A figure its own clause calls the
 prior guidance, outlook or range ("higher than the prior guidance range of
 $17.50 to $17.75") is an earlier issue, recorded with the document that
-issued it, and is dropped. No check reads a forward-looking word as a
-forecast: a rule that did dropped the prior-year figure beside every
-forecast ("We project an operating margin of 33.2% compared with 28.2% in
-the year ago quarter") and, on the test set, six right results and no
+issued it, and is dropped. So is a six-month rate, result or guidance,
+unless the KPI already holds halves in `half_yearly_kpis`, that year or
+the one beside it, no quarter that year and no printed quarter the year
+beside it, for the company and every segment alike: Walmart's "three and
+six months ended" tax rates, NVIDIA's guidance for "the remaining half of
+fiscal 2014" (`half_of_quarterly`). A company with no KPI series yet drops
+them too, so the check does not wait on its tables. A flow's six months
+stay, since a missing second quarter is the half less the first, and so
+does a balance's, which closes the second quarter. Also
+dropped: a result whose clause opens on a month or the days into one ("In
+April, ...", "Through October 21, ..."), a growth rate from a pro forma
+period, and the non-GAAP figure of a "GAAP and non-GAAP ..., respectively"
+pair under the GAAP key, or the reverse. No check reads a forward-looking
+word as a forecast: a rule that did dropped the prior-year figure beside
+every forecast ("We project an operating margin of 33.2% compared with
+28.2% in the year ago quarter") and, on the test set, six right results and no
 wrong one. The model says result or guidance, the publication date rules
 out a result for a period not yet ended, and the verifier's `timing` is
 the last word. What survives is written `proposed`. Improving this tier

@@ -20,11 +20,12 @@ The checks, in order:
    of a forecast, a long-term target, a change in points, or a figure on
    the other GAAP basis. Whether it is a forecast is left to the model and
    the verifier.
-5. **The amount fits the series.** A result is within a factor of five of
-   some value its KPI holds within two years, when it holds any, and
-   reported revenue growth is within a point of what the revenue series
-   (anchored to the statements) implies: a segment's growth stated without
-   naming it fails that.
+5. **The amount fits the series.** A six-month rate is no figure of a
+   KPI whose year is quarterly, as the half-year stage decides it; a result
+   is within a factor of five of some value its KPI holds within two years,
+   when it holds any; and reported revenue growth is within a point of what
+   the revenue series (anchored to the statements) implies: a segment's
+   growth stated without naming it fails that.
 
 What every check keeps is then put to the model once more, one number at a
 time (:mod:`filings.kpis.verify`): what the number is, read with the text and
@@ -342,6 +343,11 @@ def implausible(
 STATEMENT_GROWTH = {"revenue_growth": "revenue"}
 #: A series key suffix holding every print of a line, restatements included.
 PRINTS = "@prints"
+#: A series key suffix holding the quarters ``quarterly_kpis`` holds of a
+#: KPI, each 1 where a document printed it and 0 where it was calculated.
+QUARTERS = "@quarters"
+#: The fiscal years a KPI holds halves in (``half_yearly_kpis``).
+HALVES = "@halves"
 #: Points a print may sit from the statements' growth: "net sales up 1.4%"
 #: beside total revenue up 1.5%, or a figure rounded to the point.
 GROWTH_TOLERANCE = Decimal("1.0")
@@ -426,6 +432,36 @@ STATEMENT_YEARS = "@statement-years"
 SCALE_FACTOR = 100
 
 
+def half_of_quarterly(
+    proposal: llm.Proposal, spec: llm.KpiSpec, series: Series
+) -> Optional[str]:
+    """Why a six-month rate belongs to no series of the KPI, or None.
+
+    A rate or an average is quarterly unless the KPI already holds
+    halves, in that year or the one beside it, and no quarter that year: the
+    effective tax rate "for the three and six months ended July 31", or
+    guidance for "the remaining half of fiscal 2014", is no quarter of it,
+    and a rate is never derived from it. So a company with no KPI series
+    yet drops it too. A series printed only by the half (``half_yearly_kpis``)
+    keeps its halves. A flow's six months stay: the refresh takes a missing
+    second quarter as the half less the first, and a flow's halves add up to
+    its year. So does a balance: a stock's six months end on its second
+    quarter, whose balance the refresh reads it as.
+    """
+    if not proposal.fiscal_half or spec.aggregation in ("flow", "stock"):
+        return None
+    year = proposal.fiscal_year
+    for order, printed in series.get(f"{proposal.kpi}{QUARTERS}", []):
+        held = order // 4
+        if held == year or (printed and abs(held - year) == 1):
+            return "a half-year figure of a quarterly KPI"
+    if any(
+        abs(held - year) <= 1 for held, _ in series.get(f"{proposal.kpi}{HALVES}", [])
+    ):
+        return None
+    return "a half-year figure of a quarterly KPI"
+
+
 def off_anchor(
     proposal: llm.Proposal, value: Optional[Decimal], series: Series
 ) -> Optional[str]:
@@ -490,8 +526,10 @@ def check(
         value = -value if value is not None and value > 0 else value
         if low is not None and high is not None and low > 0:
             low, high = -high, -low
-    # The series are the company's own: a segment's figure is a part of it.
-    why = (
+    # Whether a KPI is reported by the half holds for every cut of it; the
+    # other series are the company's own, of which a segment's figure is a
+    # part.
+    why = half_of_quarterly(proposal, spec, series or {}) or (
         None
         if proposal.member
         else (

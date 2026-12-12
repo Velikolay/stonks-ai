@@ -11,7 +11,9 @@ figure:
   Center revenue", "U.S. commercial revenue", "Lending products"): the
   number is a part of the KPI, not the KPI.
 - :func:`not_a_period`: a trailing twelve months, an annualized figure or a
-  run rate is no fiscal period's flow.
+  run rate is no fiscal period's flow, and a result whose clause opens on a
+  month or the days into one ("In April, ...", "Through October 21, ...")
+  is that month's.
 - :func:`year_to_date`: "for the nine months ended", "Year-to-date, ..."
   makes a flow's figure no quarter.
 - :func:`wrong_basis`: the number's own phrase or its clause says GAAP and
@@ -29,7 +31,7 @@ figure:
 - :func:`earlier_issue`: "higher than the prior guidance range of ..." is a
   forecast issued before, not this document's.
 - :func:`growth_basis`: a growth rate's own words say reported, organic or
-  sequential.
+  sequential; :func:`pro_forma_growth`: or measured from a pro forma period.
 - :func:`long_term_target`, :func:`in_points`, :func:`combined_measure`: a
   target for no period, a rate's change in points, the KPI and dividends
   quoted as one figure.
@@ -149,6 +151,41 @@ _REPORTING_MONTH = re.compile(
     r"\b(?:reporting|retail) month\b|\bfor the month of\b",
     re.I,
 )
+_MONTHS = (
+    "january february march april may june july august september october "
+    "november december"
+).split()
+#: A clause that opens on a month or the days into one: "In April, processed
+#: transactions posted growth of 12%", "Through October 21, cross-border
+#: volume ... grew 13%", "And more recently, in April through the 14th, ...".
+_MONTH_OPENING = re.compile(
+    r"(?:^|[,;:.]\s*|[" + grounding.BULLETS + r"]\s*)"
+    r"(?:in|through|during)\s+(?:the\s+month\s+of\s+)?"
+    r"(?P<month>" + "|".join(_MONTHS) + r")"
+    r"(?:\s+(?P<day>\d{1,2})(?:st|nd|rd|th)?)?(?:,?\s+(?:19|20)\d\d)?"
+    r"(?:\s+through\s+the\s+\d{1,2}(?:st|nd|rd|th)?)?,",
+    re.I,
+)
+#: The last day of each month; February's in either year.
+_MONTH_END = dict(zip(_MONTHS, (31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)))
+
+
+def _opening_month(quote: str, at: int) -> Optional[re.Match[str]]:
+    """The last clause before ``at`` that opens on a month or part of one.
+
+    A month's last day closes a quarter or a year as often as a month
+    ("Through June 30, ..."), so it is no month here.
+    """
+    found = None
+    for match in _MONTH_OPENING.finditer(quote[:at]):
+        day = match.group("day")
+        last = _MONTH_END[match.group("month").lower()]
+        if day and int(day) >= last:
+            continue
+        found = match
+    return found
+
+
 #: A longer period named after it takes the figure back.
 _LONGER_PERIOD = re.compile(
     r"\bquarter\b|\bfiscal year\b|\byear[- ]to[- ]date\b|"
@@ -1123,6 +1160,29 @@ def growth_basis(
     return None
 
 
+_PRO_FORMA = re.compile(r"\bpro[ -]forma\b", re.I)
+
+
+def pro_forma_growth(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a growth rate is measured from a pro forma prior period, or None.
+
+    "Net operating revenue for the full year was $6.3 billion, an increase
+    of 21% over the prior year on a pro forma basis": the change is from a
+    year restated as if a merger or reorganization had come before it, not
+    from the year filed, so it is neither the reported nor the organic
+    rate. The amount the clause prints ("$6.3 billion") is no rate and is
+    not judged here.
+    """
+    if not _is_growth(spec):
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    clause = _comma_clause(proposal.quote, at)
+    match = _PRO_FORMA.search(clause)
+    return f'a change from a pro forma period: "{match.group()}"' if match else None
+
+
 _MONTH_BEFORE = re.compile(
     r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|"
     r"aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
@@ -1236,6 +1296,12 @@ def not_a_period(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
         months = list(_REPORTING_MONTH.finditer(quote[:at]))
         if months and not _LONGER_PERIOD.search(quote[months[-1].end() : at]):
             match = months[-1]
+    if match is None and spec.aggregation != "stock" and proposal.kind == "actual":
+        # A forecast's month dates its issue: "In October, we forecasted ...".
+        month = _opening_month(quote, at)
+        if month and not _LONGER_PERIOD.search(quote[month.end() : at]):
+            opening = month.group().strip(" ,;:." + grounding.BULLETS)
+            return f'a month\'s figure: "{opening}"'
     return f'not a period\'s figure: "{match.group()}"' if match else None
 
 
@@ -1413,6 +1479,40 @@ def _basis_in(text: str) -> set[str]:
     return {_BASIS_WORDS[w.lower()] for w in _BASIS.findall(text)}
 
 
+#: The two bases named as a pair, in the order their figures follow.
+_BASIS_PAIR = re.compile(
+    r"\b(non\s?-\s?gaap|gaap)\s+(?:and|&)\s+(non\s?-\s?gaap|gaap)\b", re.I
+)
+
+
+def _paired_basis(quote: str, at: int) -> Optional[str]:
+    """The basis a "respectively" pair gives the number at ``at``, or None.
+
+    "GAAP and non-GAAP gross margins are expected to be 62.4% and 65.0%,
+    respectively": the first figure is GAAP, the second non-GAAP. Only a
+    pair of two figures between the bases and "respectively" is read; a
+    period's name between them ("for Q3") is no figure.
+    """
+    for pair in _BASIS_PAIR.finditer(quote):
+        # "non -GAAP" as a PDF's text prints it.
+        first, second = (re.sub(r"\s", "", pair.group(i)).lower() for i in (1, 2))
+        if first == second or at < pair.end():
+            continue
+        respectively = _RESPECTIVELY.search(quote, pair.end())
+        if respectively is None or at > respectively.start():
+            continue
+        # The digit of "Q3" or "FY25" names a period, no figure of the pair.
+        between = quote[: respectively.start()]
+        figures = [
+            start
+            for start, end, _, _ in number_spans(between)
+            if start >= pair.end() and not grounding.in_period_name(quote, start, end)
+        ]
+        if len(figures) == 2 and at in figures:
+            return first if at == figures[0] else second
+    return None
+
+
 def wrong_basis(
     proposal: llm.Proposal, spec: llm.KpiSpec, where: Setting = Setting()
 ) -> Optional[str]:
@@ -1422,7 +1522,8 @@ def wrong_basis(
 
     1. what the number's own phrase says: "GAAP diluted EPS of $2.68",
        "Non-GAAP operating income of $20.1 billion", "$1.7B non-GAAP net
-       income";
+       income", or its place in a "GAAP and non-GAAP ..., respectively"
+       pair;
     2. what the comma clause holding the number states ("... was $4.92 and
        increased 32% on a GAAP basis");
     3. for a non-GAAP KPI, GAAP when the phrase names the measure plainly and
@@ -1457,6 +1558,11 @@ def wrong_basis(
         # the basis printed right after a number is its own.
         else {_stated(stated_after)} if stated_after else _basis_in(phrase)
     )
+    paired = _paired_basis(quote, at)
+    if paired:
+        # The pair names this figure's basis whatever words lead to it:
+        # "GAAP and non-GAAP gross margins ... 62.4% and 65.0%, respectively".
+        basis = {paired}
     if not basis:
         for match in _STATED_BASIS.finditer(_comma_clause(quote, at)):
             basis.add(_stated(match))
@@ -2194,6 +2300,7 @@ def problem(
     return (
         earlier_issue(proposal, spec)
         or growth_basis(proposal, spec, where)
+        or pro_forma_growth(proposal, spec)
         or not_a_period(proposal, spec)
         or year_to_date(proposal, spec)
         or respective_span(proposal, spec)

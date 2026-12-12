@@ -34,7 +34,13 @@ Contents: [Measure](#1-measure-what-you-think-you-measure) ·
   made with. Data changes count too: a later documents ingest (the MD&A
   filings) changes which facts production leaves to tables, so the faithful
   baseline ran on a scratch database restored from a backup with the new
-  documents deleted.
+  documents deleted. Run the baseline from inside the worktree (`cd` there,
+  then `python -m filings.scripts.kpi_eval`): `python -m` puts the current
+  directory ahead of `PYTHONPATH`, so a run started from the main checkout
+  with `PYTHONPATH=<worktree>` scores the new code and only looks like a
+  baseline. Check with `python -c "import filings.kpis.proposals as p;
+  print(p.__file__)"` from the same directory. The golden labels the
+  comparison uses go into both trees.
 - **Compare fact by fact**, not only totals:
 
 ```bash

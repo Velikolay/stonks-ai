@@ -46,7 +46,9 @@ from filings.documents.text import document_text
 from filings.fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
 from filings.kpis import facts_store, llm
 from filings.kpis.proposals import (
+    HALVES,
     PRINTS,
+    QUARTERS,
     STATEMENT_GROWTH,
     STATEMENT_QUARTERS,
     STATEMENT_YEARS,
@@ -121,6 +123,27 @@ async def series_of(conn: asyncpg.Connection, company_id: int) -> Series:
     out: Series = {}
     for r in rows:
         out.setdefault(r["kpi"], []).append((r["at"], r["value"]))
+    # The quarters each KPI holds, printed or calculated, which make its
+    # years quarterly (``half_of_quarterly``).
+    quarters = await conn.fetch(
+        "SELECT kpi, fiscal_year * 4 + fiscal_quarter - 1 AS at, "
+        "  bool_or(source_type <> 'calculated') AS printed "
+        "FROM derived.quarterly_kpis WHERE company_id = $1 AND axis = '' "
+        "GROUP BY 1, 2",
+        company_id,
+    )
+    for r in quarters:
+        out.setdefault(f"{r['kpi']}{QUARTERS}", []).append(
+            (r["at"], Decimal(int(r["printed"])))
+        )
+    # The years each KPI holds halves in, where its six-month rates stay.
+    halves = await conn.fetch(
+        "SELECT DISTINCT kpi, fiscal_year FROM derived.half_yearly_kpis "
+        "WHERE company_id = $1 AND axis = ''",
+        company_id,
+    )
+    for r in halves:
+        out.setdefault(f"{r['kpi']}{HALVES}", []).append((r["fiscal_year"], Decimal(1)))
     # Every print of the lines whose growth the statements decide, a later
     # filing's restatement included (``statement_growth``).
     lines = sorted(set(STATEMENT_GROWTH.values()))
