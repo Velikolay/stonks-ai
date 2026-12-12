@@ -2,6 +2,7 @@
 
 import logging
 from collections import Counter
+from dataclasses import dataclass
 from datetime import date, datetime
 from typing import Any, Callable, Optional, Sequence, Tuple
 
@@ -161,6 +162,17 @@ def _earliest_handoff(filings: Sequence[Any]) -> Any:
     return min(chosen, key=lambda filing: filing.filing_date)
 
 
+@dataclass(frozen=True)
+class FilingProblem:
+    """A filing ingest could not store, or stored without some statements."""
+
+    accession: str
+    #: ``failed`` (nothing new stored) or ``partial`` (stored without the
+    #: statements named in ``reason``).
+    kind: str
+    reason: str
+
+
 class SECXBRLFilingsLoader:
     """Loader for downloading and persisting SEC XBRL filings."""
 
@@ -175,6 +187,8 @@ class SECXBRLFilingsLoader:
         """
         self.database = database
         self.parser = parser or SECXBRLParser()
+        #: Problems of the current :meth:`load_company_filings` call.
+        self.problems: list[FilingProblem] = []
 
     async def load_company_filings(
         self,
@@ -247,6 +261,7 @@ class SECXBRLFilingsLoader:
             total_loaded = 0
             total_updated = 0
             total_facts = 0
+            self.problems = []
 
             # For each filing entity (e.g. SEC + CIK), load filings via edgar and persist them
             for filing_entity in filing_entities:
@@ -278,9 +293,7 @@ class SECXBRLFilingsLoader:
                             + (" (updated)" if was_updated else " (new)")
                         )
                     except Exception as e:
-                        logger.error(
-                            f"Error loading filing {getattr(filing, 'accession_number', '<unknown>')}: {e}"
-                        )
+                        self._problem(_accession(filing), "failed", repr(e), None)
                         continue
 
             corrected = await self._correct_fiscal_periods(company.id)
@@ -291,6 +304,7 @@ class SECXBRLFilingsLoader:
                     "message": f"No {form} filings found for {ticker}",
                     "company_id": company.id,
                     "periods_corrected": corrected,
+                    "problems": list(self.problems),
                 }
 
             return {
@@ -302,11 +316,15 @@ class SECXBRLFilingsLoader:
                 "company_id": company.id,
                 "override_mode": override,
                 "periods_corrected": corrected,
+                "problems": list(self.problems),
             }
 
         except Exception as e:
             logger.error(f"Error loading filings for {ticker}: {e}")
-            return {"error": f"Failed to load filings for {ticker}: {str(e)}"}
+            return {
+                "error": f"Failed to load filings for {ticker}: {str(e)}",
+                "problems": list(self.problems),
+            }
 
     async def _correct_fiscal_periods(self, company_id: int) -> int:
         """Correct stored fiscal periods a filing cover got wrong.
@@ -627,42 +645,50 @@ class SECXBRLFilingsLoader:
     ) -> tuple[int, bool]:
         """Load a single filing and persist its data.
 
-        Args:
-            filing: edgartools Filing object
-            company_id: Database company ID
-            override: If True, replace existing filing data. If False, skip.
+        The filing is parsed before anything is written, and the filing row
+        and its facts are written in one transaction. A filing whose XBRL
+        could not be read is not stored, so the next ingest tries it again;
+        before, it was stored with no facts and every later ingest skipped
+        it as already loaded. A re-ingest (``override``) that reads less than
+        what is stored (the XBRL, a statement the stored copy holds, or
+        every fact) keeps the stored copy. Each such filing is recorded in :attr:`problems`.
 
         Returns:
             Tuple of (number of facts extracted and persisted, was updated)
         """
+        accession = filing.accession_number
         try:
-            # Check if filing already exists
             existing_filing = await self.database.filings.get_filing_by_number(
-                "SEC", filing.accession_number
+                "SEC", accession
             )
 
             if existing_filing and not override:
                 logger.info(
-                    f"Filing {filing.accession_number} already exists and override is False, skipping"
+                    f"Filing {accession} already exists and override is False, skipping"
                 )
                 return 0, False
-
-            # If filing exists and override is True, delete existing data
-            if existing_filing and override:
-                logger.info(f"Overriding existing filing {filing.accession_number}")
-                # Delete existing financial facts first (due to foreign key constraint)
-                await self.database.financial_facts.delete_facts_by_filing_id(
-                    existing_filing.id
-                )
-                # Delete the filing
-                await self.database.filings.delete_filing(existing_filing.id)
-                logger.info(
-                    f"Deleted existing filing {filing.accession_number} and its facts"
-                )
 
             # Parse before insert so the filing period follows the statements
             # when the cover date and the XBRL date disagree by a few days.
             parsed = self.parser.parse_filing(filing)
+            if parsed.unreadable:
+                self._problem(accession, "failed", parsed.unreadable, existing_filing)
+                return 0, False
+            if parsed.statement_errors and existing_filing:
+                # Keep the stored copy only where it holds a statement the
+                # re-read lost; one that lacks them too gains the rest.
+                stored = await self.database.financial_facts.stored_statements(
+                    existing_filing.id
+                )
+                if parsed.failed_statements & stored:
+                    self._problem(
+                        accession,
+                        "failed",
+                        "; ".join(parsed.statement_errors),
+                        existing_filing,
+                    )
+                    return 0, False
+
             facts = parsed.facts
             cover_period_end = self._parse_date(filing.period_of_report)
             reporting_period_end = self._reporting_period_end(facts, cover_period_end)
@@ -672,7 +698,7 @@ class SECXBRLFilingsLoader:
             ):
                 logger.warning(
                     "Filing %s cover period %s; using statement period %s",
-                    filing.accession_number,
+                    accession,
                     cover_period_end,
                     reporting_period_end,
                 )
@@ -681,12 +707,11 @@ class SECXBRLFilingsLoader:
                 reporting_period_end, parsed.fiscal_focus
             )
 
-            # Create filing record
             filing_data = FilingCreate(
                 company_id=company_id,
                 filing_entity_id=filing_entity_id,
                 registry="SEC",
-                number=filing.accession_number,
+                number=accession,
                 form_type=filing.form,
                 filing_date=self._parse_date(filing.filing_date),
                 fiscal_period_end=reporting_period_end,
@@ -698,14 +723,8 @@ class SECXBRLFilingsLoader:
             if parsed.is_shell:
                 logger.info(
                     "Filing %s declares a shell company; the refresh skips it",
-                    filing.accession_number,
+                    accession,
                 )
-
-            filing_id = await self.database.filings.insert_filing(filing_data)
-
-            if not filing_id:
-                logger.error(f"Failed to insert filing {filing.accession_number}")
-                return 0, False
 
             # A 10-K prints earlier years and a 10-Q prints the prior-year
             # quarter, so dimension rows keep those columns as facts for their
@@ -721,49 +740,67 @@ class SECXBRLFilingsLoader:
                     or (fact.axis and period_end and fact.period_end < period_end)
                 )
             ]
-
-            if not valid_facts:
-                logger.warning(
-                    f"No facts extracted from filing {filing.accession_number}"
-                )
-                return 0, False
-
             if len(valid_facts) != len(facts):
-                logger.warning(
-                    "Skipped %s facts with no period end for filing %s",
+                logger.info(
+                    "Left out %s facts of filing %s with no period end or on a "
+                    "face column for another period",
                     len(facts) - len(valid_facts),
-                    filing.accession_number,
+                    accession,
                 )
+            if not valid_facts and existing_filing:
+                stored = await self.database.financial_facts.count_facts_by_filing_id(
+                    existing_filing.id
+                )
+                if stored:
+                    self._problem(
+                        accession,
+                        "failed",
+                        f"read no facts where {stored} are stored",
+                        existing_filing,
+                    )
+                    return 0, False
 
-            # Set filing_id for all valid facts
             for fact in valid_facts:
                 fact.company_id = company_id
-                fact.filing_id = filing_id
                 fact.form_type = filing_data.form_type
 
-            # Insert facts in batch
-            inserted_facts = (
-                await self.database.financial_facts.insert_financial_facts_batch(
-                    valid_facts
-                )
+            _, inserted = await self.database.store_filing(
+                filing_data,
+                valid_facts,
+                replace_id=existing_filing.id if existing_filing else None,
             )
-
-            if inserted_facts:
-                was_updated = existing_filing is not None and override
-                logger.info(
-                    f"Inserted {len(inserted_facts)} facts for filing {filing.accession_number}"
-                    + (" (updated)" if was_updated else " (new)")
+            if parsed.statement_errors:
+                # A new filing keeps the statements that did parse: the
+                # failure is the parser's, and re-reading changes nothing.
+                self._problem(
+                    accession, "partial", "; ".join(parsed.statement_errors), None
                 )
-                return len(inserted_facts), was_updated
-            else:
-                logger.error(
-                    f"Failed to insert facts for filing {filing.accession_number}"
-                )
+            if not inserted:
+                # Read cleanly with no statements (a Part III 10-K/A): stored,
+                # so the next ingest does not download it again.
+                logger.warning(f"No facts extracted from filing {accession}")
                 return 0, False
 
+            was_updated = existing_filing is not None
+            logger.info(
+                f"Inserted {inserted} facts for filing {accession}"
+                + (" (updated)" if was_updated else " (new)")
+            )
+            return inserted, was_updated
+
         except Exception as e:
-            logger.error(f"Error loading filing {filing.accession_number}: {e}")
+            logger.exception(f"Error loading filing {accession}")
+            self._problem(accession, "failed", repr(e), None)
             return 0, False
+
+    def _problem(
+        self, accession: str, kind: str, reason: str, existing: Optional[Any]
+    ) -> None:
+        """Record a filing that failed or was stored without some statements."""
+        if kind == "failed" and existing is not None:
+            reason += "; the stored copy was kept"
+        logger.error("Filing %s %s: %s", accession, kind, reason)
+        self.problems.append(FilingProblem(accession, kind, reason))
 
     def _parse_date(self, value: object) -> Optional[date]:
         """A filing date field as a date, or None when missing or malformed."""
