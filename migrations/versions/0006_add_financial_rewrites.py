@@ -6,14 +6,8 @@ Create Date: 2026-11-15 00:00:00.000000
 
 """
 
-import csv
-import logging
-from pathlib import Path
-
 import sqlalchemy as sa
 from alembic import op
-
-logger = logging.getLogger(__name__)
 
 # revision identifiers, used by Alembic.
 revision = "0006"
@@ -21,13 +15,10 @@ down_revision = "0005"
 branch_labels = None
 depends_on = None
 
-_ACTIONS = ("delete", "set", "add")
-_GRANULARITIES = ("quarterly", "yearly")
-
 
 def upgrade() -> None:
-    """Create financial_rewrites and load migrations/data/financial-rewrites.csv."""
-    table = op.create_table(
+    """Create financial_rewrites, empty; ``make db-init`` loads the CSV."""
+    op.create_table(
         "financial_rewrites",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("company_id", sa.Integer(), nullable=False),
@@ -92,42 +83,9 @@ def upgrade() -> None:
         """
     )
 
-    csv_path = Path(__file__).parent.parent / "data" / "financial-rewrites.csv"
-    rows = []
-    with open(csv_path, "r", encoding="utf-8") as handle:
-        for row in csv.DictReader(handle):
-            if not any(value for value in row.values()):
-                continue
-            action = (row.get("action") or "").strip().lower()
-            granularity = (row.get("granularity") or "").strip().lower()
-            if action not in _ACTIONS:
-                raise ValueError(f"action must be delete, set, or add, not {action!r}")
-            if granularity not in _GRANULARITIES:
-                raise ValueError(
-                    "granularity must be quarterly or yearly, " f"not {granularity!r}"
-                )
-            amount = (row.get("value") or "").strip() or None
-            if action == "delete" and amount is not None:
-                raise ValueError("delete must not set a value")
-            if action != "delete" and amount is None:
-                raise ValueError(f"{action} requires a value")
-            rows.append(
-                {
-                    "company_id": int(row["company_id"]),
-                    "statement": row["statement"].strip(),
-                    "normalized_label": row["normalized_label"].strip(),
-                    "axis": (row.get("axis") or "").strip(),
-                    "member": (row.get("member") or "").strip(),
-                    "period_end": row["period_end"].strip(),
-                    "granularity": granularity,
-                    "action": action,
-                    "value": amount,
-                }
-            )
-
-    if rows:
-        op.get_bind().execute(table.insert(), rows)
-        logger.info("Loaded %s financial rewrite(s)", len(rows))
+    # Rows come from migrations/data/financial-rewrites.csv, loaded by
+    # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
+    # which validates them; the migration only creates the table.
 
 
 def downgrade() -> None:

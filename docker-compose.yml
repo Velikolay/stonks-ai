@@ -44,7 +44,7 @@ services:
 
   db_migrate:
     build: .
-    command: alembic upgrade head
+    command: sh -c "alembic upgrade head && python -m filings.scripts.seed_overrides"
     environment:
       - DATABASE_URL=postgresql://rag_user:rag_password@postgres:5432/rag_db
     depends_on:

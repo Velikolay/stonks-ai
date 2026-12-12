@@ -165,3 +165,93 @@ def test_parse_stock_splits_rejects_a_ratio_that_changes_nothing(tmp_path):
     )
     with pytest.raises(SeedError):
         parse_stock_split_rows(path)
+
+
+# --- Checks across rows -------------------------------------------------------
+
+from filings.scripts import seed_overrides  # noqa: E402
+
+CONCEPT_HEADER = (
+    "company_id,concept,statement,normalized_label,is_abstract,is_global,"
+    "abstract_concept,parent_concept,description,unit,weight\n"
+)
+
+
+def _concepts(tmp_path, body: str):
+    path = tmp_path / "concept-normalization-overrides.csv"
+    path.write_text(CONCEPT_HEADER + body, encoding="utf-8")
+    return seed_overrides.parse_concept_rows(path)
+
+
+def test_an_unquoted_comma_is_refused_in_every_csv(tmp_path):
+    """It shifts every later column: the row loads with values in others."""
+    with pytest.raises(SeedError, match="row 2: more fields than the header"):
+        _concepts(
+            tmp_path,
+            "1,us-gaap:Revenues,Income Statement,Revenue,False,False,,,"
+            "Revenue, as filed,usd,\n",
+        )
+
+
+def test_a_repeated_key_a_dangling_parent_and_a_global_flag_are_reported(tmp_path):
+    rows = _concepts(
+        tmp_path,
+        "1,us-gaap:Revenues,Income Statement,Revenue,False,False,,,,usd,\n"
+        "1,us-gaap:Revenues,Income Statement,Sales,False,False,,,,usd,\n"
+        "1,us-gaap:CostOfRevenue,Income Statement,Cost,False,False,,"
+        "us-gaap:GrossProfit,,usd,\n"
+        "0,us-gaap:NetIncomeLoss,Income Statement,Net Income,False,False,,,,usd,\n",
+    )
+    errors = seed_overrides.validate({"concept": rows}, {0, 1})
+    assert any("row 3: repeats the key of row 2" in e for e in errors)
+    assert any(
+        "row 4: parent_concept us-gaap:GrossProfit is no row" in e for e in errors
+    )
+    assert any("row 4: a row under parent_concept needs a weight" in e for e in errors)
+    assert any("row 5: is_global must be True" in e for e in errors)
+
+
+def test_a_company_not_pinned_in_company_ids_is_reported(tmp_path):
+    rows = _concepts(
+        tmp_path, "99,us-gaap:Revenues,Income Statement,Revenue,False,False,,,,usd,\n"
+    )
+    errors = seed_overrides.validate({"concept": rows}, {0, 1})
+    assert errors == [
+        "concept-normalization-overrides.csv row 2: company_id 99 is not in "
+        "company-ids.csv; pin the company there first"
+    ]
+
+
+def test_a_mapping_to_a_kpi_the_catalog_lacks_is_reported():
+    catalog = [{"company_id": 0, "kpi": "revenue", "_row": 2}]
+    mappings = [
+        {"id": 1, "company_id": 7, "kpi": "revenue", "_row": 2},
+        {"id": 2, "company_id": 7, "kpi": "ignore", "_row": 3},
+        {"id": 3, "company_id": 7, "kpi": "subscribers", "_row": 4},
+    ]
+    errors = seed_overrides.validate(
+        {"kpi_definitions": catalog, "kpi_mappings": mappings}, {0, 7}
+    )
+    assert errors == [
+        "kpi-mappings.csv row 4: KPI 'subscribers' is not in kpi-definitions.csv "
+        "for company 7 or 0"
+    ]
+
+
+def test_an_ir_source_of_an_unknown_kind_is_reported(tmp_path):
+    path = tmp_path / "ir-sources.csv"
+    path.write_text(
+        "company_id,kind,url,document_type,pattern,from_year,note\n"
+        "1,q4,https://investor.example.com,,,,\n"
+        "1,feed,https://investor.example.com,,,,\n"
+        "#2,wayback,example.com/*,,,,commented out, with a comma\n",
+        encoding="utf-8",
+    )
+    # The commented row's unquoted comma is no shifted column: it is skipped.
+    errors = seed_overrides.ir_source_errors(path, {0, 1})
+    assert len(errors) == 1 and "row 3: kind 'feed'" in errors[0]
+
+
+def test_the_repository_csvs_are_valid():
+    """What CI runs: ``seed_overrides --validate-only``."""
+    seed_overrides.check(list(seed_overrides.TABLE_CHOICES))

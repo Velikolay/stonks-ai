@@ -7,7 +7,17 @@ the edit-override / refresh loop repeatable without a full ``make db-reset``.
 Usage:
     python -m filings.scripts.seed_overrides
         [--tables concept,dimension,facts,breakdowns,rewrites,
-                  kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides] [--dry-run]
+                  kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides]
+        [--dry-run | --validate-only]
+
+Every CSV is read whole before anything is written, and checked across its
+rows and against the others (:func:`validate`): a duplicate key, a parent
+concept no row declares, a KPI the catalog lacks or a company id that
+``company-ids.csv`` does not pin is refused, with the file and row named.
+``--validate-only`` stops there and needs no database (CI runs it).
+``--dry-run`` performs the load in a transaction, reports what it would add
+and remove per table, and rolls it back, so a constraint the database
+enforces fails there too.
 
 The figures the model reads from prose are not here: they live in
 ``raw.kpi_prose_facts`` and their decisions in ``review`` (see
@@ -22,10 +32,11 @@ import logging
 import os
 import re
 import sys
+from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Dict, List, Optional, Sequence, Set
+from typing import Callable, Dict, List, Optional, Sequence, Set
 
 from dotenv import load_dotenv
 from sqlalchemy import MetaData, Table, select
@@ -49,6 +60,8 @@ KPI_DEFINITIONS_CSV = DATA_DIR / "kpi-definitions.csv"
 KPI_MAPPINGS_CSV = DATA_DIR / "kpi-mappings.csv"
 KPI_MANUAL_FACTS_CSV = DATA_DIR / "kpi-manual-facts.csv"
 STOCK_SPLIT_OVERRIDES_CSV = DATA_DIR / "stock-split-overrides.csv"
+COMPANY_IDS_CSV = DATA_DIR / "company-ids.csv"
+IR_SOURCES_CSV = DATA_DIR / "ir-sources.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
@@ -152,12 +165,14 @@ def _parse_int(value: Optional[str], row_num: int, column: str) -> int:
         ) from e
 
 
-def _read_csv(path: Path, strict: bool = False) -> List[tuple[int, Dict[str, str]]]:
+def _read_csv(path: Path, comments: bool = False) -> List[tuple[int, Dict[str, str]]]:
     """Read a CSV into (row_number, row) pairs, skipping fully blank lines.
 
-    ``strict`` refuses a row with more fields than the header. The KPI CSVs
-    are read that way: their patterns are regular expressions, and an
-    unquoted ``{0,80}`` splits one into two columns.
+    A row with more fields than the header is refused: an unquoted comma in
+    a description, or in a pattern's ``{0,80}``, shifts every later column,
+    and the row would load with its values in the wrong ones. With
+    ``comments``, a row whose first field starts with ``#`` is left out
+    before that check (``ir-sources.csv`` comments out sources not in use).
     """
     if not path.is_file():
         raise SeedError(f"CSV not found: {path}")
@@ -173,7 +188,14 @@ def _read_csv(path: Path, strict: bool = False) -> List[tuple[int, Dict[str, str
                 if isinstance(value, str)
             )
         ]
-    for row_num, row in rows if strict else ():
+    if comments:
+        first = reader.fieldnames[0] if reader.fieldnames else None
+        rows = [
+            (row_num, row)
+            for row_num, row in rows
+            if not (row.get(first) or "").strip().startswith("#")
+        ]
+    for row_num, row in rows:
         if None in row:
             # An unquoted comma ("operations.{0,80}\bmargin") shifts every
             # later column; the row would load with half a pattern.
@@ -182,6 +204,16 @@ def _read_csv(path: Path, strict: bool = False) -> List[tuple[int, Dict[str, str
                 "quote any field that contains a comma"
             )
     return rows
+
+
+def _append(parsed: List[dict], row_num: int, record: dict) -> None:
+    """Keep a parsed row with its line in the CSV (``_row``), for messages;
+    the row written to the database leaves it out (:func:`_db_rows`)."""
+    parsed.append({**record, "_row": row_num})
+
+
+def _db_rows(rows: List[dict]) -> List[dict]:
+    return [{k: v for k, v in row.items() if k != "_row"} for row in rows]
 
 
 def _require(row: Dict[str, str], fields: Sequence[str], row_num: int) -> None:
@@ -202,7 +234,9 @@ def parse_concept_rows(path: Path = CONCEPT_CSV) -> List[dict]:
             ["company_id", "concept", "statement", "normalized_label"],
             row_num,
         )
-        parsed.append(
+        _append(
+            parsed,
+            row_num,
             {
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
                 "concept": row["concept"].strip(),
@@ -217,7 +251,7 @@ def parse_concept_rows(path: Path = CONCEPT_CSV) -> List[dict]:
                 "weight": _parse_decimal(row.get("weight"), row_num, "weight"),
                 "parent_concept": _optional(row.get("parent_concept")),
                 "abstract_concept": _optional(row.get("abstract_concept")),
-            }
+            },
         )
     return parsed
 
@@ -228,7 +262,9 @@ def parse_dimension_rows(path: Path = DIMENSION_CSV) -> List[dict]:
     for row_num, row in _read_csv(path):
         _require(row, ["company_id", "axis", "normalized_axis_label"], row_num)
         tags = _optional(row.get("tags"))
-        parsed.append(
+        _append(
+            parsed,
+            row_num,
             {
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
                 "axis": row["axis"].strip(),
@@ -240,7 +276,7 @@ def parse_dimension_rows(path: Path = DIMENSION_CSV) -> List[dict]:
                     row.get("normalized_member_label")
                 ),
                 "tags": tags.split(";") if tags else None,
-            }
+            },
         )
     return parsed
 
@@ -301,7 +337,7 @@ def parse_facts_rows(path: Path = FACTS_CSV) -> List[dict]:
         override_id = _optional(row.get("id"))
         if override_id is not None:
             record["id"] = _parse_int(override_id, row_num, "id")
-        parsed.append(record)
+        _append(parsed, row_num, record)
     return parsed
 
 
@@ -345,7 +381,9 @@ def parse_rewrite_rows(path: Path = REWRITES_CSV) -> List[dict]:
             raise SeedError(f"Row {row_num}: delete must not set a value")
         if action != "delete" and amount is None:
             raise SeedError(f"Row {row_num}: {action} requires a value")
-        parsed.append(
+        _append(
+            parsed,
+            row_num,
             {
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
                 "statement": row["statement"].strip(),
@@ -356,7 +394,7 @@ def parse_rewrite_rows(path: Path = REWRITES_CSV) -> List[dict]:
                 "granularity": granularity,
                 "action": action,
                 "value": amount,
-            }
+            },
         )
     return parsed
 
@@ -375,14 +413,16 @@ def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
         members = [m for m in members if m]
         if len(members) == 1:
             raise SeedError(f"Row {row_num}: members needs two entries or none")
-        parsed.append(
+        _append(
+            parsed,
+            row_num,
             {
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
                 "normalized_label": _optional(row.get("normalized_label")),
                 "axis": row["axis"].strip(),
                 "parent_member": _optional(row.get("parent_member")) or "",
                 "members": members,
-            }
+            },
         )
     return parsed
 
@@ -390,7 +430,7 @@ def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
 def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
     """Parse the KPI catalog: one row per KPI, company 0 for a global one."""
     parsed = []
-    for row_num, row in _read_csv(path, strict=True):
+    for row_num, row in _read_csv(path):
         _require(
             row,
             ["company_id", "kpi", "label", "category", "unit", "aggregation"],
@@ -414,7 +454,9 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
                 f"Row {row_num}: check_prints needs the statement line to check "
                 "against (statement, statement_label)"
             )
-        parsed.append(
+        _append(
+            parsed,
+            row_num,
             {
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
                 "kpi": row["kpi"].strip(),
@@ -432,7 +474,7 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
                 "display_order": _optional_int(
                     row.get("display_order"), row_num, "display_order"
                 ),
-            }
+            },
         )
     return parsed
 
@@ -456,7 +498,7 @@ def _pattern(row: Dict[str, str], column: str, row_num: int) -> Optional[str]:
 def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
     """Parse the row-label-to-KPI mappings; every pattern must compile."""
     parsed = []
-    for row_num, row in _read_csv(path, strict=True):
+    for row_num, row in _read_csv(path):
         _require(row, ["id", "company_id", "kpi", "row_pattern"], row_num)
         row_pattern = _pattern(row, "row_pattern", row_num)
         path_pattern = _pattern(row, "path_pattern", row_num)
@@ -465,7 +507,9 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
         column_kind = _optional(row.get("column_kind")) or "period"
         if column_kind not in ("period", "yoy"):
             raise SeedError(f"Row {row_num}: column_kind must be period or yoy")
-        parsed.append(
+        _append(
+            parsed,
+            row_num,
             {
                 "id": _parse_int(row["id"], row_num, "id"),
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
@@ -484,7 +528,7 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
                 "column_kind": column_kind,
                 "column_pattern": column_pattern,
                 "description": _optional(row.get("description")),
-            }
+            },
         )
     return parsed
 
@@ -495,7 +539,7 @@ def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]
     vetoes the split the sources show on that date and ratio, and its quote
     says why."""
     parsed = []
-    for row_num, row in _read_csv(path, strict=True):
+    for row_num, row in _read_csv(path):
         _require(
             row,
             ["id", "company_id", "effective_date", "new_shares", "old_shares"],
@@ -510,7 +554,9 @@ def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]
         )
         if new <= 0 or old <= 0 or new == old:
             raise SeedError(f"Row {row_num}: a split changes the share count")
-        parsed.append(
+        _append(
+            parsed,
+            row_num,
             {
                 "id": _parse_int(row["id"], row_num, "id"),
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
@@ -522,7 +568,7 @@ def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]
                 "action": action,
                 "source_url": _optional(row.get("source_url")) or "",
                 "quote": row["quote"].strip(),
-            }
+            },
         )
     return parsed
 
@@ -530,7 +576,7 @@ def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]
 def parse_kpi_manual_fact_rows(path: Path = KPI_MANUAL_FACTS_CSV) -> List[dict]:
     """Parse the KPI figures entered by hand; each needs its source and quote."""
     parsed = []
-    for row_num, row in _read_csv(path, strict=True):
+    for row_num, row in _read_csv(path):
         _require(
             row,
             [
@@ -584,7 +630,171 @@ def parse_kpi_manual_fact_rows(path: Path = KPI_MANUAL_FACTS_CSV) -> List[dict]:
             record[c] is None for c in ("value", "low", "high")
         ):
             raise SeedError(f"Row {row_num}: guidance needs a value, low or high")
-        parsed.append(record)
+        _append(parsed, row_num, record)
+    return parsed
+
+
+# --- Checks across rows and files -----------------------------------------------
+
+#: Each table's key: two rows on one key are one override written twice, and
+#: which one the database keeps (or whether the load fails) is luck.
+_KEYS: Dict[str, Callable[[dict], tuple]] = {
+    "concept": lambda r: (r["company_id"], r["concept"], r["statement"]),
+    "dimension": lambda r: (
+        r["company_id"],
+        r["axis"],
+        r["member"],
+        r["member_label"],
+    ),
+    "facts": lambda r: (r.get("id"),),
+    "breakdowns": lambda r: (
+        r["company_id"],
+        r["normalized_label"],
+        r["axis"],
+        r["parent_member"],
+        tuple(sorted(r["members"])),
+    ),
+    "rewrites": lambda r: (
+        r["company_id"],
+        r["statement"],
+        r["normalized_label"],
+        r["axis"],
+        r["member"],
+        r["period_end"],
+        r["granularity"],
+    ),
+    "kpi_definitions": lambda r: (r["company_id"], r["kpi"]),
+    "kpi_mappings": lambda r: (r["id"],),
+    "kpi_manual_facts": lambda r: (r["id"],),
+    "stock_split_overrides": lambda r: (r["id"],),
+}
+#: Tables whose ``is_global`` flag must say ``company_id = 0``: the stages
+#: read one or the other, so the two must agree.
+_GLOBAL_FLAGGED = ("concept", "dimension", "facts")
+#: The KPI a mapping names to drop the cells it matches.
+_IGNORE_KPI = "ignore"
+
+
+def read_company_ids(path: Path = COMPANY_IDS_CSV) -> Set[int]:
+    """The company ids ``company-ids.csv`` pins, and 0, the global owner."""
+    return {0} | {
+        _parse_int(row["company_id"], row_num, "company_id")
+        for row_num, row in _read_csv(path)
+    }
+
+
+def ir_source_errors(path: Path = IR_SOURCES_CSV, companies: Set[int] = frozenset()):
+    """What is wrong with ``ir-sources.csv``: an unknown kind is skipped by
+    :func:`filings.documents.ir.discover`, so a typo there reads nothing."""
+    from filings.documents.ir import KINDS
+
+    errors = []
+    for row_num, row in _read_csv(path, comments=True):
+        company = (row.get("company_id") or "").strip()
+        where = f"{path.name} row {row_num}"
+        if not company.isdigit():
+            errors.append(f"{where}: company_id {company!r} is not a number")
+            continue
+        if companies and int(company) not in companies:
+            errors.append(f"{where}: company_id {company} is not in company-ids.csv")
+        kind = (row.get("kind") or "").strip()
+        if kind not in KINDS:
+            errors.append(f"{where}: kind {kind!r} is not one of {sorted(KINDS)}")
+        if not (row.get("url") or "").strip():
+            errors.append(f"{where}: url is blank")
+    return errors
+
+
+def validate(parsed: Dict[str, List[dict]], companies: Set[int]) -> List[str]:
+    """Every problem across rows: one message per problem, empty when none.
+
+    ``parsed`` is keyed by the ``--tables`` names. A check that needs
+    another file (a mapping's KPI needs the catalog) runs when both are
+    given.
+    """
+    errors: List[str] = []
+    for name, rows in parsed.items():
+        label = TABLE_CHOICES[name][1].name
+        seen: Dict[tuple, int] = {}
+        for index, row in enumerate(rows):
+            where = f"{label} row {row.get('_row', index + 2)}"
+            if row["company_id"] not in companies:
+                errors.append(
+                    f"{where}: company_id {row['company_id']} is not in "
+                    "company-ids.csv; pin the company there first"
+                )
+            if name in _GLOBAL_FLAGGED and row["is_global"] != (row["company_id"] == 0):
+                errors.append(
+                    f"{where}: is_global must be True exactly when company_id is 0"
+                )
+            if name == "facts" and row.get("id") is None:
+                errors.append(f"{where}: id is blank; give it the next integer")
+                continue
+            key = _KEYS[name](row)
+            if key in seen:
+                errors.append(f"{where}: repeats the key of row {seen[key]}: {key}")
+            else:
+                seen[key] = row.get("_row", index + 2)
+        if name == "concept":
+            errors.extend(_concept_link_errors(rows, label))
+    if "kpi_definitions" in parsed:
+        catalog = {(r["company_id"], r["kpi"]) for r in parsed["kpi_definitions"]}
+        for name in ("kpi_mappings", "kpi_manual_facts"):
+            label = TABLE_CHOICES[name][1].name
+            for row in parsed.get(name, ()):
+                kpi = row["kpi"]
+                if kpi == _IGNORE_KPI and name == "kpi_mappings":
+                    continue
+                if (0, kpi) not in catalog and (row["company_id"], kpi) not in catalog:
+                    errors.append(
+                        f"{label} row {row.get('_row')}: KPI {kpi!r} is not in "
+                        f"kpi-definitions.csv for company {row['company_id']} or 0"
+                    )
+    return errors
+
+
+def _concept_link_errors(rows: List[dict], label: str) -> List[str]:
+    """A parent or section a row names must be a row of its company and
+    statement, and a row under a parent needs its weight there."""
+    declared = {(r["company_id"], r["statement"], r["concept"]) for r in rows}
+    errors = []
+    for row in rows:
+        where = f"{label} row {row.get('_row')}"
+        for column in ("parent_concept", "abstract_concept"):
+            target = row[column]
+            if target and (row["company_id"], row["statement"], target) not in declared:
+                errors.append(
+                    f"{where}: {column} {target} is no row of company "
+                    f"{row['company_id']} on the {row['statement']}"
+                )
+        if row["parent_concept"] and row["weight"] is None:
+            errors.append(f"{where}: a row under parent_concept needs a weight")
+    return errors
+
+
+def parse_all(tables: Sequence[str]) -> Dict[str, List[dict]]:
+    """Every selected CSV parsed, each row carrying its line as ``_row``."""
+    return {name: _PARSERS[name][1]() for name in tables}
+
+
+def check(tables: Sequence[str]) -> Dict[str, List[dict]]:
+    """Parse and validate the selected CSVs; raise :class:`SeedError` with
+    every problem at once. The catalog is read for the KPI checks even when
+    it is not being loaded."""
+    parsed = parse_all(tables)
+    companies = read_company_ids()
+    with_catalog = dict(parsed)
+    if "kpi_definitions" not in with_catalog and {
+        "kpi_mappings",
+        "kpi_manual_facts",
+    } & set(tables):
+        with_catalog["kpi_definitions"] = parse_kpi_definition_rows()
+    errors = validate(with_catalog, companies)
+    errors += ir_source_errors(companies=companies)
+    if errors:
+        raise SeedError(
+            f"{len(errors)} problem(s) in the override CSVs:\n  " + "\n  ".join(errors)
+        )
     return parsed
 
 
@@ -625,6 +835,7 @@ async def _sync_concept(conn: AsyncConnection, table: Table, rows: List[dict]) -
     await conn.execute(table.delete())
     if not rows:
         return
+    rows = _db_rows(rows)
 
     await conn.execute(
         table.insert(),
@@ -658,7 +869,7 @@ async def _sync_simple(conn: AsyncConnection, table: Table, rows: List[dict]) ->
     """Replace a table that has no self-referencing foreign keys."""
     await conn.execute(table.delete())
     if rows:
-        await conn.execute(table.insert(), rows)
+        await conn.execute(table.insert(), _db_rows(rows))
 
 
 async def _reset_sequence(conn: AsyncConnection, table_name: str) -> None:
@@ -676,24 +887,65 @@ class _Rollback(Exception):
     """Internal signal used to roll back the transaction after a dry run."""
 
 
-async def seed(tables: Sequence[str], dry_run: bool) -> None:
-    """Sync the selected override CSVs into the database."""
-    database_url = os.getenv("DATABASE_URL")
+_PARSERS = {
+    "concept": (CONCEPT_TABLE, parse_concept_rows),
+    "dimension": (DIMENSION_TABLE, parse_dimension_rows),
+    "facts": (FACTS_TABLE, parse_facts_rows),
+    "breakdowns": (BREAKDOWNS_TABLE, parse_breakdown_rows),
+    "rewrites": (REWRITES_TABLE, parse_rewrite_rows),
+    "kpi_definitions": (KPI_DEFINITIONS_TABLE, parse_kpi_definition_rows),
+    "kpi_mappings": (KPI_MAPPINGS_TABLE, parse_kpi_mapping_rows),
+    "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, parse_kpi_manual_fact_rows),
+    "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, parse_stock_split_rows),
+}
+#: Rows a dry run prints per table and direction.
+_SHOWN = 5
+#: Columns a load sets itself, which a dry run does not compare.
+_STAMPS = {"id", "created_at", "updated_at"}
+
+
+def _hashable(value: object) -> object:
+    return tuple(value) if isinstance(value, list) else value
+
+
+async def _contents(
+    conn: AsyncConnection, table: Table, columns: Sequence[str]
+) -> Counter:
+    """The table's rows on ``columns``, counted: what a load changes."""
+    result = await conn.execute(select(*(table.c[c] for c in columns)))
+    return Counter(tuple(_hashable(v) for v in row) for row in result)
+
+
+def _report(table_name: str, columns: Sequence[str], before: Counter, after: Counter):
+    added, removed = after - before, before - after
+    logger.info(
+        "[dry-run] %s: %s row(s) added, %s removed, %s unchanged",
+        table_name,
+        sum(added.values()),
+        sum(removed.values()),
+        sum((before & after).values()),
+    )
+    for sign, rows in (("+", added), ("-", removed)):
+        for row in list(rows.elements())[:_SHOWN]:
+            shown = {c: v for c, v in zip(columns, row) if v not in (None, "", ())}
+            logger.info("[dry-run]   %s %s", sign, shown)
+        if sum(rows.values()) > _SHOWN:
+            logger.info("[dry-run]   %s ... %s more", sign, sum(rows.values()) - _SHOWN)
+
+
+async def seed(
+    tables: Sequence[str], dry_run: bool, database_url: Optional[str] = None
+) -> None:
+    """Sync the selected override CSVs into the database.
+
+    The CSVs are parsed and validated whole first; nothing is written when
+    any is wrong. A dry run performs the load and rolls it back.
+    """
+    database_url = database_url or os.getenv("DATABASE_URL")
     if not database_url:
         raise SeedError("DATABASE_URL is not set (see env.example)")
 
-    parsers = {
-        "concept": (CONCEPT_TABLE, parse_concept_rows),
-        "dimension": (DIMENSION_TABLE, parse_dimension_rows),
-        "facts": (FACTS_TABLE, parse_facts_rows),
-        "breakdowns": (BREAKDOWNS_TABLE, parse_breakdown_rows),
-        "rewrites": (REWRITES_TABLE, parse_rewrite_rows),
-        "kpi_definitions": (KPI_DEFINITIONS_TABLE, parse_kpi_definition_rows),
-        "kpi_mappings": (KPI_MAPPINGS_TABLE, parse_kpi_mapping_rows),
-        "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, parse_kpi_manual_fact_rows),
-        "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, parse_stock_split_rows),
-    }
-    parsed = {name: (parsers[name][0], parsers[name][1]()) for name in tables}
+    parsed = {name: (_PARSERS[name][0], rows) for name, rows in check(tables).items()}
 
     engine = create_async_engine(_to_async_url(database_url))
     try:
@@ -708,40 +960,40 @@ async def seed(tables: Sequence[str], dry_run: bool) -> None:
             for name, (table_name, rows) in parsed.items():
                 table = reflected[table_name]
                 rows = _filter_known_companies(rows, known, table_name)
-
-                existing = await conn.execute(
-                    sa_text(f"SELECT COUNT(*) FROM {qualified(table_name)}")
-                )
-                current = existing.scalar_one()
-
-                if dry_run:
-                    logger.info(
-                        "[dry-run] %s: would replace %s existing row(s) with %s "
-                        "row(s) from CSV",
-                        table_name,
-                        current,
-                        len(rows),
-                    )
-                    continue
+                # The columns the CSV gives: a serial id it leaves out, and
+                # the timestamps, change on every load and are no change.
+                given = set(rows[0]) if rows else set(table.c.keys()) - _STAMPS
+                columns = [c.name for c in table.columns if c.name in given]
+                before = await _contents(conn, table, columns)
 
                 if name == "concept":
                     await _sync_concept(conn, table, rows)
                 else:
                     await _sync_simple(conn, table, rows)
-                    if "id" in table.c:
+                    # setval is not rolled back with the transaction, so a
+                    # dry run leaves the sequence alone.
+                    if "id" in table.c and not dry_run:
                         await _reset_sequence(conn, table_name)
 
-                logger.info(
-                    "%s: replaced %s row(s) with %s row(s) from CSV",
-                    table_name,
-                    current,
-                    len(rows),
-                )
+                if dry_run:
+                    _report(
+                        table_name,
+                        columns,
+                        before,
+                        await _contents(conn, table, columns),
+                    )
+                else:
+                    logger.info(
+                        "%s: replaced %s row(s) with %s row(s) from CSV",
+                        table_name,
+                        sum(before.values()),
+                        len(rows),
+                    )
 
             if dry_run:
                 raise _Rollback()
     except _Rollback:
-        logger.info("[dry-run] no changes committed")
+        logger.info("[dry-run] the load succeeded and was rolled back")
     finally:
         await engine.dispose()
 
@@ -763,10 +1015,16 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
             "Comma-separated subset of " f"{{{','.join(TABLE_CHOICES)}}} (default: all)"
         ),
     )
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--dry-run",
         action="store_true",
-        help="Report what would change without committing",
+        help="Load in a transaction, report what changes, and roll it back",
+    )
+    mode.add_argument(
+        "--validate-only",
+        action="store_true",
+        help="Parse and check the CSVs; no database is needed",
     )
     return parser.parse_args(argv)
 
@@ -790,7 +1048,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         return 2
 
     try:
-        asyncio.run(seed(tables, args.dry_run))
+        if args.validate_only:
+            parsed = check(tables)
+            logger.info(
+                "The override CSVs are valid: %s",
+                ", ".join(f"{name} {len(rows)}" for name, rows in parsed.items()),
+            )
+        else:
+            asyncio.run(seed(tables, args.dry_run))
     except SeedError as e:
         logger.error("%s", e)
         return 2

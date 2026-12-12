@@ -133,14 +133,12 @@ db-stop:
 	@echo "🐳 Stopping database..."
 	brew services stop postgresql@17
 
-# The migrations seed the statement override tables; the KPI and split
-# config tables are seeded from their CSVs here.
-SEEDED_AFTER_MIGRATIONS = kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides
-
+# The migrations create the config tables empty; every one is loaded from
+# its CSV here, through the one parser that validates them.
 db-init:
 	@echo "🗄️  Initializing database..."
 	alembic upgrade head
-	python -m filings.scripts.seed_overrides --tables $(SEEDED_AFTER_MIGRATIONS)
+	python -m filings.scripts.seed_overrides
 
 # Dropping every table loses the review schema, which nothing rebuilds: the
 # reset dumps it to backups/ first and says how to put it back.
@@ -149,7 +147,7 @@ db-reset:
 	$(MAKE) review-backup DEST=backups
 	alembic downgrade base
 	alembic upgrade head
-	python -m filings.scripts.seed_overrides --tables $(SEEDED_AFTER_MIGRATIONS)
+	python -m filings.scripts.seed_overrides
 
 db-status:
 	@echo "📊 Migration status..."

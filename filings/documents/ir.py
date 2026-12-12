@@ -476,6 +476,9 @@ _KINDS = {
     "template": _template_quarters,
     "wayback": _archived,
 }
+#: The kinds an ``ir-sources.csv`` row may name; ``make overrides-check``
+#: refuses another, which :func:`discover` would skip.
+KINDS = frozenset(_KINDS)
 
 
 def discover(sources: Iterable[IrSource], fetcher: Fetcher) -> list[IrDocument]:
