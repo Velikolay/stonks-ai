@@ -1,4 +1,4 @@
-# Reading diagnostics 13-16
+# Reading diagnostics 13-16 and 18's dimension rows
 
 What each segment diagnostic's rows mean and when they are a defect. The catalog of all files is in AGENTS.md, Diagnostics.
 
@@ -46,3 +46,19 @@ causes, with `present_in_first` naming the members that were found:
 - `max_remainder_pct` rounds to 0.0. A member was reprinted in millions or
  rounded to 100k beside an exact parent. The chart tolerates only one unit, so
  it still draws that small gap; explain it rather than override it.
+
+`18`'s dimension section lists `dimension-normalization-overrides.csv`
+rows whose axis, member and member label no member the dimension stage read
+carries, matched as that stage matches them: exactly, on the raw axis.
+Two causes cover today's rows. The axis namespace: a row on
+`us-gaap:ProductOrServiceAxis` where the facts are on
+`srt:ProductOrServiceAxis` (Walmart's product members), or on
+`us-gaap:ConsolidationItemsAxis` where they are on `srt:` (Alphabet's
+segments). And a member the filer prints under another axis or name: Uber's
+Core Platform is on `srt:ProductOrServiceAxis`, not the segment axis the row
+names, and S&P Global prints its corporate member only as "Corporate -
+Asset-linked fees" and the like, never "Corporate" alone. A row under another
+company's id lands here too. Query `raw.financial_facts` for the company's members on the
+axis before rewriting the row, then refresh and check that `13` to `16` and
+the chart audit did not get worse: a row that starts to apply moves
+members.

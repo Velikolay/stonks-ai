@@ -21,24 +21,40 @@ flowchart TD
     p3 --> p4[dimension_normalization]
     p4 --> p5[facts_normalized]
     p5 --> p5b[dimension_breakdowns]
-    p5 --> p6[quarterly_financials]
+    p5 --> fs[filing_splits]
+    fs --> p6[quarterly_financials]
+    p5 --> p6
     p5 --> p7[yearly_financials]
-    csv["migrations/data/*.csv"] --> overrides[override tables]
+    docsrc["EDGAR exhibits, MD&A, company facts, IR sites"] --> docs["source_documents + document_cells"]
+    docs -->|"Q4 EPS a 10-K tagged"| p6
+    docs --> kpi["KPI group: kpi_facts_normalized, quarterly/yearly_kpis, kpi_guidance"]
+    p6 --> kpi
+    p7 --> kpi
+    prose["kpi_prose_facts + review decisions"] --> kpi
+    docs --> splits["splits group: document_splits, stock_splits"]
+    fs --> splits
+    csv["migrations/data/*.csv"] --> overrides[config tables]
     overrides --> p1
     overrides --> p2
     overrides --> p3
     overrides --> p4
     overrides --> p5
     overrides --> p5b
+    overrides --> fs
     overrides --> p6
     overrides --> p7
+    overrides --> kpi
+    overrides --> splits
 ```
 
 Raw facts are never modified. Every correction is expressed as an override row
 and applied by re-running the refresh, so the whole derived state is
-reproducible from EDGAR plus five CSVs. (The KPI tables also read the
-prose facts a reader or a rule accepted, which only the database holds: see
-the `review` schema below.) The refresh is the Python package
+reproducible from EDGAR plus the CSVs in `migrations/data/`. The statement
+tables read one documents input: the fourth-quarter EPS a 10-K tagged, from
+EDGAR's company facts (`make documents-ingest SOURCES=xbrl`), so a database
+without those documents derives every Q4 EPS instead. The KPI tables read
+the documents as well, and the prose facts a reader or a rule accepted,
+which only the database holds: see the `review` schema below. The refresh is the Python package
 [filings/refresh/](filings/refresh/); each stage above is one module.
 
 ## Setup
@@ -352,7 +368,13 @@ rounding tolerances, unit canonicalisation, hashed row ids, sort order and
 rounding) live in [filings/refresh/rules/](filings/refresh/rules/). Ties a
 rule cannot break (two labels last reported in the same period) are broken
 deterministically: text sorts ignoring case, then lowercase first, the same on
-every machine, so a refresh gives the same result every time.
+every machine, so a refresh gives the same result every time. Inputs load in
+key order, and `make refresh SHUFFLE=<seed>` shuffles every input frame
+instead: a snapshot taken after it must compare equal to one taken after a
+plain refresh (`make refresh-snapshot`, `make refresh-compare`). Any
+difference names a table and key whose winner depends on row order, which
+is a missing tie-break; run it after a change to a stage that picks one row
+of several.
 
 Four behaviours are worth knowing before you debug anything:
 
@@ -1137,9 +1159,22 @@ company, is in [docs/restatements.md](docs/restatements.md).
 
 ## Override cookbook
 
-Five CSVs in [migrations/data/](migrations/data/), each the source of truth for
-its table. `make overrides-load` replaces the table contents with the CSV, so
-deleting a line removes the override. Always follow with `make refresh`.
+The CSVs in [migrations/data/](migrations/data/) are each the source of truth
+for one config table, all loaded by
+[seed_overrides.py](filings/scripts/seed_overrides.py) (`--tables` names
+them): `concept-normalization-overrides.csv` (`concept`),
+`dimension-normalization-overrides.csv` (`dimension`),
+`financial-facts-overrides.csv` (`facts`),
+`dimension-breakdown-overrides.csv` (`breakdowns`),
+`financial-rewrites.csv` (`rewrites`), `kpi-definitions.csv`,
+`kpi-mappings.csv`, `kpi-manual-facts.csv` and `stock-split-overrides.csv`.
+Two more are read where they are used and checked by the same loader:
+`company-ids.csv` (migration 0002 and ingest) and `ir-sources.csv`
+(`make documents-ingest SOURCES=ir`). This section covers the first five;
+the KPI files are in [fix-kpis](.claude/skills/fix-kpis/SKILL.md) and the
+split overrides under Stock splits above. `make overrides-load` replaces the
+table contents with the CSV, so deleting a line removes the override.
+Always follow with `make refresh`.
 
 Blank cells mean NULL. In `financial-facts-overrides.csv` only, the literal
 `__EMPTY__` means "match the empty string" as opposed to blank, which means
@@ -1865,6 +1900,7 @@ skill.
 ## Guardrails
 
 - Never ingest a new company with a `LIMIT`. Load its full XBRL history first; a partial history breaks comparative-value chaining and fabricates gaps and disjoint series.
+- A change to a refresh stage or rule is proven by snapshots of every company: before and after must compare equal except for the rows the change means to move, and a `SHUFFLE=` refresh must compare equal to a plain one.
 - Never `UPDATE` or `DELETE` in `financial_facts`. It is the raw record; corrections go in `financial-facts-overrides.csv`.
 - Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
 - Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.

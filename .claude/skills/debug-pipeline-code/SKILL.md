@@ -16,9 +16,6 @@ derivation, breakdowns, the parser), update that paragraph of AGENTS.md in
 the same commit. A diagnostic query that mirrors a display rule changes in
 the same commit as the rule.
 
-An override is the right fix when the source data is fine but our mapping is
-wrong. When it is not, work down the layers.
-
 **Isolate the layer.** Query each stage for one company and one concept: raw
 `financial_facts`, then `financial_facts_overridden`, then
 `concept_normalization`, then `financial_facts_normalized`, then
@@ -36,15 +33,15 @@ ORDER BY period_end;
 normalized row is wrong in a way no override can express, or when the same
 override behaves differently for two companies. Each stage is a module in
 [filings/refresh/stages/](../../../filings/refresh/stages/), a chain of named steps
-that mirror the rules in this file. The quarterly stage decides one series,
+that mirror the rules in AGENTS.md. The quarterly stage decides one series,
 line or axis-year at a time in plain Python functions, which a unit test can
 call with a handful of records. To see what a step produced, dump the
 intermediate frames a stage exposes and read them with polars. The dump is a
 full refresh of those stages: it writes their tables, then the frames.
 
 ```bash
-python -m filings.refresh --companies 7 --stages quarterly_financials --dump-dir /tmp/dump
-python -c "import polars as pl; print(pl.read_parquet('/tmp/dump/7/quarterly_financials.q4_sources.parquet'))"
+python -m filings.refresh --companies 7 --stages quarterly_financials --dump-dir backups/dump
+python -c "import polars as pl; print(pl.read_parquet('backups/dump/7/quarterly_financials.q4_sources.parquet'))"
 ```
 
 A code change takes effect on the next `make refresh`; there is nothing to
@@ -68,36 +65,61 @@ The compare joins each derived table on its primary key, classifies every
 difference (missing, extra, within rounding, value or column changed) and
 counts the diagnostics queries that grew per company.
 
+A change to a step that picks one row of several (a dedup rank, a
+`unique`, a join that keeps the first match) also needs the shuffle check:
+`make refresh SHUFFLE=1`, snapshot, and compare with a plain refresh's
+snapshot. Inputs load in key order, so a winner that depends on row order
+passes every other check and changes when the data grows. Each difference
+names the table and key; the fix is an explicit last tie-break through
+`rules/ordering.py` (`sort`, `distinct_on`).
+
 **edgartools bug.** Suspect this when the fact is wrong or missing in
-`financial_facts` but present in the filing's XBRL, which the `public_url` column
-on `filings` links to. Fix the parser and re-ingest so the fact is stored
-with the rest of the filing. The parser is the package
-[filings/parsers/sec_xbrl/](../../../filings/parsers/sec_xbrl/), and there is precedent
-in it: `columns.is_mostly_empty` works around edgartools issue 408, where a
-period column comes back nearly empty, `facts._display_member` strips a
-duplicated member-label prefix, and `statement._Columns` takes the same-date
-year-to-date column as the filing's period even when edgartools gives it no
-"(YTD)" token (Costco's second-quarter 10-Qs, whose 24 weeks were never
-stored, so every line's Q3 and Q4 were wrong), and
-`statement.with_own_weights` takes a concept's weight from the statement's own
-calculation role: edgartools gives a concept the weight of the first statement
-that presents it, so SoFi's provision for credit losses, subtracted on its
-statement of operations, was stored as subtracted on its cash flow too.
-`statement.with_own_labels` puts back a filer's caption where edgartools shows
-its own standardized one: it does so for every concept whose filer defined
-only a standard label, whatever `standard=` says, and Walmart's early filings
-read "Net Cash from Financing Activities" on four unrelated lines. Both run
-on the cached table, never inside it, so the cache keeps edgartools' output. A
-same-date "(FY)" column is a
-trailing twelve months, not the year to date (Amazon's 10-Q cash flows; taking
-it stored Q1 2010 net income as 1,024 instead of 299), and so a change here
-needs every company's 10-Qs re-ingested and their cash flow and equity
-quarters compared, not only the filer that prompted it. Segment members tagged only in a note are
-added by `segments.py`. Parser fixes belong there. To check a parser change,
-parse a fixed set of cached filings before and after and diff the facts; a
-change to the comparative-column rules in `columns.py` shows up on 10-Q
+`financial_facts` but present in the filing's XBRL, which the `public_url`
+column on `filings` links to. Fix the parser
+([filings/parsers/sec_xbrl/](../../../filings/parsers/sec_xbrl/)) and
+re-ingest so the fact is stored with the rest of the filing. What the parser
+already corrects, and why, is AGENTS.md's "What a filing yields"; the
+precedents for a new workaround:
+
+- `columns.is_mostly_empty`: a period column edgartools returns nearly
+  empty (edgartools issue 408).
+- `facts._display_member`: a duplicated member-label prefix.
+- `statement._Columns`: the same-date year-to-date column is the filing's
+  period even without a "(YTD)" token (Costco's second-quarter 10-Qs, whose
+  24 weeks were never stored, so every line's Q3 and Q4 were wrong). A
+  same-date "(FY)" column is a trailing twelve months, not the year to date
+  (Amazon's 10-Q cash flows: taking it stored Q1 2010 net income as 1,024
+  instead of 299), so a change here needs every company's 10-Qs re-ingested
+  and their cash flow and equity quarters compared.
+- `statement.with_own_weights`: a concept's weight from the statement's own
+  calculation role. edgartools gives it the weight of the first statement
+  that presents it, so SoFi's provision for credit losses, subtracted on its
+  statement of operations, was stored as subtracted on its cash flow too.
+- `statement.with_own_labels`: the filer's caption where edgartools shows its
+  standardized one, which it does for every concept whose filer defined only
+  a standard label (Walmart's early filings read "Net Cash from Financing
+  Activities" on four unrelated lines).
+- `segments.py`: segment members tagged only in a note.
+
+The workarounds run on the cached table, never inside it, so the cache
+keeps edgartools' output. To check a parser change, parse the fixed sample
+of cached filings before and after and diff the facts:
+
+```bash
+make parser-snapshot OUT=backups/parser-before     # SAMPLE=file for another set
+# ... change the parser ...
+make parser-snapshot OUT=backups/parser-after
+make parser-compare BASE=backups/parser-before NEW=backups/parser-after
+```
+
+A change to the comparative-column rules in `columns.py` shows up on 10-Q
 balance sheets and statements of equity first. Re-ingest with `--override`
-afterwards, since existing rows were written by the old parser.
+afterwards, since existing rows were written by the old parser. A re-read
+that fails keeps the stored filing: ingest stores nothing for a filing whose
+XBRL it could not read, nor on a re-read whose statements raised, and lists
+it as failed; a new filing whose statements raised is stored without them,
+listed as partial. Either exits non-zero, so read the summary's accessions
+before trusting a re-ingest.
 
 A re-ingest after a parser change is mostly CPU, not network: edgartools'
 HTTP cache (`~/.edgar/_tcache`) already keeps every filing, and building the
