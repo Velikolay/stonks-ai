@@ -73,3 +73,19 @@ def test_a_table_edited_since_the_last_load_is_refused_unless_forced(
     _seed(test_db_url, dry_run=False, force=True)
     assert _edited_rows(test_engine) == 0
     _seed(test_db_url, dry_run=False)
+
+
+def test_a_database_migrated_before_the_table_gains_it_on_the_next_load(
+    test_engine: Engine, test_db_url: str
+):
+    """Revision 0003 was edited in place: a database at head may lack it."""
+    with test_engine.begin() as conn:
+        conn.execute(text("DROP TABLE config.override_loads"))
+    _seed(test_db_url, dry_run=False)
+    with test_engine.connect() as conn:
+        assert (
+            conn.execute(
+                text("SELECT count(*) FROM config.override_loads")
+            ).scalar_one()
+            == 1
+        )

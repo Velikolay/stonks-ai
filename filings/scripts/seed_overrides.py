@@ -952,8 +952,22 @@ def format_csv(name: str, rows: Sequence[dict]) -> str:
     the file in ``migrations/data`` and ``make overrides-load`` is a no-op.
     """
     header = csv_header(name)
+    # The database returns rows in no order: sort by the table's key, so two
+    # exports of one table are the same text.
     if name == "facts":
         rows = sorted(rows, key=lambda r: r.get("id") or 0)
+    else:
+        key = {
+            "concept": ("statement", "concept"),
+            "dimension": ("axis", "member", "member_label"),
+        }[name]
+        rows = sorted(
+            rows,
+            key=lambda r: (
+                r.get("company_id") or 0,
+                *(str(r.get(c) or "") for c in key),
+            ),
+        )
     out = io.StringIO()
     writer = csv.writer(out, lineterminator="\n")
     writer.writerow(header)
@@ -1004,10 +1018,20 @@ def _report(
             logger.info("%s   %s ... %s more", tag, sign, sum(rows.values()) - _SHOWN)
 
 
+def _canonical(value: object) -> object:
+    """A value as the hash reads it: 1.0 and 1.0000 are one weight."""
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    return value
+
+
 def content_hash(contents: Counter) -> str:
-    """A hash of a table's rows that ignores their order."""
+    """A hash of a table's rows that ignores their order and decimal scale."""
     digest = hashlib.sha256()
-    for line in sorted(f"{row!r}*{n}" for row, n in contents.items()):
+    lines = (
+        f"{tuple(_canonical(v) for v in row)!r}*{n}" for row, n in contents.items()
+    )
+    for line in sorted(lines):
         digest.update(line.encode())
         digest.update(b"\n")
     return digest.hexdigest()
@@ -1016,6 +1040,17 @@ def content_hash(contents: Counter) -> str:
 def _hash_columns(table: Table) -> List[str]:
     """Every column but the ones a load stamps itself."""
     return [c.name for c in table.columns if c.name not in _STAMPS]
+
+
+#: Revision 0003's ``override_loads``, for a database migrated before it.
+_CREATE_LOADS = f"""
+CREATE TABLE IF NOT EXISTS {qualified(LOADS_TABLE)} (
+    table_name VARCHAR NOT NULL PRIMARY KEY,
+    content_hash VARCHAR NOT NULL,
+    row_count INTEGER NOT NULL,
+    loaded_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+)
+"""
 
 
 async def _recorded_hashes(conn: AsyncConnection, loads: Table) -> Dict[str, str]:
@@ -1066,6 +1101,16 @@ async def seed(
                 lambda sync_conn: reflect(sync_conn, metadata, only=names)
             )
             known = await _known_company_ids(conn, reflected["companies"])
+            if LOADS_TABLE not in reflected:
+                # A database migrated before revision 0003 gained the table.
+                await conn.execute(sa_text(_CREATE_LOADS))
+                reflected.update(
+                    await conn.run_sync(
+                        lambda sync_conn: reflect(
+                            sync_conn, metadata, only=[LOADS_TABLE]
+                        )
+                    )
+                )
             loads = reflected[LOADS_TABLE]
             recorded = await _recorded_hashes(conn, loads)
 

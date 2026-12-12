@@ -129,8 +129,8 @@ class DimensionNormalizationOverrideResponse(BaseModel):
 
     company_id: int
     axis: str
-    member: str
-    member_label: str
+    member: Optional[str] = None
+    member_label: Optional[str] = None
     is_global: bool
     normalized_axis_label: str
     normalized_member_label: Optional[str] = None
@@ -709,7 +709,7 @@ async def import_concept_normalization_overrides_from_csv(
                     continue
 
                 # Parse is_global
-                is_global_str = row["is_global"].strip().lower()
+                is_global_str = (row.get("is_global") or "").strip().lower()
                 if is_global_str in ("true", "1", "yes", "t"):
                     is_global = True
                 elif is_global_str in ("false", "0", "no", "f", ""):
@@ -899,8 +899,10 @@ async def create_dimension_normalization_override(
 async def update_dimension_normalization_override(
     company_id: int = Path(..., description="Company ID"),
     axis: str = Path(..., description="Axis identifier"),
-    member: str = Path(..., description="Member identifier"),
-    member_label: str = Path(..., description="Member label identifier"),
+    member: str = Path(..., description="Member identifier; a space for none"),
+    member_label: str = Path(
+        ..., description="Member label identifier; a space for none"
+    ),
     override_update: DimensionNormalizationOverrideUpdate = ...,
 ) -> DimensionNormalizationOverrideResponse:
     """Update an existing dimension normalization override."""
@@ -944,8 +946,10 @@ async def update_dimension_normalization_override(
 async def delete_dimension_normalization_override(
     company_id: int = Path(..., description="Company ID"),
     axis: str = Path(..., description="Axis identifier"),
-    member: str = Path(..., description="Member identifier"),
-    member_label: str = Path(..., description="Member label identifier"),
+    member: str = Path(..., description="Member identifier; a space for none"),
+    member_label: str = Path(
+        ..., description="Member label identifier; a space for none"
+    ),
 ) -> None:
     """Delete a dimension normalization override."""
     if not filings_db:
@@ -1029,14 +1033,10 @@ async def import_dimension_normalization_overrides_from_csv(
 
         # Parse CSV
         reader = csv.DictReader(csv_file)
-        required_fields = [
-            "company_id",
-            "axis",
-            "member",
-            "member_label",
-            "is_global",
-            "normalized_axis_label",
-        ]
+        # A row matches on member, on member label, or on neither (the
+        # whole axis), as the repo CSV writes them; is_global follows
+        # company_id.
+        required_fields = ["company_id", "axis", "normalized_axis_label"]
 
         for row_num, row in enumerate(reader, start=2):  # Start at 2 (1 is header)
             try:
@@ -1080,8 +1080,8 @@ async def import_dimension_normalization_overrides_from_csv(
                 override_create = DimensionNormalizationOverrideCreate(
                     company_id=row_company_id,
                     axis=row["axis"].strip(),
-                    member=row["member"].strip(),
-                    member_label=row["member_label"].strip(),
+                    member=(row.get("member") or "").strip() or None,
+                    member_label=(row.get("member_label") or "").strip() or None,
                     is_global=is_global,
                     normalized_axis_label=row["normalized_axis_label"].strip(),
                     normalized_member_label=row.get(

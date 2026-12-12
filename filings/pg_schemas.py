@@ -89,11 +89,22 @@ def reflect(
     """Reflect the pipeline tables into ``metadata``; return them by bare name.
 
     SQLAlchemy reflects one schema at a time and keys tables as
-    ``schema.table``; callers look tables up by their bare name.
+    ``schema.table``; callers look tables up by their bare name. A table the
+    database does not have is left out.
     """
+    from sqlalchemy import inspect
+
     wanted = set(only) if only is not None else set(SCHEMA_OF)
+    inspector = inspect(sync_conn)
     for schema, tables in SCHEMAS.items():
         names = [t for t in tables if t in wanted]
+        if not names:
+            continue
+        # A table a newer migration added may be missing from a database
+        # migrated before it; reflecting it would fail the whole call, and
+        # the app with it. Callers that need it look it up and say so.
+        present = set(inspector.get_table_names(schema=schema))
+        names = [t for t in names if t in present]
         if names:
             metadata.reflect(bind=sync_conn, schema=schema, only=names)
     return {t.name: t for t in metadata.tables.values() if t.name in wanted}

@@ -316,3 +316,12 @@ def test_an_export_writes_tags_with_semicolons_and_empty_strings_as_the_sentinel
     assert line[header.index("member")] == ""
     assert line[header.index("to_weight")] == "-1"
     assert line[header.index("action")] == ""
+
+
+def test_the_load_hash_reads_one_weight_at_any_scale():
+    """The admin API may store 1 where a load stored 1.0: no edit."""
+    from collections import Counter
+
+    assert seed_overrides.content_hash(
+        Counter({(1, Decimal("1.0")): 1})
+    ) == seed_overrides.content_hash(Counter({(1, Decimal("1.0000")): 1}))
