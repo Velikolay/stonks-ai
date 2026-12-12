@@ -91,10 +91,11 @@ def on_own_fiscal_period(
     right a whole year back and wrong for that year-end balance: Netflix's
     third-quarter 2012 10-Q prints its DVD content assets at December 31,
     2011, which took the 10-Q's quarter and landed in FY2011 Q3, beside the
-    quarter's own balance. Such a row takes the fiscal period the
-    company's calendar gives its date, the period its own filing declared
-    where one was filed. A date the calendar cannot place keeps the gap
-    rule. ``quarter=False`` places the year only (``fiscal_quarter`` is not
+    quarter's own balance. Such a row takes the fiscal period its date's
+    own filing declared (:meth:`FiscalCalendar.filed_period_of`). A date no
+    filing of the company closed keeps the gap rule: an estimate from the
+    year ends can be off where the year end moved or a 52/53-week year
+    drifts. ``quarter=False`` places the year only (``fiscal_quarter`` is not
     a column of the yearly rows).
     """
     if calendar is None or rows.is_empty():
@@ -105,7 +106,7 @@ def on_own_fiscal_period(
     placed = [
         (day, *period)
         for day in other["period_end"].unique().sort().to_list()
-        if (period := calendar.period_of(day)) is not None
+        if (period := calendar.filed_period_of(day)) is not None
     ]
     if not placed:
         return rows
@@ -115,7 +116,7 @@ def on_own_fiscal_period(
         orient="row",
     )
     own = pl.col("period_end") != pl.col("filing_period_end")
-    joined = rows.join(periods, on="period_end", how="left")
+    joined = rows.join(periods, on="period_end", how="left", maintain_order="left")
     columns = [
         pl.when(own & pl.col("_year").is_not_null())
         .then(pl.col("_year"))

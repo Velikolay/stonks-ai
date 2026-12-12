@@ -122,3 +122,33 @@ GROUP BY company_id, granularity, fiscal_year, fiscal_quarter
 HAVING COUNT(*) > 1
 ORDER BY company_id, granularity, fiscal_year, fiscal_quarter
 LIMIT 100;
+
+\echo '--- Period ends placed in two fiscal periods ---'
+-- One date closes one fiscal quarter. A date whose rows sit in two (company,
+-- fiscal year, quarter) is a column of another filing placed by its
+-- filing's period instead of its own. Not a defect only for a date no
+-- filing of the company closed, where the gap rule placed it.
+WITH placed AS (
+    SELECT company_id, 'quarterly' AS granularity, period_end, fiscal_year,
+           fiscal_quarter, COUNT(*) AS n_rows
+    FROM derived.quarterly_financials
+    GROUP BY company_id, period_end, fiscal_year, fiscal_quarter
+    UNION ALL
+    SELECT company_id, 'yearly', period_end, fiscal_year, NULL, COUNT(*)
+    FROM derived.yearly_financials
+    GROUP BY company_id, period_end, fiscal_year
+)
+SELECT
+    company_id,
+    granularity,
+    period_end,
+    string_agg(
+        'FY' || fiscal_year || coalesce(' Q' || fiscal_quarter, '')
+            || ' (' || n_rows || ' rows)',
+        ', ' ORDER BY fiscal_year, fiscal_quarter
+    ) AS fiscal_periods
+FROM placed
+GROUP BY company_id, granularity, period_end
+HAVING COUNT(*) > 1
+ORDER BY company_id, granularity, period_end
+LIMIT 100;

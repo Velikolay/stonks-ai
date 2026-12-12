@@ -69,3 +69,60 @@ def test_year_only_leaves_the_quarter_column_alone():
     out = on_own_fiscal_period(rows, CALENDAR, quarter=False)
     assert out["fiscal_year"].to_list() == [2011]
     assert "fiscal_quarter" not in out.columns
+
+
+def _calendar(*filings):
+    return FiscalCalendar.of(FilingPeriod(i, *f) for i, f in enumerate(filings, 1))
+
+
+def test_a_june_year_end_in_a_december_10q_closes_the_prior_year():
+    # Microsoft's FY2012 Q2 10-Q prints the June 30, 2011 balance: the gap
+    # rule gave it FY2012 Q2, the 10-Q's own quarter.
+    calendar = _calendar(
+        ("10-K", date(2011, 6, 30), 2011, 4),
+        ("10-Q", date(2011, 12, 31), 2012, 2),
+    )
+    rows = _rows((date(2011, 6, 30), date(2011, 12, 31), 2012, 2))
+    assert _periods(on_own_fiscal_period(rows, calendar)) == [(2011, 4)]
+
+
+def test_a_year_named_for_its_start_keeps_its_name():
+    # A retailer whose fiscal 2011 ends on January 28, 2012.
+    calendar = _calendar(
+        ("10-K", date(2011, 1, 29), 2010, 4),
+        ("10-K", date(2012, 1, 28), 2011, 4),
+        ("10-Q", date(2012, 10, 27), 2012, 3),
+    )
+    rows = _rows((date(2012, 1, 28), date(2012, 10, 27), 2012, 3))
+    assert _periods(on_own_fiscal_period(rows, calendar)) == [(2011, 4)]
+
+
+def test_a_52_53_week_year_end_matches_within_a_week():
+    calendar = _calendar(
+        ("10-K", date(2012, 9, 29), 2012, 4),
+        ("10-Q", date(2013, 3, 30), 2013, 2),
+    )
+    rows = _rows((date(2012, 9, 30), date(2013, 3, 30), 2013, 2))
+    assert _periods(on_own_fiscal_period(rows, calendar)) == [(2012, 4)]
+
+
+def test_a_date_no_filing_closed_keeps_the_gap_rule():
+    # The calendar could estimate June 30, 2010 as a second quarter, but no
+    # filing closed it (the year end moved), so the row is left as it was.
+    calendar = _calendar(
+        ("10-K", date(2010, 12, 31), 2010, 4),
+        ("10-K", date(2011, 12, 31), 2011, 4),
+        ("10-Q", date(2011, 6, 30), 2011, 2),
+    )
+    rows = _rows((date(2010, 6, 30), date(2011, 6, 30), 2010, 2))
+    assert _periods(on_own_fiscal_period(rows, calendar)) == [(2010, 2)]
+
+
+def test_rows_keep_their_order():
+    rows = _rows(
+        (date(2012, 9, 30), date(2012, 9, 30), 2012, 3),
+        (date(2011, 12, 31), date(2012, 9, 30), 2011, 3),
+        (date(2012, 3, 31), date(2012, 3, 31), 2012, 1),
+    )
+    out = on_own_fiscal_period(rows, CALENDAR)
+    assert out["period_end"].to_list() == rows["period_end"].to_list()

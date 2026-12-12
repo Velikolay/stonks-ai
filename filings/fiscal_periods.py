@@ -181,6 +181,17 @@ class FiscalCalendar:
             known.setdefault((f.fiscal_year, quarter), f.period_end)
         return cls(tuple(candidates), offset, tuple(sorted(known.items())))
 
+    def filed_period_of(self, period_end: date) -> Optional[Period]:
+        """The fiscal period a filing of the company closed on ``period_end``.
+
+        Only the period ends its own 10-Ks, 10-Qs and 20-Fs declared, within
+        a week: no estimate from the year ends.
+        """
+        for (year, quarter), end in self.known_ends:
+            if abs((end - period_end).days) <= 7:
+                return year, quarter
+        return None
+
     def period_of(self, period_end: date) -> Optional[Period]:
         """The fiscal year and quarter a period ending on ``period_end`` closes.
 
@@ -188,9 +199,8 @@ class FiscalCalendar:
         quarter; otherwise it must sit a whole number of quarters before the
         next year end, as a 10-Q's would.
         """
-        for (year, quarter), end in self.known_ends:
-            if abs((end - period_end).days) <= 7:
-                return year, quarter
+        if (filed := self.filed_period_of(period_end)) is not None:
+            return filed
         later = [end for end in self.year_ends if end >= period_end - timedelta(7)]
         if not later:
             return None
