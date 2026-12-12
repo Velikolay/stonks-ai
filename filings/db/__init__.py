@@ -119,14 +119,18 @@ class AsyncFilingsDatabase:
         return filing_id, len(inserted)
 
     async def refresh_financials_for_companies(
-        self, company_ids: List[int], stages: Optional[Sequence[str]] = None
+        self,
+        company_ids: List[int],
+        stages: Optional[Sequence[str]] = None,
+        jobs: int = 4,
     ) -> RefreshReport:
         """Run the refresh for companies on this database; never raises for one.
 
-        The report lists every company and group that failed.
+        The report lists every company and group that failed. ``jobs`` is
+        how many companies run at once, and the pool's size.
         """
         return await refresh_companies(
-            company_ids, database_url=self.database_url, stages=stages
+            company_ids, database_url=self.database_url, stages=stages, jobs=jobs
         )
 
     @property

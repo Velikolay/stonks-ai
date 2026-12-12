@@ -41,6 +41,10 @@ from .stages.kpis import guidance as kpi_guidance
 from .stages.kpis import normalized as kpi_normalized
 from .stages.kpis import periods as kpi_periods
 
+#: What a stage can raise. A panic inside polars is a ``BaseException``, so
+#: ``except Exception`` let it end every company's refresh.
+ERRORS = (Exception, pl.exceptions.PanicException)
+
 logger = logging.getLogger(__name__)
 
 
@@ -318,7 +322,7 @@ def run_stages(
         started = time.perf_counter()
         try:
             output = stage.run(data).select(stage.output.columns)
-        except Exception as exc:
+        except ERRORS as exc:
             if stage.group not in ISOLATED_GROUPS:
                 data.stage = data.readable = None
                 raise StageFailed(stage) from exc
@@ -450,7 +454,7 @@ async def refresh_companies(
                     failure = RefreshFailure(
                         company_id, exc.stage.group, exc.stage.name, _error(cause)
                     )
-                except Exception as exc:
+                except ERRORS as exc:
                     logger.exception("company %s: refresh failed", company_id)
                     failure = RefreshFailure(
                         company_id, "financials", None, _error(exc)

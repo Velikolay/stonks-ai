@@ -158,8 +158,9 @@ async def apply(
     company_id = await _company_id(ticker)
     assert filings_db is not None
     # The app's own database, not whatever DATABASE_URL the process holds.
+    # One company: one connection, not a pool sized for four.
     report = await filings_db.refresh_financials_for_companies(
-        [company_id], stages=["kpi"]
+        [company_id], stages=["kpi"], jobs=1
     )
     if report.failures:
         # The KPI tables keep the rows they had: the decisions are not shown.

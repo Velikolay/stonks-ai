@@ -77,3 +77,20 @@ def test_a_report_raises_with_every_failure():
         pipeline.RefreshError, match="company 3 financials.*company 5 kpi"
     ):
         report.raise_for_failures()
+
+
+def test_a_polars_panic_is_a_stage_failure():
+    """A panic is a ``BaseException``; it must not end every company's run."""
+    import polars as pl
+
+    def panics(data):
+        raise pl.exceptions.PanicException("index out of bounds")
+
+    stages = [_stage("yearly_financials", schemas.YEARLY_FINANCIALS, (), panics)]
+    with pytest.raises(pipeline.StageFailed):
+        pipeline.run_stages(CompanyData(1), stages)
+
+    kpi = [_stage("kpi_periods", schemas.YEARLY_FINANCIALS, (), panics, group="kpi")]
+    failures = []
+    assert pipeline.run_stages(CompanyData(1), kpi, failures) == []
+    assert [f.group for f in failures] == ["kpi"]
