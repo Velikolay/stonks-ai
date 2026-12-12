@@ -255,3 +255,73 @@ def test_an_ir_source_of_an_unknown_kind_is_reported(tmp_path):
 def test_the_repository_csvs_are_valid():
     """What CI runs: ``seed_overrides --validate-only``."""
     seed_overrides.check(list(seed_overrides.TABLE_CHOICES))
+
+
+@pytest.mark.parametrize(
+    "name, parse",
+    [
+        ("concept", seed_overrides.parse_concept_rows),
+        ("dimension", seed_overrides.parse_dimension_rows),
+        ("facts", seed_overrides.parse_facts_rows),
+    ],
+)
+def test_an_export_parses_back_to_the_rows_of_the_repository_csv(tmp_path, name, parse):
+    """What the admin API exports can replace the CSV and load the same rows."""
+    rows = seed_overrides._db_rows(parse())
+    exported = tmp_path / f"{name}.csv"
+    exported.write_text(seed_overrides.format_csv(name, rows))
+
+    again = seed_overrides._db_rows(parse(exported))
+
+    def key(row):
+        return sorted((k, repr(v)) for k, v in row.items())
+
+    assert sorted(again, key=key) == sorted(rows, key=key)
+
+
+def test_an_export_writes_tags_with_semicolons_and_empty_strings_as_the_sentinel():
+    dimension = seed_overrides.format_csv(
+        "dimension",
+        [
+            {
+                "company_id": 1,
+                "axis": "Product",
+                "is_global": False,
+                "normalized_axis_label": "Product",
+                "tags": ["a, with comma", "b"],
+            }
+        ],
+    )
+    assert '"a, with comma;b"' in dimension
+    facts = seed_overrides.format_csv(
+        "facts",
+        [
+            {
+                "id": 1,
+                "company_id": 1,
+                "concept": "c",
+                "statement": "Income Statement",
+                "axis": "",
+                "member": None,
+                "to_concept": "c",
+                "to_weight": Decimal("-1.0000"),
+                "is_global": False,
+                "action": "rewrite",
+            }
+        ],
+    )
+    line = facts.splitlines()[1].split(",")
+    header = seed_overrides.csv_header("facts")
+    assert line[header.index("axis")] == "__EMPTY__"
+    assert line[header.index("member")] == ""
+    assert line[header.index("to_weight")] == "-1"
+    assert line[header.index("action")] == ""
+
+
+def test_the_load_hash_reads_one_weight_at_any_scale():
+    """The admin API may store 1 where a load stored 1.0: no edit."""
+    from collections import Counter
+
+    assert seed_overrides.content_hash(
+        Counter({(1, Decimal("1.0")): 1})
+    ) == seed_overrides.content_hash(Counter({(1, Decimal("1.0000")): 1}))

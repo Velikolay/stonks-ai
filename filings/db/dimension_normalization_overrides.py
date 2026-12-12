@@ -18,6 +18,11 @@ from ..pg_schemas import Reflected
 logger = logging.getLogger(__name__)
 
 
+def _key(value: Optional[str]) -> Optional[str]:
+    """A member or member label as stored: blank (or a space in a URL) is NULL."""
+    return (value or "").strip() or None
+
+
 class DimensionNormalizationOverridesOperationsAsync:
     """Dimension normalization overrides async database operations."""
 
@@ -69,7 +74,12 @@ class DimensionNormalizationOverridesOperationsAsync:
             raise
 
     async def get_by_key(
-        self, *, company_id: int, axis: str, member: str, member_label: str
+        self,
+        *,
+        company_id: int,
+        axis: str,
+        member: Optional[str],
+        member_label: Optional[str],
     ) -> Optional[DimensionNormalizationOverride]:
         """Get a dimension normalization override by key."""
         try:
@@ -78,8 +88,12 @@ class DimensionNormalizationOverridesOperationsAsync:
                     and_(
                         self.overrides_table.c.company_id == company_id,
                         self.overrides_table.c.axis == axis,
-                        self.overrides_table.c.member == member,
-                        self.overrides_table.c.member_label == member_label,
+                        self.overrides_table.c.member.is_not_distinct_from(
+                            _key(member)
+                        ),
+                        self.overrides_table.c.member_label.is_not_distinct_from(
+                            _key(member_label)
+                        ),
                     )
                 )
                 result = await conn.execute(stmt)
@@ -170,8 +184,8 @@ class DimensionNormalizationOverridesOperationsAsync:
         self,
         company_id: int,
         axis: str,
-        member: str,
-        member_label: str,
+        member: Optional[str],
+        member_label: Optional[str],
         override_update: DimensionNormalizationOverrideUpdate,
     ) -> Optional[DimensionNormalizationOverride]:
         """Update an existing dimension normalization override."""
@@ -203,8 +217,12 @@ class DimensionNormalizationOverridesOperationsAsync:
                         and_(
                             self.overrides_table.c.company_id == company_id,
                             self.overrides_table.c.axis == axis,
-                            self.overrides_table.c.member == member,
-                            self.overrides_table.c.member_label == member_label,
+                            self.overrides_table.c.member.is_not_distinct_from(
+                                _key(member)
+                            ),
+                            self.overrides_table.c.member_label.is_not_distinct_from(
+                                _key(member_label)
+                            ),
                         )
                     )
                     .values(**update_values)
@@ -250,8 +268,8 @@ class DimensionNormalizationOverridesOperationsAsync:
         self,
         company_id: int,
         axis: str,
-        member: str,
-        member_label: str,
+        member: Optional[str],
+        member_label: Optional[str],
     ) -> bool:
         """Delete a dimension normalization override."""
         try:
@@ -260,8 +278,12 @@ class DimensionNormalizationOverridesOperationsAsync:
                     and_(
                         self.overrides_table.c.company_id == company_id,
                         self.overrides_table.c.axis == axis,
-                        self.overrides_table.c.member == member,
-                        self.overrides_table.c.member_label == member_label,
+                        self.overrides_table.c.member.is_not_distinct_from(
+                            _key(member)
+                        ),
+                        self.overrides_table.c.member_label.is_not_distinct_from(
+                            _key(member_label)
+                        ),
                     )
                 )
                 result = await conn.execute(stmt)

@@ -11,8 +11,10 @@ class DimensionNormalizationOverrideBase(BaseModel):
 
     company_id: int
     axis: str
-    member: str
-    member_label: str
+    #: Blank (stored NULL) matches by ``member_label``; both blank match the
+    #: whole axis.
+    member: Optional[str] = None
+    member_label: Optional[str] = None
     normalized_axis_label: str
     normalized_member_label: Optional[str] = None
     tags: Optional[List[str]] = None

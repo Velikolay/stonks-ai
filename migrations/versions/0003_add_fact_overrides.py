@@ -135,12 +135,32 @@ def upgrade() -> None:
     """
     )
 
+    # What each config table held when ``make overrides-load`` last wrote it,
+    # as a hash: a table that no longer matches was edited since (through
+    # the admin API or by hand), and the next load refuses to erase that
+    # unless forced.
+    op.create_table(
+        "override_loads",
+        sa.Column("table_name", sa.String(), nullable=False),
+        sa.Column("content_hash", sa.String(), nullable=False),
+        sa.Column("row_count", sa.Integer(), nullable=False),
+        sa.Column(
+            "loaded_at",
+            sa.DateTime(),
+            nullable=False,
+            server_default=sa.text("CURRENT_TIMESTAMP"),
+        ),
+        sa.PrimaryKeyConstraint("table_name"),
+        schema="config",
+    )
+
     # Rows come from migrations/data/financial-facts-overrides.csv, loaded by
     # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
     # which validates them; the migration only creates the table.
 
 
 def downgrade() -> None:
+    op.drop_table("override_loads", schema="config")
     op.drop_table("financial_fact_dimensions", schema="raw")
     op.execute(
         "DROP TRIGGER IF EXISTS update_financial_facts_overrides_updated_at ON config.financial_facts_overrides"

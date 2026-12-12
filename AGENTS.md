@@ -1404,7 +1404,7 @@ with `company_id = 0` (a check constraint too), a blank facts `id`, a KPI
 the catalog lacks, an `ir-sources.csv` kind that `discover` does not read,
 and a `company_id` that `company-ids.csv` does not pin. `make
 overrides-check` performs the load in a transaction, lists the rows each
-table would gain and lose, and rolls it back; `python -m
+table would gain and lose, and rolls it back (`TABLES=concept,facts` narrows both targets to some tables); `python -m
 filings.scripts.seed_overrides --validate-only` checks without a database,
 as CI does. The migrations create the config tables empty, and `make
 db-init` loads them all through the same loader.
@@ -1862,7 +1862,7 @@ skill.
 - Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
 - Never hand-edit `financial_facts_normalized`, `quarterly_financials`, `yearly_financials`, or any `*_normalization` table. They are rebuilt on every refresh and your edit will vanish.
 - Never edit the seeded override rows inside `migrations/versions/`. Edit the CSVs and run `make overrides-load`.
-- `make overrides-load` replaces whole tables from the CSVs. If overrides were created through the admin API and not written back to the CSVs, export them first with `GET /admin/*/export`.
+- `make overrides-load` replaces whole tables from the CSVs. Each load records a hash of every table it wrote (`config.override_loads`), and a table edited since, through the admin API or by hand, is refused: the load lists the rows it would remove, and `make overrides-check` reports the drift and exits non-zero. Export the edits with `GET /admin/*/export`, which writes the repo's CSV format (the export parses back to the same rows), and replace the CSV with it: export without `company_id`, since a filtered export holds that company's rows alone and replacing the CSV with it deletes every other company's on the next load. `FORCE=1` discards the edits.
 - Always `make refresh` after changing overrides, and always re-run `make diagnose COMPANY_IDS=...` after refreshing. An unrefreshed database shows stale results and looks like the override failed.
 - Do not report a company's charts as fixed until `16` and the chart-audit breaks for it are clear or explained. Fixing only the period someone asked about leaves the next one for them to find.
 - Do not widen an override's scope to silence a diagnostic. If a global override fixes one company and breaks another, the mapping is wrong.

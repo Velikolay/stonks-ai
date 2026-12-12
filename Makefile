@@ -190,11 +190,11 @@ parser-compare:
 
 overrides-load:
 	@echo "📤 Syncing override CSVs..."
-	python -m filings.scripts.seed_overrides
+	python -m filings.scripts.seed_overrides $(if $(FORCE),--force) $(if $(TABLES),--tables $(TABLES))
 
 overrides-check:
 	@echo "🔎 Checking override CSVs (dry run)..."
-	python -m filings.scripts.seed_overrides --dry-run
+	python -m filings.scripts.seed_overrides --dry-run $(if $(TABLES),--tables $(TABLES))
 
 chart-audit:
 	node filings/scripts/chart_audit.mjs \
