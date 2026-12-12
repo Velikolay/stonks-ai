@@ -21,7 +21,7 @@ CONCEPT = "us-gaap:Revenues"
 YEAR_END = date(2019, 12, 31)
 
 
-def _rows(value, is_abstract=False, filing_id=10):
+def _rows(value, is_abstract=False, filing_id=10, concept=CONCEPT):
     return pl.DataFrame(
         [
             {
@@ -30,7 +30,7 @@ def _rows(value, is_abstract=False, filing_id=10):
                 "value": Decimal(value),
                 "filing_id": filing_id,
                 "is_abstract": is_abstract,
-                "concept": CONCEPT,
+                "concept": concept,
             }
         ],
         schema_overrides={"value": pl.Decimal(38, 10)},
@@ -131,13 +131,28 @@ def test_a_report_printing_the_line_twice_reprints_the_rows_own_concept():
 
 
 def test_a_report_that_retagged_the_line_reprints_the_line_it_kept():
-    """Tesla's 2019 10-K: total revenue under a new concept, the old one a part."""
+    """Tesla's 2019 10-K: total revenue under a new concept, the old one a part.
+
+    The year was filed under the old concept, which the report keeps for
+    contract revenue alone.
+    """
+    old = "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
     later = _later(
-        (19_187, 11, NEXT_YEAR, CONCEPT, True),
-        (21_461, 11, NEXT_YEAR, "us-gaap:Revenues", False),
+        (19_187, 11, NEXT_YEAR, old, True),
+        (21_461, 11, NEXT_YEAR, CONCEPT, False),
     )
-    assert _bases(_rows(21_461), later)[2] is None
-    assert _bases(_rows(21_461), later.reverse())[2] is None
+    assert _bases(_rows(21_461, concept=old), later)[2] is None
+    assert _bases(_rows(21_461, concept=old), later.reverse())[2] is None
+
+
+def test_a_print_of_the_figure_filed_wins_over_the_line_dedup_kept():
+    """The report printed the year unchanged, under the line dedup dropped."""
+    later = _later(
+        (100, 11, NEXT_YEAR, CONCEPT, True),
+        (140, 11, NEXT_YEAR, CONCEPT, False),
+    )
+    assert _bases(_rows(100), later)[2] is None
+    assert _bases(_rows(100), later.reverse())[2] is None
 
 
 def test_a_report_that_also_prints_the_figure_filed_restated_nothing():

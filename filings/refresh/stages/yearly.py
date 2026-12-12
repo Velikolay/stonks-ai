@@ -133,13 +133,14 @@ def with_both_bases(rows: pl.DataFrame, later: pl.DataFrame) -> pl.DataFrame:
     That report can print one line at several values: two concepts under
     one caption (Alphabet's basic and diluted Class A EPS, its current and
     non-current deferred income taxes), or the line under a new concept
-    beside the old one. The reprint is the line dedup kept in that report:
+    beside the old one. A report that prints the figure filed, within
+    rounding, under any of them restated nothing. Otherwise the reprint is
+    the line dedup kept in that report:
     Tesla's 2019 10-K tags total revenue as ``Revenues`` (2018: 21,461
     million, as filed) beside contract revenue alone (19,187), Microsoft's
     FY2025 10-K moved its repurchase total to another concept (FY2024:
     17,259 as filed) and kept the old one for a part (11,960). Then the
-    row's own concept, then the print nearest the figure filed, so a
-    report that also prints the filed figure restated nothing. The order
+    row's own concept, then the print nearest the figure filed. The order
     the rows arrive in decided it before.
     """
     key = ["statement", "normalized_label", "axis", "member", "period_end"]
@@ -156,12 +157,16 @@ def with_both_bases(rows: pl.DataFrame, later: pl.DataFrame) -> pl.DataFrame:
         on=key,
         how="inner",
     )
+    within_rounding = (pl.col("_later") - pl.col("value")).abs() <= pl.max_horizontal(
+        pl.col("value").abs() / 1000, pl.lit(1)
+    )
     first = ordering.distinct_on(
         candidates,
         ["_row"],
         [
             ordering.asc("printed_in"),
             ordering.asc("_later_filing_id"),
+            ordering.asc(~within_rounding),
             ordering.asc("_later_duplicate"),
             ordering.asc(pl.col("_later_concept") != pl.col("concept")),
             ordering.asc((pl.col("_later") - pl.col("value")).abs()),
@@ -230,8 +235,11 @@ def with_year_openings(
             pl.col("abstract_id").alias("_abstract_id"),
         )
     )
-    years = closings.select(*line, "fiscal_year", "period_end").unique(
-        subset=[*line, "fiscal_year"]
+    # A year's close is its latest date where a 52/53-week year printed two.
+    years = ordering.distinct_on(
+        closings.select(*line, "fiscal_year", "period_end"),
+        [*line, "fiscal_year"],
+        [ordering.desc("period_end")],
     )
     candidates = (
         closings.with_columns(pl.col("fiscal_year") + 1)
