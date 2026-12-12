@@ -1791,8 +1791,9 @@ prior guidance, outlook or range ("higher than the prior guidance range of
 $17.50 to $17.75") is an earlier issue, recorded with the document that
 issued it, and is dropped. So is a six-month rate, result or guidance,
 unless the KPI already holds halves in `half_yearly_kpis`, that year or
-the one beside it, and no quarter that year: Walmart's "three and six
-months ended" tax rates, NVIDIA's guidance for "the remaining half of
+the one beside it, no quarter that year and no printed quarter the year
+beside it, for the company and every segment alike: Walmart's "three and
+six months ended" tax rates, NVIDIA's guidance for "the remaining half of
 fiscal 2014" (`half_of_quarterly`). A company with no KPI series yet drops
 them too, so the check does not wait on its tables. A flow's six months
 stay, since a missing second quarter is the half less the first, and so

@@ -2177,6 +2177,9 @@ def test_a_clause_that_opens_on_a_month_is_no_quarter():
         ),
     ]:
         assert "a month's figure" in _pct(TRANSACTIONS, quote, value), quote
+    # The bullet that opens a list item is not quoted as the month.
+    bullet = _pct(TRANSACTIONS, "• In April, processed transactions grew 12%.", "12")
+    assert bullet == 'a month\'s figure: "In April"'
     for quote, value in [
         # A quarter named after the month takes the figure back.
         (

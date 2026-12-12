@@ -1,11 +1,14 @@
 """Model proposals: parsing, chunking and grounding against the document."""
 
+import csv
 import hashlib
 import json
+import re
 import time
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import httpx
 import pytest
@@ -15,10 +18,13 @@ from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.kpis import llm
 from filings.kpis.grounding import grounded, is_prose, number_in_quote, value_in_units
 from filings.kpis.proposals import (
+    HALVES,
+    QUARTERS,
     TABLE_PRINTS,
     Candidate,
     candidates,
     check,
+    half_of_quarterly,
     implausible,
     period_problem,
     printed_by_table,
@@ -34,6 +40,10 @@ from filings.scripts.kpi_eval import (
     missed_kind,
     score,
     wrong_kind,
+)
+
+DEFINITIONS = (
+    Path(__file__).resolve().parents[2] / "migrations" / "data" / "kpi-definitions.csv"
 )
 
 DOCUMENT = (
@@ -2367,8 +2377,6 @@ def test_an_answer_that_reasoned_stops_the_run_unless_an_experiment(monkeypatch)
 
 
 def test_a_half_year_rate_of_a_quarterly_kpi_is_dropped():
-    from filings.kpis.proposals import HALVES, QUARTERS, half_of_quarterly
-
     tax = llm.KpiSpec("effective_tax_rate", "Tax Rate", "percent", "rate")
     fcf = llm.KpiSpec("free_cash_flow", "Free Cash Flow", "usd", "flow")
 
@@ -2395,6 +2403,10 @@ def test_a_half_year_rate_of_a_quarterly_kpi_is_dropped():
     assert half_of_quarterly(half(2025), tax, series) is None
     quarter = replace(half(2021), fiscal_half=None)
     assert half_of_quarterly(quarter, tax, series) is None
+    # A segment's six months are judged like the company's.
+    segment = replace(half(2021), axis="Business Segment", member="Walmart U.S.")
+    assert half_of_quarterly(segment, tax, series) is not None
+    assert half_of_quarterly(replace(segment, fiscal_year=2025), tax, series) is None
     # A flow's six months give its second quarter, a balance's its close.
     flow = replace(half(2021), kpi="free_cash_flow")
     series[f"free_cash_flow{QUARTERS}"] = series[f"effective_tax_rate{QUARTERS}"]
@@ -2404,10 +2416,7 @@ def test_a_half_year_rate_of_a_quarterly_kpi_is_dropped():
 
 
 def test_operating_expenses_are_not_non_operating_expense():
-    import csv
-    import re
-
-    with open("migrations/data/kpi-definitions.csv", newline="") as f:
+    with open(DEFINITIONS, newline="") as f:
         rows = {
             r["kpi"]: r["quote_pattern"]
             for r in csv.DictReader(f)

@@ -526,13 +526,14 @@ def check(
         value = -value if value is not None and value > 0 else value
         if low is not None and high is not None and low > 0:
             low, high = -high, -low
-    # The series are the company's own: a segment's figure is a part of it.
-    why = (
+    # Whether a KPI is reported by the half holds for every cut of it; the
+    # other series are the company's own, of which a segment's figure is a
+    # part.
+    why = half_of_quarterly(proposal, spec, series or {}) or (
         None
         if proposal.member
         else (
-            half_of_quarterly(proposal, spec, series or {})
-            or implausible(proposal, value, spec, series or {})
+            implausible(proposal, value, spec, series or {})
             or off_statements(proposal, value, series or {})
             or off_anchor(proposal, value, series or {})
         )

@@ -1300,7 +1300,8 @@ def not_a_period(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
         # A forecast's month dates its issue: "In October, we forecasted ...".
         month = _opening_month(quote, at)
         if month and not _LONGER_PERIOD.search(quote[month.end() : at]):
-            return f'a month\'s figure: "{month.group().strip(" ,;:.")}"'
+            opening = month.group().strip(" ,;:." + grounding.BULLETS)
+            return f'a month\'s figure: "{opening}"'
     return f'not a period\'s figure: "{match.group()}"' if match else None
 
 
