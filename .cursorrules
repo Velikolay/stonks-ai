@@ -84,13 +84,5 @@
 - Use AI for repetitive tasks and boilerplate
 - Always validate AI suggestions
 
-## Specific to This RAG Project
-- Use proper error handling for API calls
-- Implement retry logic for external services
-- Cache embeddings when possible
-- Use appropriate chunk sizes for documents
-- Monitor API usage and costs
-- Implement proper logging for debugging
-- Use type hints for all LlamaIndex components
-- Handle large documents efficiently
-- Implement proper cleanup for resources
+## Specific to This Project
+- See AGENTS.md for the pipeline's rules and guardrails

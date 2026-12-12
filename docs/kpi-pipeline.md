@@ -246,7 +246,7 @@ Stop when, for a company, every query is empty or each remaining row is explaine
 ### 11. Running on both machines
 
 - New commands: `make documents-audit`, `documents-ingest`, `documents-extract`, `ir-discover`, `kpi-propose`, `extract-snapshot`, `extract-compare`, `documents-backup`. Refresh and diagnose are the existing targets.
-- Server packaging fixes found on the way: `.dockerignore` excludes the CSVs the migrations need, compose passes no `EDGAR_IDENTITY`, `~/.edgar` has no volume, and `make db-start` uses Homebrew. Add a `llama-server` service with the GPU to compose.
+- Server packaging fixes found on the way: `.dockerignore` excluded the CSVs the loader needs and compose passed no `EDGAR_IDENTITY` (both fixed since), `~/.edgar` has no volume, and `make db-start` uses Homebrew. Add a `llama-server` service with the GPU to compose.
 - Scheduling is cron on the server calling the make targets. No job queue.
 - Either machine can run the model. Results reach a database only through the CSV in git, so the two never diverge.
 

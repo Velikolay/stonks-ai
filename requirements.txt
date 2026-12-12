@@ -1,28 +1,23 @@
-llama-index==0.13.0
-llama-index-llms-openai==0.5.0
-llama-index-embeddings-openai==0.5.0
-llama-index-vector-stores-postgres==0.6.1
 fastapi==0.116.1
 uvicorn==0.24.0
 python-multipart==0.0.6
 pydantic==2.11.7
 openai==1.98.0
 python-dotenv==1.0.0
-pg8000==1.30.5
 pandas==2.2.3
 polars==1.35.2
-seaborn==0.13.0
 sqlalchemy==2.0.42
+# SQLAlchemy's asyncio engine (filings/db) needs it
+greenlet==3.3.0
 alembic==1.13.1
 asyncpg==0.30.0
+# The sync driver Alembic and the database tests use for postgresql:// URLs
+psycopg2-binary==2.9.11
 
 # EDGAR XBRL dependencies
 edgartools==6.6.0
 # KPI pipeline: text of IR PDFs (transcripts, decks) for the model tier
 pypdf==6.6.0
-# sec-edgar-downloader==5.0.3
-# python-xbrl==1.1.1
-yfinance==0.2.66
 requests==2.31.0
 
 # Development dependencies

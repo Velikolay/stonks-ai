@@ -1,6 +1,4 @@
-"""Basic tests for the RAG API."""
-
-import os
+"""Basic tests for the filings API and the development setup."""
 
 import pytest
 from fastapi.testclient import TestClient
@@ -18,7 +16,7 @@ def test_health_check(client: TestClient) -> None:
     """Test the health check endpoint."""
     response = client.get("/")
     assert response.status_code == 200
-    assert response.json() == {"message": "RAG API is running!"}
+    assert response.json() == {"message": "Stonks AI filings API is running"}
 
 
 def test_health_check_response_structure(client: TestClient) -> None:
@@ -37,37 +35,13 @@ def test_app_import() -> None:
 
         assert app is not None
         assert hasattr(app, "title")
-        assert app.title == "RAG API with GPT-4o mini"
+        assert app.title == "Stonks AI filings API"
     except ImportError as e:
         pytest.skip(f"App import failed: {e}")
 
 
 class TestSetupVerification:
     """Test setup verification - checks if all dependencies are properly installed."""
-
-    def test_llama_index_import(self) -> None:
-        """Test if llama_index can be imported."""
-        import llama_index
-
-        assert llama_index is not None
-
-    def test_llama_index_llms_openai_import(self) -> None:
-        """Test if llama_index.llms.openai can be imported."""
-        import llama_index.llms.openai
-
-        assert llama_index.llms.openai is not None
-
-    def test_llama_index_embeddings_openai_import(self) -> None:
-        """Test if llama_index.embeddings.openai can be imported."""
-        import llama_index.embeddings.openai
-
-        assert llama_index.embeddings.openai is not None
-
-    def test_llama_index_vector_stores_postgres_import(self) -> None:
-        """Test if llama_index.vector_stores.postgres can be imported."""
-        import llama_index.vector_stores.postgres  # noqa: F401
-
-        # If we get here, import was successful
 
     def test_fastapi_import(self) -> None:
         """Test if fastapi can be imported."""
@@ -87,48 +61,11 @@ class TestSetupVerification:
 
         # If we get here, import was successful
 
-    def test_pg8000_import(self) -> None:
-        """Test if pg8000 can be imported."""
-        import pg8000  # noqa: F401
-
-        # If we get here, import was successful
-
     def test_requests_import(self) -> None:
         """Test if requests can be imported."""
         import requests  # type: ignore # noqa: F401
 
         # If we get here, import was successful
-
-    def test_environment_variables(self) -> None:
-        """Test environment variables."""
-        # This test passes regardless of whether the key is set
-        # It just verifies we can access environment variables
-        assert True
-
-    def test_rag_system_import(self) -> None:
-        """Test if RAGSystem can be imported."""
-        from rag_system import RAGSystem
-
-        assert RAGSystem is not None
-
-    def test_rag_system_requires_api_key(self) -> None:
-        """Test that RAGSystem requires OPENAI_API_KEY."""
-        from rag_system import RAGSystem
-
-        # Temporarily remove API key
-        original_key = os.environ.get("OPENAI_API_KEY")
-        if original_key:
-            del os.environ["OPENAI_API_KEY"]
-
-        try:
-            # Should raise ValueError about missing API key
-            with pytest.raises(ValueError) as exc_info:
-                RAGSystem()
-            assert "OPENAI_API_KEY" in str(exc_info.value)
-        finally:
-            # Restore API key
-            if original_key:
-                os.environ["OPENAI_API_KEY"] = original_key
 
 
 class TestDatabaseSetup:

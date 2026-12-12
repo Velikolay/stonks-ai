@@ -71,3 +71,7 @@ dmypy.json
 
 # Local database dumps and parity snapshots
 backups/
+
+# Run outputs: kpi-eval runs and chart audits (keep a run you need under backups/)
+runs/
+chart_audit.jsonl
