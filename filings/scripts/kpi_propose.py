@@ -467,6 +467,19 @@ async def run(args: argparse.Namespace) -> int:
         print(line)
     if args.dry_run:
         _print_rows(added)
+    # The facts that did arrive are written, but the run is not whole. A
+    # failed request is asked again by a re-run (the rest is cached), so it
+    # fails the run. A document missing from the blob store stays missing
+    # until its documents are ingested again: a warning, or every later run
+    # would fail for it.
+    if stats.get("missing", 0):
+        print(
+            f"warning: {stats['missing']} documents missing from the store were "
+            "not read; run make documents-ingest for the company to fetch them"
+        )
+    if stats.get("failed", 0):
+        print(f"incomplete: {stats['failed']} requests failed; re-run to ask them")
+        return 1
     return 0
 
 
