@@ -33,7 +33,7 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 32,6,gross_bookings,delivery,^gross bookings,,Product,Delivery,,,,,,
 33,6,gross_bookings,freight,^gross bookings,,Product,Freight,,,,,,
 34,6,operating_income,(gaap )?(income|loss|income \(loss\)) from operations,,,,,,,,,,"Uber's statement of operations prints it under 'Costs and expenses', so not top-level"
-36,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-03-31,,Letter summary tables for Q1 2012 to Q1 2014 print Domestic streaming revenue first with no section row; total revenue comes from the statements table (Revenues)
+36,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-06-30,,"Letter summary tables for Q1 2012 to Q2 2014 print Domestic streaming revenue first with no section row (the Q2 2014 letter's forecast column too: US, international and total streaming, no DVD); total revenue comes from the statements table (Revenues)"
 37,15,ignore,net sales,,,,,,,,,,Walmart prints each segment's net sales in its own table with no section row; the anchor is Total revenues
 38,0,operating_margin,(gaap )?operating margin,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,Top-level operating margin outside non-GAAP tables; a non-GAAP summary's plain row is non_gaap_operating_margin
 39,7,churn_rate,(domestic )?churn,,,,,,,,,,Monthly churn as Netflix printed it from 2004 to 2012; Domestic churn in 2011 and 2012 is the same measure after international launched
@@ -363,3 +363,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 370,16,ignore,adjusted (operating income|income from operations|operating margin)( \(non-gaap\))?( \(\d\))?,,,,,,,,,,"Moody's prints MIS's and MA's adjusted operating income and margin beside the company's, the segment named only in the column header ('Three Months Ended December 31, | 2021 | MIS'); those columns are the segment's",\|\s*(mis|ma|moody.s analytics|moody.s investors service)\s*(\||$)
 371,15,revenue,net sales,^revenues? >,,Product,Net sales,,,,,,"Walmart's statement before it printed a total (fiscal 2007-2011): net sales beside membership and other income under Revenues; the quarter's total comes from the two (totals_from_splits), since revenue is total revenues",
 372,15,revenue,membership and other income,^revenues? >,,Product,Membership and other income,,,,,,The other part of Walmart's total revenues under the statement's Revenues section,
+373,7,revenue,revenue,^total \(including dvd\) >,,,,,,,,,"Letter summary rows for Total (Including DVD), Q3 2012 to Q4 2018: the company's revenue. Its forecast column is the only quarterly revenue guidance Netflix printed from Q2 2017 to Q4 2018; before Q2 2017 the forecasts cover streaming segments only",
