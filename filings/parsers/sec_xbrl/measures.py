@@ -31,6 +31,7 @@ from .concepts import SEGMENT_AXES, is_monetary, is_revenue_concept
 from .context import FilingContext
 from .facts import rekey
 from .segments import Note
+from .statement import OPENING_ROLES
 
 logger = logging.getLogger(__name__)
 
@@ -65,10 +66,13 @@ class SegmentMeasures:
         self.context = context
         #: Concept to the face statement and label that hold it.
         self.home: dict[str, tuple[str, str]] = {}
+        #: Concept to its weight on that face statement.
+        self.home_weight: dict[str, Optional[Decimal]] = {}
         for statement in FACE_STATEMENTS:
             for f in facts:
                 if f.statement == statement and not f.axis and not f.is_abstract:
                     self.home.setdefault(f.concept, (statement, f.label))
+                    self.home_weight.setdefault(f.concept, f.weight)
         self.captured = {_slot(f, f.statement or "") for f in facts if f.axis}
         self.revenue_members = {
             (f.axis, f.member)
@@ -94,6 +98,12 @@ class SegmentMeasures:
         for fact in parsed:
             if not self.is_segment_amount(fact):
                 continue
+            # A roll-forward's opening balance is stored under the column
+            # it opens, the slot of that column's closing balance, and the
+            # closing one is the segment's: Moody's goodwill roll-forward
+            # opens MIS's 2014 at 11.4 million and closes it at 298.7.
+            if fact.preferred_label in OPENING_ROLES:
+                continue
             placed = self.placement(fact, note_revenue)
             if placed is None:
                 continue
@@ -102,6 +112,12 @@ class SegmentMeasures:
             if slot in self.captured or slot in self.added:
                 continue
             fact.label = label
+            # A member of a face line adds up under that line, so it takes
+            # the line's weight, not the note's: SoFi's warrant fair value
+            # adjustment is -1 in its segment reconciliation and +1 on its
+            # cash flow.
+            if self.home_weight.get(fact.concept) is not None:
+                fact.weight = self.home_weight[fact.concept]
             rekey(fact, statement)
             self.added[slot] = fact
 

@@ -38,7 +38,7 @@ class StatementSpec:
 STATEMENTS = (
     StatementSpec("Income Statement", "income_statement", with_dimensions=True),
     StatementSpec("Balance Sheet", "balance_sheet"),
-    StatementSpec("Cash Flow Statement", "cashflow_statement"),
+    StatementSpec("Cash Flow Statement", "cash_flow_statement"),
     StatementSpec("Comprehensive Income", "comprehensive_income"),
     StatementSpec("Statement of Equity", "statement_of_equity"),
 )
@@ -112,8 +112,11 @@ class SECXBRLParser:
 
     @staticmethod
     def _statement(xbrl: object, spec: StatementSpec, accession: str) -> object:
+        # Outside the try: an accessor edgartools no longer has is an API
+        # break, not a filing without that statement (6.0 removed
+        # ``cashflow_statement``, and every cash flow was dropped silently).
+        get: Callable[[], object] = getattr(xbrl.statements, spec.accessor)  # type: ignore[attr-defined]
         try:
-            get: Callable[[], object] = getattr(xbrl.statements, spec.accessor)  # type: ignore[attr-defined]
             return get()
         except Exception:
             logger.exception("Could not read %s for %s", spec.name, accession)
