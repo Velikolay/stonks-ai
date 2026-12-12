@@ -91,10 +91,14 @@ precedents for a new workaround:
   (Amazon's 10-Q cash flows: taking it stored Q1 2010 net income as 1,024
   instead of 299), so a change here needs every company's 10-Qs re-ingested
   and their cash flow and equity quarters compared.
-- `statement.with_own_weights`: a concept's weight from the statement's own
-  calculation role. edgartools gives it the weight of the first statement
-  that presents it, so SoFi's provision for credit losses, subtracted on its
-  statement of operations, was stored as subtracted on its cash flow too.
+- `statement.with_own_weights`: a row's weight from its own statement's
+  calculation role, and for a concept that role does not hold, the first
+  weight another role of the filing gives it, roles of the statement's kind
+  first. edgartools 6 reads the statement's own role only and left 8,487
+  rows with no weight, which broke chaining (Apple's cash line split in
+  two); taking the first role that presents a concept instead stored SoFi's
+  provision for credit losses, subtracted on its statement of operations,
+  as subtracted on its cash flow too.
 - `statement.with_own_labels`: the filer's caption where edgartools shows its
   standardized one, which it does for every concept whose filer defined only
   a standard label (Walmart's early filings read "Net Cash from Financing
@@ -108,18 +112,21 @@ of cached filings before and after and diff the facts:
 ```bash
 make parser-snapshot OUT=backups/parser-before     # SAMPLE=file for another set
 # ... change the parser ...
-make parser-snapshot OUT=backups/parser-after
+make parser-snapshot OUT=backups/parser-after SAMPLE=backups/parser-before/sample.txt
 make parser-compare BASE=backups/parser-before NEW=backups/parser-after
 ```
 
 A change to the comparative-column rules in `columns.py` shows up on 10-Q
 balance sheets and statements of equity first. Re-ingest with `--override`
 afterwards, since existing rows were written by the old parser. A re-read
-that fails keeps the stored filing: ingest stores nothing for a filing whose
-XBRL it could not read, nor on a re-read whose statements raised, and lists
-it as failed; a new filing whose statements raised is stored without them,
-listed as partial. Either exits non-zero, so read the summary's accessions
-before trusting a re-ingest.
+that fails keeps the stored filing. Ingest stores nothing, and lists the
+filing as failed, in three cases: its XBRL could not be read; a re-read's
+statement raised where the stored copy holds that statement; a re-read
+found no facts where some are stored. A failed filing makes the run exit
+non-zero. A filing whose statements raised is otherwise stored without
+them (a new one, or a re-read whose stored copy lacks them too) and listed
+as partial, which does not change the exit code: read the summary's
+accessions before trusting a re-ingest.
 
 A re-ingest after a parser change is mostly CPU, not network: edgartools'
 HTTP cache (`~/.edgar/_tcache`) already keeps every filing, and building the

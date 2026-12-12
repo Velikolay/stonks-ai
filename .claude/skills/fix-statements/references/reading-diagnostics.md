@@ -14,13 +14,16 @@ statement-of-equity or comprehensive-income concept that uses several labels in
 one filing (beginning balance, ending balance, adoption adjustments) has
 grouping disabled on purpose. Do not force it onto one label.
 
-`04`'s last section lists a fiscal period whose rows carry two period ends.
-A column a filing prints for another period is placed in the period its own
-date falls in (`on_own_fiscal_period`), so a row here means the company's
-fiscal calendar is wrong for that date: read the cover corrections in the
-ingest log and the filings in `01` before anything else. A 52/53-week filer
-whose two dates are the same period end a few days apart is the one
-explained case; no current company has it.
+`04`'s last two sections list a fiscal period whose rows carry two period
+ends, and a period end whose rows sit in two fiscal periods. A column a
+filing prints for another period is placed in the period that date's own
+filing declared (`on_own_fiscal_period`, `FiscalCalendar.filed_period_of`),
+so a row here means a filing's fiscal period is wrong, or the date was
+closed by no filing of the company and kept its filing's period shifted by
+whole years: read the cover corrections in the ingest log and the filings
+in `01` before anything else. A 52/53-week filer whose two dates are the
+same period end a few days apart is the one explained case; no current
+company has it.
 
 `09` deserves attention because nothing else surfaces it: when filings disagree
 on one slot, dedup keeps the latest filing and the earlier value stays on a

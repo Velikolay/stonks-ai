@@ -54,7 +54,13 @@ Two causes cover today's rows. The axis namespace: a row on
 `us-gaap:ProductOrServiceAxis` where the facts are on
 `srt:ProductOrServiceAxis` (Walmart's product members), or on
 `us-gaap:ConsolidationItemsAxis` where they are on `srt:` (Alphabet's
-segments). And a member the filer prints under another axis or name: Uber's
+segments). A row keyed on a consolidation-axis label ("Operating Segments -
+Indices", "Google Cloud" on `ConsolidationItemsAxis`) is a fallback for
+facts the refresh cannot move onto their real slice (`on_real_slice`); while
+it moves all of them, the row is listed and does nothing. Keep such a row
+when `15` shows the company once had facts left under the axis total, and
+delete it only after a full refresh shows nothing changes without it. And a
+member the filer prints under another axis or name: Uber's
 Core Platform is on `srt:ProductOrServiceAxis`, not the segment axis the row
 names, and S&P Global prints its corporate member only as "Corporate -
 Asset-linked fees" and the like, never "Corporate" alone. A row under another

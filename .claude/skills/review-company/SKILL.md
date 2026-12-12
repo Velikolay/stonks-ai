@@ -123,7 +123,8 @@ leave for later the same way (`POST /admin/issues/?ticker=<T>`,
 coverage shows no missing 10-K
 years or empty filings (a Part III 10-K/A aside), period gaps inside a real
 series are gone, `04` lists no fiscal period holding rows of two period
-ends, orphaned
+ends and no period end placed in two fiscal periods (a 52/53-week filer's
+one period end printed a few days apart aside), orphaned
 parents are gone, no fiscal year fails the four-quarters-sum-to-the-10-K
 check, Balance Sheet identities hold, dimension axis splits are gone, `14`
 lists no member the chart draws with a remainder, the first three queries of
