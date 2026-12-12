@@ -22,7 +22,7 @@ from calendar import monthrange
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 #: The forms that report a fiscal period, amendments included.
 PERIODIC_FORMS = ("10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A")
@@ -259,3 +259,19 @@ def corrected_periods(filings: Iterable[FilingPeriod]) -> dict[int, Period]:
         if period != (f.fiscal_year, f.fiscal_quarter):
             changes[f.id] = period
     return changes
+
+
+#: The filings a company's calendar is built from: its periodic reports,
+#: shell filings left out (a SPAC's reports are another company's periods).
+#: ``$1`` is the company id and ``$2`` the forms, asyncpg's placeholders.
+CALENDAR_FILINGS_SQL = (
+    "SELECT id, form_type, fiscal_period_end, fiscal_year, fiscal_quarter "
+    "FROM core.filings WHERE company_id = $1 AND NOT is_shell "
+    "AND form_type = ANY($2::text[])"
+)
+
+
+async def calendar_from_db(conn: Any, company_id: int) -> Optional[FiscalCalendar]:
+    """The company's calendar from ``core.filings`` over an asyncpg connection."""
+    rows = await conn.fetch(CALENDAR_FILINGS_SQL, company_id, list(PERIODIC_FORMS))
+    return FiscalCalendar.of(FilingPeriod(*r.values()) for r in rows)

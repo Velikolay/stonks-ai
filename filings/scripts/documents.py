@@ -35,7 +35,7 @@ from filings.documents import edgar, ir, mdna, split_mentions, xbrl_facts
 from filings.documents.extract import TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
-from filings.fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
+from filings.fiscal_periods import FiscalCalendar, calendar_from_db
 from filings.parsers.doc_tables import PARSER_VERSION
 from filings.refresh.io import db
 from filings.refresh.io.schemas import DOCUMENT_CELLS
@@ -342,14 +342,7 @@ async def _period_ends(
 async def _calendar(
     conn: asyncpg.Connection, company_id: int
 ) -> Optional[FiscalCalendar]:
-    rows = await conn.fetch(
-        "SELECT id, form_type, fiscal_period_end, fiscal_year, fiscal_quarter "
-        "FROM core.filings WHERE company_id = $1 AND NOT is_shell "
-        "AND form_type = ANY($2::text[])",
-        company_id,
-        list(PERIODIC_FORMS),
-    )
-    return FiscalCalendar.of(FilingPeriod(*r.values()) for r in rows)
+    return await calendar_from_db(conn, company_id)
 
 
 async def ingest_ir(

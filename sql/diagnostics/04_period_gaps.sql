@@ -93,3 +93,32 @@ ORDER BY
     missing_fiscal_year,
     missing_fiscal_quarter
 LIMIT 100;
+
+\echo '--- Fiscal periods holding rows of two period ends ---'
+-- A fiscal quarter or year ends on one date. Rows of another date in it are
+-- a column printed for another period placed in its filing's period (a
+-- 10-Q's year-end balance in its own quarter), and the period they belong
+-- to is missing them. Not a defect where both dates are a 52/53-week
+-- filer's same period end printed a few days apart; none is expected.
+WITH quarters AS (
+    SELECT company_id, 'quarterly' AS granularity, fiscal_year, fiscal_quarter,
+           period_end, COUNT(*) AS n_rows
+    FROM derived.quarterly_financials
+    GROUP BY company_id, fiscal_year, fiscal_quarter, period_end
+    UNION ALL
+    SELECT company_id, 'yearly', fiscal_year, NULL, period_end, COUNT(*)
+    FROM derived.yearly_financials
+    GROUP BY company_id, fiscal_year, period_end
+)
+SELECT
+    company_id,
+    granularity,
+    fiscal_year,
+    fiscal_quarter,
+    string_agg(period_end::text || ' (' || n_rows || ' rows)', ', ' ORDER BY period_end)
+        AS period_ends
+FROM quarters
+GROUP BY company_id, granularity, fiscal_year, fiscal_quarter
+HAVING COUNT(*) > 1
+ORDER BY company_id, granularity, fiscal_year, fiscal_quarter
+LIMIT 100;

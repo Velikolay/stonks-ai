@@ -208,6 +208,16 @@ period fell back to calendar quarters. A period end that is no whole number of
 quarters before a year end keeps its cover. A plain `make ingest` applies the
 check to filings already stored.
 
+A column a filing prints for another period is placed by its own date, in
+the fiscal year and quarter the same calendar gives it (the period its own
+filing declared, where one was filed): `on_own_fiscal_period` in
+[rules/periods.py](filings/refresh/rules/periods.py). A 10-Q's balance at
+the last year end is that year's fourth quarter. Before, such a row took the
+10-Q's quarter: Netflix's third-quarter 2012 10-Q put its December 2011 DVD
+content assets in FY2011 Q3, and 95 rows at seven companies sat in the
+wrong quarter, Netflix's Q4 2011 opening cash among them. `04` lists a
+fiscal period whose rows carry two period ends.
+
 ### What a filing yields
 
 The parser ([filings/parsers/sec_xbrl/](filings/parsers/sec_xbrl/)) stores the

@@ -6,21 +6,12 @@ import re
 from datetime import date
 from typing import Optional
 
-import polars as pl
+from filings.fiscal_periods import FiscalCalendar
 
-from filings.fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
+from ...rules.periods import calendar_of  # noqa: F401  (the KPI stages' import)
 
 _QUARTER_LABEL = re.compile(r"^Q([1-4]) (\d{4})$")
 _YEAR_LABEL = re.compile(r"^FY (\d{4})$")
-
-
-def calendar_of(filings: pl.DataFrame) -> Optional[FiscalCalendar]:
-    rows = filings.filter(pl.col("form_type").is_in(PERIODIC_FORMS)).select(
-        "id", "form_type", "fiscal_period_end", "fiscal_year", "fiscal_quarter"
-    )
-    return FiscalCalendar.of(
-        FilingPeriod(r[0], r[1], r[2], r[3], r[4]) for r in rows.iter_rows()
-    )
 
 
 #: (fiscal year, fiscal quarter, months, period end)
