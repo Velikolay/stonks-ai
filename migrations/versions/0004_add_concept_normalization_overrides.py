@@ -6,14 +6,8 @@ Create Date: 2025-01-27 10:00:00.000000
 
 """
 
-import csv
-import logging
-from pathlib import Path
-
 import sqlalchemy as sa
 from alembic import op
-
-logger = logging.getLogger(__name__)
 
 # revision identifiers, used by Alembic.
 revision = "0004"
@@ -24,7 +18,7 @@ depends_on = None
 
 def upgrade() -> None:
     # Create concept normalization mapping table
-    table = op.create_table(
+    op.create_table(
         "concept_normalization_overrides",
         sa.Column("company_id", sa.Integer(), nullable=False),
         sa.Column("concept", sa.String(), nullable=False),
@@ -73,6 +67,11 @@ def upgrade() -> None:
             ["core.companies.id"],
             name="fk_concept_normalization_overrides_company_id",
         ),
+        # A global row is company 0's: the stages read either column.
+        sa.CheckConstraint(
+            "is_global = (company_id = 0)",
+            name="ck_concept_normalization_overrides_is_global",
+        ),
         schema="config",
     )
 
@@ -105,68 +104,9 @@ def upgrade() -> None:
     """
     )
 
-    # Insert initial concept mappings from CSV file
-    migration_dir = Path(__file__).parent
-    csv_path = migration_dir.parent / "data" / "concept-normalization-overrides.csv"
-
-    connection = op.get_bind()
-
-    rows = []
-    with open(csv_path, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            try:
-                required_fields = [
-                    "company_id",
-                    "concept",
-                    "statement",
-                    "normalized_label",
-                    "is_abstract",
-                    "is_global",
-                ]
-                if not any(row.get(field) for field in required_fields):
-                    continue
-                missing_required_fields = [
-                    field for field in required_fields if not row.get(field)
-                ]
-                if missing_required_fields:
-                    raise ValueError(
-                        "Missing required column value(s): "
-                        + ", ".join(missing_required_fields)
-                    )
-
-                # Convert boolean string to boolean
-                is_abstract = row["is_abstract"].lower() == "true"
-                is_global = row["is_global"].lower() == "true"
-
-                # Convert empty strings to None for nullable fields
-                abstract_concept = row.get("abstract_concept") or None
-                parent_concept = row.get("parent_concept") or None
-                description = row.get("description") or None
-                unit = row.get("unit") or None
-                weight = row.get("weight") or None
-
-                rows.append(
-                    {
-                        "company_id": row["company_id"],
-                        "concept": row["concept"],
-                        "statement": row["statement"],
-                        "normalized_label": row["normalized_label"],
-                        "is_abstract": is_abstract,
-                        "is_global": is_global,
-                        "description": description,
-                        "unit": unit,
-                        "weight": weight,
-                        "parent_concept": parent_concept,
-                        "abstract_concept": abstract_concept,
-                    }
-                )
-            except Exception as e:
-                logger.exception(f"Error processing row {row}")
-                raise e
-
-    if rows:
-        connection.execute(table.insert(), rows)
+    # Rows come from migrations/data/concept-normalization-overrides.csv, loaded by
+    # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
+    # which validates them; the migration only creates the table.
 
 
 def downgrade() -> None:

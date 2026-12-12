@@ -54,15 +54,15 @@ company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_m
 6,srt:ConsolidationItemsAxis,Freight,,False,Product,Freight,UBER segment OI uses ConsolidationItemsAxis; align with Revenue Product
 6,srt:ConsolidationItemsAxis,Rides,,False,Product,Mobility,Pre-Mobility segment name for OI
 6,srt:ConsolidationItemsAxis,Eats,,False,Product,Delivery,Pre-Delivery segment name for OI
-6,us-gaap:StatementBusinessSegmentsAxis,uber:MobilityMember,,False,Product,Mobility,Uber segment on Product with revenue, so operating income and segment costs share the cut
-6,us-gaap:StatementBusinessSegmentsAxis,uber:RidesMember,,False,Product,Mobility,Rides, renamed Mobility in the 2020 10-K
-6,us-gaap:StatementBusinessSegmentsAxis,uber:DeliveryMember,,False,Product,Delivery,Uber segment on Product with revenue, so operating income and segment costs share the cut
-6,us-gaap:StatementBusinessSegmentsAxis,uber:EatsMember,,False,Product,Delivery,Eats, renamed Delivery in the 2020 10-K
-6,us-gaap:StatementBusinessSegmentsAxis,uber:FreightMember,,False,Product,Freight,Uber segment on Product with revenue, so operating income and segment costs share the cut
-6,us-gaap:StatementBusinessSegmentsAxis,uber:OtherBetsMember,,False,Product,Other Bets,Uber segment on Product with revenue, so operating income and segment costs share the cut
-6,us-gaap:StatementBusinessSegmentsAxis,uber:ATGAndOtherTechnologyProgramsMember,,False,Product,ATG and Other Technology Programs,Uber segment on Product with revenue, so operating income and segment costs share the cut
+6,us-gaap:StatementBusinessSegmentsAxis,uber:MobilityMember,,False,Product,Mobility,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:RidesMember,,False,Product,Mobility,"Rides, renamed Mobility in the 2020 10-K"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:DeliveryMember,,False,Product,Delivery,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:EatsMember,,False,Product,Delivery,"Eats, renamed Delivery in the 2020 10-K"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:FreightMember,,False,Product,Freight,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:OtherBetsMember,,False,Product,Other Bets,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:ATGAndOtherTechnologyProgramsMember,,False,Product,ATG and Other Technology Programs,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
 6,us-gaap:StatementBusinessSegmentsAxis,uber:CorePlatformMember,,False,Product,Core Platform,2019 segment: Rides and Eats together
-6,us-gaap:StatementBusinessSegmentsAxis,uber:AllOtherMember,,False,Product,All Other,Uber segment on Product with revenue, so operating income and segment costs share the cut
+6,us-gaap:StatementBusinessSegmentsAxis,uber:AllOtherMember,,False,Product,All Other,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
 7,us-gaap:StatementBusinessSegmentsAxis,nflx:DomesticMember,,False,Geographical,Domestic,Revenue is already Geographical; segment operating income used BusinessSegmentsAxis
 7,us-gaap:StatementBusinessSegmentsAxis,nflx:InternationalMember,,False,Geographical,International,Revenue is already Geographical; segment operating income used BusinessSegmentsAxis
 7,srt:ProductOrServiceAxis,Asia-Pacific,,False,Geographical,Asia-Pacific (APAC),Region filed on the product axis
@@ -78,9 +78,9 @@ company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_m
 7,us-gaap:StatementBusinessSegmentsAxis,nflx:DomesticDvdMember,,False,Product,Domestic DVD,2012-2019 DVD segment
 7,us-gaap:StatementBusinessSegmentsAxis,nflx:DomesticStreamingMember,,False,Product,Domestic Streaming,2012-2019 streaming segment
 7,us-gaap:StatementBusinessSegmentsAxis,nflx:InternationalStreamingMember,,False,Product,International Streaming,2012-2019 streaming segment
-3,us-gaap:StatementBusinessSegmentsAxis,amzn:NorthAmericaSegmentMember,,False,Product,North America,Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut
-3,us-gaap:StatementBusinessSegmentsAxis,amzn:InternationalSegmentMember,,False,Product,International,Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut
-3,us-gaap:StatementBusinessSegmentsAxis,amzn:AmazonWebServicesSegmentMember,,False,Product,AWS,Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut
+3,us-gaap:StatementBusinessSegmentsAxis,amzn:NorthAmericaSegmentMember,,False,Product,North America,"Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut"
+3,us-gaap:StatementBusinessSegmentsAxis,amzn:InternationalSegmentMember,,False,Product,International,"Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut"
+3,us-gaap:StatementBusinessSegmentsAxis,amzn:AmazonWebServicesSegmentMember,,False,Product,AWS,"Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut"
 3,us-gaap:StatementGeographicalAxis,us-gaap:NorthAmericaMember,,False,Product,North America,Segment tagged as a region beside OperatingSegmentsMember; not the country cut
 3,us-gaap:StatementGeographicalAxis,amzn:InternationalRegionsMember,,False,Product,International,Segment tagged as a region beside OperatingSegmentsMember; not the country cut
 3,amzn:RegionReportingInformationByRegionAxis,amzn:NorthAmericaMember,,False,Product,North America,2009-2011 segment axis
@@ -101,9 +101,9 @@ company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_m
 4,us-gaap:ProductOrServiceAxis,msft:WindowsPCOperatingSystemsMember,,False,Product,Windows PC operating system,"Same line as WindowsOperatingSystemsForComputingDevicesMember: equal for fiscal 2011 and 2012 in the FY2014 10-K"
 4,us-gaap:ProductOrServiceAxis,msft:WindowsPersonalComputerOperatingSystemsMember,,False,Product,Windows PC operating system,"FY2012 10-K qname for Windows PC operating systems; equal to the FY2014 10-K for fiscal 2012"
 4,us-gaap:ProductOrServiceAxis,msft:XboxPlatformMember,,False,Product,Xbox,"FY2014 10-K name; fiscal 2014 equals Xbox in the FY2015-2016 10-Ks"
-8,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Business Segment,All Other,NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line
-8,us-gaap:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Business Segment,All Other,NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line
-8,us-gaap:StatementBusinessSegmentsAxis,nvda:AllOtherMember,,False,Business Segment,All Other,NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line
+8,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Business Segment,All Other,"NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line"
+8,us-gaap:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Business Segment,All Other,"NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line"
+8,us-gaap:StatementBusinessSegmentsAxis,nvda:AllOtherMember,,False,Business Segment,All Other,"NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line"
 9,us-gaap:StatementBusinessSegmentsAxis,fb:FamilyOfAppsMember,,False,Product,Family of Apps,Segment revenue and operating income on Product beside Advertising and Other revenue
 9,us-gaap:StatementBusinessSegmentsAxis,meta:FamilyOfAppsMember,,False,Product,Family of Apps,Successor member of fb:FamilyOfAppsMember
 9,us-gaap:StatementBusinessSegmentsAxis,fb:RealityLabsMember,,False,Product,Reality Labs,Reality Labs revenue and operating income share this segment
@@ -191,9 +191,9 @@ company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_m
 13,srt:ConsolidationItemsAxis,Platts,,False,Business Segment,Platts,2016-2021 predecessor of Commodity Insights
 13,srt:ConsolidationItemsAxis,Corporate,,False,Business Segment,Corporate,Corporate segment on the same cut as the reportable segments
 13,us-gaap:ConsolidationItemsAxis,Corporate,,False,Business Segment,Corporate,Earlier corporate member on the legacy consolidation axis
-13,us-gaap:StatementBusinessSegmentsAxis,spgi:EnergySegmentMember,,False,Business Segment,Energy,Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin
-13,us-gaap:StatementBusinessSegmentsAxis,spgi:CommodityInsightsSegmentMember,,False,Business Segment,Energy,Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin
-13,us-gaap:StatementBusinessSegmentsAxis,spgi:CommodityInsightsMember,,False,Business Segment,Energy,Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:EnergySegmentMember,,False,Business Segment,Energy,"Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:CommodityInsightsSegmentMember,,False,Business Segment,Energy,"Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:CommodityInsightsMember,,False,Business Segment,Energy,"Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin"
 13,srt:ConsolidationItemsAxis,us-gaap:IntersegmentEliminationMember,,False,Business Segment,Intersegment Elimination,Eliminations on the same cut as the reportable segments
 15,us-gaap:StatementBusinessSegmentsAxis,wmt:WalmartUSMember,,False,Product,Walmart U.S.,Walmart U.S. segment
 15,us-gaap:StatementBusinessSegmentsAxis,wmt:WalmartInternationalMember,,False,Product,Walmart International,Walmart International segment

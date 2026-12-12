@@ -102,7 +102,7 @@ make diagnose COMPANY_IDS=1,2              # FILES=14,16 narrows to some files
 make chart-audit TICKERS=AAPL,MSFT         # needs the API running
 
 # 4. Fix: edit the CSVs in migrations/data/, then
-make overrides-check         # dry run: shows what would change
+make overrides-check         # validates, loads in a transaction, lists the change, rolls back
 make overrides-load
 make refresh COMPANY_IDS=1,2
 
@@ -1198,8 +1198,8 @@ Primary key is `(company_id, concept, statement)`. `parent_concept` and
 `abstract_concept` must refer to another row in this file with the same
 `statement` and `company_id`. Set `unit` on non-abstract rows and `weight`
 whenever `parent_concept` is set. Quote any field that contains a comma,
-including `description`; an unquoted comma shifts the columns and the loader
-reads `usd` as the weight.
+including `description`: the loader refuses a row with more fields than the
+header, since an unquoted comma shifts the columns.
 
 Do not set concept `weight` when the raw fact weight is already `-1`. The
 normalized value is negated when `raw weight × override weight` is negative, and
@@ -1395,8 +1395,23 @@ concept stays; each clone is revenue on one axis:
 67,2,us-gaap:RevenueNotFromContractWithCustomer,Income Statement,__EMPTY__,__EMPTY__,,,,,us-gaap:Revenues,srt:StatementGeographicalAxis,goog:GeographicRevenueHedgingGainLossMember,Hedging gains (losses),,False,clone
 ```
 
-Rows referencing a `company_id` that has not been ingested are skipped with a
-warning rather than failing the load, so overrides can be written ahead of time.
+Every CSV is checked whole before anything is written
+([seed_overrides.py](filings/scripts/seed_overrides.py)), and every problem
+is listed at once: a row with more fields than the header, two rows on one
+key, a `parent_concept` or `abstract_concept` no row of that company and
+statement declares, a parent with no `weight`, `is_global` that disagrees
+with `company_id = 0` (a check constraint too), a blank facts `id`, a KPI
+the catalog lacks, an `ir-sources.csv` kind that `discover` does not read,
+and a `company_id` that `company-ids.csv` does not pin. `make
+overrides-check` performs the load in a transaction, lists the rows each
+table would gain and lose, and rolls it back; `python -m
+filings.scripts.seed_overrides --validate-only` checks without a database,
+as CI does. The migrations create the config tables empty, and `make
+db-init` loads them all through the same loader.
+
+Rows for a company pinned in `company-ids.csv` but not yet ingested are
+skipped with a warning rather than failing the load, so overrides can be
+written ahead of time.
 
 ## Diagnostics
 

@@ -6,14 +6,8 @@ Create Date: 2025-01-27 10:00:00.000000
 
 """
 
-import csv
-import logging
-from pathlib import Path
-
 import sqlalchemy as sa
 from alembic import op
-
-logger = logging.getLogger(__name__)
 
 # revision identifiers, used by Alembic.
 revision = "0005"
@@ -24,7 +18,7 @@ depends_on = None
 
 def upgrade() -> None:
     # Create dimension normalization mapping table
-    table = op.create_table(
+    op.create_table(
         "dimension_normalization_overrides",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("company_id", sa.Integer(), nullable=False),
@@ -53,6 +47,11 @@ def upgrade() -> None:
             ["core.companies.id"],
             name="fk_dimension_normalization_overrides_company_id",
         ),
+        # A global row is company 0's: the stages read either column.
+        sa.CheckConstraint(
+            "is_global = (company_id = 0)",
+            name="ck_dimension_normalization_overrides_is_global",
+        ),
         schema="config",
     )
 
@@ -73,61 +72,14 @@ def upgrade() -> None:
     """
     )
 
-    # Insert initial dimension mappings from CSV file
-    migration_dir = Path(__file__).parent
-    csv_path = migration_dir.parent / "data" / "dimension-normalization-overrides.csv"
-
-    connection = op.get_bind()
-
-    rows = []
-    with open(csv_path, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            try:
-                required_fields = [
-                    "company_id",
-                    "axis",
-                    "normalized_axis_label",
-                    "is_global",
-                ]
-                if not any(value for value in row.values()):
-                    continue
-                missing_required_fields = [
-                    field for field in required_fields if not row.get(field)
-                ]
-                if missing_required_fields:
-                    raise ValueError(
-                        "Missing required column value(s): "
-                        + ", ".join(missing_required_fields)
-                    )
-
-                rows.append(
-                    {
-                        "company_id": row["company_id"],
-                        "axis": row["axis"],
-                        "member": row.get("member") or None,
-                        "member_label": row.get("member_label") or None,
-                        "is_global": row["is_global"].lower() == "true",
-                        "normalized_axis_label": row["normalized_axis_label"],
-                        "normalized_member_label": (
-                            row["normalized_member_label"]
-                            if row["normalized_member_label"] != ""
-                            else None
-                        ),
-                        "tags": row["tags"].split(";") if row["tags"] != "" else None,
-                    }
-                )
-            except Exception as e:
-                logger.exception(f"Error processing row {row}")
-                raise e
-
-    if rows:
-        connection.execute(table.insert(), rows)
+    # Rows come from migrations/data/dimension-normalization-overrides.csv, loaded by
+    # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
+    # which validates them; the migration only creates the table.
 
     # One row per breakdown: members of one axis that add up to a parent member,
     # or to the undimensioned line when parent_member is ''. A parent's rows
     # replace its inferred breakdowns; empty members leaves it without any.
-    breakdowns = op.create_table(
+    op.create_table(
         "dimension_breakdown_overrides",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("company_id", sa.Integer(), nullable=False),
@@ -144,23 +96,9 @@ def upgrade() -> None:
         schema="config",
     )
 
-    csv_path = migration_dir.parent / "data" / "dimension-breakdown-overrides.csv"
-    with open(csv_path, "r", encoding="utf-8") as f:
-        breakdown_rows = [
-            {
-                "company_id": int(row["company_id"]),
-                "normalized_label": row["normalized_label"].strip() or None,
-                "axis": row["axis"].strip(),
-                "parent_member": row["parent_member"].strip(),
-                "members": [
-                    m.strip() for m in (row["members"] or "").split(";") if m.strip()
-                ],
-            }
-            for row in csv.DictReader(f)
-            if any(value for value in row.values())
-        ]
-    if breakdown_rows:
-        connection.execute(breakdowns.insert(), breakdown_rows)
+    # Rows come from migrations/data/dimension-breakdown-overrides.csv, loaded by
+    # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
+    # which validates them; the migration only creates the table.
 
     # Derived breakdowns: sets of members that add up to a parent in the listed
     # fiscal years.

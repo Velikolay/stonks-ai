@@ -6,30 +6,8 @@ Create Date: 2026-03-01 10:00:00.000000
 
 """
 
-import csv
-import logging
-from pathlib import Path
-
 import sqlalchemy as sa
 from alembic import op
-
-logger = logging.getLogger(__name__)
-
-# CSV encoding (must match api/admin.py): empty -> None, __EMPTY__ -> ''
-_CSV_EMPTY = "__EMPTY__"
-
-
-def _parse_optional(value: object) -> object:
-    """Parse CSV: empty -> None, __EMPTY__ -> ''."""
-    if value is None:
-        return None
-    raw = str(value).strip()
-    if raw == "":
-        return None
-    if raw == _CSV_EMPTY:
-        return ""
-    return raw
-
 
 # revision identifiers, used by Alembic.
 revision = "0003"
@@ -62,7 +40,7 @@ def upgrade() -> None:
     )
 
     # Create rewrite rules table
-    table = op.create_table(
+    op.create_table(
         "financial_facts_overrides",
         sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("company_id", sa.Integer(), nullable=False),
@@ -122,6 +100,11 @@ def upgrade() -> None:
             "AND to_member_label IS NOT NULL)",
             name="ck_financial_facts_overrides_clone_target",
         ),
+        # A global row is company 0's: the stages read either column.
+        sa.CheckConstraint(
+            "is_global = (company_id = 0)",
+            name="ck_financial_facts_overrides_is_global",
+        ),
         schema="config",
     )
 
@@ -152,64 +135,9 @@ def upgrade() -> None:
     """
     )
 
-    # Insert initial rewrite rules from CSV file
-    migration_dir = Path(__file__).parent
-    csv_path = migration_dir.parent / "data" / "financial-facts-overrides.csv"
-
-    connection = op.get_bind()
-
-    rows: list[dict[str, object]] = []
-    with open(csv_path, "r", encoding="utf-8") as f:
-        reader = csv.DictReader(f)
-        for row in reader:
-            try:
-                required_fields = [
-                    "company_id",
-                    "concept",
-                    "statement",
-                    "to_concept",
-                    "is_global",
-                ]
-                if not any(row.get(field) for field in required_fields):
-                    continue
-                missing_required_fields = [
-                    field for field in required_fields if not row.get(field)
-                ]
-                if missing_required_fields:
-                    raise ValueError(
-                        "Missing required column value(s): "
-                        + ", ".join(missing_required_fields)
-                    )
-
-                rows.append(
-                    {
-                        "company_id": row["company_id"],
-                        "concept": row["concept"],
-                        "statement": row["statement"],
-                        "axis": _parse_optional(row.get("axis")),
-                        "member": _parse_optional(row.get("member")),
-                        "label": row.get("label") or None,
-                        "form_type": row.get("form_type") or None,
-                        "from_period": row.get("from_period") or None,
-                        "to_period": row.get("to_period") or None,
-                        "from_filing_period": row.get("from_filing_period") or None,
-                        "to_filing_period": row.get("to_filing_period") or None,
-                        "is_global": row["is_global"].lower() == "true",
-                        "to_concept": row["to_concept"],
-                        "to_axis": row.get("to_axis") or None,
-                        "to_member": row.get("to_member") or None,
-                        "to_member_label": row.get("to_member_label") or None,
-                        "to_weight": row.get("to_weight") or None,
-                        "action": (row.get("action") or "rewrite").strip().lower()
-                        or "rewrite",
-                    }
-                )
-            except Exception as e:
-                logger.exception(f"Error processing row {row}")
-                raise e
-
-    if rows:
-        connection.execute(table.insert(), rows)
+    # Rows come from migrations/data/financial-facts-overrides.csv, loaded by
+    # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
+    # which validates them; the migration only creates the table.
 
 
 def downgrade() -> None:
