@@ -8,7 +8,7 @@ Usage:
     python -m filings.scripts.seed_overrides
         [--tables concept,dimension,facts,breakdowns,rewrites,
                   kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides]
-        [--dry-run | --validate-only]
+        [--dry-run | --validate-only] [--force]
 
 Every CSV is read whole before anything is written, and checked across its
 rows and against the others (:func:`validate`): a duplicate key, a parent
@@ -19,6 +19,13 @@ concept no row declares, a KPI the catalog lacks or a company id that
 and remove per table, and rolls it back, so a constraint the database
 enforces fails there too.
 
+Each load records a hash of every table it wrote in ``config.override_loads``.
+A table whose rows no longer hash to it was edited since, through the admin
+API or by hand, and a load would erase that edit: the load lists the rows it
+would remove and refuses unless ``--force`` is given, and a dry run reports
+the drift and exits non-zero. Export the edits to the CSV first
+(``GET /admin/*/export``).
+
 The figures the model reads from prose are not here: they live in
 ``raw.kpi_prose_facts`` and their decisions in ``review`` (see
 :mod:`filings.kpis.facts_store`). ``kpi-manual-facts.csv`` holds the figures
@@ -28,6 +35,8 @@ entered by hand or read by a one-off pattern, which no run regenerates.
 import argparse
 import asyncio
 import csv
+import hashlib
+import io
 import logging
 import os
 import re
@@ -72,6 +81,8 @@ KPI_DEFINITIONS_TABLE = "kpi_definitions"
 KPI_MAPPINGS_TABLE = "kpi_mappings"
 KPI_MANUAL_FACTS_TABLE = "kpi_manual_facts"
 STOCK_SPLIT_OVERRIDES_TABLE = "stock_split_overrides"
+#: One row per table a load wrote: the hash of its rows just after.
+LOADS_TABLE = "override_loads"
 
 TABLE_CHOICES = {
     "concept": (CONCEPT_TABLE, CONCEPT_CSV),
@@ -898,6 +909,59 @@ _PARSERS = {
     "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, parse_kpi_manual_fact_rows),
     "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, parse_stock_split_rows),
 }
+#: The CSVs the admin API exports in the repo's own format.
+_EXPORTED = {
+    "concept": CONCEPT_CSV,
+    "dimension": DIMENSION_CSV,
+    "facts": FACTS_CSV,
+}
+#: Facts columns where ``''`` (match or write the empty string) is written
+#: ``__EMPTY__``, and blank means NULL.
+_SENTINEL_COLUMNS = {"axis", "member", "to_axis", "to_member", "to_member_label"}
+
+
+def csv_header(name: str) -> List[str]:
+    """The column order of the repo CSV for ``name``."""
+    with open(_EXPORTED[name], "r", encoding="utf-8", newline="") as f:
+        return next(csv.reader(f))
+
+
+def _cell(name: str, column: str, value: object) -> str:
+    if name == "facts" and column in _SENTINEL_COLUMNS and value == "":
+        return _CSV_EMPTY
+    if name == "facts" and column == "action" and value == "rewrite":
+        return ""
+    if value is None:
+        return ""
+    if isinstance(value, bool):
+        return str(value)
+    if isinstance(value, Decimal):
+        return format(value.normalize(), "f")
+    if isinstance(value, (date, datetime)):
+        return value.isoformat()
+    if isinstance(value, (list, tuple)):
+        return ";".join(value)
+    return str(value)
+
+
+def format_csv(name: str, rows: Sequence[dict]) -> str:
+    """Write override rows (column -> value) as the repo CSV writes them.
+
+    The inverse of the ``parse_*_rows`` function for ``name``: the text the
+    admin API exports parses back to the same rows, so an export can replace
+    the file in ``migrations/data`` and ``make overrides-load`` is a no-op.
+    """
+    header = csv_header(name)
+    if name == "facts":
+        rows = sorted(rows, key=lambda r: r.get("id") or 0)
+    out = io.StringIO()
+    writer = csv.writer(out, lineterminator="\n")
+    writer.writerow(header)
+    for row in rows:
+        writer.writerow([_cell(name, c, row.get(c)) for c in header])
+    return out.getvalue()
+
+
 #: Rows a dry run prints per table and direction.
 _SHOWN = 5
 #: Columns a load sets itself, which a dry run does not compare.
@@ -916,10 +980,17 @@ async def _contents(
     return Counter(tuple(_hashable(v) for v in row) for row in result)
 
 
-def _report(table_name: str, columns: Sequence[str], before: Counter, after: Counter):
+def _report(
+    table_name: str,
+    columns: Sequence[str],
+    before: Counter,
+    after: Counter,
+    tag: str = "[dry-run]",
+):
     added, removed = after - before, before - after
     logger.info(
-        "[dry-run] %s: %s row(s) added, %s removed, %s unchanged",
+        "%s %s: %s row(s) added, %s removed, %s unchanged",
+        tag,
         table_name,
         sum(added.values()),
         sum(removed.values()),
@@ -928,18 +999,54 @@ def _report(table_name: str, columns: Sequence[str], before: Counter, after: Cou
     for sign, rows in (("+", added), ("-", removed)):
         for row in list(rows.elements())[:_SHOWN]:
             shown = {c: v for c, v in zip(columns, row) if v not in (None, "", ())}
-            logger.info("[dry-run]   %s %s", sign, shown)
+            logger.info("%s   %s %s", tag, sign, shown)
         if sum(rows.values()) > _SHOWN:
-            logger.info("[dry-run]   %s ... %s more", sign, sum(rows.values()) - _SHOWN)
+            logger.info("%s   %s ... %s more", tag, sign, sum(rows.values()) - _SHOWN)
+
+
+def content_hash(contents: Counter) -> str:
+    """A hash of a table's rows that ignores their order."""
+    digest = hashlib.sha256()
+    for line in sorted(f"{row!r}*{n}" for row, n in contents.items()):
+        digest.update(line.encode())
+        digest.update(b"\n")
+    return digest.hexdigest()
+
+
+def _hash_columns(table: Table) -> List[str]:
+    """Every column but the ones a load stamps itself."""
+    return [c.name for c in table.columns if c.name not in _STAMPS]
+
+
+async def _recorded_hashes(conn: AsyncConnection, loads: Table) -> Dict[str, str]:
+    result = await conn.execute(select(loads.c.table_name, loads.c.content_hash))
+    return dict(result.all())
+
+
+async def _record_load(
+    conn: AsyncConnection, loads: Table, table_name: str, contents: Counter
+) -> None:
+    await conn.execute(loads.delete().where(loads.c.table_name == table_name))
+    await conn.execute(
+        loads.insert().values(
+            table_name=table_name,
+            content_hash=content_hash(contents),
+            row_count=sum(contents.values()),
+        )
+    )
 
 
 async def seed(
-    tables: Sequence[str], dry_run: bool, database_url: Optional[str] = None
+    tables: Sequence[str],
+    dry_run: bool,
+    database_url: Optional[str] = None,
+    force: bool = False,
 ) -> None:
     """Sync the selected override CSVs into the database.
 
     The CSVs are parsed and validated whole first; nothing is written when
-    any is wrong. A dry run performs the load and rolls it back.
+    any is wrong. A dry run performs the load and rolls it back. A table
+    edited since the last load is refused unless ``force``.
     """
     database_url = database_url or os.getenv("DATABASE_URL")
     if not database_url:
@@ -947,15 +1054,20 @@ async def seed(
 
     parsed = {name: (_PARSERS[name][0], rows) for name, rows in check(tables).items()}
 
+    edited: List[str] = []
     engine = create_async_engine(_to_async_url(database_url))
     try:
         async with engine.begin() as conn:
             metadata = MetaData()
-            names = ["companies"] + [table_name for table_name, _ in parsed.values()]
+            names = ["companies", LOADS_TABLE] + [
+                table_name for table_name, _ in parsed.values()
+            ]
             reflected = await conn.run_sync(
                 lambda sync_conn: reflect(sync_conn, metadata, only=names)
             )
             known = await _known_company_ids(conn, reflected["companies"])
+            loads = reflected[LOADS_TABLE]
+            recorded = await _recorded_hashes(conn, loads)
 
             for name, (table_name, rows) in parsed.items():
                 table = reflected[table_name]
@@ -965,6 +1077,12 @@ async def seed(
                 given = set(rows[0]) if rows else set(table.c.keys()) - _STAMPS
                 columns = [c.name for c in table.columns if c.name in given]
                 before = await _contents(conn, table, columns)
+                hashed = _hash_columns(table)
+                stands = await _contents(conn, table, hashed)
+                if table_name in recorded and recorded[table_name] != content_hash(
+                    stands
+                ):
+                    edited.append(table_name)
 
                 if name == "concept":
                     await _sync_concept(conn, table, rows)
@@ -975,13 +1093,16 @@ async def seed(
                     if "id" in table.c and not dry_run:
                         await _reset_sequence(conn, table_name)
 
-                if dry_run:
-                    _report(
+                after = await _contents(conn, table, columns)
+                if table_name in edited:
+                    logger.warning(
+                        "%s was edited since the last load (admin API or by "
+                        "hand); the load would remove the rows marked -",
                         table_name,
-                        columns,
-                        before,
-                        await _contents(conn, table, columns),
                     )
+                    _report(table_name, columns, before, after, tag="[edited]")
+                elif dry_run:
+                    _report(table_name, columns, before, after)
                 else:
                     logger.info(
                         "%s: replaced %s row(s) with %s row(s) from CSV",
@@ -989,13 +1110,29 @@ async def seed(
                         sum(before.values()),
                         len(rows),
                     )
+                if not dry_run:
+                    await _record_load(
+                        conn, loads, table_name, await _contents(conn, table, hashed)
+                    )
 
+            if edited and not dry_run and not force:
+                raise SeedError(
+                    f"{', '.join(edited)} changed since the last load; export "
+                    "the edits to the CSV (GET /admin/*/export) or load with "
+                    "FORCE=1 to discard them. Nothing was written."
+                )
             if dry_run:
                 raise _Rollback()
     except _Rollback:
         logger.info("[dry-run] the load succeeded and was rolled back")
     finally:
         await engine.dispose()
+
+    if edited and dry_run:
+        raise SeedError(
+            f"{', '.join(edited)} changed since the last load: overrides-load "
+            "would erase those edits (FORCE=1 to discard them)"
+        )
 
     if not dry_run:
         logger.info(
@@ -1026,6 +1163,11 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Parse and check the CSVs; no database is needed",
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Replace a table edited since the last load, discarding the edit",
+    )
     return parser.parse_args(argv)
 
 
@@ -1055,7 +1197,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 ", ".join(f"{name} {len(rows)}" for name, rows in parsed.items()),
             )
         else:
-            asyncio.run(seed(tables, args.dry_run))
+            asyncio.run(seed(tables, args.dry_run, force=args.force))
     except SeedError as e:
         logger.error("%s", e)
         return 2

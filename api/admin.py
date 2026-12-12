@@ -31,20 +31,12 @@ from filings.models.financial_facts_override import (
     FinancialFactsOverrideCreate,
     FinancialFactsOverrideUpdate,
 )
+from filings.scripts.seed_overrides import csv_header, format_csv
 
 logger = logging.getLogger(__name__)
 
 # CSV encoding: null = empty cell, empty string = __EMPTY__ (avoids quote escaping)
 CSV_EMPTY = "__EMPTY__"
-
-
-def _csv_format_optional(value: Optional[str]) -> str:
-    """Encode optional string: None -> '', '' -> __EMPTY__."""
-    if value is None:
-        return ""
-    if value == "":
-        return CSV_EMPTY
-    return value
 
 
 def _csv_parse_optional(value: Optional[str]) -> Optional[str]:
@@ -57,6 +49,11 @@ def _csv_parse_optional(value: Optional[str]) -> Optional[str]:
     if raw == CSV_EMPTY:
         return ""
     return raw
+
+
+def _columns(override: object, name: str) -> dict:
+    """An override's values under the repo CSV's columns, for ``format_csv``."""
+    return {c: getattr(override, c, None) for c in csv_header(name)}
 
 
 # Create router for admin endpoints
@@ -632,44 +629,7 @@ async def export_concept_normalization_overrides_to_csv(
             company_id=company_id, statement=statement
         )
 
-        # Create CSV content
-        output = io.StringIO()
-        fieldnames = [
-            "company_id",
-            "concept",
-            "statement",
-            "normalized_label",
-            "is_abstract",
-            "is_global",
-            "abstract_concept",
-            "parent_concept",
-            "description",
-            "unit",
-            "weight",
-        ]
-        writer = csv.DictWriter(output, fieldnames=fieldnames)
-        writer.writeheader()
-
-        for override in overrides:
-            writer.writerow(
-                {
-                    "company_id": str(override.company_id),
-                    "concept": override.concept,
-                    "statement": override.statement,
-                    "normalized_label": override.normalized_label,
-                    "is_abstract": str(override.is_abstract),
-                    "is_global": str(override.is_global),
-                    "abstract_concept": override.abstract_concept or "",
-                    "parent_concept": override.parent_concept or "",
-                    "description": override.description or "",
-                    "unit": override.unit or "",
-                    "weight": (
-                        str(override.weight) if override.weight is not None else ""
-                    ),
-                }
-            )
-
-        output.seek(0)
+        content = format_csv("concept", [_columns(o, "concept") for o in overrides])
         filename = "concept_normalization_overrides.csv"
         if statement:
             filename = (
@@ -678,7 +638,7 @@ async def export_concept_normalization_overrides_to_csv(
         filename = filename.replace(".csv", f"_company_{company_id}.csv")
 
         return StreamingResponse(
-            iter([output.getvalue()]),
+            iter([content]),
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
@@ -1023,43 +983,14 @@ async def export_dimension_normalization_overrides_to_csv(
             company_id=company_id, axis=axis
         )
 
-        # Create CSV content
-        output = io.StringIO()
-        fieldnames = [
-            "company_id",
-            "axis",
-            "member",
-            "member_label",
-            "is_global",
-            "normalized_axis_label",
-            "normalized_member_label",
-            "tags",
-        ]
-        writer = csv.DictWriter(output, fieldnames=fieldnames)
-        writer.writeheader()
-
-        for override in overrides:
-            writer.writerow(
-                {
-                    "company_id": str(override.company_id),
-                    "axis": override.axis,
-                    "member": override.member,
-                    "member_label": override.member_label,
-                    "is_global": str(override.is_global),
-                    "normalized_axis_label": override.normalized_axis_label,
-                    "normalized_member_label": override.normalized_member_label or "",
-                    "tags": ",".join(override.tags) if override.tags else "",
-                }
-            )
-
-        output.seek(0)
+        content = format_csv("dimension", [_columns(o, "dimension") for o in overrides])
         filename = "dimension_normalization_overrides.csv"
         if axis:
             filename = f"dimension_normalization_overrides_{axis.replace(' ', '_')}.csv"
         filename = filename.replace(".csv", f"_company_{company_id}.csv")
 
         return StreamingResponse(
-            iter([output.getvalue()]),
+            iter([content]),
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
@@ -1117,11 +1048,12 @@ async def import_dimension_normalization_overrides_from_csv(
                     )
                     continue
 
-                # Parse tags (comma-separated)
+                # Tags are separated by ";", as the export and the repo CSV
+                # write them (a tag may contain a comma).
                 tags_str = row.get("tags", "").strip()
                 tags = None
                 if tags_str:
-                    tags = [tag.strip() for tag in tags_str.split(",") if tag.strip()]
+                    tags = [tag.strip() for tag in tags_str.split(";") if tag.strip()]
 
                 row_company_id_str = row["company_id"].strip()
                 try:
@@ -1401,61 +1333,7 @@ async def export_financial_facts_overrides_to_csv(
             company_id=company_id, statement=statement, concept=concept
         )
 
-        output = io.StringIO()
-        fieldnames = [
-            "id",
-            "company_id",
-            "concept",
-            "statement",
-            "axis",
-            "member",
-            "label",
-            "form_type",
-            "from_period",
-            "to_period",
-            "from_filing_period",
-            "to_filing_period",
-            "to_concept",
-            "to_axis",
-            "to_member",
-            "to_member_label",
-            "to_weight",
-            "is_global",
-            "action",
-        ]
-        writer = csv.DictWriter(output, fieldnames=fieldnames)
-        writer.writeheader()
-
-        for o in overrides:
-            writer.writerow(
-                {
-                    "id": str(o.id),
-                    "company_id": str(o.company_id),
-                    "concept": o.concept,
-                    "statement": o.statement,
-                    "axis": _csv_format_optional(o.axis),
-                    "member": _csv_format_optional(o.member),
-                    "label": o.label or "",
-                    "form_type": o.form_type or "",
-                    "from_period": str(o.from_period) if o.from_period else "",
-                    "to_period": str(o.to_period) if o.to_period else "",
-                    "from_filing_period": (
-                        str(o.from_filing_period) if o.from_filing_period else ""
-                    ),
-                    "to_filing_period": (
-                        str(o.to_filing_period) if o.to_filing_period else ""
-                    ),
-                    "to_concept": o.to_concept,
-                    "to_axis": _csv_format_optional(o.to_axis),
-                    "to_member": _csv_format_optional(o.to_member),
-                    "to_member_label": _csv_format_optional(o.to_member_label),
-                    "to_weight": str(o.to_weight) if o.to_weight is not None else "",
-                    "is_global": str(o.is_global),
-                    "action": o.action or "rewrite",
-                }
-            )
-
-        output.seek(0)
+        content = format_csv("facts", [_columns(o, "facts") for o in overrides])
         filename = "financial_facts_overrides.csv"
         if statement:
             filename = f"financial_facts_overrides_{statement.replace(' ', '_')}.csv"
@@ -1465,7 +1343,7 @@ async def export_financial_facts_overrides_to_csv(
             filename = filename.replace(".csv", f"_company_{company_id}.csv")
 
         return StreamingResponse(
-            iter([output.getvalue()]),
+            iter([content]),
             media_type="text/csv",
             headers={"Content-Disposition": f'attachment; filename="{filename}"'},
         )
