@@ -50,14 +50,11 @@ ORDER BY o.company_id, o.statement, o.concept;
 -- Matched as dimension_normalization matches them: on the axis, and on the
 -- member and member label where set, against every member the stage read
 -- (after fact overrides and after an axis total moved onto its real slice).
+-- Raw facts are not read: a row keyed on a member the refresh moves first
+-- ("Operating Segments - Indices" on ConsolidationItemsAxis) does nothing.
 WITH members AS (
     SELECT DISTINCT company_id, axis, member, member_label
     FROM derived.dimension_normalization
-    UNION
-    SELECT DISTINCT ff.company_id, ff.axis, ff.member, ff.member_label
-    FROM raw.financial_facts ff
-    JOIN core.filings f ON f.id = ff.filing_id AND NOT f.is_shell
-    WHERE ff.axis <> ''
 )
 SELECT
     o.company_id,
@@ -108,17 +105,18 @@ WHERE (o.is_global
 ORDER BY o.company_id, o.id;
 
 \echo '--- Rewrites that name no row of the layer they edit ---'
--- A set or add names its own row, which the layer holds after the rewrite.
--- A delete leaves no row behind (a Q4 EPS delete leaves its period empty),
--- so it is checked by its parts: the layer holds the line in some period,
--- and holds some line of the company at that period end.
+-- A set or add names its own row, which the layer holds after the rewrite
+-- at the value it sets. A delete leaves no row behind (a Q4 EPS delete
+-- leaves its period empty), so it is checked by its parts: the layer holds
+-- the line on that axis and member in some period, and some line of the
+-- company at that period end.
 WITH layer AS (
     SELECT 'quarterly' AS granularity, company_id, statement, normalized_label,
-           axis, member, period_end
+           axis, member, period_end, value
     FROM derived.quarterly_financials
     UNION ALL
     SELECT 'yearly', company_id, statement, normalized_label, axis, member,
-           period_end
+           period_end, value
     FROM derived.yearly_financials
 )
 SELECT
@@ -141,6 +139,8 @@ WHERE EXISTS (SELECT 1 FROM core.filings f WHERE f.company_id = r.company_id)
                 AND l.company_id = r.company_id
                 AND l.statement = r.statement
                 AND l.normalized_label = r.normalized_label
+                AND l.axis = r.axis
+                AND l.member = r.member
           )
           AND EXISTS (
               SELECT 1 FROM layer l
@@ -158,6 +158,7 @@ WHERE EXISTS (SELECT 1 FROM core.filings f WHERE f.company_id = r.company_id)
             AND l.axis = r.axis
             AND l.member = r.member
             AND l.period_end = r.period_end
+            AND l.value = r.value
       )
   END
 ORDER BY r.company_id, r.granularity, r.period_end;
