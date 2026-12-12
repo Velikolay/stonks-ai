@@ -101,6 +101,7 @@ company_id,concept,statement,normalized_label,is_abstract,is_global,abstract_con
 5,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDiluted1,Income Statement,Diluted (in shares),False,False,,,Loss years' one basic and diluted share count (2011-2017),shares,
 5,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDilutedOne,Income Statement,Diluted (in shares),False,False,,,Loss years' one basic and diluted share count (2011-2017),shares,
 5,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted,Income Statement,Diluted (in shares),False,False,,,Loss years' one basic and diluted share count (2011-2017),shares,
+5,us-gaap:DirectCostsOfLeasedAndRentedPropertyOrEquipment,Income Statement,Cost of automotive leasing,False,False,,,"Tesla captions lease cost and lease revenue both ""Automotive leasing""; the note facts left after fact overrides 13-14 mixed the two in one line",usd,
 0,us-gaap:OperatingRevenues,Income Statement,Revenue,False,True,,,,,
 0,us-gaap:AccountsReceivableNetCurrent,Balance Sheet,"Accounts receivable, net",False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
 0,us-gaap:CommonStockIncludingAdditionalPaidInCapital,Balance Sheet,Common stock and paid-in capital,False,True,,,Merged singular/plural US-GAAP rename; strip share-count suffix from labels,,
