@@ -20,7 +20,13 @@ from ..io.schemas import YEARLY_FINANCIALS
 from ..rules import ordering
 from ..rules.ids import abs_hash_expr
 from ..rules.openings import is_opening_fact, is_opening_line, opening_lines
-from ..rules.periods import ANNUAL_FORMS, FOREIGN_ANNUAL_FORMS, fiscal_year_of
+from ..rules.periods import (
+    ANNUAL_FORMS,
+    FOREIGN_ANNUAL_FORMS,
+    calendar_of,
+    fiscal_year_of,
+    on_own_fiscal_period,
+)
 from ..rules.prior_periods import as_reprints, filings_with_prior
 from ..rules.rewrites import apply_rewrites
 
@@ -62,7 +68,10 @@ def annual_rows(data: CompanyData) -> pl.DataFrame:
         .otherwise(pl.lit("10-K"))
         .alias("source_type"),
     )
-    return with_latest_tree_position(joined)
+    placed = on_own_fiscal_period(
+        joined, calendar_of(data.table("filings")), quarter=False
+    )
+    return with_latest_tree_position(placed)
 
 
 def later_prints(data: CompanyData) -> pl.DataFrame:

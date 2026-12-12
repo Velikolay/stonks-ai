@@ -18,7 +18,9 @@ from ...rules.periods import (
     ANNUAL_FORMS,
     FOREIGN_ANNUAL_FORMS,
     QUARTERLY_FORMS,
+    calendar_of,
     fiscal_year_of,
+    on_own_fiscal_period,
 )
 from ...rules.prior_periods import filings_with_prior
 from ...rules.rounding import is_multiple_of
@@ -107,9 +109,23 @@ def _amounts() -> pl.Expr:
     )
 
 
-def _with_fiscal_year(rows: pl.DataFrame) -> pl.DataFrame:
-    """The breakdown columns, with each row's fiscal year from its filing's."""
-    return rows.select(
+def _with_fiscal_year(rows: pl.DataFrame, data: CompanyData) -> pl.DataFrame:
+    """The breakdown columns, with each row's fiscal year from its filing's.
+
+    A column printed for another period takes the year its own filing
+    declared (:func:`on_own_fiscal_period`), as the yearly rows do.
+    """
+    dated = rows.with_columns(
+        fiscal_year_of(
+            pl.col("filing_fiscal_year"),
+            pl.col("filing_period_end"),
+            pl.col("period_end"),
+        ).alias("fiscal_year")
+    )
+    placed = on_own_fiscal_period(
+        dated, calendar_of(data.table("filings")), quarter=False
+    )
+    return placed.select(
         "id",
         "company_id",
         "statement",
@@ -117,11 +133,7 @@ def _with_fiscal_year(rows: pl.DataFrame) -> pl.DataFrame:
         "axis",
         "member",
         "period_end",
-        fiscal_year_of(
-            pl.col("filing_fiscal_year"),
-            pl.col("filing_period_end"),
-            pl.col("period_end"),
-        ).alias("fiscal_year"),
+        "fiscal_year",
         "value",
         rounding(pl.col("value")).alias("rounding"),
     )
@@ -141,7 +153,9 @@ def breakdown_rows(data: CompanyData) -> pl.DataFrame:
         pl.col("form_type").is_in([*ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS]) & _amounts()
     )
     filings = _filing_years(filings_with_prior(data), "fiscal_filing_id")
-    return _with_fiscal_year(rows.join(filings, on="fiscal_filing_id", how="inner"))
+    return _with_fiscal_year(
+        rows.join(filings, on="fiscal_filing_id", how="inner"), data
+    )
 
 
 def interim_rows(data: CompanyData) -> pl.DataFrame:
@@ -167,7 +181,8 @@ def interim_rows(data: CompanyData) -> pl.DataFrame:
         (pl.col("period") == "Q") & _amounts()
     )
     return _with_fiscal_year(
-        rows.join(_filing_years(pending, "filing_id"), on="filing_id", how="inner")
+        rows.join(_filing_years(pending, "filing_id"), on="filing_id", how="inner"),
+        data,
     )
 
 

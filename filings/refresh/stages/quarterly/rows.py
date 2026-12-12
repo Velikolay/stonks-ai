@@ -12,7 +12,13 @@ import polars as pl
 
 from ...inputs import CompanyData
 from ...rules import ordering
-from ...rules.periods import ANNUAL_FORMS, QUARTERLY_FORMS, fiscal_year_of
+from ...rules.periods import (
+    ANNUAL_FORMS,
+    QUARTERLY_FORMS,
+    calendar_of,
+    fiscal_year_of,
+    on_own_fiscal_period,
+)
 from ...rules.rounding import differs_beyond_reprint
 from ...rules.units import is_weighted_average_shares
 
@@ -88,7 +94,7 @@ def tagged_rows(
     )
     ordered = ordering.sort(joined, [ordering.desc("period_end"), ordering.asc("id")])
     tree = [*SERIES, "is_abstract"]
-    return ordered.with_columns(
+    tagged = ordered.with_columns(
         fiscal_year_of(
             pl.col("filing_fiscal_year"),
             pl.col("filing_period_end"),
@@ -101,6 +107,7 @@ def tagged_rows(
         pl.col("abstract_id").first().over(tree).alias("abstract_id"),
         pl.col("position").first().over(tree).alias("position"),
     )
+    return on_own_fiscal_period(tagged, calendar_of(data.table("filings")))
 
 
 def quarter_rows(tagged: pl.DataFrame) -> pl.DataFrame:

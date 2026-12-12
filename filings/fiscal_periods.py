@@ -22,7 +22,7 @@ from calendar import monthrange
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Iterable, Optional
+from typing import Any, Iterable, Optional
 
 #: The forms that report a fiscal period, amendments included.
 PERIODIC_FORMS = ("10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A")
@@ -181,6 +181,17 @@ class FiscalCalendar:
             known.setdefault((f.fiscal_year, quarter), f.period_end)
         return cls(tuple(candidates), offset, tuple(sorted(known.items())))
 
+    def filed_period_of(self, period_end: date) -> Optional[Period]:
+        """The fiscal period a filing of the company closed on ``period_end``.
+
+        Only the period ends its own 10-Ks, 10-Qs and 20-Fs declared, within
+        a week: no estimate from the year ends.
+        """
+        for (year, quarter), end in self.known_ends:
+            if abs((end - period_end).days) <= 7:
+                return year, quarter
+        return None
+
     def period_of(self, period_end: date) -> Optional[Period]:
         """The fiscal year and quarter a period ending on ``period_end`` closes.
 
@@ -188,9 +199,8 @@ class FiscalCalendar:
         quarter; otherwise it must sit a whole number of quarters before the
         next year end, as a 10-Q's would.
         """
-        for (year, quarter), end in self.known_ends:
-            if abs((end - period_end).days) <= 7:
-                return year, quarter
+        if (filed := self.filed_period_of(period_end)) is not None:
+            return filed
         later = [end for end in self.year_ends if end >= period_end - timedelta(7)]
         if not later:
             return None
@@ -259,3 +269,19 @@ def corrected_periods(filings: Iterable[FilingPeriod]) -> dict[int, Period]:
         if period != (f.fiscal_year, f.fiscal_quarter):
             changes[f.id] = period
     return changes
+
+
+#: The filings a company's calendar is built from: its periodic reports,
+#: shell filings left out (a SPAC's reports are another company's periods).
+#: ``$1`` is the company id and ``$2`` the forms, asyncpg's placeholders.
+CALENDAR_FILINGS_SQL = (
+    "SELECT id, form_type, fiscal_period_end, fiscal_year, fiscal_quarter "
+    "FROM core.filings WHERE company_id = $1 AND NOT is_shell "
+    "AND form_type = ANY($2::text[])"
+)
+
+
+async def calendar_from_db(conn: Any, company_id: int) -> Optional[FiscalCalendar]:
+    """The company's calendar from ``core.filings`` over an asyncpg connection."""
+    rows = await conn.fetch(CALENDAR_FILINGS_SQL, company_id, list(PERIODIC_FORMS))
+    return FiscalCalendar.of(FilingPeriod(*r.values()) for r in rows)
