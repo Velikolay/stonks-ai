@@ -7,7 +7,7 @@ diagnostics. The procedures for working on the data (onboarding a company,
 reviewing and fixing it) are skills in [.claude/skills/](.claude/skills/),
 listed under [Skills](#skills).
 
-For app setup, the RAG API and query endpoints, see [README.md](README.md).
+For app setup and the API's endpoints, see [README.md](README.md).
 
 ## Pipeline at a glance
 

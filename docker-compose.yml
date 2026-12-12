@@ -1,5 +1,6 @@
 services:
   postgres:
+    # pgvector: migration 0001 enables the extension (the removed RAG system's)
     image: pgvector/pgvector:pg16
     environment:
       POSTGRES_DB: rag_db
@@ -16,13 +17,13 @@ services:
       timeout: 5s
       retries: 5
 
-  rag_api:
+  api:
     build: .
     ports:
       - "8000:8000"
     environment:
       - DATABASE_URL=postgresql://rag_user:rag_password@postgres:5432/rag_db
-      - OPENAI_API_KEY=${OPENAI_API_KEY}
+      - EDGAR_IDENTITY=${EDGAR_IDENTITY}
     depends_on:
       postgres:
         condition: service_healthy

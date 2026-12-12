@@ -47,6 +47,8 @@ Thumbs.db
 # Data
 data/
 *.csv
+# The override CSVs and company ids are inputs of the loader and of ingest.
+!migrations/data/*.csv
 *.json
 *.txt
 !requirements.txt
