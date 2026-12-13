@@ -2,7 +2,7 @@
 
 import pytest
 
-from filings.refresh import pipeline
+from filings.refresh import pipeline, published
 from filings.refresh.inputs import CompanyData
 from filings.refresh.io import schemas
 
@@ -60,9 +60,11 @@ def test_override_tables_are_readable_by_every_stage():
 
 
 def test_every_stage_declares_the_tables_it_is_given():
-    """Each name in ``reads`` is a table the registry knows."""
+    """Each name in ``reads`` is a table the registry knows, or a frame
+    another pipeline publishes."""
+    known = set(schemas.TABLES) | set(published.VIEWS)
     for stage in pipeline.STAGES:
-        assert set(stage.reads) <= set(schemas.TABLES), stage.name
+        assert set(stage.reads) <= known, stage.name
 
 
 def test_a_report_raises_with_every_failure():

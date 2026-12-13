@@ -42,7 +42,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Collection, Optional, Sequence
+from typing import Collection, Mapping, Optional, Sequence
 
 from filings.fiscal_periods import FiscalCalendar
 
@@ -499,15 +499,19 @@ def check(
     series: Optional[Series] = None,
     company: str = "",
     others: Sequence[llm.KpiSpec] = (),
+    lines: Sequence[str] = (),
 ) -> Candidate:
-    """The proposal with its amounts read from its quote, or why it is dropped."""
+    """The proposal with its amounts read from its quote, or why it is dropped.
+
+    ``lines`` name the lines the company's statements split by, a part of
+    the KPI wherever a sentence names one before it."""
     if spec.unit == "usd_per_share" and proposal.scale != "units":
         # "$0.65" per share is 0.65 whatever scale the model names.
         proposal = replace(proposal, scale="units")
     percent = spec.unit == "percent"
     amounts = (proposal.value, proposal.low, proposal.high)
     why = _sentence_problem(
-        proposal, spec, full_text, published, calendar, company, others
+        proposal, spec, full_text, published, calendar, company, others, lines
     )
     if why is not None:
         return Candidate(proposal, None, None, None, why)
@@ -551,6 +555,7 @@ def _sentence_problem(
     calendar: Optional[FiscalCalendar],
     company: str,
     others: Sequence[llm.KpiSpec],
+    lines: Sequence[str] = (),
 ) -> Optional[str]:
     """The first of checks 1 to 4 the proposal fails, or None."""
     percent = spec.unit == "percent"
@@ -583,8 +588,36 @@ def _sentence_problem(
         or dated_elsewhere(calendar, proposal, spec, _lead_of(full_text, proposal))
         or calendar_year(calendar, proposal)
         or clauses.half_not_stated(proposal, full_text)
-        or clauses.problem(proposal, spec, company, others, where)
+        or clauses.problem(proposal, spec, company, others, where, lines)
     )
+
+
+def _name_words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9&]+", text.casefold().replace("’", "'")))
+
+
+def with_member_names(
+    proposals: Sequence[llm.Proposal],
+    segment_names: Mapping[tuple[str, str], Sequence[str]],
+    company: str,
+) -> list[llm.Proposal]:
+    """Each segment's figure with its member's other names on its axis
+    (:func:`filings.kpis.segments.other_names`), so a sentence that names
+    Moody's Investors Service as "MIS" names it.
+
+    A name of the company's own words alone ("S&P" beside S&P Global's
+    Ratings) names the company, not the segment, and is left out.
+    """
+    own = _name_words(company)
+    out = []
+    for p in proposals:
+        others = tuple(
+            n
+            for n in segment_names.get((p.axis, p.member), ())
+            if not _name_words(n) <= own
+        )
+        out.append(replace(p, member_names=others) if p.member and others else p)
+    return out
 
 
 def in_years(specs: Sequence[llm.KpiSpec], year: int) -> list[llm.KpiSpec]:
@@ -634,6 +667,8 @@ def candidates(
     forecast: Collection[tuple[str, int, Optional[int]]] = frozenset(),
     verify_ask: Optional[llm.Ask] = None,
     segments: Sequence[llm.Segment] = (),
+    lines: Sequence[str] = (),
+    segment_names: Optional[Mapping[tuple[str, str], Sequence[str]]] = None,
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 
@@ -690,11 +725,14 @@ def candidates(
     )
     printed_as = printed_names(full_text, aliases)
     names = " ".join([company, *aliases, *printed_as])
+    proposals = with_member_names(proposals, segment_names or {}, names)
     text_sentences: Optional[list[str]] = None
     out = []
     for p in proposals:
         spec = by_kpi[p.kpi]
-        candidate = check(p, spec, full_text, published, calendar, series, names, specs)
+        candidate = check(
+            p, spec, full_text, published, calendar, series, names, specs, lines
+        )
         if (
             candidate.dropped is None
             # The tables' keys are the company's figures, not a segment's.

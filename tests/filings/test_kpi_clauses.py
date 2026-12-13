@@ -2252,3 +2252,124 @@ def test_a_gaap_and_non_gaap_pair_gives_each_figure_its_basis():
     assert (
         _why(GROSS_MARGIN, spaced, "65.0", **kw) == "a non-GAAP figure for a GAAP KPI"
     )
+
+
+LINE_GROWTH = llm.KpiSpec(
+    "revenue_growth",
+    "Revenue Growth",
+    "percent",
+    "rate",
+    pattern=r"(revenues?)(?:[^.;]){0,120}?\b(grow|grew|increas|rose|up\b|down\b)",
+)
+#: Moody's lines, as its statements name them (segments.line_names).
+LINES = ("Financial institutions", "Structured finance", "Moody's Investors Service")
+
+
+def test_a_line_the_statements_split_by_is_a_part_whatever_its_case():
+    for quote, value in [
+        ("Structured finance revenue was $161 million, up 66%.", "66"),
+        ("Global structured finance revenue was $161 million, up 66%.", "66"),
+        (
+            "Financial institutions revenue was $142 million, up 14% from the "
+            "prior-year period.",
+            "14",
+        ),
+    ]:
+        fact = _fact(quote, value, "units")
+        why = problem(fact, LINE_GROWTH, "Moody's Corporation", lines=LINES)
+        assert why is not None and "a part of the KPI" in why, quote
+
+
+def test_the_whole_and_a_name_that_is_not_a_line_stay():
+    for quote in [
+        # The company's own figure, with no line before the mention.
+        "Moody's revenue was $1.8 billion, up 8% from the prior-year period.",
+        # "finance" alone is no line: "consumer finance" only ends like one.
+        "Strong revenue was $1.8 billion, up 8%.",
+    ]:
+        fact = _fact(quote, "8", "units")
+        assert (
+            problem(fact, LINE_GROWTH, "Moody's Corporation", lines=LINES) is None
+        ), quote
+    # A line whose words are the KPI's own names the whole: SoFi's
+    # financial services revenue per product.
+    per_product = llm.KpiSpec(
+        "financial_services_revenue_per_product",
+        "Financial Services Annualized Revenue per Product",
+        "usd",
+        "average",
+        pattern="revenue per product",
+    )
+    fact = _fact(
+        "Financial Services revenue per product increased to $104.", "104", "units"
+    )
+    assert problem(fact, per_product, "SoFi", lines=("Financial Services",)) is None
+    # A line that shares a word with the KPI's label is the KPI's own line.
+    search = llm.KpiSpec(
+        "search_revenue_ex_tac_growth",
+        "Search and Advertising Revenue ex TAC Growth",
+        "percent",
+        "rate",
+        pattern=r"excluding traffic acquisition costs?|\bex[- ]?TAC\b",
+    )
+    fact = _fact(
+        "Search and news advertising ex-TAC revenue growth should be approximately "
+        "10%, roughly 5 points higher than overall Search and news advertising.",
+        "10",
+        "units",
+        kind="guidance",
+    )
+    assert (
+        problem(fact, search, "Microsoft", lines=("Search and news advertising",))
+        is None
+    )
+
+
+def test_a_line_sharing_only_a_connector_with_the_kpi_is_still_a_part():
+    """ "and" is in both names, and says nothing of what either names."""
+    margin = llm.KpiSpec(
+        "non_gaap_automotive_gross_margin_ex_sbc",
+        "Non-GAAP Automotive Gross Margin (ex SBC and ZEV credits)",
+        "percent",
+        "rate",
+        pattern=r"gross margin",
+    )
+    fact = _fact(
+        "Energy generation and storage gross margin was 30.5% in the quarter.",
+        "30.5",
+        "units",
+    )
+    why = problem(fact, margin, "Tesla", lines=("Energy generation and storage",))
+    assert why is not None and "a part of the KPI" in why
+
+
+def test_a_segment_named_by_its_label_as_filed_is_named():
+    from filings.kpis.proposals import with_member_names
+
+    growth = llm.KpiSpec(
+        "revenue_growth", "Revenue Growth", "percent", "rate", pattern=r"revenue"
+    )
+    fact = replace(
+        _fact("Revenue for MIS was $871 million, up 19%.", "19", "units"),
+        kpi="revenue_growth",
+        axis="Business Segment",
+        member="Moody's Investors Service",
+    )
+    assert "is not named" in problem(fact, growth, "Moody's Corporation")
+    names = {("Business Segment", "Moody's Investors Service"): ("MIS",)}
+    (named,) = with_member_names([fact], names, "Moody's Corporation MCO")
+    assert named.member_names == ("MIS",)
+    assert problem(named, growth, "Moody's Corporation") is None
+    # A name of the company's own words names the company: "S&P" beside S&P
+    # Global's Ratings.
+    ratings = replace(fact, member="Ratings")
+    (kept,) = with_member_names(
+        [ratings],
+        {("Business Segment", "Ratings"): ("S&P", "S&P Global Ratings")},
+        "S&P Global Inc. SPGI",
+    )
+    assert kept.member_names == ("S&P Global Ratings",)
+    # A member's other names are its own axis's: a region of the same name
+    # is not named by them.
+    (region,) = with_member_names([replace(fact, axis="Geographical")], names, "")
+    assert region.member_names == ()

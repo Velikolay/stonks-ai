@@ -225,6 +225,14 @@ class Proposal:
     #: it ("Product", "Walmart U.S."); empty for the company's own figure.
     axis: str = ""
     member: str = ""
+    #: The member's other names, its labels as filed that the statements
+    #: renamed ("MIS" for Moody's Investors Service): a sentence that names
+    #: one names the segment (:func:`filings.kpis.segments.other_names`).
+    member_names: tuple[str, ...] = ()
+
+    def names(self) -> tuple[str, ...]:
+        """The member's name and its other names, the member first."""
+        return (self.member, *self.member_names) if self.member else ()
 
 
 #: A company's segment or region as its statements name it: (axis, member).

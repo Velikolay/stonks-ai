@@ -25,6 +25,13 @@ user relies on it.
 
 ## Procedure
 
+The company's statements come first: `STAGES=kpi` reads the statement
+tables as they stand, so refresh them (a plain `make refresh
+COMPANY_IDS=<id>`) after any statement or segment fix before working on
+its KPIs. A KPI that is wrong because its statement line is wrong (a
+margin, a bound line, an anchor that misses) is fixed in the statements,
+with fix-statements or fix-segments, not here.
+
 ```bash
 make documents-ingest COMPANY_IDS=<id>       # only when documents are missing
 make documents-extract COMPANY_IDS=<id>

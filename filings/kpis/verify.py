@@ -553,7 +553,14 @@ def objection(
         # sales of the Walmart U.S. segment"), and the rest is judged as a
         # company's subject would be. The segment is found before the
         # company's name is taken out, which may be part of it ("Walmart").
-        own = _without_segment(subject, proposal.member)
+        own = next(
+            (
+                found
+                for found in (_without_segment(subject, n) for n in proposal.names())
+                if found is not None
+            ),
+            None,
+        )
         if own is None:
             return f"not {proposal.member}: {why}"
         subject = own

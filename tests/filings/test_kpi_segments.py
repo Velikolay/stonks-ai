@@ -1,8 +1,9 @@
 """A company's segments, as the model may name them."""
 
-import asyncio
+import polars as pl
 
 from filings.kpis import segments
+from filings.refresh import published
 
 
 def test_the_vocabulary_drops_bookkeeping_and_lists_the_latest_first():
@@ -53,7 +54,57 @@ def test_the_vocabulary_is_capped():
 def test_the_switch_off_asks_for_the_companys_figures_alone(monkeypatch):
     monkeypatch.setenv("KPI_LLM_SEGMENTS", "0")
     assert not segments.enabled()
-    # No query is made: the connection is never touched.
-    assert asyncio.run(segments.segments_of(None, 15)) == []  # type: ignore[arg-type]
     monkeypatch.delenv("KPI_LLM_SEGMENTS")
     assert segments.enabled()
+
+
+def test_a_reporting_segment_carries_revenue_and_operating_income():
+    members = pl.DataFrame(
+        [
+            ("Business Segment", "AWS", 10, 2025, True),
+            # A product line: revenue, no operating income.
+            ("Product", "Online stores", 10, 2025, False),
+            # Operating income on a member of no cut of revenue.
+            ("Business Segment", "Corporate", 0, None, True),
+            # Not an axis a segment's figure is drawn on.
+            ("Customer", "Government", 3, 2025, True),
+        ],
+        schema=published.SEGMENT_MEMBERS,
+        orient="row",
+    )
+    assert segments._reporting(members) == [("Business Segment", "AWS", 2025, 10)]
+
+
+def test_line_names_are_the_last_step_of_a_path_without_its_short_name():
+    names = segments.line_names(
+        [
+            "International - MIS - Structured Finance (SFG)",
+            "Non-U.S. - MIS - Structured Finance",
+            "MIS - Americas",
+            "International - MIS - MIS Other",
+            "Eliminations",
+            "Corporate and other",
+            "Lending",
+            "AI",
+        ]
+    )
+    # One per name whatever its case, the longest first; bookkeeping, a
+    # path's "Other" and names of fewer than three letters left out.
+    assert names == ("Structured Finance", "Americas", "Lending")
+
+
+def test_other_names_are_the_labels_as_filed_the_statements_rename():
+    names = segments.other_names(
+        [
+            ("Business Segment", "MIS", "Moody's Investors Service"),
+            ("Business Segment", "MA", "Moody's Analytics"),
+            ("Business Segment", "Analytics", "Moody's Analytics"),
+            # Another case of the name is no other name, nor is one letter.
+            ("Geographical", "AMERICAS", "Americas"),
+            ("Geographical", "A", "Americas"),
+        ]
+    )
+    assert names == {
+        ("Business Segment", "Moody's Analytics"): ("Analytics", "MA"),
+        ("Business Segment", "Moody's Investors Service"): ("MIS",),
+    }

@@ -2111,3 +2111,79 @@ def test_a_calculated_quarter_every_print_contradicts_yields_to_the_print():
         ~pl.col("is_duplicate"), pl.col("kpi") == "revenue"
     )
     assert out.select("value", "source").rows() == [(Decimal(9_870_000_000), "table")]
+
+
+def _segment_dimension(
+    member, filed, name, axis="us-gaap:StatementBusinessSegmentsAxis"
+):
+    return {
+        "company_id": 1,
+        "statement": "Income Statement",
+        "normalized_label": "Revenue",
+        "axis": axis,
+        "member": member,
+        "member_label": filed,
+        "normalized_axis_label": "us-gaap:StatementBusinessSegmentsAxis",
+        "normalized_member_label": name,
+        "group_id": member,
+        "source": "override",
+        "overridden": True,
+    }
+
+
+def test_a_member_as_filed_reads_under_the_statements_name():
+    # Moody's: the filings label its segments MIS and MA, an override names
+    # them as the statements show them, and a mapping written on the release's
+    # row and the model's answers still say MIS.
+    mapping = {
+        "id": 4,
+        "company_id": 1,
+        "kpi": "free_cash_flow",
+        "row_pattern": "mis free cash flow",
+        "axis": "Business Segment",
+        "member": "MIS",
+        "weight": 1,
+    }
+    prose = [
+        {
+            **_guidance(1, "2025-10-21", None, None),
+            "kind": "actual",
+            "axis": "Business Segment",
+            "member": member,
+            "fiscal_quarter": 3,
+            "value": Decimal(value),
+        }
+        for member, value in [
+            ("MIS", 40),
+            ("Moody's Investors Service", 41),
+            # Shown under its own label on the statements: kept.
+            ("Other", 1),
+            # A label as filed that names two members: left alone.
+            ("Shared", 2),
+        ]
+    ]
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_cells=[
+            _cell(1, 10, "MIS free cash flow", "Q3 2025", 7, fiscal="Q3 2025")
+        ],
+        kpi_definitions=DEFINITIONS,
+        kpi_mappings=[*MAPPINGS, mapping],
+        kpi_prose_facts=prose,
+        dimension_normalization=[
+            _segment_dimension(
+                "mco:MoodysInvestorsServiceMember", "MIS", "Moody's Investors Service"
+            ),
+            _segment_dimension("mco:OtherMember", "Other", "Other"),
+            _segment_dimension("mco:AMember", "Shared", "Alpha"),
+            _segment_dimension("mco:BMember", "Shared", "Beta"),
+        ],
+    )
+    out = normalized.run(data).filter(pl.col("axis") == "Business Segment")
+    assert sorted(out["member"].unique().to_list()) == [
+        "Moody's Investors Service",
+        "Other",
+        "Shared",
+    ]
+    assert out.filter(pl.col("member") == "Moody's Investors Service").height == 3

@@ -101,7 +101,7 @@ from filings.kpis.proposals import (
     covered_kpis,
     same_slots,
 )
-from filings.kpis.segments import segments_of
+from filings.kpis.segments import CompanySegments, company_segments
 from filings.refresh.io import db
 from filings.scripts.kpi_propose import (
     calendar_of,
@@ -379,8 +379,13 @@ class Company:
     known: dict[tuple, Decimal]
     #: Per document URL, the guidance its forecast columns print.
     forecasts: dict[str, frozenset[tuple[str, int, Optional[int]]]]
-    #: The segments a figure may be stated for (:mod:`filings.kpis.segments`).
-    segments: tuple = ()
+    #: Its segments, line names and members' other names
+    #: (:func:`filings.kpis.segments.company_segments`).
+    known_segments: CompanySegments = CompanySegments()
+
+    @property
+    def segments(self) -> tuple:
+        return self.known_segments.segments
 
 
 class Loaded(NamedTuple):
@@ -417,7 +422,7 @@ async def company_of(conn: asyncpg.Connection, company_id: int) -> Company:
         await series_of(conn, company_id),
         await table_values(conn, company_id),
         await table_forecasts(conn, company_id),
-        tuple(await segments_of(conn, company_id)),
+        await company_segments(conn, company_id),
     )
 
 
@@ -545,6 +550,8 @@ async def run(args: argparse.Namespace) -> int:
                 forecast=item.forecast,
                 verify_ask=verify_ask,
                 segments=item.company.segments,
+                lines=item.company.known_segments.lines,
+                segment_names=item.company.known_segments.names,
             )
         return found, counts
 

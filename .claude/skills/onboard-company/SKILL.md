@@ -81,6 +81,23 @@ chart period by period with `16` and `make chart-audit TICKERS=<T>`
 
 ## Phase 4: Documents and KPIs
 
+Start this phase only when phases 2 and 3 hold. The KPIs are built on the
+statements: the KPI refresh reads the statement figures (revenue, margins,
+EPS, cash flow, and the anchors that check the documents' prints and set
+the scale of tables that print none), and `kpi-propose` shows the model the
+statements' segments and checks its figures against the KPI tables. KPIs
+built on statements that are still being fixed are built on the wrong
+figures, and proposals made before the segments are aligned name the wrong
+segments.
+
+If a statement or segment fix lands after this phase started:
+
+- refresh without `STAGES=` (`make refresh COMPANY_IDS=<id>` rebuilds the
+  statements, then the KPIs), and read `17` again;
+- if the fix changed a segment axis, a member or a member's name, re-run
+  `kpi-propose` for the company after asking the user, then review what it
+  proposed.
+
 ```bash
 make documents-ingest COMPANY_IDS=<id>     # SOURCES=edgar,mdna,xbrl,ir
 make documents-extract COMPANY_IDS=<id>
@@ -119,7 +136,8 @@ Stop and ask before:
   counts, adjusted variants). These decisions are the user's, and they go
   in the catalog for good;
 - a multi-hour model run, or a re-ingest with `--override` of companies
-  already done.
+  already done;
+- re-proposing a company's KPIs after a segment change (see Phase 4).
 
 ## Done
 

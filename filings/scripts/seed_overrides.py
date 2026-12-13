@@ -54,6 +54,7 @@ from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from filings.db import _to_async_url
 from filings.pg_schemas import qualified, reflect
+from filings.refresh.published import LINES, line_key
 from filings.splits.resolve import DELETE, PIN
 
 logger = logging.getLogger(__name__)
@@ -750,6 +751,17 @@ def validate(parsed: Dict[str, List[dict]], companies: Set[int]) -> List[str]:
             errors.extend(_concept_link_errors(rows, label))
     if "kpi_definitions" in parsed:
         catalog = {(r["company_id"], r["kpi"]) for r in parsed["kpi_definitions"]}
+        for row in parsed["kpi_definitions"]:
+            # A KPI is bound to a line the statements publish, by the
+            # statement and label that line is shown under.
+            statement, shown = row.get("statement"), row.get("statement_label")
+            if statement is not None and line_key(statement, shown) is None:
+                lines = "; ".join(f"{v.statement} / {v.label}" for v in LINES.values())
+                errors.append(
+                    f"{KPI_DEFINITIONS_CSV.name} row {row.get('_row')}: the "
+                    f"statements publish no line {shown!r} on {statement!r}. "
+                    f"They publish: {lines} (filings/refresh/published.py)"
+                )
         for name in ("kpi_mappings", "kpi_manual_facts"):
             label = TABLE_CHOICES[name][1].name
             for row in parsed.get(name, ()):

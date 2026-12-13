@@ -44,6 +44,11 @@ python -m filings.refresh --companies 7 --stages quarterly_financials --dump-dir
 python -c "import polars as pl; print(pl.read_parquet('backups/dump/7/quarterly_financials.q4_sources.parquet'))"
 ```
 
+A dump, or any refresh with `--stages` naming statement stages, rewrites
+those stages' tables and leaves the KPI tables on the old figures, since
+the KPI group runs after the statements and reads them. Finish with a
+plain `make refresh` (or `STAGES=kpi`) before reading KPIs or `17`.
+
 A code change takes effect on the next `make refresh`; there is nothing to
 install. Write the failing case as a unit test in
 [tests/filings/refresh/](../../../tests/filings/refresh/) first: those run without

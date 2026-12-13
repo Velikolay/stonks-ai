@@ -429,6 +429,21 @@ _LEGAL_FORMS = frozenset(
 )
 
 
+#: Words that join a name's parts or qualify a measure, and say nothing of
+#: what it names: "and", "ex" in "ex-TAC", "non" in "non-GAAP".
+_CONNECTORS = frozenset("of for in on to from with by vs ex non excluding".split())
+
+
+def _measure_words(spec: llm.KpiSpec) -> frozenset[str]:
+    """The words of the KPI's label that name what it measures: not a
+    neutral word, a connector or a legal form, and each plural also as its
+    singular. A line that shares one is the KPI's own line; "and" in both
+    names says nothing."""
+    words = set(re.findall(r"[a-z0-9&]+", spec.label.lower()))
+    words -= NEUTRAL | _CONNECTORS | _LEGAL_FORMS
+    return frozenset(words | {w[:-1] for w in words if w.endswith("s") and len(w) > 3})
+
+
 def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     """The company's name and the KPI's label: words that never make a part.
 
@@ -784,6 +799,7 @@ def part_of_kpi(
     spec: llm.KpiSpec,
     company: str,
     where: Setting = Setting(),
+    lines: Sequence[str] = (),
 ) -> Optional[str]:
     """Why the number is a part of the KPI, or None.
 
@@ -796,7 +812,7 @@ def part_of_kpi(
     billion: Mobility Revenue grew 38%").
     """
     words = _allowed_words(company, spec)
-    why = _part_in_sentence(proposal, spec, words)
+    why = _part_in_sentence(proposal, spec, words, lines)
     if why:
         return why
     word = _heading_part(where.heading, words)
@@ -811,7 +827,10 @@ def part_of_kpi(
 
 
 def _part_in_sentence(
-    proposal: llm.Proposal, spec: llm.KpiSpec, words: frozenset[str]
+    proposal: llm.Proposal,
+    spec: llm.KpiSpec,
+    words: frozenset[str],
+    lines: Sequence[str] = (),
 ) -> Optional[str]:
     if not spec.pattern:
         return None
@@ -829,6 +848,9 @@ def _part_in_sentence(
         word = _inserted_part(quote, nearest[1], words)
         if word:
             return f'a part of the KPI: "{quote[nearest[0]:nearest[1]]} {word}"'
+        line = _line_before(quote, nearest[0], lines, words, _measure_words(spec))
+        if line:
+            return f'a part of the KPI: "{line} {quote[nearest[0]:nearest[1]]}"'
         if spec.unit == "count":
             why = _product_count(quote, nearest, at, words)
             if why:
@@ -874,6 +896,40 @@ def _part_in_sentence(
         word = _qualifier(measure, start, words)
         if word:
             return f'a part of the KPI: "{word} {measure[start:end]}"'
+    return None
+
+
+def _line_before(
+    text: str,
+    start: int,
+    lines: Sequence[str],
+    allowed: frozenset[str],
+    own: frozenset[str] = frozenset(),
+) -> Optional[str]:
+    """A line of the company's statements named right before the mention at
+    ``start``: "Structured finance revenue was $161 million, up 66%".
+
+    The qualifier walk takes a plain lower-case word for the whole ("strong
+    revenue"); a line's name is a part whatever its case. A name whose words
+    are all the company's, the KPI's or neutral ("Financial Services" for
+    SoFi's financial services revenue per product) names the whole, and so
+    does one that shares a word of what the KPI measures (``own``,
+    :func:`_measure_words`): the KPI is that line's (Microsoft's "Search and news advertising ex-TAC" revenue
+    growth, its search revenue ex-TAC growth).
+    """
+    before = text[:start].rstrip(" -").replace("’", "'")
+    for name in lines:
+        if not before.lower().endswith(name.lower()):
+            continue
+        at = len(before) - len(name)
+        if at > 0 and (before[at - 1].isalnum() or before[at - 1] == "&"):
+            continue
+        words = [_bare(w) for w in re.findall(r"[\w&'.-]+", name)]
+        if all(w in allowed or w in NEUTRAL for w in words) or any(
+            w in own for w in words
+        ):
+            continue
+        return before[at:]
     return None
 
 
@@ -2295,8 +2351,12 @@ def problem(
     company: str,
     others: Sequence[llm.KpiSpec] = (),
     where: Setting = Setting(),
+    lines: Sequence[str] = (),
 ) -> Optional[str]:
-    """The first thing the sentence's words, or its setting, rule out, or None."""
+    """The first thing the sentence's words, or its setting, rule out, or None.
+
+    ``lines`` are the names of the lines the company's statements split by
+    (:func:`~filings.kpis.segments.line_names`)."""
     return (
         earlier_issue(proposal, spec)
         or growth_basis(proposal, spec, where)
@@ -2315,15 +2375,19 @@ def problem(
         or another_kpis(proposal, spec, others)
         or counts_something_else(proposal, spec)
         or (
-            segment_unnamed(proposal, where) or part_of_segment(proposal, spec, company)
+            segment_unnamed(proposal, where)
+            or part_of_segment(proposal, spec, company, lines)
             if proposal.member
-            else part_of_kpi(proposal, spec, company, where)
+            else part_of_kpi(proposal, spec, company, where, lines)
         )
     )
 
 
 def part_of_segment(
-    proposal: llm.Proposal, spec: llm.KpiSpec, company: str
+    proposal: llm.Proposal,
+    spec: llm.KpiSpec,
+    company: str,
+    lines: Sequence[str] = (),
 ) -> Optional[str]:
     """Why a segment's figure is a part of that segment's KPI, or None.
 
@@ -2334,12 +2398,12 @@ def part_of_segment(
     """
     # The member's tokens as the word lists hold them ("U.S." -> "u.s"),
     # and their pieces ("u", "s").
-    tokens = proposal.member.split()
-    member = {_bare(t) for t in tokens} | set(
-        re.findall(r"[a-z0-9&]+", proposal.member.lower())
+    names = " ".join(proposal.names())
+    member = {_bare(t) for t in names.split()} | set(
+        re.findall(r"[a-z0-9&]+", names.lower())
     )
     words = _allowed_words(company, spec) | frozenset(member)
-    return _part_in_sentence(proposal, spec, words)
+    return _part_in_sentence(proposal, spec, words, lines)
 
 
 def _words(text: str) -> list[str]:
@@ -2356,11 +2420,12 @@ def segment_unnamed(
     comparable sales grew 4.1%" names Walmart U.S.; a company-wide sentence
     the model filed under a segment names none.
     """
-    name = _words(proposal.member)
-    if not name:
+    names = [n for n in (_words(m) for m in proposal.names()) if n]
+    if not names:
         return None
     for text in (proposal.quote, where.heading, where.label, where.carry):
         words = _words(text)
-        if any(words[i : i + len(name)] == name for i in range(len(words))):
-            return None
+        for name in names:
+            if any(words[i : i + len(name)] == name for i in range(len(words))):
+                return None
     return f'the segment "{proposal.member}" is not named'

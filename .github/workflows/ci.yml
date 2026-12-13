@@ -11,8 +11,10 @@ jobs:
     services:
       # The database tests create and drop rag_db_test on this server with
       # the credentials docker-compose uses; migration 0001 needs pgvector.
+      # No older than the runner's pg_dump and pg_restore: a restore from a
+      # newer client sets transaction_timeout, which Postgres 16 refuses.
       postgres:
-        image: pgvector/pgvector:pg16
+        image: pgvector/pgvector:pg17
         env:
           POSTGRES_DB: rag_db
           POSTGRES_USER: rag_user
