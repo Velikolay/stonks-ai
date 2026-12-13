@@ -1947,7 +1947,16 @@ label names one member on the axis and is no member's name there
 label its segments MIS and MA, its mappings and the model's answers said
 so too, and each segment stood as two series beside "Moody's Investors
 Service" and "Moody's Analytics". A KPI that names its own product (Microsoft's Azure revenue
-growth) keeps that figure for the company under a segment heading. A
+growth) keeps that figure for the company under a segment heading, and a
+KPI named after a segment is the company's series: a figure the model
+files on that segment, by its name or another name ("MA Recurring Revenue
+Share", "MIS Rated Issuance Growth", Alphabet's Google Cloud backlog,
+SoFi's Technology Platform accounts), moves to the company
+(`on_own_segment` in [proposals.py](filings/kpis/proposals.py)), and the
+KPI refresh reads such a figure accepted on the segment before that rule
+on the company too (`on_own_segments` in
+[members.py](filings/refresh/stages/kpis/members.py)), so one measure is
+not two series of the same figures. A
 segment fact must have its segment named in the sentence, heading,
 paragraph label or parent bullet (`segment_unnamed` in
 [clauses.py](filings/kpis/clauses.py)), the verifier's subject must name

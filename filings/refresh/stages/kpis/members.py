@@ -16,6 +16,8 @@ label under that name (:func:`...published.member_renames`).
 
 from __future__ import annotations
 
+import re
+
 import polars as pl
 
 from ...inputs import CompanyData
@@ -49,3 +51,67 @@ def on_statement_names(rows: pl.DataFrame, names: pl.DataFrame) -> pl.DataFrame:
 
 
 _SEP = "\x1f"
+
+
+def _words(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9&]+", text.casefold().replace("’", "'"))
+
+
+def _names(label: str, name: str) -> bool:
+    """The label names ``name``, word for word, as
+    :func:`filings.kpis.proposals.on_own_segment` reads it."""
+    words, wanted = _words(label), _words(name)
+    n = len(wanted)
+    return bool(wanted) and any(
+        words[i : i + n] == wanted for i in range(len(words) - n + 1)
+    )
+
+
+def on_own_segments(rows: pl.DataFrame, data: CompanyData) -> pl.DataFrame:
+    """``rows`` with a segment's figure of a KPI named after that segment
+    on the company.
+
+    A KPI that is one segment's measure ("MA Recurring Revenue Share",
+    "MIS Rated Issuance Growth") is the company's series. The model filed
+    its figures on the segment as often as on the company, and the facts it
+    filed on the segment were accepted before the extractor moved them
+    (:func:`filings.kpis.proposals.on_own_segment`): the tables read them
+    on the company, where the first print of a period wins as for any
+    other. A member's names are its statements' label and its labels as
+    filed (MA for Moody's Analytics). Runs on members already under the
+    statements' names (:func:`on_statement_names`).
+    """
+    if rows.is_empty() or "member" not in rows.columns:
+        return rows
+    defs = (
+        data.table("kpi_definitions")
+        .filter(pl.col("company_id").is_in([0, data.company_id]))
+        .sort("company_id", descending=True)
+        .unique(subset=["kpi"], keep="first")
+    )
+    labels = dict(defs.select("kpi", "label").iter_rows())
+    filed: dict[tuple[str, str], list[str]] = {}
+    for axis, member, name in statement_names(data).iter_rows():
+        filed.setdefault((axis, name), []).append(member)
+    moved = [
+        f"{kpi}{_SEP}{axis}{_SEP}{member}"
+        for kpi, axis, member in rows.filter(pl.col("member").fill_null("") != "")
+        .select("kpi", pl.col("axis").fill_null(""), "member")
+        .unique()
+        .iter_rows()
+        if any(
+            _names(labels.get(kpi) or "", n)
+            for n in [member, *filed.get((axis, member), ())]
+        )
+    ]
+    if not moved:
+        return rows
+    key = pl.concat_str(
+        [pl.col("kpi"), pl.col("axis").fill_null(""), pl.col("member").fill_null("")],
+        separator=_SEP,
+    )
+    own = key.is_in(moved)
+    return rows.with_columns(
+        pl.when(own).then(pl.lit("")).otherwise(pl.col("axis")).alias("axis"),
+        pl.when(own).then(pl.lit("")).otherwise(pl.col("member")).alias("member"),
+    )

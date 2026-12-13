@@ -2402,3 +2402,32 @@ def test_a_segment_named_by_its_label_as_filed_is_named():
     # is not named by them.
     (region,) = with_member_names([replace(fact, axis="Geographical")], names, "")
     assert region.member_names == ()
+
+
+def test_a_kpi_named_after_a_segment_keeps_its_figures_on_the_company():
+    from filings.kpis.proposals import on_own_segment
+
+    share = llm.KpiSpec(
+        "ma_recurring_revenue_share", "MA Recurring Revenue Share", "percent", "rate"
+    )
+    growth = llm.KpiSpec("revenue_growth", "Revenue Growth", "percent", "rate")
+    fact = replace(
+        _fact("Recurring revenue comprised 95% of total MA revenue.", "95", "units"),
+        kpi="ma_recurring_revenue_share",
+        axis="Business Segment",
+        member="Moody's Analytics",
+        member_names=("MA",),
+    )
+    by_kpi = {s.kpi: s for s in (share, growth)}
+    (moved,) = on_own_segment([fact], by_kpi)
+    assert (moved.axis, moved.member, moved.member_names) == ("", "", ())
+    # Another segment's figure of it, and the segment's figure of a KPI
+    # that names no segment, stay where the model put them.
+    other = replace(fact, member="Moody's Investors Service", member_names=("MIS",))
+    revenue = replace(fact, kpi="revenue_growth")
+    assert on_own_segment([other, revenue], by_kpi) == [other, revenue]
+    # A word of a name is not the name: "Revenue Share" does not name a
+    # segment called "Revenue".
+    assert on_own_segment(
+        [replace(fact, member="Recurring Revenue Fund", member_names=())], by_kpi
+    )[0].member

@@ -620,6 +620,39 @@ def with_member_names(
     return out
 
 
+def _names_in(label: str, name: str) -> bool:
+    """The label names ``name``, word for word: "MA Recurring Revenue Share"
+    names MA, "Technology Platform Total Accounts" the Technology Platform."""
+    words = re.findall(r"[a-z0-9&]+", label.casefold().replace("’", "'"))
+    wanted = re.findall(r"[a-z0-9&]+", name.casefold().replace("’", "'"))
+    n = len(wanted)
+    return bool(wanted) and any(
+        words[i : i + n] == wanted for i in range(len(words) - n + 1)
+    )
+
+
+def on_own_segment(
+    proposals: Sequence[llm.Proposal], by_kpi: Mapping[str, llm.KpiSpec]
+) -> list[llm.Proposal]:
+    """A segment's figure of a KPI named after that segment, as the company's.
+
+    A KPI that is one segment's measure ("MA Recurring Revenue Share",
+    "MIS Rated Issuance Growth", SoFi's "Technology Platform Total
+    Accounts") is the company's series: a sentence under the segment's
+    heading states it, and the model filed it on the segment as often as on
+    the company, so Moody's recurring revenue share stood as two series of
+    the same figures. Its names include the other names
+    (:func:`with_member_names`), so "MA" names Moody's Analytics.
+    """
+    out = []
+    for p in proposals:
+        spec = by_kpi.get(p.kpi)
+        if p.member and spec and any(_names_in(spec.label, n) for n in p.names()):
+            p = replace(p, axis="", member="", member_names=())
+        out.append(p)
+    return out
+
+
 def in_years(specs: Sequence[llm.KpiSpec], year: int) -> list[llm.KpiSpec]:
     """The KPIs a document that reports on fiscal ``year`` is asked about.
 
@@ -726,6 +759,7 @@ def candidates(
     printed_as = printed_names(full_text, aliases)
     names = " ".join([company, *aliases, *printed_as])
     proposals = with_member_names(proposals, segment_names or {}, names)
+    proposals = on_own_segment(proposals, by_kpi)
     text_sentences: Optional[list[str]] = None
     out = []
     for p in proposals:

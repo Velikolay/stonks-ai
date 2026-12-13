@@ -2187,3 +2187,49 @@ def test_a_member_as_filed_reads_under_the_statements_name():
         "Shared",
     ]
     assert out.filter(pl.col("member") == "Moody's Investors Service").height == 3
+
+
+def test_a_kpi_named_after_a_segment_reads_its_segment_facts_on_the_company():
+    from filings.refresh.stages.kpis.facts import accepted_facts
+
+    # Moody's "MIS Rated Issuance Growth": accepted on the segment, by its
+    # filed name or the statements' one, before the extractor moved such
+    # figures to the company.
+    definition = {
+        "company_id": 1,
+        "kpi": "free_cash_flow",
+        "label": "MIS Free Cash Flow",
+        "category": "non_gaap",
+        "unit": "usd",
+        "aggregation": "flow",
+    }
+    prose = [
+        {**_guidance(i, "2025-10-21", None, None), "axis": axis, "member": member}
+        for i, (axis, member) in enumerate(
+            [
+                ("Business Segment", "MIS"),
+                ("Business Segment", "Moody's Investors Service"),
+                ("Business Segment", "Other"),
+                ("", ""),
+            ],
+            start=1,
+        )
+    ]
+    data = company(
+        filings=CALENDAR_FILINGS,
+        kpi_definitions=[*DEFINITIONS, definition],
+        kpi_prose_facts=prose,
+        dimension_normalization=[
+            _segment_dimension(
+                "mco:MoodysInvestorsServiceMember", "MIS", "Moody's Investors Service"
+            ),
+            _segment_dimension("mco:OtherMember", "Other", "Other"),
+        ],
+    )
+    out = accepted_facts(data).sort("id")
+    assert list(zip(out["axis"], out["member"])) == [
+        ("", ""),
+        ("", ""),
+        ("Business Segment", "Other"),
+        ("", ""),
+    ]
