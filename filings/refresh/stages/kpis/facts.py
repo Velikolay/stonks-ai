@@ -12,16 +12,19 @@ from __future__ import annotations
 import polars as pl
 
 from ...inputs import CompanyData
+from .members import on_statement_names, statement_names
 
 
 def accepted_facts(data: CompanyData) -> pl.DataFrame:
     """The company's accepted prose facts and its manual facts, as one frame.
 
     A manual fact's id is negated, so it never meets a prose fact's id in
-    the ids the stages derive from them.
+    the ids the stages derive from them. A member is read under the
+    statements' name (:mod:`.members`).
     """
     prose = data.table("kpi_prose_facts")
     manual = data.table("kpi_manual_facts").with_columns(-pl.col("id"))
-    return pl.concat([prose, manual.select(prose.columns)]).filter(
+    facts = pl.concat([prose, manual.select(prose.columns)]).filter(
         pl.col("company_id") == data.company_id
     )
+    return on_statement_names(facts, statement_names(data))

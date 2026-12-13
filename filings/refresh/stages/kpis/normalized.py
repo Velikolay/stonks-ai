@@ -47,6 +47,7 @@ from ...io.schemas import KPI_FACTS_NORMALIZED
 from ...rules.ids import abs_hash_expr
 from .calendar import calendar_of, resolve
 from .facts import accepted_facts
+from .members import on_statement_names, statement_names
 from .statements import AGREES, SOURCE_RANK, statement_rows
 
 #: Document types in the order a tie on date is broken.
@@ -279,6 +280,9 @@ def table_rows(
             "_column_kind": pl.String,
         },
     )
+    # A mapping written on the release's own name for a member reads it
+    # under the statements' name (.members).
+    by_id = on_statement_names(by_id, statement_names(data))
     candidates = facts.join(
         key_map,
         on=["row_label", "row_path", "table_title", "document_type"],
