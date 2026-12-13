@@ -1413,7 +1413,7 @@ https://www.sec.gov/Archives/edgar/data/1141391/000119312511022578/dex991.htm,ef
 https://www.sec.gov/Archives/edgar/data/1046179/000104617923000014/a3q23e_withguidancexfinal.htm,eps_diluted,actual,2023,Q3,8.14,,,,diluted earnings per share of NT$8.14
 https://www.sec.gov/Archives/edgar/data/1046179/000104617923000014/a3q23e_withguidancexfinal.htm,eps_diluted,actual,2023,Q3,1.29,,,1,(US$1.29 per ADR unit)
 https://www.sec.gov/Archives/edgar/data/1046179/000104617923000014/a3q23e_withguidancexfinal.htm,revenue_growth,actual,2023,Q3,-10.8,,,,"Year-over-year, third quarter revenue decreased 10.8%"
-https://www.sec.gov/Archives/edgar/data/1046179/000104617923000014/a3q23e_withguidancexfinal.htm,revenue_growth,actual,2023,Q3,-14.6,,,1,"In US dollars, third quarter revenue was $17.28 billion, which decreased 14.6% year-over-year"
+https://www.sec.gov/Archives/edgar/data/1046179/000104617923000014/a3q23e_withguidancexfinal.htm,revenue_usd_growth,actual,2023,Q3,-14.6,,,,"In US dollars, third quarter revenue was $17.28 billion, which decreased 14.6% year-over-year"
 https://www.sec.gov/Archives/edgar/data/1046179/000104617923000014/a3q23e_withguidancexfinal.htm,gross_margin,actual,2023,Q3,54.3,,,,Gross margin for the quarter was 54.3%
 https://www.sec.gov/Archives/edgar/data/1046179/000104617923000014/a3q23e_withguidancexfinal.htm,gross_margin,guidance,2023,Q4,,51.5,53.5,,Gross profit margin is expected to be between 51.5% and 53.5%
 https://www.sec.gov/Archives/edgar/data/1045810/000104581026000088/q3fy27cfocommentary.htm,revenue_growth,actual,2027,Q3,103,,,,"Revenue for the third quarter was a record $115.8 billion, up 103% from a year ago"
@@ -1796,10 +1796,10 @@ https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earnin
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_revenue,actual,2025,Q3,949600000,,,1,increasing 44% from the prior-year period of $949.6 million
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,revenue_growth,actual,2026,Q3,44,,,,record GAAP net revenue of $1.4 billion increased 44% relative to the prior-year period's $961.6 million
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_revenue,guidance,2026,FY,5040000000,,,,Management now expects to deliver adjusted net revenue of approximately $5.04 billion
-https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,revenue_growth,guidance,2026,FY,40,,,1,which implies approximately 40% annual adjusted net revenue growth year-over-year
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_revenue_growth,guidance,2026,FY,40,,,,which implies approximately 40% annual adjusted net revenue growth year-over-year
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,eps_diluted,guidance,2026,FY,0.61,,,1,$840.0 million of net income and $0.61 of EPS
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_revenue,guidance,2027,FY,6400000000,,,,"in 2027, management expects to deliver adjusted net revenue of approximately $6.4 billion"
-https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,revenue_growth,guidance,2027,FY,27,,,1,which implies approximately 27% annual adjusted net revenue growth year-over-year
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_revenue_growth,guidance,2027,FY,27,,,,which implies approximately 27% annual adjusted net revenue growth year-over-year
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,eps_diluted,guidance,2027,FY,0.90,,,1,$1.28 billion of net income and $0.90 of EPS
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,adjusted_ebitda_margin,actual,2026,Q3,34,,,,This represents an adjusted EBITDA margin of 34%
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,eps_diluted,actual,2026,Q3,0.18,,,,diluted earnings per share reached $0.18
@@ -1817,8 +1817,8 @@ https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earning
 https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,net_interest_margin,actual,2023,Q3,5.99,,,1,decreased from 5.99% in the year ago quarter
 https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,non_gaap_revenue,guidance,2024,FY,,2535000000,2550000000,,management now expects to deliver adjusted net revenue of $2.535 to $2.550 billion
 https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,non_gaap_revenue,guidance,2024,FY,,2430000000,2470000000,1,the prior guidance range of $2.43 to $2.47 billion
-https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,revenue_growth,guidance,2024,FY,,22,23,1,This implies 22 to 23% annual growth versus 17 to 19% previously
-https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,revenue_growth,guidance,2024,FY,,17,19,1,versus 17 to 19% previously
+https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,non_gaap_revenue_growth,guidance,2024,FY,,22,23,,This implies 22 to 23% annual growth versus 17 to 19% previously
+https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,non_gaap_revenue_growth,guidance,2024,FY,,17,19,1,versus 17 to 19% previously
 https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,adjusted_ebitda_margin,guidance,2024,FY,25,,,,This represents a 25% adjusted EBITDA margin
 https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,eps_diluted,guidance,2024,FY,,0.11,0.12,,GAAP EPS of $0.11 to $0.12
 https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,eps_diluted,guidance,2024,FY,,0.09,0.10,1,above prior guidance of $0.09 to $0.10
@@ -2184,7 +2184,7 @@ https://www.sec.gov/Archives/edgar/data/1318605/000119312511208287/dex991.htm,em
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000451/a2q26e_withguidancexfinal.htm,eps_diluted,actual,2026,Q2,27.25,,,,diluted earnings per share of NT$27.25
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000451/a2q26e_withguidancexfinal.htm,eps_diluted,actual,2026,Q2,4.31,,,1,NT$27.25 (US$4.31 per ADR unit)
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000451/a2q26e_withguidancexfinal.htm,revenue_growth,actual,2026,Q2,36.0,,,,"Year-over-year, second quarter revenue increased 36.0%"
-https://www.sec.gov/Archives/edgar/data/1046179/000104617926000451/a2q26e_withguidancexfinal.htm,revenue_growth,actual,2026,Q2,33.7,,,1,"In US dollars, second quarter revenue was $40.20 billion, which increased 33.7% year-over-year"
+https://www.sec.gov/Archives/edgar/data/1046179/000104617926000451/a2q26e_withguidancexfinal.htm,revenue_usd_growth,actual,2026,Q2,33.7,,,,"In US dollars, second quarter revenue was $40.20 billion, which increased 33.7% year-over-year"
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000451/a2q26e_withguidancexfinal.htm,gross_margin,actual,2026,Q2,67.7,,,,Gross margin for the quarter was 67.7%
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000451/a2q26e_withguidancexfinal.htm,gross_margin,guidance,2026,Q3,,65,67,,Gross profit margin is expected to be between 65% and 67%
 https://www.sec.gov/Archives/edgar/data/789019/000119312511193631/dex991.htm,revenue_growth,actual,2011,Q4,8,,,,record fourth-quarter revenue of $17.37 billion ... an 8% increase from the same period of the prior year
@@ -2289,7 +2289,7 @@ https://s22.q4cdn.com/959853165/files/doc_financials/2022/q2/FINAL-Q2-22-Shareho
 https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,revenue_growth,actual,2022,Q2,57,,,1,GAAP Net Revenue of $363 Million Up 57%
 https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,non_gaap_revenue,actual,2022,Q2,356100000,,,,Second quarter adjusted net revenue of $356.1 million was up 50%
 https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,non_gaap_revenue,actual,2021,Q2,237200000,,,1,from the same prior-year period's $237.2 million
-https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,revenue_growth,actual,2022,Q2,50,,,1,adjusted net revenue of $356.1 million was up 50%
+https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,non_gaap_revenue_growth,actual,2022,Q2,50,,,,adjusted net revenue of $356.1 million was up 50%
 https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,non_gaap_revenue,guidance,2022,H2,,830000000,835000000,,"expected adjusted net revenue of $830 million to $835 million, up 49% to 50% year-over-year"
 https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,non_gaap_revenue,guidance,2022,FY,,1508000000,1513000000,,full-year 2022 adjusted net revenue of $1.508-1.513 billion
 https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,non_gaap_revenue,guidance,2022,FY,,1505000000,1510000000,1,(up from $1.505-1.510 billion previously)
@@ -3346,7 +3346,7 @@ https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earning
 https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earningsrelease.htm,revenue_growth,actual,2021,Q2,101,,,,Total GAAP net revenue of $231.3 million in the second quarter of 2021 was up 101%
 https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earningsrelease.htm,non_gaap_revenue,actual,2021,Q2,237200000,,,,"On an adjusted basis, net revenue for the second quarter of 2021 was $237.2 million"
 https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earningsrelease.htm,non_gaap_revenue,actual,2020,Q2,136300000,,,1,74% higher than last year's second quarter total of $136.3 million
-https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earningsrelease.htm,revenue_growth,actual,2021,Q2,74,,,1,a record high and 74% higher than last year's second quarter total of $136.3 million
+https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earningsrelease.htm,non_gaap_revenue_growth,actual,2021,Q2,74,,,,a record high and 74% higher than last year's second quarter total of $136.3 million
 https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earningsrelease.htm,net_income,actual,2021,Q2,-165300000,,,,SoFi recorded a $165.3 million net loss for the second quarter of 2021
 https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earningsrelease.htm,net_income,actual,2020,Q2,7800000,,,1,compared to net income of $7.8 million in last year's second quarter
 https://www.sec.gov/Archives/edgar/data/1818874/000181887421000028/q22021earningsrelease.htm,adjusted_ebitda,actual,2021,Q2,11200000,,,,Second quarter adjusted EBITDA of $11.2 million was positive for the fourth consecutive quarter
@@ -3714,7 +3714,7 @@ https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withgu
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm,net_income,actual,2026,Q3,763060000000,,,,"net income of NT$763.06 billion, and diluted earnings per share of NT$29.43"
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm,eps_diluted,actual,2026,Q3,29.43,,,,diluted earnings per share of NT$29.43 (US$4.60 per ADR unit) for the third quarter
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm,revenue_growth,actual,2026,Q3,50.9,,,,"Year-over-year, third quarter revenue increased 50.9%"
-https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm,revenue_growth,actual,2026,Q3,41.2,,,1,"In US dollars, third quarter revenue was $46.72 billion, which increased 41.2% year-over-year"
+https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm,revenue_usd_growth,actual,2026,Q3,41.2,,,,"In US dollars, third quarter revenue was $46.72 billion, which increased 41.2% year-over-year"
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm,gross_margin,actual,2026,Q3,66.4,,,,"Gross margin for the quarter was 66.4%, operating margin was 58.7%"
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm,operating_margin,actual,2026,Q3,58.7,,,,"Gross margin for the quarter was 66.4%, operating margin was 58.7%"
 https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm,gross_margin,guidance,2026,Q4,,65,67,,Gross profit margin is expected to be between 65% and 67%;
@@ -5027,7 +5027,7 @@ https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withgu
 https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withguidancexfinal.htm,eps_diluted,actual,2025,Q1,13.94,,,,diluted earnings per share of NT$13.94 (US$2.12 per ADR unit) for the first quarter ended March 31
 https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withguidancexfinal.htm,eps_diluted,actual,2025,Q1,2.12,,,1,diluted earnings per share of NT$13.94 (US$2.12 per ADR unit) for the first quarter ended March 31
 https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withguidancexfinal.htm,revenue_growth,actual,2025,Q1,41.6,,,,"Year-over-year, first quarter revenue increased 41.6%"
-https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withguidancexfinal.htm,revenue_growth,actual,2025,Q1,35.3,,,1,"In US dollars, first quarter revenue was $25.53 billion, which increased 35.3% year-over-year"
+https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withguidancexfinal.htm,revenue_usd_growth,actual,2025,Q1,35.3,,,,"In US dollars, first quarter revenue was $25.53 billion, which increased 35.3% year-over-year"
 https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withguidancexfinal.htm,gross_margin,actual,2025,Q1,58.8,,,,"Gross margin for the quarter was 58.8%, operating margin was 48.5%, and net profit margin was 43.1%."
 https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withguidancexfinal.htm,operating_margin,actual,2025,Q1,48.5,,,,"Gross margin for the quarter was 58.8%, operating margin was 48.5%, and net profit margin was 43.1%."
 https://www.sec.gov/Archives/edgar/data/1046179/000104617925000035/a1q25e_withguidancexfinal.htm,gross_margin,guidance,2025,Q2,,57,59,,Gross profit margin is expected to be between 57% and 59%
@@ -5056,7 +5056,7 @@ https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earnin
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,revenue_growth,actual,2025,Q1,20,,,,GAAP net revenue of $771.8 million increased 20% relative to the prior-year period's $645.0 million
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,revenue,actual,2024,Q1,645000000,,,1,GAAP net revenue of $771.8 million increased 20% relative to the prior-year period's $645.0 million
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,non_gaap_revenue,actual,2025,Q1,770700000,,,,Record adjusted net revenue of $770.7 million grew 33% from the corresponding prior-year period
-https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,revenue_growth,actual,2025,Q1,33,,,1,Record adjusted net revenue of $770.7 million grew 33% from the corresponding prior-year period
+https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,non_gaap_revenue_growth,actual,2025,Q1,33,,,,Record adjusted net revenue of $770.7 million grew 33% from the corresponding prior-year period
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,non_gaap_revenue,actual,2024,Q1,580600000,,,1,net revenue of $770.7 million grew 33% from the corresponding prior-year period of $580.6 million
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,net_income,actual,2025,Q1,71100000,,,,GAAP net income reached $71.1 million and diluted earnings per share reached $0.06.
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,eps_diluted,actual,2025,Q1,0.06,,,,GAAP net income reached $71.1 million and diluted earnings per share reached $0.06.
@@ -5071,7 +5071,7 @@ https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earnin
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,total_products,actual,2025,Q1,15900000,,,,"The company recorded 1.2 million new products, up 35% from the prior year to 15.9 million products."
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,total_products,actual,2024,Q1,11800000,,,1,"bringing total products to over 15.9 million, up 35% from 11.8 million at the same prior year period"
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,non_gaap_revenue,guidance,2025,FY,,3235000000,3310000000,,management now expects to deliver adjusted net revenue of $3.235 to $3.310 billion
-https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,revenue_growth,guidance,2025,FY,,24,27,1,This implies 24% to 27% annual growth versus 23% to 26% in our prior guidance.
+https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,non_gaap_revenue_growth,guidance,2025,FY,,24,27,,This implies 24% to 27% annual growth versus 23% to 26% in our prior guidance.
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,adjusted_ebitda,guidance,2025,FY,,875000000,895000000,,"Management expects adjusted EBITDA of $875 to $895 million, above prior guidance"
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,net_income,guidance,2025,FY,,320000000,330000000,,"SoFi expects GAAP net income of $320 to $330 million, above prior guidance of $285 to $305 million"
 https://www.sec.gov/Archives/edgar/data/1818874/000181887425000068/a2025q1earningsrelease.htm,eps_diluted,guidance,2025,FY,,0.27,0.28,,SoFi expects GAAP EPS of $0.27 to $0.28 cents per share
@@ -5541,9 +5541,7 @@ https://www.sec.gov/Archives/edgar/data/937966/000093796622000019/pressreleasequ
 https://www.sec.gov/Archives/edgar/data/937966/000093796622000019/pressreleasequarterlyresul.htm,euv_bookings,actual,2022,Q2,5400000000,,,,including €5.4 billion from 0.33 NA and 0.55 NA EUV systems
 https://www.sec.gov/Archives/edgar/data/937966/000093796620000003/pressreleasequarterlyresul.htm,net_bookings,actual,2019,Q4,2400000000,,,,Q4 net bookings of €2.4 billion
 https://www.sec.gov/Archives/edgar/data/937966/000093796620000003/pressreleasequarterlyresul.htm,euv_bookings,actual,2019,FY,6200000000,,,,We recorded an order intake for EUV of €6.2 billion during the year
-https://www.sec.gov/Archives/edgar/data/937966/000093796620000003/pressreleasequarterlyresul.htm,euv_systems_sold,actual,2019,Q4,8,,,1,We shipped eight EUV systems in the fourth quarter
 https://www.sec.gov/Archives/edgar/data/937966/000093796617000017/pressreleasequarterlyresul.htm,systems_backlog,actual,2017,Q3,5700000000,,,,supported by our strong backlog of 5.7 billion euros
-https://www.sec.gov/Archives/edgar/data/937966/000093796617000017/pressreleasequarterlyresul.htm,euv_systems_sold,actual,2017,Q3,3,,,1,We shipped three NXE:3400B systems in Q3
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,fee_based_revenue,actual,2026,Q3,570600000,,,,total fee-based revenue reached $570.6 million
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,origination_volume,actual,2026,Q3,16900000000,,,,record origination volume of $16.9 billion
 https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,loan_platform_business_volume,actual,2026,Q3,3800000000,,,,$3.8 billion of loans originated on behalf of third parties
@@ -7600,3 +7598,6 @@ https://www.sec.gov/Archives/edgar/data/104169/000010416913000016/earningsreleas
 https://www.sec.gov/Archives/edgar/data/104169/000010416918000103/earningsrelease-10312018.htm,customer_count,actual,2019,Q3,265000000,,,1,"Each week, nearly 265 million customers and members visit"
 https://www.sec.gov/Archives/edgar/data/104169/000010416921000022/earningsreleasefy21q4.htm,customer_count,actual,2021,Q4,230000000,,,1,"Each week, nearly 230 million customers and members visit"
 https://www.sec.gov/Archives/edgar/data/104169/000010416924000131/earningsreleasefy25q2.htm,customer_count,actual,2025,Q2,255000000,,,1,"Each week, approximately 255 million customers and members visit"
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000065/a2026q3earningsrelease.htm,non_gaap_revenue_growth,actual,2026,Q3,44,,,,Adjusted Net Revenue up 44% to a record $1.4 billion
+https://www.sec.gov/Archives/edgar/data/1818874/000181887424000229/q32024earningsrelease.htm,non_gaap_revenue_growth,actual,2024,Q3,30,,,,Third quarter record adjusted net revenue of $689.4 million grew 30%
+https://www.sec.gov/Archives/edgar/data/1818874/000181887422000180/q22022earningsrelease.htm,non_gaap_revenue_growth,guidance,2022,H2,,49,50,1,"expected adjusted net revenue of $830 million to $835 million, up 49% to 50% year-over-year"
