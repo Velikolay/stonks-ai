@@ -10,9 +10,8 @@ Service" and "Moody's Analytics", relabelled from the filings' MIS and MA,
 and its KPI series stood under both names.
 
 A KPI member that is a statement member's label as filed takes that
-member's normalized label, on the same axis. Only where the label as filed
-names one normalized label on the axis, and is not itself a normalized
-label there: a member still shown under its own label keeps it.
+member's normalized label, on the same axis, where the statements show the
+label under that name (:func:`...published.member_renames`).
 """
 
 from __future__ import annotations
@@ -23,20 +22,10 @@ from ...inputs import CompanyData
 
 
 def statement_names(data: CompanyData) -> pl.DataFrame:
-    """(axis, member as filed) -> the statements' label, where unambiguous,
-    from the labels the statements publish
-    (:func:`...published.member_labels`)."""
-    dims = data.table("member_labels").select(
-        "axis",
-        pl.col("filed_label").alias("member"),
-        pl.col("member").alias("_name"),
-    )
-    shown = dims.select("axis", pl.col("_name").alias("member")).unique()
-    return (
-        dims.filter(pl.col("member") != pl.col("_name"))
-        .filter(pl.col("_name").n_unique().over("axis", "member") == 1)
-        .join(shown, on=["axis", "member"], how="anti")
-        .unique(["axis", "member"])
+    """(axis, member as filed) -> the statements' label, as ``member`` and
+    ``_name``."""
+    return data.table("member_renames").select(
+        "axis", pl.col("filed_label").alias("member"), pl.col("member").alias("_name")
     )
 
 

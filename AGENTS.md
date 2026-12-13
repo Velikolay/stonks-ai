@@ -29,7 +29,7 @@ flowchart TD
     docsrc["EDGAR exhibits, MD&A, company facts, IR sites"] --> docs["source_documents + document_cells"]
     docs -->|"Q4 EPS a 10-K tagged"| p6
     docs --> kpi["KPI group: kpi_facts_normalized, quarterly/yearly_kpis, kpi_guidance"]
-    p4 --> pub["published frames: standard_lines, segment_members, member_labels"]
+    p4 --> pub["published frames: standard_lines, segment_members, member_renames"]
     p6 --> pub
     p7 --> pub
     pub --> kpi
@@ -356,8 +356,11 @@ stored nowhere:
 - `segment_members`: each axis and member the yearly statements split a
   line by, its rows and last year of revenue, and whether operating income
   is reported on it.
-- `member_labels`: each member's labels as filed, on the axis the
-  statements show it on.
+- `member_renames`: each label as filed that the statements show under
+  another name, on the axis they show the member on, where it names one
+  member there and is no member's own name (Moody's MIS and MA). The KPI
+  refresh renames a member by it, and the extractor reads the same rows as
+  a segment's other names.
 
 A KPI stage declares a frame by name in `Stage.reads` and reads it with
 `data.table(name)`; the pipeline loads the tables it is built from, so
@@ -1892,7 +1895,7 @@ series. A KPI member that is a statement member's label as filed, which
 a dimension override renamed, reads under the statements' name, where that
 label names one member on the axis and is no member's name there
 ([members.py](filings/refresh/stages/kpis/members.py), from the published
-`member_labels`): Moody's filings
+`member_renames`): Moody's filings
 label its segments MIS and MA, its mappings and the model's answers said
 so too, and each segment stood as two series beside "Moody's Investors
 Service" and "Moody's Analytics". A KPI that names its own product (Microsoft's Azure revenue
@@ -1903,7 +1906,7 @@ paragraph label or parent bullet (`segment_unnamed` in
 it, and the company-series checks (`off_anchor`, the table drops) do not
 apply to it. A label as filed that the statements renamed names the
 segment too, where it names that one member and is not the company's
-own name (`member_names_of` in [segments.py](filings/kpis/segments.py),
+own name (`other_names` in [segments.py](filings/kpis/segments.py),
 `with_member_names` in [proposals.py](filings/kpis/proposals.py)):
 Moody's releases print "MIS" and "MA", and without it the next run would
 have dropped 400 of its accepted segment facts as not named; Amazon's

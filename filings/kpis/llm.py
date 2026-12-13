@@ -227,7 +227,7 @@ class Proposal:
     member: str = ""
     #: The member's other names, its labels as filed that the statements
     #: renamed ("MIS" for Moody's Investors Service): a sentence that names
-    #: one names the segment (:func:`filings.kpis.segments.member_names_of`).
+    #: one names the segment (:func:`filings.kpis.segments.other_names`).
     member_names: tuple[str, ...] = ()
 
     def names(self) -> tuple[str, ...]:

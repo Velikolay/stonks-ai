@@ -9,7 +9,8 @@ three frames with fixed columns:
 - :func:`standard_lines`: six lines by key and period, as first printed.
 - :func:`segment_members`: the members the yearly statements split a line
   by, with what each carries.
-- :func:`member_labels`: each member's labels as filed.
+- :func:`member_renames`: the labels as filed that the statements show
+  under another name ("MIS" for Moody's Investors Service).
 
 Each is a function of the statement tables and nothing else, so what a
 column of ``quarterly_financials`` means is known in this module only. A
@@ -48,13 +49,14 @@ comparative, is marked ``reprint``.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Callable, Optional
+from typing import Callable, Optional, Sequence
 
 import asyncpg
 import polars as pl
 
 from .io import db
 from .io.schemas import DECIMAL, TABLES
+from .rules import ordering
 from .rules.facts import display_axis
 from .stages.quarterly.restatement import OVERSHOOT
 
@@ -117,8 +119,9 @@ SEGMENT_MEMBERS = pl.Schema(
         "has_operating_income": pl.Boolean,
     }
 )
-#: One row per axis, label as filed and the name the statements show.
-MEMBER_LABELS = pl.Schema(
+#: One row per axis and label as filed that names a member under another
+#: name: the name the statements show.
+MEMBER_RENAMES = pl.Schema(
     {"axis": pl.String, "filed_label": pl.String, "member": pl.String}
 )
 
@@ -233,35 +236,46 @@ def _first_printed(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFram
     return pl.concat(parts, how="vertical_relaxed")
 
 
+def _one_per_period(rows: pl.DataFrame, first: Sequence[str] = ()) -> pl.DataFrame:
+    """The first row of each period, by ``first`` and then in an order that
+    does not depend on the rows' (the latest period end and filing, then the
+    concept): a period of a line has one row in the statement tables, so
+    this only decides where a filer broke that."""
+    return ordering.distinct_on(
+        rows,
+        PERIOD,
+        [
+            *first,
+            ordering.desc("period_end"),
+            ordering.desc("filing_id"),
+            ordering.by_text("concept"),
+        ],
+    )
+
+
 def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
     """Net income attributable to the parent, one line per period where the
     Income Statement lets it be read: ``NetIncomeLoss``'s own line, else
     ``ProfitLoss``'s line less the first noncontrolling-interest line the
     period holds."""
     income = lines.filter(pl.col("statement") == "Income Statement")
-    parent = income.filter(pl.col("concept") == TO_PARENT).unique(
-        subset=PERIOD, keep="first", maintain_order=True
-    )
-    consolidated = income.filter(pl.col("concept") == CONSOLIDATED).unique(
-        subset=PERIOD, keep="first", maintain_order=True
-    )
-    noncontrolling = (
-        income.filter(pl.col("concept").is_in(TO_NONCONTROLLING))
-        .with_columns(
+    parent = _one_per_period(income.filter(pl.col("concept") == TO_PARENT))
+    consolidated = _one_per_period(income.filter(pl.col("concept") == CONSOLIDATED))
+    noncontrolling = _one_per_period(
+        income.filter(pl.col("concept").is_in(TO_NONCONTROLLING)).with_columns(
             pl.col("concept")
             .replace_strict(
-                {c: i for i, c in enumerate(TO_NONCONTROLLING)}, return_dtype=pl.Int32
+                {c: i for i, c in enumerate(TO_NONCONTROLLING)},
+                return_dtype=pl.Int32,
             )
             .alias("_preference")
-        )
-        .sort("_preference", maintain_order=True)
-        .unique(subset=PERIOD, keep="first", maintain_order=True)
-        .select(
-            *PERIOD,
-            pl.col("value").alias("_nci"),
-            pl.col("calculated").alias("_nci_calculated"),
-            pl.col("reprint").alias("_nci_reprint"),
-        )
+        ),
+        first=["_preference"],
+    ).select(
+        *PERIOD,
+        pl.col("value").alias("_nci"),
+        pl.col("calculated").alias("_nci_calculated"),
+        pl.col("reprint").alias("_nci_reprint"),
     )
     less = (
         consolidated.join(noncontrolling, on=PERIOD, how="inner")
@@ -303,24 +317,27 @@ def standard_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFram
         return pl.DataFrame(schema=STANDARD_LINES)
     parts = []
     for key, line in LINES.items():
-        readings = [
-            printed.filter(
-                (pl.col("statement") == line.statement)
-                & (pl.col("normalized_label") == line.label)
-            )
-        ]
-        if key in _BY_CONCEPT:
-            readings.insert(0, _BY_CONCEPT[key](printed))
+        by_label = printed.filter(
+            (pl.col("statement") == line.statement)
+            & (pl.col("normalized_label") == line.label)
+        )
+        # The reading by concept, where the period has one, before the
+        # label's.
+        readings = [_BY_CONCEPT[key](printed)] if key in _BY_CONCEPT else []
+        rows = pl.concat(
+            [
+                r.with_columns(pl.lit(i).alias("_reading"))
+                for i, r in enumerate([*readings, by_label])
+            ],
+            how="diagonal_relaxed",
+        )
         parts.append(
-            pl.concat(readings, how="diagonal_relaxed").with_columns(
+            _one_per_period(rows, first=["_reading"]).with_columns(
                 pl.lit(key).alias("line")
             )
         )
-    # The first row of a line and period wins: the reading by concept before
-    # the label's.
     return (
         pl.concat(parts, how="diagonal_relaxed")
-        .unique(subset=["line", *PERIOD], keep="first", maintain_order=True)
         .select(STANDARD_LINES.names())
         .cast(dict(STANDARD_LINES))
     )
@@ -353,11 +370,17 @@ def segment_members(yearly: pl.DataFrame) -> pl.DataFrame:
     )
 
 
-def member_labels(dimension_normalization: pl.DataFrame) -> pl.DataFrame:
-    """Each member's labels as filed (:data:`MEMBER_LABELS`): the label a
-    filing gave it, on the axis the statements show it on, beside the name
-    they show. A member no override renamed has its own name as its label."""
-    return (
+def member_renames(dimension_normalization: pl.DataFrame) -> pl.DataFrame:
+    """The labels as filed that the statements show under another name
+    (:data:`MEMBER_RENAMES`), on the axis they show the member on.
+
+    A label counts where it names one member on the axis and is no member's
+    name there: Moody's filings label its segments MIS and MA, which a
+    dimension override shows as "Moody's Investors Service" and "Moody's
+    Analytics". A label that names two members names neither, and a member
+    still shown under its own label keeps it.
+    """
+    labels = (
         dimension_normalization.filter(pl.col("normalized_member_label").is_not_null())
         .select(
             display_axis(pl.col("normalized_axis_label")).alias("axis"),
@@ -365,9 +388,14 @@ def member_labels(dimension_normalization: pl.DataFrame) -> pl.DataFrame:
             pl.col("normalized_member_label").alias("member"),
         )
         .unique()
-        .sort("axis", "filed_label", "member", nulls_last=True)
-        .cast(dict(MEMBER_LABELS))
     )
+    shown = labels.select("axis", pl.col("member").alias("filed_label")).unique()
+    return ordering.sort(
+        labels.filter(pl.col("filed_label") != pl.col("member"))
+        .filter(pl.col("member").n_unique().over("axis", "filed_label") == 1)
+        .join(shown, on=["axis", "filed_label"], how="anti"),
+        ["axis", ordering.by_text("filed_label")],
+    ).cast(dict(MEMBER_RENAMES))
 
 
 @dataclass(frozen=True)
@@ -395,7 +423,10 @@ VIEWS: dict[str, View] = {
             "segment_members", ("yearly_financials",), segment_members, SEGMENT_MEMBERS
         ),
         View(
-            "member_labels", ("dimension_normalization",), member_labels, MEMBER_LABELS
+            "member_renames",
+            ("dimension_normalization",),
+            member_renames,
+            MEMBER_RENAMES,
         ),
     )
 }

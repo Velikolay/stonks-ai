@@ -17,13 +17,20 @@ most :data:`LIMIT`.
 
 What the statements hold is read as they publish it
 (:mod:`filings.refresh.published`): no statement table is queried here.
+:func:`company_segments` reads, once per company, the three things the
+checks need: this vocabulary, the names of the lines the statements split
+by (:func:`line_names`) and each member's other names
+(:func:`other_names`). ``KPI_LLM_SEGMENTS=0`` empties the vocabulary
+alone: the line check reads company figures, and other names only matter
+for a segment's figure, which the model then never answers.
 """
 
 from __future__ import annotations
 
 import os
 import re
-from typing import Iterable
+from dataclasses import dataclass, field
+from typing import Iterable, Mapping
 
 import asyncpg
 import polars as pl
@@ -61,33 +68,17 @@ def enabled() -> bool:
     return os.getenv("KPI_LLM_SEGMENTS", "1") != "0"
 
 
-async def segments_of(conn: asyncpg.Connection, company_id: int) -> list[Segment]:
-    if not enabled():
-        return []
-    members = await published.load(conn, "segment_members", company_id)
-    # A reporting segment: on a cut of revenue, and operating income is
-    # reported on it.
-    reporting = members.filter(
-        pl.col("has_operating_income")
-        & (pl.col("revenue_rows") > 0)
-        & pl.col("axis").is_in(AXES)
-    ).select("axis", "member", "last_revenue_year", "revenue_rows")
-    own = await conn.fetch(
-        """
-        SELECT axis, member, max(fiscal_year) AS last, count(*) AS weight
-        FROM derived.quarterly_kpis
-        WHERE company_id = $1 AND member <> '' AND axis = ANY($2::text[])
-        GROUP BY 1, 2
-        ORDER BY 1, 2
-        """,
-        company_id,
-        list(AXES),
-    )
-    return vocabulary(
-        [
-            *reporting.iter_rows(),
-            *((r["axis"], r["member"], r["last"], r["weight"]) for r in own),
-        ]
+def _reporting(members: pl.DataFrame) -> list[tuple[str, str, int, int]]:
+    """A reporting segment: a member of a cut of revenue that operating
+    income is reported on, as (axis, member, last year, weight) rows."""
+    return list(
+        members.filter(
+            pl.col("has_operating_income")
+            & (pl.col("revenue_rows") > 0)
+            & pl.col("axis").is_in(AXES)
+        )
+        .select("axis", "member", "last_revenue_year", "revenue_rows")
+        .iter_rows()
     )
 
 
@@ -114,47 +105,62 @@ def line_names(members: Iterable[str]) -> tuple[str, ...]:
     return tuple(sorted(names.values(), key=lambda n: (-len(n), n.casefold())))
 
 
-async def lines_of(conn: asyncpg.Connection, company_id: int) -> tuple[str, ...]:
-    """The lines the company's statements split revenue or any other line by,
-    on a segment, product or geographic axis (:func:`line_names`)."""
-    members = await published.load(conn, "segment_members", company_id)
-    return line_names(members.filter(pl.col("axis").is_in(AXES))["member"].to_list())
+#: A member's other names, by (axis, member): its labels as filed.
+OtherNames = Mapping[tuple[str, str], tuple[str, ...]]
 
 
-def other_names(rows: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
-    """Each member's labels as filed that the statements renamed, from
-    (label as filed, the statements' name) rows: Moody's "MIS" for "Moody's
-    Investors Service", which its releases still print.
-
-    A label as filed counts where it names one member and is no member's
-    name itself, as the KPI refresh reads a member (``stages/kpis/members``);
-    a name of fewer than two letters is none.
-    """
-    pairs = {(filed, name) for filed, name in rows if filed and name}
-    shown = {name.casefold() for _, name in pairs}
-    targets: dict[str, set[str]] = {}
-    for filed, name in pairs:
-        targets.setdefault(filed.casefold(), set()).add(name)
-    out: dict[str, set[str]] = {}
-    for filed, name in pairs:
-        key = filed.casefold()
-        if (
-            len(filed) < 2
-            or key == name.casefold()
-            or key in shown
-            or len(targets[key]) > 1
-        ):
+def other_names(rows: Iterable[tuple[str, str, str]]) -> dict:
+    """Each member's labels as filed that the statements show it under
+    another name, from (axis, label as filed, member) rows
+    (:func:`filings.refresh.published.member_renames`, the rule the KPI
+    refresh renames a member by): Moody's "MIS" for "Moody's Investors
+    Service", which its releases still print. A label that differs only in
+    case, or has fewer than two letters, is no other name."""
+    out: dict[tuple[str, str], set[str]] = {}
+    for axis, filed, member in rows:
+        if len(filed) < 2 or filed.casefold() == member.casefold():
             continue
-        out.setdefault(name, set()).add(filed)
+        out.setdefault((axis, member), set()).add(filed)
     return {
-        name: tuple(sorted(names, key=lambda n: (n.casefold(), n)))
-        for name, names in out.items()
+        key: tuple(sorted(names, key=lambda n: (n.casefold(), n)))
+        for key, names in sorted(out.items())
     }
 
 
-async def member_names_of(
+@dataclass(frozen=True)
+class CompanySegments:
+    """What the checks know of a company's segments (module docstring)."""
+
+    segments: tuple[Segment, ...] = ()
+    lines: tuple[str, ...] = ()
+    names: OtherNames = field(default_factory=dict)
+
+
+async def company_segments(
     conn: asyncpg.Connection, company_id: int
-) -> dict[str, tuple[str, ...]]:
-    """The other names of the company's members (:func:`other_names`)."""
-    labels = await published.load(conn, "member_labels", company_id)
-    return other_names(labels.select("filed_label", "member").iter_rows())
+) -> CompanySegments:
+    """The company's segment vocabulary, line names and other names."""
+    members = await published.load(conn, "segment_members", company_id)
+    renames = await published.load(conn, "member_renames", company_id)
+    vocabulary_rows = []
+    if enabled():
+        own = await conn.fetch(
+            """
+            SELECT axis, member, max(fiscal_year) AS last, count(*) AS weight
+            FROM derived.quarterly_kpis
+            WHERE company_id = $1 AND member <> '' AND axis = ANY($2::text[])
+            GROUP BY 1, 2
+            ORDER BY 1, 2
+            """,
+            company_id,
+            list(AXES),
+        )
+        vocabulary_rows = [
+            *_reporting(members),
+            *((r["axis"], r["member"], r["last"], r["weight"]) for r in own),
+        ]
+    return CompanySegments(
+        segments=tuple(vocabulary(vocabulary_rows)),
+        lines=line_names(members.filter(pl.col("axis").is_in(AXES))["member"]),
+        names=other_names(renames.iter_rows()),
+    )

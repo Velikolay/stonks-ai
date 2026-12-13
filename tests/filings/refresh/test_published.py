@@ -87,7 +87,7 @@ def test_the_published_columns_are_fixed():
         "last_revenue_year": pl.Int64,
         "has_operating_income": pl.Boolean,
     }
-    assert dict(published.MEMBER_LABELS) == {
+    assert dict(published.MEMBER_RENAMES) == {
         "axis": pl.String,
         "filed_label": pl.String,
         "member": pl.String,
@@ -270,37 +270,53 @@ def test_members_say_what_they_carry():
     ]
 
 
-def test_labels_as_filed_sit_on_the_axis_the_statements_show():
-    def dimension(filed, name, axis):
-        return {
-            "member": "m",
-            "member_label": filed,
-            "normalized_axis_label": axis,
-            "normalized_member_label": name,
-        }
+def _dimension(filed, name, axis="us-gaap:StatementBusinessSegmentsAxis"):
+    return {
+        "member": "m",
+        "member_label": filed,
+        "normalized_axis_label": axis,
+        "normalized_member_label": name,
+    }
 
-    labels = published.member_labels(
+
+def test_a_label_as_filed_renamed_on_its_axis_is_published():
+    renames = published.member_renames(
         frame(
             "dimension_normalization",
             [
                 # A raw segment axis is shown as Business Segment.
-                dimension(
-                    "MIS",
-                    "Moody's Investors Service",
-                    "us-gaap:StatementBusinessSegmentsAxis",
-                ),
-                dimension("Americas", "Americas", "Geographical"),
-                dimension("Americas", "Americas", "Geographical"),
-                # No name given: not a member the statements show.
-                dimension("Stray", None, "Geographical"),
+                _dimension("MIS", "Moody's Investors Service"),
+                _dimension("MIS", "Moody's Investors Service"),
+                # Its own name as filed is no rename.
+                _dimension("Moody's Analytics", "Moody's Analytics"),
+                # A label that names two members names neither.
+                _dimension("Shared", "Alpha"),
+                _dimension("Shared", "Beta"),
+                # Nor one that is a member's name on the axis.
+                _dimension("Beta", "Alpha"),
+                # On another axis, the same label renames there alone.
+                _dimension("Beta", "Beta region", "Geographical"),
+                # No name given: no member the statements show.
+                _dimension("Stray", None, "Geographical"),
             ],
         )
     )
-    assert labels.schema == published.MEMBER_LABELS
-    assert labels.rows() == [
+    assert renames.schema == published.MEMBER_RENAMES
+    assert renames.rows() == [
         ("Business Segment", "MIS", "Moody's Investors Service"),
-        ("Geographical", "Americas", "Americas"),
+        ("Geographical", "Beta", "Beta region"),
     ]
+
+
+def test_a_period_with_two_rows_of_a_line_picks_the_same_one_in_any_order():
+    rows = [
+        _line(1, "Revenue", "us-gaap:Revenues", 100, 1, period_end="2025-09-27"),
+        _line(2, "Revenue", "us-gaap:Revenues", 101, 1, period_end="2025-09-30"),
+    ]
+    for order in (rows, rows[::-1]):
+        lines = published.standard_lines(_quarterly(order), _yearly([]))
+        # The latest period end.
+        assert lines["value"].to_list() == [Decimal(101)]
 
 
 # --- Reading one in a refresh -----------------------------------------------
@@ -318,7 +334,7 @@ def test_a_stage_reads_a_published_frame_like_a_table():
     )
     assert data.table("standard_lines")["value"].to_list() == [Decimal(120)]
     # With no statement tables at all it is empty, not an error.
-    assert company().table("member_labels").schema == published.MEMBER_LABELS
+    assert company().table("member_renames").schema == published.MEMBER_RENAMES
 
 
 def test_the_pipeline_loads_the_tables_a_published_frame_is_built_from():

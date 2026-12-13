@@ -592,25 +592,29 @@ def _sentence_problem(
     )
 
 
+def _name_words(text: str) -> set[str]:
+    return set(re.findall(r"[a-z0-9&]+", text.casefold().replace("’", "'")))
+
+
 def with_member_names(
     proposals: Sequence[llm.Proposal],
-    segment_names: Mapping[str, Sequence[str]],
+    segment_names: Mapping[tuple[str, str], Sequence[str]],
     company: str,
 ) -> list[llm.Proposal]:
-    """Each segment's figure with its member's other names
-    (:func:`filings.kpis.segments.member_names_of`), so a sentence that names
+    """Each segment's figure with its member's other names on its axis
+    (:func:`filings.kpis.segments.other_names`), so a sentence that names
     Moody's Investors Service as "MIS" names it.
 
     A name of the company's own words alone ("S&P" beside S&P Global's
     Ratings) names the company, not the segment, and is left out.
     """
-    own = set(re.findall(r"[a-z0-9&]+", company.casefold().replace("’", "'")))
+    own = _name_words(company)
     out = []
     for p in proposals:
         others = tuple(
             n
-            for n in segment_names.get(p.member, ())
-            if not set(re.findall(r"[a-z0-9&]+", n.casefold().replace("’", "'"))) <= own
+            for n in segment_names.get((p.axis, p.member), ())
+            if not _name_words(n) <= own
         )
         out.append(replace(p, member_names=others) if p.member and others else p)
     return out
@@ -664,7 +668,7 @@ def candidates(
     verify_ask: Optional[llm.Ask] = None,
     segments: Sequence[llm.Segment] = (),
     lines: Sequence[str] = (),
-    segment_names: Optional[Mapping[str, Sequence[str]]] = None,
+    segment_names: Optional[Mapping[tuple[str, str], Sequence[str]]] = None,
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
 

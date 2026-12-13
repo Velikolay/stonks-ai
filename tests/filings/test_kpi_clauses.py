@@ -2325,6 +2325,24 @@ def test_the_whole_and_a_name_that_is_not_a_line_stay():
     )
 
 
+def test_a_line_sharing_only_a_connector_with_the_kpi_is_still_a_part():
+    """ "and" is in both names, and says nothing of what either names."""
+    margin = llm.KpiSpec(
+        "non_gaap_automotive_gross_margin_ex_sbc",
+        "Non-GAAP Automotive Gross Margin (ex SBC and ZEV credits)",
+        "percent",
+        "rate",
+        pattern=r"gross margin",
+    )
+    fact = _fact(
+        "Energy generation and storage gross margin was 30.5% in the quarter.",
+        "30.5",
+        "units",
+    )
+    why = problem(fact, margin, "Tesla", lines=("Energy generation and storage",))
+    assert why is not None and "a part of the KPI" in why
+
+
 def test_a_segment_named_by_its_label_as_filed_is_named():
     from filings.kpis.proposals import with_member_names
 
@@ -2338,15 +2356,20 @@ def test_a_segment_named_by_its_label_as_filed_is_named():
         member="Moody's Investors Service",
     )
     assert "is not named" in problem(fact, growth, "Moody's Corporation")
-    (named,) = with_member_names(
-        [fact], {"Moody's Investors Service": ("MIS",)}, "Moody's Corporation MCO"
-    )
+    names = {("Business Segment", "Moody's Investors Service"): ("MIS",)}
+    (named,) = with_member_names([fact], names, "Moody's Corporation MCO")
     assert named.member_names == ("MIS",)
     assert problem(named, growth, "Moody's Corporation") is None
     # A name of the company's own words names the company: "S&P" beside S&P
     # Global's Ratings.
     ratings = replace(fact, member="Ratings")
     (kept,) = with_member_names(
-        [ratings], {"Ratings": ("S&P", "S&P Global Ratings")}, "S&P Global Inc. SPGI"
+        [ratings],
+        {("Business Segment", "Ratings"): ("S&P", "S&P Global Ratings")},
+        "S&P Global Inc. SPGI",
     )
     assert kept.member_names == ("S&P Global Ratings",)
+    # A member's other names are its own axis's: a region of the same name
+    # is not named by them.
+    (region,) = with_member_names([replace(fact, axis="Geographical")], names, "")
+    assert region.member_names == ()

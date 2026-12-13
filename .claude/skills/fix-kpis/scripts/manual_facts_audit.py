@@ -35,7 +35,7 @@ from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.kpis import llm
 from filings.kpis.proposals import candidates, covered_kpis, in_years, reported_period
-from filings.kpis.segments import segments_of
+from filings.kpis.segments import company_segments
 from filings.refresh.io import db
 from filings.scripts.kpi_propose import (
     calendar_of,
@@ -154,7 +154,7 @@ async def main() -> None:
                 quarters=table_results(known),
                 forecasts=await table_forecasts(conn, cid),
                 series=await series_of(conn, cid),
-                segments=await segments_of(conn, cid),
+                segments=(await company_segments(conn, cid)).segments,
             )
         c = ctx[cid]
         doc = await conn.fetchrow(

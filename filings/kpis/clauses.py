@@ -429,6 +429,21 @@ _LEGAL_FORMS = frozenset(
 )
 
 
+#: Words that join a name's parts or qualify a measure, and say nothing of
+#: what it names: "and", "ex" in "ex-TAC", "non" in "non-GAAP".
+_CONNECTORS = frozenset("of for in on to from with by vs ex non excluding".split())
+
+
+def _measure_words(spec: llm.KpiSpec) -> frozenset[str]:
+    """The words of the KPI's label that name what it measures: not a
+    neutral word, a connector or a legal form, and each plural also as its
+    singular. A line that shares one is the KPI's own line; "and" in both
+    names says nothing."""
+    words = set(re.findall(r"[a-z0-9&]+", spec.label.lower()))
+    words -= NEUTRAL | _CONNECTORS | _LEGAL_FORMS
+    return frozenset(words | {w[:-1] for w in words if w.endswith("s") and len(w) > 3})
+
+
 def _allowed_words(company: str, spec: llm.KpiSpec) -> frozenset[str]:
     """The company's name and the KPI's label: words that never make a part.
 
@@ -833,7 +848,7 @@ def _part_in_sentence(
         word = _inserted_part(quote, nearest[1], words)
         if word:
             return f'a part of the KPI: "{quote[nearest[0]:nearest[1]]} {word}"'
-        line = _line_before(quote, nearest[0], lines, words, _allowed_words("", spec))
+        line = _line_before(quote, nearest[0], lines, words, _measure_words(spec))
         if line:
             return f'a part of the KPI: "{line} {quote[nearest[0]:nearest[1]]}"'
         if spec.unit == "count":
@@ -898,8 +913,8 @@ def _line_before(
     revenue"); a line's name is a part whatever its case. A name whose words
     are all the company's, the KPI's or neutral ("Financial Services" for
     SoFi's financial services revenue per product) names the whole, and so
-    does one that shares a word with the KPI's label (``own``): the KPI is
-    that line's (Microsoft's "Search and news advertising ex-TAC" revenue
+    does one that shares a word of what the KPI measures (``own``,
+    :func:`_measure_words`): the KPI is that line's (Microsoft's "Search and news advertising ex-TAC" revenue
     growth, its search revenue ex-TAC growth).
     """
     before = text[:start].rstrip(" -").replace("’", "'")
@@ -911,7 +926,7 @@ def _line_before(
             continue
         words = [_bare(w) for w in re.findall(r"[\w&'.-]+", name)]
         if all(w in allowed or w in NEUTRAL for w in words) or any(
-            w in own and w not in _LEGAL_FORMS for w in words
+            w in own for w in words
         ):
             continue
         return before[at:]

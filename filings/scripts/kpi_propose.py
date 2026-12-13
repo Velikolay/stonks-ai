@@ -57,7 +57,7 @@ from filings.kpis.proposals import (
     Series,
     candidates,
 )
-from filings.kpis.segments import lines_of, member_names_of, segments_of
+from filings.kpis.segments import company_segments
 from filings.refresh.io import db
 
 logger = logging.getLogger(__name__)
@@ -343,9 +343,7 @@ async def run(args: argparse.Namespace) -> int:
             quarters = table_results(known)
             forecasts = await table_forecasts(conn, company_id)
             series = await series_of(conn, company_id)
-            segments = await segments_of(conn, company_id)
-            lines = await lines_of(conn, company_id)
-            segment_names = await member_names_of(conn, company_id)
+            known_segments = await company_segments(conn, company_id)
             documents = await conn.fetch(
                 "SELECT id, url, sha256, content_type, document_type, published_date, "
                 "fiscal_year, fiscal_quarter FROM docs.source_documents "
@@ -394,9 +392,9 @@ async def run(args: argparse.Namespace) -> int:
                         printed=known.keys(),
                         forecast=forecasts.get(doc["url"], frozenset()),
                         verify_ask=verify_ask,
-                        segments=segments,
-                        lines=lines,
-                        segment_names=segment_names,
+                        segments=known_segments.segments,
+                        lines=known_segments.lines,
+                        segment_names=known_segments.names,
                     )
                 return found, tally
 
