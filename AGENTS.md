@@ -1909,6 +1909,18 @@ in a colon, with no paragraph between ("Operating Margin 37% to 39%" under
 grounding accepts it where the document prints it that way. A
 reconciliation of the outlook is not one.
 
+A release that sets the quarter's bullets and the year to date's side by
+side, one table cell each under a header row of periods (Moody's from the
+second quarter of 2022: "Second Quarter 2022 | Year-to-Date 2022"), is read
+one column after another, each under its own header
+(`_period_columns_in_turn` in
+[text.py](filings/documents/text.py)), and a result in a column for more
+than a quarter is not the quarter's (`column_span` in
+[clauses.py](filings/kpis/clauses.py)): "Revenue declined 8%" there is the
+half year, beside the quarter's 11%. A table of figures is left as it is.
+The PDF copies of those releases print both columns on one line and are not
+read apart.
+
 A key with `from_year`/`to_year` is asked about only in documents that
 report on those years or the year after, and a fact for a year outside
 them is dropped. A preface such as "All comparisons are year over year

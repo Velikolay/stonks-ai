@@ -87,11 +87,75 @@ def html_text(data: bytes) -> str:
         return ""
     for bad in root.xpath("//script|//style"):
         bad.drop_tree()
+    for table in root.xpath("//table"):
+        _period_columns_in_turn(table)
     for block in root.xpath(_LINE_ENDS):
         block.tail = "\n" + (block.tail or "")
     for cell in root.xpath(_CELL_ENDS):
         cell.tail = " " + (cell.tail or "")
     return "\n".join(joined_lines(root.text_content()))
+
+
+#: A column header that names a period: "Second Quarter 2022",
+#: "Year-to-Date 2022", "Full Year 2021", "Six Months Ended June 30".
+_PERIOD_HEADER = re.compile(
+    r"^(?:(?:first|second|third|fourth|1st|2nd|3rd|4th)\s+quarter|q[1-4]|"
+    r"year[- ]to[- ]date|ytd|full[- ]year|fiscal\s+(?:year|20\d\d)|"
+    r"(?:three|six|nine|twelve)\s+months|(?:first|second)\s+half|h[12])\b"
+    r"[\w\s,'’-]{0,40}$",
+    re.I,
+)
+_BLOCKS = "./descendant::*[self::div or self::p or self::li or self::br]"
+#: Words a cell of bullets holds at least; a chart's figure cell ("$948M"),
+#: one block each under quarter labels (AMD's 2015 CFO commentary), holds one.
+_PROSE_WORDS = 4
+
+
+def _cells(row: Any) -> list[Any]:
+    return [c for c in row.xpath("./td|./th") if c.text_content().strip()]
+
+
+def _period_columns_in_turn(table: Any) -> None:
+    """Rewrite a table that sets periods side by side as one column after another.
+
+    Moody's releases print "Second Quarter 2022 | Year-to-Date 2022" as a
+    table whose next row holds each period's bullets in its cell. Read row
+    by row, the year to date's bullets followed the quarter's under one line
+    naming both periods, and "Revenue declined 8%" (the half year) read as
+    the quarter's. A table whose first row with text names two or more
+    periods, one a cell, and whose other rows hold as many cells, each with
+    paragraphs or bullets, becomes each header followed by its column's
+    cells. A table of figures, whose cells hold no paragraphs or no
+    prose, is left as it is.
+    """
+    rows = [r for r in table.xpath("./tr|./tbody/tr|./thead/tr") if _cells(r)]
+    if len(rows) < 2:
+        return
+    headers = _cells(rows[0])
+    if len(headers) < 2 or not all(
+        _PERIOD_HEADER.match(" ".join(h.text_content().split())) for h in headers
+    ):
+        return
+    body = [_cells(r) for r in rows[1:]]
+    if any(len(cells) != len(headers) for cells in body) or not all(
+        cell.xpath(_BLOCKS) and len(cell.text_content().split()) >= _PROSE_WORDS
+        for cells in body
+        for cell in cells
+    ):
+        return
+    columns = lxml_html.Element("div")
+    for i, header in enumerate(headers):
+        title = lxml_html.Element("p")
+        title.text = " ".join(header.text_content().split())
+        columns.append(title)
+        for cells in body:
+            block = lxml_html.Element("div")
+            block.text = cells[i].text
+            for child in list(cells[i]):
+                block.append(child)
+            columns.append(block)
+    columns.tail = table.tail
+    table.getparent().replace(table, columns)
 
 
 def joined_lines(text: str) -> list[str]:

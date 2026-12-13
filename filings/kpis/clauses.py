@@ -507,6 +507,9 @@ class Setting:
     #: "organic" when a preface before the sentence puts growth rates on a
     #: constant-currency basis unless noted (:func:`llm.preface_basis`).
     currency: str = ""
+    #: The column heading that names the period of the bullets the sentence
+    #: is one of: "Year-to-Date 2022" in a two-column layout.
+    column: str = ""
 
 
 def _heading_run(text: str) -> str:
@@ -604,7 +607,28 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         llm.section_basis(full_text, pos),
         _paragraph_label(full_text, pos),
         llm.preface_basis(full_text, pos),
+        _column_of(window, first),
     )
+
+
+def _column_of(window: str, first: str) -> str:
+    """The period line above the run of bullets a sentence is one of, or "".
+
+    A two-column layout read one column after another
+    (:func:`filings.documents.text.html_text`) prints each period's heading
+    over its bullets: "Second Quarter 2022", its bullets, "Year-to-Date
+    2022", its bullets. The lines between are bullets only.
+    """
+    lines = window.split("\n")
+    own = lines[-1].lstrip()[:1]
+    if not (first and first in _BULLETS) and not (own and own in _BULLETS):
+        return ""
+    for line in reversed(lines[:-1]):
+        line = line.strip()
+        if not line or line[0] in _BULLETS:
+            continue
+        return line if _is_period_line(line) and len(line) <= 40 else ""
+    return ""
 
 
 #: A paragraph that opens on a label: "Ratings: Revenue increased 23%",
@@ -2203,6 +2227,45 @@ def year_as_quarter(
     return None
 
 
+#: A column heading for more than a quarter: "Year-to-Date 2022", "Six
+#: Months Ended June 30", "Full Year 2021". "Year-to-date" at a first
+#: quarter is that quarter.
+_LONGER_COLUMN = re.compile(
+    r"\b(?:(?P<ytd>year[- ]to[- ]date|ytd)|six months|nine months|twelve months|"
+    r"(?:first|second) half|full[- ]year|fiscal year)\b",
+    re.I,
+)
+
+
+def column_span(
+    proposal: llm.Proposal, spec: llm.KpiSpec, where: Setting = Setting()
+) -> Optional[str]:
+    """Why a quarter's result is a longer period's, or None.
+
+    A bullet in the "Year-to-Date 2022" column of a release that sets the
+    quarter and the year to date side by side (Moody's from 2017) states
+    the year to date: "Revenue declined 8%" there is the half year, beside
+    the quarter's 11%. A balance is the same at either column's end.
+    """
+    if (
+        not where.column
+        or proposal.kind != "actual"
+        or proposal.fiscal_quarter is None
+        or proposal.fiscal_half is not None
+        or spec.aggregation == "stock"
+    ):
+        return None
+    longer = _LONGER_COLUMN.search(where.column)
+    if not longer or _A_QUARTER.search(where.column):
+        return None
+    if longer.group("ytd") and proposal.fiscal_quarter == 1:
+        return None
+    return (
+        "a longer period's figure taken for a quarter: "
+        f'under the column "{where.column}"'
+    )
+
+
 #: A target with no period: "the long-term margin structure", "our longer
 #: term model". Long-term debt, assets and incentives are other things.
 _LONG_TERM = re.compile(
@@ -2365,6 +2428,7 @@ def problem(
         or year_to_date(proposal, spec)
         or respective_span(proposal, spec)
         or year_as_quarter(proposal, spec, where)
+        or column_span(proposal, spec, where)
         or a_change(proposal, spec)
         or long_term_target(proposal, spec)
         or in_points(proposal, spec)

@@ -285,6 +285,37 @@ def test_html_text_keeps_headings_and_paragraphs_apart():
     ]
 
 
+def test_html_text_reads_period_columns_one_after_another():
+    from filings.documents.text import html_text
+
+    # Moody's Q2 2022 release: the quarter's and the year to date's bullets
+    # side by side under one header row.
+    page = b"""<html><body><p>Moody's Corporation (MCO)</p><table>
+    <tr><td></td><td></td></tr>
+    <tr><td colspan="3"><div>Second Quarter 2022</div></td>
+    <td colspan="3">Year-to-Date 2022</td></tr>
+    <tr><td colspan="3"><div>&#8226;Revenue declined 11%.</div>
+    <div>&#8226;Foreign currency cost 3%.</div></td>
+    <td colspan="3"><div>&#8226;Revenue declined 8% from last year.</div></td></tr>
+    </table><p>Operating Expenses</p></body></html>"""
+    assert html_text(page).split("\n") == [
+        "Moody's Corporation (MCO)",
+        "Second Quarter 2022",
+        "•Revenue declined 11%.",
+        "•Foreign currency cost 3%.",
+        "Year-to-Date 2022",
+        "•Revenue declined 8% from last year.",
+        "Operating Expenses",
+    ]
+    # A table of figures under period headers stays a table.
+    figures = b"""<table><tr><td>Second Quarter 2022</td><td>Year-to-Date 2022</td></tr>
+    <tr><td>1,428</td><td>2,903</td></tr></table>"""
+    assert html_text(figures).split("\n") == [
+        "Second Quarter 2022 Year-to-Date 2022",
+        "1,428 2,903",
+    ]
+
+
 def test_an_exhibit_is_stored_as_served_not_as_decoded_text(monkeypatch):
     # EDGAR names no charset, and edgartools' download_file returned an .htm
     # as text decoded as UTF-8: a Windows-1252 apostrophe became U+FFFD.

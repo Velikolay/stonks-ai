@@ -1336,6 +1336,35 @@ def test_a_section_name_above_period_column_headings_is_the_heading():
     assert setting(footer, "•AMD revenue").heading != "Page 1"
 
 
+def test_a_bullet_under_a_year_to_date_column_is_no_quarter():
+    from filings.kpis.clauses import setting
+
+    text = (
+        "Moody’s Investors Service (MIS)\n3\nSecond Quarter 2022\n"
+        "•Revenue declined 28% against a record prior-year period.\n"
+        "•Issuance was dampened.\n"
+        "Year-to-Date 2022\n"
+        "•Revenue declined 24% against a record prior-year period.\n"
+    )
+    quarter = setting(text, "•Revenue declined 28%")
+    ytd = setting(text, "•Revenue declined 24%")
+    assert (quarter.column, ytd.column) == ("Second Quarter 2022", "Year-to-Date 2022")
+    assert ytd.heading == "Moody’s Investors Service (MIS)"
+    from dataclasses import replace
+
+    from filings.kpis.clauses import column_span
+
+    fact = _fact("•Revenue declined 24% against a record prior-year period.", "24")
+    assert "Year-to-Date 2022" in column_span(fact, GROWTH, ytd)
+    assert column_span(fact, GROWTH, quarter) is None
+    # Year to date at a first quarter is the quarter; a half is the half; a
+    # balance is the same at either column's end.
+    assert column_span(replace(fact, fiscal_quarter=1), GROWTH, ytd) is None
+    half = replace(fact, fiscal_quarter=None, fiscal_half=1)
+    assert column_span(half, GROWTH, ytd) is None
+    assert column_span(fact, CUSTOMERS, ytd) is None
+
+
 ADJ_MARGIN = llm.KpiSpec(
     "non_gaap_operating_margin",
     "Non-GAAP Operating Margin",
