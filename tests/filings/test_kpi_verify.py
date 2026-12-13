@@ -764,3 +764,19 @@ def test_a_segments_figure_must_be_described_as_that_segments():
     assert why("Sam's Club comparable sales").startswith("not Walmart U.S.")
     # The rest is judged as the company's would be.
     assert why("Walmart U.S. operating income") is not None
+
+
+def test_a_segment_s_other_name_in_the_subject_names_the_segment():
+    from dataclasses import replace
+
+    growth = llm.KpiSpec("revenue_growth", "Revenue Growth", "percent", "rate")
+    quote = "Revenue for MIS in the fourth quarter of 2021 was $871 million, up 19%."
+    fact = replace(
+        _fact(quote, "19", "units"),
+        axis="Business Segment",
+        member="Moody's Investors Service",
+    )
+    answer = _answer(subject="revenue growth of MIS")
+    assert verify.objection(answer, fact, growth)
+    named = replace(fact, member_names=("MIS",))
+    assert verify.objection(answer, named, growth) is None

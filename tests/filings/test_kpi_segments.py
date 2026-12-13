@@ -57,3 +57,41 @@ def test_the_switch_off_asks_for_the_companys_figures_alone(monkeypatch):
     assert asyncio.run(segments.segments_of(None, 15)) == []  # type: ignore[arg-type]
     monkeypatch.delenv("KPI_LLM_SEGMENTS")
     assert segments.enabled()
+
+
+def test_line_names_are_the_last_step_of_a_path_without_its_short_name():
+    names = segments.line_names(
+        [
+            "International - MIS - Structured Finance (SFG)",
+            "Non-U.S. - MIS - Structured Finance",
+            "MIS - Americas",
+            "International - MIS - MIS Other",
+            "Eliminations",
+            "Corporate and other",
+            "Lending",
+            "AI",
+        ]
+    )
+    # One per name whatever its case, the longest first; bookkeeping, a
+    # path's "Other" and names of fewer than three letters left out.
+    assert names == ("Structured Finance", "Americas", "Lending")
+
+
+def test_other_names_are_labels_as_filed_that_name_one_member():
+    names = segments.other_names(
+        [
+            ("MIS", "Moody's Investors Service"),
+            ("MA", "Moody's Analytics"),
+            # Its own name as filed is no other name.
+            ("Moody's Analytics", "Moody's Analytics"),
+            # A label as filed that names two members names neither.
+            ("Shared", "Alpha"),
+            ("Shared", "Beta"),
+            # Nor one that is a member's name itself.
+            ("Beta", "Alpha"),
+        ]
+    )
+    assert names == {
+        "Moody's Investors Service": ("MIS",),
+        "Moody's Analytics": ("MA",),
+    }

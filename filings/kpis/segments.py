@@ -79,3 +79,82 @@ async def segments_of(conn: asyncpg.Connection, company_id: int) -> list[Segment
         list(AXES),
     )
     return vocabulary((r["axis"], r["member"], r["last"], r["weight"]) for r in rows)
+
+
+#: A member label's trailing short name: "Structured Finance (SFG)".
+_ABBREVIATION = re.compile(r"\s*\([^)]*\)\s*$")
+
+
+def line_names(members: Iterable[str]) -> tuple[str, ...]:
+    """The names of the lines a company's statements split by.
+
+    A member label of a nested split names its path ("International - MIS -
+    Structured Finance (SFG)"); its last step is the line, without its short
+    name. Bookkeeping members are left out, and so is a name of fewer than
+    three letters. The longest come first, so a name inside another
+    ("Finance" in "Structured Finance") is tried after it.
+    """
+    names: dict[str, str] = {}
+    for member in members:
+        leaf = _ABBREVIATION.sub("", member.split(" - ")[-1]).strip()
+        if len(leaf) < 3 or _NOT_A_SEGMENT.search(leaf) or leaf.endswith(" Other"):
+            continue
+        leaf = leaf.replace("’", "'")
+        names.setdefault(leaf.casefold(), leaf)
+    return tuple(sorted(names.values(), key=lambda n: (-len(n), n.casefold())))
+
+
+async def lines_of(conn: asyncpg.Connection, company_id: int) -> tuple[str, ...]:
+    """The lines the company's statements split revenue or any other line by,
+    on a segment, product or geographic axis (:func:`line_names`)."""
+    rows = await conn.fetch(
+        "SELECT DISTINCT member FROM derived.yearly_financials "
+        "WHERE company_id = $1 AND axis = ANY($2::text[]) AND member <> ''",
+        company_id,
+        list(AXES),
+    )
+    return line_names(r["member"] for r in rows)
+
+
+def other_names(rows: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
+    """Each member's labels as filed that the statements renamed, from
+    (label as filed, the statements' name) rows: Moody's "MIS" for "Moody's
+    Investors Service", which its releases still print.
+
+    A label as filed counts where it names one member and is no member's
+    name itself, as the KPI refresh reads a member (``stages/kpis/members``);
+    a name of fewer than two letters is none.
+    """
+    pairs = {(filed, name) for filed, name in rows if filed and name}
+    shown = {name.casefold() for _, name in pairs}
+    targets: dict[str, set[str]] = {}
+    for filed, name in pairs:
+        targets.setdefault(filed.casefold(), set()).add(name)
+    out: dict[str, set[str]] = {}
+    for filed, name in pairs:
+        key = filed.casefold()
+        if (
+            len(filed) < 2
+            or key == name.casefold()
+            or key in shown
+            or len(targets[key]) > 1
+        ):
+            continue
+        out.setdefault(name, set()).add(filed)
+    return {
+        name: tuple(sorted(names, key=lambda n: (n.casefold(), n)))
+        for name, names in out.items()
+    }
+
+
+async def member_names_of(
+    conn: asyncpg.Connection, company_id: int
+) -> dict[str, tuple[str, ...]]:
+    """The other names of the company's members (:func:`other_names`)."""
+    rows = await conn.fetch(
+        "SELECT DISTINCT member_label, normalized_member_label "
+        "FROM derived.dimension_normalization "
+        "WHERE company_id = $1 AND normalized_member_label IS NOT NULL",
+        company_id,
+    )
+    return other_names((r["member_label"], r["normalized_member_label"]) for r in rows)
