@@ -125,7 +125,7 @@ make chart-audit TICKERS=AAPL,MSFT         # needs the API running
 # 4. Fix: edit the CSVs in migrations/data/, then
 make overrides-check         # validates, loads in a transaction, lists the change, rolls back
 make overrides-load
-make refresh COMPANY_IDS=1,2
+make refresh COMPANY_IDS=1,2   # no STAGES=: the KPI tables are rebuilt on the new statements
 
 # 5. Back to step 3
 ```
@@ -372,9 +372,41 @@ imports no statement stage and names no statement table, and that the
 three frames keep their columns. A new reader of the statements gets a
 frame there, not a query of its own.
 
+**Statements first, then KPIs.** The KPIs depend on the statements and
+never the other way round, so the order is always: ingest and refresh the
+statements, then refresh the KPIs, then propose. Each step reads what the
+one before it left:
+
+- The KPI refresh reads the statement tables as they stand when it runs:
+  the bound KPIs (revenue, margins, EPS, cash flow), the anchors that check
+  the documents' prints and set the scale of tables that print none, and
+  the segment members and their names.
+- `make kpi-propose` reads the KPI tables and the published segments when
+  it runs: which quarters a table already prints, the anchors' figures for
+  `off_anchor`, and the segment list, line names and other names in its
+  prompt and checks.
+
+A plain refresh, `make refresh COMPANY_IDS=<ids>` and the one `make ingest`
+runs, writes the groups in that order and keeps the two in step. A narrow
+one does not:
+
+- `STAGES=` naming statement stages leaves the KPI tables built from the
+  old figures until the KPI group runs again;
+- `STAGES=kpi` on statements not yet refreshed builds from the old
+  figures.
+
+So after any change to the statements (an override load, a re-ingest, a
+change to a parser or statement stage), refresh without `STAGES=`, or
+follow a narrow refresh with `STAGES=kpi`, and read `17` with the other
+diagnostics. Proposals already made need no new run, since they are
+decided against their quotes, unless the change touched the company's
+segments: a segment axis, a member or a member's name changes the segment
+list the extractor is shown. Re-run `make kpi-propose COMPANY_IDS=<id>`
+then, which is a model run, so ask first.
+
 ```bash
-make refresh COMPANY_IDS=1,2                     # every stage
-make refresh COMPANY_IDS=1 STAGES=quarterly_financials
+make refresh COMPANY_IDS=1,2                     # every stage: statements, then kpi, then splits
+make refresh COMPANY_IDS=1 STAGES=quarterly_financials   # KPI tables stale until STAGES=kpi runs
 python -m filings.refresh --companies 1 -v       # per-stage rows and timings
 ```
 
@@ -1588,6 +1620,10 @@ out, and IR documents, and land in `quarterly_kpis`, `yearly_kpis` and
 per-company source audit are in [docs/kpi-pipeline.md](docs/kpi-pipeline.md)
 and [docs/kpi-source-audit.md](docs/kpi-source-audit.md).
 
+The statements come first (see Statements first, then KPIs, under [Stage
+reference](#stage-reference)): these commands assume the company's
+statements are ingested and refreshed.
+
 ```bash
 make documents-ingest COMPANY_IDS=7          # SOURCES=edgar,mdna,xbrl,ir; all by default
 make documents-extract COMPANY_IDS=7         # tables -> document_cells
@@ -1973,5 +2009,6 @@ skill.
 - Always `make refresh` after changing overrides, and always re-run `make diagnose COMPANY_IDS=...` after refreshing. An unrefreshed database shows stale results and looks like the override failed.
 - Do not report a company's charts as fixed until `16` and the chart-audit breaks for it are clear or explained. Fixing only the period someone asked about leaves the next one for them to find.
 - Do not widen an override's scope to silence a diagnostic. If a global override fixes one company and breaks another, the mapping is wrong.
+- Statements before KPIs, every time. A company's KPIs are refreshed only on statements already refreshed, and proposed only on KPI tables already refreshed; a change to the statements is followed by a KPI refresh (a plain `make refresh` does both), and a change to its segments by a new `kpi-propose` once the user agrees. See Statements first, then KPIs.
 - KPI code never reads a statement table, in SQL or as a stage input. It reads what [published.py](filings/refresh/published.py) builds; a new need gets a frame or a column there, with the statements' logic beside it.
 - A company-specific row's `company_id` must be the filer whose members it names. Look it up in `company-ids.csv` before writing it; a row naming `amzn:` members under Microsoft's id matches nothing and fails silently.

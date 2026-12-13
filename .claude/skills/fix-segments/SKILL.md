@@ -29,11 +29,12 @@ cookbook. Start this pass once the company's statements hold
 - `make xbrl-facts ACCESSION=<acc> CONCEPT=<c> DIMENSION=<d>` reads the
   filing's instance, which is the only evidence that a filing "does not
   tag" something.
-- `python -m filings.refresh --companies <id> --stages quarterly_financials --dump-dir /tmp/dump`
+- `python -m filings.refresh --companies <id> --stages quarterly_financials --dump-dir backups/dump`
   dumps intermediate frames (`q4_sources`) when a calculated Q4 is wrong.
   It is a real refresh: it rewrites that stage's tables for the company,
   then saves the frames. That doesn't matter on unchanged inputs, but it is
-  not read-only.
+  not read-only, and on changed inputs it leaves the KPI tables on the old
+  figures until a plain refresh runs.
 
 ## The procedure, one company at a time
 
@@ -95,6 +96,16 @@ applies.
 Then `make overrides-check`, `make overrides-load`,
 `make refresh COMPANY_IDS=<id>`, re-diagnose, and re-run the audit with
 `BASE=`.
+
+The KPIs use the segments. The plain refresh rebuilds the company's KPI
+tables on the new members, so read `17` with the rest. A KPI row follows
+a renamed member only where its old name is a label as filed
+(`member_renames`); a prose fact or a mapping under a name only an
+override gave keeps it, and the KPI segment series splits in two. The extractor shows the
+model the segment list, so where the company already has proposals and the
+fix changed a segment axis, a member or a member's name, ask the user
+whether to re-run `make kpi-propose COMPANY_IDS=<id>` (AGENTS.md,
+"Statements first, then KPIs").
 
 ## Stop condition (segments part)
 

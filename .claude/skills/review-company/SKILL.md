@@ -85,7 +85,10 @@ move another company's rows.
 ## 4. After each fix
 
 1. `make overrides-check`, then `make overrides-load`, then
-   `make refresh COMPANY_IDS=<ids>`.
+   `make refresh COMPANY_IDS=<ids>`, without `STAGES=`, so the KPI tables
+   are rebuilt on the fixed statements. A fix that changed a segment axis,
+   a member or a member's name also changes what `kpi-propose` shows the
+   model: ask the user whether to re-propose those companies.
 2. Re-run `make diagnose COMPANY_IDS=<ids>` and chart-audit with `BASE=`,
    and fix anything that got worse.
 3. Which companies to re-check:

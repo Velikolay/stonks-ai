@@ -53,6 +53,10 @@ charts), and to `debug-pipeline-code` when no override can express the fix.
    `make refresh COMPANY_IDS=<id>`, then diagnose again. For a global row,
    refresh and diagnose every company that reports the concept. A weight
    change is a chaining input, so re-read `10` and `03` for new chains.
+   Refresh without `STAGES=`: the plain refresh rebuilds the company's KPI
+   tables on the corrected lines too, and `17` (anchors, margins, EPS) is
+   part of the re-check. A narrower refresh leaves the KPI tables on the
+   old figures (AGENTS.md, "Statements first, then KPIs").
 
 Two more references for the larger cases:
 
