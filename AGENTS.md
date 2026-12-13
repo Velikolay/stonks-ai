@@ -29,8 +29,10 @@ flowchart TD
     docsrc["EDGAR exhibits, MD&A, company facts, IR sites"] --> docs["source_documents + document_cells"]
     docs -->|"Q4 EPS a 10-K tagged"| p6
     docs --> kpi["KPI group: kpi_facts_normalized, quarterly/yearly_kpis, kpi_guidance"]
-    p6 --> kpi
-    p7 --> kpi
+    p4 --> pub["published frames: standard_lines, segment_members, member_labels"]
+    p6 --> pub
+    p7 --> pub
+    pub --> kpi
     prose["kpi_prose_facts + review decisions"] --> kpi
     docs --> splits["splits group: document_splits, stock_splits"]
     fs --> splits
@@ -341,6 +343,31 @@ rows it had, and so does a failed `kpi` or `splits` group; the others are
 written, and the run lists every failure last and exits non-zero. A stage
 reads only the tables its `Stage.reads` declares, and the override tables:
 reading another raises, since run alone it would read that table as empty.
+
+**What the statements publish.** Another pipeline never reads a statement
+table. What the KPI pipeline needs of the statements it reads as three
+frames with fixed columns, built by
+[published.py](filings/refresh/published.py) from the statement tables and
+stored nowhere:
+
+- `standard_lines`: revenue, gross profit, operating income, net income,
+  diluted EPS and operating cash flow by key and period, as first printed,
+  with `calculated` and `reprint` flags, the concept and the filing.
+- `segment_members`: each axis and member the yearly statements split a
+  line by, its rows and last year of revenue, and whether operating income
+  is reported on it.
+- `member_labels`: each member's labels as filed, on the axis the
+  statements show it on.
+
+A KPI stage declares a frame by name in `Stage.reads` and reads it with
+`data.table(name)`; the pipeline loads the tables it is built from, so
+`STAGES=kpi` still runs alone. A script reads one with `published.load`.
+What a column of `quarterly_financials` means is known in that module
+only: tests hold that no KPI stage declares a statement table, that KPI
+code (the stages, [filings/kpis/](filings/kpis/), the `kpi_*` scripts)
+imports no statement stage and names no statement table, and that the
+three frames keep their columns. A new reader of the statements gets a
+frame there, not a query of its own.
 
 ```bash
 make refresh COMPANY_IDS=1,2                     # every stage
@@ -1443,7 +1470,8 @@ is listed at once: a row with more fields than the header, two rows on one
 key, a `parent_concept` or `abstract_concept` no row of that company and
 statement declares, a parent with no `weight`, `is_global` that disagrees
 with `company_id = 0` (a check constraint too), a blank facts `id`, a KPI
-the catalog lacks, an `ir-sources.csv` kind that `discover` does not read,
+the catalog lacks, a KPI bound to a line the statements do not publish, an
+`ir-sources.csv` kind that `discover` does not read,
 and a `company_id` that `company-ids.csv` does not pin. `make
 overrides-check` performs the load in a transaction, lists the rows each
 table would gain and lose, and rolls it back (`TABLES=concept,facts` narrows both targets to some tables); `python -m
@@ -1729,9 +1757,11 @@ comparable across companies. Where a table prints one (Netflix's churn to
 2012, SoFi's members), map the row.
 
 **The statement tables come first.** A KPI whose catalog row names a
-`statement` and a `statement_label` is that line of `quarterly_financials`
-and `yearly_financials`, undimensioned: revenue, operating income, net
-income, diluted EPS and operating cash flow. The line is read as filed
+`statement` and a `statement_label` is that line as the statements publish
+it (`standard_lines`, above), undimensioned: revenue, operating income, net
+income, diluted EPS and operating cash flow. The pair must name a published
+line (`LINES` in [published.py](filings/refresh/published.py)); the
+override loader refuses another. The line is read as filed
 (`original_value`): a KPI is the figure first printed, so a year the
 statement tables show restated keeps its 10-Qs' quarters here, and its
 fourth quarter is the 10-K less those (Tesla's Q4 2024 net income is the
@@ -1754,9 +1784,10 @@ quarter of 2025: 1,160 less 88 is its 1,072 million), else the bound line
 stockholders"). Operating cash flow is the continuing operations' where a
 filing tags them apart, the figure releases headline (AMD's 2025: 6,493
 million, not the 7,709 with discontinued operations), and the whole line
-where none were. [statements.py](filings/refresh/stages/kpis/statements.py)
-is the one reader of these lines for the KPI tables, the guidance's actuals
-and the model's checks.
+where none were. Those readings are `standard_lines`' own.
+[statements.py](filings/refresh/stages/kpis/statements.py) is the one
+reader of that frame for the KPI tables, the guidance's actuals and the
+model's checks.
 
 Each print of a slot ranks by its `source`: `statement`, then
 `company_facts` (the facts a 10-Q or 10-K tagged, EDGAR's company facts,
@@ -1850,7 +1881,8 @@ constant currency (`preface_basis` in [llm.py](filings/kpis/llm.py)).
 (revenue members on Business Segment, Geographical or Product that also
 carry operating income, or members its KPI tables already hold; at most
 15, bookkeeping members such as Corporate or Eliminations left out:
-[segments.py](filings/kpis/segments.py)) gets them listed in its prompt,
+[segments.py](filings/kpis/segments.py), from the published
+`segment_members`) gets them listed in its prompt,
 and the model answers a `segment` beside the KPI: "" for the company, else
 one of the list, exactly. A figure under a listed segment's heading or
 naming one is that segment's (Walmart U.S. comparable sales, Uber's
@@ -1859,7 +1891,8 @@ the statements' own member labels, so prose and table splits share a
 series. A KPI member that is a statement member's label as filed, which
 a dimension override renamed, reads under the statements' name, where that
 label names one member on the axis and is no member's name there
-([members.py](filings/refresh/stages/kpis/members.py)): Moody's filings
+([members.py](filings/refresh/stages/kpis/members.py), from the published
+`member_labels`): Moody's filings
 label its segments MIS and MA, its mappings and the model's answers said
 so too, and each segment stood as two series beside "Moody's Investors
 Service" and "Moody's Analytics". A KPI that names its own product (Microsoft's Azure revenue
@@ -1937,4 +1970,5 @@ skill.
 - Always `make refresh` after changing overrides, and always re-run `make diagnose COMPANY_IDS=...` after refreshing. An unrefreshed database shows stale results and looks like the override failed.
 - Do not report a company's charts as fixed until `16` and the chart-audit breaks for it are clear or explained. Fixing only the period someone asked about leaves the next one for them to find.
 - Do not widen an override's scope to silence a diagnostic. If a global override fixes one company and breaks another, the mapping is wrong.
+- KPI code never reads a statement table, in SQL or as a stage input. It reads what [published.py](filings/refresh/published.py) builds; a new need gets a frame or a column there, with the statements' logic beside it.
 - A company-specific row's `company_id` must be the filer whose members it names. Look it up in `company-ids.csv` before writing it; a row naming `amzn:` members under Microsoft's id matches nothing and fails silently.

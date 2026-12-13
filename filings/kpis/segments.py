@@ -14,6 +14,9 @@ company itself splits by:
 Bookkeeping members (corporate, eliminations, reconciling items, "Other",
 the lines of revenue itself) are left out. The latest are listed first, at
 most :data:`LIMIT`.
+
+What the statements hold is read as they publish it
+(:mod:`filings.refresh.published`): no statement table is queried here.
 """
 
 from __future__ import annotations
@@ -23,6 +26,9 @@ import re
 from typing import Iterable
 
 import asyncpg
+import polars as pl
+
+from filings.refresh import published
 
 from .llm import Segment
 
@@ -58,27 +64,31 @@ def enabled() -> bool:
 async def segments_of(conn: asyncpg.Connection, company_id: int) -> list[Segment]:
     if not enabled():
         return []
-    rows = await conn.fetch(
+    members = await published.load(conn, "segment_members", company_id)
+    # A reporting segment: on a cut of revenue, and operating income is
+    # reported on it.
+    reporting = members.filter(
+        pl.col("has_operating_income")
+        & (pl.col("revenue_rows") > 0)
+        & pl.col("axis").is_in(AXES)
+    ).select("axis", "member", "last_revenue_year", "revenue_rows")
+    own = await conn.fetch(
         """
-        WITH segment AS (
-            SELECT DISTINCT member FROM derived.yearly_financials
-            WHERE company_id = $1 AND normalized_label = 'Operating Income'
-              AND axis <> '')
-        SELECT y.axis, y.member, max(y.fiscal_year) AS last, count(*) AS weight
-        FROM derived.yearly_financials y JOIN segment USING (member)
-        WHERE y.company_id = $1 AND y.normalized_label = 'Revenue'
-          AND y.axis = ANY($2::text[])
-        GROUP BY 1, 2
-        UNION ALL
-        SELECT axis, member, max(fiscal_year), count(*)
+        SELECT axis, member, max(fiscal_year) AS last, count(*) AS weight
         FROM derived.quarterly_kpis
         WHERE company_id = $1 AND member <> '' AND axis = ANY($2::text[])
         GROUP BY 1, 2
+        ORDER BY 1, 2
         """,
         company_id,
         list(AXES),
     )
-    return vocabulary((r["axis"], r["member"], r["last"], r["weight"]) for r in rows)
+    return vocabulary(
+        [
+            *reporting.iter_rows(),
+            *((r["axis"], r["member"], r["last"], r["weight"]) for r in own),
+        ]
+    )
 
 
 #: A member label's trailing short name: "Structured Finance (SFG)".
@@ -107,13 +117,8 @@ def line_names(members: Iterable[str]) -> tuple[str, ...]:
 async def lines_of(conn: asyncpg.Connection, company_id: int) -> tuple[str, ...]:
     """The lines the company's statements split revenue or any other line by,
     on a segment, product or geographic axis (:func:`line_names`)."""
-    rows = await conn.fetch(
-        "SELECT DISTINCT member FROM derived.yearly_financials "
-        "WHERE company_id = $1 AND axis = ANY($2::text[]) AND member <> ''",
-        company_id,
-        list(AXES),
-    )
-    return line_names(r["member"] for r in rows)
+    members = await published.load(conn, "segment_members", company_id)
+    return line_names(members.filter(pl.col("axis").is_in(AXES))["member"].to_list())
 
 
 def other_names(rows: Iterable[tuple[str, str]]) -> dict[str, tuple[str, ...]]:
@@ -151,10 +156,5 @@ async def member_names_of(
     conn: asyncpg.Connection, company_id: int
 ) -> dict[str, tuple[str, ...]]:
     """The other names of the company's members (:func:`other_names`)."""
-    rows = await conn.fetch(
-        "SELECT DISTINCT member_label, normalized_member_label "
-        "FROM derived.dimension_normalization "
-        "WHERE company_id = $1 AND normalized_member_label IS NOT NULL",
-        company_id,
-    )
-    return other_names((r["member_label"], r["normalized_member_label"]) for r in rows)
+    labels = await published.load(conn, "member_labels", company_id)
+    return other_names(labels.select("filed_label", "member").iter_rows())

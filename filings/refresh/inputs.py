@@ -63,24 +63,54 @@ class CompanyData:
         return name in self.tables
 
     def table(self, name: str) -> pl.DataFrame:
-        """A table's frame; an absent table reads as empty, like an empty table."""
+        """A table's frame; an absent table reads as empty, like an empty table.
+
+        A frame another pipeline publishes (:data:`.published.VIEWS`) is
+        built from its tables the first time it is read, and again after
+        one of them changes.
+        """
         if self.readable is not None and name not in self.readable:
             raise KeyError(
                 f"stage {self.stage} reads {name}, which it does not declare "
                 "in Stage.reads"
             )
         frame = self.tables.get(name)
-        if frame is None:
+        if frame is not None:
+            return frame
+        view = _views().get(name)
+        if view is None:
             return TABLES[name].empty()
-        return frame
+        built = view.build(
+            *[
+                self.tables.get(source, TABLES[source].empty())
+                for source in view.sources
+            ]
+        )
+        self.tables[name] = self._shuffled(built)
+        return self.tables[name]
 
     def put(self, table: Table | str, frame: pl.DataFrame) -> None:
         name = table if isinstance(table, str) else table.name
-        if self.shuffle_seed is not None:
-            frame = frame.sample(fraction=1.0, shuffle=True, seed=self.shuffle_seed)
-        self.tables[name] = frame
+        self.tables[name] = self._shuffled(frame)
+        # A published frame built from the table before this is stale.
+        for view in _views().values():
+            if name in view.sources:
+                self.tables.pop(view.name, None)
+
+    def _shuffled(self, frame: pl.DataFrame) -> pl.DataFrame:
+        if self.shuffle_seed is None:
+            return frame
+        return frame.sample(fraction=1.0, shuffle=True, seed=self.shuffle_seed)
 
     def keep(self, name: str, frame: pl.DataFrame) -> pl.DataFrame:
         """Expose an intermediate frame under ``<stage>.<name>`` when tracing."""
         prefix = f"{self.stage}." if self.stage else ""
         return self.trace.keep(prefix + name, frame)
+
+
+def _views() -> dict:
+    """The published frames, imported late: they are built by stage code,
+    which imports this module."""
+    from .published import VIEWS
+
+    return VIEWS

@@ -20,20 +20,16 @@ from __future__ import annotations
 import polars as pl
 
 from ...inputs import CompanyData
-from ...rules.facts import display_axis
 
 
 def statement_names(data: CompanyData) -> pl.DataFrame:
-    """(axis, member as filed) -> the statements' label, where unambiguous."""
-    dims = (
-        data.table("dimension_normalization")
-        .filter(pl.col("normalized_member_label").is_not_null())
-        .select(
-            display_axis(pl.col("normalized_axis_label")).alias("axis"),
-            pl.col("member_label").alias("member"),
-            pl.col("normalized_member_label").alias("_name"),
-        )
-        .unique()
+    """(axis, member as filed) -> the statements' label, where unambiguous,
+    from the labels the statements publish
+    (:func:`...published.member_labels`)."""
+    dims = data.table("member_labels").select(
+        "axis",
+        pl.col("filed_label").alias("member"),
+        pl.col("member").alias("_name"),
     )
     shown = dims.select("axis", pl.col("_name").alias("member")).unique()
     return (

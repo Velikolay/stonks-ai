@@ -26,6 +26,7 @@ from .inputs import CompanyData, Trace
 from .io import db
 from .io import schemas as s
 from .io.schemas import OVERRIDE_TABLES, TABLES, Table
+from .published import VIEWS
 from .stages import (
     concept_normalization,
     dimension_breakdowns,
@@ -145,9 +146,8 @@ STAGES: tuple[Stage, ...] = (
             "document_cells",
             "source_documents",
             "filings",
-            "quarterly_financials",
-            "yearly_financials",
-            "dimension_normalization",
+            "standard_lines",
+            "member_labels",
         ),
         kpi_normalized.run,
         group="kpi",
@@ -183,7 +183,7 @@ STAGES: tuple[Stage, ...] = (
             "kpi_facts_normalized",
             "quarterly_kpis",
             "yearly_kpis",
-            "dimension_normalization",
+            "member_labels",
         ),
         kpi_guidance.run,
         group="kpi",
@@ -294,6 +294,16 @@ ISOLATED_GROUPS = ("kpi", "splits")
 SHARED_TABLES = frozenset(table.name for table in OVERRIDE_TABLES)
 
 
+def _tables_read(stage: Stage) -> list[str]:
+    """The stored tables ``stage`` reads: each name it declares, a
+    published frame's as the tables it is built from."""
+    names: list[str] = []
+    for name in stage.reads:
+        view = VIEWS.get(name)
+        names.extend(view.sources if view else (name,))
+    return list(dict.fromkeys(names))
+
+
 class StageFailed(Exception):
     """A stage of a group that is not isolated raised; ``__cause__`` says why."""
 
@@ -375,7 +385,7 @@ async def refresh_company(
     produced = {stage.output.name for stage in stages}
     async with pool.acquire() as conn:
         for stage in stages:
-            for name in stage.reads:
+            for name in _tables_read(stage):
                 if name not in data and name not in produced:
                     data.put(name, await db.load(conn, TABLES[name], company_id))
             produced.discard(stage.output.name)

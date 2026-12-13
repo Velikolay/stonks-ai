@@ -238,6 +238,33 @@ def test_a_mapping_to_a_kpi_the_catalog_lacks_is_reported():
     ]
 
 
+def test_a_kpi_bound_to_a_line_the_statements_do_not_publish_is_reported():
+    catalog = [
+        {
+            "company_id": 0,
+            "kpi": "revenue",
+            "statement": "Income Statement",
+            "statement_label": "Revenue",
+            "_row": 2,
+        },
+        {"company_id": 0, "kpi": "arr", "_row": 3},
+        {
+            "company_id": 0,
+            "kpi": "ebit",
+            "statement": "Income Statement",
+            "statement_label": "Income Before Tax",
+            "_row": 4,
+        },
+    ]
+    errors = seed_overrides.validate({"kpi_definitions": catalog}, {0})
+    assert len(errors) == 1
+    assert errors[0].startswith(
+        "kpi-definitions.csv row 4: the statements publish no line "
+        "'Income Before Tax' on 'Income Statement'"
+    )
+    assert "Cash Flow Statement / Operating Cash Flow" in errors[0]
+
+
 def test_an_ir_source_of_an_unknown_kind_is_reported(tmp_path):
     path = tmp_path / "ir-sources.csv"
     path.write_text(

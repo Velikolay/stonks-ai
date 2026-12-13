@@ -1,0 +1,329 @@
+"""What the statements publish, and that the KPI pipeline reads nothing
+else of theirs."""
+
+from __future__ import annotations
+
+import ast
+import re
+from decimal import Decimal
+from pathlib import Path
+
+import polars as pl
+
+from filings.refresh import pipeline, published
+from filings.refresh.io import schemas
+
+from .builders import company, frame
+
+ROOT = Path(__file__).resolve().parents[3]
+#: The KPI pipeline's code: its refresh stages, the extractor, its scripts.
+KPI_CODE = sorted(
+    [
+        *(ROOT / "filings/refresh/stages/kpis").glob("*.py"),
+        *(ROOT / "filings/kpis").glob("*.py"),
+        *(ROOT / "filings/scripts").glob("kpi_*.py"),
+    ]
+)
+#: The tables the statements pipeline writes.
+STATEMENT_TABLES = [s.output.name for s in pipeline.STAGES if s.group == "financials"]
+#: What KPI code may import from the refresh package beside its own stages:
+#: the published frames, and the engine every pipeline shares.
+SHARED = (
+    "filings.refresh.published",
+    "filings.refresh.inputs",
+    "filings.refresh.io",
+    "filings.refresh.rules.ids",
+    "filings.refresh.rules.periods",
+    "filings.refresh.stages.kpis",
+)
+
+
+def _line(id, label, concept, value, quarter=None, **more):
+    row = {
+        "id": id,
+        "normalized_label": label,
+        "concept": concept,
+        "value": value,
+        "fiscal_year": 2025,
+        "filing_id": 1,
+        "period_end": "2025-09-30",
+        "source_type": "reported",
+        **more,
+    }
+    if quarter is not None:
+        row["fiscal_quarter"] = quarter
+    return row
+
+
+def _quarterly(rows):
+    return frame("quarterly_financials", rows)
+
+
+def _yearly(rows):
+    return frame("yearly_financials", rows)
+
+
+# --- The contract -----------------------------------------------------------
+
+
+def test_the_published_columns_are_fixed():
+    """Changing a column is a change for every reader: do it on purpose."""
+    assert dict(published.STANDARD_LINES) == {
+        "line": pl.String,
+        "concept": pl.String,
+        "value": pl.Decimal(38, 10),
+        "calculated": pl.Boolean,
+        "reprint": pl.Boolean,
+        "filing_id": pl.Int32,
+        "period_end": pl.Date,
+        "fiscal_year": pl.Int64,
+        "fiscal_quarter": pl.Int64,
+        "period_months": pl.Int64,
+    }
+    assert dict(published.SEGMENT_MEMBERS) == {
+        "axis": pl.String,
+        "member": pl.String,
+        "revenue_rows": pl.Int64,
+        "last_revenue_year": pl.Int64,
+        "has_operating_income": pl.Boolean,
+    }
+    assert dict(published.MEMBER_LABELS) == {
+        "axis": pl.String,
+        "filed_label": pl.String,
+        "member": pl.String,
+    }
+    assert sorted(published.LINES) == [
+        "eps_diluted",
+        "gross_profit",
+        "net_income",
+        "operating_cash_flow",
+        "operating_income",
+        "revenue",
+    ]
+
+
+def test_every_published_frame_is_built_from_statement_tables_and_keeps_its_columns():
+    for view in published.VIEWS.values():
+        assert set(view.sources) <= set(STATEMENT_TABLES), view.name
+        assert view.name not in schemas.TABLES, view.name
+        empty = view.build(*[schemas.TABLES[s].empty() for s in view.sources])
+        assert empty.schema == view.schema, view.name
+
+
+def test_no_kpi_stage_reads_a_statement_table():
+    for stage in pipeline.STAGES:
+        if stage.group == "kpi":
+            assert not set(stage.reads) & set(STATEMENT_TABLES), stage.name
+
+
+def _imports(path: Path):
+    package = path.relative_to(ROOT).with_suffix("").parts[:-1]
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            yield from (alias.name for alias in node.names)
+        elif isinstance(node, ast.ImportFrom):
+            base = list(package[: len(package) - node.level + 1]) if node.level else []
+            module = ".".join([*base, *([node.module] if node.module else [])])
+            yield from (f"{module}.{alias.name}" for alias in node.names)
+
+
+def test_kpi_code_imports_no_statement_stage_or_rule():
+    for path in KPI_CODE:
+        for module in _imports(path):
+            if module.startswith("filings.refresh"):
+                assert module.startswith(SHARED), f"{path.name} imports {module}"
+
+
+def test_kpi_code_names_no_statement_table():
+    """Not in SQL, not as a frame it asks for: a published frame instead."""
+    for path in KPI_CODE:
+        text = path.read_text()
+        named = [t for t in STATEMENT_TABLES if re.search(rf"\b{t}\b", text)]
+        assert not named, f"{path.name} names {named}"
+
+
+def test_a_line_is_known_by_its_statement_and_label():
+    assert published.line_key("Income Statement", "Revenue") == "revenue"
+    assert published.line_key("Cash Flow Statement", "Revenue") is None
+    assert published.line_key(None, None) is None
+
+
+# --- The lines --------------------------------------------------------------
+
+
+def test_a_line_is_read_as_filed_and_a_reprint_is_marked():
+    lines = published.standard_lines(
+        _quarterly(
+            [
+                # Restated since: the figure first printed is the line.
+                _line(1, "Revenue", "us-gaap:Revenues", 90, 1, original_value=100),
+                # Before the first filing: only a later comparative has it.
+                _line(
+                    2,
+                    "Revenue",
+                    "us-gaap:Revenues",
+                    80,
+                    2,
+                    restated_value=80,
+                    fiscal_year=2024,
+                ),
+                # A segment's revenue and a header are no line.
+                _line(3, "Revenue", "us-gaap:Revenues", 7, 1, axis="Product"),
+                _line(4, "Revenue", "us-gaap:RevenuesAbstract", 0, 1, is_abstract=True),
+            ]
+        ),
+        _yearly([_line(5, "Revenue", "us-gaap:Revenues", 400, original_value=400)]),
+    ).sort("period_months", "fiscal_year")
+    assert lines.schema == published.STANDARD_LINES
+    assert lines.select(
+        "line", "value", "reprint", "fiscal_year", "fiscal_quarter", "period_months"
+    ).rows() == [
+        ("revenue", Decimal(80), True, 2024, 2, 3),
+        ("revenue", Decimal(100), False, 2025, 1, 3),
+        # A year closes the fourth quarter.
+        ("revenue", Decimal(400), False, 2025, 4, 12),
+    ]
+
+
+def test_net_income_is_the_parents_share_and_cash_flow_the_continuing_operations():
+    lines = published.standard_lines(
+        _quarterly(
+            [
+                # Q1 tags the parent's share itself, under another label.
+                _line(1, "Net Income", "us-gaap:ProfitLoss", 110, 1),
+                _line(2, "Net income to shareholders", "us-gaap:NetIncomeLoss", 100, 1),
+                # Q2 only the consolidated line and the deduction.
+                _line(3, "Net Income", "us-gaap:ProfitLoss", 1_160, 2),
+                _line(
+                    4,
+                    "Noncontrolling interests",
+                    published.TO_NONCONTROLLING[0],
+                    88,
+                    2,
+                ),
+                # Q3 nothing but the line.
+                _line(5, "Net Income", "us-gaap:Other", 50, 3),
+                _line(
+                    6,
+                    "Operating Cash Flow",
+                    "us-gaap:NetCashProvidedByUsedInOperatingActivities",
+                    7_709,
+                    1,
+                    statement="Cash Flow Statement",
+                ),
+                _line(
+                    7,
+                    "Operating cash flow, continuing operations",
+                    published.CONTINUING_OPERATING,
+                    6_493,
+                    1,
+                    statement="Cash Flow Statement",
+                ),
+            ]
+        ),
+        _yearly([]),
+    )
+    income = lines.filter(pl.col("line") == "net_income").sort("fiscal_quarter")
+    assert income["value"].to_list() == [Decimal(100), Decimal(1_072), Decimal(50)]
+    assert income["concept"].to_list() == [
+        "us-gaap:NetIncomeLoss",
+        "us-gaap:ProfitLoss less noncontrolling interests",
+        "us-gaap:Other",
+    ]
+    cash = lines.filter(pl.col("line") == "operating_cash_flow")
+    assert cash["value"].to_list() == [Decimal(6_493)]
+
+
+def test_no_statement_rows_publish_no_lines():
+    lines = published.standard_lines(_quarterly([]), _yearly([]))
+    assert lines.is_empty() and lines.schema == published.STANDARD_LINES
+
+
+# --- The members ------------------------------------------------------------
+
+
+def _member(id, label, axis, member, year=2025):
+    return _line(id, label, "c", 1, axis=axis, member=member, fiscal_year=year)
+
+
+def test_members_say_what_they_carry():
+    members = published.segment_members(
+        _yearly(
+            [
+                _member(1, "Revenue", "Business Segment", "Cloud", 2024),
+                _member(2, "Revenue", "Business Segment", "Cloud", 2025),
+                _member(3, "Operating Income", "Business Segment", "Cloud"),
+                # A product line: revenue, and no operating income.
+                _member(4, "Revenue", "Product", "Search"),
+                # On another line only.
+                _member(5, "Goodwill", "Business Segment", "Devices"),
+                # The undimensioned line is no member.
+                _line(6, "Revenue", "c", 1),
+            ]
+        )
+    )
+    assert members.schema == published.SEGMENT_MEMBERS
+    assert members.rows() == [
+        ("Business Segment", "Cloud", 2, 2025, True),
+        ("Business Segment", "Devices", 0, None, False),
+        ("Product", "Search", 1, 2025, False),
+    ]
+
+
+def test_labels_as_filed_sit_on_the_axis_the_statements_show():
+    def dimension(filed, name, axis):
+        return {
+            "member": "m",
+            "member_label": filed,
+            "normalized_axis_label": axis,
+            "normalized_member_label": name,
+        }
+
+    labels = published.member_labels(
+        frame(
+            "dimension_normalization",
+            [
+                # A raw segment axis is shown as Business Segment.
+                dimension(
+                    "MIS",
+                    "Moody's Investors Service",
+                    "us-gaap:StatementBusinessSegmentsAxis",
+                ),
+                dimension("Americas", "Americas", "Geographical"),
+                dimension("Americas", "Americas", "Geographical"),
+                # No name given: not a member the statements show.
+                dimension("Stray", None, "Geographical"),
+            ],
+        )
+    )
+    assert labels.schema == published.MEMBER_LABELS
+    assert labels.rows() == [
+        ("Business Segment", "MIS", "Moody's Investors Service"),
+        ("Geographical", "Americas", "Americas"),
+    ]
+
+
+# --- Reading one in a refresh -----------------------------------------------
+
+
+def test_a_stage_reads_a_published_frame_like_a_table():
+    data = company(
+        quarterly_financials=[_line(1, "Revenue", "us-gaap:Revenues", 100, 1)]
+    )
+    assert data.table("standard_lines")["value"].to_list() == [Decimal(100)]
+    # A statement stage wrote the table again: the frame follows it.
+    data.put(
+        "quarterly_financials",
+        _quarterly([_line(1, "Revenue", "us-gaap:Revenues", 120, 1)]),
+    )
+    assert data.table("standard_lines")["value"].to_list() == [Decimal(120)]
+    # With no statement tables at all it is empty, not an error.
+    assert company().table("member_labels").schema == published.MEMBER_LABELS
+
+
+def test_the_pipeline_loads_the_tables_a_published_frame_is_built_from():
+    stage = next(s for s in pipeline.STAGES if s.name == "kpi_facts_normalized")
+    tables = pipeline._tables_read(stage)
+    assert {"quarterly_financials", "yearly_financials"} <= set(tables)
+    assert "dimension_normalization" in tables
+    assert set(tables) <= set(schemas.TABLES)

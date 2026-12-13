@@ -1,8 +1,9 @@
 """Stage: ``kpi_facts_normalized``.
 
-Reads ``document_cells``, ``source_documents``, ``filings``, the statement
-tables and the KPI overrides; writes one row per KPI value printed anywhere,
-and one per statement figure of a KPI the catalog binds to a statement line
+Reads ``document_cells``, ``source_documents``, ``filings``, the lines and
+member labels the statements publish (:mod:`...published`) and the KPI
+overrides; writes one row per KPI value printed anywhere, and one per
+statement figure of a KPI the catalog binds to a statement line
 (:mod:`.statements`):
 
 1. A KPI's definition is the company's row, else the global one.
