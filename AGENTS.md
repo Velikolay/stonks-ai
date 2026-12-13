@@ -1856,13 +1856,25 @@ one of the list, exactly. A figure under a listed segment's heading or
 naming one is that segment's (Walmart U.S. comparable sales, Uber's
 Mobility gross bookings) and is stored on `kpi_prose_facts.axis/member`,
 the statements' own member labels, so prose and table splits share a
-series. A KPI that names its own product (Microsoft's Azure revenue
+series. A KPI member that is a statement member's label as filed, which
+a dimension override renamed, reads under the statements' name, where that
+label names one member on the axis and is no member's name there
+([members.py](filings/refresh/stages/kpis/members.py)): Moody's filings
+label its segments MIS and MA, its mappings and the model's answers said
+so too, and each segment stood as two series beside "Moody's Investors
+Service" and "Moody's Analytics". A KPI that names its own product (Microsoft's Azure revenue
 growth) keeps that figure for the company under a segment heading. A
 segment fact must have its segment named in the sentence, heading,
 paragraph label or parent bullet (`segment_unnamed` in
 [clauses.py](filings/kpis/clauses.py)), the verifier's subject must name
 it, and the company-series checks (`off_anchor`, the table drops) do not
-apply to it. Where a table already prints a KPI's company figure, a
+apply to it. A label as filed that the statements renamed names the
+segment too, where it names that one member and is not the company's
+own name (`member_names_of` in [segments.py](filings/kpis/segments.py),
+`with_member_names` in [proposals.py](filings/kpis/proposals.py)):
+Moody's releases print "MIS" and "MA", and without it the next run would
+have dropped 400 of its accepted segment facts as not named; Amazon's
+"International segment sales" names its International segment as filed. Where a table already prints a KPI's company figure, a
 sentence that names a listed segment is still shown for that KPI.
 `KPI_LLM_SEGMENTS=0` turns it off; prompts are then those of before.
 Measured on dev (2026-12-07): 58 of 107 labelled segment facts found
@@ -1879,7 +1891,14 @@ sentence matches the KPI's `quote_pattern`, a result's period had ended at
 publication and guidance's had not, and an anchor's result (revenue,
 operating income, net income) sits within 20% of the figure the filings
 report for its period (`off_anchor`; a segment's net sales said by its
-speaker is another line). A figure its own clause calls the
+speaker is another line). A company's figure whose mention follows the
+name of a line its statements split by, a segment, product or region in
+any case, is a part (`line_names` in [segments.py](filings/kpis/segments.py),
+`_line_before` in [clauses.py](filings/kpis/clauses.py)): Moody's
+"Structured finance revenue was $161 million, up 66%", where the
+qualifier walk took the lower-case words for the whole. A line that
+shares a word with the KPI's label is the KPI's own (Microsoft's search
+and news advertising ex-TAC growth). A figure its own clause calls the
 prior guidance, outlook or range ("higher than the prior guidance range of
 $17.50 to $17.75") is an earlier issue, recorded with the document that
 issued it, and is dropped. So is a six-month rate, result or guidance,
