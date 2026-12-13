@@ -1874,7 +1874,14 @@ def propose(
         except ConfigError:
             raise
         except Exception as e:  # noqa: BLE001
-            logger.info("Request failed: %s", e)
+            # Name the sentences, so a request that fails on every retry
+            # can be found in its document.
+            logger.info(
+                "Request failed: %s (%d sentences from %r)",
+                e,
+                len(item[0]),
+                item[0][0].text[:80] if item[0] else "",
+            )
             return _FAILED
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
