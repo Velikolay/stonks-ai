@@ -114,9 +114,11 @@ make diagnose COMPANY_IDS=<id> FILES=17
    documents, spread across eras, into the golden set's `dev` split and score
    them (`improve-kpi-extraction`). That way, its first errors are measured
    rather than guessed.
-4. Bulk extraction: `make kpi-propose COMPANY_IDS=<id>`. It can run for
-   hours on the local model. Confirm with the user before starting it, and on
-   a laptop run it under `caffeinate -ims` on AC power.
+4. Bulk extraction: `make kpi-propose COMPANY_IDS=<id>`, set up and
+   counted as `review-kpi-proposals` step 1 says (model settings, the dry
+   run, the cost). Confirm with the user before starting it. On the local
+   model it can run for hours: on a laptop run it under `caffeinate -ims`
+   on AC power.
 5. Accept the guidance a rule allows: `make kpi-accept COMPANY_IDS=<id>`
    lists it, `WRITE=1` accepts it. The rest is reviewed: every
    fact, with `review-kpi-proposals` (triage, grouped review,

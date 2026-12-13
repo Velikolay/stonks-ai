@@ -1,6 +1,6 @@
 ---
 name: review-kpi-proposals
-description: Review the KPI facts the model proposed from prose in this pipeline (raw.kpi_prose_facts) and decide every one, accept or reject with a reason, then file a data issue for each problem, fix what the errors teach at the extractor, and find the data gaps left. Use it after `make kpi-propose` (onboarding phase 4, or after a change to the model tier re-proposed a company), whenever a user asks to review, accept or reject a company's proposed KPIs or guidance, to clear the review queue or the `?review=1` page, or says a company's KPI review is behind, even when they name one KPI only.
+description: Review the KPI facts the model proposed from prose in this pipeline (raw.kpi_prose_facts) and decide every one, accept or reject with a reason, then file a data issue for each problem, fix what the errors teach at the extractor, and find the data gaps left. Use it to run `make kpi-propose` for one or more companies and review what it proposes (onboarding phase 4, a company never extracted, or after a change to the model tier), whenever a user asks to review, accept or reject a company's proposed KPIs or guidance, to clear the review queue or the `?review=1` page, or says a company's KPI review is behind, even when they name one KPI only.
 ---
 
 # Review KPI proposals
@@ -58,17 +58,49 @@ filings/kpis filings/scripts/kpi_propose.py`. Netflix's facts of
 hiding the company's result in prose, and its F/X-neutral revenue growth
 from 2024 and ARM growth from 2017 were never proposed until a re-run.
 
+Before the run: the company's statements and KPI tables are refreshed
+(Statements first, then KPIs, in AGENTS.md), and `review` is backed up.
+
+**Model settings.** `.env` may hold no `KPI_LLM_*` settings. The hosted
+model's are in [env.example](../../../env.example) (OpenRouter, model,
+`KPI_LLM_EXTRA_BODY`, `KPI_LLM_PARALLEL`); export them in the command, and
+read the key from the macOS keychain (`openrouter-api-key`), never into a
+file or the chat. Copy `KPI_LLM_EXTRA_BODY` exactly: it is part of the
+answer-cache key, and any other spelling asks every document again. Set
+`KPI_LLM_MAX_TOKENS=4000`, since the default 1500 cuts off the answer to a
+long candidate list and the request fails on every retry (issue 87).
+
 ```bash
-set -a; source .env; set +a   # plus the model settings from the user's memory
+set -a; source .env; set +a
+export KPI_LLM_BASE_URL=https://openrouter.ai/api/v1 KPI_LLM_MODEL=deepseek/deepseek-v4.1-flash-1017 \
+  KPI_LLM_PARALLEL=8 KPI_LLM_MAX_TOKENS=4000 \
+  KPI_LLM_EXTRA_BODY='<exactly as in env.example>'
+export KPI_LLM_API_KEY="$(security find-generic-password -s openrouter-api-key -w)"
 KPI_LLM_BASE_URL=http://127.0.0.1:9/v1 KPI_LLM_RETRIES=0 KPI_LLM_TIMEOUT=5 \
   venv/bin/python -m filings.scripts.kpi_propose --companies 7 --dry-run   # count requests
 venv/bin/python -m filings.scripts.kpi_propose --companies 7 --replace     # after approval if needed
 venv/bin/python -m filings.scripts.kpi_accept --companies 7 --write        # guidance a rule accepts
+make refresh COMPANY_IDS=7 STAGES=kpi                                      # accepted facts reach the tables
 ```
+
+The dry run counts the extraction requests not in the cache. The
+verifier's come on top and cannot be counted before the answers exist:
+reckon about two and a half per extraction request (Uber's run), and
+DeepSeek V4.1 Flash at about $0.0001 a request (2026-12-12: 14 companies,
+$1.62). Ask before a batch at or over the user's approval threshold.
+
+**Several companies** run one at a time, in the background, cheapest
+first, each with its own log: the first one shows the real cost per
+request before the rest is spent. A run prints its cost and the requests
+that failed; a failure exits non-zero, and running the company again asks
+only what failed.
 
 `--replace` deletes only undecided facts; decided ones keep their decision
 because the same claim has the same `fact_key`. Answers are cached, so a
-re-run after a check change costs nothing.
+re-run after a check change costs nothing. A change to the prompt does ask
+again: the catalog's labels and descriptions, the examples, and the
+company's segment list and names (Moody's prompts were all asked again
+after its members were renamed).
 
 ## 2. Triage: evidence for every fact
 
