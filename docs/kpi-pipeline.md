@@ -297,7 +297,7 @@ The first milestone is 8-K release tables through to `quarterly_kpis` for Netfli
 
 - **Unit tests, no Postgres** (`pytest tests/filings`): trimmed HTML fixtures for merged headers, split date rows, "except per share", a % column, a "(1)" footnote and dashes; `period_of` on Costco's and NVIDIA's calendars; each stage through `tests/filings/refresh/builders.py`; the grounding function.
 - **Extraction regression**: `make extract-snapshot` before a parser change and `extract-compare` after, on the first, middle and latest release per company, modelled on [parser_parity.py](../filings/scripts/parser_parity.py). About ten hand-checked golden cell sets.
-- **End to end**: `make documents-ingest TICKERS=NFLX,NVDA,UBER`, `make documents-extract`, `make refresh COMPANY_IDS=6,7,8 STAGES=kpi`, `make diagnose COMPANY_IDS=6,7,8 FILES=17`, then compare a handful of series against the releases by hand.
+- **End to end**: `make documents-ingest TICKERS=NFLX,NVDA,UBER`, `make documents-extract`, `make refresh COMPANY_IDS=6,7,8` (no `STAGES=`: the statements read the 10-Ks' tagged Q4 EPS from the documents), `make diagnose COMPANY_IDS=6,7,8 FILES=17`, then compare a handful of series against the releases by hand.
 - **Two machines**: run the same commit on the Mac and the server and diff `make refresh-snapshot` outputs; they must match.
 - **Model**: precision and recall of `kpi-propose` on the golden set, per candidate model, before any result is accepted.
 

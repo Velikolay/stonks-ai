@@ -55,8 +55,8 @@ and each refresh stage do. Paths are relative to the repository root.
    `public_url` before moving on.
 5. Check the company's stock splits. The refresh finds them in the
    filings' reprints (`derived.filing_splits`, which Q4 EPS reads), and
-   after `make documents-ingest`, `make documents-extract` and `make refresh
-   STAGES=splits`, in the releases' tables and sentences too
+   after `make documents-ingest`, `make documents-extract` and a plain
+   `make refresh COMPANY_IDS=<id>`, in the releases' tables and sentences too
    (`derived.stock_splits`, which the KPI charts mark). Nothing needs
    recording when the sources agree. `11`'s "Stock splits whose sources
    disagree" must list nothing for the company; each conflict and its fix
@@ -101,9 +101,16 @@ If a statement or segment fix lands after this phase started:
 ```bash
 make documents-ingest COMPANY_IDS=<id>     # SOURCES=edgar,mdna,xbrl,ir
 make documents-extract COMPANY_IDS=<id>
-make overrides-load && make refresh COMPANY_IDS=<id> STAGES=kpi
+make overrides-load && make refresh COMPANY_IDS=<id>   # no STAGES=, see below
 make diagnose COMPANY_IDS=<id> FILES=17
 ```
+
+The refresh after the documents is a plain one. Besides the KPIs, the
+statements read one documents input, the fourth-quarter EPS each 10-K
+tagged (from EDGAR's company facts), and the refresh `make ingest` ran in
+phase 1 had no documents yet. `STAGES=kpi` would leave the company's
+statements on the derived Q4 EPS. Read the statement diagnostics again
+too, since those quarters can move by a cent or more.
 
 1. If the company publishes IR documents beyond EDGAR, add its source to
    `migrations/data/ir-sources.csv`.
