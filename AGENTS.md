@@ -106,6 +106,24 @@ hoc work in `psql`, `SET search_path = core, raw, docs, config, derived, review,
 public;`. A new table gets its schema in `pg_schemas.py` and `schema=` in
 its migration.
 
+### Layers
+
+The code under [filings/](filings/) is in five layers, and
+[tests/test_architecture.py](tests/test_architecture.py) holds the imports
+between them:
+
+| Layer | Packages | May import |
+| --- | --- | --- |
+| core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, the table registry and database helpers (`refresh/io`), `refresh/inputs`, row ids | core |
+| storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
+| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` | core, storage, sources; no two source packages import each other |
+| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/published`), KPIs (`kpis`, `refresh/stages/kpis`) | core, sources, their own modules, and another pipeline only through its published module |
+| composition | `refresh/pipeline`, the CLI, `scripts`, `api` | anything |
+
+A new module takes the layer of its package. A crossing the rules refuse
+fails the test unless its `ALLOWED` lists it with the change that removes
+it, and the list only shrinks: an entry nothing matches fails too.
+
 ## The loop
 
 This is the operating procedure. Repeat until the stop condition holds.
