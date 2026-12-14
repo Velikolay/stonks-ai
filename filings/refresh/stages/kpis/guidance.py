@@ -28,6 +28,43 @@ from .normalized import definitions, table_rows
 from .periods import frame_of
 
 
+def _one_per_print(facts: pl.DataFrame) -> pl.DataFrame:
+    """One accepted guidance fact for each figure a document states, the
+    first.
+
+    A document that states one guidance twice (under a segment's heading
+    and in its outlook) can have both accepted, and a KPI named after the
+    segment reads both on the company (:func:`.members.on_own_segments`):
+    Moody's MIS rated issuance growth stood as two equal issues of one
+    release, both the latest. Two figures for one period (the prior range
+    and the raised one) stay two issues.
+    """
+    if facts.is_empty():
+        return facts
+    # A moved fact's member is "", the company's own may be null.
+    cut = [pl.col(c).fill_null("").alias(f"_{c}") for c in ("axis", "member")]
+    return (
+        facts.with_columns(cut)
+        .sort("id")
+        .unique(
+            subset=[
+                "source_url",
+                "kpi",
+                "_axis",
+                "_member",
+                "fiscal_year",
+                "fiscal_quarter",
+                "low",
+                "high",
+                "value",
+            ],
+            keep="first",
+            maintain_order=True,
+        )
+        .drop("_axis", "_member")
+    )
+
+
 def _actuals(data: CompanyData) -> dict[tuple, tuple]:
     """(kpi, axis, member, year, quarter or None) -> (value, first published)."""
     out: dict[tuple, tuple] = {}
@@ -207,9 +244,9 @@ def run(data: CompanyData) -> pl.DataFrame:
     }
     extracted = [
         {**r, "id": f"kpi-guidance|{r['id']}", "source": "extracted"}
-        for r in accepted_facts(data)
-        .filter(pl.col("kind") == "guidance")
-        .iter_rows(named=True)
+        for r in _one_per_print(
+            accepted_facts(data).filter(pl.col("kind") == "guidance")
+        ).iter_rows(named=True)
         if (
             r["source_url"],
             r["kpi"],

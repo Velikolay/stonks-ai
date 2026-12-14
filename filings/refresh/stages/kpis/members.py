@@ -16,9 +16,9 @@ label under that name (:func:`...published.member_renames`).
 
 from __future__ import annotations
 
-import re
-
 import polars as pl
+
+from filings.kpis import names as naming
 
 from ...inputs import CompanyData
 
@@ -53,20 +53,6 @@ def on_statement_names(rows: pl.DataFrame, names: pl.DataFrame) -> pl.DataFrame:
 _SEP = "\x1f"
 
 
-def _words(text: str) -> list[str]:
-    return re.findall(r"[a-z0-9&]+", text.casefold().replace("’", "'"))
-
-
-def _names(label: str, name: str) -> bool:
-    """The label names ``name``, word for word, as
-    :func:`filings.kpis.proposals.on_own_segment` reads it."""
-    words, wanted = _words(label), _words(name)
-    n = len(wanted)
-    return bool(wanted) and any(
-        words[i : i + n] == wanted for i in range(len(words) - n + 1)
-    )
-
-
 def on_own_segments(rows: pl.DataFrame, data: CompanyData) -> pl.DataFrame:
     """``rows`` with a segment's figure of a KPI named after that segment
     on the company.
@@ -78,7 +64,9 @@ def on_own_segments(rows: pl.DataFrame, data: CompanyData) -> pl.DataFrame:
     (:func:`filings.kpis.proposals.on_own_segment`): the tables read them
     on the company, where the first print of a period wins as for any
     other. A member's names are its statements' label and its labels as
-    filed (MA for Moody's Analytics). Runs on members already under the
+    filed (MA for Moody's Analytics), less those of the company's own
+    words alone ("S&P"), read as the extractor reads them
+    (:mod:`filings.kpis.names`). Runs on members already under the
     statements' names (:func:`on_statement_names`).
     """
     if rows.is_empty() or "member" not in rows.columns:
@@ -93,6 +81,12 @@ def on_own_segments(rows: pl.DataFrame, data: CompanyData) -> pl.DataFrame:
     filed: dict[tuple[str, str], list[str]] = {}
     for axis, member, name in statement_names(data).iter_rows():
         filed.setdefault((axis, name), []).append(member)
+    company = " ".join(
+        data.table("companies")
+        .filter(pl.col("id") == data.company_id)["name"]
+        .drop_nulls()
+        .to_list()
+    )
     moved = [
         f"{kpi}{_SEP}{axis}{_SEP}{member}"
         for kpi, axis, member in rows.filter(pl.col("member").fill_null("") != "")
@@ -100,8 +94,11 @@ def on_own_segments(rows: pl.DataFrame, data: CompanyData) -> pl.DataFrame:
         .unique()
         .iter_rows()
         if any(
-            _names(labels.get(kpi) or "", n)
-            for n in [member, *filed.get((axis, member), ())]
+            naming.names_in(labels.get(kpi) or "", n)
+            for n in [
+                member,
+                *naming.segment_names(filed.get((axis, member), ()), company),
+            ]
         )
     ]
     if not moved:

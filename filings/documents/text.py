@@ -88,7 +88,9 @@ def html_text(data: bytes) -> str:
     for bad in root.xpath("//script|//style"):
         bad.drop_tree()
     for table in root.xpath("//table"):
-        _period_columns_in_turn(table)
+        if table is not root:
+            # A document that is one table has no parent to put it back in.
+            _period_columns_in_turn(table)
     for block in root.xpath(_LINE_ENDS):
         block.tail = "\n" + (block.tail or "")
     for cell in root.xpath(_CELL_ENDS):
@@ -146,7 +148,8 @@ def _period_columns_in_turn(table: Any) -> None:
     columns = lxml_html.Element("div")
     for i, header in enumerate(headers):
         title = lxml_html.Element("p")
-        title.text = " ".join(header.text_content().split())
+        # "Three Months Ended June 30," would run on into its first bullet.
+        title.text = " ".join(header.text_content().split()).rstrip(",;: ")
         columns.append(title)
         for cells in body:
             block = lxml_html.Element("div")

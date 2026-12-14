@@ -47,6 +47,7 @@ from typing import Collection, Mapping, Optional, Sequence
 from filings.fiscal_periods import FiscalCalendar
 
 from . import clauses, llm
+from . import names as naming
 from . import verify as verifier
 from .grounding import grounded, number_in_quote, value_in_units
 
@@ -592,10 +593,6 @@ def _sentence_problem(
     )
 
 
-def _name_words(text: str) -> set[str]:
-    return set(re.findall(r"[a-z0-9&]+", text.casefold().replace("’", "'")))
-
-
 def with_member_names(
     proposals: Sequence[llm.Proposal],
     segment_names: Mapping[tuple[str, str], Sequence[str]],
@@ -608,27 +605,13 @@ def with_member_names(
     A name of the company's own words alone ("S&P" beside S&P Global's
     Ratings) names the company, not the segment, and is left out.
     """
-    own = _name_words(company)
     out = []
     for p in proposals:
-        others = tuple(
-            n
-            for n in segment_names.get((p.axis, p.member), ())
-            if not _name_words(n) <= own
+        others = naming.segment_names(
+            segment_names.get((p.axis, p.member), ()), company
         )
         out.append(replace(p, member_names=others) if p.member and others else p)
     return out
-
-
-def _names_in(label: str, name: str) -> bool:
-    """The label names ``name``, word for word: "MA Recurring Revenue Share"
-    names MA, "Technology Platform Total Accounts" the Technology Platform."""
-    words = re.findall(r"[a-z0-9&]+", label.casefold().replace("’", "'"))
-    wanted = re.findall(r"[a-z0-9&]+", name.casefold().replace("’", "'"))
-    n = len(wanted)
-    return bool(wanted) and any(
-        words[i : i + n] == wanted for i in range(len(words) - n + 1)
-    )
 
 
 def on_own_segment(
@@ -643,13 +626,43 @@ def on_own_segment(
     the company, so Moody's recurring revenue share stood as two series of
     the same figures. Its names include the other names
     (:func:`with_member_names`), so "MA" names Moody's Analytics.
+
+    It is moved once every check and the verifier kept it on the segment
+    (:func:`candidates`): checked as the company's, the segment's heading
+    or name before the KPI made it a part ("Recurring revenue comprised 95%
+    of total MA revenue" under "Moody's Analytics (MA)").
     """
-    out = []
-    for p in proposals:
-        spec = by_kpi.get(p.kpi)
-        if p.member and spec and any(_names_in(spec.label, n) for n in p.names()):
-            p = replace(p, axis="", member="", member_names=())
-        out.append(p)
+    return [own_segment_of(p, by_kpi) for p in proposals]
+
+
+def own_segment_of(
+    proposal: llm.Proposal, by_kpi: Mapping[str, llm.KpiSpec]
+) -> llm.Proposal:
+    """``proposal`` on the company where its KPI is named after its
+    segment (:func:`on_own_segment`), else as it is."""
+    spec = by_kpi.get(proposal.kpi)
+    if (
+        proposal.member
+        and spec
+        and any(naming.names_in(spec.label, n) for n in proposal.names())
+    ):
+        return replace(proposal, axis="", member="", member_names=())
+    return proposal
+
+
+def segments_named(
+    specs: Sequence[llm.KpiSpec],
+    segments: Sequence[llm.Segment],
+    segment_names: Mapping[tuple[str, str], Sequence[str]],
+) -> dict[str, tuple[str, ...]]:
+    """Each KPI named after a segment, with every name of that segment:
+    "MA Recurring Revenue Share" with "Moody's Analytics" and "MA"."""
+    out: dict[str, tuple[str, ...]] = {}
+    for spec in specs:
+        for axis, member in segments:
+            all_names = (member, *segment_names.get((axis, member), ()))
+            if any(naming.names_in(spec.label, n) for n in all_names):
+                out[spec.kpi] = (*out.get(spec.kpi, ()), *all_names)
     return out
 
 
@@ -759,21 +772,26 @@ def candidates(
     printed_as = printed_names(full_text, aliases)
     names = " ".join([company, *aliases, *printed_as])
     proposals = with_member_names(proposals, segment_names or {}, names)
-    proposals = on_own_segment(proposals, by_kpi)
+    own_names = segments_named(specs, segments, segment_names or {})
     text_sentences: Optional[list[str]] = None
     out = []
     for p in proposals:
         spec = by_kpi[p.kpi]
+        # A KPI named after a segment is the company's under that segment's
+        # heading: "Moody’s Analytics (MA)" names whose recurring revenue.
+        named = " ".join([names, *own_names.get(p.kpi, ())])
         candidate = check(
-            p, spec, full_text, published, calendar, series, names, specs, lines
+            p, spec, full_text, published, calendar, series, named, specs, lines
         )
+        # Where it ends up: a KPI named after its segment is the company's.
+        own = own_segment_of(p, by_kpi)
         if (
             candidate.dropped is None
             # The tables' keys are the company's figures, not a segment's.
-            and not p.member
+            and not own.member
             and (
                 (p.kind == "actual" and p.kpi in covered)
-                or printed_by_table(p, printed, forecast, spec.aggregation == "stock")
+                or printed_by_table(own, printed, forecast, spec.aggregation == "stock")
             )
         ):
             candidate = Candidate(p, None, None, None, TABLE_PRINTS)
@@ -795,6 +813,15 @@ def candidates(
             stats,
             [*aliases, *printed_as],
         )
+    # Checked and verified on its segment, then moved (:func:`on_own_segment`).
+    out = [
+        (
+            replace(c, proposal=own_segment_of(c.proposal, by_kpi))
+            if c.dropped is None
+            else c
+        )
+        for c in out
+    ]
     return without_coarser_prints(out)
 
 

@@ -704,3 +704,28 @@ def test_an_edgar_link_names_the_filer_it_was_filed_under():
     url = "https://www.sec.gov/Archives/edgar/data/1598014/000159801420000197/ex991q320.htm"
     assert ir.edgar_filer(url) == 1598014
     assert ir.edgar_filer("https://investor.spglobal.com/q3-2020.pdf") is None
+
+
+def test_html_text_period_columns_headed_with_a_comma_and_a_lone_table():
+    from filings.documents.text import html_text
+
+    html = (
+        b"<html><body><table><tr><td>Three Months Ended June 30,</td>"
+        b"<td>Six Months Ended June 30,</td></tr><tr>"
+        b"<td><p>\xe2\x80\xa2Revenue declined 11% this quarter.</p></td>"
+        b"<td><p>\xe2\x80\xa2Revenue declined 8% from last year.</p></td>"
+        b"</tr></table></body></html>"
+    )
+    lines = html_text(html).split("\n")
+    assert lines[:2] == [
+        "Three Months Ended June 30",
+        "\u2022Revenue declined 11% this quarter.",
+    ]
+    assert "Six Months Ended June 30" in lines
+    # A document that is the table alone keeps its text.
+    lone = (
+        b"<table><tr><td>Q1 2022</td><td>Q2 2022</td></tr><tr>"
+        b"<td><p>Revenue grew strongly this quarter</p></td>"
+        b"<td><p>Revenue grew strongly again here</p></td></tr></table>"
+    )
+    assert "Revenue grew strongly again here" in html_text(lone)

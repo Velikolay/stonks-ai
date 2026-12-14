@@ -2434,3 +2434,58 @@ def test_operating_expenses_are_not_non_operating_expense():
         assert pattern.search(
             "Non-GAAP operating expenses are expected to be $2.8 billion."
         ), kpi
+
+
+def test_a_kpi_named_after_a_segment_is_checked_on_the_segment_then_moved():
+    share = llm.KpiSpec(
+        "ma_recurring_revenue_share",
+        "MA Recurring Revenue Share",
+        "percent",
+        "rate",
+        pattern="recurring revenue",
+    )
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2021, 12, 31), 2021, 4)])
+    text = (
+        "Moody’s Analytics (MA)\n"
+        "Second Quarter 2022\n"
+        "•Recurring revenue comprised 95% of total MA revenue.\n"
+    )
+
+    def ask(prompt, schema):
+        return {
+            "facts": [
+                _fact(
+                    n=1,
+                    measure="recurring revenue share",
+                    kpi="ma_recurring_revenue_share",
+                    kind="actual",
+                    year=2022,
+                    period="Q2",
+                    amount=[95],
+                    scale="units",
+                    segment=member,
+                )
+            ]
+        }
+
+    # Filed on the segment, or on the company: under its own segment's
+    # heading the figure is the company's either way.
+    for member in ("Moody's Analytics", ""):
+        _named_after_a_segment(ask, share, text, calendar)
+
+
+def _named_after_a_segment(ask, share, text, calendar):
+    (found,) = candidates(
+        ask,
+        "Moody's Corporation",
+        [share],
+        date(2022, 7, 26),
+        text,
+        calendar,
+        verify=False,
+        segments=[("Business Segment", "Moody's Analytics")],
+        segment_names={("Business Segment", "Moody's Analytics"): ("MA",)},
+    )
+    # Checked as the company's, the heading made it a part of the KPI.
+    assert found.dropped is None
+    assert (found.proposal.axis, found.proposal.member) == ("", "")

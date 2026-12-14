@@ -1951,12 +1951,19 @@ growth) keeps that figure for the company under a segment heading, and a
 KPI named after a segment is the company's series: a figure the model
 files on that segment, by its name or another name ("MA Recurring Revenue
 Share", "MIS Rated Issuance Growth", Alphabet's Google Cloud backlog,
-SoFi's Technology Platform accounts), moves to the company
-(`on_own_segment` in [proposals.py](filings/kpis/proposals.py)), and the
-KPI refresh reads such a figure accepted on the segment before that rule
-on the company too (`on_own_segments` in
-[members.py](filings/refresh/stages/kpis/members.py)), so one measure is
-not two series of the same figures. A
+SoFi's Technology Platform accounts), moves to the company once the
+checks and the verifier kept it on the segment (`on_own_segment` in
+[proposals.py](filings/kpis/proposals.py)): checked as the company's, the
+segment's heading made "Recurring revenue comprised 95% of total MA
+revenue" a part, and the verifier keeps the segment's name in its
+description, which is the KPI's own ("Google Cloud backlog"). A table's print of the company figure drops it as for
+any company figure. The KPI refresh reads such a figure accepted on the
+segment before that rule on the company too (`on_own_segments` in
+[members.py](filings/refresh/stages/kpis/members.py)), with the
+segment's names read as the extractor reads them
+([names.py](filings/kpis/names.py)), so one measure is not two series of
+the same figures; a document that states one guidance twice, under the
+segment and in its outlook, is one issue. A
 segment fact must have its segment named in the sentence, heading,
 paragraph label or parent bullet (`segment_unnamed` in
 [clauses.py](filings/kpis/clauses.py)), the verifier's subject must name

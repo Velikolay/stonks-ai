@@ -1365,6 +1365,38 @@ def test_a_bullet_under_a_year_to_date_column_is_no_quarter():
     assert column_span(fact, CUSTOMERS, ytd) is None
 
 
+def test_a_later_columns_bullets_keep_the_section_over_the_columns():
+    from filings.kpis.clauses import setting
+
+    # Headers with no year, and a column longer than one window.
+    long = "•Issuance in this market grew at a steady pace across regions. " * 30
+    text = (
+        "Moody’s Analytics (MA)\nSecond Quarter\n"
+        "•Revenue grew 9% this quarter.\n" + long.replace(". ", ".\n") + "\n"
+        "Year-to-Date\n" + long.replace(". ", ".\n") + "\n"
+        "•Revenue grew 8% so far.\n"
+    )
+    ytd = setting(text, "•Revenue grew 8% so far.")
+    assert (ytd.column, ytd.heading) == ("Year-to-Date", "Moody’s Analytics (MA)")
+    quarter = setting(text, "•Revenue grew 9% this quarter.")
+    assert (quarter.column, quarter.heading) == (
+        "Second Quarter",
+        "Moody’s Analytics (MA)",
+    )
+    # Netflix's outlook: hyphenated periods over each list, no section name.
+    outlook = (
+        "The Company’s performance expectations are as follows:\n"
+        "First-Quarter 2010\n• Revenue of $490 million to $496 million\n"
+        "Full-Year 2010\n• Revenue of $2.05 billion to $2.11 billion\n"
+    )
+    year = setting(outlook, "• Revenue of $2.05 billion")
+    assert year.column == "Full-Year 2010" and year.heading != "First-Quarter 2010"
+    # A bullet under no period heading has no column.
+    assert (
+        setting("Outlook\n•Revenue grew 8% so far.\n", "•Revenue grew 8%").column == ""
+    )
+
+
 ADJ_MARGIN = llm.KpiSpec(
     "non_gaap_operating_margin",
     "Non-GAAP Operating Margin",
