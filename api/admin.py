@@ -31,6 +31,7 @@ from filings.models.financial_facts_override import (
     FinancialFactsOverrideCreate,
     FinancialFactsOverrideUpdate,
 )
+from filings.refresh import refresh_companies
 from filings.scripts.seed_overrides import csv_header, format_csv
 
 logger = logging.getLogger(__name__)
@@ -1502,7 +1503,7 @@ async def refresh_financials(
             companies = await filings_db.companies.get_all_companies()
             ids = [c.id for c in companies]
 
-        report = await filings_db.refresh_financials_for_companies(ids)
+        report = await refresh_companies(ids, database_url=filings_db.database_url)
         # Both views are written by the financials group; a failed KPI or
         # splits group leaves them refreshed and is reported beside them.
         failed = [f for f in report.failures if f.group == "financials"]

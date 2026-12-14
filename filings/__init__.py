@@ -1,6 +1,11 @@
-"""Database models package."""
+"""SEC filings: the pipelines, their sources and the database layer.
 
-from .db import AsyncFilingsDatabase
+Importing the package loads its models only. Each layer is imported from
+its own package (``filings.db``, ``filings.refresh``, the loader in
+``filings.sec_xbrl_filings_loader``), so a reader of the models does not
+load edgartools, polars or the refresh (AGENTS.md, "Layers").
+"""
+
 from .models import (
     Company,
     CompanyBase,
@@ -15,10 +20,8 @@ from .models import (
     QuarterlyFinancial,
     QuarterlyFinancialsFilter,
 )
-from .sec_xbrl_filings_loader import SECXBRLFilingsLoader
 
 __all__ = [
-    "AsyncFilingsDatabase",
     "CompanyBase",
     "CompanyCreate",
     "Company",
@@ -31,5 +34,4 @@ __all__ = [
     "PeriodType",
     "QuarterlyFinancial",
     "QuarterlyFinancialsFilter",
-    "SECXBRLFilingsLoader",
 ]

@@ -10,7 +10,6 @@ from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from ..models import FilingCreate, FinancialFactCreate
 from ..pg_schemas import Reflected, reflect
-from ..refresh import RefreshReport, refresh_companies
 from .companies import CompanyOperationsAsync
 from .concept_normalization_overrides import (
     ConceptNormalizationOverridesOperationsAsync,
@@ -117,21 +116,6 @@ class AsyncFilingsDatabase:
                 fact.filing_id = filing_id
             inserted = await self.financial_facts.insert_facts_on(conn, list(facts))
         return filing_id, len(inserted)
-
-    async def refresh_financials_for_companies(
-        self,
-        company_ids: List[int],
-        stages: Optional[Sequence[str]] = None,
-        jobs: int = 4,
-    ) -> RefreshReport:
-        """Run the refresh for companies on this database; never raises for one.
-
-        The report lists every company and group that failed. ``jobs`` is
-        how many companies run at once, and the pool's size.
-        """
-        return await refresh_companies(
-            company_ids, database_url=self.database_url, stages=stages, jobs=jobs
-        )
 
     @property
     def database_url(self) -> str:

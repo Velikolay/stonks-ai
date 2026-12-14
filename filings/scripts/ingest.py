@@ -26,6 +26,7 @@ from edgar import set_identity
 from filings.db import AsyncFilingsDatabase
 from filings.exchange_rates import download_rates
 from filings.fx import reporting_currency
+from filings.refresh import refresh_companies
 from filings.sec_xbrl_filings_loader import FilingProblem, SECXBRLFilingsLoader
 
 logger = logging.getLogger(__name__)
@@ -286,8 +287,8 @@ async def ingest(
         await _ensure_foreign_rates(database, tickers, company_ids)
         if refresh and company_ids:
             logger.info("Refreshing financials for company_ids=%s", sorted(company_ids))
-            report = await database.refresh_financials_for_companies(
-                sorted(company_ids)
+            report = await refresh_companies(
+                sorted(company_ids), database_url=database.database_url
             )
             for failure in report.failures:
                 logger.error("Refresh failed: %s", failure)

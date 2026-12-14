@@ -32,6 +32,8 @@ the ``splits`` layer its members, when the KPI and split stages move.
 from __future__ import annotations
 
 import ast
+import subprocess
+import sys
 from functools import cache
 from pathlib import Path
 from typing import Iterator, Optional
@@ -105,12 +107,6 @@ ALLOWED_FROM: dict[str, frozenset[str]] = {
 #: Crossings the rules refuse that are still in the code: (importing module,
 #: imported module) -> the change that removes it.
 ALLOWED: dict[tuple[str, str], str] = {
-    ("filings.db", "filings.refresh"): (
-        "the database layer wraps refresh_companies; its callers call it directly"
-    ),
-    ("filings.db.dimension_breakdowns", "filings.refresh.rules.periods"): (
-        "the annual form types come from fiscal_periods"
-    ),
     ("filings.refresh.inputs", "filings.refresh.published"): (
         "the engine is given the published frames instead of importing them"
     ),
@@ -355,3 +351,30 @@ def test_kpi_scripts_reach_the_statements_only_through_published():
         and not any(_prefixed(i, p) for p in PUBLISHED[STATEMENTS])
     ]
     assert not leaks, "\n".join(leaks)
+
+
+def _loaded_by(statement: str) -> set[str]:
+    code = f"import sys; {statement}; print(chr(10).join(sorted(sys.modules)))"
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    return set(result.stdout.split())
+
+
+def test_the_database_layer_loads_no_pipeline():
+    """The API and the loaders read through ``filings.db``: importing it
+    loads no pipeline, parser, polars or edgartools."""
+    loaded = _loaded_by("import filings.db")
+    heavy = ("filings.refresh", "filings.parsers", "filings.splits", "polars", "edgar")
+    assert not [m for m in loaded if m.startswith(heavy)]
+
+
+def test_the_package_loads_its_models_only():
+    loaded = _loaded_by("import filings")
+    assert {m for m in loaded if m.startswith("filings.")} <= {
+        m for m in loaded if m.startswith("filings.models")
+    }
