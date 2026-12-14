@@ -36,9 +36,15 @@ with fix-statements or fix-segments, not here.
 make documents-ingest COMPANY_IDS=<id>       # only when documents are missing
 make documents-extract COMPANY_IDS=<id>
 make overrides-load
-make refresh COMPANY_IDS=<id> STAGES=kpi
+make refresh COMPANY_IDS=<id>                # plain after new documents; STAGES=kpi after a KPI CSV edit alone
 make diagnose COMPANY_IDS=<id> FILES=17
 ```
+
+After `documents-ingest` or `documents-extract` the refresh is a plain
+one: the statements read the 10-Ks' tagged fourth-quarter EPS from the
+company-facts documents, and `STAGES=kpi` would leave them on the derived
+figure. Once the documents are in, an edit to `kpi-definitions.csv`,
+`kpi-mappings.csv` or `kpi-manual-facts.csv` needs only `STAGES=kpi`.
 
 Work `17`'s sections in this order, since each one's fix changes the next
 (section titles as `17` prints them):

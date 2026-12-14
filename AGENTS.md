@@ -395,6 +395,13 @@ one does not:
 - `STAGES=kpi` on statements not yet refreshed builds from the old
   figures.
 
+The statements also read one documents input: the fourth-quarter EPS a
+10-K tagged, from EDGAR's company facts (`make documents-ingest
+SOURCES=xbrl`, then `make documents-extract`). So refresh without
+`STAGES=` after ingesting or extracting documents too. `STAGES=kpi` would
+leave the company's statements on the derived Q4 EPS, and the refresh
+`make ingest` runs always does, since the company has no documents yet.
+
 So after any change to the statements (an override load, a re-ingest, a
 change to a parser or statement stage), refresh without `STAGES=`, or
 follow a narrow refresh with `STAGES=kpi`, and read `17` with the other
@@ -1628,7 +1635,7 @@ statements are ingested and refreshed.
 make documents-ingest COMPANY_IDS=7          # SOURCES=edgar,mdna,xbrl,ir; all by default
 make documents-extract COMPANY_IDS=7         # tables -> document_cells
 make overrides-load
-make refresh COMPANY_IDS=7 STAGES=kpi
+make refresh COMPANY_IDS=7                   # no STAGES=: the statements read the 10-Ks' tagged Q4 EPS from these documents
 make diagnose COMPANY_IDS=7 FILES=17
 ```
 
@@ -2037,6 +2044,6 @@ skill.
 - Always `make refresh` after changing overrides, and always re-run `make diagnose COMPANY_IDS=...` after refreshing. An unrefreshed database shows stale results and looks like the override failed.
 - Do not report a company's charts as fixed until `16` and the chart-audit breaks for it are clear or explained. Fixing only the period someone asked about leaves the next one for them to find.
 - Do not widen an override's scope to silence a diagnostic. If a global override fixes one company and breaks another, the mapping is wrong.
-- Statements before KPIs, every time. A company's KPIs are refreshed only on statements already refreshed, and proposed only on KPI tables already refreshed; a change to the statements is followed by a KPI refresh (a plain `make refresh` does both), and a change to its segments by a new `kpi-propose` once the user agrees. See Statements first, then KPIs.
+- Statements before KPIs, every time. A company's KPIs are refreshed only on statements already refreshed, and proposed only on KPI tables already refreshed; a change to the statements is followed by a KPI refresh (a plain `make refresh` does both), new or re-extracted documents by a plain refresh as well (the statements read the 10-Ks' tagged Q4 EPS from them), and a change to its segments by a new `kpi-propose` once the user agrees. See Statements first, then KPIs.
 - KPI code never reads a statement table, in SQL or as a stage input. It reads what [published.py](filings/refresh/published.py) builds; a new need gets a frame or a column there, with the statements' logic beside it.
 - A company-specific row's `company_id` must be the filer whose members it names. Look it up in `company-ids.csv` before writing it; a row naming `amzn:` members under Microsoft's id matches nothing and fails silently.
