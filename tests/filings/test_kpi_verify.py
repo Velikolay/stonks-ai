@@ -780,3 +780,26 @@ def test_a_segment_s_other_name_in_the_subject_names_the_segment():
     assert verify.objection(answer, fact, growth)
     named = replace(fact, member_names=("MIS",))
     assert verify.objection(answer, named, growth) is None
+
+
+def test_a_kpi_named_after_its_segment_keeps_the_segments_name_in_the_subject():
+    from dataclasses import replace
+
+    backlog = llm.KpiSpec(
+        "cloud_backlog",
+        "Google Cloud Backlog",
+        "usd",
+        "stock",
+        pattern=r"cloud.{0,120}backlog|backlog.{0,60}cloud",
+    )
+    fact = replace(
+        _fact("Google Cloud's backlog increased to $155 billion.", "155", "billions"),
+        kpi="cloud_backlog",
+        axis="Business Segment",
+        member="Google Cloud",
+    )
+    answer = _answer(subject="Google Cloud backlog", period="a balance at the end")
+    assert verify.objection(answer, fact, backlog) is None
+    # Another segment's figure of it still names that segment.
+    other = replace(fact, member="Google Services")
+    assert verify.objection(answer, other, backlog)

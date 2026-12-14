@@ -31,6 +31,7 @@ from decimal import Decimal
 from typing import Any, Optional, Sequence
 
 from . import clauses, llm
+from . import names as naming
 from .grounding import locate, number_spans
 
 #: Text shown before the sentence: enough to hold the paragraph's opening
@@ -563,7 +564,12 @@ def objection(
         )
         if own is None:
             return f"not {proposal.member}: {why}"
-        subject = own
+        if any(naming.names_in(spec.label, n) for n in proposal.names()):
+            # A KPI named after the segment ("Google Cloud Backlog") keeps
+            # the name, which is the KPI's; "segment" alone goes.
+            subject = " ".join(_SEGMENT_WORDS.sub(" ", subject).split())
+        else:
+            subject = own
     subject = _without_company(subject, company, spec.label)
     if _SEGMENT.search(subject):
         return f"a part: {why}"

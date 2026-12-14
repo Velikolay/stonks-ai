@@ -109,7 +109,10 @@ def batch_size() -> int:
     return max(1, _setting("KPI_LLM_BATCH", SNIPPETS_PER_REQUEST, int))
 
 
-DEFAULT_MAX_TOKENS = 1500
+#: Tokens an answer may write. 1500 cut off the answers to S&P Global's
+#: longest candidate lists, which then failed on every retry (issue 87); an
+#: answer that runs out of room is not cached, so the limit keys nothing.
+DEFAULT_MAX_TOKENS = 4000
 #: Seconds a request may take; the longest seen is under a minute.
 DEFAULT_TIMEOUT = 300.0
 #: Retries of a request that failed on the way (a dropped connection, a
@@ -1871,7 +1874,14 @@ def propose(
         except ConfigError:
             raise
         except Exception as e:  # noqa: BLE001
-            logger.info("Request failed: %s", e)
+            # Name the sentences, so a request that fails on every retry
+            # can be found in its document.
+            logger.info(
+                "Request failed: %s (%d sentences from %r)",
+                e,
+                len(item[0]),
+                item[0][0].text[:80] if item[0] else "",
+            )
             return _FAILED
 
     with ThreadPoolExecutor(max_workers=workers) as pool:

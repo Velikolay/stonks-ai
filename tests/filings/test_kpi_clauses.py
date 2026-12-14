@@ -1336,6 +1336,67 @@ def test_a_section_name_above_period_column_headings_is_the_heading():
     assert setting(footer, "•AMD revenue").heading != "Page 1"
 
 
+def test_a_bullet_under_a_year_to_date_column_is_no_quarter():
+    from filings.kpis.clauses import setting
+
+    text = (
+        "Moody’s Investors Service (MIS)\n3\nSecond Quarter 2022\n"
+        "•Revenue declined 28% against a record prior-year period.\n"
+        "•Issuance was dampened.\n"
+        "Year-to-Date 2022\n"
+        "•Revenue declined 24% against a record prior-year period.\n"
+    )
+    quarter = setting(text, "•Revenue declined 28%")
+    ytd = setting(text, "•Revenue declined 24%")
+    assert (quarter.column, ytd.column) == ("Second Quarter 2022", "Year-to-Date 2022")
+    assert ytd.heading == "Moody’s Investors Service (MIS)"
+    from dataclasses import replace
+
+    from filings.kpis.clauses import column_span
+
+    fact = _fact("•Revenue declined 24% against a record prior-year period.", "24")
+    assert "Year-to-Date 2022" in column_span(fact, GROWTH, ytd)
+    assert column_span(fact, GROWTH, quarter) is None
+    # Year to date at a first quarter is the quarter; a half is the half; a
+    # balance is the same at either column's end.
+    assert column_span(replace(fact, fiscal_quarter=1), GROWTH, ytd) is None
+    half = replace(fact, fiscal_quarter=None, fiscal_half=1)
+    assert column_span(half, GROWTH, ytd) is None
+    assert column_span(fact, CUSTOMERS, ytd) is None
+
+
+def test_a_later_columns_bullets_keep_the_section_over_the_columns():
+    from filings.kpis.clauses import setting
+
+    # Headers with no year, and a column longer than one window.
+    long = "•Issuance in this market grew at a steady pace across regions. " * 30
+    text = (
+        "Moody’s Analytics (MA)\nSecond Quarter\n"
+        "•Revenue grew 9% this quarter.\n" + long.replace(". ", ".\n") + "\n"
+        "Year-to-Date\n" + long.replace(". ", ".\n") + "\n"
+        "•Revenue grew 8% so far.\n"
+    )
+    ytd = setting(text, "•Revenue grew 8% so far.")
+    assert (ytd.column, ytd.heading) == ("Year-to-Date", "Moody’s Analytics (MA)")
+    quarter = setting(text, "•Revenue grew 9% this quarter.")
+    assert (quarter.column, quarter.heading) == (
+        "Second Quarter",
+        "Moody’s Analytics (MA)",
+    )
+    # Netflix's outlook: hyphenated periods over each list, no section name.
+    outlook = (
+        "The Company’s performance expectations are as follows:\n"
+        "First-Quarter 2010\n• Revenue of $490 million to $496 million\n"
+        "Full-Year 2010\n• Revenue of $2.05 billion to $2.11 billion\n"
+    )
+    year = setting(outlook, "• Revenue of $2.05 billion")
+    assert year.column == "Full-Year 2010" and year.heading != "First-Quarter 2010"
+    # A bullet under no period heading has no column.
+    assert (
+        setting("Outlook\n•Revenue grew 8% so far.\n", "•Revenue grew 8%").column == ""
+    )
+
+
 ADJ_MARGIN = llm.KpiSpec(
     "non_gaap_operating_margin",
     "Non-GAAP Operating Margin",
@@ -2373,3 +2434,32 @@ def test_a_segment_named_by_its_label_as_filed_is_named():
     # is not named by them.
     (region,) = with_member_names([replace(fact, axis="Geographical")], names, "")
     assert region.member_names == ()
+
+
+def test_a_kpi_named_after_a_segment_keeps_its_figures_on_the_company():
+    from filings.kpis.proposals import on_own_segment
+
+    share = llm.KpiSpec(
+        "ma_recurring_revenue_share", "MA Recurring Revenue Share", "percent", "rate"
+    )
+    growth = llm.KpiSpec("revenue_growth", "Revenue Growth", "percent", "rate")
+    fact = replace(
+        _fact("Recurring revenue comprised 95% of total MA revenue.", "95", "units"),
+        kpi="ma_recurring_revenue_share",
+        axis="Business Segment",
+        member="Moody's Analytics",
+        member_names=("MA",),
+    )
+    by_kpi = {s.kpi: s for s in (share, growth)}
+    (moved,) = on_own_segment([fact], by_kpi)
+    assert (moved.axis, moved.member, moved.member_names) == ("", "", ())
+    # Another segment's figure of it, and the segment's figure of a KPI
+    # that names no segment, stay where the model put them.
+    other = replace(fact, member="Moody's Investors Service", member_names=("MIS",))
+    revenue = replace(fact, kpi="revenue_growth")
+    assert on_own_segment([other, revenue], by_kpi) == [other, revenue]
+    # A word of a name is not the name: "Revenue Share" does not name a
+    # segment called "Revenue".
+    assert on_own_segment(
+        [replace(fact, member="Recurring Revenue Fund", member_names=())], by_kpi
+    )[0].member

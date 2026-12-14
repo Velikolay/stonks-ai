@@ -66,14 +66,12 @@ model's are in [env.example](../../../env.example) (OpenRouter, model,
 `KPI_LLM_EXTRA_BODY`, `KPI_LLM_PARALLEL`); export them in the command, and
 read the key from the macOS keychain (`openrouter-api-key`), never into a
 file or the chat. Copy `KPI_LLM_EXTRA_BODY` exactly: it is part of the
-answer-cache key, and any other spelling asks every document again. Set
-`KPI_LLM_MAX_TOKENS=4000`, since the default 1500 cuts off the answer to a
-long candidate list and the request fails on every retry (issue 87).
+answer-cache key, and any other spelling asks every document again.
 
 ```bash
 set -a; source .env; set +a
 export KPI_LLM_BASE_URL=https://openrouter.ai/api/v1 KPI_LLM_MODEL=deepseek/deepseek-v4.1-flash-1017 \
-  KPI_LLM_PARALLEL=8 KPI_LLM_MAX_TOKENS=4000 \
+  KPI_LLM_PARALLEL=8 \
   KPI_LLM_EXTRA_BODY='<exactly as in env.example>'
 export KPI_LLM_API_KEY="$(security find-generic-password -s openrouter-api-key -w)"
 KPI_LLM_BASE_URL=http://127.0.0.1:9/v1 KPI_LLM_RETRIES=0 KPI_LLM_TIMEOUT=5 \

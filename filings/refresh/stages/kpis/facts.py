@@ -12,7 +12,7 @@ from __future__ import annotations
 import polars as pl
 
 from ...inputs import CompanyData
-from .members import on_statement_names, statement_names
+from .members import on_own_segments, on_statement_names, statement_names
 
 
 def accepted_facts(data: CompanyData) -> pl.DataFrame:
@@ -27,4 +27,4 @@ def accepted_facts(data: CompanyData) -> pl.DataFrame:
     facts = pl.concat([prose, manual.select(prose.columns)]).filter(
         pl.col("company_id") == data.company_id
     )
-    return on_statement_names(facts, statement_names(data))
+    return on_own_segments(on_statement_names(facts, statement_names(data)), data)

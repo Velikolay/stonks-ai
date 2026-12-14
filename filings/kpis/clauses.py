@@ -507,6 +507,9 @@ class Setting:
     #: "organic" when a preface before the sentence puts growth rates on a
     #: constant-currency basis unless noted (:func:`llm.preface_basis`).
     currency: str = ""
+    #: The column heading that names the period of the bullets the sentence
+    #: is one of: "Year-to-Date 2022" in a two-column layout.
+    column: str = ""
 
 
 def _heading_run(text: str) -> str:
@@ -597,6 +600,11 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         # The text before is a bullet that ends without a full stop ("• AMD
         # revenue $6.57 billion, flat year-over-year"): the heading is above
         # the run.
+    column, over = _columns_above(full_text, pos, first)
+    if over and (not heading or _is_period_line(heading)):
+        # Under a later column, the bullets before are the earlier column's,
+        # and the period line above them is no heading.
+        heading = over
     return Setting(
         heading,
         carry,
@@ -604,7 +612,43 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         llm.section_basis(full_text, pos),
         _paragraph_label(full_text, pos),
         llm.preface_basis(full_text, pos),
+        column,
     )
+
+
+#: How far back a column's heading is looked for, over its bullets only.
+COLUMN_REACH = 20000
+
+
+def _columns_above(full_text: str, pos: int, first: str) -> tuple[str, str]:
+    """The period line over the run of bullets a sentence is one of, and
+    the section heading over the columns, or "" for either.
+
+    A two-column layout read one column after another
+    (:func:`filings.documents.text.html_text`) prints the section's name,
+    then each period's heading over its bullets: "Moody’s Analytics (MA)",
+    "Second Quarter 2022", its bullets, "Year-to-Date 2022", its bullets.
+    The lines between a bullet and its column's heading are bullets only,
+    however many; the section's name is above the first column. A page
+    number between is passed over.
+    """
+    start = full_text.rfind("\n", 0, pos) + 1
+    own = full_text[start:pos].lstrip()[:1]
+    if not (first and first in _BULLETS) and not (own and own in _BULLETS):
+        return "", ""
+    column = ""
+    above = full_text[max(0, start - COLUMN_REACH) : start].split("\n")
+    for line in reversed(above):
+        line = line.strip()
+        if not line or line.isdigit() or line[0] in _BULLETS:
+            continue
+        if _is_period_line(line) and len(line) <= 40:
+            # The nearest is the sentence's column; earlier ones and their
+            # bullets are the columns before it.
+            column = column or line
+            continue
+        return column, (line if column and _section_name(line) else "")
+    return column, ""
 
 
 #: A paragraph that opens on a label: "Ratings: Revenue increased 23%",
@@ -663,7 +707,9 @@ _PERIOD_LINE_WORDS = frozenset(
 
 
 def _is_period_line(line: str) -> bool:
-    words = line.split()
+    """A line that only names a period; "First-Quarter 2010" is "First
+    Quarter 2010"."""
+    words = line.replace("-", " ").split()
     return bool(words) and all(
         _bare(w) in _PERIOD_LINE_WORDS
         or _PERIOD_TOKEN.match(_bare(w))
@@ -689,17 +735,19 @@ def _above_period_lines(seg: str) -> str:
         if _is_period_line(line) and len(line) <= 40:
             passed += 1
             continue
-        if (
-            passed
-            and llm.is_heading(line)
-            and len(line) <= 80
-            # "President and CEO, Walmart", "Page 1": a byline or a footer.
-            and "," not in line
-            and not re.match(r"page\b", line, re.I)
-        ):
-            return line
-        return ""
+        return line if passed and _section_name(line) else ""
     return ""
+
+
+def _section_name(line: str) -> bool:
+    """A line that can name the section over period columns."""
+    return (
+        llm.is_heading(line)
+        and len(line) <= 80
+        # "President and CEO, Walmart", "Page 1": a byline or a footer.
+        and "," not in line
+        and not re.match(r"page\b", line, re.I)
+    )
 
 
 #: Words of a heading that names lines of the statements, not a part of the
@@ -2203,6 +2251,46 @@ def year_as_quarter(
     return None
 
 
+#: A column heading for more than a quarter: "Year-to-Date 2022", "Six
+#: Months Ended June 30", "Full Year 2021". "Year-to-date" at a first
+#: quarter is that quarter.
+_LONGER_COLUMN = re.compile(
+    r"\b(?:(?P<ytd>year[- ]to[- ]date|ytd)|six months|nine months|twelve months|"
+    r"(?:first|second) half|full[- ]year|fiscal year)\b",
+    re.I,
+)
+
+
+def column_span(
+    proposal: llm.Proposal, spec: llm.KpiSpec, where: Setting = Setting()
+) -> Optional[str]:
+    """Why a quarter's result is a longer period's, or None.
+
+    A bullet in the "Year-to-Date 2022" column of a release that sets the
+    quarter and the year to date side by side (Moody's from the second
+    quarter of 2022) states
+    the year to date: "Revenue declined 8%" there is the half year, beside
+    the quarter's 11%. A balance is the same at either column's end.
+    """
+    if (
+        not where.column
+        or proposal.kind != "actual"
+        or proposal.fiscal_quarter is None
+        or proposal.fiscal_half is not None
+        or spec.aggregation == "stock"
+    ):
+        return None
+    longer = _LONGER_COLUMN.search(where.column)
+    if not longer or _A_QUARTER.search(where.column):
+        return None
+    if longer.group("ytd") and proposal.fiscal_quarter == 1:
+        return None
+    return (
+        "a longer period's figure taken for a quarter: "
+        f'under the column "{where.column}"'
+    )
+
+
 #: A target with no period: "the long-term margin structure", "our longer
 #: term model". Long-term debt, assets and incentives are other things.
 _LONG_TERM = re.compile(
@@ -2365,6 +2453,7 @@ def problem(
         or year_to_date(proposal, spec)
         or respective_span(proposal, spec)
         or year_as_quarter(proposal, spec, where)
+        or column_span(proposal, spec, where)
         or a_change(proposal, spec)
         or long_term_target(proposal, spec)
         or in_points(proposal, spec)

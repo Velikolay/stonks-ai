@@ -1909,6 +1909,18 @@ in a colon, with no paragraph between ("Operating Margin 37% to 39%" under
 grounding accepts it where the document prints it that way. A
 reconciliation of the outlook is not one.
 
+A release that sets the quarter's bullets and the year to date's side by
+side, one table cell each under a header row of periods (Moody's from the
+second quarter of 2022: "Second Quarter 2022 | Year-to-Date 2022"), is read
+one column after another, each under its own header
+(`_period_columns_in_turn` in
+[text.py](filings/documents/text.py)), and a result in a column for more
+than a quarter is not the quarter's (`column_span` in
+[clauses.py](filings/kpis/clauses.py)): "Revenue declined 8%" there is the
+half year, beside the quarter's 11%. A table of figures is left as it is.
+The PDF copies of those releases print both columns on one line and are not
+read apart.
+
 A key with `from_year`/`to_year` is asked about only in documents that
 report on those years or the year after, and a fact for a year outside
 them is dropped. A preface such as "All comparisons are year over year
@@ -1935,7 +1947,23 @@ label names one member on the axis and is no member's name there
 label its segments MIS and MA, its mappings and the model's answers said
 so too, and each segment stood as two series beside "Moody's Investors
 Service" and "Moody's Analytics". A KPI that names its own product (Microsoft's Azure revenue
-growth) keeps that figure for the company under a segment heading. A
+growth) keeps that figure for the company under a segment heading, and a
+KPI named after a segment is the company's series: a figure the model
+files on that segment, by its name or another name ("MA Recurring Revenue
+Share", "MIS Rated Issuance Growth", Alphabet's Google Cloud backlog,
+SoFi's Technology Platform accounts), moves to the company once the
+checks and the verifier kept it on the segment (`on_own_segment` in
+[proposals.py](filings/kpis/proposals.py)): checked as the company's, the
+segment's heading made "Recurring revenue comprised 95% of total MA
+revenue" a part, and the verifier keeps the segment's name in its
+description, which is the KPI's own ("Google Cloud backlog"). A table's print of the company figure drops it as for
+any company figure. The KPI refresh reads such a figure accepted on the
+segment before that rule on the company too (`on_own_segments` in
+[members.py](filings/refresh/stages/kpis/members.py)), with the
+segment's names read as the extractor reads them
+([names.py](filings/kpis/names.py)), so one measure is not two series of
+the same figures; a document that states one guidance twice, under the
+segment and in its outlook, is one issue. A
 segment fact must have its segment named in the sentence, heading,
 paragraph label or parent bullet (`segment_unnamed` in
 [clauses.py](filings/kpis/clauses.py)), the verifier's subject must name

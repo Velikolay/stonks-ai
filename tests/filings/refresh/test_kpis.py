@@ -2187,3 +2187,98 @@ def test_a_member_as_filed_reads_under_the_statements_name():
         "Shared",
     ]
     assert out.filter(pl.col("member") == "Moody's Investors Service").height == 3
+
+
+def test_a_kpi_named_after_a_segment_reads_its_segment_facts_on_the_company():
+    from filings.refresh.stages.kpis.facts import accepted_facts
+
+    # Moody's "MIS Rated Issuance Growth": accepted on the segment, by its
+    # filed name or the statements' one, before the extractor moved such
+    # figures to the company.
+    definition = {
+        "company_id": 1,
+        "kpi": "free_cash_flow",
+        "label": "MIS Free Cash Flow",
+        "category": "non_gaap",
+        "unit": "usd",
+        "aggregation": "flow",
+    }
+    prose = [
+        {**_guidance(i, "2025-10-21", None, None), "axis": axis, "member": member}
+        for i, (axis, member) in enumerate(
+            [
+                ("Business Segment", "MIS"),
+                ("Business Segment", "Moody's Investors Service"),
+                ("Business Segment", "Other"),
+                ("", ""),
+            ],
+            start=1,
+        )
+    ]
+    data = company(
+        filings=CALENDAR_FILINGS,
+        kpi_definitions=[*DEFINITIONS, definition],
+        kpi_prose_facts=prose,
+        dimension_normalization=[
+            _segment_dimension(
+                "mco:MoodysInvestorsServiceMember", "MIS", "Moody's Investors Service"
+            ),
+            _segment_dimension("mco:OtherMember", "Other", "Other"),
+        ],
+    )
+    out = accepted_facts(data).sort("id")
+    assert list(zip(out["axis"], out["member"])) == [
+        ("", ""),
+        ("", ""),
+        ("Business Segment", "Other"),
+        ("", ""),
+    ]
+
+
+def test_a_document_stating_one_guidance_twice_is_one_issue():
+    # One release states it under the segment's heading and in its outlook,
+    # and a KPI named after the segment reads both on the company.
+    same = {"source_url": "https://ir.example.com/1.pdf"}
+    data = _data(
+        [_flow(1, 11, "Q4", 25, "Q4 2025", 3)],
+        extracted=[
+            {**_guidance(1, "2025-07-20", Decimal(20), Decimal(24)), **same},
+            {**_guidance(2, "2025-07-20", Decimal(20), Decimal(24)), **same},
+            # The prior range beside the raised one stays an issue of its own.
+            {**_guidance(3, "2025-07-20", Decimal(18), Decimal(22)), **same},
+        ],
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    out = guidance.run(data).sort("low")
+    assert out["low"].to_list() == [18, 20]
+
+
+def test_a_segment_name_of_the_companys_own_words_does_not_move_its_facts():
+    from filings.refresh.stages.kpis.facts import accepted_facts
+
+    # S&P Global files its Ratings segment as "S&P": a KPI about S&P indices
+    # does not name that segment.
+    definition = {
+        "company_id": 1,
+        "kpi": "free_cash_flow",
+        "label": "ETF Assets Linked to S&P Indices",
+        "category": "operating",
+        "unit": "usd",
+        "aggregation": "flow",
+    }
+    prose = [
+        {**_guidance(1, "2025-10-21", None, None), "axis": "Business Segment"}
+        | {"member": "Ratings"}
+    ]
+    data = company(
+        filings=CALENDAR_FILINGS,
+        companies=[{"id": 1, "name": "S&P Global Inc.", "industry": None}],
+        kpi_definitions=[*DEFINITIONS, definition],
+        kpi_prose_facts=prose,
+        dimension_normalization=[
+            _segment_dimension("spgi:RatingsMember", "S&P", "Ratings")
+        ],
+    )
+    out = accepted_facts(data)
+    assert list(zip(out["axis"], out["member"])) == [("Business Segment", "Ratings")]
