@@ -1,0 +1,357 @@
+"""Which package may import which (AGENTS.md, "Layers").
+
+Every module of ``filings/`` belongs to one layer:
+
+- core: what every pipeline shares and nothing in particular owns (the
+  table registry, database helpers, fiscal periods, models, currency
+  conversion). It imports only core.
+- storage: the database access the API and the loaders use. Core and
+  storage only.
+- sources: what reads a filing, a document or a rate from outside (the
+  parsers, the documents layer, the XBRL loader, the stock-split
+  library). Core, storage and other sources, with no cycle between two
+  source packages.
+- pipelines: the statements, the KPIs and the splits. Core, sources and
+  their own modules; another pipeline only through its published module.
+- composition: what runs the pipelines or serves them (the refresh
+  pipeline and CLI, the scripts, the API). Anything.
+
+A module is placed by its longest prefix in :data:`LAYERS`; one that
+matches none fails the test, so a new package is placed on purpose. Every
+import counts, late ones inside functions included. A crossing the rules
+refuse fails the test unless :data:`ALLOWED` lists that exact pair of
+modules with the change that removes it, and an entry that no longer
+matches an import fails too, so the list only shrinks. Cycles among source
+packages are listed the same way in :data:`ALLOWED_CYCLES`.
+
+The splits pipeline's stages still sit beside ``filing_splits`` in the
+statements' ``refresh/stages/splits.py``; they get their own module, and
+the ``splits`` layer its members, when the KPI and split stages move.
+"""
+
+from __future__ import annotations
+
+import ast
+from functools import cache
+from pathlib import Path
+from typing import Iterator, Optional
+
+ROOT = Path(__file__).resolve().parents[1]
+
+CORE = "core"
+STORAGE = "storage"
+SOURCES = "sources"
+COMPOSITION = "composition"
+STATEMENTS = "statements"
+KPIS = "kpis"
+SPLITS = "splits"
+PIPELINES = (STATEMENTS, KPIS, SPLITS)
+
+#: Module prefix -> layer; the longest prefix that matches wins.
+LAYERS: dict[str, str] = {
+    "filings.pg_schemas": CORE,
+    "filings.fiscal_periods": CORE,
+    "filings.company_ids": CORE,
+    "filings.models": CORE,
+    "filings.exchange_rates": CORE,
+    "filings.fx": CORE,
+    # Core that still lives under filings/refresh.
+    "filings.refresh.io": CORE,
+    "filings.refresh.inputs": CORE,
+    "filings.refresh.rules.ids": CORE,
+    "filings.db": STORAGE,
+    "filings.kpis.facts_store": STORAGE,
+    "filings.parsers": SOURCES,
+    "filings.documents": SOURCES,
+    "filings.sec_xbrl_filings_loader": SOURCES,
+    "filings.splits": SOURCES,
+    "filings.refresh.stages": STATEMENTS,
+    "filings.refresh.rules": STATEMENTS,
+    "filings.refresh.records": STATEMENTS,
+    "filings.refresh.published": STATEMENTS,
+    "filings.refresh.stages.kpis": KPIS,
+    "filings.kpis": KPIS,
+    # Composition, each module or package named: a new module elsewhere in
+    # filings/ or filings/refresh/ has no layer until it is given one.
+    "filings": COMPOSITION,
+    "filings.refresh": COMPOSITION,
+    "filings.refresh.pipeline": COMPOSITION,
+    "filings.refresh.__main__": COMPOSITION,
+    "filings.refresh.parity": COMPOSITION,
+    "filings.scripts": COMPOSITION,
+    "api": COMPOSITION,
+    "app": COMPOSITION,
+}
+
+#: Modules that take their layer from :data:`LAYERS` only by their exact
+#: name, not as a prefix of others.
+EXACT = frozenset({"filings", "filings.refresh"})
+
+#: The one module of each pipeline another pipeline may import.
+PUBLISHED: dict[str, tuple[str, ...]] = {
+    STATEMENTS: ("filings.refresh.published",),
+    KPIS: (),
+    SPLITS: (),
+}
+
+ALLOWED_FROM: dict[str, frozenset[str]] = {
+    CORE: frozenset({CORE}),
+    STORAGE: frozenset({CORE, STORAGE}),
+    SOURCES: frozenset({CORE, STORAGE, SOURCES}),
+    **{p: frozenset({CORE, SOURCES, p}) for p in PIPELINES},
+    COMPOSITION: frozenset({CORE, STORAGE, SOURCES, COMPOSITION, *PIPELINES}),
+}
+
+#: Crossings the rules refuse that are still in the code: (importing module,
+#: imported module) -> the change that removes it.
+ALLOWED: dict[tuple[str, str], str] = {
+    ("filings.db", "filings.refresh"): (
+        "the database layer wraps refresh_companies; its callers call it directly"
+    ),
+    ("filings.db.dimension_breakdowns", "filings.refresh.rules.periods"): (
+        "the annual form types come from fiscal_periods"
+    ),
+    ("filings.refresh.inputs", "filings.refresh.published"): (
+        "the engine is given the published frames instead of importing them"
+    ),
+    ("filings.splits.reprints", "filings.refresh.rules.facts"): (
+        "SHARE_CLASS_AXES moves beside local_name in the parser's concepts"
+    ),
+    ("filings.refresh.stages.kpis.calendar", "filings.refresh.rules.periods"): (
+        "calendar_of moves to core"
+    ),
+}
+
+#: Source packages that import each other today, directly or round a longer
+#: cycle -> the change that ends it.
+ALLOWED_CYCLES: dict[frozenset[str], str] = {
+    frozenset({"filings.documents", "filings.parsers", "filings.splits"}): (
+        "decode moves from the documents' text module to the parsers"
+    ),
+}
+
+
+def module_name(path: Path) -> str:
+    parts = list(path.relative_to(ROOT).with_suffix("").parts)
+    if parts[-1] == "__init__":
+        parts = parts[:-1]
+    return ".".join(parts)
+
+
+def python_files() -> dict[str, Path]:
+    paths = [*(ROOT / "filings").rglob("*.py"), *(ROOT / "api").rglob("*.py")]
+    paths.append(ROOT / "app.py")
+    return {module_name(p): p for p in paths if "__pycache__" not in p.parts}
+
+
+MODULES = python_files()
+
+
+def _resolve(name: str) -> Optional[str]:
+    """The module ``name`` imports: ``from a.b import c`` is ``a.b.c`` when
+    that is a module, else ``a.b``."""
+    while name and name not in MODULES:
+        name = name.rpartition(".")[0]
+    return name or None
+
+
+@cache
+def imports(module: str) -> tuple[tuple[str, int], ...]:
+    """Each ``filings`` module ``module`` imports, once per statement, with
+    its line."""
+    return tuple(_imports(module))
+
+
+def _imports(module: str) -> Iterator[tuple[str, int]]:
+    path = MODULES[module]
+    package = (
+        module.split(".") if path.name == "__init__.py" else module.split(".")[:-1]
+    )
+    for node in ast.walk(ast.parse(path.read_text())):
+        if isinstance(node, ast.Import):
+            names = [alias.name for alias in node.names]
+        elif isinstance(node, ast.ImportFrom):
+            if node.level:
+                base = package[: len(package) - node.level + 1]
+                origin = ".".join([*base, *([node.module] if node.module else [])])
+            else:
+                origin = node.module or ""
+            names = [f"{origin}.{alias.name}" for alias in node.names]
+        else:
+            continue
+        targets = {
+            _resolve(name) for name in names if name.startswith(("filings", "api"))
+        }
+        for target in sorted(t for t in targets if t and t != module):
+            yield target, node.lineno
+
+
+def layer(module: str) -> Optional[str]:
+    """The layer of ``module``, or None when :data:`LAYERS` places it nowhere."""
+    matches = [
+        p
+        for p in LAYERS
+        if module == p or (p not in EXACT and module.startswith(p + "."))
+    ]
+    return LAYERS[max(matches, key=len)] if matches else None
+
+
+def _prefixed(module: str, prefix: str) -> bool:
+    return module == prefix or module.startswith(prefix + ".")
+
+
+def _refused(importer: str, imported: str) -> bool:
+    source, target = layer(importer), layer(imported)
+    if source is None or target is None:
+        return True  # test_every_module_has_a_layer names it
+    if target in ALLOWED_FROM[source]:
+        return False
+    if source in PIPELINES and target in PIPELINES:
+        return not any(_prefixed(imported, p) for p in PUBLISHED[target])
+    return True
+
+
+def crossings() -> list[tuple[str, str, int]]:
+    return [
+        (module, imported, line)
+        for module in sorted(MODULES)
+        for imported, line in imports(module)
+        if _refused(module, imported)
+    ]
+
+
+def test_the_rules_refuse_what_they_should():
+    refused = [
+        ("filings.kpis.llm", "filings.refresh.stages.quarterly.rows"),
+        ("filings.refresh.stages.yearly", "filings.kpis.clauses"),
+        ("filings.parsers.sec_xbrl.parser", "filings.refresh.rules.facts"),
+        ("filings.fiscal_periods", "filings.db"),
+        ("filings.db.companies", "filings.parsers.sec_xbrl.parser"),
+        ("filings.refresh.stages.yearly", "filings.db.companies"),
+        ("filings.refresh.rules.facts", "filings.scripts.ingest"),
+    ]
+    allowed = [
+        ("filings.kpis.segments", "filings.refresh.published"),
+        ("filings.refresh.stages.yearly", "filings.fiscal_periods"),
+        ("filings.refresh.stages.splits", "filings.splits.resolve"),
+        ("filings.sec_xbrl_filings_loader", "filings.db"),
+        ("filings.scripts.ingest", "filings.refresh.stages.yearly"),
+    ]
+    for importer, imported in refused:
+        assert _refused(importer, imported), (importer, imported)
+    for importer, imported in allowed:
+        assert not _refused(importer, imported), (importer, imported)
+
+
+def test_every_module_has_a_layer():
+    unplaced = sorted(m for m in MODULES if layer(m) not in ALLOWED_FROM)
+    assert not unplaced, "give these a layer in LAYERS: " + ", ".join(unplaced)
+
+
+def test_a_new_module_is_placed_only_on_purpose():
+    assert layer("filings.newthing") is None
+    assert layer("filings.refresh.newthing") is None
+    assert layer("filings.refresh.parity.snapshot") == COMPOSITION
+    assert layer("filings.refresh.stages.yearly") == STATEMENTS
+
+
+def test_imports_follow_the_layers():
+    unexplained = [
+        f"{MODULES[m].relative_to(ROOT)}:{line} ({layer(m)}) imports {i} ({layer(i)})"
+        for m, i, line in crossings()
+        if (m, i) not in ALLOWED
+    ]
+    assert not unexplained, "\n".join(unexplained)
+
+
+def test_every_allowed_crossing_is_still_there():
+    used = {(m, i) for m, i, _ in crossings()}
+    stale = [f"{a} -> {b}" for (a, b) in ALLOWED if (a, b) not in used]
+    assert not stale, "remove from ALLOWED: " + ", ".join(stale)
+
+
+def _source_package(module: str) -> Optional[str]:
+    if layer(module) != SOURCES:
+        return None
+    return ".".join(module.split(".")[:2])
+
+
+def _source_edges() -> set[tuple[str, str]]:
+    edges = set()
+    for module in MODULES:
+        a = _source_package(module)
+        for imported, _ in imports(module):
+            b = _source_package(imported)
+            if a and b and a != b:
+                edges.add((a, b))
+    return edges
+
+
+def _cycles(edges: set[tuple[str, str]]) -> set[frozenset[str]]:
+    """The packages that reach each other, one set per cycle (Tarjan's
+    strongly connected components of more than one package)."""
+    graph: dict[str, list[str]] = {}
+    for a, b in sorted(edges):
+        graph.setdefault(a, []).append(b)
+        graph.setdefault(b, [])
+    index: dict[str, int] = {}
+    low: dict[str, int] = {}
+    stack: list[str] = []
+    found: set[frozenset[str]] = set()
+
+    def visit(node: str) -> None:
+        index[node] = low[node] = len(index)
+        stack.append(node)
+        for nxt in graph[node]:
+            if nxt not in index:
+                visit(nxt)
+                low[node] = min(low[node], low[nxt])
+            elif nxt in stack:
+                low[node] = min(low[node], index[nxt])
+        if low[node] == index[node]:
+            members = set()
+            while True:
+                member = stack.pop()
+                members.add(member)
+                if member == node:
+                    break
+            if len(members) > 1:
+                found.add(frozenset(members))
+
+    for node in graph:
+        if node not in index:
+            visit(node)
+    return found
+
+
+def test_cycles_are_found_round_more_than_two_packages():
+    edges = {("a", "b"), ("b", "c"), ("c", "a"), ("c", "d")}
+    assert _cycles(edges) == {frozenset({"a", "b", "c"})}
+    assert _cycles({("a", "b")}) == set()
+
+
+def test_no_source_packages_import_each_other_round_a_cycle():
+    cycles = _cycles(_source_edges())
+    assert cycles <= set(ALLOWED_CYCLES), sorted(
+        map(sorted, cycles - set(ALLOWED_CYCLES))
+    )
+    stale = set(ALLOWED_CYCLES) - cycles
+    assert not stale, "remove from ALLOWED_CYCLES: " + str(sorted(map(sorted, stale)))
+
+
+#: KPI scripts are composition, but they are the KPI pipeline's own tools:
+#: they reach the statements only through the published module, as its
+#: stages do.
+KPI_SCRIPTS = "filings.scripts.kpi_"
+
+
+def test_kpi_scripts_reach_the_statements_only_through_published():
+    leaks = [
+        f"{m} imports {i}"
+        for m in sorted(MODULES)
+        if m.startswith(KPI_SCRIPTS)
+        for i, _ in imports(m)
+        if layer(i) == STATEMENTS
+        and not any(_prefixed(i, p) for p in PUBLISHED[STATEMENTS])
+    ]
+    assert not leaks, "\n".join(leaks)
