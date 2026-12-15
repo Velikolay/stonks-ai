@@ -2,7 +2,7 @@
 
 The refresh matches ``kpi-mappings.csv`` patterns with Python's ``re``
 (``row_pattern`` the whole label, ``path_pattern`` and ``column_pattern``
-anywhere, ignoring case: ``stages/kpis/normalized.py``). ``17_kpis.sql``
+anywhere, ignoring case: ``kpis/stages/normalized.py``). ``17_kpis.sql``
 repeats the match in Postgres, where ``\\b`` is a backspace and ``\\y`` the
 word boundary, so it translates every pattern first. Each pattern of the CSV
 is run on both engines over the same labels and headers, and must agree.

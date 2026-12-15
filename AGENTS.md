@@ -116,8 +116,8 @@ between them:
 | --- | --- | --- |
 | core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, `core` (the table registry, database helpers, `CompanyData`, row ids, the fiscal calendar from `filings` rows) | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
-| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` | core, storage, sources; no cycle among source packages |
-| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, `refresh/stages/kpis`) | core, sources, their own modules, and another pipeline only through its published module |
+| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`) | core, storage, sources; no cycle among source packages |
+| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`) | core, sources, their own modules, and another pipeline only through its published module |
 | composition | the package roots `filings` and `refresh`, `refresh/pipeline`, the CLI (`refresh/__main__`), `refresh/parity`, `scripts`, `api`, `app` | anything; the `kpi_*` scripts reach the statements only through `refresh/published` |
 
 A new module takes the layer of its package, except directly under
@@ -455,7 +455,8 @@ rerun one stage after a code change without recomputing the rest.
 | `yearly_financials` | [yearly.py](filings/refresh/stages/yearly.py) | `yearly_financials` | Annual presentation layer from 10-K facts, with the next annual report's reprint of each figure |
 
 After them run the KPI stages (see [KPIs](#kpis-from-untagged-documents))
-and the `splits` group: `document_splits`, the splits the releases' tables
+and the `splits` group ([splits/stages.py](filings/splits/stages.py)):
+`document_splits`, the splits the releases' tables
 and sentences show, and `stock_splits`, every source merged, which the KPI
 charts read. A failing KPI or split stage leaves its group's tables as they
 were and never blocks the statements. `STAGES=kpi` or `STAGES=splits` runs
@@ -1669,9 +1670,9 @@ make diagnose COMPANY_IDS=7 FILES=17
 | `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own. A run where a request failed or a document was missing from the store writes what it found and skips `REPLACE`. A failed request exits non-zero, and re-running asks only what failed, the rest is cached; a missing document is a warning, fixed by `make documents-ingest` |
 | `kpi-manual-facts.csv` | `migrations/data/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
-| `kpi_facts_normalized` | [stages/kpis/normalized.py](filings/refresh/stages/kpis/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
-| `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [stages/kpis/periods.py](filings/refresh/stages/kpis/periods.py) | Derived quarters, halves and years by aggregation |
-| `kpi_guidance` | [stages/kpis/guidance.py](filings/refresh/stages/kpis/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
+| `kpi_facts_normalized` | [kpis/stages/normalized.py](filings/kpis/stages/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
+| `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [kpis/stages/periods.py](filings/kpis/stages/periods.py) | Derived quarters, halves and years by aggregation |
+| `kpi_guidance` | [kpis/stages/guidance.py](filings/kpis/stages/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
 
 **Every value names its source.** Each row of the KPI tables carries
 `source_url` (the exhibit or IR document) and `source_quote`: for a table
@@ -1751,7 +1752,7 @@ model's copy before the verifier, as it does for results a table prints.
 An outlook table whose title names
 the period ("Third Quarter Fiscal Year 2018 Business Outlook", "Q2 FY2021
 Outlook") and whose columns name a basis or a range's end is read too
-(`outlook_cells` in [normalized.py](filings/refresh/stages/kpis/normalized.py)):
+(`outlook_cells` in [normalized.py](filings/kpis/stages/normalized.py)):
 a Non-GAAP or Adjusted column turns a row mapped to a GAAP KPI into its
 `non_gaap_` twin, Low and High columns make one range, and a reconciling
 items column is skipped. A cell that prints a whole range ("42.5% -
@@ -1774,7 +1775,7 @@ period, or whose columns are the current and the last issue (Moody's
 gets a calculated total when the company's own totals show how the split
 adds up: the set of one axis's members whose sum equals the printed total
 in every quarter both exist, four at least (`totals_from_splits` in
-[periods.py](filings/refresh/stages/kpis/periods.py)). Netflix printed
+[periods.py](filings/kpis/stages/periods.py)). Netflix printed
 domestic and international streaming memberships from Q3 2011 and a global
 total only from Q1 2013, always their sum without DVD; ASML's systems sold
 are new plus used. The average of a count (average paid memberships) sums
@@ -1853,7 +1854,7 @@ stockholders"). Operating cash flow is the continuing operations' where a
 filing tags them apart, the figure releases headline (AMD's 2025: 6,493
 million, not the 7,709 with discontinued operations), and the whole line
 where none were. Those readings are `standard_lines`' own.
-[statements.py](filings/refresh/stages/kpis/statements.py) is the one
+[statements.py](filings/kpis/stages/statements.py) is the one
 reader of that frame for the KPI tables, the guidance's actuals and the
 model's checks.
 
@@ -1971,7 +1972,7 @@ the statements' own member labels, so prose and table splits share a
 series. A KPI member that is a statement member's label as filed, which
 a dimension override renamed, reads under the statements' name, where that
 label names one member on the axis and is no member's name there
-([members.py](filings/refresh/stages/kpis/members.py), from the published
+([members.py](filings/kpis/stages/members.py), from the published
 `member_renames`): Moody's filings
 label its segments MIS and MA, its mappings and the model's answers said
 so too, and each segment stood as two series beside "Moody's Investors
@@ -1988,7 +1989,7 @@ revenue" a part, and the verifier keeps the segment's name in its
 description, which is the KPI's own ("Google Cloud backlog"). A table's print of the company figure drops it as for
 any company figure. The KPI refresh reads such a figure accepted on the
 segment before that rule on the company too (`on_own_segments` in
-[members.py](filings/refresh/stages/kpis/members.py)), with the
+[members.py](filings/kpis/stages/members.py)), with the
 segment's names read as the extractor reads them
 ([names.py](filings/kpis/names.py)), so one measure is not two series of
 the same figures; a document that states one guidance twice, under the

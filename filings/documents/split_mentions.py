@@ -5,7 +5,7 @@
 search for "split" skips almost every document, so reading them all again
 costs seconds, and no version needs tracking. The refresh's
 ``document_splits`` stage reads the rows beside the releases' tables
-(:mod:`filings.refresh.stages.splits`).
+(:mod:`filings.splits.stages`).
 """
 
 from __future__ import annotations

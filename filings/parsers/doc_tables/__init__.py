@@ -7,7 +7,7 @@ column's period as the header prints it, the row's label and the section
 above it, and the scale and unit the table and row state.
 
 Nothing here knows about KPIs: mapping a row to a KPI and a column to a
-fiscal period is the refresh's job (``filings/refresh/stages/kpis``). The
+fiscal period is the refresh's job (``filings/kpis/stages``). The
 parser is a pure function of the document's bytes, so its output can be
 rebuilt from the blob store at any time.
 

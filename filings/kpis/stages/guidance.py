@@ -23,10 +23,9 @@ import polars as pl
 from filings.core.ids import positive_hash
 from filings.core.inputs import CompanyData
 from filings.core.schemas import KPI_GUIDANCE
-
-from .facts import accepted_facts
-from .normalized import definitions, table_rows
-from .periods import frame_of
+from filings.kpis.stages.facts import accepted_facts
+from filings.kpis.stages.normalized import definitions, table_rows
+from filings.kpis.stages.periods import frame_of
 
 
 def _one_per_print(facts: pl.DataFrame) -> pl.DataFrame:

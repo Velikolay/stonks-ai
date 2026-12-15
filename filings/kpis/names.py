@@ -1,7 +1,7 @@
 """How a KPI's label or a sentence names a segment, word for word.
 
 The extractor (:mod:`filings.kpis.proposals`) and the KPI refresh
-(:mod:`filings.refresh.stages.kpis.members`) read a segment's names the
+(:mod:`filings.kpis.stages.members`) read a segment's names the
 same way, so a figure the extractor keeps on the company is the one the
 refresh reads there.
 """

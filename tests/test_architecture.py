@@ -24,9 +24,6 @@ modules with the change that removes it, and an entry that no longer
 matches an import fails too, so the list only shrinks. Cycles among source
 packages are listed the same way in :data:`ALLOWED_CYCLES`.
 
-The splits pipeline's stages still sit beside ``filing_splits`` in the
-statements' ``refresh/stages/splits.py``; they get their own module, and
-the ``splits`` layer its members, when the KPI and split stages move.
 """
 
 from __future__ import annotations
@@ -68,8 +65,8 @@ LAYERS: dict[str, str] = {
     "filings.refresh.rules": STATEMENTS,
     "filings.refresh.records": STATEMENTS,
     "filings.refresh.published": STATEMENTS,
-    "filings.refresh.stages.kpis": KPIS,
     "filings.kpis": KPIS,
+    "filings.splits.stages": SPLITS,
     # Composition, each module or package named: a new module elsewhere in
     # filings/ or filings/refresh/ has no layer until it is given one.
     "filings": COMPOSITION,
@@ -208,6 +205,8 @@ def test_the_rules_refuse_what_they_should():
         ("filings.db.companies", "filings.parsers.sec_xbrl.parser"),
         ("filings.refresh.stages.yearly", "filings.db.companies"),
         ("filings.refresh.rules.facts", "filings.scripts.ingest"),
+        ("filings.refresh.stages.splits", "filings.splits.stages"),
+        ("filings.splits.stages", "filings.refresh.stages.splits"),
     ]
     allowed = [
         ("filings.kpis.segments", "filings.refresh.published"),
@@ -366,3 +365,25 @@ def test_the_core_loads_no_pipeline():
     loaded = _loaded_by("; ".join(f"import {m}" for m in core))
     heavy = ("filings.refresh", "filings.kpis", "filings.splits", "filings.parsers")
     assert not [m for m in loaded if m.startswith(heavy)]
+
+
+def test_every_pipeline_module_imports_first():
+    """Each pipeline module imports on its own in a fresh interpreter, so no
+    cycle hides behind the order the suite happens to import them in."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def first_import(module: str) -> Optional[str]:
+        result = subprocess.run(
+            [sys.executable, "-c", f"import {module}"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            return None
+        return f"{module}: {result.stderr.strip().splitlines()[-1]}"
+
+    modules = sorted(m for m in MODULES if layer(m) in PIPELINES)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        failed = [f for f in pool.map(first_import, modules) if f]
+    assert not failed, "\n".join(failed)

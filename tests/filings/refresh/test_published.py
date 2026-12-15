@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[3]
 #: The KPI pipeline's code: its refresh stages, the extractor, its scripts.
 KPI_CODE = sorted(
     [
-        *(ROOT / "filings/refresh/stages/kpis").glob("*.py"),
+        *(ROOT / "filings/kpis/stages").glob("*.py"),
         *(ROOT / "filings/kpis").glob("*.py"),
         *(ROOT / "filings/scripts").glob("kpi_*.py"),
     ]

@@ -26,6 +26,10 @@ from filings.core import db
 from filings.core import schemas as s
 from filings.core.inputs import CompanyData, Trace
 from filings.core.schemas import OVERRIDE_TABLES, TABLES, Table
+from filings.kpis.stages import guidance as kpi_guidance
+from filings.kpis.stages import normalized as kpi_normalized
+from filings.kpis.stages import periods as kpi_periods
+from filings.splits import stages as split_stages
 
 from .published import VIEWS
 from .stages import (
@@ -39,9 +43,6 @@ from .stages import (
     splits,
     yearly,
 )
-from .stages.kpis import guidance as kpi_guidance
-from .stages.kpis import normalized as kpi_normalized
-from .stages.kpis import periods as kpi_periods
 
 #: What a stage can raise. A panic inside polars is a ``BaseException``, so
 #: ``except Exception`` let it end every company's refresh.
@@ -195,14 +196,14 @@ STAGES: tuple[Stage, ...] = (
         "document_splits",
         s.DOCUMENT_SPLITS,
         ("document_cells", "source_documents", "document_split_mentions"),
-        splits.run_document_splits,
+        split_stages.run_document_splits,
         group="splits",
     ),
     Stage(
         "stock_splits",
         s.STOCK_SPLITS,
         ("filing_splits", "document_splits", "filings"),
-        splits.run_stock_splits,
+        split_stages.run_stock_splits,
         group="splits",
     ),
 )
