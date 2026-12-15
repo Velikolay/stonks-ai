@@ -84,7 +84,7 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any, Collection, NamedTuple, Optional, Sequence
+from typing import Any, Collection, NamedTuple, Optional, Sequence, cast
 
 import asyncpg
 from dotenv import load_dotenv
@@ -151,7 +151,7 @@ def _read(path: Path) -> list[dict[str, str]]:
 
 
 def _number(text: Optional[str]) -> Optional[Decimal]:
-    return Decimal(text) if text not in (None, "") else None
+    return Decimal(text) if text is not None and text != "" else None
 
 
 def _close(a: Optional[Decimal], b: Optional[Decimal]) -> bool:
@@ -536,7 +536,8 @@ async def run(args: argparse.Namespace) -> int:
             found = await asyncio.to_thread(
                 candidates,
                 ask,
-                item.company.name,
+                # A golden document's company is in the database: named.
+                cast(str, item.company.name),
                 item.specs,
                 item.published,
                 item.full_text,
@@ -755,7 +756,9 @@ async def run(args: argparse.Namespace) -> int:
         t = sliced[key]
         precision = (t["kept"] - t["wrong"]) / t["kept"] if t["kept"] else None
         recall = t["right"] / t["golden"] if t["golden"] else None
-        shown = (t["golden"] - t["unshown"]) / t["golden"] if t["golden"] else None
+        shown_share = (
+            (t["golden"] - t["unshown"]) / t["golden"] if t["golden"] else None
+        )
         auto = t["auto"] / t["kept"] if t["kept"] else None
         auto_precision = (
             (t["auto"] - t["auto_wrong"]) / t["auto"] if t["auto"] else None
@@ -763,7 +766,7 @@ async def run(args: argparse.Namespace) -> int:
         print(
             f"{key:<24}{t['documents'] or '':>5}{t['kept']:>6}{t['right']:>6}"
             f"{t['wrong']:>6}{t['golden']:>7}{_percent(precision):>10}"
-            f"{_percent(recall):>8}{_percent(shown):>7}"
+            f"{_percent(recall):>8}{_percent(shown_share):>7}"
             f"{_percent(auto):>6}{_percent(auto_precision):>10}"
         )
     for split in sorted(errors):

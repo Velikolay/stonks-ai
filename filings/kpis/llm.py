@@ -53,7 +53,7 @@ from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Callable, Iterable, Optional, Sequence, TypeVar
+from typing import Any, Callable, Iterable, Optional, Sequence, TypedDict, TypeVar
 
 from .grounding import BULLETS as _BULLETS
 from .grounding import (
@@ -1340,7 +1340,12 @@ def _sentence_printing(
     return others[0] if len(others) == 1 else number
 
 
-def _cut(segment: Any, axis_of: dict[str, str]) -> dict[str, str]:
+class _Cut(TypedDict, total=False):
+    axis: str
+    member: str
+
+
+def _cut(segment: Any, axis_of: dict[str, str]) -> _Cut:
     """The proposal's axis and member for the model's ``segment`` answer: a
     listed segment, or the company for "" and anything not listed."""
     member = str(segment or "").strip()
@@ -1350,7 +1355,7 @@ def _cut(segment: Any, axis_of: dict[str, str]) -> dict[str, str]:
 
 
 def parse_answer(
-    answer: dict[str, Any],
+    answer: object,
     batch: Sequence[Snippet],
     kpis: set[str],
     unusable: Optional[list[str]] = None,
@@ -1608,7 +1613,7 @@ def openai_ask(
     usage: Counter = Counter()
     lock = threading.Lock()
 
-    def create(text: str, json_schema: dict[str, Any]):
+    def create(text: str, json_schema: dict[str, Any]) -> Any:
         return client.chat.completions.create(
             model=name,
             temperature=0,
@@ -1627,7 +1632,9 @@ def openai_ask(
             extra_body=extra_body,
         )
 
-    def ask(text: str, json_schema: dict[str, Any]) -> tuple[dict[str, Any], int]:
+    def ask(
+        text: str, json_schema: dict[str, Any]
+    ) -> tuple[dict[str, Any], Optional[int]]:
         try:
             response = create(text, json_schema)
         except (AuthenticationError, PermissionDeniedError, NotFoundError) as e:

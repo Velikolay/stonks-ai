@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from typing import Iterator, Optional
+from typing import Iterator, Optional, cast
 
 from lxml import html as lxml_html
 from lxml.etree import _Element
@@ -94,18 +94,20 @@ def html_grids(html: str | bytes) -> list[Grid]:
     last_scale = ""  # the latest text stating a scale, in or between tables
     for kind, payload, bold in _walk(root):
         if kind == "block":
-            if payload:
-                blocks.append((payload, bold))
-                since.append(payload)
+            block = cast(str, payload)  # a block's payload is its text
+            if block:
+                blocks.append((block, bold))
+                since.append(block)
             continue
-        rows, indents = _table_rows(payload)
+        table = cast(_Element, payload)  # a table's is its element
+        rows, indents = _table_rows(table)
         previous = grids[-1] if grids else None
         if not since and previous is not None:
             # Nothing printed between two tables: the second continues the
             # first (a statement split across pages), and shares its title.
             title, context = previous.title, previous.context
         else:
-            title = _caption(payload) or _title(blocks)
+            title = _caption(table) or _title(blocks)
             context = " ".join(since[-2:])
         title = _inner_title(rows) or title
         own = " ".join([context, title] + [" ".join(r) for r in rows[:6]])
@@ -213,7 +215,8 @@ def _all_bold(element: _Element) -> bool:
     found = False
     for node in element.iter():
         if not isinstance(node.tag, str):
-            continue
+            # lxml-stubs types every tag as str; a comment's is a function.
+            continue  # type: ignore[unreachable]
         own = (node.text or "").strip()
         if own:
             found = True
@@ -229,7 +232,7 @@ def _all_bold(element: _Element) -> bool:
     return found
 
 
-def _self_and_ancestors(node: _Element, stop: _Element) -> Iterator[_Element]:
+def _self_and_ancestors(node: Optional[_Element], stop: _Element) -> Iterator[_Element]:
     while node is not None:
         yield node
         if node is stop:
@@ -326,7 +329,7 @@ def _scale_line(texts: list[str]) -> str:
         if text and scale_in(text) is not None:
             for group in re.findall(r"\([^()]*\)", text):
                 if scale_in(group) is not None:
-                    return group
+                    return cast(str, group)  # re.findall's are typed Any
             return text[:200]
     return ""
 
@@ -507,7 +510,8 @@ def _indent(td: _Element) -> float:
     total = 0.0
     for node in td.iter():
         if not isinstance(node.tag, str):
-            continue
+            # lxml-stubs types every tag as str; a comment's is a function.
+            continue  # type: ignore[unreachable]
         style = _style(node)
         for key in ("padding-left", "margin-left", "text-indent"):
             total += _points(style.get(key, ""))
@@ -522,7 +526,8 @@ def _indent(td: _Element) -> float:
                 total += _points(parts[0])
         if node is not td and (node.text or "").strip():
             break
-    raw = (td.text_content() or "").replace("\r", "")
+    # A cell of a document parsed by lxml.html is an HtmlElement.
+    raw = (cast(lxml_html.HtmlElement, td).text_content() or "").replace("\r", "")
     leading = len(raw) - len(raw.lstrip("\xa0 \t\n"))
     nbsp = raw[:leading].count("\xa0")
     return total + nbsp * 3.0

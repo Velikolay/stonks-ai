@@ -16,7 +16,7 @@ import argparse
 import os
 import sys
 from pathlib import Path
-from typing import Optional
+from typing import Optional, cast
 
 from filings.parsers.doc_tables import (
     Grid,
@@ -39,7 +39,12 @@ def _load(source: str) -> bytes:
             sys.exit("EDGAR_IDENTITY is not set")
         set_identity(identity)
         content = download_file(source, as_text=not source.endswith(".xlsx"))
-        return content.encode("utf-8") if isinstance(content, str) else content
+        # None only when given a path to save to; without one it is the content.
+        return (
+            content.encode("utf-8")
+            if isinstance(content, str)
+            else cast(bytes, content)
+        )
     return Path(source).read_bytes()
 
 

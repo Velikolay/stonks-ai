@@ -110,6 +110,7 @@ class FinancialFactsOverridesOperationsAsync:
                 )
                 result = await conn.execute(stmt)
                 row = result.fetchone()
+                assert row is not None  # INSERT ... RETURNING yields the row
                 await conn.commit()
 
                 return FinancialFactsOverride(

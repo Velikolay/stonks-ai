@@ -27,7 +27,7 @@ import logging
 import math
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, cast
 
 import pandas as pd
 
@@ -321,11 +321,12 @@ class SegmentSupplement:
             grouped.setdefault((f.axis, *parent), []).append(f)
 
         kept: list[FinancialFactCreate] = []
-        for (_, *parent), members in grouped.items():
-            total = totals.get(tuple(parent))
+        for (_, *parent_slot), members in grouped.items():
+            total = totals.get(tuple(parent_slot))
             if total is None or len({m.member for m in members}) < 2:
                 continue
-            distinct = {m.member: m.value for m in members}
+            # Only facts with a Decimal value were grouped.
+            distinct = {m.member: cast(Decimal, m.value) for m in members}
             if sum(distinct.values(), Decimal(0)) == total:
                 kept.extend(members)
         return kept

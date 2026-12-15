@@ -7,11 +7,12 @@ from datetime import date, datetime
 from typing import Any, Callable, Optional, Sequence, Tuple
 
 from dotenv import load_dotenv
-from edgar import Company
+from edgar import Company, Filing
 
 from filings.company_ids import locked_company_id
 from filings.db import AsyncFilingsDatabase
 from filings.fiscal_periods import FilingPeriod, corrected_periods
+from filings.models.company import Company as CompanyRecord
 from filings.models.company import CompanyCreate, CompanyUpdate
 from filings.models.filing import FilingCreate
 from filings.parsers.sec_xbrl import SECXBRLParser
@@ -364,7 +365,9 @@ class SECXBRLFilingsLoader:
             )
             return 0
 
-    async def _get_or_create_company(self, edgar_company: Company):
+    async def _get_or_create_company(
+        self, edgar_company: Company
+    ) -> Optional[CompanyRecord]:
         """Get existing company or create new one from the edgar Company object.
 
         Args:
@@ -483,7 +486,7 @@ class SECXBRLFilingsLoader:
         exchange: str,
         name: str,
         industry: Optional[str],
-    ):
+    ) -> Optional[CompanyRecord]:
         """Return the pinned company, creating it at ``company_id`` when absent.
 
         Args:
@@ -580,7 +583,8 @@ class SECXBRLFilingsLoader:
         counts = Counter(near)
         if counts[cover_period_end] == max(counts.values()):
             return cover_period_end
-        return counts.most_common(1)[0][0]
+        most_common: date = counts.most_common(1)[0][0]
+        return most_common
 
     def _fiscal_period(
         self,
@@ -641,7 +645,7 @@ class SECXBRLFilingsLoader:
             return None
 
     async def _load_single_filing(
-        self, filing, company_id: int, filing_entity_id: int, override: bool
+        self, filing: Filing, company_id: int, filing_entity_id: int, override: bool
     ) -> tuple[int, bool]:
         """Load a single filing and persist its data.
 
@@ -707,18 +711,22 @@ class SECXBRLFilingsLoader:
                 reporting_period_end, parsed.fiscal_focus
             )
 
-            filing_data = FilingCreate(
-                company_id=company_id,
-                filing_entity_id=filing_entity_id,
-                registry="SEC",
-                number=accession,
-                form_type=filing.form,
-                filing_date=self._parse_date(filing.filing_date),
-                fiscal_period_end=reporting_period_end,
-                fiscal_year=fiscal_year,
-                fiscal_quarter=fiscal_quarter,
-                public_url=filing.url,
-                is_shell=parsed.is_shell,
+            # Pydantic refuses a filing with no date, period, year or
+            # quarter, and the except below records it as failed.
+            filing_data = FilingCreate.model_validate(
+                dict(
+                    company_id=company_id,
+                    filing_entity_id=filing_entity_id,
+                    registry="SEC",
+                    number=accession,
+                    form_type=filing.form,
+                    filing_date=self._parse_date(filing.filing_date),
+                    fiscal_period_end=reporting_period_end,
+                    fiscal_year=fiscal_year,
+                    fiscal_quarter=fiscal_quarter,
+                    public_url=filing.url,
+                    is_shell=parsed.is_shell,
+                )
             )
             if parsed.is_shell:
                 logger.info(
@@ -748,14 +756,16 @@ class SECXBRLFilingsLoader:
                     accession,
                 )
             if not valid_facts and existing_filing:
-                stored = await self.database.financial_facts.count_facts_by_filing_id(
-                    existing_filing.id
+                stored_count = (
+                    await self.database.financial_facts.count_facts_by_filing_id(
+                        existing_filing.id
+                    )
                 )
-                if stored:
+                if stored_count:
                     self._problem(
                         accession,
                         "failed",
-                        f"read no facts where {stored} are stored",
+                        f"read no facts where {stored_count} are stored",
                         existing_filing,
                     )
                     return 0, False

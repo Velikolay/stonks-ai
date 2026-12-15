@@ -18,7 +18,7 @@ import polars as pl
 from filings.core.ids import abs_hash_expr
 from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
-from filings.core.schemas import YEARLY_FINANCIALS
+from filings.core.schemas import YEARLY_FINANCIALS, dtypes_of
 
 from ..rules import ordering
 from ..rules.openings import is_opening_fact, is_opening_line, opening_lines
@@ -293,7 +293,8 @@ def with_year_openings(
         )
     )
     return pl.concat(
-        [rows, derived.select(rows.columns).cast(dict(rows.schema))], how="vertical"
+        [rows, derived.select(rows.columns).cast(dtypes_of(rows.schema))],
+        how="vertical",
     )
 
 

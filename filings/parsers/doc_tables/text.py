@@ -35,6 +35,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from typing import Optional
 
 from . import Grid
 from .encoding import decode
@@ -180,7 +181,7 @@ def _unglued(chunks: list[_Chunk]) -> list[_Chunk]:
     if glued:
         head, tail = last[: glued.start()], last[glued.start() :]
         words = words[:-1] + [(s, s + len(head), head), (s + len(head), e, tail)]
-    peeled = []
+    peeled: list[tuple[int, int, str]] = []
     while len(words) > 1 and _AMOUNT.match(words[-1][2]):
         peeled.insert(0, words.pop())
     if not peeled:
@@ -237,7 +238,8 @@ def _label(line: _Line) -> str:
 def _tables(lines: list[_Line]) -> list[tuple[int, int]]:
     """(first, last) line of each run of body lines a table holds."""
     out: list[tuple[int, int]] = []
-    start = last = None
+    start: Optional[int] = None
+    last = 0  # set with ``start``, before either is read
     for i, line in enumerate(lines):
         if line.body:
             if start is None:

@@ -140,7 +140,7 @@ async def run(
     return printed, failed
 
 
-def _plain(value):
+def _plain(value: object) -> Optional[int | float | str]:
     """Every value but numbers and NULL as text, so a column has one type."""
     if value is None or (
         isinstance(value, (int, float)) and not isinstance(value, bool)

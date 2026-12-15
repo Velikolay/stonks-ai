@@ -7,7 +7,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import List, Optional
 
-from fastapi import APIRouter, File, HTTPException, Path, Query, UploadFile
+from fastapi import APIRouter, Body, File, HTTPException, Path, Query, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
@@ -233,7 +233,7 @@ async def list_companies() -> List[CompanyResponse]:
 @router.put("/companies/{company_id}", response_model=CompanyResponse)
 async def update_company(
     company_id: int = Path(..., description="Company ID"),
-    company_update: CompanyUpdate = ...,
+    company_update: CompanyUpdate = Body(...),
 ) -> CompanyResponse:
     """Update company fields and return the updated company with relationships."""
     if not filings_db:
@@ -289,7 +289,7 @@ async def update_company(
 )
 async def add_company_ticker(
     company_id: int = Path(..., description="Company ID"),
-    ticker: TickerCreate = ...,
+    ticker: TickerCreate = Body(...),
 ) -> TickerResponse:
     """Add a ticker mapping to a company."""
     if not filings_db:
@@ -319,7 +319,7 @@ async def add_company_ticker(
 async def update_company_ticker(
     company_id: int = Path(..., description="Company ID"),
     ticker_id: int = Path(..., description="Ticker ID"),
-    ticker_update: TickerUpdate = ...,
+    ticker_update: TickerUpdate = Body(...),
 ) -> TickerResponse:
     """Update a ticker mapping for a company."""
     if not filings_db:
@@ -364,7 +364,7 @@ async def delete_company_ticker(
 )
 async def add_company_filing_entity(
     company_id: int = Path(..., description="Company ID"),
-    filing_entity: FilingEntityCreate = ...,
+    filing_entity: FilingEntityCreate = Body(...),
 ) -> FilingEntityResponse:
     """Add a filing entity (e.g., SEC + CIK) to a company."""
     if not filings_db:
@@ -394,7 +394,7 @@ async def add_company_filing_entity(
 async def update_company_filing_entity(
     company_id: int = Path(..., description="Company ID"),
     filing_entity_id: int = Path(..., description="Filing entity ID"),
-    filing_entity_update: FilingEntityUpdate = ...,
+    filing_entity_update: FilingEntityUpdate = Body(...),
 ) -> FilingEntityResponse:
     """Update a filing entity for a company."""
     if not filings_db:
@@ -536,7 +536,7 @@ async def update_concept_normalization_override(
     company_id: int = Path(..., description="Company ID"),
     statement: str = Path(..., description="Statement type"),
     concept: str = Path(..., description="Concept identifier"),
-    override_update: ConceptNormalizationOverrideUpdate = ...,
+    override_update: ConceptNormalizationOverrideUpdate = Body(...),
 ) -> ConceptNormalizationOverrideResponse:
     """Update an existing concept normalization override."""
     if not filings_db:
@@ -904,7 +904,7 @@ async def update_dimension_normalization_override(
     member_label: str = Path(
         ..., description="Member label identifier; a space for none"
     ),
-    override_update: DimensionNormalizationOverrideUpdate = ...,
+    override_update: DimensionNormalizationOverrideUpdate = Body(...),
 ) -> DimensionNormalizationOverrideResponse:
     """Update an existing dimension normalization override."""
     if not filings_db:
@@ -1065,13 +1065,11 @@ async def import_dimension_normalization_overrides_from_csv(
                     )
                     continue
 
-                # Parse is_global
+                # Validate is_global; the database derives it from company_id.
                 is_global_str = row["is_global"].strip().lower()
-                if is_global_str in ("true", "1", "yes", "t"):
-                    is_global = True
-                elif is_global_str in ("false", "0", "no", "f", ""):
-                    is_global = False
-                else:
+                true_values = ("true", "1", "yes", "t")
+                false_values = ("false", "0", "no", "f", "")
+                if is_global_str not in true_values + false_values:
                     errors.append(
                         f"Row {row_num}: Invalid is_global value: {row['is_global']}"
                     )
@@ -1083,7 +1081,6 @@ async def import_dimension_normalization_overrides_from_csv(
                     axis=row["axis"].strip(),
                     member=(row.get("member") or "").strip() or None,
                     member_label=(row.get("member_label") or "").strip() or None,
-                    is_global=is_global,
                     normalized_axis_label=row["normalized_axis_label"].strip(),
                     normalized_member_label=row.get(
                         "normalized_member_label", ""
@@ -1248,7 +1245,7 @@ async def create_financial_facts_override(
 )
 async def update_financial_facts_override(
     override_id: int = Path(..., description="Override ID"),
-    override_update: FinancialFactsOverrideUpdate = ...,
+    override_update: FinancialFactsOverrideUpdate = Body(...),
 ) -> FinancialFactsOverrideResponse:
     """Update an existing financial facts override."""
     if not filings_db:
@@ -1402,27 +1399,33 @@ async def import_financial_facts_overrides_from_csv(
                     errors.append(f"Row {row_num}: Invalid to_weight value")
                     continue
 
-                override_create = FinancialFactsOverrideCreate(
-                    company_id=row_company_id,
-                    concept=row["concept"].strip(),
-                    statement=row["statement"].strip(),
-                    axis=_csv_parse_optional(row.get("axis")),
-                    member=_csv_parse_optional(row.get("member")),
-                    label=(row.get("label", "").strip() or None),
-                    form_type=(row.get("form_type", "").strip() or None),
-                    from_period=(row.get("from_period", "").strip() or None),
-                    to_period=(row.get("to_period", "").strip() or None),
-                    from_filing_period=(
-                        row.get("from_filing_period", "").strip() or None
-                    ),
-                    to_filing_period=(row.get("to_filing_period", "").strip() or None),
-                    to_concept=row["to_concept"].strip(),
-                    to_axis=_csv_parse_optional(row.get("to_axis")),
-                    to_member=_csv_parse_optional(row.get("to_member")),
-                    to_member_label=_csv_parse_optional(row.get("to_member_label")),
-                    to_weight=to_weight,
-                    action=(row.get("action") or "rewrite").strip().lower()
-                    or "rewrite",
+                # Pydantic parses the CSV's strings: the periods into dates,
+                # and the action into its literal.
+                override_create = FinancialFactsOverrideCreate.model_validate(
+                    dict(
+                        company_id=row_company_id,
+                        concept=row["concept"].strip(),
+                        statement=row["statement"].strip(),
+                        axis=_csv_parse_optional(row.get("axis")),
+                        member=_csv_parse_optional(row.get("member")),
+                        label=(row.get("label", "").strip() or None),
+                        form_type=(row.get("form_type", "").strip() or None),
+                        from_period=(row.get("from_period", "").strip() or None),
+                        to_period=(row.get("to_period", "").strip() or None),
+                        from_filing_period=(
+                            row.get("from_filing_period", "").strip() or None
+                        ),
+                        to_filing_period=(
+                            row.get("to_filing_period", "").strip() or None
+                        ),
+                        to_concept=row["to_concept"].strip(),
+                        to_axis=_csv_parse_optional(row.get("to_axis")),
+                        to_member=_csv_parse_optional(row.get("to_member")),
+                        to_member_label=_csv_parse_optional(row.get("to_member_label")),
+                        to_weight=to_weight,
+                        action=(row.get("action") or "rewrite").strip().lower()
+                        or "rewrite",
+                    )
                 )
 
                 override_id_str = (row.get("id") or "").strip()

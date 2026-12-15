@@ -320,7 +320,9 @@ def _reprinted_counts(
 
 
 def _on_reprinted_counts(
-    years: dict[int, Year], reprinted: dict[tuple[date, str], Count], splits
+    years: dict[int, Year],
+    reprinted: dict[tuple[date, str], Count],
+    splits: pl.DataFrame,
 ) -> None:
     """Put each year's first three counts on next year's reprint of them.
 

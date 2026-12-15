@@ -45,7 +45,7 @@ from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence, Set
+from typing import AbstractSet, Callable, Dict, List, Optional, Sequence, Set
 
 from dotenv import load_dotenv
 from sqlalchemy import MetaData, Table, select
@@ -239,7 +239,7 @@ def _require(row: Dict[str, str], fields: Sequence[str], row_num: int) -> None:
 
 def parse_concept_rows(path: Path = CONCEPT_CSV) -> List[dict]:
     """Parse the concept normalization overrides CSV."""
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(
             row,
@@ -270,7 +270,7 @@ def parse_concept_rows(path: Path = CONCEPT_CSV) -> List[dict]:
 
 def parse_dimension_rows(path: Path = DIMENSION_CSV) -> List[dict]:
     """Parse the dimension normalization overrides CSV."""
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(row, ["company_id", "axis", "normalized_axis_label"], row_num)
         tags = _optional(row.get("tags"))
@@ -295,7 +295,7 @@ def parse_dimension_rows(path: Path = DIMENSION_CSV) -> List[dict]:
 
 def parse_facts_rows(path: Path = FACTS_CSV) -> List[dict]:
     """Parse the financial facts overrides CSV."""
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(row, ["company_id", "concept", "statement", "to_concept"], row_num)
         to_axis = _optional_empty_sentinel(row.get("to_axis"))
@@ -363,7 +363,7 @@ def parse_rewrite_rows(path: Path = REWRITES_CSV) -> List[dict]:
     the undimensioned line. ``value`` is required for ``set`` and ``add``
     and must be blank for ``delete``.
     """
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(
             row,
@@ -418,7 +418,7 @@ def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
     ``normalized_label`` applies the row to every metric. Blank ``members``
     leaves the parent without breakdowns.
     """
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(row, ["company_id", "axis"], row_num)
         members = [m.strip() for m in (row.get("members") or "").split(";")]
@@ -441,7 +441,7 @@ def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
 
 def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
     """Parse the KPI catalog: one row per KPI, company 0 for a global one."""
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(
             row,
@@ -509,7 +509,7 @@ def _pattern(row: Dict[str, str], column: str, row_num: int) -> Optional[str]:
 
 def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
     """Parse the row-label-to-KPI mappings; every pattern must compile."""
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(row, ["id", "company_id", "kpi", "row_pattern"], row_num)
         row_pattern = _pattern(row, "row_pattern", row_num)
@@ -550,7 +550,7 @@ def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]
     or fixes its date and names the document that announced it; a ``delete``
     vetoes the split the sources show on that date and ratio, and its quote
     says why."""
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(
             row,
@@ -587,7 +587,7 @@ def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]
 
 def parse_kpi_manual_fact_rows(path: Path = KPI_MANUAL_FACTS_CSV) -> List[dict]:
     """Parse the KPI figures entered by hand; each needs its source and quote."""
-    parsed = []
+    parsed: List[dict] = []
     for row_num, row in _read_csv(path):
         _require(
             row,
@@ -695,12 +695,14 @@ def read_company_ids(path: Path = COMPANY_IDS_CSV) -> Set[int]:
     }
 
 
-def ir_source_errors(path: Path = IR_SOURCES_CSV, companies: Set[int] = frozenset()):
+def ir_source_errors(
+    path: Path = IR_SOURCES_CSV, companies: AbstractSet[int] = frozenset()
+) -> List[str]:
     """What is wrong with ``ir-sources.csv``: an unknown kind is skipped by
     :func:`filings.documents.ir.discover`, so a typo there reads nothing."""
     from filings.documents.ir import KINDS
 
-    errors = []
+    errors: List[str] = []
     for row_num, row in _read_csv(path, comments=True):
         company = (row.get("company_id") or "").strip()
         where = f"{path.name} row {row_num}"
@@ -1012,7 +1014,7 @@ def _report(
     before: Counter,
     after: Counter,
     tag: str = "[dry-run]",
-):
+) -> None:
     added, removed = after - before, before - after
     logger.info(
         "%s %s: %s row(s) added, %s removed, %s unchanged",
@@ -1067,7 +1069,7 @@ CREATE TABLE IF NOT EXISTS {qualified(LOADS_TABLE)} (
 
 async def _recorded_hashes(conn: AsyncConnection, loads: Table) -> Dict[str, str]:
     result = await conn.execute(select(loads.c.table_name, loads.c.content_hash))
-    return dict(result.all())
+    return {name: digest for name, digest in result.all()}
 
 
 async def _record_load(

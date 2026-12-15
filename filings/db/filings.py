@@ -54,7 +54,7 @@ class FilingOperationsAsync:
             )
             .returning(self.filings_table.c.id)
         )
-        filing_id = (await conn.execute(stmt)).scalar_one()
+        filing_id: int = (await conn.execute(stmt)).scalar_one()
         logger.info(
             f"Inserted filing: {filing.registry}:{filing.number} with ID: {filing_id}"
         )

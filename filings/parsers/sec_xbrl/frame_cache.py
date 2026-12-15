@@ -144,7 +144,9 @@ def filing_frames(accession: str) -> Iterator[None]:
             logger.warning("Could not write frame cache %s", frames.path)
 
 
-def cached_frame(statement: object, variant: str, build: Callable[[], pd.DataFrame]):
+def cached_frame(
+    statement: object, variant: str, build: Callable[[], pd.DataFrame]
+) -> pd.DataFrame:
     """``build()`` for ``statement``, from the current filing's cache when on.
 
     ``variant`` names how the table was built (with or without dimensions);

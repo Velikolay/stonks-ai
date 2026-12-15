@@ -202,10 +202,10 @@ def period_end_of(header: str) -> Optional[date]:
         if match.group("year"):
             year = int(match.group("year"))
         else:
-            distinct = sorted(set(years))
-            if len(distinct) != 1:
+            distinct_years = sorted(set(years))
+            if len(distinct_years) != 1:
                 continue
-            year = distinct[0]
+            year = distinct_years[0]
         value = _safe_date(year, month, day)
         if value:
             found.append(value)

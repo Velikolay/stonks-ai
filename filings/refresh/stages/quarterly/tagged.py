@@ -32,6 +32,7 @@ the widest) but Amazon's.
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import TYPE_CHECKING, Any, Mapping
 
 import polars as pl
 
@@ -39,9 +40,12 @@ from ...rules.periods import YEAR_GAP_DAYS, days_between, within
 from ...rules.prior_periods import is_prior_filing
 from .eps import EPS, as_filed, with_q4s
 
+if TYPE_CHECKING:
+    from polars._typing import PolarsDataType
+
 TOLERANCE = Decimal("0.10")
 RELATIVE = Decimal("0.10")
-SCHEMA = {
+SCHEMA: Mapping[Any, PolarsDataType] = {
     "concept": pl.Utf8,
     "period_end": pl.Date,
     "tagged_value": pl.Decimal(38, 10),

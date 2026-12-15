@@ -1,7 +1,7 @@
 """Company endpoints."""
 
 import logging
-from typing import List, Optional
+from typing import List, Optional, cast
 
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
@@ -56,8 +56,10 @@ async def search_companies(
         rows = await filings_db.companies.search_companies_by_prefix(
             prefix=prefix, limit=limit
         )
+        # The search joins tickers, so every row carries one.
         return [
-            CompanySearchResponse(id=r.id, name=r.name, ticker=r.ticker) for r in rows
+            CompanySearchResponse(id=r.id, name=r.name, ticker=cast(str, r.ticker))
+            for r in rows
         ]
     except Exception as e:
         logger.error("Error searching companies by prefix=%s: %s", prefix, e)

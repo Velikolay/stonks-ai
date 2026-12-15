@@ -37,7 +37,7 @@ from typing import Iterable, Iterator, Optional, Sequence
 
 import polars as pl
 
-from filings.core.schemas import DECIMAL
+from filings.core.schemas import DECIMAL, dtypes_of
 
 from ...records import frame_of, grouped, records
 from ...rules import ordering
@@ -1080,6 +1080,6 @@ def with_restated_members(
     )
     kept = restated.join(added.select(slot).unique(), on=slot, how="anti")
     return pl.concat(
-        [kept, added.select(restated.columns).cast(restated.schema)],
+        [kept, added.select(restated.columns).cast(dtypes_of(restated.schema))],
         how="vertical",
     )

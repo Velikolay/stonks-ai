@@ -17,7 +17,7 @@ import logging
 import os
 import sys
 from pathlib import Path
-from typing import List, Optional, Sequence, Set
+from typing import Any, Dict, List, Optional, Sequence, Set
 
 from dotenv import load_dotenv
 from edgar import set_identity
@@ -245,7 +245,7 @@ async def ingest(
                 outcome = await _load_with_retry(
                     loader, ticker, form, limit, override, retries, delay
                 )
-                summary = {"ticker": ticker, "form": form}
+                summary: Dict[str, Any] = {"ticker": ticker, "form": form}
                 summary["problems"] = outcome.get("problems", [])
                 # A filing that failed to load is a failure of the run: its
                 # period is missing until a later ingest reads it.

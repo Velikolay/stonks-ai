@@ -117,7 +117,7 @@ def _bounds(root: Any, form: str) -> Optional[tuple[Any, Any]]:
     ]
     starts = [(i, el) for (i, el, _), t in zip(lines, texts) if start_re.search(t)]
     ends = [(i, el) for (i, el, _), t in zip(lines, texts) if end_re.search(t)]
-    best = None
+    best: Optional[tuple[int, Any, Any]] = None
     for i, el in starts:
         after = [(j, e) for j, e in ends if j > i]
         if not after:
@@ -168,7 +168,8 @@ def section_html(data: bytes, form: str) -> Optional[bytes]:
         head = lxml_html.Element("head")
         root.insert(0, head)
     head.insert(0, meta)
-    return lxml_html.tostring(root, encoding="utf-8")
+    section: bytes = lxml_html.tostring(root, encoding="utf-8")
+    return section
 
 
 def list_documents(cik: int) -> list[FilingDocument]:

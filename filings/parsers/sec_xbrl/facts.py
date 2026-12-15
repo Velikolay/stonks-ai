@@ -11,7 +11,7 @@ from __future__ import annotations
 import logging
 import re
 from decimal import Decimal
-from typing import Any, Optional, cast
+from typing import Any, Optional, cast, overload
 
 from ...models import FactDimension, FinancialFactCreate
 from .columns import column_end, period_type
@@ -182,6 +182,14 @@ def dimension_coordinates(
 #: back to them when a member has no terse label (TSMC's "10-nanometer
 #: [member]" beside "5-nanometer").
 _MEMBER_SUFFIX = re.compile(r"\s*\[member\]\s*$", re.IGNORECASE)
+
+
+@overload
+def plain_member_label(label: str) -> str: ...
+
+
+@overload
+def plain_member_label(label: object) -> object: ...
 
 
 def plain_member_label(label: object) -> object:

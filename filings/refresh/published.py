@@ -56,7 +56,7 @@ import polars as pl
 
 from filings.core import db
 from filings.core.inputs import View
-from filings.core.schemas import DECIMAL, TABLES
+from filings.core.schemas import DECIMAL, TABLES, dtypes_of
 
 from .rules import ordering
 from .rules.facts import display_axis
@@ -95,18 +95,18 @@ def line_key(statement: Optional[str], label: Optional[str]) -> Optional[str]:
 #: (12, which closes the fourth quarter).
 STANDARD_LINES = pl.Schema(
     {
-        "line": pl.String,
-        "concept": pl.String,
+        "line": pl.String(),
+        "concept": pl.String(),
         "value": DECIMAL,
         # No filing printed the figure: the statement tables derived it.
-        "calculated": pl.Boolean,
+        "calculated": pl.Boolean(),
         # A period before the first filing, from a later comparative.
-        "reprint": pl.Boolean,
-        "filing_id": pl.Int32,
-        "period_end": pl.Date,
-        "fiscal_year": pl.Int64,
-        "fiscal_quarter": pl.Int64,
-        "period_months": pl.Int64,
+        "reprint": pl.Boolean(),
+        "filing_id": pl.Int32(),
+        "period_end": pl.Date(),
+        "fiscal_year": pl.Int64(),
+        "fiscal_quarter": pl.Int64(),
+        "period_months": pl.Int64(),
     }
 )
 #: One row per axis and member a yearly statement line is split by.
@@ -341,7 +341,7 @@ def standard_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFram
     return (
         pl.concat(parts, how="diagonal_relaxed")
         .select(STANDARD_LINES.names())
-        .cast(dict(STANDARD_LINES))
+        .cast(dtypes_of(STANDARD_LINES))
     )
 
 
@@ -368,7 +368,7 @@ def segment_members(yearly: pl.DataFrame) -> pl.DataFrame:
         .with_columns(pl.col("member").is_in(earning).alias("has_operating_income"))
         .sort("axis", "member")
         .select(SEGMENT_MEMBERS.names())
-        .cast(dict(SEGMENT_MEMBERS))
+        .cast(dtypes_of(SEGMENT_MEMBERS))
     )
 
 
@@ -397,7 +397,7 @@ def member_renames(dimension_normalization: pl.DataFrame) -> pl.DataFrame:
         .filter(pl.col("member").n_unique().over("axis", "filed_label") == 1)
         .join(shown, on=["axis", "filed_label"], how="anti"),
         ["axis", ordering.by_text("filed_label")],
-    ).cast(dict(MEMBER_RENAMES))
+    ).cast(dtypes_of(MEMBER_RENAMES))
 
 
 #: Every published frame, by the name a stage declares in ``Stage.reads``.

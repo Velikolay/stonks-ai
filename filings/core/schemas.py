@@ -352,7 +352,8 @@ KPI_MAPPINGS = _table(
     description=STR,
 )
 
-_FACT_COLUMNS = dict(
+#: Typed loosely: ``_table`` takes them as keyword arguments.
+_FACT_COLUMNS: dict[str, Any] = dict(
     id=INT,
     company_id=INT,
     kpi=STR,

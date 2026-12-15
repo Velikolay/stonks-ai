@@ -83,7 +83,7 @@ async def _insert_document(
     True when the row is new; a URL the company already has keeps its row.
     """
     sha = store.put(data)
-    status = await conn.execute(
+    status: str = await conn.execute(
         _INSERT,
         company_id,
         source,
