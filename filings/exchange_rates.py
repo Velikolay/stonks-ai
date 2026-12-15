@@ -8,12 +8,10 @@ source's (``filings.market``).
 from bisect import bisect_right
 from datetime import date
 from decimal import Decimal
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Optional, Sequence
 
 # A period end on a weekend or holiday takes a rate from this many days before.
 LOOKBACK_DAYS = 14
-
-RateRow = Tuple[str, date, Decimal]
 
 
 def rate_on_or_before(

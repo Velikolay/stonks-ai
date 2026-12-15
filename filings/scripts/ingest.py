@@ -152,10 +152,11 @@ async def _load_with_retry(
     return result
 
 
-async def _store_foreign_rates(
+async def _run_company_ids(
     database: AsyncFilingsDatabase, tickers: Sequence[str], company_ids: Set[int]
-) -> None:
-    """Store the USD rates of the run's foreign issuers.
+) -> set[int]:
+    """The run's companies: those that received filings, and every ticker's
+    company that had nothing new.
 
     Args:
         database: Open filings database.
@@ -167,7 +168,22 @@ async def _store_foreign_rates(
         company = await database.companies.get_company_by_ticker(ticker)
         if company is not None:
             ids.add(company.id)
-    await store_foreign_rates(database, ids)
+    return ids
+
+
+async def _store_rates_or_report(database: AsyncFilingsDatabase, ids: set[int]) -> int:
+    """Store the run's USD rates; a failure is reported, never fatal.
+
+    No refresh stage reads the rates (the API converts by them), so a rate
+    source that fails or answers oddly must not keep the run's companies
+    from being refreshed. Returns the number of failures, 0 or 1.
+    """
+    try:
+        await store_foreign_rates(database, ids)
+    except Exception:
+        logger.exception("Storing exchange rates failed; refreshing anyway")
+        return 1
+    return 0
 
 
 def _summarize(results: Sequence[dict]) -> None:
@@ -261,7 +277,8 @@ async def ingest(
                 results.append(summary)
                 await asyncio.sleep(delay)
 
-        await _store_foreign_rates(database, tickers, company_ids)
+        ids = await _run_company_ids(database, tickers, company_ids)
+        failures += await _store_rates_or_report(database, ids)
         if refresh and company_ids:
             logger.info("Refreshing financials for company_ids=%s", sorted(company_ids))
             report = await refresh_companies(

@@ -9,13 +9,16 @@ short window ending on that date.
 import logging
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Iterable, List, Optional
+from typing import Iterable, List, Optional, Tuple
 
 import requests
 
-from filings.exchange_rates import LOOKBACK_DAYS, RateRow
+from filings.exchange_rates import LOOKBACK_DAYS
 
 logger = logging.getLogger(__name__)
+
+#: One stored rate: currency, the rate's own date, units per one US dollar.
+RateRow = Tuple[str, date, Decimal]
 
 
 class _UnsupportedCurrency(Exception):
