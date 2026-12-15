@@ -69,7 +69,10 @@ Work `17`'s sections in this order, since each one's fix changes the next
    in prose (`make kpi-propose COMPANY_IDS=<id> KPIS=<key>`).
 6. **KPI prints that disagree** and **One KPI quarter off beside its
    neighbours**: a restatement (explain it, naming both documents) or a
-   wrong placement or scale.
+   wrong placement or scale. Where the statement figure outvotes every
+   print, the casebook's [Prints the statement figure
+   outvotes](references/casebook.md#prints-the-statement-figure-outvotes)
+   lists the causes that are not defects (rounded prints, reprints, rules).
 7. **Extracted facts awaiting review**: decide them with `review-kpi-proposals`. **Guidance with
    no result** usually means the result's period hasn't been extracted yet.
 

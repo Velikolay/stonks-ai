@@ -7,7 +7,8 @@ task met something new (see `update-pipeline-skills`).
 Contents: [Tables that cannot be mapped](#tables-that-cannot-be-mapped) ·
 [Mappings that read the wrong row](#mappings-that-read-the-wrong-row) ·
 [Sources not stored](#sources-not-stored) ·
-[Wrong proposals found in review](#wrong-proposals-found-in-review)
+[Wrong proposals found in review](#wrong-proposals-found-in-review) ·
+[Prints the statement figure outvotes](#prints-the-statement-figure-outvotes)
 
 ## Tables that cannot be mapped
 
@@ -122,3 +123,22 @@ name the segment, and the member must be the one the statements use.
 A KPI defined as one segment's measure already (SoFi's
 `technology_platform_accounts`) is the company series: reject a proposal
 that also puts it on that segment's member (reason `part`).
+
+## Prints the statement figure outvotes
+
+A KPI bound to a statement line shows the statement figure even where every
+document print of the slot differs from it by more than 0.5%. The December
+2026 check of all 21 companies found 270 such periods: 232 margins and 38
+other lines. Read a row of `17`'s "KPI prints that disagree" against this
+table before treating it as a defect.
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| A margin a few hundredths off every print (Alphabet's 26.69% beside "27%", Amazon's 3.42% beside "3.4%") | The release prints the margin rounded to a whole or a tenth of a percent; the KPI is the statement lines' own ratio. 227 of the 232 margins | None: the statement margin is right |
+| A figure a few tenths of a percent off a prose print (Microsoft's 3,122 million net income beside "$3.1 billion", Netflix's Q4 cash flows, Uber's, Visa's) | A letter or call rounds to tenths of a billion. 20 periods | None |
+| A quarter or year shown below a later document's print (Microsoft's FY2017 Q2-Q3 net income, 5,200 and 4,801 against 6,267 and 5,486; Apple's Q4 FY2009 EPS, 1.82 against 2.77; S&P Global's 2011, 2013 and 2014 first-quarter revenue) | A later 10-Q, 10-K or release reprinted the period restated (ASC 606, a split-adjusted or restated 10-K, a recast). The KPI is the figure first printed. 9 periods | None: explain it naming the reprint |
+| A year read restated while the releases print the old basis (S&P Global's 2012 net income, quarters and year) | The year's 10-K left out McGraw-Hill Education and the 10-Qs did not, so the KPI reads the year as the statements show it (`_years_off_their_quarters`). 4 periods | None: by rule |
+| Operating cash flow below the company-facts figure (AMD's FY2025, 6,493 against 7,709 million) | The KPI reads continuing operations where a filing tags them apart, as the release headlines it | None: by design |
+| A quarter differs from the filing's own tag (Netflix's Q2 2010 operating cash flow, 62.0 against 60.3 million) | The 10-Q tags its quarter on a revised first quarter; the statements derive the six months less the first quarter as filed, and keep 60.3 as `restated_value` | None. The only such cash flow quarter in the 21 companies |
+| A calculated fourth quarter a little off the company's own print (Alphabet's Q4 2012 operating income, 3,432 against 3,394 in its release and its 2012 10-K's quarterly table; Amazon's Q4 2012 net income, 98 against 97; S&P Global's Q4 2013 net income, 172 against 171) | The year less nine months mixes a basis change (Alphabet's Motorola home business) or rounding; a calculated quarter gives way only where every print is more than 2% off | Left as is: three quarters, all before 2014. A rule that ranked the year's own 10-K table or release print above a calculated Q4 would fix them; recent years' calculated Q4s match the releases exactly, so it was not made |
+| An annual margin off every print by a point or more (Alphabet's FY2018 and FY2021-2023 operating margin, 19.24% beside 20%, 30.55% beside 30-32%) and Broadcom's Q2 FY2020 gross margin (55.54% beside 55%) | Not checked: the prints may be a segment's margin or a quarter's placed on the year | Open: read the documents behind those cells |
