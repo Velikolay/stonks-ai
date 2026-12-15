@@ -116,13 +116,17 @@ between them:
 | --- | --- | --- |
 | core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, the table registry and database helpers (`refresh/io`), `refresh/inputs`, row ids | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
-| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` | core, storage, sources; no two source packages import each other |
-| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/published`), KPIs (`kpis`, `refresh/stages/kpis`) | core, sources, their own modules, and another pipeline only through its published module |
-| composition | `refresh/pipeline`, the CLI, `scripts`, `api` | anything |
+| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` | core, storage, sources; no cycle among source packages |
+| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, `refresh/stages/kpis`) | core, sources, their own modules, and another pipeline only through its published module |
+| composition | the package roots `filings` and `refresh`, `refresh/pipeline`, the CLI (`refresh/__main__`), `refresh/parity`, `scripts`, `api`, `app` | anything; the `kpi_*` scripts reach the statements only through `refresh/published` |
 
-A new module takes the layer of its package. A crossing the rules refuse
-fails the test unless its `ALLOWED` lists it with the change that removes
-it, and the list only shrinks: an entry nothing matches fails too.
+A new module takes the layer of its package, except directly under
+`filings/` or `filings/refresh/`, where it has none until `LAYERS` gives it
+one: the test fails, so a module is never composition by default. A
+crossing the rules refuse fails the test unless `ALLOWED` lists that exact
+pair of modules with the change that removes it, and a cycle among source
+packages unless `ALLOWED_CYCLES` lists it. An entry nothing matches fails
+too, so both lists only shrink.
 
 ## The loop
 

@@ -3,7 +3,6 @@ else of theirs."""
 
 from __future__ import annotations
 
-import ast
 import re
 from decimal import Decimal
 from pathlib import Path
@@ -26,16 +25,6 @@ KPI_CODE = sorted(
 )
 #: The tables the statements pipeline writes.
 STATEMENT_TABLES = [s.output.name for s in pipeline.STAGES if s.group == "financials"]
-#: What KPI code may import from the refresh package beside its own stages:
-#: the published frames, and the engine every pipeline shares.
-SHARED = (
-    "filings.refresh.published",
-    "filings.refresh.inputs",
-    "filings.refresh.io",
-    "filings.refresh.rules.ids",
-    "filings.refresh.rules.periods",
-    "filings.refresh.stages.kpis",
-)
 
 
 def _line(id, label, concept, value, quarter=None, **more):
@@ -116,29 +105,15 @@ def test_no_kpi_stage_reads_a_statement_table():
             assert not set(stage.reads) & set(STATEMENT_TABLES), stage.name
 
 
-def _imports(path: Path):
-    package = path.relative_to(ROOT).with_suffix("").parts[:-1]
-    for node in ast.walk(ast.parse(path.read_text())):
-        if isinstance(node, ast.Import):
-            yield from (alias.name for alias in node.names)
-        elif isinstance(node, ast.ImportFrom):
-            base = list(package[: len(package) - node.level + 1]) if node.level else []
-            module = ".".join([*base, *([node.module] if node.module else [])])
-            yield from (f"{module}.{alias.name}" for alias in node.names)
-
-
-def test_kpi_code_imports_no_statement_stage_or_rule():
-    for path in KPI_CODE:
-        for module in _imports(path):
-            if module.startswith("filings.refresh"):
-                assert module.startswith(SHARED), f"{path.name} imports {module}"
-
-
 def test_kpi_code_names_no_statement_table():
-    """Not in SQL, not as a frame it asks for: a published frame instead."""
+    """Not in SQL, not as a frame it asks for, not as the registry's
+    constant (``YEARLY_FINANCIALS``): a published frame instead. What KPI
+    code may import is held by ``tests/test_architecture.py``."""
     for path in KPI_CODE:
         text = path.read_text()
-        named = [t for t in STATEMENT_TABLES if re.search(rf"\b{t}\b", text)]
+        named = [
+            t for t in STATEMENT_TABLES if re.search(rf"\b{t}\b", text, re.IGNORECASE)
+        ]
         assert not named, f"{path.name} names {named}"
 
 
