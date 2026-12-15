@@ -48,15 +48,50 @@ def test_a_stage_cannot_read_a_table_it_does_not_declare():
     assert data.readable is None
 
 
-def test_override_tables_are_readable_by_every_stage():
-    def reads_overrides(data):
+def test_a_stage_reads_its_own_pipelines_config():
+    def reads_rewrites(data):
         data.table("financial_rewrites")
         return schemas.YEARLY_FINANCIALS.empty()
 
     stages = [
-        _stage("yearly_financials", schemas.YEARLY_FINANCIALS, (), reads_overrides)
+        _stage("yearly_financials", schemas.YEARLY_FINANCIALS, (), reads_rewrites)
     ]
     assert len(pipeline.run_stages(CompanyData(1), stages)) == 1
+
+
+def test_a_stage_cannot_read_another_pipelines_config():
+    """A KPI stage reading a statement override would read nothing when
+    ``STAGES=kpi`` runs alone, since that run loads only the KPIs' config."""
+
+    def reads_rewrites(data):
+        data.table("financial_rewrites")
+        return schemas.QUARTERLY_KPIS.empty()
+
+    failures: list = []
+    kpi = [_stage("quarterly_kpis", schemas.QUARTERLY_KPIS, (), reads_rewrites, "kpi")]
+    assert pipeline.run_stages(CompanyData(1), kpi, failures) == []
+    assert "does not declare" in failures[0].error
+
+
+def test_a_narrow_refresh_loads_only_its_pipelines_config():
+    assert pipeline.config_tables(pipeline.select_stages(["kpi"])) == [
+        "kpi_definitions",
+        "kpi_mappings",
+        "kpi_prose_facts",
+        "kpi_manual_facts",
+    ]
+    assert pipeline.config_tables(pipeline.select_stages(["splits"])) == [
+        "stock_split_overrides"
+    ]
+    everything = pipeline.config_tables(pipeline.STAGES)
+    assert set(everything) == {t.name for t in schemas.OVERRIDE_TABLES}
+
+
+def test_each_pipeline_names_its_stages_group():
+    for record in pipeline.PIPELINES:
+        assert {stage.group for stage in record.stages} == {record.name}
+    assert pipeline.STAGE_GROUPS == ("financials", "kpi", "splits")
+    assert pipeline.ISOLATED_GROUPS == ("kpi", "splits")
 
 
 def test_every_stage_declares_the_tables_it_is_given():

@@ -17,32 +17,20 @@ import logging
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Optional, Sequence
 
 import asyncpg
 import polars as pl
 
 from filings.core import db
-from filings.core import schemas as s
 from filings.core.inputs import CompanyData, Trace
-from filings.core.schemas import OVERRIDE_TABLES, TABLES, Table
-from filings.kpis.stages import guidance as kpi_guidance
-from filings.kpis.stages import normalized as kpi_normalized
-from filings.kpis.stages import periods as kpi_periods
-from filings.splits import stages as split_stages
+from filings.core.pipelines import Pipeline, Stage
+from filings.core.schemas import TABLES
+from filings.kpis.stages import KPIS
+from filings.splits.stages import SPLITS
 
 from .published import VIEWS
-from .stages import (
-    concept_normalization,
-    dimension_breakdowns,
-    dimension_normalization,
-    facts_normalized,
-    facts_overridden,
-    hierarchy_normalization,
-    quarterly,
-    splits,
-    yearly,
-)
+from .stages import STATEMENTS
 
 #: What a stage can raise. A panic inside polars is a ``BaseException``, so
 #: ``except Exception`` let it end every company's refresh.
@@ -50,167 +38,20 @@ ERRORS = (Exception, pl.exceptions.PanicException)
 
 logger = logging.getLogger(__name__)
 
-
-@dataclass(frozen=True)
-class Stage:
-    """One step of the refresh: reads company tables, returns one table."""
-
-    name: str
-    output: Table
-    reads: tuple[str, ...]
-    run: Callable[[CompanyData], pl.DataFrame]
-    #: Stages of one group are written in one transaction. A failing ``kpi``
-    #: or ``splits`` stage is logged and leaves its group's tables as they
-    #: were, so a KPI or document bug never blocks the financial statements.
-    group: str = "financials"
-
+#: Every pipeline, in the order they run: each reads only the ones before.
+PIPELINES: tuple[Pipeline, ...] = (STATEMENTS, KPIS, SPLITS)
+PIPELINE_OF = {pipeline.name: pipeline for pipeline in PIPELINES}
 
 #: Every stage, in the order they must run.
-STAGES: tuple[Stage, ...] = (
-    Stage(
-        "facts_overridden",
-        s.FINANCIAL_FACTS_OVERRIDDEN,
-        ("financial_facts", "filings"),
-        facts_overridden.run,
-    ),
-    Stage(
-        "concept_normalization",
-        s.CONCEPT_NORMALIZATION,
-        ("financial_facts", "financial_fact_dimensions", "financial_facts_overridden"),
-        concept_normalization.run,
-    ),
-    Stage(
-        "hierarchy_normalization",
-        s.HIERARCHY_NORMALIZATION,
-        ("concept_normalization",),
-        hierarchy_normalization.run,
-    ),
-    Stage(
-        "dimension_normalization",
-        s.DIMENSION_NORMALIZATION,
-        (
-            "financial_facts",
-            "financial_fact_dimensions",
-            "financial_facts_overridden",
-            "concept_normalization",
-        ),
-        dimension_normalization.run,
-    ),
-    Stage(
-        "facts_normalized",
-        s.FINANCIAL_FACTS_NORMALIZED,
-        (
-            "financial_facts",
-            "financial_fact_dimensions",
-            "filings",
-            "financial_facts_overridden",
-            "concept_normalization",
-            "hierarchy_normalization",
-            "dimension_normalization",
-        ),
-        facts_normalized.run,
-    ),
-    Stage(
-        "dimension_breakdowns",
-        s.DIMENSION_BREAKDOWNS,
-        ("financial_facts_normalized", "filings", "financial_fact_dimensions"),
-        dimension_breakdowns.run,
-    ),
-    Stage(
-        "filing_splits",
-        s.FILING_SPLITS,
-        ("financial_facts", "filings"),
-        splits.run_filing_splits,
-    ),
-    Stage(
-        "quarterly_financials",
-        s.QUARTERLY_FINANCIALS,
-        (
-            "financial_facts_normalized",
-            "filings",
-            "dimension_breakdowns",
-            "filing_splits",
-            "source_documents",
-            "document_cells",
-        ),
-        quarterly.run,
-    ),
-    Stage(
-        "yearly_financials",
-        s.YEARLY_FINANCIALS,
-        ("financial_facts_normalized", "filings"),
-        yearly.run,
-    ),
-    Stage(
-        "kpi_facts_normalized",
-        s.KPI_FACTS_NORMALIZED,
-        (
-            "document_cells",
-            "source_documents",
-            "filings",
-            "standard_lines",
-            "member_renames",
-            "companies",
-        ),
-        kpi_normalized.run,
-        group="kpi",
-    ),
-    Stage(
-        "quarterly_kpis",
-        s.QUARTERLY_KPIS,
-        ("kpi_facts_normalized", "filings"),
-        kpi_periods.run_quarterly,
-        group="kpi",
-    ),
-    Stage(
-        "half_yearly_kpis",
-        s.HALF_YEARLY_KPIS,
-        ("kpi_facts_normalized", "quarterly_kpis", "filings"),
-        kpi_periods.run_half_yearly,
-        group="kpi",
-    ),
-    Stage(
-        "yearly_kpis",
-        s.YEARLY_KPIS,
-        ("kpi_facts_normalized", "quarterly_kpis", "filings"),
-        kpi_periods.run_yearly,
-        group="kpi",
-    ),
-    Stage(
-        "kpi_guidance",
-        s.KPI_GUIDANCE,
-        (
-            "document_cells",
-            "source_documents",
-            "filings",
-            "kpi_facts_normalized",
-            "quarterly_kpis",
-            "yearly_kpis",
-            "member_renames",
-            "companies",
-        ),
-        kpi_guidance.run,
-        group="kpi",
-    ),
-    Stage(
-        "document_splits",
-        s.DOCUMENT_SPLITS,
-        ("document_cells", "source_documents", "document_split_mentions"),
-        split_stages.run_document_splits,
-        group="splits",
-    ),
-    Stage(
-        "stock_splits",
-        s.STOCK_SPLITS,
-        ("filing_splits", "document_splits", "filings"),
-        split_stages.run_stock_splits,
-        group="splits",
-    ),
+STAGES: tuple[Stage, ...] = tuple(
+    stage for pipeline in PIPELINES for stage in pipeline.stages
 )
 
 STAGE_NAMES = tuple(stage.name for stage in STAGES)
 #: Group names select every stage of the group: ``--stages kpi``.
-STAGE_GROUPS = tuple(dict.fromkeys(stage.group for stage in STAGES))
+STAGE_GROUPS = tuple(pipeline.name for pipeline in PIPELINES)
+#: Groups whose failure leaves the company's other groups to be written.
+ISOLATED_GROUPS = tuple(p.name for p in PIPELINES if p.isolated)
 
 
 @dataclass(frozen=True)
@@ -286,16 +127,23 @@ def select_stages(names: Optional[Sequence[str]]) -> list[Stage]:
     return [stage for stage in STAGES if stage.name in names or stage.group in names]
 
 
-async def load_overrides(conn: asyncpg.Connection) -> dict[str, pl.DataFrame]:
-    """The override tables, whole: every company reads the global rows."""
-    return {table.name: await db.load(conn, table) for table in OVERRIDE_TABLES}
+def config_tables(stages: Sequence[Stage]) -> list[str]:
+    """The config tables the pipelines of ``stages`` read, in load order."""
+    names: list[str] = []
+    for group in dict.fromkeys(stage.group for stage in stages):
+        names.extend(table.name for table in PIPELINE_OF[group].config)
+    return list(dict.fromkeys(names))
 
 
-#: Groups whose failure leaves the company's other groups to be written.
-ISOLATED_GROUPS = ("kpi", "splits")
-#: Tables every stage may read: the override and config tables, loaded once
-#: for every company.
-SHARED_TABLES = frozenset(table.name for table in OVERRIDE_TABLES)
+async def load_overrides(
+    conn: asyncpg.Connection, stages: Optional[Sequence[Stage]] = None
+) -> dict[str, pl.DataFrame]:
+    """The config tables of the pipelines ``stages`` belong to (all, by
+    default), whole: every company reads the global rows."""
+    return {
+        name: await db.load(conn, TABLES[name])
+        for name in config_tables(STAGES if stages is None else stages)
+    }
 
 
 def _tables_read(stage: Stage) -> list[str]:
@@ -334,7 +182,7 @@ def run_stages(
         if any(f.group == stage.group for f in failures):
             continue
         data.stage = stage.name
-        data.readable = SHARED_TABLES | set(stage.reads)
+        data.readable = PIPELINE_OF[stage.group].config_names | set(stage.reads)
         started = time.perf_counter()
         try:
             output = stage.run(data).select(stage.output.columns)
@@ -461,7 +309,7 @@ async def refresh_companies(
     dsn = db.to_dsn(database_url or db.database_url_from_env())
     async with asyncpg.create_pool(dsn, min_size=1, max_size=max(1, jobs)) as pool:
         async with pool.acquire() as conn:
-            overrides = await load_overrides(conn)
+            overrides = await load_overrides(conn, selected)
         gate = asyncio.Semaphore(max(1, jobs))
 
         async def one(company_id: int) -> RefreshReport:
