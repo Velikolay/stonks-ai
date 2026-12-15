@@ -156,6 +156,17 @@ def _tables_read(stage: Stage) -> list[str]:
     return list(dict.fromkeys(names))
 
 
+def readable(stage: Stage) -> frozenset[str]:
+    """What ``stage`` may read: its declared reads and its pipeline's config."""
+    owner = PIPELINE_OF.get(stage.group)
+    if owner is None:
+        raise ValueError(
+            f"stage {stage.name} belongs to no pipeline (group {stage.group!r}); "
+            "declare it in a Pipeline record"
+        )
+    return owner.config_names | frozenset(stage.reads)
+
+
 class StageFailed(Exception):
     """A stage of a group that is not isolated raised; ``__cause__`` says why."""
 
@@ -182,7 +193,7 @@ def run_stages(
         if any(f.group == stage.group for f in failures):
             continue
         data.stage = stage.name
-        data.readable = PIPELINE_OF[stage.group].config_names | set(stage.reads)
+        data.readable = readable(stage)
         started = time.perf_counter()
         try:
             output = stage.run(data).select(stage.output.columns)

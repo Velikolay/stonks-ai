@@ -85,8 +85,8 @@ class CompanyData:
         """
         if self.readable is not None and name not in self.readable:
             raise KeyError(
-                f"stage {self.stage} reads {name}, which it does not declare "
-                "in Stage.reads"
+                f"stage {self.stage} reads {name}, which it does not declare: "
+                "neither its Stage.reads nor its pipeline's config lists it"
             )
         frame = self.tables.get(name)
         if frame is not None:

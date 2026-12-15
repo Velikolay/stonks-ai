@@ -131,3 +131,14 @@ def test_a_polars_panic_is_a_stage_failure():
     failures = []
     assert pipeline.run_stages(CompanyData(1), kpi, failures) == []
     assert [f.group for f in failures] == ["kpi"]
+
+
+def test_a_stage_no_pipeline_owns_is_named():
+    orphan = pipeline.Stage(
+        "yearly_financials",
+        schemas.YEARLY_FINANCIALS,
+        (),
+        lambda data: schemas.YEARLY_FINANCIALS.empty(),
+    )
+    with pytest.raises(ValueError, match="belongs to no pipeline"):
+        pipeline.run_stages(CompanyData(1), [orphan])
