@@ -128,6 +128,21 @@ pair of modules with the change that removes it, and a cycle among source
 packages unless `ALLOWED_CYCLES` lists it. An entry nothing matches fails
 too, so both lists only shrink.
 
+Each pipeline declares itself in one record, a `Pipeline` of
+[core/pipelines.py](filings/core/pipelines.py), in its own package:
+`STATEMENTS` in [refresh/stages/](filings/refresh/stages/__init__.py),
+`KPIS` in [kpis/stages/](filings/kpis/stages/__init__.py), `SPLITS` in
+[splits/stages.py](filings/splits/stages.py). A record lists the
+pipeline's stages in order, the config tables they read, what it
+publishes to the pipelines after it, and whether its failure leaves the
+others written. [pipeline.py](filings/refresh/pipeline.py) runs the
+records in order and loads only the selected ones' config, so
+`STAGES=kpi` loads no statement override. The same test holds what each
+stage reads: source tables (`core`, `raw`, and `docs`, which the
+statements read only for the tagged Q4 EPS), its own pipeline's earlier
+tables, and what an earlier pipeline publishes. A new pipeline (market
+data, ratios) is one more record.
+
 ## The loop
 
 This is the operating procedure. Repeat until the stop condition holds.
@@ -363,8 +378,9 @@ each group (the statements, `kpi`, `splits`) in one transaction. Several
 companies run at once (`--jobs`, default 4). A company that fails keeps the
 rows it had, and so does a failed `kpi` or `splits` group; the others are
 written, and the run lists every failure last and exits non-zero. A stage
-reads only the tables its `Stage.reads` declares, and the override tables:
-reading another raises, since run alone it would read that table as empty.
+reads only the tables its `Stage.reads` declares, and its own pipeline's
+config tables: reading another raises, since run alone it would read that
+table as empty.
 
 **What the statements publish.** Another pipeline never reads a statement
 table. What the KPI pipeline needs of the statements it reads as three

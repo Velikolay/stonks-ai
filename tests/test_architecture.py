@@ -387,3 +387,77 @@ def test_every_pipeline_module_imports_first():
     with ThreadPoolExecutor(max_workers=8) as pool:
         failed = [f for f in pool.map(first_import, modules) if f]
     assert not failed, "\n".join(failed)
+
+
+# ---------------------------------------------------------------------------
+# The tables each stage reads, by its pipeline's record.
+
+#: Documents tables a statement stage reads, and why. The statements read
+#: nothing else of another layer's tables.
+STATEMENT_DOCUMENT_READS = {
+    ("quarterly_financials", "source_documents"): "the Q4 EPS a 10-K tagged",
+    ("quarterly_financials", "document_cells"): "the Q4 EPS a 10-K tagged",
+}
+
+
+def _pipelines():
+    from filings.refresh import pipeline
+
+    return pipeline.PIPELINES
+
+
+def test_each_stage_reads_only_what_its_pipeline_may():
+    """A stage reads source tables (``core``, ``raw``, and ``docs`` except
+    for the statements), the tables its pipeline wrote before it, and what
+    an earlier pipeline publishes. Config comes from its pipeline's record,
+    never ``reads``, and nothing reads ``review``."""
+    from filings.pg_schemas import SCHEMA_OF
+
+    refused = []
+    published: dict[str, str] = {}
+    for pipeline in _pipelines():
+        own: set[str] = set()
+        for stage in pipeline.stages:
+            for name in stage.reads:
+                schema = SCHEMA_OF.get(name)
+                if name in own or schema in ("core", "raw"):
+                    continue
+                if schema == "docs" and (
+                    pipeline.name != "financials"
+                    or (stage.name, name) in STATEMENT_DOCUMENT_READS
+                ):
+                    continue
+                if name in published:
+                    continue
+                refused.append(f"{pipeline.name}.{stage.name} reads {name}")
+            own.add(stage.output.name)
+        for name in pipeline.publishes:
+            published[name] = pipeline.name
+    assert not refused, "\n".join(refused)
+
+
+def test_every_documents_read_of_the_statements_is_still_there():
+    statements = next(p for p in _pipelines() if p.name == "financials")
+    reads = {(s.name, name) for s in statements.stages for name in s.reads}
+    assert set(STATEMENT_DOCUMENT_READS) <= reads
+
+
+def test_a_pipeline_publishes_its_own_tables_or_frames():
+    from filings.refresh.published import VIEWS
+
+    for pipeline in _pipelines():
+        outputs = {stage.output.name for stage in pipeline.stages}
+        frames = set(VIEWS) if pipeline.name == "financials" else set()
+        assert set(pipeline.publishes) <= outputs | frames, pipeline.name
+    statements = next(p for p in _pipelines() if p.name == "financials")
+    assert set(VIEWS) <= set(statements.publishes)
+
+
+def test_each_config_table_is_a_pipeline_input():
+    """Config is the override and catalog tables, and the prose facts a
+    reader accepted; no pipeline's config is another's output."""
+    from filings.pg_schemas import SCHEMA_OF
+
+    for pipeline in _pipelines():
+        for table in pipeline.config:
+            assert SCHEMA_OF[table.name] in ("config", "raw"), table.name

@@ -1414,6 +1414,7 @@ def test_a_failing_kpi_stage_skips_its_group_and_never_the_statements():
             schemas.YEARLY_FINANCIALS,
             (),
             lambda data: schemas.YEARLY_FINANCIALS.empty(),
+            "financials",
         ),
     ]
     failures: list[pipeline.RefreshFailure] = []

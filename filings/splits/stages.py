@@ -18,7 +18,12 @@ from fractions import Fraction
 import polars as pl
 
 from filings.core.inputs import CompanyData
-from filings.core.schemas import DOCUMENT_SPLITS, STOCK_SPLITS
+from filings.core.pipelines import Pipeline, Stage
+from filings.core.schemas import (
+    DOCUMENT_SPLITS,
+    STOCK_SPLIT_OVERRIDES,
+    STOCK_SPLITS,
+)
 
 from .evidence import FILINGS, Evidence, from_documents
 from .releases import release_print
@@ -171,3 +176,24 @@ def run_stock_splits(data: CompanyData) -> pl.DataFrame:
         first_filed(data.table("filings"), data.company_id),
     )
     return split_frame(STOCK_SPLITS.schema, splits)
+
+
+SPLITS = Pipeline(
+    "splits",
+    (
+        Stage(
+            "document_splits",
+            DOCUMENT_SPLITS,
+            ("document_cells", "source_documents", "document_split_mentions"),
+            run_document_splits,
+        ),
+        Stage(
+            "stock_splits",
+            STOCK_SPLITS,
+            ("filing_splits", "document_splits", "filings"),
+            run_stock_splits,
+        ),
+    ),
+    config=(STOCK_SPLIT_OVERRIDES,),
+    publishes=("stock_splits",),
+)

@@ -184,7 +184,7 @@ Mapping is the agent loop the XBRL overrides already use: a diagnostic lists unm
 
 ### 6. Refresh stages
 
-Appended to `STAGES` in [pipeline.py](../filings/refresh/pipeline.py), registered in [schemas.py](../filings/core/schemas.py) (`TABLES`, `OVERRIDE_TABLES`, `DERIVED_TABLES`, `PRIMARY_KEYS`), code in `filings/refresh/stages/kpi/`. They form a `kpi` group that is written in its own transaction, so a KPI failure cannot block the financial statements.
+Declared in the `KPIS` record of [filings/kpis/stages/](../filings/kpis/stages/__init__.py) with the config tables they read, registered in [schemas.py](../filings/core/schemas.py) (`TABLES`, `OVERRIDE_TABLES`, `DERIVED_TABLES`, `PRIMARY_KEYS`), code in `filings/kpis/stages/`. They form a `kpi` group that is written in its own transaction, so a KPI failure cannot block the financial statements.
 
 | Stage | Does |
 | --- | --- |

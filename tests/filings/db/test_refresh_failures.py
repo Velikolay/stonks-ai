@@ -6,6 +6,7 @@ import dataclasses
 from sqlalchemy import text
 
 from filings.refresh import pipeline
+from filings.refresh.stages import yearly
 
 
 def test_a_failing_company_leaves_the_others_written(
@@ -19,7 +20,7 @@ def test_a_failing_company_leaves_the_others_written(
     def yearly_unless_2(data):
         if data.company_id == 2:
             raise ValueError("a yearly bug")
-        return pipeline.yearly.run(data)
+        return yearly.run(data)
 
     monkeypatch.setattr(
         pipeline,
