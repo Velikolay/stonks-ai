@@ -14,7 +14,7 @@ import re
 
 import asyncpg
 
-from filings.refresh.io import db
+from filings.core import db
 from filings.refresh.parity.snapshot import DIAGNOSTICS_DIR
 from filings.scripts.seed_overrides import KPI_MAPPINGS_CSV
 

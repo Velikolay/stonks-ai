@@ -16,8 +16,9 @@ from __future__ import annotations
 
 import polars as pl
 
-from ...inputs import CompanyData
-from ...io.schemas import FINANCIAL_FACTS_NORMALIZED
+from filings.core.inputs import CompanyData
+from filings.core.schemas import FINANCIAL_FACTS_NORMALIZED
+
 from ...rules.facts import ConflictRule, drop_conflicting, with_fact_overrides
 from ...rules.prior_periods import prior_sources, with_prior_facts, with_prior_filings
 from ...rules.units import canonical_unit, filing_currency

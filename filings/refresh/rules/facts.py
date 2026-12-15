@@ -11,7 +11,9 @@ from enum import Enum
 
 import polars as pl
 
-from ..inputs import CompanyData
+from filings.core.inputs import CompanyData
+from filings.parsers.sec_xbrl.concepts import SHARE_CLASS_AXES
+
 from .openings import is_opening_fact
 from .signs import with_signs_their_filings_add_up
 from .units import is_per_share, is_weighted_average_shares
@@ -190,10 +192,6 @@ def without_finer_cuts(facts: pl.DataFrame, dimensions: pl.DataFrame) -> pl.Data
     )
     dimensioned = pl.col("axis").fill_null("") != ""
     return counted.filter(~(dimensioned & finer)).drop("coordinates")
-
-
-#: Axes whose members are classes of stock.
-SHARE_CLASS_AXES = r"(?i):(StatementClassOfStockAxis|ClassesOfShareCapitalAxis)$"
 
 
 def without_summed_per_share(facts: pl.DataFrame) -> pl.DataFrame:

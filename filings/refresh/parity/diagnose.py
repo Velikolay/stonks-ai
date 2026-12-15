@@ -24,7 +24,8 @@ from typing import Optional, Sequence
 import asyncpg
 import polars as pl
 
-from ..io import db
+from filings.core import db
+
 from .snapshot import diagnostic_queries
 
 

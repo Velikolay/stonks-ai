@@ -16,8 +16,8 @@ Each is a function of the statement tables and nothing else, so what a
 column of ``quarterly_financials`` means is known in this module only. A
 refresh stage declares a frame by name in ``Stage.reads`` and reads it with
 ``data.table(name)``, like a table: the pipeline loads the tables it is
-built from, and :class:`..inputs.CompanyData` builds it when it is first
-read (:data:`VIEWS`). A script reads one with :func:`load`. Nothing is
+built from, and :class:`filings.core.inputs.CompanyData` builds it when it
+is first read (:data:`VIEWS`). A script reads one with :func:`load`. Nothing is
 stored.
 
 Net income is the company's share: net income attributable to its owners,
@@ -54,8 +54,10 @@ from typing import Callable, Optional, Sequence
 import asyncpg
 import polars as pl
 
-from .io import db
-from .io.schemas import DECIMAL, TABLES
+from filings.core import db
+from filings.core.inputs import View
+from filings.core.schemas import DECIMAL, TABLES
+
 from .rules import ordering
 from .rules.facts import display_axis
 from .stages.quarterly.restatement import OVERSHOOT
@@ -396,17 +398,6 @@ def member_renames(dimension_normalization: pl.DataFrame) -> pl.DataFrame:
         .join(shown, on=["axis", "filed_label"], how="anti"),
         ["axis", ordering.by_text("filed_label")],
     ).cast(dict(MEMBER_RENAMES))
-
-
-@dataclass(frozen=True)
-class View:
-    """A published frame: its name, the tables it is built from, in the
-    order :attr:`build` takes them, and its columns."""
-
-    name: str
-    sources: tuple[str, ...]
-    build: Callable[..., pl.DataFrame]
-    schema: pl.Schema
 
 
 #: Every published frame, by the name a stage declares in ``Stage.reads``.

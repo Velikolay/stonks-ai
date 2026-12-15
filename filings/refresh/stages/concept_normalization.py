@@ -20,11 +20,12 @@ from difflib import SequenceMatcher
 
 import polars as pl
 
-from ..inputs import CompanyData
-from ..io.schemas import CONCEPT_NORMALIZATION
+from filings.core.ids import md5_hex
+from filings.core.inputs import CompanyData
+from filings.core.schemas import CONCEPT_NORMALIZATION
+
 from ..rules import ordering
 from ..rules.facts import ConflictRule, drop_conflicting, with_fact_overrides
-from ..rules.ids import md5_hex
 from ..rules.openings import (
     ROLL_FORWARDS,
     closes_period,

@@ -39,9 +39,10 @@ from typing import Iterator, Optional, Sequence
 
 import polars as pl
 
-from ...io.schemas import DECIMAL
+from filings.core.ids import abs_hash_expr
+from filings.core.schemas import DECIMAL
+
 from ...records import ROW, frame_of, grouped, numbered, records
-from ...rules.ids import abs_hash_expr
 from ...rules.periods import consecutive_quarters
 from ...rules.prior_periods import is_prior_filing
 from ...rules.rounding import reprint_tolerance, reprint_tolerance_of

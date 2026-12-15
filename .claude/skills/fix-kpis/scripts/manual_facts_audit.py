@@ -31,12 +31,12 @@ from decimal import Decimal
 import asyncpg
 from dotenv import load_dotenv
 
+from filings.core import db
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.kpis import llm
 from filings.kpis.proposals import candidates, covered_kpis, in_years, reported_period
 from filings.kpis.segments import company_segments
-from filings.refresh.io import db
 from filings.scripts.kpi_propose import (
     calendar_of,
     names_of,

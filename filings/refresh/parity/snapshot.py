@@ -17,8 +17,8 @@ from typing import Optional, Sequence
 import asyncpg
 import polars as pl
 
-from ..io import db
-from ..io.schemas import DERIVED_TABLES, TABLES
+from filings.core import db
+from filings.core.schemas import DERIVED_TABLES, TABLES
 
 logger = logging.getLogger(__name__)
 

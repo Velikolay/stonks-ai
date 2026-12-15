@@ -31,14 +31,14 @@ from typing import Optional, Sequence
 import asyncpg
 from dotenv import load_dotenv
 
+from filings.core import db
+from filings.core.schemas import DOCUMENT_CELLS
 from filings.documents import edgar, ir, mdna, split_mentions, xbrl_facts
 from filings.documents.extract import TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
 from filings.fiscal_periods import FiscalCalendar, calendar_from_db
 from filings.parsers.doc_tables import PARSER_VERSION
-from filings.refresh.io import db
-from filings.refresh.io.schemas import DOCUMENT_CELLS
 
 logger = logging.getLogger(__name__)
 

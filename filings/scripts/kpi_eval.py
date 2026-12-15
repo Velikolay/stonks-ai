@@ -89,6 +89,7 @@ from typing import Any, Collection, NamedTuple, Optional, Sequence
 import asyncpg
 from dotenv import load_dotenv
 
+from filings.core import db
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.fiscal_periods import FiscalCalendar
@@ -102,7 +103,6 @@ from filings.kpis.proposals import (
     same_slots,
 )
 from filings.kpis.segments import CompanySegments, company_segments
-from filings.refresh.io import db
 from filings.scripts.kpi_propose import (
     calendar_of,
     names_of,

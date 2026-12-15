@@ -27,8 +27,8 @@ from urllib.parse import quote, unquote, urlsplit, urlunsplit
 
 import asyncpg
 
+from filings.core import db
 from filings.pg_schemas import SCHEMAS
-from filings.refresh.io import db
 
 #: What ``make review-backup`` dumps (its REVIEW_TABLES).
 TABLES = ["raw.kpi_prose_facts"] + [f"review.{t}" for t in SCHEMAS["review"]]

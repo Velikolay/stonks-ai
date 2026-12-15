@@ -13,12 +13,13 @@ from decimal import Decimal
 
 import polars as pl
 
-from ...inputs import CompanyData
+from filings.core.inputs import CompanyData
+from filings.core.periods import calendar_of
+
 from ...rules.periods import (
     DOMESTIC_ANNUAL_FORMS,
     FOREIGN_ANNUAL_FORMS,
     QUARTERLY_FORMS,
-    calendar_of,
     fiscal_year_of,
     on_own_fiscal_period,
 )

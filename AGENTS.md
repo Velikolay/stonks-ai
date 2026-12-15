@@ -114,7 +114,7 @@ between them:
 
 | Layer | Packages | May import |
 | --- | --- | --- |
-| core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, the table registry and database helpers (`refresh/io`), `refresh/inputs`, row ids | core |
+| core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, `core` (the table registry, database helpers, `CompanyData`, row ids, the fiscal calendar from `filings` rows) | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
 | sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` | core, storage, sources; no cycle among source packages |
 | pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, `refresh/stages/kpis`) | core, sources, their own modules, and another pipeline only through its published module |

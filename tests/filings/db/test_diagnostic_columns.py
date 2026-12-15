@@ -10,7 +10,7 @@ import asyncio
 
 import asyncpg
 
-from filings.refresh.io import db
+from filings.core import db
 from filings.refresh.parity.snapshot import diagnostic_queries
 
 

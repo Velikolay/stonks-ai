@@ -9,8 +9,8 @@ from pathlib import Path
 
 import polars as pl
 
+from filings.core import schemas
 from filings.refresh import pipeline, published
-from filings.refresh.io import schemas
 
 from .builders import company, frame
 

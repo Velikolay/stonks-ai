@@ -16,6 +16,8 @@ from typing import Any, Optional
 
 from lxml import html as lxml_html
 
+from filings.parsers.doc_tables.encoding import decode
+
 # pypdf warns once per malformed object of a PDF it still reads correctly.
 logging.getLogger("pypdf").setLevel(logging.ERROR)
 
@@ -33,20 +35,6 @@ _SPACE = re.compile(r"\s+")
 #: lxml refuses a decoded string that keeps its XML encoding declaration,
 #: which an inline XBRL document opens with.
 _XML_DECLARATION = re.compile(r"^\s*<\?xml[^>]*\?>")
-
-
-def decode(data: bytes) -> str:
-    """A document's text: UTF-8, else Windows-1252.
-
-    EDGAR serves documents with no charset, and a page that declares none
-    would be read by lxml as Latin-1, so UTF-8 "’" came out as "â\\x80\\x99".
-    A leading byte-order mark is dropped. Older exhibits that are not UTF-8
-    are Windows-1252, whose curly quotes Latin-1 does not know.
-    """
-    try:
-        return data.decode("utf-8-sig")
-    except UnicodeDecodeError:
-        return data.decode("cp1252", errors="replace")
 
 
 def parse_html(data: bytes) -> Optional[Any]:

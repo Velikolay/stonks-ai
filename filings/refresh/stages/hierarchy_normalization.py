@@ -11,8 +11,9 @@ from __future__ import annotations
 
 import polars as pl
 
-from ..inputs import CompanyData
-from ..io.schemas import HIERARCHY_NORMALIZATION
+from filings.core.inputs import CompanyData
+from filings.core.schemas import HIERARCHY_NORMALIZATION
+
 from ..rules import ordering
 from ..rules.overrides import best_concept_override
 

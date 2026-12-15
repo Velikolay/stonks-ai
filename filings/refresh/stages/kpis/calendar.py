@@ -8,8 +8,6 @@ from typing import Optional
 
 from filings.fiscal_periods import FiscalCalendar
 
-from ...rules.periods import calendar_of  # noqa: F401  (the KPI stages' import)
-
 _QUARTER_LABEL = re.compile(r"^Q([1-4]) (\d{4})$")
 _YEAR_LABEL = re.compile(r"^FY (\d{4})$")
 

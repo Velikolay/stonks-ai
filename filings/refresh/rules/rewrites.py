@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import polars as pl
 
-from ..io.schemas import dtypes_of
+from filings.core.ids import abs_hash_expr
+from filings.core.schemas import dtypes_of
+
 from . import ordering
-from .ids import abs_hash_expr
 
 KEY = ["company_id", "statement", "normalized_label", "axis", "member", "period_end"]
 #: One line's period, whatever the member.

@@ -49,7 +49,7 @@ ORDER BY company_id, fiscal_period_end, number
 def _sample_numbers() -> list[str]:
     import asyncpg
 
-    from filings.refresh.io.db import database_url_from_env, to_dsn
+    from filings.core.db import database_url_from_env, to_dsn
 
     async def fetch() -> list[str]:
         conn = await asyncpg.connect(to_dsn(database_url_from_env()))

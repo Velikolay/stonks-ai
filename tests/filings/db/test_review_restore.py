@@ -12,7 +12,7 @@ import asyncpg
 import pytest
 from sqlalchemy import text
 
-from filings.refresh.io import db as refresh_db
+from filings.core import db as refresh_db
 from filings.scripts.review_restore import (
     TABLES,
     RestoreError,

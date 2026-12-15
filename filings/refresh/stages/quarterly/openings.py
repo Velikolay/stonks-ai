@@ -14,7 +14,8 @@ from __future__ import annotations
 
 import polars as pl
 
-from ...rules.ids import abs_hash_expr
+from filings.core.ids import abs_hash_expr
+
 from ...rules.openings import is_opening_line
 from ...rules.periods import quarter_apart
 from .rows import SERIES

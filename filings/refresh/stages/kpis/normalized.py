@@ -43,10 +43,12 @@ from functools import lru_cache
 
 import polars as pl
 
-from ...inputs import CompanyData
-from ...io.schemas import KPI_FACTS_NORMALIZED
-from ...rules.ids import abs_hash_expr
-from .calendar import calendar_of, resolve
+from filings.core.ids import abs_hash_expr
+from filings.core.inputs import CompanyData
+from filings.core.periods import calendar_of
+from filings.core.schemas import KPI_FACTS_NORMALIZED
+
+from .calendar import resolve
 from .facts import accepted_facts
 from .members import on_statement_names, statement_names
 from .statements import AGREES, SOURCE_RANK, statement_rows

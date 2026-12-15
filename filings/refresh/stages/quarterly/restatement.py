@@ -37,7 +37,8 @@ from typing import Iterable, Iterator, Optional, Sequence
 
 import polars as pl
 
-from ...io.schemas import DECIMAL
+from filings.core.schemas import DECIMAL
+
 from ...records import frame_of, grouped, records
 from ...rules import ordering
 from ...rules.periods import (

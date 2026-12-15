@@ -33,9 +33,10 @@ from __future__ import annotations
 
 import polars as pl
 
-from ..inputs import CompanyData
+from filings.core.ids import abs_hash_expr
+from filings.core.inputs import CompanyData
+
 from . import ordering
-from .ids import abs_hash_expr
 from .periods import AMENDMENTS, YEAR_GAP_DAYS, days_between, form_family, within
 
 SOURCE = ["company_id", "source_filing_id", "period_end"]

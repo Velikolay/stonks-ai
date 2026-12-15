@@ -5,9 +5,9 @@ from decimal import Decimal
 
 import polars as pl
 
+from filings.core import schemas
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.refresh import pipeline
-from filings.refresh.io import schemas
 from filings.refresh.stages.kpis import guidance, normalized, periods
 from filings.refresh.stages.kpis.calendar import resolve
 
@@ -813,7 +813,8 @@ def test_the_statement_figure_takes_the_slot_from_every_print():
 
 
 def test_net_income_is_the_parents_share():
-    from filings.refresh.inputs import CompanyData
+    from filings.core.inputs import CompanyData
+    from filings.refresh.published import VIEWS
     from filings.refresh.stages.kpis.statements import statement_rows
 
     defs = frame(
@@ -829,7 +830,7 @@ def test_net_income_is_the_parents_share():
             }
         ],
     )
-    data = CompanyData(1)
+    data = CompanyData(1, views=VIEWS)
     data.put(
         "filings",
         frame(
@@ -914,7 +915,8 @@ def test_net_income_is_the_parents_share():
 def test_operating_cash_flow_is_the_continuing_operations_where_tagged_apart():
     # AMD's 2025: the statement prints continuing and discontinued operations
     # and their total; the release headlines continuing operations alone.
-    from filings.refresh.inputs import CompanyData
+    from filings.core.inputs import CompanyData
+    from filings.refresh.published import VIEWS
     from filings.refresh.stages.kpis.statements import statement_rows
 
     defs = frame(
@@ -930,7 +932,7 @@ def test_operating_cash_flow_is_the_continuing_operations_where_tagged_apart():
             }
         ],
     )
-    data = CompanyData(1)
+    data = CompanyData(1, views=VIEWS)
     data.put(
         "filings",
         frame(
@@ -984,7 +986,8 @@ def test_operating_cash_flow_is_the_continuing_operations_where_tagged_apart():
 
 
 def test_a_statement_quote_says_how_the_quarter_was_read():
-    from filings.refresh.inputs import CompanyData
+    from filings.core.inputs import CompanyData
+    from filings.refresh.published import VIEWS
     from filings.refresh.stages.kpis.statements import statement_rows
 
     bound = {"category": "anchor", "aggregation": "flow"}
@@ -1008,7 +1011,7 @@ def test_a_statement_quote_says_how_the_quarter_was_read():
             },
         ],
     )
-    data = CompanyData(1)
+    data = CompanyData(1, views=VIEWS)
     data.put(
         "filings",
         frame(
@@ -1091,7 +1094,8 @@ def _filed_and_shown(revenue_year: int) -> dict[tuple, float]:
     Q4 is 100 as filed and 160 as shown. Revenue was filed at 500 a quarter
     against a 10-K of ``revenue_year``.
     """
-    from filings.refresh.inputs import CompanyData
+    from filings.core.inputs import CompanyData
+    from filings.refresh.published import VIEWS
     from filings.refresh.stages.kpis.statements import statement_rows
 
     bound = {
@@ -1116,7 +1120,7 @@ def _filed_and_shown(revenue_year: int) -> dict[tuple, float]:
             },
         ],
     )
-    data = CompanyData(1)
+    data = CompanyData(1, views=VIEWS)
     data.put(
         "filings",
         frame(

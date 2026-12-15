@@ -13,10 +13,11 @@ from __future__ import annotations
 
 import polars as pl
 
-from ..inputs import CompanyData
-from ..io.schemas import FINANCIAL_FACTS_OVERRIDDEN
+from filings.core.ids import clone_id
+from filings.core.inputs import CompanyData
+from filings.core.schemas import FINANCIAL_FACTS_OVERRIDDEN
+
 from ..rules import overrides
-from ..rules.ids import clone_id
 
 
 def facts_with_filing_period(data: CompanyData) -> pl.DataFrame:

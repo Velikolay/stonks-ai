@@ -41,6 +41,7 @@ from typing import Any, Optional, Sequence
 import asyncpg
 from dotenv import load_dotenv
 
+from filings.core import db
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.fiscal_periods import FiscalCalendar, calendar_from_db
@@ -58,7 +59,6 @@ from filings.kpis.proposals import (
     candidates,
 )
 from filings.kpis.segments import company_segments
-from filings.refresh.io import db
 
 logger = logging.getLogger(__name__)
 
