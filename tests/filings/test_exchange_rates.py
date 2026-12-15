@@ -5,7 +5,8 @@ from decimal import Decimal
 
 import requests
 
-from filings.exchange_rates import convert_series, download_rates, rate_on_or_before
+from filings.exchange_rates import convert_series, rate_on_or_before
+from filings.market.rates import download_rates
 
 
 class TestRateOnOrBefore:

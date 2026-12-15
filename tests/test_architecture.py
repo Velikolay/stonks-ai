@@ -54,6 +54,7 @@ LAYERS: dict[str, str] = {
     "filings.company_ids": CORE,
     "filings.models": CORE,
     "filings.exchange_rates": CORE,
+    "filings.market": SOURCES,
     "filings.fx": CORE,
     "filings.db": STORAGE,
     "filings.kpis.facts_store": STORAGE,
