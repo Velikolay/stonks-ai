@@ -9,7 +9,8 @@ import polars as pl
 
 from ...fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
 
-ANNUAL_FORMS = ("10-K", "10-K/A")
+#: A 10-K and its amendment. ``fiscal_periods.ANNUAL_FORMS`` adds the 20-F.
+DOMESTIC_ANNUAL_FORMS = ("10-K", "10-K/A")
 QUARTERLY_FORMS = ("10-Q", "10-Q/A")
 FOREIGN_ANNUAL_FORMS = ("20-F", "20-F/A")
 AMENDMENTS = ("10-K/A", "10-Q/A", "20-F/A")
@@ -23,7 +24,7 @@ YEAR_GAP_DAYS = (340, 380)
 def form_family(form: pl.Expr) -> pl.Expr:
     """``10-K`` for 10-K and 10-K/A, and likewise for 10-Q and 20-F."""
     return (
-        pl.when(form.is_in(ANNUAL_FORMS))
+        pl.when(form.is_in(DOMESTIC_ANNUAL_FORMS))
         .then(pl.lit("10-K"))
         .when(form.is_in(QUARTERLY_FORMS))
         .then(pl.lit("10-Q"))

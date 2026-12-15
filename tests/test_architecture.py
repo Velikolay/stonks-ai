@@ -356,12 +356,9 @@ def test_kpi_scripts_reach_the_statements_only_through_published():
 def _loaded_by(statement: str) -> set[str]:
     code = f"import sys; {statement}; print(chr(10).join(sorted(sys.modules)))"
     result = subprocess.run(
-        [sys.executable, "-c", code],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-        check=True,
+        [sys.executable, "-c", code], cwd=ROOT, capture_output=True, text=True
     )
+    assert result.returncode == 0, result.stderr
     return set(result.stdout.split())
 
 

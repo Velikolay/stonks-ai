@@ -13,7 +13,7 @@ import polars as pl
 from ...inputs import CompanyData
 from ...rules import ordering
 from ...rules.periods import (
-    ANNUAL_FORMS,
+    DOMESTIC_ANNUAL_FORMS,
     QUARTERLY_FORMS,
     calendar_of,
     fiscal_year_of,
@@ -47,7 +47,9 @@ def is_non_additive() -> pl.Expr:
 def fiscal_tags(filings: pl.DataFrame) -> pl.DataFrame:
     """10-K and 10-Q filings with the 10-K that closes their fiscal year."""
     ordered = ordering.sort(
-        filings.filter(pl.col("form_type").is_in([*ANNUAL_FORMS, *QUARTERLY_FORMS])),
+        filings.filter(
+            pl.col("form_type").is_in([*DOMESTIC_ANNUAL_FORMS, *QUARTERLY_FORMS])
+        ),
         ["company_id", "fiscal_period_end", "id"],
     )
     annual_id = pl.when(pl.col("form_type") == "10-K").then(pl.col("id"))
@@ -119,7 +121,7 @@ def quarter_rows(tagged: pl.DataFrame) -> pl.DataFrame:
 
 def annual_rows(tagged: pl.DataFrame) -> pl.DataFrame:
     """10-K rows: point-in-time lines pass through as Q4; flows give Q4 by subtraction."""
-    return tagged.filter(pl.col("source_type").is_in(ANNUAL_FORMS))
+    return tagged.filter(pl.col("source_type").is_in(DOMESTIC_ANNUAL_FORMS))
 
 
 def ytd_anchors(data: CompanyData) -> pl.DataFrame:
@@ -153,7 +155,7 @@ def restating_amendments(facts: pl.DataFrame, filings: pl.DataFrame) -> pl.DataF
     (42,905 million against the 10-K's 36,537), while its third-quarter
     10-Q's nine months of 26,667 stayed on the old ones.
     """
-    annual = filings.filter(pl.col("form_type").is_in(ANNUAL_FORMS)).select(
+    annual = filings.filter(pl.col("form_type").is_in(DOMESTIC_ANNUAL_FORMS)).select(
         "company_id", pl.col("fiscal_period_end").alias("period_end"), "id", "form_type"
     )
     pairs = (
