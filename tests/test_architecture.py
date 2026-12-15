@@ -9,7 +9,7 @@ Every module of ``filings/`` belongs to one layer:
   storage only.
 - sources: what reads a filing, a document or a rate from outside (the
   parsers, the documents layer, the XBRL loader, the stock-split
-  library). Core, storage and other sources, with no cycle between two
+  library, market data). Core, storage and other sources, with no cycle between two
   source packages.
 - pipelines: the statements, the KPIs and the splits. Core, sources and
   their own modules; another pipeline only through its published module.
@@ -54,6 +54,7 @@ LAYERS: dict[str, str] = {
     "filings.company_ids": CORE,
     "filings.models": CORE,
     "filings.exchange_rates": CORE,
+    "filings.market": SOURCES,
     "filings.fx": CORE,
     "filings.db": STORAGE,
     "filings.kpis.facts_store": STORAGE,
