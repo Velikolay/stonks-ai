@@ -20,7 +20,7 @@ import itertools
 import re
 from dataclasses import dataclass, replace
 from decimal import Decimal
-from typing import Optional
+from typing import Optional, cast
 
 from . import Grid, TableCell
 from .headers import (
@@ -528,7 +528,9 @@ _SPAN = re.compile(
 )
 
 
-def _spans_from_labels(block: list[_Row], texts: list[dict[int, str]], first: int):
+def _spans_from_labels(
+    block: list[_Row], texts: list[dict[int, str]], first: int
+) -> list[dict[int, str]]:
     """A span printed in the label cell heads the empty columns after it.
 
     "(unaudited) Three Months" left of two blank cells and "Six Months" over
@@ -645,7 +647,8 @@ def _footnote_cells(rows: list[_Row]) -> set[tuple[int, int]]:
         if not marks:
             continue
         others = [p for _, p in cells if not p.footnote_like]
-        if not others or all(abs(p.value) >= 1000 for p in others):
+        # Every parsed cell here has a value (``by_column`` keeps no other).
+        if not others or all(abs(cast(Decimal, p.value)) >= 1000 for p in others):
             out.update((i, j) for i, _ in marks)
     return out
 

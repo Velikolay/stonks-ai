@@ -3,7 +3,7 @@
 import logging
 import os
 from contextlib import asynccontextmanager
-from typing import Optional
+from typing import AsyncIterator, Optional
 
 from dotenv import load_dotenv
 from fastapi import FastAPI
@@ -34,7 +34,7 @@ filings_db: Optional[AsyncFilingsDatabase] = None
 
 
 @asynccontextmanager
-async def lifespan(app: FastAPI):
+async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Connect the filings database, or refuse to start without it.
 
     Every router reads this database, so serving without it would answer

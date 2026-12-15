@@ -211,7 +211,7 @@ class FinancialMetricResponse(BaseModel):
     """Response model for financial metrics."""
 
     normalized_label: str
-    position: int = None
+    position: Optional[int] = None
     weight: Optional[Decimal] = None
     print_sign: Optional[Decimal] = None
     unit: Optional[str] = None
@@ -338,7 +338,7 @@ async def get_financials(
             )
 
         # Build filter parameters
-        filter_kwargs = {"company_id": company.id}
+        filter_kwargs: Dict[str, Any] = {"company_id": company.id}
 
         if fiscal_year_start is not None:
             filter_kwargs["fiscal_year_start"] = fiscal_year_start
@@ -360,15 +360,16 @@ async def get_financials(
             filter_kwargs["axis"] = axis
 
         # Get financial data based on granularity
+        rows: List[Any]
         if granularity == "quarterly":
-            filter_params = QuarterlyFinancialsFilter(**filter_kwargs)
+            quarterly_filter = QuarterlyFinancialsFilter(**filter_kwargs)
             rows = await filings_db.quarterly_financials.get_quarterly_financials(
-                filter_params
+                quarterly_filter
             )
         else:  # yearly
-            filter_params = YearlyFinancialsFilter(**filter_kwargs)
+            yearly_filter = YearlyFinancialsFilter(**filter_kwargs)
             rows = await filings_db.yearly_financials.get_yearly_financials(
-                filter_params
+                yearly_filter
             )
 
         def shown(fact: Any) -> Any:
@@ -401,7 +402,7 @@ async def get_financials(
             )
 
         # Group metrics by label, statement, etc. to reduce payload size
-        metric_groups = {}
+        metric_groups: Dict[Tuple[Any, Any, Any, Any], Dict[str, Any]] = {}
         for metric in metric_rows:
             # Create a key for grouping
             key = (

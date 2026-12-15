@@ -42,7 +42,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Collection, Mapping, Optional, Sequence
+from typing import Collection, Iterable, Mapping, Optional, Sequence, cast
 
 from filings.fiscal_periods import FiscalCalendar
 
@@ -594,7 +594,7 @@ def _sentence_problem(
 
 
 def with_member_names(
-    proposals: Sequence[llm.Proposal],
+    proposals: Iterable[llm.Proposal],
     segment_names: Mapping[tuple[str, str], Sequence[str]],
     company: str,
 ) -> list[llm.Proposal]:
@@ -895,14 +895,16 @@ def without_coarser_prints(out: list[Candidate]) -> list[Candidate]:
     for group in slots.values():
         for a in group:
             for b in group:
-                if a.value == b.value or _exponent(a.value) <= _exponent(b.value):
+                # Only candidates with a value were grouped.
+                a_value, b_value = cast(Decimal, a.value), cast(Decimal, b.value)
+                if a_value == b_value or _exponent(a_value) <= _exponent(b_value):
                     continue
-                if len(a.value.normalize().as_tuple().digits) < 2:
+                if len(a_value.normalize().as_tuple().digits) < 2:
                     # "1 million" beside "1.3 million" may be another figure.
                     continue
-                step = Decimal(1).scaleb(_exponent(a.value))
-                if b.value.quantize(step, rounding=ROUND_HALF_UP) == a.value:
-                    coarse[id(a)] = b.value
+                step = Decimal(1).scaleb(_exponent(a_value))
+                if b_value.quantize(step, rounding=ROUND_HALF_UP) == a_value:
+                    coarse[id(a)] = b_value
     return [
         (
             replace(c, dropped=f"a rounding of {coarse[id(c)]:,} printed beside it")

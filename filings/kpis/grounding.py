@@ -122,7 +122,7 @@ def number_spans(text: str) -> list[tuple[int, int, Decimal, Optional[Decimal]]]
     """Each number of ``text``: where it is printed, its value and its scale."""
     out = []
     for match in _WORD_NUMBER.finditer(text or ""):
-        scale = (
+        scale: Optional[Decimal] = (
             SCALES["billions"]
             if match.group(2)
             else SCALES["millions"] if match.group(3) else SCALES["thousands"]

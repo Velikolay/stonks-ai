@@ -165,7 +165,7 @@ class KpiReviewOperationsAsync:
         async with self.engine.begin() as conn:
             raw = await conn.get_raw_connection()
             return await facts_store.decide(
-                raw.driver_connection,  # type: ignore[arg-type]
+                raw.driver_connection,
                 ids,
                 status,
                 decided_by,

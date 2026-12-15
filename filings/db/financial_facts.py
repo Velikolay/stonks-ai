@@ -1,7 +1,7 @@
 """Async financial facts database operations."""
 
 import logging
-from typing import Optional
+from typing import Optional, cast
 
 from sqlalchemy import func, insert, select, update
 from sqlalchemy.exc import SQLAlchemyError
@@ -60,7 +60,7 @@ class FinancialFactOperationsAsync:
                 )
 
                 result = await conn.execute(stmt)
-                fact_id = result.scalar()
+                fact_id: Optional[int] = result.scalar()
                 if fact_id is None:
                     await conn.rollback()
                     return None
@@ -92,8 +92,9 @@ class FinancialFactOperationsAsync:
         self, conn: AsyncConnection, facts: list[FinancialFactCreate]
     ) -> list[int]:
         """Insert ``facts`` and their dimensions on ``conn``, in its transaction."""
-        fact_ids = []
-        key_id_map = {}
+        fact_ids: list[int] = []
+        # Keyed by fact key; a fact with no parent looks up None and finds none.
+        key_id_map: dict[Optional[str], int] = {}
         for fact in facts:
             stmt = (
                 insert(self.financial_facts_table)
@@ -124,7 +125,8 @@ class FinancialFactOperationsAsync:
                 .returning(self.financial_facts_table.c.id)
             )
             result = await conn.execute(stmt)
-            fact_id = result.scalar()
+            # INSERT ... RETURNING yields the new id.
+            fact_id = cast(int, result.scalar())
             fact_ids.append(fact_id)
             key_id_map[fact.key] = fact_id
             if fact.dimensions:

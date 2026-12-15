@@ -43,7 +43,7 @@ from __future__ import annotations
 from collections import defaultdict
 from decimal import Decimal
 from itertools import combinations
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, cast
 
 import polars as pl
 
@@ -348,14 +348,14 @@ def _summed(
             evidence = _evidence(printed, _sum_of(by_period, subset))
             if evidence >= SPLIT_EVIDENCE:
                 fits.append((evidence, subset))
-    subset = _best(fits)
-    if subset is None:
+    best = _best(fits)
+    if best is None:
         return []
     out = []
     for period, cut in sorted(by_period.items()):
-        if period in printed or not all(m in cut for m in subset):
+        if period in printed or not all(m in cut for m in best):
             continue
-        parts = [cut[m] for m in subset]
+        parts = [cut[m] for m in best]
         value = sum((p["value"] for p in parts), Decimal(0))
         quote = "= " + " + ".join(
             f"{p['member']} {_plain(p['value'])} ({p['source_url']})" for p in parts
@@ -385,13 +385,17 @@ def _weighted(
 
     fits = []
     for name, weight in weights.items():
-        evidence = _evidence(printed, lambda p, w=weight: average(p, w))
+
+        def weighted(p: tuple[int, int], w: Cut = weight) -> Optional[Decimal]:
+            return average(p, w)
+
+        evidence = _evidence(printed, weighted)
         if evidence >= SPLIT_EVIDENCE:
             fits.append((evidence, name))
-    name = _best(fits)
-    if name is None:
+    best = _best(fits)
+    if best is None:
         return []
-    weight = weights[name]
+    weight = weights[best]
     # As fine as the series prints anywhere (ARM to the cent): one quarter's
     # members may all end in zero, which a stored number does not keep.
     places = max(
@@ -409,7 +413,7 @@ def _weighted(
             continue
         value = value.quantize(step)
         by = weight[period]
-        quote = f"= weighted by {name}: " + ", ".join(
+        quote = f"= weighted by {best}: " + ", ".join(
             f"{m} {_plain(cut[m]['value'])} x {_plain(by[m]['value'])} "
             f"({cut[m]['source_url']})"
             for m in members
@@ -479,7 +483,7 @@ def half_yearly_rows(data: CompanyData) -> list[dict[str, Any]]:
             if first:
                 halves.append((1, first["value"], first["source_type"], first, None))
             elif second and full:
-                quote = f"= {_describe(full)} - {_describe(second)}"
+                quote: Optional[str] = f"= {_describe(full)} - {_describe(second)}"
                 # The year's document, but the half closes the second quarter.
                 origin = {**full, "period_end": None}
                 halves.append(
@@ -561,8 +565,10 @@ def yearly_rows(rows: pl.DataFrame, quarterly: pl.DataFrame) -> list[dict[str, A
             if aggregation == "flow" and all(halves):
                 quote = "= " + " + ".join(_describe(h) for h in halves if h)
                 total = sum((h["value"] for h in halves if h), Decimal(0))
+                # Both halves are printed, as just checked.
+                second_half = cast(dict, halves[1])
                 out.append(
-                    _output(base, total, year, None, "calculated", halves[1], quote)
+                    _output(base, total, year, None, "calculated", second_half, quote)
                 )
     return out
 

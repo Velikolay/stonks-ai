@@ -1,7 +1,7 @@
 """Dimension normalization overrides async database operations."""
 
 import logging
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 
 from sqlalchemy import and_, delete, insert, select, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
@@ -148,6 +148,7 @@ class DimensionNormalizationOverridesOperationsAsync:
 
                 result = await conn.execute(stmt)
                 row = result.fetchone()
+                assert row is not None  # INSERT ... RETURNING yields the row
                 await conn.commit()
 
                 logger.info(
@@ -191,7 +192,7 @@ class DimensionNormalizationOverridesOperationsAsync:
         """Update an existing dimension normalization override."""
         try:
             async with self.engine.connect() as conn:
-                update_values = {}
+                update_values: Dict[str, Any] = {}
                 if override_update.normalized_axis_label is not None:
                     update_values["normalized_axis_label"] = (
                         override_update.normalized_axis_label

@@ -54,7 +54,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Optional
+from typing import Optional, cast
 
 import polars as pl
 
@@ -182,10 +182,13 @@ def q4_from_shares(
 
     ``prior_end`` is the previous year's end, where the first quarter starts.
     """
-    income = [year.net_income(q) for q in QUARTERS]
-    counts = {k: [year.shares[k].get(q) for q in QUARTERS] for k in KINDS}
-    if None in income or any(None in cs for cs in counts.values()):
+    found_income = [year.net_income(q) for q in QUARTERS]
+    found_counts = {k: [year.shares[k].get(q) for q in QUARTERS] for k in KINDS}
+    if None in found_income or any(None in cs for cs in found_counts.values()):
         return None
+    # Every quarter has its income and counts, as just checked.
+    income = cast(list[Decimal], found_income)
+    counts = cast(dict[str, list[Count]], found_counts)
     filed_10k = counts["diluted"][3].filed
 
     quarters: dict[str, list[Decimal]] = {}

@@ -16,15 +16,16 @@ from __future__ import annotations
 import argparse
 import os
 import re
-from typing import Optional, Sequence
+from typing import Optional, Sequence, cast
 
 import pandas as pd
-from edgar import find, set_identity
+from edgar import Filing, find, set_identity
 
 
 def facts(accession: str) -> pd.DataFrame:
     """Every fact of the filing's instance, one ``dim_*`` column per axis."""
-    filing = find(accession)
+    # An accession number finds a filing, never an entity or a fund.
+    filing = cast(Optional[Filing], find(accession))
     xbrl = filing.xbrl() if filing is not None else None
     if xbrl is None:
         raise SystemExit(f"{accession} has no XBRL")

@@ -30,7 +30,7 @@ import re
 import zipfile
 from datetime import date, timedelta
 from decimal import Context, Decimal, InvalidOperation
-from typing import Optional
+from typing import Optional, cast
 
 from lxml import etree
 
@@ -91,8 +91,9 @@ def xlsx_grids(data: bytes) -> list[Grid]:
 def _relationships(root: Optional[etree._Element]) -> dict[str, str]:
     if root is None:
         return {}
+    # The filter keeps relationships with both attributes set.
     return {
-        rel.get("Id"): rel.get("Target")
+        cast(str, rel.get("Id")): cast(str, rel.get("Target"))
         for rel in root.iterfind("rel:Relationship", _NS)
         if rel.get("Id") and rel.get("Target")
     }
@@ -128,7 +129,7 @@ def _styles(root: Optional[etree._Element]) -> list[_Style]:
     if root is None:
         return []
     codes = {
-        int(fmt.get("numFmtId")): fmt.get("formatCode") or ""
+        int(cast(str, fmt.get("numFmtId"))): fmt.get("formatCode") or ""
         for fmt in root.iterfind("m:numFmts/m:numFmt", _NS)
         if (fmt.get("numFmtId") or "").isdigit()
     }
@@ -270,12 +271,12 @@ def _sheet_grid(
         if bounds is None:
             continue
         (r0, c0), (r1, c1) = bounds
-        text = texts.get((r0, c0))
-        if not text or (r0, c0) in numbers:
+        merged = texts.get((r0, c0))
+        if not merged or (r0, c0) in numbers:
             continue
         for r in range(r0, r1 + 1):
             for c in range(c0, c1 + 1):
-                texts.setdefault((r, c), text)
+                texts.setdefault((r, c), merged)
     if not texts:
         return None
     used_rows = sorted({r for r, _ in texts})

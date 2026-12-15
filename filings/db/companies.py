@@ -60,7 +60,7 @@ class CompanyOperationsAsync:
                     .returning(self.companies_table.c.id)
                 )
                 result = await conn.execute(stmt)
-                inserted_id = result.scalar_one()
+                inserted_id: int = result.scalar_one()
                 if company_id is not None:
                     await conn.execute(
                         text(
@@ -568,7 +568,8 @@ class CompanyOperationsAsync:
                             company_id,
                         )
                         return None
-                    return existing.id
+                    existing_id: int = existing.id
+                    return existing_id
 
                 insert_stmt = (
                     insert(self.filing_entities_table)

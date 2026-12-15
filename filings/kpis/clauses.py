@@ -62,7 +62,7 @@ import re
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import lru_cache
-from typing import Optional, Sequence
+from typing import Optional, Sequence, cast
 
 from . import grounding, llm
 from .grounding import locate, number_spans
@@ -1312,7 +1312,10 @@ def _growth_basis_at(quote: str, spans: list, at: int) -> str:
     # A range's far end is the same figure's: in "7% to 8% range on a
     # constant dollar basis" the basis follows the 8.
     here = next((e for s, e, n, _ in spans if s == at), at)
-    here = re.compile(r"\s*(?:%|percent\b)?").match(quote, here).end()
+    # The pattern matches the empty string, so it always matches.
+    here = cast(
+        re.Match[str], re.compile(r"\s*(?:%|percent\b)?").match(quote, here)
+    ).end()
     far = _RANGE_END.match(quote, here)
     reach = far.end() if far else at
     after = [s for s, e, n, _ in spans if s >= reach and s > at]
@@ -2388,7 +2391,8 @@ def combined_measure(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]
         return None
     start, end = before[-1]
     # A pattern may match part of a word: "repurchas" in "repurchases".
-    end += re.match(r"\w*", quote[end:]).end()
+    # ``\w*`` matches the empty string, so it always matches.
+    end += cast(re.Match[str], re.match(r"\w*", quote[end:])).end()
     if re.match(r"\w+ed\b", quote[start:]):
         # "paid $46 million in cash dividends and repurchased 44.4 million
         # shares for $814 million": two verbs, two figures.
@@ -2417,7 +2421,8 @@ def bare_row(quote: str) -> bool:
     quote = " ".join(quote.split())
     if quote[:1] in _BULLETS or not _BARE_ROW.match(quote):
         return False
-    label = re.match(r"[^\d$€£(]*", quote).group()
+    # The pattern matches the empty string, so it always matches.
+    label = cast(re.Match[str], re.match(r"[^\d$€£(]*", quote)).group()
     return not _ROW_VERB.search(label)
 
 

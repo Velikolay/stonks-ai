@@ -35,7 +35,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Iterator, Optional, Sequence
+from typing import Iterator, Optional, Sequence, cast
 
 import polars as pl
 
@@ -250,9 +250,10 @@ class PriorQuarters:
 
 def _years(ordered: Sequence[Amount]) -> dict[date, list[Amount]]:
     """The amounts that belong to a 10-K's year, by that year's end."""
+    # Only amounts with a year end are grouped.
     return grouped(
         [a for a in ordered if a.annual_period_end is not None],
-        lambda a: a.annual_period_end,
+        lambda a: cast(date, a.annual_period_end),
     )
 
 
@@ -368,7 +369,10 @@ def _reprints(ordered: Sequence[Amount]) -> dict[tuple, list[Decimal]]:
         [a for a in ordered if a.comparative_value is not None],
         lambda a: (a.comparative_period_end, a.period),
     )
-    return {k: [a.comparative_value for a in v] for k, v in printed.items()}
+    # Only amounts with a comparative are grouped.
+    return {
+        k: [cast(Decimal, a.comparative_value) for a in v] for k, v in printed.items()
+    }
 
 
 def _reprinted_as_filed(year: Sequence[Amount], reprints: dict) -> bool:
