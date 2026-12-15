@@ -20,7 +20,8 @@ from typing import Optional, Sequence
 
 import polars as pl
 
-from ..io.schemas import DERIVED_TABLES, PRIMARY_KEYS
+from filings.core.schemas import DERIVED_TABLES, PRIMARY_KEYS
+
 from .snapshot import SCORECARD_FILE
 
 VALUE_COLUMNS = ("value", "comparative_value")

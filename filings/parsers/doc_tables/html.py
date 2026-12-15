@@ -30,10 +30,9 @@ from typing import Iterator, Optional
 from lxml import html as lxml_html
 from lxml.etree import _Element
 
-from filings.documents.text import decode
-
 from . import Grid
 from .cells import scale_in
+from .encoding import decode
 from .values import is_year, parse_value, split_footnote
 
 _BLOCKS = {

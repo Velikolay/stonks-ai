@@ -29,8 +29,9 @@ from typing import Any
 
 import polars as pl
 
+from filings.core.inputs import CompanyData
+
 from ... import published
-from ...inputs import CompanyData
 from ...published import PERIOD
 
 REVENUE = "revenue"

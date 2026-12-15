@@ -7,7 +7,7 @@ from typing import Optional
 
 import polars as pl
 
-from ...fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
+from filings.fiscal_periods import FiscalCalendar
 
 #: A 10-K and its amendment. ``fiscal_periods.ANNUAL_FORMS`` adds the 20-F.
 DOMESTIC_ANNUAL_FORMS = ("10-K", "10-K/A")
@@ -68,14 +68,6 @@ def fiscal_year_of(
     calendar-year gap, for a period whose own filing was never ingested.
     """
     return filing_fiscal_year - (filing_period_end.dt.year() - period_end.dt.year())
-
-
-def calendar_of(filings: pl.DataFrame) -> Optional[FiscalCalendar]:
-    """The company's fiscal calendar from its ``filings`` rows (shells excluded)."""
-    rows = filings.filter(
-        pl.col("form_type").is_in(PERIODIC_FORMS) & (pl.col("id") > 0)
-    ).select("id", "form_type", "fiscal_period_end", "fiscal_year", "fiscal_quarter")
-    return FiscalCalendar.of(FilingPeriod(*r) for r in rows.iter_rows())
 
 
 def on_own_fiscal_period(

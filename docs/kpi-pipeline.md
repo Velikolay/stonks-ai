@@ -184,7 +184,7 @@ Mapping is the agent loop the XBRL overrides already use: a diagnostic lists unm
 
 ### 6. Refresh stages
 
-Appended to `STAGES` in [pipeline.py](../filings/refresh/pipeline.py), registered in [schemas.py](../filings/refresh/io/schemas.py) (`TABLES`, `OVERRIDE_TABLES`, `DERIVED_TABLES`, `PRIMARY_KEYS`), code in `filings/refresh/stages/kpi/`. They form a `kpi` group that is written in its own transaction, so a KPI failure cannot block the financial statements.
+Appended to `STAGES` in [pipeline.py](../filings/refresh/pipeline.py), registered in [schemas.py](../filings/core/schemas.py) (`TABLES`, `OVERRIDE_TABLES`, `DERIVED_TABLES`, `PRIMARY_KEYS`), code in `filings/refresh/stages/kpi/`. They form a `kpi` group that is written in its own transaction, so a KPI failure cannot block the financial statements.
 
 | Stage | Does |
 | --- | --- |
@@ -270,7 +270,7 @@ Stop when, for a company, every query is empty or each remaining row is explaine
 | Playwright, only for pages marked in `ir-sources.csv` | IR sites that block plain HTTP or render lists in JavaScript |
 | Whisper, local | Calls with no posted transcript |
 
-Everything else is reused: edgartools and its HTTP cache, polars and the refresh framework, the override loader, hashed ids ([ids.py](../filings/refresh/rules/ids.py)), unit and rounding rules, snapshot and compare, the diagnostics runner, Alembic (migration `0009`), FastAPI, and the `openai` client.
+Everything else is reused: edgartools and its HTTP cache, polars and the refresh framework, the override loader, hashed ids ([ids.py](../filings/core/ids.py)), unit and rounding rules, snapshot and compare, the diagnostics runner, Alembic (migration `0009`), FastAPI, and the `openai` client.
 
 Not added: a paid data provider, a general crawler, a PDF table parser, a job queue, a vector store. Playwright and Whisper are built only for the companies phase 0 shows need them. The RAG code is not involved.
 

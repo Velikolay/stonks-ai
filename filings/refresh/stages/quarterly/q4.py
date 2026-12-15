@@ -28,7 +28,8 @@ from typing import Iterator, Optional, Sequence
 
 import polars as pl
 
-from ...io.schemas import DECIMAL
+from filings.core.schemas import DECIMAL
+
 from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules import ordering
 from ...rules.periods import DOMESTIC_ANNUAL_FORMS, QUARTERLY_FORMS, quarter_apart

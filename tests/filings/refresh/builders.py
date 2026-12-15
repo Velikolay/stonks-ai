@@ -8,8 +8,9 @@ from typing import Any, Iterable, Mapping
 
 import polars as pl
 
-from filings.refresh.inputs import CompanyData
-from filings.refresh.io.schemas import TABLES
+from filings.core.inputs import CompanyData
+from filings.core.schemas import TABLES
+from filings.refresh.published import VIEWS
 
 #: Defaults for NOT NULL columns, so a test only states what it is about.
 DEFAULTS: dict[str, Any] = {
@@ -68,7 +69,7 @@ def frame(table: str, rows: Iterable[Mapping[str, Any]]) -> pl.DataFrame:
 
 def company(**tables: Iterable[Mapping[str, Any]]) -> CompanyData:
     """A company 1 with the given tables, every other one empty."""
-    data = CompanyData(company_id=1)
+    data = CompanyData(company_id=1, views=VIEWS)
     for name, rows in tables.items():
         data.put(name, frame(name, rows))
     return data

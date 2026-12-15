@@ -18,8 +18,9 @@ from __future__ import annotations
 
 import polars as pl
 
-from ...inputs import CompanyData
-from ...io.schemas import DIMENSION_BREAKDOWNS
+from filings.core.inputs import CompanyData
+from filings.core.schemas import DIMENSION_BREAKDOWNS
+
 from .context import context_breakdowns
 from .declared import company_overrides, declared_breakdowns, without_overridden_parents
 from .flat import inferred_breakdowns

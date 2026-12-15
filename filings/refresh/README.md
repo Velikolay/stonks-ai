@@ -29,16 +29,18 @@ stages, each one reads its upstream tables from the database.
 | Path | Contents |
 | --- | --- |
 | `pipeline.py` | Stage registry and order, per-company load, compute and write |
-| `inputs.py` | `CompanyData`, the frames a stage reads, and `Trace` for debugging |
 | `records.py` | Frames to slotted dataclasses and back, for steps decided in plain Python |
-| `io/schemas.py` | One polars schema per table, matching the database column order |
-| `io/db.py` | asyncpg load, and `DELETE` plus binary `COPY` per company |
 | `rules/` | Logic shared by several stages: fact overrides and conflicts, override precedence, rounding (including Decimal helpers), units, periods, rewrites, connected components |
 | `rules/ordering.py` | Sorts that pick a winner: null placement, text order (case-insensitive, then lowercase first), first row per key, row numbers |
-| `rules/ids.py` | Stable ids hashed from a row's identity (BLAKE2b), and `md5` group ids |
 | `rules/prior_periods.py` | Prior filings for periods before a company's first filing, built from its earliest comparatives, and the quarterly gap filter for them |
 | `stages/` | One module (or package) per stage. Each is a pure `run(data) -> DataFrame` |
 | `parity/` | Snapshot and diff tools for checking a change against a baseline |
+
+The engine every pipeline shares is in [filings/core/](../core/): `CompanyData`
+and `Trace` (`inputs.py`), one polars schema per table matching the database
+column order (`schemas.py`), asyncpg load and `DELETE` plus binary `COPY` per
+company (`db.py`), stable ids hashed from a row's identity (`ids.py`), and the
+fiscal calendar from a company's `filings` rows (`periods.py`).
 
 Stages never touch the database. Each is a chain of named steps. The bigger
 ones are packages split by concern, for example `quarterly/ytd.py`,

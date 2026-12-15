@@ -44,10 +44,10 @@ sys.path.insert(0, os.getcwd())
 import asyncpg  # noqa: E402
 from dotenv import load_dotenv  # noqa: E402
 
+from filings.core import db  # noqa: E402
 from filings.documents.store import BlobStore  # noqa: E402
 from filings.documents.text import document_text  # noqa: E402
 from filings.kpis import facts_store  # noqa: E402
-from filings.refresh.io import db  # noqa: E402
 
 #: Two figures within this share of each other are the same figure: a
 #: release's "$3.2 billion" beside a table's 3,213 million.

@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import polars as pl
 
-from ...inputs import CompanyData
+from filings.core.inputs import CompanyData
+
 from .members import on_own_segments, on_statement_names, statement_names
 
 

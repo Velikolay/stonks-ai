@@ -33,8 +33,8 @@ from typing import Any, Optional, Sequence
 import asyncpg
 from dotenv import load_dotenv
 
+from filings.core import db
 from filings.kpis import facts_store
-from filings.refresh.io import db
 
 logger = logging.getLogger(__name__)
 

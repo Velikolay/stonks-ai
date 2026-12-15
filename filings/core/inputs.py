@@ -9,11 +9,11 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import AbstractSet, Optional
+from typing import AbstractSet, Callable, Mapping, Optional
 
 import polars as pl
 
-from .io.schemas import TABLES, Table
+from filings.core.schemas import TABLES, Table
 
 
 @dataclass
@@ -38,6 +38,18 @@ class Trace:
             frame.write_parquet(directory / f"{name}.parquet")
 
 
+@dataclass(frozen=True)
+class View:
+    """A frame a pipeline publishes, built from its tables and stored
+    nowhere: its name, the tables it is built from, in the order
+    :attr:`build` takes them, and its columns."""
+
+    name: str
+    sources: tuple[str, ...]
+    build: Callable[..., pl.DataFrame]
+    schema: pl.Schema
+
+
 @dataclass
 class CompanyData:
     """Everything a stage can read for one company.
@@ -58,6 +70,9 @@ class CompanyData:
     #: two seeds that give different tables show a result that depends on
     #: the order of rows, not on their values.
     shuffle_seed: Optional[int] = None
+    #: The published frames a stage may read by name, built from ``tables``
+    #: when first read: the pipeline passes every pipeline's.
+    views: Mapping[str, View] = field(default_factory=dict)
 
     def __contains__(self, name: str) -> bool:
         return name in self.tables
@@ -65,9 +80,8 @@ class CompanyData:
     def table(self, name: str) -> pl.DataFrame:
         """A table's frame; an absent table reads as empty, like an empty table.
 
-        A frame another pipeline publishes (:data:`.published.VIEWS`) is
-        built from its tables the first time it is read, and again after
-        one of them changes.
+        A published frame (:attr:`views`) is built from its tables the
+        first time it is read, and again after one of them changes.
         """
         if self.readable is not None and name not in self.readable:
             raise KeyError(
@@ -77,7 +91,7 @@ class CompanyData:
         frame = self.tables.get(name)
         if frame is not None:
             return frame
-        view = _views().get(name)
+        view = self.views.get(name)
         if view is None:
             return TABLES[name].empty()
         built = view.build(
@@ -93,7 +107,7 @@ class CompanyData:
         name = table if isinstance(table, str) else table.name
         self.tables[name] = self._shuffled(frame)
         # A published frame built from the table before this is stale.
-        for view in _views().values():
+        for view in self.views.values():
             if name in view.sources:
                 self.tables.pop(view.name, None)
 
@@ -106,11 +120,3 @@ class CompanyData:
         """Expose an intermediate frame under ``<stage>.<name>`` when tracing."""
         prefix = f"{self.stage}." if self.stage else ""
         return self.trace.keep(prefix + name, frame)
-
-
-def _views() -> dict:
-    """The published frames, imported late: they are built by stage code,
-    which imports this module."""
-    from .published import VIEWS
-
-    return VIEWS

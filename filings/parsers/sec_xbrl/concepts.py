@@ -60,6 +60,11 @@ _TOTAL_REVENUE_LOCAL_NAMES = frozenset(
 )
 
 
+#: Axes whose members are classes of stock, as a pattern on the qualified
+#: axis name in any namespace.
+SHARE_CLASS_AXES = r"(?i):(StatementClassOfStockAxis|ClassesOfShareCapitalAxis)$"
+
+
 def local_name(concept: str) -> str:
     return concept.split(":")[-1]
 

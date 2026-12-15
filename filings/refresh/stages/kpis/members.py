@@ -18,9 +18,8 @@ from __future__ import annotations
 
 import polars as pl
 
+from filings.core.inputs import CompanyData
 from filings.kpis import names as naming
-
-from ...inputs import CompanyData
 
 
 def statement_names(data: CompanyData) -> pl.DataFrame:

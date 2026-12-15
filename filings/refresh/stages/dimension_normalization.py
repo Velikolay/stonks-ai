@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import polars as pl
 
-from ..inputs import CompanyData
-from ..io.schemas import DIMENSION_NORMALIZATION
+from filings.core.ids import md5_hex
+from filings.core.inputs import CompanyData
+from filings.core.schemas import DIMENSION_NORMALIZATION
+
 from ..rules import ordering
 from ..rules.facts import (
     ConflictRule,
@@ -30,7 +32,6 @@ from ..rules.facts import (
     without_footnote_mark,
 )
 from ..rules.graph import component_frame
-from ..rules.ids import md5_hex
 
 LINE = ["company_id", "statement", "normalized_label"]
 MEMBER = [*LINE, "axis", "member", "member_label"]

@@ -22,10 +22,11 @@ from typing import Callable, Optional, Sequence
 import asyncpg
 import polars as pl
 
-from .inputs import CompanyData, Trace
-from .io import db
-from .io import schemas as s
-from .io.schemas import OVERRIDE_TABLES, TABLES, Table
+from filings.core import db
+from filings.core import schemas as s
+from filings.core.inputs import CompanyData, Trace
+from filings.core.schemas import OVERRIDE_TABLES, TABLES, Table
+
 from .published import VIEWS
 from .stages import (
     concept_normalization,
@@ -381,6 +382,7 @@ async def refresh_company(
         company_id,
         trace=Trace(enabled=dump_dir is not None),
         shuffle_seed=shuffle_seed,
+        views=VIEWS,
     )
     for name, frame in overrides.items():
         data.put(name, frame)

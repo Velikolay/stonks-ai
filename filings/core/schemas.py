@@ -12,7 +12,7 @@ from typing import Any, Mapping, Optional
 
 import polars as pl
 
-from ...pg_schemas import qualified, schema_of
+from filings.pg_schemas import qualified, schema_of
 
 DECIMAL = pl.Decimal(38, 10)
 STR = pl.String()

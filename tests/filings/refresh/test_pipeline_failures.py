@@ -2,9 +2,9 @@
 
 import pytest
 
+from filings.core import schemas
+from filings.core.inputs import CompanyData
 from filings.refresh import pipeline, published
-from filings.refresh.inputs import CompanyData
-from filings.refresh.io import schemas
 
 
 def _stage(name, output, reads, run, group="financials"):

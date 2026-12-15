@@ -20,13 +20,14 @@ from typing import Iterable, Optional
 
 import polars as pl
 
+from filings.core.inputs import CompanyData
+from filings.core.schemas import DOCUMENT_SPLITS, FILING_SPLITS, STOCK_SPLITS, Table
+
 from ...splits.evidence import FILINGS, Evidence, from_documents, from_filings
 from ...splits.releases import release_print
 from ...splits.reprints import Print, detect, is_split_concept
 from ...splits.resolve import PIN, Override, Split, resolve
 from ...splits.text import Mention
-from ..inputs import CompanyData
-from ..io.schemas import DOCUMENT_SPLITS, FILING_SPLITS, STOCK_SPLITS, Table
 
 
 def _first_filed(data: CompanyData) -> dict[int, date]:

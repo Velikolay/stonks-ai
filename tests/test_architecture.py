@@ -51,16 +51,13 @@ PIPELINES = (STATEMENTS, KPIS, SPLITS)
 
 #: Module prefix -> layer; the longest prefix that matches wins.
 LAYERS: dict[str, str] = {
+    "filings.core": CORE,
     "filings.pg_schemas": CORE,
     "filings.fiscal_periods": CORE,
     "filings.company_ids": CORE,
     "filings.models": CORE,
     "filings.exchange_rates": CORE,
     "filings.fx": CORE,
-    # Core that still lives under filings/refresh.
-    "filings.refresh.io": CORE,
-    "filings.refresh.inputs": CORE,
-    "filings.refresh.rules.ids": CORE,
     "filings.db": STORAGE,
     "filings.kpis.facts_store": STORAGE,
     "filings.parsers": SOURCES,
@@ -106,25 +103,11 @@ ALLOWED_FROM: dict[str, frozenset[str]] = {
 
 #: Crossings the rules refuse that are still in the code: (importing module,
 #: imported module) -> the change that removes it.
-ALLOWED: dict[tuple[str, str], str] = {
-    ("filings.refresh.inputs", "filings.refresh.published"): (
-        "the engine is given the published frames instead of importing them"
-    ),
-    ("filings.splits.reprints", "filings.refresh.rules.facts"): (
-        "SHARE_CLASS_AXES moves beside local_name in the parser's concepts"
-    ),
-    ("filings.refresh.stages.kpis.calendar", "filings.refresh.rules.periods"): (
-        "calendar_of moves to core"
-    ),
-}
+ALLOWED: dict[tuple[str, str], str] = {}
 
 #: Source packages that import each other today, directly or round a longer
 #: cycle -> the change that ends it.
-ALLOWED_CYCLES: dict[frozenset[str], str] = {
-    frozenset({"filings.documents", "filings.parsers", "filings.splits"}): (
-        "decode moves from the documents' text module to the parsers"
-    ),
-}
+ALLOWED_CYCLES: dict[frozenset[str], str] = {}
 
 
 def module_name(path: Path) -> str:

@@ -11,8 +11,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Any, Optional
 
+from filings.core.ids import positive_hash
 from filings.parsers.doc_tables import TableCell, document_cells
-from filings.refresh.rules.ids import positive_hash
 
 from . import xbrl_facts
 

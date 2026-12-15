@@ -36,8 +36,9 @@ from __future__ import annotations
 
 import polars as pl
 
-from ...inputs import CompanyData
-from ...io.schemas import QUARTERLY_FINANCIALS
+from filings.core.inputs import CompanyData
+from filings.core.schemas import QUARTERLY_FINANCIALS
+
 from ...rules.openings import opening_lines, opens_period
 from ...rules.prior_periods import (
     as_reprints,

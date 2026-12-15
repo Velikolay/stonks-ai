@@ -7,7 +7,7 @@ from typing import Optional
 
 import polars as pl
 
-from filings.refresh.io.schemas import QUARTERLY_FINANCIALS
+from filings.core.schemas import QUARTERLY_FINANCIALS
 from filings.refresh.rules.openings import opening_lines, opening_name
 from filings.refresh.stages.quarterly.openings import with_quarter_openings
 
@@ -327,7 +327,7 @@ def test_two_unpaired_openings_in_one_column_are_left_unpaired() -> None:
 
 def test_a_year_whose_report_printed_no_opening_opens_at_the_close_before() -> None:
     """Uber's FY2019-2023 10-Ks leave the opening out; FY2024's prints it."""
-    from filings.refresh.io.schemas import YEARLY_FINANCIALS
+    from filings.core.schemas import YEARLY_FINANCIALS
     from filings.refresh.stages.yearly import with_year_openings
 
     def year(id: int, label: str, fy: int, value: int) -> dict:

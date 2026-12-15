@@ -37,8 +37,8 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Iterable, Optional, Sequence
 
+from ..parsers.sec_xbrl.concepts import SHARE_CLASS_AXES as _SHARE_CLASS_AXES
 from ..parsers.sec_xbrl.concepts import local_name
-from ..refresh.rules.facts import SHARE_CLASS_AXES as _SHARE_CLASS_AXES
 
 #: The concepts a split restates, by local name in any namespace: basic and
 #: diluted EPS (``us-gaap:EarningsPerShareDiluted``, IFRS's

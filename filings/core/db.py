@@ -15,7 +15,7 @@ import asyncpg
 import polars as pl
 from dotenv import load_dotenv
 
-from .schemas import Table
+from filings.core.schemas import Table
 
 _DRIVER_PREFIXES = (
     "postgresql+asyncpg://",

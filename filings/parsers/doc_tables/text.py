@@ -36,9 +36,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from filings.documents.text import decode
-
 from . import Grid
+from .encoding import decode
 from .headers import has_period_words
 
 #: One printed number, as a word of a chunk: "$1,754.1", "(9.0)", "41.3%",

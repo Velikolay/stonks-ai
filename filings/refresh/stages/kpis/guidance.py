@@ -20,9 +20,10 @@ from typing import Any, Optional
 
 import polars as pl
 
-from ...inputs import CompanyData
-from ...io.schemas import KPI_GUIDANCE
-from ...rules.ids import positive_hash
+from filings.core.ids import positive_hash
+from filings.core.inputs import CompanyData
+from filings.core.schemas import KPI_GUIDANCE
+
 from .facts import accepted_facts
 from .normalized import definitions, table_rows
 from .periods import frame_of

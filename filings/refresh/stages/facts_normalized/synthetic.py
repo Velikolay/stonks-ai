@@ -13,7 +13,8 @@ from decimal import Decimal
 
 import polars as pl
 
-from ...io.schemas import dtypes_of
+from filings.core.schemas import dtypes_of
+
 from ...rules import ordering
 from .resolve import RESOLVED, company_override_unit, tree_pointers, with_tree_overrides
 

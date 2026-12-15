@@ -15,15 +15,16 @@ from __future__ import annotations
 
 import polars as pl
 
-from ..inputs import CompanyData
-from ..io.schemas import YEARLY_FINANCIALS
+from filings.core.ids import abs_hash_expr
+from filings.core.inputs import CompanyData
+from filings.core.periods import calendar_of
+from filings.core.schemas import YEARLY_FINANCIALS
+
 from ..rules import ordering
-from ..rules.ids import abs_hash_expr
 from ..rules.openings import is_opening_fact, is_opening_line, opening_lines
 from ..rules.periods import (
     DOMESTIC_ANNUAL_FORMS,
     FOREIGN_ANNUAL_FORMS,
-    calendar_of,
     fiscal_year_of,
     on_own_fiscal_period,
 )

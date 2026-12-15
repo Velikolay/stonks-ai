@@ -11,7 +11,7 @@ import polars as pl
 from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
-from filings.refresh.io.schemas import TABLES
+from filings.core.schemas import TABLES
 
 #: Postgres types each polars type reads and writes.
 COMPATIBLE = {

@@ -12,9 +12,10 @@ from __future__ import annotations
 
 import polars as pl
 
+from filings.core.ids import abs_hash_expr
+
 from ...rules import coexisting, ordering
 from ...rules.facts import display_axis, without_footnote_mark
-from ...rules.ids import abs_hash_expr
 from ...rules.openings import (
     closing_row,
     is_opening_fact,
