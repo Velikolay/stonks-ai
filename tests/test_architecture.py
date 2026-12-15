@@ -24,9 +24,6 @@ modules with the change that removes it, and an entry that no longer
 matches an import fails too, so the list only shrinks. Cycles among source
 packages are listed the same way in :data:`ALLOWED_CYCLES`.
 
-The splits pipeline's stages still sit beside ``filing_splits`` in the
-statements' ``refresh/stages/splits.py``; they get their own module, and
-the ``splits`` layer its members, when the KPI and split stages move.
 """
 
 from __future__ import annotations
@@ -68,8 +65,8 @@ LAYERS: dict[str, str] = {
     "filings.refresh.rules": STATEMENTS,
     "filings.refresh.records": STATEMENTS,
     "filings.refresh.published": STATEMENTS,
-    "filings.refresh.stages.kpis": KPIS,
     "filings.kpis": KPIS,
+    "filings.splits.stages": SPLITS,
     # Composition, each module or package named: a new module elsewhere in
     # filings/ or filings/refresh/ has no layer until it is given one.
     "filings": COMPOSITION,

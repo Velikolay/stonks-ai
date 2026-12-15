@@ -5,6 +5,7 @@ from datetime import date
 from decimal import Decimal as D
 
 from filings.refresh.stages import splits
+from filings.splits import stages as split_stages
 
 from .builders import company
 
@@ -93,8 +94,8 @@ def test_filing_splits_read_the_filings_and_the_overrides_alone():
     assert out["evidence_url"].to_list() == ["f3"]
 
     data.put(splits.FILING_SPLITS, out)
-    data.put(splits.DOCUMENT_SPLITS, splits.run_document_splits(data))
-    every = splits.run_stock_splits(data)
+    data.put("document_splits", split_stages.run_document_splits(data))
+    every = split_stages.run_stock_splits(data)
     # The documents' split after the first filing is listed, never applied.
     assert every.select("effective_date", "is_applied", "conflict").rows() == [
         (date(2014, 6, 9), True, ""),
@@ -136,4 +137,4 @@ def test_the_filings_own_documents_are_no_release():
             {**cell, "id": 2, "document_id": 21, "value": D("1.07")},
         ],
     )
-    assert splits.run_document_splits(data).is_empty()
+    assert split_stages.run_document_splits(data).is_empty()

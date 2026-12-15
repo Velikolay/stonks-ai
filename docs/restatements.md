@@ -309,7 +309,7 @@ filed.
 A KPI bound to a statement line reads it as filed (`original_value`,
 `original_filing_id`): a KPI is the figure first printed, the one the
 period's release headlined
-([statements.py](../filings/refresh/stages/kpis/statements.py)). Tesla's Q4
+([statements.py](../filings/kpis/stages/statements.py)). Tesla's Q4
 2024 net income is 2,317 million on the KPI page and 2,128 in the statement
 tables.
 

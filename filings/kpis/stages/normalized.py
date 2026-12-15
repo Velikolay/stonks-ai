@@ -47,11 +47,10 @@ from filings.core.ids import abs_hash_expr
 from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.schemas import KPI_FACTS_NORMALIZED
-
-from .calendar import resolve
-from .facts import accepted_facts
-from .members import on_statement_names, statement_names
-from .statements import AGREES, SOURCE_RANK, statement_rows
+from filings.kpis.stages.calendar import resolve
+from filings.kpis.stages.facts import accepted_facts
+from filings.kpis.stages.members import on_statement_names, statement_names
+from filings.kpis.stages.statements import AGREES, SOURCE_RANK, statement_rows
 
 #: Document types in the order a tie on date is broken.
 DOCUMENT_RANK = {

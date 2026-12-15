@@ -7,9 +7,9 @@ import polars as pl
 
 from filings.core import schemas
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+from filings.kpis.stages import guidance, normalized, periods
+from filings.kpis.stages.calendar import resolve
 from filings.refresh import pipeline
-from filings.refresh.stages.kpis import guidance, normalized, periods
-from filings.refresh.stages.kpis.calendar import resolve
 
 from .builders import company, frame
 
@@ -814,8 +814,8 @@ def test_the_statement_figure_takes_the_slot_from_every_print():
 
 def test_net_income_is_the_parents_share():
     from filings.core.inputs import CompanyData
+    from filings.kpis.stages.statements import statement_rows
     from filings.refresh.published import VIEWS
-    from filings.refresh.stages.kpis.statements import statement_rows
 
     defs = frame(
         "kpi_definitions",
@@ -916,8 +916,8 @@ def test_operating_cash_flow_is_the_continuing_operations_where_tagged_apart():
     # AMD's 2025: the statement prints continuing and discontinued operations
     # and their total; the release headlines continuing operations alone.
     from filings.core.inputs import CompanyData
+    from filings.kpis.stages.statements import statement_rows
     from filings.refresh.published import VIEWS
-    from filings.refresh.stages.kpis.statements import statement_rows
 
     defs = frame(
         "kpi_definitions",
@@ -987,8 +987,8 @@ def test_operating_cash_flow_is_the_continuing_operations_where_tagged_apart():
 
 def test_a_statement_quote_says_how_the_quarter_was_read():
     from filings.core.inputs import CompanyData
+    from filings.kpis.stages.statements import statement_rows
     from filings.refresh.published import VIEWS
-    from filings.refresh.stages.kpis.statements import statement_rows
 
     bound = {"category": "anchor", "aggregation": "flow"}
     defs = frame(
@@ -1095,8 +1095,8 @@ def _filed_and_shown(revenue_year: int) -> dict[tuple, float]:
     against a 10-K of ``revenue_year``.
     """
     from filings.core.inputs import CompanyData
+    from filings.kpis.stages.statements import statement_rows
     from filings.refresh.published import VIEWS
-    from filings.refresh.stages.kpis.statements import statement_rows
 
     bound = {
         "category": "anchor",
@@ -2194,7 +2194,7 @@ def test_a_member_as_filed_reads_under_the_statements_name():
 
 
 def test_a_kpi_named_after_a_segment_reads_its_segment_facts_on_the_company():
-    from filings.refresh.stages.kpis.facts import accepted_facts
+    from filings.kpis.stages.facts import accepted_facts
 
     # Moody's "MIS Rated Issuance Growth": accepted on the segment, by its
     # filed name or the statements' one, before the extractor moved such
@@ -2259,7 +2259,7 @@ def test_a_document_stating_one_guidance_twice_is_one_issue():
 
 
 def test_a_segment_name_of_the_companys_own_words_does_not_move_its_facts():
-    from filings.refresh.stages.kpis.facts import accepted_facts
+    from filings.kpis.stages.facts import accepted_facts
 
     # S&P Global files its Ratings segment as "S&P": a KPI about S&P indices
     # does not name that segment.

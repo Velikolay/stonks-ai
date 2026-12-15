@@ -30,9 +30,8 @@ from typing import Any
 import polars as pl
 
 from filings.core.inputs import CompanyData
-
-from ... import published
-from ...published import PERIOD
+from filings.refresh import published
+from filings.refresh.published import PERIOD
 
 REVENUE = "revenue"
 #: A KPI in this unit bound to a statement line is that line's share of
