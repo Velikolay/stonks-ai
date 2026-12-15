@@ -71,7 +71,7 @@ class CompanyData:
     #: the order of rows, not on their values.
     shuffle_seed: Optional[int] = None
     #: The published frames a stage may read by name, built from ``tables``
-    #: when first read: the pipeline passes every pipeline's.
+    #: when first read: the pipeline passes the frames the pipelines publish.
     views: Mapping[str, View] = field(default_factory=dict)
 
     def __contains__(self, name: str) -> bool:
@@ -93,6 +93,11 @@ class CompanyData:
             return frame
         view = self.views.get(name)
         if view is None:
+            if name not in TABLES:
+                raise KeyError(
+                    f"{name} is neither a table nor a published frame this "
+                    "CompanyData was given (views=)"
+                )
             return TABLES[name].empty()
         built = view.build(
             *[

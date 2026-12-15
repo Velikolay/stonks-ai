@@ -49,9 +49,9 @@ import polars as pl
 
 from filings.core.ids import positive_hash
 from filings.core.inputs import CompanyData
+from filings.core.periods import calendar_of
 from filings.core.schemas import HALF_YEARLY_KPIS, QUARTERLY_KPIS, YEARLY_KPIS, Table
 
-from .calendar import calendar_of
 from .statements import is_reprint
 
 SERIES = ("kpi", "axis", "member")

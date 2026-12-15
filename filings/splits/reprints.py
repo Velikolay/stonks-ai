@@ -37,8 +37,7 @@ from decimal import Decimal
 from fractions import Fraction
 from typing import Iterable, Optional, Sequence
 
-from ..parsers.sec_xbrl.concepts import SHARE_CLASS_AXES as _SHARE_CLASS_AXES
-from ..parsers.sec_xbrl.concepts import local_name
+from ..parsers.sec_xbrl.concepts import SHARE_CLASS_AXES, local_name
 
 #: The concepts a split restates, by local name in any namespace: basic and
 #: diluted EPS (``us-gaap:EarningsPerShareDiluted``, IFRS's
@@ -71,7 +70,7 @@ def is_eps_concept(concept: str) -> bool:
     return bool(PER_SHARE_CONCEPT.search(name)) and not SHARE_COUNT_CONCEPT.search(name)
 
 
-SHARE_CLASS_AXES = re.compile(_SHARE_CLASS_AXES)
+_SHARE_CLASS = re.compile(SHARE_CLASS_AXES)
 
 #: A per-share amount is printed to the cent.
 CENT = Decimal("0.01")
@@ -253,7 +252,7 @@ def without_summed_per_share(prints: Sequence[Print]) -> list[Print]:
     share-class members of the same filing, concept and period."""
     members: dict[tuple, list[Decimal]] = defaultdict(list)
     for p in prints:
-        if p.is_per_share and p.axis and SHARE_CLASS_AXES.search(p.axis):
+        if p.is_per_share and p.axis and _SHARE_CLASS.search(p.axis):
             members[(p.filing_id, p.concept, p.period, p.period_end)].append(p.value)
 
     def summed(p: Print) -> bool:

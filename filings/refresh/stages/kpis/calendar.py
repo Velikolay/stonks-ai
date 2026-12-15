@@ -6,7 +6,6 @@ import re
 from datetime import date
 from typing import Optional
 
-from filings.core.periods import calendar_of  # noqa: F401  (the KPI stages' import)
 from filings.fiscal_periods import FiscalCalendar
 
 _QUARTER_LABEL = re.compile(r"^Q([1-4]) (\d{4})$")

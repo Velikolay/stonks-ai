@@ -2,7 +2,7 @@
 
 Two tables feed them. ``kpi_prose_facts`` holds what the model read, and
 the loader hands the refresh only the facts a reader or a rule accepted
-(``ACCEPTED`` in :mod:`...io.schemas`). ``kpi_manual_facts`` holds figures
+(``ACCEPTED`` in :mod:`filings.core.schemas`). ``kpi_manual_facts`` holds figures
 entered by hand or read by a one-off pattern, loaded from
 ``migrations/data/kpi-manual-facts.csv``; each is used as entered.
 """

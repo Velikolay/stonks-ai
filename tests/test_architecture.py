@@ -358,3 +358,11 @@ def test_the_package_loads_its_models_only():
     assert {m for m in loaded if m.startswith("filings.")} <= {
         m for m in loaded if m.startswith("filings.models")
     }
+
+
+def test_the_core_loads_no_pipeline():
+    """Every pipeline imports core: core alone loads none of them."""
+    core = sorted(m for m in MODULES if layer(m) == CORE)
+    loaded = _loaded_by("; ".join(f"import {m}" for m in core))
+    heavy = ("filings.refresh", "filings.kpis", "filings.splits", "filings.parsers")
+    assert not [m for m in loaded if m.startswith(heavy)]

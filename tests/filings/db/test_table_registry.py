@@ -1,7 +1,7 @@
 """The refresh's table registry matches the tables the migrations create.
 
 A table's shape is written three times: the migration's DDL, the polars
-schema in ``filings/refresh/io/schemas.py`` and, for some, a Pydantic model.
+schema in ``filings/core/schemas.py`` and, for some, a Pydantic model.
 The refresh loads and writes through the polars schema, so a column the
 migration renames or retypes must fail here rather than at the next
 ``COPY``.
