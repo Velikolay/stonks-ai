@@ -4,34 +4,55 @@
 companies and writes each company's groups of tables (financials, kpi,
 splits) in one transaction each, and reports every failure. See
 ``filings/refresh/README.md`` for the package layout and debugging tools.
+
+The names below load :mod:`filings.refresh.pipeline` on first use, not on
+import. The statements' own modules (``published``, the stages) live in
+this package, and the pipeline imports every pipeline's stages: loading it
+here would load a KPI stage that reads ``published`` half way through its
+own import.
 """
 
 from __future__ import annotations
 
 import asyncio
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import TYPE_CHECKING, Any, Optional, Sequence
 
-from .pipeline import (
-    STAGE_NAMES,
-    STAGES,
-    RefreshError,
-    RefreshFailure,
-    RefreshReport,
-    StageResult,
-    refresh_companies,
-)
+if TYPE_CHECKING:
+    from .pipeline import (
+        STAGE_NAMES,
+        STAGES,
+        RefreshError,
+        RefreshFailure,
+        RefreshReport,
+        StageResult,
+        refresh_companies,
+    )
 
-__all__ = [
+#: The names :mod:`filings.refresh.pipeline` defines, served from there.
+_FROM_PIPELINE = (
     "STAGES",
+    "STAGE_NAMES",
     "RefreshError",
     "RefreshFailure",
     "RefreshReport",
-    "STAGE_NAMES",
     "StageResult",
     "refresh_companies",
-    "refresh_companies_sync",
-]
+)
+
+__all__ = [*_FROM_PIPELINE, "refresh_companies_sync"]
+
+
+def __getattr__(name: str) -> Any:
+    if name in _FROM_PIPELINE:
+        from . import pipeline
+
+        return getattr(pipeline, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted({*globals(), *__all__})
 
 
 def refresh_companies_sync(
@@ -40,13 +61,15 @@ def refresh_companies_sync(
     stages: Optional[Sequence[str]] = None,
     jobs: int = 4,
     dump_dir: Optional[Path] = None,
-) -> list[StageResult]:
+) -> list["StageResult"]:
     """:func:`refresh_companies` for synchronous callers such as tests.
 
     Raises :class:`RefreshError` when any company or group failed.
     """
+    from . import pipeline
+
     report = asyncio.run(
-        refresh_companies(
+        pipeline.refresh_companies(
             company_ids,
             database_url=database_url,
             stages=stages,

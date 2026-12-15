@@ -17,7 +17,7 @@ from filings.core.schemas import FILING_SPLITS
 from filings.splits.evidence import Evidence, from_filings
 from filings.splits.reprints import Print, detect, is_split_concept
 from filings.splits.resolve import resolve
-from filings.splits.rows import first_filed, frame, overrides
+from filings.splits.rows import first_filed, overrides, split_frame
 
 
 def filing_prints(facts: pl.DataFrame, filings: pl.DataFrame) -> list[Print]:
@@ -69,7 +69,7 @@ def run_filing_splits(data: CompanyData) -> pl.DataFrame:
     splits = resolve(
         filing_evidence(data),
         [],
-        overrides(data),
-        first_filed(data),
+        overrides(data.table("stock_split_overrides"), data.company_id),
+        first_filed(data.table("filings"), data.company_id),
     )
-    return frame(FILING_SPLITS, splits)
+    return split_frame(FILING_SPLITS.schema, splits)

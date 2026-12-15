@@ -205,6 +205,8 @@ def test_the_rules_refuse_what_they_should():
         ("filings.db.companies", "filings.parsers.sec_xbrl.parser"),
         ("filings.refresh.stages.yearly", "filings.db.companies"),
         ("filings.refresh.rules.facts", "filings.scripts.ingest"),
+        ("filings.refresh.stages.splits", "filings.splits.stages"),
+        ("filings.splits.stages", "filings.refresh.stages.splits"),
     ]
     allowed = [
         ("filings.kpis.segments", "filings.refresh.published"),
@@ -363,3 +365,25 @@ def test_the_core_loads_no_pipeline():
     loaded = _loaded_by("; ".join(f"import {m}" for m in core))
     heavy = ("filings.refresh", "filings.kpis", "filings.splits", "filings.parsers")
     assert not [m for m in loaded if m.startswith(heavy)]
+
+
+def test_every_pipeline_module_imports_first():
+    """Each pipeline module imports on its own in a fresh interpreter, so no
+    cycle hides behind the order the suite happens to import them in."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def first_import(module: str) -> Optional[str]:
+        result = subprocess.run(
+            [sys.executable, "-c", f"import {module}"],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+        )
+        if result.returncode == 0:
+            return None
+        return f"{module}: {result.stderr.strip().splitlines()[-1]}"
+
+    modules = sorted(m for m in MODULES if layer(m) in PIPELINES)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        failed = [f for f in pool.map(first_import, modules) if f]
+    assert not failed, "\n".join(failed)

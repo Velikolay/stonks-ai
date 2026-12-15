@@ -24,7 +24,7 @@ from .evidence import FILINGS, Evidence, from_documents
 from .releases import release_print
 from .reprints import Print, detect
 from .resolve import resolve
-from .rows import first_filed, frame, overrides
+from .rows import first_filed, overrides, split_frame
 from .text import Mention
 
 #: Documents that are a filing's own content: its tagged facts from EDGAR's
@@ -167,7 +167,7 @@ def run_stock_splits(data: CompanyData) -> pl.DataFrame:
             if FILINGS in r["sources"].split("+")
         ],
         [_evidence(r) for r in data.table("document_splits").iter_rows(named=True)],
-        overrides(data),
-        first_filed(data),
+        overrides(data.table("stock_split_overrides"), data.company_id),
+        first_filed(data.table("filings"), data.company_id),
     )
-    return frame(STOCK_SPLITS, splits)
+    return split_frame(STOCK_SPLITS.schema, splits)

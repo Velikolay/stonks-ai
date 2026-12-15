@@ -4,6 +4,7 @@ every source."""
 from datetime import date
 from decimal import Decimal as D
 
+from filings.core import schemas
 from filings.refresh.stages import splits
 from filings.splits import stages as split_stages
 
@@ -93,8 +94,8 @@ def test_filing_splits_read_the_filings_and_the_overrides_alone():
     assert out["is_applied"].to_list() == [True]
     assert out["evidence_url"].to_list() == ["f3"]
 
-    data.put(splits.FILING_SPLITS, out)
-    data.put("document_splits", split_stages.run_document_splits(data))
+    data.put(schemas.FILING_SPLITS, out)
+    data.put(schemas.DOCUMENT_SPLITS, split_stages.run_document_splits(data))
     every = split_stages.run_stock_splits(data)
     # The documents' split after the first filing is listed, never applied.
     assert every.select("effective_date", "is_applied", "conflict").rows() == [
