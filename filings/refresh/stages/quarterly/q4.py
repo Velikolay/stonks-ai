@@ -31,7 +31,7 @@ import polars as pl
 from ...io.schemas import DECIMAL
 from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules import ordering
-from ...rules.periods import ANNUAL_FORMS, QUARTERLY_FORMS, quarter_apart
+from ...rules.periods import DOMESTIC_ANNUAL_FORMS, QUARTERLY_FORMS, quarter_apart
 from ...rules.rounding import differs_beyond_reprint, reprint_tolerance_of
 from ...rules.splits import ShareBasis
 from ...rules.units import is_per_share
@@ -183,7 +183,7 @@ def annual_members(
         pl.col("id").alias("fiscal_tag"),
     )
     rows = data_rows.filter(
-        pl.col("form_type").is_in(ANNUAL_FORMS)
+        pl.col("form_type").is_in(DOMESTIC_ANNUAL_FORMS)
         & (pl.col("period") == "YTD")
         & (pl.col("axis") != "")
         & ~pl.col("is_abstract")

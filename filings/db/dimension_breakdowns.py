@@ -7,8 +7,8 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from ..fiscal_periods import ANNUAL_FORMS
 from ..pg_schemas import Reflected
-from ..refresh.rules.periods import ANNUAL_FORMS, FOREIGN_ANNUAL_FORMS
 
 logger = logging.getLogger(__name__)
 
@@ -65,9 +65,7 @@ class DimensionBreakdownsOperationsAsync:
                 first_year = await conn.scalar(
                     select(func.min(filings.c.fiscal_year)).where(
                         (filings.c.company_id == company_id)
-                        & filings.c.form_type.in_(
-                            [*ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS]
-                        )
+                        & filings.c.form_type.in_(sorted(ANNUAL_FORMS))
                         & ~filings.c.is_shell
                     )
                 )

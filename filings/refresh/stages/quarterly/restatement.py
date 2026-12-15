@@ -41,7 +41,7 @@ from ...io.schemas import DECIMAL
 from ...records import frame_of, grouped, records
 from ...rules import ordering
 from ...rules.periods import (
-    ANNUAL_FORMS,
+    DOMESTIC_ANNUAL_FORMS,
     YEAR_GAP_DAYS,
     consecutive_quarters,
     days_between,
@@ -578,7 +578,7 @@ def _comparatives(quarters: pl.DataFrame) -> pl.DataFrame:
 def _annuals(tagged: pl.DataFrame) -> pl.DataFrame:
     """The 10-K figures of income and cash flow lines."""
     return tagged.filter(
-        pl.col("source_type").is_in(ANNUAL_FORMS)
+        pl.col("source_type").is_in(DOMESTIC_ANNUAL_FORMS)
         & (_income_lines() | _cash_flow_lines())
         & (pl.col("period") == "YTD")
     )

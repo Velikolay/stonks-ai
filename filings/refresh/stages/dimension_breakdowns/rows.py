@@ -15,7 +15,7 @@ import polars as pl
 
 from ...inputs import CompanyData
 from ...rules.periods import (
-    ANNUAL_FORMS,
+    DOMESTIC_ANNUAL_FORMS,
     FOREIGN_ANNUAL_FORMS,
     QUARTERLY_FORMS,
     calendar_of,
@@ -150,7 +150,8 @@ def _filing_years(filings: pl.DataFrame, key: str) -> pl.DataFrame:
 def breakdown_rows(data: CompanyData) -> pl.DataFrame:
     """Non-duplicate, non-per-share 10-K and 20-F amounts with their fiscal year."""
     rows = data.table("financial_facts_normalized").filter(
-        pl.col("form_type").is_in([*ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS]) & _amounts()
+        pl.col("form_type").is_in([*DOMESTIC_ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS])
+        & _amounts()
     )
     filings = _filing_years(filings_with_prior(data), "fiscal_filing_id")
     return _with_fiscal_year(
@@ -169,7 +170,7 @@ def interim_rows(data: CompanyData) -> pl.DataFrame:
     """
     filings = data.table("filings")
     annual = filings.filter(
-        pl.col("form_type").is_in([*ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS])
+        pl.col("form_type").is_in([*DOMESTIC_ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS])
     )
     if annual.is_empty():
         return breakdown_rows(data).clear()

@@ -19,6 +19,7 @@ from pydantic import BaseModel
 from api.sources import source_link
 from filings.db import AsyncFilingsDatabase
 from filings.kpis.facts_store import REASONS
+from filings.refresh import refresh_companies
 
 logger = logging.getLogger(__name__)
 
@@ -159,8 +160,8 @@ async def apply(
     assert filings_db is not None
     # The app's own database, not whatever DATABASE_URL the process holds.
     # One company: one connection, not a pool sized for four.
-    report = await filings_db.refresh_financials_for_companies(
-        [company_id], stages=["kpi"], jobs=1
+    report = await refresh_companies(
+        [company_id], database_url=filings_db.database_url, stages=["kpi"], jobs=1
     )
     if report.failures:
         # The KPI tables keep the rows they had: the decisions are not shown.

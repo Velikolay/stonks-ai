@@ -21,7 +21,7 @@ from ..rules import ordering
 from ..rules.ids import abs_hash_expr
 from ..rules.openings import is_opening_fact, is_opening_line, opening_lines
 from ..rules.periods import (
-    ANNUAL_FORMS,
+    DOMESTIC_ANNUAL_FORMS,
     FOREIGN_ANNUAL_FORMS,
     calendar_of,
     fiscal_year_of,
@@ -54,7 +54,7 @@ def annual_rows(data: CompanyData) -> pl.DataFrame:
         pl.col("fiscal_period_end").alias("filing_period_end"),
     )
     facts = data.table("financial_facts_normalized").filter(
-        pl.col("form_type").is_in([*ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS])
+        pl.col("form_type").is_in([*DOMESTIC_ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS])
         & ~pl.col("is_duplicate")
     )
     joined = facts.join(filings, on="fiscal_filing_id", how="inner").with_columns(
@@ -87,7 +87,7 @@ def later_prints(data: CompanyData) -> pl.DataFrame:
     facts = (
         data.table("financial_facts_normalized")
         .filter(
-            pl.col("form_type").is_in([*ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS])
+            pl.col("form_type").is_in([*DOMESTIC_ANNUAL_FORMS, *FOREIGN_ANNUAL_FORMS])
             & ~pl.col("is_abstract")
         )
         .join(filings, on="filing_id", how="inner")
