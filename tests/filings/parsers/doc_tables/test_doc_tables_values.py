@@ -84,7 +84,7 @@ def test_split_footnote_keeps_a_parenthesised_number_whole():
     assert split_footnote("Revenue (1)(2)") == ("Revenue", "1,2")
 
 
-@pytest.mark.parametrize("text", ["—%", "-%", "–%"])
+@pytest.mark.parametrize("text", ["—%", "-%", "–%", "flat", "Flat"])
 def test_a_dash_percentage_is_zero(text):
     parsed = parse_value(text)
     assert parsed is not None

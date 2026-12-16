@@ -564,6 +564,50 @@ def test_a_yoy_change_column_carries_the_period_it_ends_on():
     assert (qoq.column_kind, qoq.fiscal_label) == ("change", None)
 
 
+def test_a_percent_change_beside_two_years_is_the_later_years_change():
+    # Walmart's income statement: the change column shares its header group
+    # with exactly two dated columns a year apart.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Three Months Ended</td>
+            <td colspan="3">Fiscal Year Ended</td></tr>
+        <tr><td></td><td colspan="3">January 31,</td>
+            <td colspan="3">January 31,</td></tr>
+        <tr><td>(Amounts in millions)</td><td>2026</td><td>2025</td>
+            <td>Percent Change</td><td>2026</td><td>2025</td>
+            <td>Percent Change</td></tr>
+        <tr><td>Total revenues</td><td>190,656</td><td>180,554</td><td>5.6%</td>
+            <td>713,163</td><td>680,985</td><td>4.7%</td></tr>
+        </table>"""
+    )
+    quarter = _cell(cells, "Total revenues", column=3)
+    assert (quarter.column_kind, quarter.period_end, quarter.period_months) == (
+        "yoy",
+        date(2026, 1, 31),
+        3,
+    )
+    assert quarter.value == Decimal("5.6")
+    year = _cell(cells, "Total revenues", column=6)
+    assert (year.column_kind, year.period_end, year.period_months) == (
+        "yoy",
+        date(2026, 1, 31),
+        12,
+    )
+
+
+def test_a_change_column_not_beside_two_years_stays_a_change():
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Three Months Ended</td></tr>
+        <tr><td></td><td>June 30, 2026</td><td>March 31, 2026</td>
+            <td>Change</td></tr>
+        <tr><td>Revenue</td><td>100</td><td>90</td><td>11%</td></tr>
+        </table>"""
+    )
+    change = _cell(cells, "Revenue", column=3)
+    assert (change.column_kind, change.period_end) == ("change", None)
+
+
 def test_a_table_without_header_takes_its_period_from_the_lead_in():
     html = """<p>The following table presents changes in paid clicks and
     cost-per-click (expressed as a percentage) from the three months ended

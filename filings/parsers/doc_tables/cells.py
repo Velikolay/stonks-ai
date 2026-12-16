@@ -19,6 +19,7 @@ from __future__ import annotations
 import itertools
 import re
 from dataclasses import dataclass, replace
+from datetime import date
 from decimal import Decimal
 from typing import Optional, cast
 
@@ -582,6 +583,49 @@ def _columns(
             currency=currency_in(header),
             percent="%" in header,
         )
+    return _year_over_year(out)
+
+
+#: A change column's own segment when it says nothing but "change":
+#: "Percent Change", "% Chg", "% Increase (Decrease)".
+_PLAIN_CHANGE = re.compile(
+    r"(?:%|percent(?:age)?)?\s*(?:change|chg\.?|increase\s*(?:/\s*)?\(?decrease\)?)",
+    re.I,
+)
+
+
+def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
+    """A plain change column beside the two years it compares is ``yoy``.
+
+    Walmart's income statement heads its columns "Three Months Ended |
+    January 31, | 2026", "... | 2025" and "... | Percent Change": the
+    change is over the year to the later column's date. It is dated so only
+    where the columns under its own header group are exactly two, of one
+    span, a year apart; anything else stays ``change``.
+    """
+    out = dict(columns)
+    for j, column in columns.items():
+        if column.kind != "change":
+            continue
+        *group, own = [s.strip() for s in column.header.split("|")]
+        if not group or not _PLAIN_CHANGE.fullmatch(split_footnote(own)[0]):
+            continue
+        dated = [
+            c.period
+            for c in columns.values()
+            if c.kind == "period"
+            and c.period.period_end is not None
+            and [s.strip() for s in c.header.split("|")][:-1] == group
+        ]
+        if len(dated) != 2 or dated[0].months != dated[1].months:
+            continue
+        early, late = sorted(dated, key=lambda p: cast(date, p.period_end))
+        days = (cast(date, late.period_end) - cast(date, early.period_end)).days
+        if not 360 <= days <= 371:
+            continue
+        if column.period.months not in (None, late.months):
+            continue
+        out[j] = replace(column, kind="yoy", period=late)
     return out
 
 

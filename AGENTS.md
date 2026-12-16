@@ -1753,9 +1753,15 @@ a rate or average is never derived. A year-over-year change column ("Change
 from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
 `yoy`; only a mapping with `column_kind` `yoy` reads it, so a growth KPI
 (Alphabet's paid clicks growth) takes it and a margin beside it never does.
-A table with no header row takes its period from a lead-in that ends in a
-colon ("... to the three months ended March 31, 2023:"). A percentage
-printed as "—%" is zero.
+So is a plain "Percent Change" or "% Chg" column under the same header group
+as exactly two dated columns of one span a year apart, on the later date
+(`_year_over_year` in [cells.py](filings/parsers/doc_tables/cells.py)):
+Walmart's income statement heads "Three Months Ended | January 31, | 2026",
+"... | 2025" and "... | Percent Change", and its total revenues change is
+its revenue growth from FY2013. A table with no header row takes its period
+from a lead-in that ends in a colon ("... to the three months ended March
+31, 2023:"). A percentage printed as "—%" is zero, and so is a change
+printed "flat" (Walmart U.S.'s average ticket in Q1 FY2025).
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is

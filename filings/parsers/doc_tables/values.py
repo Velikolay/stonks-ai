@@ -221,9 +221,11 @@ def _parse_range(raw: str) -> Optional[Parsed]:
 
 
 def _parse_single(raw: str) -> Optional[Parsed]:
-    if raw in _ZERO_PERCENT:
+    if raw in _ZERO_PERCENT or raw.lower() == "flat":
         # "—%" in a percentage column is a change that rounds to nothing
         # (Alphabet's cost-per-click change for Q2 2022), not a missing value.
+        # So is "flat" beside the other changes: Walmart U.S.'s average
+        # ticket for Q1 FY2025.
         raw = "0%"
     elif raw.lower() in _DASHES:
         return Parsed(value=None)
