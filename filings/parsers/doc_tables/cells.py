@@ -601,14 +601,16 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
     January 31, | 2026", "... | 2025" and "... | Percent Change": the
     change is over the year to the later column's date. It is dated so only
     where the columns under its own header group are exactly two, of one
-    span, a year apart; anything else stays ``change``.
+    span, a year apart; anything else stays ``change``. A table with no
+    header group is one group: S&P Global's first-quarter tables head
+    theirs "2025", "2024" and "% Change", the span read from the table.
     """
     out = dict(columns)
     for j, column in columns.items():
         if column.kind != "change":
             continue
         *group, own = [s.strip() for s in column.header.split("|")]
-        if not group or not _PLAIN_CHANGE.fullmatch(split_footnote(own)[0]):
+        if not _PLAIN_CHANGE.fullmatch(split_footnote(own)[0]):
             continue
         dated = [
             c.period
