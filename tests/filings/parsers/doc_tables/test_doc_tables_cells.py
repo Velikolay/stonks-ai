@@ -595,6 +595,34 @@ def test_a_percent_change_beside_two_years_is_the_later_years_change():
     )
 
 
+def test_a_change_column_with_no_header_group_compares_the_tables_two_years():
+    # S&P Global's first-quarter tables: no group above the change column.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>March 31, 2026</td><td>March 31, 2025</td>
+            <td>% Change</td></tr>
+        <tr><td>Revenue</td><td>$3,777</td><td>$3,491</td><td>8%</td></tr>
+        </table>"""
+    )
+    change = _cell(cells, "Revenue", column=3)
+    assert (change.column_kind, change.period_end) == ("yoy", date(2026, 3, 31))
+    assert change.value == Decimal("8")
+
+
+def test_a_change_column_beside_three_years_stays_a_change():
+    # A 10-K's three years with a change after each pair: which two it
+    # compares is not said by the header.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2026</td><td>Change</td><td>2025</td>
+            <td>Change</td><td>2024</td></tr>
+        <tr><td>Net sales</td><td>416</td><td>6%</td><td>391</td>
+            <td>2%</td><td>383</td></tr>
+        </table>"""
+    )
+    assert {c.column_kind for c in cells if c.column_index in (2, 4)} == {"change"}
+
+
 def test_a_change_column_not_beside_two_years_stays_a_change():
     cells = _cells(
         """<table>

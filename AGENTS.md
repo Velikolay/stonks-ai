@@ -1758,7 +1758,12 @@ as exactly two dated columns of one span a year apart, on the later date
 (`_year_over_year` in [cells.py](filings/parsers/doc_tables/cells.py)):
 Walmart's income statement heads "Three Months Ended | January 31, | 2026",
 "... | 2025" and "... | Percent Change", and its total revenues change is
-its revenue growth from FY2013. A table with no header row takes its period
+its revenue growth from FY2013, Apple's 10-Q net sales change from fiscal
+2009 and S&P Global's revenue change from 2004. A table with no header
+group is one group (S&P Global's first quarters: "2026", "2025", "%
+Change"); a header the filer misaligned ("2009 | Three Months | 2008")
+stays a change, and so does a 10-K's change between three years. A table
+with no header row takes its period
 from a lead-in that ends in a colon ("... to the three months ended March
 31, 2023:"). A percentage printed as "—%" is zero, and so is a change
 printed "flat" (Walmart U.S.'s average ticket in Q1 FY2025).
