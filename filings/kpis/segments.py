@@ -51,12 +51,18 @@ _NOT_A_SEGMENT = re.compile(
 )
 
 
+def is_segment(axis: str, member: str) -> bool:
+    """A member a segment's figure can be stated for: on a segment axis,
+    and no bookkeeping member."""
+    return axis in AXES and bool(member) and not _NOT_A_SEGMENT.search(member)
+
+
 def vocabulary(rows: Iterable[tuple[str, str, int, int]]) -> list[Segment]:
     """The segments from (axis, member, last fiscal year, weight) rows: the
     latest first, the heavier first within a year, one axis per member."""
     seen: dict[str, Segment] = {}
     for axis, member, _, _ in sorted(rows, key=lambda r: (-r[2], -r[3], r[1])):
-        if axis not in AXES or not member or _NOT_A_SEGMENT.search(member):
+        if not is_segment(axis, member):
             continue
         seen.setdefault(member.casefold(), (axis, member))
     return list(seen.values())[:LIMIT]

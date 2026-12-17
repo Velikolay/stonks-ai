@@ -912,6 +912,104 @@ def test_net_income_is_the_parents_share():
     ]
 
 
+def test_a_reporting_segments_statement_lines_are_its_kpis():
+    # Walmart: each segment's operating income and revenue are the KPIs' on
+    # the statements' member; corporate is bookkeeping; a segment's margin
+    # is over its own revenue.
+    from filings.core.inputs import CompanyData
+    from filings.kpis.stages.statements import statement_rows
+    from filings.refresh.published import VIEWS
+
+    def bound(kpi, label, unit="usd"):
+        return {
+            "kpi": kpi,
+            "label": kpi,
+            "category": "anchor",
+            "aggregation": "flow" if unit == "usd" else "rate",
+            "unit": unit,
+            "statement": "Income Statement",
+            "statement_label": label,
+        }
+
+    defs = frame(
+        "kpi_definitions",
+        [
+            bound("revenue", "Revenue"),
+            bound("operating_income", "Operating Income"),
+            bound("operating_margin", "Operating Income", "percent"),
+        ],
+    )
+    data = CompanyData(1, views=VIEWS)
+    data.put(
+        "filings",
+        frame(
+            "filings",
+            [
+                {
+                    "id": 1,
+                    "form_type": "10-Q",
+                    "public_url": "https://sec.gov/1.htm",
+                    "filing_date": "2025-06-01",
+                }
+            ],
+        ),
+    )
+
+    def row(id, label, concept, value, member=""):
+        return {
+            "id": id,
+            "concept": concept,
+            "normalized_label": label,
+            "axis": "Product" if member else "",
+            "member": member,
+            "fiscal_year": 2026,
+            "fiscal_quarter": 1,
+            "filing_id": 1,
+            "value": value,
+            "original_value": value,
+            "original_filing_id": 1,
+        }
+
+    data.put(
+        "quarterly_financials",
+        frame(
+            "quarterly_financials",
+            [
+                row(1, "Revenue", "us-gaap:Revenues", 165_000),
+                row(2, "Operating Income", "us-gaap:OperatingIncomeLoss", 7_000),
+                row(3, "Revenue", "us-gaap:Revenues", 112_000, "Walmart U.S."),
+                row(
+                    4,
+                    "Operating Income",
+                    "us-gaap:OperatingIncomeLoss",
+                    5_600,
+                    "Walmart U.S.",
+                ),
+                row(
+                    5,
+                    "Operating Income",
+                    "us-gaap:OperatingIncomeLoss",
+                    -600,
+                    "Corporate and support",
+                ),
+            ],
+        ),
+    )
+    out = statement_rows(data, defs).sort("kpi", "member")
+    assert out.select("kpi", "axis", "member", "value").rows() == [
+        ("operating_income", "", "", Decimal(7_000)),
+        ("operating_income", "Product", "Walmart U.S.", Decimal(5_600)),
+        ("operating_margin", "", "", Decimal("4.24")),
+        ("operating_margin", "Product", "Walmart U.S.", Decimal("5.00")),
+        ("revenue", "", "", Decimal(165_000)),
+        ("revenue", "Product", "Walmart U.S.", Decimal(112_000)),
+    ]
+    quote = out.filter(
+        (pl.col("kpi") == "operating_income") & (pl.col("member") != "")
+    )["source_quote"][0]
+    assert quote.startswith("us-gaap:OperatingIncomeLoss [Product: Walmart U.S.] |")
+
+
 def test_operating_cash_flow_is_the_continuing_operations_where_tagged_apart():
     # AMD's 2025: the statement prints continuing and discontinued operations
     # and their total; the release headlines continuing operations alone.
@@ -2116,6 +2214,75 @@ def test_a_calculated_quarter_every_print_contradicts_yields_to_the_print():
         ~pl.col("is_duplicate"), pl.col("kpi") == "revenue"
     )
     assert out.select("value", "source").rows() == [(Decimal(9_870_000_000), "table")]
+
+
+def test_a_segments_calculated_quarter_every_print_contradicts_yields_to_prose():
+    # AMD's 2022 Data Center: the 10-K less nine months filed partly on the
+    # old segments is 1,161 million; the release said 444. The company's own
+    # calculated quarter still ranks before prose.
+    filings = [
+        {
+            **f,
+            "public_url": f"https://sec.gov/{f['id']}.htm",
+            "filing_date": "2026-02-01",
+        }
+        for f in CALENDAR_FILINGS
+    ]
+
+    def prose(id, member, value):
+        return {
+            **_guidance(id, "2026-01-31", None, None),
+            "kpi": "operating_income",
+            "kind": "actual",
+            "axis": "Product" if member else "",
+            "member": member,
+            "value": Decimal(value),
+            "quote": "Operating income was",
+        }
+
+    segment = {
+        **_statement(
+            2,
+            "Operating Income",
+            "us-gaap:OperatingIncomeLoss",
+            1_161_000_000,
+            4,
+            1,
+            calculated=True,
+        ),
+        "axis": "Product",
+        "member": "Data Center",
+    }
+    data = company(
+        filings=filings,
+        source_documents=DOCUMENTS,
+        document_cells=[],
+        kpi_definitions=HEADLINE_DEFS,
+        kpi_mappings=ANCHOR_MAPPINGS,
+        kpi_prose_facts=[
+            prose(1, "Data Center", 444_000_000),
+            prose(2, "", 1_000_000_000),
+        ],
+        quarterly_financials=[
+            _statement(
+                1,
+                "Operating Income",
+                "us-gaap:OperatingIncomeLoss",
+                1_250_000_000,
+                4,
+                1,
+                calculated=True,
+            ),
+            segment,
+        ],
+    )
+    out = normalized.run(data).filter(
+        ~pl.col("is_duplicate"), pl.col("kpi") == "operating_income"
+    )
+    assert out.sort("member").select("member", "value", "source").rows() == [
+        ("", Decimal(1_250_000_000), "statement"),
+        ("Data Center", Decimal(444_000_000), "extracted"),
+    ]
 
 
 def _segment_dimension(

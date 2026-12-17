@@ -4,13 +4,16 @@ Another pipeline never reads a statement table. The KPI pipeline needs the
 company's headline figures (to rank a document's print, to read the scale a
 table leaves unsaid, to check the model) and its members' names (so a
 segment's KPI sits on the cut its revenue does). It gets them here, as
-three frames with fixed columns:
+four frames with fixed columns:
 
 - :func:`standard_lines`: six lines by key and period, as first printed.
 - :func:`segment_members`: the members the yearly statements split a line
   by, with what each carries.
 - :func:`member_renames`: the labels as filed that the statements show
   under another name ("MIS" for Moody's Investors Service).
+- :func:`segment_lines`: revenue and operating income by reporting
+  segment, read like the six lines: by axis, member and period, as first
+  printed.
 
 Each is a function of the statement tables and nothing else, so what a
 column of ``quarterly_financials`` means is known in this module only. A
@@ -109,6 +112,18 @@ STANDARD_LINES = pl.Schema(
         "period_months": pl.Int64(),
     }
 )
+#: One row per line, axis, member and period: :data:`STANDARD_LINES` cut by
+#: a reporting segment.
+SEGMENT_LINES = pl.Schema(
+    {
+        "line": pl.String(),
+        "axis": pl.String(),
+        "member": pl.String(),
+        **{k: v for k, v in STANDARD_LINES.items() if k != "line"},
+    }
+)
+#: The lines published by segment.
+SEGMENT_LINE_KEYS = ("revenue", "operating_income")
 #: One row per axis and member a yearly statement line is split by.
 SEGMENT_MEMBERS = pl.Schema(
     {
@@ -181,30 +196,41 @@ def _years_off_their_quarters(quarters: pl.DataFrame, labels: set[str]) -> list:
     return off["fiscal_year"].unique().to_list()
 
 
-def _first_printed(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame:
+def _first_printed(
+    quarterly: pl.DataFrame, yearly: pl.DataFrame, cut: bool = False
+) -> pl.DataFrame:
     """Every undimensioned statement line, by period: statement, label,
-    concept, value, calculated, reprint, filing and period."""
+    axis, member, concept, value, calculated, reprint, filing and period.
+    With ``cut``, every member row instead, read on the same basis as its
+    line."""
     labels = {line.label for line in LINES.values()}
     parts = []
     for lines, months in ((quarterly, 3), (yearly, 12)):
         if lines.is_empty():
             continue
-        lines = lines.filter((pl.col("axis") == "") & ~pl.col("is_abstract"))
+        lines = lines.filter(~pl.col("is_abstract"))
         if "fiscal_quarter" not in lines.columns:
             lines = lines.with_columns(pl.lit(4).alias("fiscal_quarter"))
         # The line as filed: what the period's own report printed, which is
         # what its release printed. A restated quarter is a later print. A
         # year whose 10-K is on another basis than its 10-Qs is read as the
-        # tables show it, so its four quarters stay on the 10-K's basis.
+        # tables show it, so its four quarters stay on the 10-K's basis, and
+        # so do its members.
         filed = pl.col("original_value").is_not_null()
         if months == 3:
-            off = _years_off_their_quarters(lines, labels)
+            off = _years_off_their_quarters(lines.filter(pl.col("axis") == ""), labels)
             filed = filed & ~pl.col("fiscal_year").is_in(off)
+        if cut:
+            lines = lines.filter((pl.col("axis") != "") & (pl.col("member") != ""))
+        else:
+            lines = lines.filter(pl.col("axis") == "")
         derived = (pl.col("source_type") == "calculated").fill_null(False)
         parts.append(
             lines.select(
                 "statement",
                 "normalized_label",
+                "axis",
+                "member",
                 "concept",
                 pl.when(filed)
                 .then(pl.col("original_value"))
@@ -238,14 +264,16 @@ def _first_printed(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFram
     return pl.concat(parts, how="vertical_relaxed")
 
 
-def _one_per_period(rows: pl.DataFrame, first: Sequence[str] = ()) -> pl.DataFrame:
-    """The first row of each period, by ``first`` and then in an order that
-    does not depend on the rows' (the latest period end and filing, then the
-    concept): a period of a line has one row in the statement tables, so
-    this only decides where a filer broke that."""
+def _one_per_period(
+    rows: pl.DataFrame, first: Sequence[str] = (), by: Sequence[str] = ()
+) -> pl.DataFrame:
+    """The first row of each period (of each ``by``), by ``first`` and then
+    in an order that does not depend on the rows' (the latest period end
+    and filing, then the concept): a period of a line has one row in the
+    statement tables, so this only decides where a filer broke that."""
     return ordering.distinct_on(
         rows,
-        PERIOD,
+        [*by, *PERIOD],
         [
             *first,
             ordering.desc("period_end"),
@@ -345,6 +373,43 @@ def standard_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFram
     )
 
 
+def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame:
+    """Revenue and operating income by reporting segment
+    (:data:`SEGMENT_LINES`), read as :func:`standard_lines` reads the lines.
+
+    A reporting segment is a member operating income is reported on, on
+    its axis: Walmart's Walmart U.S., International and Sam's Club, every
+    quarter from 2009, and their revenue where the revenue line carries
+    them (from fiscal 2025; before, the statements split net sales only).
+    A member of revenue alone (a product line) is a split, not a segment,
+    and is left out; so is one that only splits revenue on another axis.
+    Bookkeeping members (corporate, eliminations) are the reader's to
+    leave out.
+    """
+    printed = _first_printed(quarterly, yearly, cut=True)
+    if printed.is_empty():
+        return pl.DataFrame(schema=SEGMENT_LINES)
+    by = ["axis", "member"]
+    on_line = {
+        key: printed.filter(
+            (pl.col("statement") == LINES[key].statement)
+            & (pl.col("normalized_label") == LINES[key].label)
+        )
+        for key in SEGMENT_LINE_KEYS
+    }
+    reporting = on_line["operating_income"].select(by).unique()
+    parts = [
+        _one_per_period(rows.join(reporting, on=by, how="semi"), by=by).with_columns(
+            pl.lit(key).alias("line")
+        )
+        for key, rows in on_line.items()
+    ]
+    return ordering.sort(
+        pl.concat(parts, how="diagonal_relaxed").select(SEGMENT_LINES.names()),
+        ["line", "axis", ordering.by_text("member"), *PERIOD],
+    ).cast(dtypes_of(SEGMENT_LINES))
+
+
 def segment_members(yearly: pl.DataFrame) -> pl.DataFrame:
     """The members ``yearly_financials`` splits any line by
     (:data:`SEGMENT_MEMBERS`), in axis and member order."""
@@ -409,6 +474,12 @@ VIEWS: dict[str, View] = {
             ("quarterly_financials", "yearly_financials"),
             standard_lines,
             STANDARD_LINES,
+        ),
+        View(
+            "segment_lines",
+            ("quarterly_financials", "yearly_financials"),
+            segment_lines,
+            SEGMENT_LINES,
         ),
         View(
             "segment_members", ("yearly_financials",), segment_members, SEGMENT_MEMBERS

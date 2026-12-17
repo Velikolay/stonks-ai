@@ -27,6 +27,7 @@ KPIS = Pipeline(
                 "source_documents",
                 "filings",
                 "standard_lines",
+                "segment_lines",
                 "member_renames",
                 "companies",
             ),

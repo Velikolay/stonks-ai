@@ -855,3 +855,19 @@ def test_a_kpi_named_after_its_segment_keeps_the_segments_name_in_the_subject():
     # Another segment's figure of it still names that segment.
     other = replace(fact, member="Google Services")
     assert verify.objection(answer, other, backlog)
+
+
+def test_a_number_printed_again_after_the_kpi_is_marked_there():
+    quote = (
+        "Consolidated metric FY27 Net sales (cc) Increase 3.5% to 4.5% "
+        "Capital expenditures Approximately 3.5% of net sales"
+    )
+    fact = _fact(quote, "3.5", "units")
+    at = quote.index("Capital")
+    assert verify.marked(quote, fact, True, at).endswith(
+        "Approximately [[3.5%]] of net sales"
+    )
+    # Without the KPI's words before it, the first print is marked as before.
+    assert verify.marked(quote, fact, True).startswith(
+        "Consolidated metric FY27 Net sales (cc) Increase [[3.5%]]"
+    )

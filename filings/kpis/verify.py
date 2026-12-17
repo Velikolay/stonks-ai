@@ -137,13 +137,25 @@ def enabled() -> bool:
     return (os.getenv("KPI_LLM_VERIFY") or "1") != "0"
 
 
-def marked(quote: str, proposal: llm.Proposal, percent: bool) -> str:
-    """The quote with the proposal's numbers in double brackets."""
+def marked(quote: str, proposal: llm.Proposal, percent: bool, after: int = 0) -> str:
+    """The quote with the proposal's numbers in double brackets.
+
+    A number printed again after the KPI's own words (``after``) is marked
+    there: in "Net sales (cc) Increase 3.5% to 4.5% ... Capital expenditures
+    Approximately 3.5% of net sales" (Walmart's outlook, one line of a
+    flattened table), the 3.5 of capital expenditures, not of net sales.
+    """
     spans = []
     for amount in (proposal.value, proposal.low, proposal.high):
         if amount is None:
             continue
-        found = locate(Decimal(amount), proposal.scale, quote, percent)
+        found = None
+        if after > 0:
+            later = locate(Decimal(amount), proposal.scale, quote[after:], percent)
+            if later is not None:
+                found = (later[0] + after, later[1])
+        if found is None:
+            found = locate(Decimal(amount), proposal.scale, quote, percent)
         if found is None:
             continue
         start = found[0]
@@ -188,7 +200,13 @@ def prompt(
         " ".join(full_text[max(0, at - BEFORE_CHARS) : at].split()) if at >= 0 else ""
     )
     heading = where.heading or (llm.heading_before(full_text, at) if at >= 0 else "")
-    sentence = marked(proposal.quote, proposal, spec.unit == "percent")
+    mentions = spec.spans(proposal.quote) if spec.pattern else []
+    sentence = marked(
+        proposal.quote,
+        proposal,
+        spec.unit == "percent",
+        mentions[0][0] if mentions else 0,
+    )
     numbers = sentence[sentence.find("[[") : sentence.rfind("]]") + 2] or "the number"
     if sentence.count("[[") > 1:
         numbers = " to ".join(

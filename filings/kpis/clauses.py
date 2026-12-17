@@ -624,21 +624,24 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         before = [m for m in marks if m < b]
         if (
             heading
+            and before
+            and b - before[-1] <= _BULLET_REACH
+            and "\n" in window[before[-1] : b]
+            and "\n" not in window[before[-1] : b].rstrip()
+        ):
+            # The tail is the bullet's own line, ending in names ("•Growth
+            # in net sales cc1 of 10.7% led by Walmex, China and Flipkart"):
+            # the heading is above the run, also past a sub-bullet that ends
+            # in a figure ("◦... will benefit growth for Q4").
+            heading = ""
+            passed = True
+            continue
+        if (
+            heading
             and passed
             and not _starts_section(seg, heading)
             and not _own_short_line(seg, heading)
         ):
-            if (
-                before
-                and b - before[-1] <= _BULLET_REACH
-                and "\n" in window[before[-1] : b]
-                and "\n" not in window[before[-1] : b].rstrip()
-            ):
-                # The tail is the bullet's own line, ending in names ("•Growth
-                # in net sales cc1 of 10.7% led by Walmex, China and
-                # Flipkart"): the heading is above the run.
-                heading = ""
-                continue
             # Past a run of bullets, a capitalized tail is more often the
             # document's title ("... Announces Third Quarter Fiscal Year
             # 2026 Financial Results and Quarterly Dividend") than a heading.
@@ -999,7 +1002,7 @@ def _part_in_sentence(
         return None
     quote = proposal.quote
     at = _number_at(proposal, spec)
-    mentions = spec.spans(quote)
+    mentions = _joined(spec.spans(quote), quote)
     if at is not None and mentions:
         # "was 53,546 (including 12,433 headcount from Motorola ...) at
         # September 30, 2012, and 46,421": a parenthesis closed before the
@@ -1060,6 +1063,19 @@ def _part_in_sentence(
         if word:
             return f'a part of the KPI: "{word} {measure[start:end]}"'
     return None
+
+
+def _joined(mentions: list[tuple[int, int]], text: str) -> list[tuple[int, int]]:
+    """Mentions of the KPI side by side as one: "Walmart Connect
+    advertising", where the pattern names the business and the measure
+    apart, is one mention, and "Connect" is no part before "advertising"."""
+    joined: list[tuple[int, int]] = []
+    for start, end in mentions:
+        if joined and not text[joined[-1][1] : start].strip():
+            joined[-1] = (joined[-1][0], max(end, joined[-1][1]))
+        else:
+            joined.append((start, end))
+    return joined
 
 
 def _line_before(
