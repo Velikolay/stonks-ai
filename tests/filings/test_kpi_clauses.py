@@ -5,7 +5,7 @@ from datetime import date
 from decimal import Decimal
 
 from filings.kpis import clauses, llm
-from filings.kpis.clauses import problem
+from filings.kpis.clauses import line_title, problem
 
 REVENUE = llm.KpiSpec(
     "revenue", "Revenue", "usd", "flow", pattern=r"revenues?|net sales|\bsales\b"
@@ -2273,6 +2273,76 @@ def test_a_segments_initialism_may_be_spelled_without_stops():
     assert part_of_segment(bare, growth, "Walmart", lines) is not None
 
 
+def test_a_segment_a_speaker_named_just_before_sets_the_sentence():
+    text = (
+        "Our operational performance continues to exceed members' expectations. "
+        "This is the third consecutive year Sam's Club has been recognized. "
+        "Membership and other income remains a bright spot, growing 10.5 percent. "
+        "Membership income by itself grew 10.9 percent, due primarily to the fee "
+        "increase taken a year ago."
+    )
+    quote = (
+        "Membership income by itself grew 10.9 percent, due primarily to the fee "
+        "increase taken a year ago."
+    )
+    fact = replace(
+        _fact(quote, "10.9", "units"),
+        kpi="membership_fee_revenue_growth",
+        axis="Product",
+        member="Sam's Club",
+    )
+    lines = ("Walmart International", "Walmart U.S.", "Sam's Club")
+    assert clauses.segment_unnamed(fact, clauses.Setting(), text, lines) is None
+    # Without the text before, the sentence names no segment.
+    assert clauses.segment_unnamed(fact, clauses.Setting()) is not None
+
+
+def test_a_segment_named_before_another_line_does_not_set_the_sentence():
+    quote = "Membership income grew 10.9 percent."
+    fact = replace(
+        _fact(quote, "10.9", "units"),
+        kpi="membership_fee_revenue_growth",
+        axis="Product",
+        member="Sam's Club",
+    )
+    lines = ("Walmart International", "Walmart U.S.", "Sam's Club")
+    for between in (
+        "Walmart U.S. comparable sales rose 1.2%. ",
+        "For the total company, ",
+        "On a consolidated basis, ",
+    ):
+        text = f"Sam's Club comp sales grew 2%. {between}{quote}"
+        assert clauses.segment_unnamed(fact, clauses.Setting(), text, lines)
+    # A heading that mentions the segment and is not its own sets the
+    # sentence instead: Walmex's formats under Walmart International.
+    walmex = (
+        "Sam's Club comp sales grew 2%. Bodega and Sam's Club • Membership "
+        "income grew 10.9 percent."
+    )
+    bullet = replace(fact, quote="• Membership income grew 10.9 percent.")
+    assert clauses.segment_unnamed(bullet, clauses.Setting(), walmex, lines)
+    # A mention inside another line's name is none: "U.S." in "Sam's Club
+    # U.S." does not name Walmart U.S.
+    us = replace(fact, member="Walmart U.S.", member_names=("U.S.",))
+    lines_us = ("Walmart U.S.", "Walmart International", "Sam's Club U.S.")
+    text = (
+        "Walmart U.S. comp sales grew 4%. Sam's Club U.S. comparable sales grew "
+        f"6.2%. {quote}"
+    )
+    assert not clauses.named_before(text, quote, us, lines_us)
+    # A heading between the name and the sentence opens another section.
+    guidance = "Net sales are expected to grow 3.5% to 4.5%."
+    sams = replace(fact, quote=guidance, member="Sam's Club U.S.")
+    text = (
+        "Sam's Club U.S.\n• Comp sales grew 6.2%.\n• Membership income grew "
+        f"9.4%.\nGuidance\nThe following guidance reflects expectations. {guidance}"
+    )
+    assert not clauses.named_before(text, guidance, sams, lines_us)
+    # Too far back, the name sets nothing.
+    far = "Sam's Club comp sales grew 2%. " + "We opened stores. " * 80 + quote
+    assert clauses.segment_unnamed(fact, clauses.Setting(), far, lines)
+
+
 TRANSACTIONS = llm.KpiSpec(
     "processed_transactions_growth",
     "Processed Transactions Growth",
@@ -2612,3 +2682,38 @@ def test_a_heading_on_its_own_line_takes_nothing_from_the_line_before():
     # A heading wrapped over two lines is one heading.
     text = "Net sales grew 4%.\nZentra\nOverseas\n• Net sales grew 5%\n"
     assert clauses.setting(text, "• Net sales grew 5%").heading == "Zentra Overseas"
+
+
+def test_a_pdf_slide_title_keeps_its_page_number_out():
+    """A deck PDF prints the page number beside the slide's title."""
+    text = (
+        "NP - Not provided 15\n\nZentra Club - quarterly financial highlights 16 "
+        "Sales • Comp sales increased 0.3%. • eCommerce sales increased 28%."
+    )
+    pos = text.find("• eCommerce")
+    assert line_title(text, pos) == "Zentra Club - quarterly financial highlights Sales"
+
+
+def test_a_pdf_page_can_close_with_its_slide_title():
+    """pypdf can put a slide's title after its bullets."""
+    text = (
+        "Sales • Positive comp sales in three of our largest markets. • eCommerce "
+        "sales grew 37%. Inventory • Inventory outpaced sales. Zentra Overseas - "
+        "quarterly financial highlights\n\nNext page"
+    )
+    pos = text.find("• eCommerce")
+    assert line_title(text, pos) == "Sales"
+    assert (
+        clauses.closing_title(text, pos)
+        == "Zentra Overseas - quarterly financial highlights"
+    )
+    # After a table's row, the line is a release's page: its closing words
+    # are the next section's heading.
+    release = (
+        "Zentra U.S. Net sales $100.1 $95.2 5.1% • Comp sales grew 4.2% led by "
+        "grocery. • eCommerce sales grew 22%. Zentra Overseas"
+    )
+    assert clauses.closing_title(release, release.find("• eCommerce")) == ""
+    # Two figures is a table row, not a page number.
+    row = text.replace("Zentra Overseas - quarterly", "Zentra Overseas 12 14 quarterly")
+    assert clauses.closing_title(row, row.find("• eCommerce")) == ""

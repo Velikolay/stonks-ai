@@ -2051,7 +2051,18 @@ runs into its bullets on one line ("Walmart International net sales •
 most ten words, and holds no figure or sentence end (`line_title` in
 [clauses.py](filings/kpis/clauses.py)); it only names a segment, and is
 never a paragraph's setting, where a release's title would take its
-place. A heading may end on an initialism's stop ("Sam’s Club U.S.",
+place. A PDF's copy prints the page number in the title ("Sam's Club -
+quarterly financial highlights 16 Sales"), which is dropped, and pypdf can
+put the title last on the page, after the bullets it heads, which is read
+there too (`closing_title`), except on a line whose bullets follow a
+table's row ("Net sales $100.1 $95.2 5.1%"), a release's page, where the
+closing words are the next section's heading; a table's caption ("US$ in
+millions") is no title. A slide of one market's figures under the segment ("Walmart
+International - key market highlights Canada") is not the segment's: a
+heading that says market after the segment's name heads no segment, while
+a segment named for markets ("Market Intelligence") keeps its own. In
+Walmart's PDF decks 276 bullets gained their segment's slide title and 20
+China bullets lost a market slide's; S&P Global's decks gained 10. A heading may end on an initialism's stop ("Sam’s Club U.S.",
 "Walmart U.S."; `is_heading` in [llm.py](filings/kpis/llm.py)), which
 otherwise read as a sentence's end, so Walmart's HTML releases showed the
 Sam's Club and Walmart U.S. bullets under the heading before them,
@@ -2086,6 +2097,29 @@ paragraph label or parent bullet (`segment_unnamed` in
 it, or the heading over the sentence must where the subject names no
 other and does not call itself global, total or consolidated, and the
 company-series checks (`off_anchor`, the table drops) do not apply to it.
+A call names a segment once and goes on without it ("This is the third
+consecutive year Sam's Club has been recognized. ... Membership income by
+itself grew 10.9 percent"), so a segment named in the 1,200 characters
+before the sentence names it too, for both checks, where nothing after
+the name names another of the company's lines, says total,
+consolidated, company or overall, or heads a section of its own
+("Guidance"), and no heading over the sentence mentions the segment
+without being its own ("Bodega and Sam's Club", Walmex's formats;
+`named_before` in [clauses.py](filings/kpis/clauses.py)). A mention
+inside another line's name is none: "U.S." in "Sam's Club U.S." names
+no Walmart U.S., and a short name another segment's name holds is no
+name of that segment at all (`with_member_names` in
+[proposals.py](filings/kpis/proposals.py)).
+It only keeps what the model filed on the segment. Showing the model such
+a sentence under the segment's name, so that it files it there, was
+measured and not kept: dev fell from 1,437 to 1,433 right facts (2 wrong
+fewer) and test gained a wrong one, mostly answers moving between
+batches. Dev gained 4 right facts and lost none (Walmart's Sam's Club
+membership growth from its FY2015 calls, and two deck bullets under the
+slide title "Sam's Club U.S. comp sales"), test was unchanged, and in dev
+documents not labelled for segments it kept 44 more segment facts, all
+read as right: Microsoft's CFO paragraphs after "Next, the Intelligent
+Cloud segment", Uber's "Starting with Mobility", Moody's and SoFi's.
 The subject is read on the longest of the segment's names it holds, with
 any space between the words: Walmart's statements label the segment
 "Sam's\xa0Club U.S.", and "membership income of Sam's Club U.S." read as
