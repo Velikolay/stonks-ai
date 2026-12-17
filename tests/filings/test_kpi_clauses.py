@@ -2559,6 +2559,18 @@ def test_a_bullets_own_line_ending_in_names_is_no_heading_past_a_sub_bullet():
     assert setting(text, quote).heading == "Walmart International"
 
 
+def test_a_bullet_that_is_a_name_heads_its_sub_bullets():
+    from filings.kpis.clauses import setting
+
+    text = (
+        "Walmart U.S.\n•Comp sales grew 4.5%.\n•Sam\u2019s Club U.S.\n"
+        "◦Comp sales grew 6%\n"
+    )
+    assert "Club U.S." in setting(text, "◦Comp sales grew 6%").heading
+    text = "Highlights\n•Walmart International\n◦eCommerce sales grew 20%\n"
+    assert "International" in setting(text, "◦eCommerce sales grew 20%").heading
+
+
 def test_the_kpis_own_words_side_by_side_name_no_part():
     growth = llm.KpiSpec(
         "advertising_revenue_growth",

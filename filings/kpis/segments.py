@@ -46,7 +46,11 @@ AXES = ("Business Segment", "Geographical", "Product")
 _NOT_A_SEGMENT = re.compile(
     r"corporate|eliminat|reconcil|unallocated|hedg|intersegment|reportable segment"
     r"|^(all )?other\b|^total\b|^net sales$|^membership and other income$"
-    r"|^products?$|^services?( and other)?$",
+    r"|^products?$|^services?( and other)?$"
+    # Bookkeeping a segment axis carries: the whole of the segments
+    # (Alphabet's 2011-2013 "Operating Segments") and a reconciling line
+    # (S&P Global's "Equity in income of unconsolidated subsidiaries").
+    r"|^operating segments?$|^equity in (?:net )?(?:income|earnings|loss)",
     re.I,
 )
 

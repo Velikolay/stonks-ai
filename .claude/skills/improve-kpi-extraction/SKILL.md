@@ -91,11 +91,14 @@ class is not ("net income of the company", called "a part"), so code judges
 the description: a subject naming a segment is a part, one that does not
 name the KPI is another measure, and a class counts only where the subject
 says why. It can only drop. `KPI_LLM_VERIFY=0` or `--no-verify` turns it off.
-The number is marked where the sentence prints it after the KPI's own words
-when it is printed before them too (`marked` in verify.py): a flattened
-outlook table line, "Net sales (cc) Increase 3.5% to 4.5% ... Capital
-expenditures Approximately 3.5% of net sales", had the verifier read Walmart's
-capex guidance as net sales growth.
+A number the sentence prints twice is read where it is nearest a mention
+of the KPI (`locate_near` in grounding.py), by the verifier's mark and by
+every check alike: a flattened outlook table line, "Net sales (cc)
+Increase 3.5% to 4.5% ... Capital expenditures Approximately 3.5% of net
+sales", had the verifier read Walmart's capex guidance as net sales
+growth, while in "12% growth in revenue and 12% growth in operating
+income" revenue's 12% stays the first. Marking the first print after the
+KPI's first mention, as a first version did, marked operating income's.
 
 **Segment facts are scored only where labelled.** Golden facts carry a
 `member` column (blank = the company). A document with no member label is

@@ -65,7 +65,7 @@ from functools import lru_cache
 from typing import Optional, Sequence, cast
 
 from . import grounding, llm
-from .grounding import locate, number_spans
+from .grounding import locate_near, number_spans
 
 #: Words that leave a mention of the KPI meaning the whole: "total revenue",
 #: "Q3 net sales", "GAAP income from operations", "record adjusted EBITDA".
@@ -628,11 +628,15 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
             and b - before[-1] <= _BULLET_REACH
             and "\n" in window[before[-1] : b]
             and "\n" not in window[before[-1] : b].rstrip()
+            and len(window[before[-1] + 1 : b].split()) - len(heading.split()) >= 3
         ):
-            # The tail is the bullet's own line, ending in names ("•Growth
-            # in net sales cc1 of 10.7% led by Walmex, China and Flipkart"):
-            # the heading is above the run, also past a sub-bullet that ends
-            # in a figure ("◦... will benefit growth for Q4").
+            # The tail is the bullet's own line, a sentence ending in names
+            # ("•Growth in net sales cc1 of 10.7% led by Walmex, China and
+            # Flipkart"): the heading is above the run, also past a
+            # sub-bullet that ends in a figure ("◦... will benefit growth for
+            # Q4"). A bullet that is little more than the name is a name over
+            # the sub-bullets under it ("•Sam's Club U.S." over "◦Comp sales
+            # grew 6%"), and heads them.
             heading = ""
             passed = True
             continue
@@ -950,13 +954,23 @@ def _number_at(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[int]:
     amount = proposal.value if proposal.value is not None else proposal.low
     if amount is None:
         return None
-    return _position(amount, proposal.scale, proposal.quote, spec.unit == "percent")
+    mentions = tuple(spec.spans(proposal.quote)) if spec.pattern else ()
+    return _position(
+        amount, proposal.scale, proposal.quote, spec.unit == "percent", mentions
+    )
 
 
 @lru_cache(maxsize=1024)
-def _position(amount: Decimal, scale: str, quote: str, percent: bool) -> Optional[int]:
-    # Every check of a proposal looks for its number: locate it once.
-    found = locate(amount, scale, quote, percent)
+def _position(
+    amount: Decimal,
+    scale: str,
+    quote: str,
+    percent: bool,
+    mentions: tuple[tuple[int, int], ...],
+) -> Optional[int]:
+    # Every check of a proposal looks for its number: locate it once, the
+    # print nearest a mention of the KPI, as the verifier marks it.
+    found = locate_near(amount, scale, quote, percent, mentions)
     return found[0] if found else None
 
 

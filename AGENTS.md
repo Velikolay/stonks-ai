@@ -1902,7 +1902,9 @@ it (`standard_lines`, above), undimensioned: revenue, operating income, net
 income, diluted EPS and operating cash flow. Revenue and operating income
 are also that line by reporting segment (`segment_lines`), each segment on
 the statements' axis and member, bookkeeping members (corporate,
-eliminations) left out by the segment vocabulary's rule (`is_segment` in
+eliminations, the whole of the segments as Alphabet's 2011-2013
+"Operating Segments", a reconciling line as S&P Global's "Equity in income
+of unconsolidated subsidiaries") left out by the segment vocabulary's rule (`is_segment` in
 [segments.py](filings/kpis/segments.py)), and a bound margin is the
 segment's line over its own revenue. A table's or the model's print of a
 segment ranks after it and fills only the periods the statements lack:
