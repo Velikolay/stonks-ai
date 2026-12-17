@@ -515,9 +515,7 @@ _SEGMENT_WORDS = re.compile(
 
 
 #: Words of a subject that say it is the whole company's.
-_COMPANY_WIDE = re.compile(
-    r"\b(?:global(?:ly)?|total|consolidated|company|enterprise|overall)\b", re.I
-)
+_COMPANY_WIDE = clauses.COMPANY_WIDE
 
 
 def _heading_names(heading: str, proposal: llm.Proposal) -> bool:
@@ -737,8 +735,12 @@ def verify(
     document_period: str,
     stats: Optional[dict[str, int]] = None,
     aliases: Sequence[str] = (),
+    lines: Sequence[str] = (),
 ) -> Optional[str]:
     """Why the model, asked again about this one number, rejects it, or None.
+
+    ``lines`` name the company's lines, which tell whether the segment is the
+    last one named before the sentence (:func:`clauses.named_before`).
 
     A request that fails rejects nothing: the checks already passed. Nor
     does an answer that is no JSON object ("null", a list), which a server
@@ -771,6 +773,14 @@ def verify(
         if proposal.member and pos >= 0
         else ""
     )
+    if (
+        proposal.member
+        and not heading
+        and clauses.named_before(full_text, proposal.quote, proposal, lines)
+    ):
+        # A call's speaker named the segment a sentence or two before and
+        # nothing since: that name sets the sentence, as a heading would.
+        heading = proposal.member
     why = objection(
         answer,
         proposal,

@@ -2540,3 +2540,31 @@ def test_a_heading_may_end_on_an_initialism():
     )
     at = text.index("•Membership")
     assert llm.heading_before(text, at) == "Sam’s Club U.S."
+
+
+def test_a_market_slide_under_a_segment_is_not_the_segments_heading():
+    segments = (("Product", "Zentra Overseas"),)
+    text = (
+        "Zentra Overseas - key market highlights Canada • Comp sales grew 4.1% "
+        "• eCommerce sales grew 37%\n\nZentra Overseas - quarterly financial "
+        "highlights Sales • eCommerce sales grew 19%"
+    )
+    assert llm.segment_heading(text, "• eCommerce sales grew 37%", segments) == ""
+    assert llm.segment_heading(text, "• eCommerce sales grew 19%", segments) == (
+        "Zentra Overseas - quarterly financial highlights Sales"
+    )
+
+
+def test_a_table_caption_is_no_slide_title():
+    from filings.kpis import clauses
+
+    text = "US$ in millions, except percentages • Litigation provision: we recorded"
+    assert clauses.line_title(text, text.find("• Litigation")) == ""
+
+
+def test_a_segment_named_for_markets_keeps_its_heading():
+    segments = (("Business Segment", "Market Intelligence"),)
+    text = "Market Intelligence: Business highlights • Revenue grew 7%"
+    assert llm.segment_heading(text, "• Revenue grew 7%", segments) == (
+        "Market Intelligence: Business highlights"
+    )

@@ -662,17 +662,47 @@ def line_title(full_text: str, pos: int) -> str:
     to FY2021). The words before the line's first bullet head every bullet
     on it. A title of more than ten words, or one that prints a figure or
     ends a sentence, is a paragraph or a document's title, not a heading.
+    A PDF prints the slide's page number in it ("... highlights 16 Sales");
+    one that puts the title last on the page is :func:`closing_title`.
     """
     start = full_text.rfind("\n", 0, pos) + 1
-    line = full_text[start:pos]
+    # The sentence's own bullet counts: the first bullet on the line.
+    line = full_text[start : pos + 1]
     first = next((i for i, ch in enumerate(line) if ch in _BULLETS), -1)
-    if first <= 0:
+    if first < 0:
         return ""
-    title = line[:first].strip()
+    return _slide_title(line[:first]) if first > 0 else ""
+
+
+def closing_title(full_text: str, pos: int) -> str:
+    """The slide title a PDF page's text closes with, after the bullets it
+    heads: "... affected certain markets. Walmart International - quarterly
+    financial highlights" (Walmart's deck PDFs, read by pypdf), or ""."""
+    start = full_text.rfind("\n", 0, pos) + 1
+    if not any(ch in _BULLETS for ch in full_text[start : pos + 1]):
+        return ""
+    end = full_text.find("\n", pos)
+    rest = full_text[pos : end if end >= 0 else len(full_text)]
+    closing = re.search(r"[.!?]\s+([^.!?\n•]+?)\s*$", rest)
+    return _slide_title(closing.group(1)) if closing else ""
+
+
+#: A page number a PDF prints beside a slide's title: "... highlights 16 Sales".
+_PAGE_NUMBER = re.compile(r"(?<!\S)\d{1,3}(?!\S)")
+
+
+def _slide_title(text: str) -> str:
+    """``text`` as a slide's title, or "": capitalised, at most ten words,
+    no figure but a page number, and no sentence's end."""
+    title = text.strip()
+    if len(_PAGE_NUMBER.findall(title)) == 1:
+        title = " ".join(_PAGE_NUMBER.sub(" ", title).split())
     if (
         not title[:1].isupper()
         or len(title.split()) > 10
         or re.search(r"\d|[.!?:;]$|[.!?] ", title)
+        # A table's caption: "US$ in millions, except percentages".
+        or re.search(r"\$|\bin (?:thousands|millions|billions)\b", title, re.I)
     ):
         return ""
     return title
@@ -2507,11 +2537,13 @@ def problem(
     others: Sequence[llm.KpiSpec] = (),
     where: Setting = Setting(),
     lines: Sequence[str] = (),
+    full_text: str = "",
 ) -> Optional[str]:
     """The first thing the sentence's words, or its setting, rule out, or None.
 
     ``lines`` are the names of the lines the company's statements split by
-    (:func:`~filings.kpis.segments.line_names`)."""
+    (:func:`~filings.kpis.segments.line_names`), and ``full_text`` the
+    document the sentence is from."""
     return (
         earlier_issue(proposal, spec)
         or growth_basis(proposal, spec, where)
@@ -2531,7 +2563,7 @@ def problem(
         or another_kpis(proposal, spec, others)
         or counts_something_else(proposal, spec)
         or (
-            segment_unnamed(proposal, where)
+            segment_unnamed(proposal, where, full_text, lines)
             or part_of_segment(proposal, spec, company, lines)
             if proposal.member
             else part_of_kpi(proposal, spec, company, where, lines)
@@ -2569,15 +2601,82 @@ def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9&]+", text.casefold().replace("’", "'"))
 
 
+COMPANY_WIDE = llm.COMPANY_WIDE
+
+#: How far back a segment named before a sentence still sets it: a speaker's
+#: few sentences about the segment, not the turn before.
+NAMED_BEFORE_REACH = 1200
+
+
+def _last_at(words: list[str], name: list[str]) -> int:
+    """Where the last mention of ``name`` ends in ``words``, or -1."""
+    ends = [
+        i + len(name)
+        for i in range(len(words) - len(name) + 1)
+        if words[i : i + len(name)] == name
+    ]
+    return ends[-1] if ends else -1
+
+
+def named_before(
+    full_text: str, quote: str, proposal: llm.Proposal, lines: Sequence[str] = ()
+) -> bool:
+    """The segment is the last one named in the text just before the sentence.
+
+    A call's speaker names the segment once and goes on without it: "This is
+    the third consecutive year Sam's Club has been recognized. Membership and
+    other income remains a bright spot, growing 10.5 percent. Membership
+    income by itself grew 10.9 percent." Nothing after the name may name
+    another of the company's lines or call itself total, consolidated or the
+    company's.
+    """
+    pos = full_text.find(quote)
+    if pos < 0:
+        return False
+    names = [n for n in (_words(m) for m in proposal.names()) if n]
+    headings = (
+        setting(full_text, quote).heading,
+        line_title(full_text, pos),
+        closing_title(full_text, pos),
+    )
+    if any(
+        _last_at(_words(h), n) >= 0 for h in headings for n in names
+    ) and not llm.segment_heading(full_text, quote, [(proposal.axis, proposal.member)]):
+        # A heading that mentions the segment and is not its own says whose
+        # the sentence is: "Bodega and Sam's Club" heads Walmex's formats,
+        # "Walmart International - key market highlights Canada" one market.
+        return False
+    before = full_text[max(0, pos - NAMED_BEFORE_REACH) : pos]
+    words = _words(before)
+    at = max((_last_at(words, n) for n in names), default=-1)
+    if at < 0:
+        return False
+    own = {" ".join(n) for n in names}
+    rest = words[at:]
+    for line in lines:
+        name = _words(line)
+        joined = " ".join(name)
+        if not name or any(joined in o or o in joined for o in own):
+            continue
+        if _last_at(rest, name) >= 0:
+            return False
+    return not (COMPANY_WIDE.search(" ".join(rest)) or COMPANY_WIDE.search(quote))
+
+
 def segment_unnamed(
-    proposal: llm.Proposal, where: Setting = Setting()
+    proposal: llm.Proposal,
+    where: Setting = Setting(),
+    full_text: str = "",
+    lines: Sequence[str] = (),
 ) -> Optional[str]:
     """Why a segment's figure is not that segment's, or None.
 
     The segment's name must be in the sentence or in what sets it: its
-    heading, its paragraph's label, its parent bullet. "Walmart U.S.
-    comparable sales grew 4.1%" names Walmart U.S.; a company-wide sentence
-    the model filed under a segment names none.
+    heading, its paragraph's label, its parent bullet, or the text just
+    before it where the segment is the last line named
+    (:func:`named_before`). "Walmart U.S. comparable sales grew 4.1%" names
+    Walmart U.S.; a company-wide sentence the model filed under a segment
+    names none.
     """
     names = [n for n in (_words(m) for m in proposal.names()) if n]
     if not names:
@@ -2587,4 +2686,6 @@ def segment_unnamed(
         for name in names:
             if any(words[i : i + len(name)] == name for i in range(len(words))):
                 return None
+    if full_text and named_before(full_text, proposal.quote, proposal, lines):
+        return None
     return f'the segment "{proposal.member}" is not named'

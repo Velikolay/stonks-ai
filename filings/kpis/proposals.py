@@ -589,7 +589,7 @@ def _sentence_problem(
         or dated_elsewhere(calendar, proposal, spec, _lead_of(full_text, proposal))
         or calendar_year(calendar, proposal)
         or clauses.half_not_stated(proposal, full_text)
-        or clauses.problem(proposal, spec, company, others, where, lines)
+        or clauses.problem(proposal, spec, company, others, where, lines, full_text)
     )
 
 
@@ -817,6 +817,7 @@ def candidates(
             document_period,
             stats,
             [*aliases, *printed_as],
+            lines,
         )
     # Checked and verified on its segment, then moved (:func:`on_own_segment`).
     out = [
@@ -839,6 +840,7 @@ def _verified(
     document_period: str,
     stats: Optional[dict[str, int]],
     aliases: Sequence[str],
+    lines: Sequence[str] = (),
 ) -> list[Candidate]:
     """``out`` with the verifier's rejections applied.
 
@@ -855,7 +857,15 @@ def _verified(
         tally: dict[str, int] = {}
         p = out[i].proposal
         why = verifier.verify(
-            ask, company, p, by_kpi[p.kpi], full_text, document_period, tally, aliases
+            ask,
+            company,
+            p,
+            by_kpi[p.kpi],
+            full_text,
+            document_period,
+            tally,
+            aliases,
+            lines,
         )
         return why, tally
 

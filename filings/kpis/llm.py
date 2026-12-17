@@ -932,6 +932,12 @@ def names_segment(text: str, segments: Sequence["Segment"]) -> bool:
     )
 
 
+#: Words that say a figure is the whole company's, not a segment's.
+COMPANY_WIDE = re.compile(
+    r"\b(?:global(?:ly)?|total|consolidated|company|enterprise|overall)\b", re.I
+)
+
+
 def segment_heading(text: str, sentence: str, segments: Sequence["Segment"]) -> str:
     """The heading over the run of bullets a sentence is one of, where it
     names one of the company's segments, or "".
@@ -958,19 +964,22 @@ def segment_heading(text: str, sentence: str, segments: Sequence["Segment"]) -> 
     for heading in (
         clauses.setting(text, sentence).heading,
         clauses.line_title(text, pos) if pos >= 0 else "",
+        clauses.closing_title(text, pos) if pos >= 0 else "",
     ):
         # The heading is the segment's own: "Sam’s Club U.S.", not "Bodega
         # and Sam’s Club", Walmex's formats in Mexico under Walmart
         # International.
         plain = heading.replace("’", "'").casefold()
-        if heading and any(
-            member
-            and re.match(
+        for _, member in segments:
+            own = re.match(
                 rf"{re.escape(member.replace('’', "'").casefold())}(?!\w)", plain
             )
-            for _, member in segments
-        ):
-            return heading
+            # A slide of one market's figures under the segment ("Walmart
+            # International - key market highlights Canada") is not the
+            # segment's; a segment named for markets ("Market Intelligence")
+            # still is.
+            if member and own and not re.search(r"\bmarkets?\b", plain[own.end() :]):
+                return heading
     return ""
 
 
