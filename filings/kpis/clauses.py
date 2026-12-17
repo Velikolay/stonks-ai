@@ -518,12 +518,18 @@ def _heading_run(text: str) -> str:
 
     A line that is all capitalized words is a heading of its own, and the
     line before it is not part of it: "... Walmart Connect in the U.S.\nFull
-    Year Highlights" (Walmart's Q4 releases) is "Full Year Highlights".
+    Year Highlights" (Walmart's Q4 releases) is "Full Year Highlights". A
+    line before that is all capitalized words too is the heading's first
+    half: "Walmart\nInternational" in a plain-text exhibit.
     """
     head, sep, last = text.rpartition("\n")
     if sep and head.strip():
         own = _heading_run(last)
-        if own and own == " ".join(last.split()):
+        previous = head.rstrip().rpartition("\n")[2]
+        wrapped = previous.strip() and _heading_run(previous) == " ".join(
+            previous.split()
+        )
+        if own and own == " ".join(last.split()) and not wrapped:
             return own
     words: list[str] = []
     for token in reversed(text.split()[-8:]):

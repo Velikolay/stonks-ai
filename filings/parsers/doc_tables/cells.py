@@ -240,7 +240,18 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     # October 31,") over a header of bare years: Walmart's reconciliations
     # stack the quarter's and the year to date's blocks in one table.
     span_line = ""
-    for row in rows:
+    # Whether a header row comes before the next row of figures: only then
+    # does a span line or a name under it head the next block's columns.
+    header_ahead = [False] * len(rows)
+    ahead = False
+    for i in range(len(rows) - 1, -1, -1):
+        kind = rows[i].kind
+        if kind == "header":
+            ahead = True
+        elif kind not in {"empty", "title", "section"}:
+            ahead = False
+        header_ahead[i] = ahead
+    for i, row in enumerate(rows):
         if row.kind == "header":
             if not in_header:
                 block = []
@@ -255,8 +266,12 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         if in_header:
             span_line = ""
         in_header = False
+        if not header_ahead[i]:
+            # Rows of figures follow with no header: the span line heads no
+            # block, and the sections under it are the rows' own.
+            span_line = ""
         if row.kind in {"empty", "title"} or (
-            row.kind == "section" and is_span_line(row.label)
+            row.kind == "section" and is_span_line(row.label) and header_ahead[i]
         ):
             if is_span_line(row.label):
                 span_line = row.label
@@ -401,7 +416,15 @@ def _is_header_like(row: _Row) -> bool:
 
 
 #: A corner word that heads the label column rather than naming the table.
-_NOT_CORNER = re.compile(r"\(|:$")
+_NOT_CORNER = re.compile(r"\(|:$|\b(?:unaudited|audited|continued)\b", re.I)
+
+
+def _is_caption(corner: str) -> bool:
+    """A corner in capitals of two words or more is a caption: a statement's
+    or the company's name ("ADVANCED MICRO DEVICES, INC.", "SUBJECT TO
+    RECLASSIFICATION"), not a segment's ("U.S.", "MIS")."""
+    letters = re.findall(r"[A-Za-z]+", corner)
+    return len(letters) > 1 and corner.upper() == corner and len("".join(letters)) > 4
 
 
 def _with_corner(title: str, rows: list[_Row]) -> str:
@@ -422,6 +445,7 @@ def _with_corner(title: str, rows: list[_Row]) -> str:
         or len(corner.split()) > 5
         or not re.search(r"[A-Za-z]", corner)
         or _NOT_CORNER.search(corner)
+        or _is_caption(corner)
         or scale_in(corner) is not None
         or has_period_words(corner)
         or corner.casefold() in title.casefold()

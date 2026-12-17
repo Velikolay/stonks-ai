@@ -1794,7 +1794,9 @@ from a lead-in that ends in a colon ("... to the three months ended March
 31, 2023:"). A percentage printed as "—%" is zero, and so is a change
 printed "flat" (Walmart U.S.'s average ticket in Q1 FY2025).
 A header row's first cell, over the row labels, names the table where it
-is a short name and no period, scale or lead-in, and joins the table's
+is a short name and no period, scale, lead-in or caption ("Unaudited",
+"ADVANCED MICRO DEVICES, INC.", any corner of several words in capitals),
+and joins the table's
 title (`_with_corner` in [cells.py](filings/parsers/doc_tables/cells.py)):
 Walmart's 2016-2022 releases print "Segment results" tables headed "U.S."
 and "Sam's Club U.S." over the same rows (comp sales, transactions,

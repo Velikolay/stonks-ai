@@ -271,14 +271,19 @@ async def ingest_mdna(
             continue
         section = await asyncio.to_thread(mdna.section_html, data, doc.form)
         if section is not None and mdna.by_reference(section):
-            exhibit = await asyncio.to_thread(mdna.annual_report_url, doc)
+            exhibit = None
             annual = None
-            if exhibit:
-                try:
+            try:
+                # The filing's index is one more EDGAR request: a failure
+                # skips this filing, never the rest of the run.
+                exhibit = await asyncio.to_thread(mdna.annual_report_url, doc)
+                if exhibit:
                     data = await asyncio.to_thread(edgar.download, exhibit)
                     annual = await asyncio.to_thread(mdna.section_html, data, "EX-13")
-                except Exception:  # noqa: BLE001
-                    logger.warning("Download of %s failed", exhibit, exc_info=True)
+            except Exception:  # noqa: BLE001
+                logger.warning(
+                    "Reading the Exhibit 13 of %s failed", url, exc_info=True
+                )
             if annual is None:
                 logger.warning("No MD&A found in the Exhibit 13 of %s", url)
                 if doc.accession in references:
@@ -409,13 +414,17 @@ async def ingest_ir(
         return 0
     # By the URL without a cache-busting folder, so a site that moves its
     # files keeps each stored document under the URL its facts quote.
-    known = {
-        ir.stored_url(r["url"]): (r["url"], r["published_date"])
-        for r in await conn.fetch(
-            "SELECT url, published_date FROM docs.source_documents WHERE company_id = $1",
-            company_id,
+    # Every row a key holds: a document stored under its old and its new
+    # folder is two rows, and each takes the corrected date.
+    known: dict[str, list[tuple[str, date]]] = {}
+    for r in await conn.fetch(
+        "SELECT url, published_date FROM docs.source_documents "
+        "WHERE company_id = $1 ORDER BY url",
+        company_id,
+    ):
+        known.setdefault(ir.stored_url(r["url"]), []).append(
+            (r["url"], r["published_date"])
         )
-    }
     earnings = await _earnings_dates(conn, company_id)
     period_ends = await _period_ends(conn, company_id)
     calendar = await _calendar(conn, company_id)
@@ -438,11 +447,12 @@ async def ingest_ir(
             period_end = calendar.period_end_of(year, quarter)
         published = published_date(doc.report_date, earnings, period_end)
         if ir.stored_url(doc.url) in known:
-            url, stored_date = known[ir.stored_url(doc.url)]
             undated = period_end is None and doc.report_date is None
-            # A document nothing dates was dated the day it was first
-            # stored; another run's day is no better.
-            if not doc.dated_by_text and not undated and stored_date != published:
+            for url, stored_date in known[ir.stored_url(doc.url)]:
+                # A document nothing dates was dated the day it was first
+                # stored; another run's day is no better.
+                if doc.dated_by_text or undated or stored_date == published:
+                    continue
                 # The date rule changed or the feed did: a stored document
                 # keeps its bytes and takes the corrected date.
                 await conn.execute(
