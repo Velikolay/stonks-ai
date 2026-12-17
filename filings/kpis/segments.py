@@ -46,9 +46,19 @@ AXES = ("Business Segment", "Geographical", "Product")
 _NOT_A_SEGMENT = re.compile(
     r"corporate|eliminat|reconcil|unallocated|hedg|intersegment|reportable segment"
     r"|^(all )?other\b|^total\b|^net sales$|^membership and other income$"
-    r"|^products?$|^services?( and other)?$",
+    r"|^products?$|^services?( and other)?$"
+    # Bookkeeping a segment axis carries: the whole of the segments
+    # (Alphabet's 2011-2013 "Operating Segments") and a reconciling line
+    # (S&P Global's "Equity in income of unconsolidated subsidiaries").
+    r"|^operating segments?$|^equity in (?:net )?(?:income|earnings|loss)",
     re.I,
 )
+
+
+def is_segment(axis: str, member: str) -> bool:
+    """A member a segment's figure can be stated for: on a segment axis,
+    and no bookkeeping member."""
+    return axis in AXES and bool(member) and not _NOT_A_SEGMENT.search(member)
 
 
 def vocabulary(rows: Iterable[tuple[str, str, int, int]]) -> list[Segment]:
@@ -56,7 +66,7 @@ def vocabulary(rows: Iterable[tuple[str, str, int, int]]) -> list[Segment]:
     latest first, the heavier first within a year, one axis per member."""
     seen: dict[str, Segment] = {}
     for axis, member, _, _ in sorted(rows, key=lambda r: (-r[2], -r[3], r[1])):
-        if axis not in AXES or not member or _NOT_A_SEGMENT.search(member):
+        if not is_segment(axis, member):
             continue
         seen.setdefault(member.casefold(), (axis, member))
     return list(seen.values())[:LIMIT]

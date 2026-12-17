@@ -2,7 +2,7 @@
 
 from decimal import Decimal
 
-from filings.kpis import llm, verify
+from filings.kpis import clauses, llm, verify
 
 REVENUE = llm.KpiSpec("revenue", "Revenue", "usd", "flow", "Total revenue")
 NG_INCOME = llm.KpiSpec("non_gaap_net_income", "Non-GAAP Net Income", "usd", "flow")
@@ -855,3 +855,49 @@ def test_a_kpi_named_after_its_segment_keeps_the_segments_name_in_the_subject():
     # Another segment's figure of it still names that segment.
     other = replace(fact, member="Google Services")
     assert verify.objection(answer, other, backlog)
+
+
+CAPEX_PCT = llm.KpiSpec(
+    "capex_percent_of_net_sales",
+    "Capital Expenditures (% of Net Sales)",
+    "percent",
+    "rate",
+    pattern=r"(capital expenditures?|\bcapex\b).{0,80}?\bof (net )?(sales|revenues?)\b",
+)
+GROWTH = llm.KpiSpec(
+    "revenue_growth",
+    "Revenue Growth",
+    "percent",
+    "rate",
+    pattern=r"\b(growth|increase) (in|of) (total |net )?(revenues?|sales)",
+)
+
+
+def test_a_number_printed_twice_is_marked_nearest_the_kpi():
+    quote = (
+        "Consolidated metric FY27 Net sales (cc) Increase 3.5% to 4.5% "
+        "Capital expenditures Approximately 3.5% of net sales"
+    )
+    fact = _fact(quote, "3.5", "units")
+    assert verify.marked(quote, fact, True, CAPEX_PCT.spans(quote)).endswith(
+        "Approximately [[3.5%]] of net sales"
+    )
+    # Without a mention, the first print is marked as before.
+    assert verify.marked(quote, fact, True).startswith(
+        "Consolidated metric FY27 Net sales (cc) Increase [[3.5%]]"
+    )
+    # The KPI's own figure before its words keeps its place, though the
+    # value is printed again after them for another line.
+    quote = (
+        "The quarter delivered 12% growth in revenue and 12% growth in operating income"
+    )
+    fact = _fact(quote, "12", "units")
+    assert verify.marked(quote, fact, True, GROWTH.spans(quote)) == (
+        "The quarter delivered [[12%]] growth in revenue and 12% growth in "
+        "operating income"
+    )
+    # The checks read the same print as the verifier.
+    assert clauses._number_at(fact, GROWTH) == quote.index("12%")
+    capex = "Net sales (cc) Increase 3.5% to 4.5% Capital expenditures Approximately 3.5% of net sales"
+    fact = _fact(capex, "3.5", "units")
+    assert clauses._number_at(fact, CAPEX_PCT) == capex.rindex("3.5%")

@@ -383,7 +383,7 @@ config tables: reading another raises, since run alone it would read that
 table as empty.
 
 **What the statements publish.** Another pipeline never reads a statement
-table. What the KPI pipeline needs of the statements it reads as three
+table. What the KPI pipeline needs of the statements it reads as four
 frames with fixed columns, built by
 [published.py](filings/refresh/published.py) from the statement tables and
 stored nowhere:
@@ -391,6 +391,9 @@ stored nowhere:
 - `standard_lines`: revenue, gross profit, operating income, net income,
   diluted EPS and operating cash flow by key and period, as first printed,
   with `calculated` and `reprint` flags, the concept and the filing.
+- `segment_lines`: revenue and operating income by reporting segment (a
+  member operating income is reported on, on its axis), read like
+  `standard_lines`, as first printed.
 - `segment_members`: each axis and member the yearly statements split a
   line by, its rows and last year of revenue, and whether operating income
   is reported on it.
@@ -407,7 +410,7 @@ What a column of `quarterly_financials` means is known in that module
 only: tests hold that no KPI stage declares a statement table, that KPI
 code (the stages, [filings/kpis/](filings/kpis/), the `kpi_*` scripts)
 imports no statement stage and names no statement table, and that the
-three frames keep their columns. A new reader of the statements gets a
+four frames keep their columns. A new reader of the statements gets a
 frame there, not a query of its own.
 
 **Statements first, then KPIs.** The KPIs depend on the statements and
@@ -1896,7 +1899,21 @@ comparable across companies. Where a table prints one (Netflix's churn to
 **The statement tables come first.** A KPI whose catalog row names a
 `statement` and a `statement_label` is that line as the statements publish
 it (`standard_lines`, above), undimensioned: revenue, operating income, net
-income, diluted EPS and operating cash flow. The pair must name a published
+income, diluted EPS and operating cash flow. Revenue and operating income
+are also that line by reporting segment (`segment_lines`), each segment on
+the statements' axis and member, bookkeeping members (corporate,
+eliminations, the whole of the segments as Alphabet's 2011-2013
+"Operating Segments", a reconciling line as S&P Global's "Equity in income
+of unconsolidated subsidiaries") left out by the segment vocabulary's rule (`is_segment` in
+[segments.py](filings/kpis/segments.py)), and a bound margin is the
+segment's line over its own revenue. A table's or the model's print of a
+segment ranks after it and fills only the periods the statements lack:
+Walmart's segments' operating income is the statements' every quarter
+from fiscal 2010, where the releases' tables name the segments in some
+years only, and its segments' revenue from fiscal 2025, the first year
+its statements split total revenues (before, they split net sales, which
+is not the revenue KPI). The unstated-scale check reads company figures
+only. The pair must name a published
 line (`LINES` in [published.py](filings/refresh/published.py)); the
 override loader refuses another. The line is read as filed
 (`original_value`): a KPI is the figure first printed, so a year the
@@ -1935,7 +1952,11 @@ tables hold a figure as filed it is the value. Two exceptions: a calculated per-
 is not used (a Q4 the year's 10-K tagged is reported, and is), and a calculated quarter that every document print of the slot
 contradicts (none within 2%) ranks after the tables, since a fourth quarter
 as a restated year less nine months filed on the old basis is wrong
-(Apple's fiscal 2009 10-K/A: 16.2 billion against the 9.9 printed). Without
+(Apple's fiscal 2009 10-K/A: 16.2 billion against the 9.9 printed). A
+segment's such quarter ranks after prose too, since a mid-year
+resegmentation leaves its nine months on another basis and its prints are
+mostly prose (AMD's 2022 Data Center: 1,161 million calculated, 444
+reported). Without
 XBRL (before a company's first tagged filing), the income statement's print
 of revenue, operating income, net income or diluted EPS beats a summary
 table's in the same document, which can be non-GAAP without saying so
@@ -2131,7 +2152,10 @@ International" and "the U.S." for Walmart International and Walmart U.S.
 A bullet's own line that ends in names ("•Growth in net sales cc1 of
 10.7% led by Walmex, China and Flipkart") is no heading over the bullets
 after it, and the walk goes on to the heading above the run (`setting` in
-[clauses.py](filings/kpis/clauses.py)). A label as filed that the statements renamed names the
+[clauses.py](filings/kpis/clauses.py)), also past a sub-bullet that ends
+in a figure ("◦... will benefit growth for Q4": Walmart International's
+eCommerce growth in its Q3 FY2024 release had read as Walmex's and
+China's). A label as filed that the statements renamed names the
 segment too, where it names that one member and is not the company's
 own name (`other_names` in [segments.py](filings/kpis/segments.py),
 `with_member_names` in [proposals.py](filings/kpis/proposals.py)):
@@ -2161,7 +2185,10 @@ any case, is a part (`line_names` in [segments.py](filings/kpis/segments.py),
 "Structured finance revenue was $161 million, up 66%", where the
 qualifier walk took the lower-case words for the whole. A line that
 shares a word with the KPI's label is the KPI's own (Microsoft's search
-and news advertising ex-TAC growth). A figure its own clause calls the
+and news advertising ex-TAC growth), and so are words the KPI's own
+pattern matches right before its mention: "Walmart Connect advertising
+sales grew 26%" is one mention of advertising, not a "Connect" part
+(`_joined` in [clauses.py](filings/kpis/clauses.py)). A figure its own clause calls the
 prior guidance, outlook or range ("higher than the prior guidance range of
 $17.50 to $17.75") is an earlier issue, recorded with the document that
 issued it, and is dropped. So is a six-month rate, result or guidance,

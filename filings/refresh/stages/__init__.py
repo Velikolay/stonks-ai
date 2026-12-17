@@ -112,6 +112,12 @@ STATEMENTS = Pipeline(
         s.FINANCIAL_REWRITES,
         s.STOCK_SPLIT_OVERRIDES,
     ),
-    publishes=("filing_splits", "standard_lines", "segment_members", "member_renames"),
+    publishes=(
+        "filing_splits",
+        "standard_lines",
+        "segment_lines",
+        "segment_members",
+        "member_renames",
+    ),
     isolated=False,
 )

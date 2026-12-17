@@ -32,7 +32,7 @@ from typing import Any, Optional, Sequence
 
 from . import clauses, llm
 from . import names as naming
-from .grounding import locate, number_spans
+from .grounding import locate_near, number_spans
 
 #: Text shown before the sentence: enough to hold the paragraph's opening
 #: and the heading above it.
@@ -137,13 +137,25 @@ def enabled() -> bool:
     return (os.getenv("KPI_LLM_VERIFY") or "1") != "0"
 
 
-def marked(quote: str, proposal: llm.Proposal, percent: bool) -> str:
-    """The quote with the proposal's numbers in double brackets."""
+def marked(
+    quote: str,
+    proposal: llm.Proposal,
+    percent: bool,
+    mentions: Sequence[tuple[int, int]] = (),
+) -> str:
+    """The quote with the proposal's numbers in double brackets.
+
+    A number printed twice is marked where it is nearest a mention of the
+    KPI (``mentions``), as the checks read it: in "Net sales (cc) Increase
+    3.5% to 4.5% ... Capital expenditures Approximately 3.5% of net sales"
+    (Walmart's outlook, one line of a flattened table), the 3.5 of capital
+    expenditures, not of net sales.
+    """
     spans = []
     for amount in (proposal.value, proposal.low, proposal.high):
         if amount is None:
             continue
-        found = locate(Decimal(amount), proposal.scale, quote, percent)
+        found = locate_near(Decimal(amount), proposal.scale, quote, percent, mentions)
         if found is None:
             continue
         start = found[0]
@@ -188,7 +200,12 @@ def prompt(
         " ".join(full_text[max(0, at - BEFORE_CHARS) : at].split()) if at >= 0 else ""
     )
     heading = where.heading or (llm.heading_before(full_text, at) if at >= 0 else "")
-    sentence = marked(proposal.quote, proposal, spec.unit == "percent")
+    sentence = marked(
+        proposal.quote,
+        proposal,
+        spec.unit == "percent",
+        spec.spans(proposal.quote) if spec.pattern else (),
+    )
     numbers = sentence[sentence.find("[[") : sentence.rfind("]]") + 2] or "the number"
     if sentence.count("[[") > 1:
         numbers = " to ".join(

@@ -416,7 +416,10 @@ def with_unstated_scale(
     checked = defs.filter(pl.col("check_prints").fill_null(False))["kpi"].to_list()
     if statements.is_empty() or not checked:
         return rows
-    xbrl = statements.filter(pl.col("kpi").is_in(checked)).select(
+    # The company's own figure: a segment's statement line checks no print.
+    xbrl = statements.filter(
+        pl.col("kpi").is_in(checked) & (pl.col("axis") == "")
+    ).select(
         *[pl.col(k).cast(rows.schema[k]) for k in keys],
         pl.col("value").cast(pl.Float64).alias("_xbrl"),
     )
@@ -724,6 +727,7 @@ def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFr
     restated and its quarters were not (Apple's fiscal 2009 10-K/A, revenue
     16.2 billion against the 9.9 billion printed; Uber's fourth quarter of
     2020). A print within ``AGREES`` of it, prose included, lets it stand.
+    A segment's ranks after prose as well (:data:`.statements.SOURCE_RANK`).
     """
     if "_calculated" not in rows.columns:
         return rows
@@ -756,9 +760,15 @@ def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFr
                 pl.col("_calculated").fill_null(False)
                 & ~pl.col("_agrees").fill_null(True)
             )
-            # Never raises a reprint, which ranks after every document.
+            # Never raises a reprint, which ranks after every document. A
+            # segment's ranks after prose too (.statements).
             .then(
-                pl.max_horizontal(pl.lit(SOURCE_RANK["contradicted"]), "_source_rank")
+                pl.max_horizontal(
+                    pl.when(pl.col("axis") == "")
+                    .then(pl.lit(SOURCE_RANK["contradicted"]))
+                    .otherwise(pl.lit(SOURCE_RANK["contradicted_segment"])),
+                    "_source_rank",
+                )
             )
             .otherwise(pl.col("_source_rank"))
             .alias("_source_rank")

@@ -2543,6 +2543,56 @@ def test_a_bullets_own_line_ending_in_names_is_no_heading():
     )
 
 
+def test_a_bullets_own_line_ending_in_names_is_no_heading_past_a_sub_bullet():
+    from filings.kpis.clauses import setting
+
+    # The sub-bullet between ends in a figure ("Q4"), and the bullet above
+    # it in names: neither is the heading (Walmart's Q3 FY2024 release).
+    text = (
+        "Operating income cc1\n$1.0 $0.9 $0.1 10.7%\nWalmart International\n"
+        "•Growth in net sales cc1 led by Walmex and China\n"
+        "◦Timing of BBD affected Q3 growth and will benefit growth for Q4\n"
+        "•eCommerce sales declined 3%, while advertising3 grew 4%; both "
+        "affected by the timing of BBD\n"
+    )
+    quote = "•eCommerce sales declined 3%, while advertising3 grew 4%"
+    assert setting(text, quote).heading == "Walmart International"
+
+
+def test_a_bullet_that_is_a_name_heads_its_sub_bullets():
+    from filings.kpis.clauses import setting
+
+    text = (
+        "Walmart U.S.\n•Comp sales grew 4.5%.\n•Sam\u2019s Club U.S.\n"
+        "◦Comp sales grew 6%\n"
+    )
+    assert "Club U.S." in setting(text, "◦Comp sales grew 6%").heading
+    text = "Highlights\n•Walmart International\n◦eCommerce sales grew 20%\n"
+    assert "International" in setting(text, "◦eCommerce sales grew 20%").heading
+
+
+def test_the_kpis_own_words_side_by_side_name_no_part():
+    growth = llm.KpiSpec(
+        "advertising_revenue_growth",
+        "Advertising Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"advertising|walmart connect|\bMAP\b",
+    )
+    fact = replace(
+        _fact("•Walmart Connect advertising sales grew 26%", "26", "units"),
+        kpi="advertising_revenue_growth",
+    )
+    assert problem(fact, growth, "Walmart") is None
+    # A part before the joined mention is still one.
+    fact = replace(
+        _fact("•Flipkart Walmart Connect advertising sales grew 26%", "26", "units"),
+        kpi="advertising_revenue_growth",
+    )
+    why = problem(fact, growth, "Walmart")
+    assert why is not None and "a part of the KPI" in why
+
+
 def test_a_plain_word_opening_a_bullet_names_no_part():
     growth = llm.KpiSpec(
         "advertising_revenue_growth",

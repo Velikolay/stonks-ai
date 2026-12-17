@@ -4,8 +4,15 @@ A KPI whose catalog row names a ``statement`` and a ``statement_label``
 (revenue, operating and net income, diluted EPS and operating cash flow) is
 that line as the statements pipeline publishes it
 (:func:`...published.standard_lines`): the figure first printed, by period.
-A percent KPI bound to a line (gross and operating margin) is that line's
-share of the revenue KPI's line. This module is the only reader of those
+Revenue and operating income are also that line by reporting segment
+(:func:`...published.segment_lines`), each segment a series of its own on
+the statements' axis and member, bookkeeping members left out
+(:func:`..segments.is_segment`): Walmart's three segments' operating
+income from fiscal 2010, where the releases' tables name only some
+quarters' segments. A table's or the model's print of a segment fills a
+period the statements leave empty. A percent KPI bound to a line (gross
+and operating margin) is that line's share of the revenue KPI's line, a
+segment's of its own revenue. This module is the only reader of those
 lines for the KPI tables: :mod:`.normalized` ranks its rows before any
 document's print, and checks the prints of KPIs whose catalog row sets
 ``check_prints`` against them.
@@ -30,6 +37,7 @@ from typing import Any
 import polars as pl
 
 from filings.core.inputs import CompanyData
+from filings.kpis.segments import is_segment
 from filings.refresh import published
 from filings.refresh.published import PERIOD
 
@@ -41,15 +49,20 @@ SHARE_OF_REVENUE = "percent"
 #: How each kind of print ranks for a slot, first wins: the statement tables,
 #: the facts a 10-Q or 10-K tagged (EDGAR's company facts), a document's
 #: table, a calculated statement quarter that every document print
-#: contradicts, prose, then a statement line for a period before the
-#: company's first XBRL filing, which a later filing reprinted.
+#: contradicts, prose, a segment's calculated quarter that every print
+#: contradicts, then a statement line for a period before the company's
+#: first XBRL filing, which a later filing reprinted. A segment's fourth
+#: quarter subtracts nine months that a mid-year resegmentation can leave
+#: on another basis (AMD's 2022 Data Center: 1,161 million, where AMD
+#: reported 444), and a segment's prints are mostly prose.
 SOURCE_RANK = {
     "statement": 0,
     "company_facts": 1,
     "table": 2,
     "contradicted": 3,
     "extracted": 4,
-    "reprint": 5,
+    "contradicted_segment": 5,
+    "reprint": 6,
 }
 #: How a reprint's quote names the later filing that printed it.
 REPRINTED = ", as reprinted in the "
@@ -101,10 +114,21 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
     columns :mod:`.normalized` ranks prints by."""
     if defs.filter(pl.col("statement").is_not_null()).is_empty():
         return pl.DataFrame()
-    lines = data.table("standard_lines")
+    lines = data.table("standard_lines").with_columns(
+        pl.lit("").alias("axis"), pl.lit("").alias("member")
+    )
+    segments = data.table("segment_lines")
+    if not segments.is_empty():
+        keep = [
+            is_segment(axis, member)
+            for axis, member in segments.select("axis", "member").iter_rows()
+        ]
+        segments = segments.filter(pl.Series(keep, dtype=pl.Boolean))
+    lines = pl.concat([lines, segments.select(lines.columns)], how="vertical_relaxed")
     if lines.is_empty():
         return pl.DataFrame()
     bound = _bound(defs, lines)
+    slot = ["axis", "member", *PERIOD]
     units = {r["kpi"]: r["unit"] for r in defs.iter_rows(named=True)}
     filings = {
         r["id"]: r
@@ -113,7 +137,7 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         .iter_rows(named=True)
     }
     revenue = {
-        tuple(r[k] for k in PERIOD): r
+        tuple(r[k] for k in slot): r
         for r in bound.filter(pl.col("kpi") == REVENUE).iter_rows(named=True)
     }
 
@@ -139,7 +163,10 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
             where = f"{period}{REPRINTED}{form} filed {filing['filing_date']}"
         else:
             where = f"{form} {period}"
-        return f"{line['concept']} | {where} | {_amount(line['value'], unit)}"
+        concept = line["concept"]
+        if line["member"]:
+            concept = f"{concept} [{line['axis']}: {line['member']}]"
+        return f"{concept} | {where} | {_amount(line['value'], unit)}"
 
     out: list[dict] = []
     for line in bound.iter_rows(named=True):
@@ -152,7 +179,7 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         value = Decimal(str(line["value"]))
         ratio = unit == SHARE_OF_REVENUE
         if ratio:
-            base = revenue.get(tuple(line[k] for k in PERIOD))
+            base = revenue.get(tuple(line[k] for k in slot))
             if kpi == REVENUE or base is None or not base["value"]:
                 continue
             if base["filing_id"] not in filings:
@@ -173,8 +200,8 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         out.append(
             {
                 "kpi": kpi,
-                "axis": "",
-                "member": "",
+                "axis": line["axis"],
+                "member": line["member"],
                 "value": value,
                 "fiscal_year": line["fiscal_year"],
                 "fiscal_quarter": line["fiscal_quarter"],

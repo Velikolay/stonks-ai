@@ -20,6 +20,14 @@ def test_the_vocabulary_drops_bookkeeping_and_lists_the_latest_first():
         ("Product", "Membership and other income", 2026, 40),
         ("Product", "Services", 2026, 40),
         ("Geographical", "Hedging gains (losses)", 2026, 40),
+        # The whole of the segments, and a reconciling line.
+        ("Business Segment", "Operating Segments", 2026, 40),
+        (
+            "Business Segment",
+            "Equity in income of unconsolidated subsidiaries",
+            2026,
+            40,
+        ),
         # Not an axis a segment's figure is drawn on.
         ("Customer", "Government", 2026, 50),
         ("Business Segment", "", 2026, 50),

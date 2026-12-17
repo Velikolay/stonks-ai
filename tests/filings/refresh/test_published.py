@@ -69,6 +69,13 @@ def test_the_published_columns_are_fixed():
         "fiscal_quarter": pl.Int64,
         "period_months": pl.Int64,
     }
+    assert dict(published.SEGMENT_LINES) == {
+        "line": pl.String,
+        "axis": pl.String,
+        "member": pl.String,
+        **{k: v for k, v in published.STANDARD_LINES.items() if k != "line"},
+    }
+    assert published.SEGMENT_LINE_KEYS == ("revenue", "operating_income")
     assert dict(published.SEGMENT_MEMBERS) == {
         "axis": pl.String,
         "member": pl.String,
@@ -158,6 +165,70 @@ def test_a_line_is_read_as_filed_and_a_reprint_is_marked():
         # A year closes the fourth quarter.
         ("revenue", Decimal(400), False, 2025, 4, 12),
     ]
+
+
+def test_segment_lines_are_revenue_and_operating_income_of_reporting_segments():
+    # Walmart: operating income on each segment every quarter, revenue on the
+    # segments from fiscal 2025 only, and a product line of revenue alone.
+    product = {"axis": "Product"}
+    lines = published.segment_lines(
+        _quarterly(
+            [
+                _line(
+                    1,
+                    "Operating Income",
+                    "us-gaap:OperatingIncomeLoss",
+                    6_000,
+                    1,
+                    member="Walmart U.S.",
+                    original_value=6_100,
+                    **product,
+                ),
+                _line(
+                    2,
+                    "Revenue",
+                    "us-gaap:Revenues",
+                    120_000,
+                    1,
+                    member="Walmart U.S.",
+                    original_value=120_000,
+                    **product,
+                ),
+                _line(
+                    3,
+                    "Operating Income",
+                    "us-gaap:OperatingIncomeLoss",
+                    -500,
+                    1,
+                    member="Corporate and support",
+                    original_value=-500,
+                    **product,
+                ),
+                # A split of revenue alone: no segment.
+                _line(
+                    4,
+                    "Revenue",
+                    "us-gaap:Revenues",
+                    70_000,
+                    1,
+                    member="Grocery",
+                    original_value=70_000,
+                    **product,
+                ),
+                # The undimensioned line is no segment's.
+                _line(5, "Operating Income", "us-gaap:OperatingIncomeLoss", 7_000, 1),
+            ]
+        ),
+        _yearly([]),
+    )
+    assert lines.schema == published.SEGMENT_LINES
+    assert lines.select("line", "member", "value", "fiscal_quarter").rows() == [
+        # As filed: the figure first printed, not the restated one.
+        ("operating_income", "Corporate and support", Decimal(-500), 1),
+        ("operating_income", "Walmart U.S.", Decimal(6_100), 1),
+        ("revenue", "Walmart U.S.", Decimal(120_000), 1),
+    ]
+    assert published.standard_lines(_quarterly([]), _yearly([])).is_empty()
 
 
 def test_net_income_is_the_parents_share_and_cash_flow_the_continuing_operations():

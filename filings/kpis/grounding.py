@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
-from typing import Iterable, Optional, Sequence
+from typing import Iterable, Iterator, Optional, Sequence
 
 SCALES = {
     "units": Decimal(1),
@@ -242,6 +242,39 @@ def in_period_name(text: str, start: int, end: int) -> bool:
     )
 
 
+def locate_near(
+    value: Decimal,
+    scale: str,
+    quote: str,
+    percent: bool,
+    mentions: Sequence[tuple[int, int]] = (),
+) -> Optional[tuple[int, Decimal]]:
+    """:func:`locate`, choosing among the prints of ``value`` the one nearest
+    a mention of its KPI (``mentions``, spans of the quote), the first on a
+    tie and with no mention.
+
+    "Net sales (cc) Increase 3.5% to 4.5% ... Capital expenditures
+    Approximately 3.5% of net sales" prints capital expenditures' 3.5 second,
+    and "12% growth in revenue and 12% growth in operating income" revenue's
+    12 first. Every check of a proposal and the verifier read the same print.
+    """
+    scaled_first = not percent and SCALES.get(scale, Decimal(1)) != 1
+    for exact in (True, False):
+        for scaled in (True, False) if scaled_first else (None,):
+            hits = list(_hits(value, scale, quote, percent, exact, scaled))
+            if hits:
+                return min(hits, key=lambda h: _gap(h[0], h[2], mentions))[:2]
+    return None
+
+
+def _gap(start: int, end: int, mentions: Sequence[tuple[int, int]]) -> int:
+    """How many characters separate ``text[start:end]`` from the nearest
+    mention: 0 inside or touching one, 0 with no mention at all."""
+    if not mentions:
+        return 0
+    return min(max(0, m_start - end, start - m_end) for m_start, m_end in mentions)
+
+
 def _locate(
     value: Decimal,
     scale: str,
@@ -250,6 +283,21 @@ def _locate(
     exact: bool,
     scaled: Optional[bool] = None,
 ) -> Optional[tuple[int, Decimal]]:
+    for start, units, _ in _hits(value, scale, quote, percent, exact, scaled):
+        return start, units
+    return None
+
+
+def _hits(
+    value: Decimal,
+    scale: str,
+    quote: str,
+    percent: bool,
+    exact: bool,
+    scaled: Optional[bool] = None,
+) -> Iterator[tuple[int, Decimal, int]]:
+    """Every print of ``value`` in the quote: its start, value in units, end."""
+
     def near(a: Decimal, b: Decimal) -> bool:
         return a == b if exact else _close(a, b)
 
@@ -280,12 +328,11 @@ def _locate(
         if printed_scale is None or is_percent:
             if near(abs(value), number):
                 multiplier = Decimal(1) if percent else SCALES.get(scale, Decimal(1))
-                return start, value * multiplier
+                yield start, value * multiplier, end
             continue
         printed = number * printed_scale
         if any(near(abs(value) * m, printed) for m in SCALES.values()):
-            return start, sign * printed
-    return None
+            yield start, sign * printed, end
 
 
 def number_in_quote(
