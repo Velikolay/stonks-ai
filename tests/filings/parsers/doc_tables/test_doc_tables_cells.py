@@ -850,7 +850,13 @@ def test_a_name_in_the_corner_cell_joins_the_title():
 
 
 def test_a_corner_that_states_the_scale_or_the_period_is_not_a_name():
-    for corner in ("(in millions)", "Three Months Ended", "Amounts in millions"):
+    for corner in (
+        "(in millions)",
+        "Three Months Ended",
+        "Amounts in millions",
+        "Unaudited",
+        "ADVANCED MICRO DEVICES, INC.",
+    ):
         html = f"""
         <p style="font-weight:bold">Revenue</p>
         <table><tr><td>{corner}</td><td>2026</td><td>2025</td></tr>
@@ -940,6 +946,23 @@ def test_a_span_line_over_bare_years_dates_its_block():
     headers = {c.column_header for c in cells}
     assert "Three Months Ended October 31 | Consolidated | 2023" in headers
     assert "Nine Months Ended October 31 | Consolidated | 2023" in headers
+
+
+def test_a_span_line_with_no_header_after_it_keeps_the_rows_sections():
+    """A span line that rows of figures follow, with no header, heads no
+    block: the sections under it stay the rows' own."""
+    html = """
+    <table>
+    <tr><td></td><td>2023</td><td>2022</td></tr>
+    <tr><td>Three Months Ended October 31, 2023 compared</td><td></td><td></td></tr>
+    <tr><td>Revenue:</td><td></td><td></td></tr>
+    <tr><td>Product</td><td>$100</td><td>$90</td></tr>
+    <tr><td>Costs:</td><td></td><td></td></tr>
+    <tr><td>Product</td><td>$60</td><td>$55</td></tr>
+    </table>"""
+    paths = {c.value: c.row_path for c in _cells(html) if c.row_label == "Product"}
+    assert "Revenue" in paths[Decimal("100")]
+    assert "Costs" in paths[Decimal("60")]
 
 
 def test_a_span_line_that_is_a_sentence_opens_no_block():

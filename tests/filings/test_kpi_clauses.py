@@ -628,8 +628,11 @@ def test_a_short_name_after_a_tables_last_figure_is_a_heading():
     assert setting(text, "• eCommerce sales up 19%, led by pickup").heading == (
         "Zentra Overseas"
     )
-    # After a year or a single figure it is a title's tail, as before.
+    # After a year, a date or a single figure it is a title's tail.
     for title in (
+        "Zentra Reports Results for the Quarter Ended December 31, 2025 Financial "
+        "Highlights •Revenue of $29.6 billion, up 8 percent •GAAP operating "
+        "income of $16.0 billion",
         "Zentra Reports Q3 2026 Results •Revenue of $29.6 billion, up 8 percent "
         "•GAAP operating income of $16.0 billion",
         "Zentra Reports Fourth Quarter Results and Authorizes New $5.0 Billion "
@@ -2568,6 +2571,20 @@ def test_a_segments_name_without_the_companys_words_names_it():
     assert "is not named" in problem(fact, growth, "Walmart")
     (named,) = with_member_names([fact], {}, "Walmart Inc. WMT")
     assert problem(named, growth, "Walmart") is None
+    # A short name another segment's name holds names that segment: "U.S."
+    # is in "Sam's Club U.S.", whose figure is not Walmart U.S.'s.
+    members = ["Walmart U.S.", "Walmart International", "Sam's Club U.S."]
+    sams = replace(
+        fact,
+        quote="Sam's Club U.S. advertising business grew 26%.",
+        value=Decimal("26"),
+        member="Walmart U.S.",
+    )
+    (wrong,) = with_member_names([sams], {}, "Walmart Inc. WMT", members)
+    assert wrong.member_names == ()
+    assert "is not named" in problem(wrong, growth, "Walmart")
+    (kept,) = with_member_names([fact], {}, "Walmart Inc. WMT", members)
+    assert kept.member_names == ("International",)
 
 
 def test_a_segment_named_by_its_label_as_filed_is_named():
@@ -2645,6 +2662,9 @@ def test_a_heading_on_its_own_line_takes_nothing_from_the_line_before():
         )
         quote = "•Global advertising business grew 27% to reach $4.4 billion"
         assert clauses.setting(text, quote).heading == "Full Year Highlights"
+    # A heading wrapped over two lines is one heading.
+    text = "Net sales grew 4%.\nZentra\nOverseas\n• Net sales grew 5%\n"
+    assert clauses.setting(text, "• Net sales grew 5%").heading == "Zentra Overseas"
 
 
 def test_a_pdf_slide_title_keeps_its_page_number_out():

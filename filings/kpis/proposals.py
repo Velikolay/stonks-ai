@@ -597,6 +597,7 @@ def with_member_names(
     proposals: Iterable[llm.Proposal],
     segment_names: Mapping[tuple[str, str], Sequence[str]],
     company: str,
+    members: Sequence[str] = (),
 ) -> list[llm.Proposal]:
     """Each segment's figure with its member's other names on its axis
     (:func:`filings.kpis.segments.other_names`), so a sentence that names
@@ -605,7 +606,9 @@ def with_member_names(
     U.S." for Walmart International and Walmart U.S.
 
     A name of the company's own words alone ("S&P" beside S&P Global's
-    Ratings) names the company, not the segment, and is left out.
+    Ratings) names the company, not the segment, and is left out. So is a
+    short name that another listed segment's name holds (``members``):
+    "U.S." of Walmart U.S. is in "Sam's Club U.S.", which names Sam's Club.
     """
     out = []
     for p in proposals:
@@ -613,6 +616,8 @@ def with_member_names(
             segment_names.get((p.axis, p.member), ()), company
         )
         short = naming.without_company(p.member, company)
+        if short and any(m != p.member and naming.names_in(m, short) for m in members):
+            short = ""
         if short and short not in others:
             others = (*others, short)
         out.append(replace(p, member_names=others) if p.member and others else p)
@@ -776,7 +781,9 @@ def candidates(
     )
     printed_as = printed_names(full_text, aliases)
     names = " ".join([company, *aliases, *printed_as])
-    proposals = with_member_names(proposals, segment_names or {}, names)
+    proposals = with_member_names(
+        proposals, segment_names or {}, names, [m for _, m in segments]
+    )
     own_names = segments_named(specs, segments, segment_names or {})
     text_sentences: Optional[list[str]] = None
     out = []

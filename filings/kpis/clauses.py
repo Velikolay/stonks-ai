@@ -518,12 +518,18 @@ def _heading_run(text: str) -> str:
 
     A line that is all capitalized words is a heading of its own, and the
     line before it is not part of it: "... Walmart Connect in the U.S.\nFull
-    Year Highlights" (Walmart's Q4 releases) is "Full Year Highlights".
+    Year Highlights" (Walmart's Q4 releases) is "Full Year Highlights". A
+    line before that is all capitalized words too is the heading's first
+    half: "Walmart\nInternational" in a plain-text exhibit.
     """
     head, sep, last = text.rpartition("\n")
     if sep and head.strip():
         own = _heading_run(last)
-        if own and own == " ".join(last.split()):
+        previous = head.rstrip().rpartition("\n")[2]
+        wrapped = previous.strip() and _heading_run(previous) == " ".join(
+            previous.split()
+        )
+        if own and own == " ".join(last.split()) and not wrapped:
             return own
     words: list[str] = []
     for token in reversed(text.split()[-8:]):
@@ -562,7 +568,7 @@ def _own_short_line(seg: str, heading: str) -> bool:
         return False
     if before.endswith("\n"):
         return True
-    return bool(_TABLE_END.search(before))
+    return bool(_TABLE_END.search(before)) and not _DATE_END.search(before)
 
 
 #: A table row's last cells: two figures or marks at least, "$0.1 5.7%",
@@ -570,6 +576,13 @@ def _own_short_line(seg: str, heading: str) -> bool:
 #: Share Repurchase Program", "... Fiscal Year 2026 Financial Results".
 _CELL_END = r"(?:[$(]*\d[\d.,]*%?\)?|NP|NM|n/?m)"
 _TABLE_END = re.compile(rf"(?:^|\s){_CELL_END}\s+{_CELL_END}$")
+#: A date's day and year, which read as two cells: "... for the Quarter
+#: Ended December 31, 2025 Financial Highlights" is a title's.
+_DATE_END = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s+\d{1,2},?\s+(?:19|20)\d\d$",
+    re.I,
+)
 
 
 def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
