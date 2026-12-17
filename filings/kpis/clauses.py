@@ -551,7 +551,7 @@ def _own_short_line(seg: str, heading: str) -> bool:
         return False
     if before.endswith("\n"):
         return True
-    return bool(_TABLE_END.search(before))
+    return bool(_TABLE_END.search(before)) and not _DATE_END.search(before)
 
 
 #: A table row's last cells: two figures or marks at least, "$0.1 5.7%",
@@ -559,6 +559,13 @@ def _own_short_line(seg: str, heading: str) -> bool:
 #: Share Repurchase Program", "... Fiscal Year 2026 Financial Results".
 _CELL_END = r"(?:[$(]*\d[\d.,]*%?\)?|NP|NM|n/?m)"
 _TABLE_END = re.compile(rf"(?:^|\s){_CELL_END}\s+{_CELL_END}$")
+#: A date's day and year, which read as two cells: "... for the Quarter
+#: Ended December 31, 2025 Financial Highlights" is a title's.
+_DATE_END = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s+\d{1,2},?\s+(?:19|20)\d\d$",
+    re.I,
+)
 
 
 def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
