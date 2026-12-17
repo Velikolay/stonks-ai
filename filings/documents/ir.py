@@ -201,6 +201,17 @@ _MONTH_DAY_YEAR = re.compile(
 _EDGAR_FILER = re.compile(r"sec\.gov/Archives/edgar/data/(\d+)/", re.I)
 
 
+_CACHE_FOLDER = re.compile(r"/_assets/_[0-9a-f]{16,}/", re.I)
+
+
+def stored_url(url: str) -> str:
+    """The URL with a site's cache-busting folder left out: Walmart's IR
+    site moved every file from ``/_assets/_ad811fbe.../`` to
+    ``/_assets/_...182b0216433ae2d92f/`` in December 2026, the same bytes
+    under a new folder, and each is one document still."""
+    return _CACHE_FOLDER.sub("/_assets/", url)
+
+
 def edgar_filer(url: str) -> Optional[int]:
     """The CIK an EDGAR document was filed under, from its URL; None off EDGAR."""
     m = _EDGAR_FILER.search(url)

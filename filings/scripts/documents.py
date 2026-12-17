@@ -26,7 +26,7 @@ import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Optional, Sequence
+from typing import Optional, Sequence, cast
 
 import asyncpg
 from dotenv import load_dotenv
@@ -221,35 +221,87 @@ async def _stored_accessions(
     return {r["accession"] for r in rows}
 
 
+async def _stored_references(
+    conn: asyncpg.Connection, company_id: int, store: BlobStore
+) -> dict[str, int]:
+    """Accession to row id of each stored MD&A that only refers to Exhibit
+    13 and that no prose fact quotes."""
+    rows = await conn.fetch(
+        "SELECT d.id, d.accession, d.sha256 FROM docs.source_documents d "
+        "WHERE d.company_id = $1 AND d.document_type = 'mdna' "
+        "AND d.accession IS NOT NULL AND d.form_type LIKE '10-K%' "
+        "AND NOT EXISTS (SELECT 1 FROM docs.document_cells c WHERE c.document_id = d.id) "
+        "AND NOT EXISTS (SELECT 1 FROM raw.kpi_prose_facts f "
+        "WHERE f.company_id = d.company_id AND f.source_url = d.url)",
+        company_id,
+    )
+    out = {}
+    for r in rows:
+        data = store.get(r["sha256"])
+        if data is not None and mdna.by_reference(data):
+            out[r["accession"]] = r["id"]
+    return out
+
+
 async def ingest_mdna(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
 ) -> int:
-    """The MD&A section of each 10-Q, 10-K and 20-F not stored yet."""
+    """The MD&A section of each 10-Q, 10-K and 20-F not stored yet.
+
+    A 10-K whose Item 7 only refers to its Exhibit 13 has the exhibit's MD&A
+    stored instead, and such a reference stored before is replaced by it.
+    """
     own = await _periodic_filings(conn, company_id)
     known = await _stored_accessions(conn, company_id, "mdna")
+    references = await _stored_references(conn, company_id, store)
     ciks = await _company_ciks(conn, company_id)
-    listed = await asyncio.to_thread(lambda: list(mdna.discover(ciks, known)))
+    listed = await asyncio.to_thread(
+        lambda: list(mdna.discover(ciks, known - set(references)))
+    )
     stored = 0
     for doc in listed:
         filing = own.get(doc.accession)
         if filing is None:
             continue
+        url = doc.url
         try:
-            data = await asyncio.to_thread(edgar.download, doc.url)
+            data = await asyncio.to_thread(edgar.download, url)
         except Exception:  # noqa: BLE001 - one document failing must not stop the run
-            logger.warning("Download of %s failed", doc.url, exc_info=True)
+            logger.warning("Download of %s failed", url, exc_info=True)
             continue
         section = await asyncio.to_thread(mdna.section_html, data, doc.form)
+        if section is not None and mdna.by_reference(section):
+            exhibit = await asyncio.to_thread(mdna.annual_report_url, doc)
+            annual = None
+            if exhibit:
+                try:
+                    data = await asyncio.to_thread(edgar.download, exhibit)
+                    annual = await asyncio.to_thread(mdna.section_html, data, "EX-13")
+                except Exception:  # noqa: BLE001
+                    logger.warning("Download of %s failed", exhibit, exc_info=True)
+            if annual is None:
+                logger.warning("No MD&A found in the Exhibit 13 of %s", url)
+                if doc.accession in references:
+                    continue
+            else:
+                section, url = annual, cast(str, exhibit)
         if section is None:
-            logger.warning("No MD&A section found in %s", doc.url)
+            logger.warning("No MD&A section found in %s", url)
             continue
+        if doc.accession in references:
+            # The reference stored before goes: the exhibit's MD&A is the
+            # filing's. Its row held no table and no fact quotes it.
+            await conn.execute(
+                "DELETE FROM docs.source_documents WHERE id = $1",
+                references[doc.accession],
+            )
         stored += await _insert_document(
             conn,
             store,
             section,
             company_id=company_id,
             source="edgar",
-            url=doc.url,
+            url=url,
             document_type="mdna",
             content_type="html",
             published_date=doc.filing_date,
@@ -355,8 +407,10 @@ async def ingest_ir(
     mine = [s for s in sources if s.company_id == company_id]
     if not mine:
         return 0
+    # By the URL without a cache-busting folder, so a site that moves its
+    # files keeps each stored document under the URL its facts quote.
     known = {
-        r["url"]: r["published_date"]
+        ir.stored_url(r["url"]): (r["url"], r["published_date"])
         for r in await conn.fetch(
             "SELECT url, published_date FROM docs.source_documents WHERE company_id = $1",
             company_id,
@@ -383,8 +437,12 @@ async def ingest_ir(
             # be a later release's (Visa's fiscal 2008 and 2009 reports).
             period_end = calendar.period_end_of(year, quarter)
         published = published_date(doc.report_date, earnings, period_end)
-        if doc.url in known:
-            if not doc.dated_by_text and known[doc.url] != published:
+        if ir.stored_url(doc.url) in known:
+            url, stored_date = known[ir.stored_url(doc.url)]
+            undated = period_end is None and doc.report_date is None
+            # A document nothing dates was dated the day it was first
+            # stored; another run's day is no better.
+            if not doc.dated_by_text and not undated and stored_date != published:
                 # The date rule changed or the feed did: a stored document
                 # keeps its bytes and takes the corrected date.
                 await conn.execute(
@@ -392,9 +450,9 @@ async def ingest_ir(
                     "updated_at = CURRENT_TIMESTAMP WHERE company_id = $2 AND url = $3",
                     published,
                     company_id,
-                    doc.url,
+                    url,
                 )
-                logger.info("%s redated %s -> %s", doc.url, known[doc.url], published)
+                logger.info("%s redated %s -> %s", url, stored_date, published)
             continue
         if doc.may_be_missing and period_end is None:
             continue  # a quarter the company has not reported yet

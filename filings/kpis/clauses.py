@@ -73,6 +73,7 @@ NEUTRAL = frozenset(
     """
     total net gross consolidated overall aggregate average reported record
     gaap non-gaap adjusted company company's group worldwide global combined
+    strong solid robust healthy continued
     quarterly annual full-year full year fiscal first second third fourth
     ending
     quarter quarters half q1 q2 q3 q4 h1 h2 fy ytd the our its a an and
@@ -513,7 +514,17 @@ class Setting:
 
 
 def _heading_run(text: str) -> str:
-    """The capitalized words a text ends with: "... (continued) Mobility"."""
+    """The capitalized words a text ends with: "... (continued) Mobility".
+
+    A line that is all capitalized words is a heading of its own, and the
+    line before it is not part of it: "... Walmart Connect in the U.S.\nFull
+    Year Highlights" (Walmart's Q4 releases) is "Full Year Highlights".
+    """
+    head, sep, last = text.rpartition("\n")
+    if sep and head.strip():
+        own = _heading_run(last)
+        if own and own == " ".join(last.split()):
+            return own
     words: list[str] = []
     for token in reversed(text.split()[-8:]):
         if re.fullmatch(r"[A-Z][\w&’'.-]*", token) or (
@@ -597,18 +608,29 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         if seg[-1] in ".!?;:%)" and not _ABBREVIATION_END.search(seg):
             continue
         heading = _heading_run(seg)
+        before = [m for m in marks if m < b]
         if (
             heading
             and passed
             and not _starts_section(seg, heading)
             and not _own_short_line(seg, heading)
         ):
+            if (
+                before
+                and b - before[-1] <= _BULLET_REACH
+                and "\n" in window[before[-1] : b]
+                and "\n" not in window[before[-1] : b].rstrip()
+            ):
+                # The tail is the bullet's own line, ending in names ("•Growth
+                # in net sales cc1 of 10.7% led by Walmex, China and
+                # Flipkart"): the heading is above the run.
+                heading = ""
+                continue
             # Past a run of bullets, a capitalized tail is more often the
             # document's title ("... Announces Third Quarter Fiscal Year
             # 2026 Financial Results and Quarterly Dividend") than a heading.
             heading = ""
             break
-        before = [m for m in marks if m < b]
         if heading or not before or b - before[-1] > _BULLET_REACH:
             break
         passed = True
@@ -629,6 +651,31 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         llm.preface_basis(full_text, pos),
         column,
     )
+
+
+def line_title(full_text: str, pos: int) -> str:
+    """The title a line of bullets opens with, where it opens with one.
+
+    A slide read as HTML is one line: its title, then its bullets, "Sam's
+    Club - quarterly financial highlights Sales • Comp sales1 increased
+    0.3% ... • eCommerce sales increased approximately 28%" (Walmart's decks
+    to FY2021). The words before the line's first bullet head every bullet
+    on it. A title of more than ten words, or one that prints a figure or
+    ends a sentence, is a paragraph or a document's title, not a heading.
+    """
+    start = full_text.rfind("\n", 0, pos) + 1
+    line = full_text[start:pos]
+    first = next((i for i, ch in enumerate(line) if ch in _BULLETS), -1)
+    if first <= 0:
+        return ""
+    title = line[:first].strip()
+    if (
+        not title[:1].isupper()
+        or len(title.split()) > 10
+        or re.search(r"\d|[.!?:;]$|[.!?] ", title)
+    ):
+        return ""
+    return title
 
 
 #: How far back a column's heading is looked for, over its bullets only.
@@ -2511,6 +2558,9 @@ def part_of_segment(
     member = {_bare(t) for t in names.split()} | set(
         re.findall(r"[a-z0-9&]+", names.lower())
     )
+    # An initialism is spelled with stops or without: "Sam's Club US
+    # membership income" is Sam's Club U.S.'s.
+    member |= {t.replace(".", "") for t in member}
     words = _allowed_words(company, spec) | frozenset(member)
     return _part_in_sentence(proposal, spec, words, lines)
 

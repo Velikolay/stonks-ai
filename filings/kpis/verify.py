@@ -514,12 +514,27 @@ _SEGMENT_WORDS = re.compile(
 )
 
 
+#: Words of a subject that say it is the whole company's.
+_COMPANY_WIDE = re.compile(
+    r"\b(?:global(?:ly)?|total|consolidated|company|enterprise|overall)\b", re.I
+)
+
+
+def _heading_names(heading: str, proposal: llm.Proposal) -> bool:
+    """The heading over the sentence names the proposal's segment."""
+    return bool(heading) and any(
+        _without_segment(heading, n) is not None for n in proposal.names()
+    )
+
+
 def _without_segment(subject: str, member: str) -> Optional[str]:
     """The subject without the segment's name and the word that says it is
     one, or None when the subject does not name the segment."""
     # A curly apostrophe is a straight one: "Sam’s Club" is "Sam's Club".
     subject = subject.replace("’", "'")
-    words = re.escape(member.replace("’", "'")).replace(r"\ ", r"\s+")
+    # Any space between the words, which the statements' labels set as a
+    # non-breaking one: "Sam's\xa0Club U.S.".
+    words = r"\s+".join(re.escape(w) for w in member.replace("’", "'").split())
     named = re.search(rf"(?<![\w]){words}(?![\w])", subject, re.I)
     if not named:
         return None
@@ -535,6 +550,7 @@ def objection(
     company: str = "",
     section: str = "",
     currency: str = "",
+    heading: str = "",
 ) -> Optional[str]:
     """Why the model's description of the number contradicts the proposal.
 
@@ -554,14 +570,25 @@ def objection(
         # sales of the Walmart U.S. segment"), and the rest is judged as a
         # company's subject would be. The segment is found before the
         # company's name is taken out, which may be part of it ("Walmart").
-        own = next(
-            (
-                found
-                for found in (_without_segment(subject, n) for n in proposal.names())
-                if found is not None
-            ),
-            None,
-        )
+        # The longest name found is the one the subject uses: "membership
+        # income of Sam's Club U.S." is Sam's Club's, where taking out
+        # "Sam's Club" alone left a region, "U.S.".
+        found = [
+            rest
+            for rest in (_without_segment(subject, n) for n in proposal.names())
+            if rest is not None
+        ]
+        own = min(found, key=len) if found else None
+        if (
+            own is None
+            and _heading_names(heading, proposal)
+            and not _COMPANY_WIDE.search(subject)
+        ):
+            # The bullet's heading names the segment and the description
+            # leaves it out ("membership fee revenue growth" under "Sam's
+            # Club U.S."): the heading says whose it is, as the checks read
+            # it (:func:`~filings.kpis.clauses.segment_unnamed`).
+            own = subject
         if own is None:
             return f"not {proposal.member}: {why}"
         if any(naming.names_in(spec.label, n) for n in proposal.names()):
@@ -735,7 +762,22 @@ def verify(
     section = llm.section_basis(full_text, pos) if pos >= 0 else ""
     currency = llm.preface_basis(full_text, pos) if pos >= 0 else ""
     # The company's tickers name it as well as its name: "AMD's revenue".
+    # The heading over the sentence, where it names a segment: a bullet
+    # under "Sam's Club U.S." is that segment's.
+    heading = (
+        llm.segment_heading(
+            full_text, proposal.quote, [(proposal.axis, proposal.member)]
+        )
+        if proposal.member and pos >= 0
+        else ""
+    )
     why = objection(
-        answer, proposal, spec, " ".join([company, *aliases]), section, currency
+        answer,
+        proposal,
+        spec,
+        " ".join([company, *aliases]),
+        section,
+        currency,
+        heading,
     )
     return f"verifier: {why}" if why else None

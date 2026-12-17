@@ -225,6 +225,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         )
     )
     skip = _footnote_cells(rows)
+    title = _with_corner(grid.title, rows)
     day = ended_on(f"{grid.title} {grid.context}")
     quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
 
@@ -235,21 +236,41 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     sections: list[list] = []  # [label, level, saw_deeper_child]
     # The last line a change-only row ("Y/Y % Growth") qualifies.
     previous_line = ""
+    # A label-only line naming a span and its day ("Nine Months Ended
+    # October 31,") over a header of bare years: Walmart's reconciliations
+    # stack the quarter's and the year to date's blocks in one table.
+    span_line = ""
     for row in rows:
         if row.kind == "header":
             if not in_header:
                 block = []
             block.append(row)
             in_header = True
-            columns = _columns(block, width, first, grid.numbers is not None, day)
+            columns = _columns(
+                block, width, first, grid.numbers is not None, day, span_line
+            )
             if quarterly:
                 columns = _quarters(columns)
             continue
+        if in_header:
+            span_line = ""
         in_header = False
-        if row.kind in {"empty", "title"}:
+        if row.kind in {"empty", "title"} or (
+            row.kind == "section" and is_span_line(row.label)
+        ):
+            if is_span_line(row.label):
+                span_line = row.label
+                sections = []
+            elif row.kind == "title" and span_line and row.label:
+                span_line = f"{span_line} | {row.label}"
             continue
         if _is_scale_row(row, leading=any(row is r for r in lead)):
             continue  # the table's scale, not a section
+        if row.kind == "section" and span_line and not in_header:
+            # A name between the span line and its years heads the block's
+            # columns with it: "Nine Months Ended October 31," | "Consolidated".
+            span_line = f"{span_line} | {row.label}"
+            continue
         if row.kind == "section":
             while sections and sections[-1][1] >= row.level:
                 sections.pop()
@@ -291,6 +312,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         )
         if _TOTAL.match(row.label) and sections and sections[-1][1] == row.level:
             sections.pop()
+    if title != grid.title:
+        out = [replace(c, table_title=title) for c in out]
     return out
 
 
@@ -377,6 +400,36 @@ def _is_header_like(row: _Row) -> bool:
     return True
 
 
+#: A corner word that heads the label column rather than naming the table.
+_NOT_CORNER = re.compile(r"\(|:$")
+
+
+def _with_corner(title: str, rows: list[_Row]) -> str:
+    """The table's title, with the name its corner cell prints.
+
+    The first header row's label sits over the row labels and names what
+    the table is about: Walmart's segment tables print "U.S.", "Walmart
+    U.S." or "Sam's Club U.S." there and a logo above, so the heading over
+    them ("Segment results", "Business Highlights and Strategic
+    Initiatives") is the same for every segment. A corner that states the
+    scale ("(in millions)") or a period ("Three Months Ended") is read
+    elsewhere and adds nothing; one of more than five words is a caption.
+    """
+    head = next((r for r in rows if r.kind == "header"), None)
+    corner = head.label.strip() if head is not None else ""
+    if (
+        not corner
+        or len(corner.split()) > 5
+        or not re.search(r"[A-Za-z]", corner)
+        or _NOT_CORNER.search(corner)
+        or scale_in(corner) is not None
+        or has_period_words(corner)
+        or corner.casefold() in title.casefold()
+    ):
+        return title
+    return f"{title} > {corner}" if title else corner
+
+
 def _classify(rows: list[_Row]) -> None:
     body_start = next(
         (k for k, r in enumerate(rows) if r.texts and not _is_header_like(r)),
@@ -391,6 +444,7 @@ def _classify(rows: list[_Row]) -> None:
     # "MIS | MA | Eliminations | Consolidated", or over the measures of a
     # reconciliation laid out across).
     in_header = False
+    after_span = False
     for k, row in enumerate(rows):
         if not row.label and not row.texts:
             row.kind = "empty"
@@ -404,13 +458,19 @@ def _classify(rows: list[_Row]) -> None:
         elif not row.texts:
             row.kind = "section" if row.label else "empty"
             in_header = False
+            # A span line opens a block of its own, its header a row or two
+            # below ("Nine Months Ended October 31," | "Consolidated" |
+            # "2023 | 2022"); a section line between them keeps it open.
+            after_span = is_span_line(row.label) or (after_span and bool(row.label))
+            continue
         elif _is_header_like(row):
             names_period = any(has_period_words(t) for t in row.texts.values())
-            row.kind = "header" if names_period or in_header else "empty"
+            row.kind = "header" if names_period or in_header or after_span else "empty"
             in_header = row.kind == "header"
         else:
             row.kind = "body"
             in_header = False
+        after_span = False
 
 
 def _filled(block: list[_Row], width: int, first: int) -> list[dict[int, str]]:
@@ -529,6 +589,17 @@ _SPAN = re.compile(
 )
 
 
+def is_span_line(label: str) -> bool:
+    """A label-only line that names a span and the day it ends: "Three
+    Months Ended October 31,", "Nine Months Ended October 31,"."""
+    return (
+        bool(label)
+        and len(label) <= 80
+        and bool(_SPAN.search(label))
+        and bool(_MONTH.search(label))
+    )
+
+
 def _spans_from_labels(
     block: list[_Row], texts: list[dict[int, str]], first: int
 ) -> list[dict[int, str]]:
@@ -550,10 +621,19 @@ def _spans_from_labels(
 
 
 def _columns(
-    block: list[_Row], width: int, first: int, fill: bool, day: Optional[str] = None
+    block: list[_Row],
+    width: int,
+    first: int,
+    fill: bool,
+    day: Optional[str] = None,
+    span_line: str = "",
 ) -> dict[int, _Column]:
     texts = _filled(block, width, first) if fill else [row.texts for row in block]
     texts = _spans_from_labels(block, texts, first)
+    values = [t for row_texts in texts for j, t in row_texts.items() if j >= first]
+    if span_line and values and all(is_year(t) for t in values):
+        # The span line heads every column of bare years below it.
+        texts = [{j: span_line for j in range(first, width)}, *texts]
     out = {}
     for j in range(first, width):
         segments: list[str] = []
@@ -619,6 +699,11 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             and c.period.period_end is not None
             and [s.strip() for s in c.header.split("|")][:-1] == group
         ]
+        if not dated:
+            late = _labelled_pair_before(columns, j)
+            if late is not None and column.period.months in (None, late.months):
+                out[j] = replace(column, kind="yoy", period=late)
+            continue
         if len(dated) != 2 or dated[0].months != dated[1].months:
             continue
         early, late = sorted(dated, key=lambda p: cast(date, p.period_end))
@@ -629,6 +714,46 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             continue
         out[j] = replace(column, kind="yoy", period=late)
     return out
+
+
+_FISCAL = re.compile(r"(?P<q>Q[1-4]|FY) (?P<y>\d{4})")
+#: A header that names its quarter or fiscal year ("Q4 FY20", "FY20"), not a
+#: bare year, which a quarter's table prints too.
+_NAMES_FISCAL = re.compile(r"\b(?:Q[1-4]|[1-4]Q|FY|F)\s*'?\d{2,4}\b|\bFY\b", re.I)
+
+
+def _labelled_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The later of the two fiscal periods a change column follows.
+
+    Walmart's "Key results" table heads its columns "Q4 FY20 | Q4 FY19 |
+    Change | Change | FY20 | FY19 | Change | Change": no dates and no header
+    groups, so each change is read against the two columns just before it,
+    with only change columns between. Both headers must name a quarter or a
+    fiscal year ("Q4 FY20", "FY20"), not a bare year, and the same one a
+    year apart.
+    """
+    before = sorted(k for k in columns if k < j)
+    pair: list[Period] = []
+    for k in reversed(before):
+        c = columns[k]
+        if c.kind == "change" and not pair:
+            continue
+        own = c.header.split("|")[-1]
+        if (
+            c.kind != "period"
+            or c.period.period_end is not None
+            or not _NAMES_FISCAL.search(own)
+        ):
+            break
+        pair.append(c.period)
+        if len(pair) == 2:
+            break
+    if len(pair) != 2:
+        return None
+    a, b = (_FISCAL.fullmatch(p.fiscal_label or "") for p in pair)
+    if not a or not b or a["q"] != b["q"] or abs(int(a["y"]) - int(b["y"])) != 1:
+        return None
+    return pair[0] if int(a["y"]) > int(b["y"]) else pair[1]
 
 
 _LEAD = re.compile(

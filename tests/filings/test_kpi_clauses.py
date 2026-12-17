@@ -4,7 +4,7 @@ from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
-from filings.kpis import llm
+from filings.kpis import clauses, llm
 from filings.kpis.clauses import problem
 
 REVENUE = llm.KpiSpec(
@@ -2242,6 +2242,34 @@ def test_a_part_of_a_segment_is_not_the_segments_figure():
     assert problem(part, comp, "Walmart") is not None
 
 
+def test_a_segments_initialism_may_be_spelled_without_stops():
+    from filings.kpis.clauses import part_of_segment
+
+    growth = llm.KpiSpec(
+        "membership_fee_revenue_growth",
+        "Membership Fee Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"membership (fee )?(revenue|income)",
+    )
+    fact = replace(
+        _fact(
+            "Sam's Club US membership revenue grew 5.6%, as members gravitate.",
+            "5.6",
+            "units",
+        ),
+        kpi="membership_fee_revenue_growth",
+        axis="Product",
+        member="Sam's Club",
+        member_names=("Sam's\xa0Club U.S.",),
+    )
+    lines = ("U.S.", "US")
+    assert part_of_segment(fact, growth, "Walmart", lines) is None
+    # Without the name that holds "U.S.", "US" is a region of the segment.
+    bare = replace(fact, member_names=())
+    assert part_of_segment(bare, growth, "Walmart", lines) is not None
+
+
 TRANSACTIONS = llm.KpiSpec(
     "processed_transactions_growth",
     "Processed Transactions Growth",
@@ -2428,6 +2456,67 @@ def test_a_line_sharing_only_a_connector_with_the_kpi_is_still_a_part():
     assert why is not None and "a part of the KPI" in why
 
 
+def test_a_bullets_own_line_ending_in_names_is_no_heading():
+    from filings.kpis.clauses import setting
+
+    text = (
+        "Operating income cc1\n$1.5 $1.2 $0.3 27.2%\nWalmart International\n"
+        "•Growth in net sales cc1 of 10.7% led by Walmex, China and Flipkart\n"
+        "•eCommerce sales up 19%, led by marketplace. Penetration up across markets\n"
+        "•Advertising business3 grew 27%, led by Flipkart and Walmex\n"
+    )
+    assert setting(text, "Advertising business3 grew 27%").heading == (
+        "Walmart International"
+    )
+
+
+def test_a_plain_word_opening_a_bullet_names_no_part():
+    growth = llm.KpiSpec(
+        "advertising_revenue_growth",
+        "Advertising Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"advertising",
+    )
+    fact = replace(
+        _fact("•Strong advertising growth continued, up 38% overall", "38", "units"),
+        kpi="advertising_revenue_growth",
+    )
+    assert problem(fact, growth, "Walmart") is None
+
+
+def test_a_segments_name_without_the_companys_words_names_it():
+    from filings.kpis.names import without_company
+    from filings.kpis.proposals import with_member_names
+
+    assert without_company("Walmart International", "Walmart Inc. WMT") == (
+        "International"
+    )
+    assert without_company("Walmart U.S.", "Walmart Inc. WMT") == "U.S."
+    assert without_company("Sam's Club", "Walmart Inc. WMT") == ""
+    assert without_company("Walmart", "Walmart Inc. WMT") == ""
+    growth = llm.KpiSpec(
+        "advertising_revenue_growth",
+        "Advertising Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"advertising",
+    )
+    fact = replace(
+        _fact(
+            "And in International, the advertising business grew nearly 40%.",
+            "40",
+            "units",
+        ),
+        kpi="advertising_revenue_growth",
+        axis="Product",
+        member="Walmart International",
+    )
+    assert "is not named" in problem(fact, growth, "Walmart")
+    (named,) = with_member_names([fact], {}, "Walmart Inc. WMT")
+    assert problem(named, growth, "Walmart") is None
+
+
 def test_a_segment_named_by_its_label_as_filed_is_named():
     from filings.kpis.proposals import with_member_names
 
@@ -2443,7 +2532,8 @@ def test_a_segment_named_by_its_label_as_filed_is_named():
     assert "is not named" in problem(fact, growth, "Moody's Corporation")
     names = {("Business Segment", "Moody's Investors Service"): ("MIS",)}
     (named,) = with_member_names([fact], names, "Moody's Corporation MCO")
-    assert named.member_names == ("MIS",)
+    # And its name without the company's words.
+    assert named.member_names == ("MIS", "Investors Service")
     assert problem(named, growth, "Moody's Corporation") is None
     # A name of the company's own words names the company: "S&P" beside S&P
     # Global's Ratings.
@@ -2487,3 +2577,18 @@ def test_a_kpi_named_after_a_segment_keeps_its_figures_on_the_company():
     assert on_own_segment(
         [replace(fact, member="Recurring Revenue Fund", member_names=())], by_kpi
     )[0].member
+
+
+def test_a_heading_on_its_own_line_takes_nothing_from_the_line_before():
+    """Walmart's Q4 releases: the quarter's last bullet ends on "the U.S."
+    or "VIZIO", and its words are no part of "Full Year Highlights"."""
+    for before in (
+        "•Walmart agrees to buy VIZIO to further accelerate Walmart Connect in the U.S.",
+        "•Completed acquisition of VIZIO",
+    ):
+        text = (
+            f"{before}\nFull Year Highlights\n"
+            "•Global advertising business grew 27% to reach $4.4 billion\n"
+        )
+        quote = "•Global advertising business grew 27% to reach $4.4 billion"
+        assert clauses.setting(text, quote).heading == "Full Year Highlights"

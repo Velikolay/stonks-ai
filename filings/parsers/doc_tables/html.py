@@ -367,10 +367,62 @@ class _Placed:
     td: _Element
 
 
+#: A cell that prints a figure: "$104.8", "8.2%", "(0.3)", "~80 bps".
+_FIGURE = re.compile(r"^[($~<>\-–−]*\s*\$?\s*\d")
+
+
+def _with_rows_under_headers(placed: list[list[_Placed]]) -> None:
+    """Move a row's figures right under their headers where the filer set
+    them a cell too far left.
+
+    Walmart's Walmart U.S. tables of Q4 FY2021 to Q4 FY2023 print an empty
+    cell after the segment's name in the header row, so "Q3 FY23" stood
+    over the prior year's figures and "Change" past the last one, while
+    the operating income row sits under the headers as printed. The table
+    shows which rows are off: a row with a value under the header's empty
+    cell, which moved one cell right still ends within the last header,
+    while every other row already sits under the headers. Only then are
+    those rows moved.
+    """
+    body = [[c for c in row if c.start > 0 and _FIGURE.match(c.text)] for row in placed]
+    first_body = next((k for k, cells in enumerate(body) if cells), None)
+    if first_body is None:
+        return
+    v0 = min(c.start for cells in body[first_body:] for c in cells)
+    for row in placed[:first_body]:
+        after = [c for c in row if c.start > 0]
+        texts = [c for c in after if c.text]
+        gap = [c for c in after if not c.text and c.start == v0]
+        if not texts or not gap or texts[0].start != v0 + gap[0].span:
+            continue
+        shift = gap[0].span
+        head_end = max(c.start + c.span for c in texts)
+        moved = []
+        for cells in placed[first_body:]:
+            values = [c for c in cells if c.start >= v0 and c.text]
+            if not values:
+                continue
+            end = max(c.start + c.span for c in values)
+            if any(c.start == v0 for c in values):
+                if end + shift > head_end:
+                    return
+                moved.append(cells)
+            elif end > head_end or min(c.start for c in values) < v0 + shift:
+                return
+        seen: set[int] = set()
+        for cells in moved:
+            for c in cells:
+                if c.start >= v0 and id(c) not in seen:
+                    seen.add(id(c))
+                    c.start += shift
+        return
+
+
 def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
     placed = _place(table)
     if not placed:
         return [], []
+    _with_rows_under_headers(placed)
     intervals = [_value_intervals(row) for row in placed]
     labelled = _labelled(placed)
     label_end = _label_end(placed, intervals, labelled)

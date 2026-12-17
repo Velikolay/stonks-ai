@@ -1713,7 +1713,15 @@ company ([mdna.py](filings/documents/mdna.py)): Item 2, Item 7 or a 20-F's
 Item 5 (Operating and Financial Review) up to the next item, the heading
 followed by the longest section, so the table of contents is skipped.
 ASML's integrated annual reports from about 2020 print no Item 5 heading
-and yield nothing. Alphabet's paid clicks, impressions and TAC are only
+and yield nothing. A 10-K whose Item 7 only refers to the annual report
+("incorporated herein by reference to ... Exhibit 13") is read from that
+exhibit instead, its MD&A up to the consolidated statements
+(`by_reference` and `annual_report_url` in
+[mdna.py](filings/documents/mdna.py)): Walmart's 10-Ks to fiscal 2017 and
+S&P Global's to 2010, whose stubs held no figure, now give Walmart's store
+counts by segment for every fiscal year end from 2009. A stub stored
+before is replaced on the next `make documents-ingest SOURCES=mdna` when
+nothing was read from it. Alphabet's paid clicks, impressions and TAC are only
 there after its releases stopped printing them in 2020. `xbrl` stores each
 such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
@@ -1739,7 +1747,11 @@ fiscal 2008-2009 reports one release late. A quarter before the first XBRL
 filing takes its end from the company's year ends
 (`FiscalCalendar.period_end_of`). A listed EDGAR document filed under a
 CIK that is not one of the company's is skipped (`ir.edgar_filer`): S&P
-Global's feed lists IHS Markit's own releases. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
+Global's feed lists IHS Markit's own releases. A stored document is
+known by its URL without a cache-busting folder (`ir.stored_url`):
+Walmart's site moved every file under a new `/_assets/_<hash>/` in
+December 2026, and a re-run stored all 298 again until it was read so; the
+stored row keeps the URL its facts quote and takes the corrected date. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
 their results come from EDGAR only. `wayback` (reading a walled site's
 files from the Internet Archive) exists in code, and its rows for
 Alphabet, TSMC and ASML are commented out until the owner decides to use it.
@@ -1762,11 +1774,38 @@ its revenue growth from FY2013, Apple's 10-Q net sales change from fiscal
 2009 and S&P Global's revenue change from 2004. A table with no header
 group is one group (S&P Global's first quarters: "2026", "2025", "%
 Change"); a header the filer misaligned ("2009 | Three Months | 2008")
-stays a change, and so does a 10-K's change between three years. A table
+stays a change, and so does a 10-K's change between three years. Where
+the columns name fiscal periods instead of dates, a change is read against
+the two columns just before it, when both name the same quarter or fiscal
+year a year apart ("Q4 FY20 | Q4 FY19 | Change | Change | FY20 | FY19 |
+Change | Change", Walmart's "Key results" from fiscal 2017 to 2023), and
+never beside bare years, which a quarter's table prints too
+(`_labelled_pair_before`). A line that names a span and its day ("Three
+Months Ended October 31,") over a block whose header prints bare years
+dates that block, so a table that stacks the quarter over the nine months
+places both (`is_span_line`), and a name printed between the span line
+and the years joins the columns' header ("Nine Months Ended October 31 |
+Consolidated | 2023"): Walmart's adjusted operating income
+reconciliations of fiscal 2024 to 2027, and the first-quarter tables of
+Microsoft, Amazon, Uber, Moody's, SoFi and others ("Three Months Ended
+March 31," over "2025 | 2024"), whose figures had been read as the year. A table
 with no header row takes its period
 from a lead-in that ends in a colon ("... to the three months ended March
 31, 2023:"). A percentage printed as "—%" is zero, and so is a change
 printed "flat" (Walmart U.S.'s average ticket in Q1 FY2025).
+A header row's first cell, over the row labels, names the table where it
+is a short name and no period, scale or lead-in, and joins the table's
+title (`_with_corner` in [cells.py](filings/parsers/doc_tables/cells.py)):
+Walmart's 2016-2022 releases print "Segment results" tables headed "U.S."
+and "Sam's Club U.S." over the same rows (comp sales, transactions,
+ticket), and only that cell tells them apart, so a mapping's
+`path_pattern` reads it at the end of the path (`> u\.s\.$`). Rows the filer set one column left of their headers, under an empty
+header cell, move right where they then end within the last header and
+every other row already sits under the headers
+(`_with_rows_under_headers` in
+[html.py](filings/parsers/doc_tables/html.py)): Walmart U.S.'s tables of
+Q4 FY2021 to Q4 FY2023 printed comp sales, transactions and ticket under
+the prior year's header, and operating income under its own.
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
@@ -2004,9 +2043,17 @@ the heading over the bullets that follow (`_own_short_line` in
 Billion Share Repurchase Program"). The model is shown such a heading as
 the sentence's section where it starts with a listed segment's name
 (`segment_heading` in [llm.py](filings/kpis/llm.py)): "Bodega and Sam's
-Club", Walmex's formats, is not Sam's Club's. A deck whose slide title runs
-into its bullets in lower case ("Walmart International net sales •") is
-not read so. A KPI member that is a statement member's label as filed, which
+Club", Walmex's formats, is not Sam's Club's. A deck's slide title that
+runs into its bullets on one line ("Walmart International net sales •
+...") is the heading of those bullets too, where it is capitalised, at
+most ten words, and holds no figure or sentence end (`line_title` in
+[clauses.py](filings/kpis/clauses.py)); it only names a segment, and is
+never a paragraph's setting, where a release's title would take its
+place. A heading may end on an initialism's stop ("Sam’s Club U.S.",
+"Walmart U.S."; `is_heading` in [llm.py](filings/kpis/llm.py)), which
+otherwise read as a sentence's end, so Walmart's HTML releases showed the
+Sam's Club and Walmart U.S. bullets under the heading before them,
+"Walmart International". A KPI member that is a statement member's label as filed, which
 a dimension override renamed, reads under the statements' name, where that
 label names one member on the axis and is no member's name there
 ([members.py](filings/kpis/stages/members.py), from the published
@@ -2034,8 +2081,21 @@ segment and in its outlook, is one issue. A
 segment fact must have its segment named in the sentence, heading,
 paragraph label or parent bullet (`segment_unnamed` in
 [clauses.py](filings/kpis/clauses.py)), the verifier's subject must name
-it, and the company-series checks (`off_anchor`, the table drops) do not
-apply to it. A label as filed that the statements renamed names the
+it, or the heading over the sentence must where the subject names no
+other and does not call itself global, total or consolidated, and the
+company-series checks (`off_anchor`, the table drops) do not apply to it.
+The subject is read on the longest of the segment's names it holds, with
+any space between the words: Walmart's statements label the segment
+"Sam's\xa0Club U.S.", and "membership income of Sam's Club U.S." read as
+Sam's Club less a region, "U.S.". A name's initialism may drop its stops
+("Sam's Club US membership income"). A member's name without the
+company's words names it too, for a figure the model filed on that member
+(`without_company` in [names.py](filings/kpis/names.py)): a call says "in
+International" and "the U.S." for Walmart International and Walmart U.S.
+A bullet's own line that ends in names ("•Growth in net sales cc1 of
+10.7% led by Walmex, China and Flipkart") is no heading over the bullets
+after it, and the walk goes on to the heading above the run (`setting` in
+[clauses.py](filings/kpis/clauses.py)). A label as filed that the statements renamed names the
 segment too, where it names that one member and is not the company's
 own name (`other_names` in [segments.py](filings/kpis/segments.py),
 `with_member_names` in [proposals.py](filings/kpis/proposals.py)):

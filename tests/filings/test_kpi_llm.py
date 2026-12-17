@@ -2525,3 +2525,18 @@ def _named_after_a_segment(ask, share, text, calendar):
     # Checked as the company's, the heading made it a part of the KPI.
     assert found.dropped is None
     assert (found.proposal.axis, found.proposal.member) == ("", "")
+
+
+def test_a_heading_may_end_on_an_initialism():
+    """Walmart's releases head Sam's Club's bullets "Sam’s Club U.S.": the
+    stop of "U.S." ends no sentence, and the bullets are that segment's."""
+    assert llm.is_heading("Sam’s Club U.S.")
+    assert llm.is_heading("Walmart U.S.")
+    assert not llm.is_heading("Net sales grew in the U.S.")
+    text = (
+        "Walmart International\n•eCommerce sales grew 20%\n"
+        "Operating income $0.6 $0.6 $0.0 5.5%\n"
+        "Sam’s Club U.S.\n•Membership income grew 9.6% with steady growth\n"
+    )
+    at = text.index("•Membership")
+    assert llm.heading_before(text, at) == "Sam’s Club U.S."

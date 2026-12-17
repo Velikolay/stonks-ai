@@ -38,7 +38,7 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 38,0,operating_margin,(gaap )?operating margin,^(gaap)? >(?!.*(non-gaap|adjusted|segment)),,,,,,,,,Top-level operating margin outside non-GAAP tables; a non-GAAP summary's plain row is non_gaap_operating_margin
 39,7,churn_rate,(domestic )?churn,,,,,,,,,,Monthly churn as Netflix printed it from 2004 to 2012; Domestic churn in 2011 and 2012 is the same measure after international launched
 40,21,members,members,^ >,,,,1,,,,,Printed in full; the table's '$ in thousands' is for its dollar rows
-41,21,total_products,total products,^ > company metrics$,,,,1,,,,,"Printed in full, like members; the Company Metrics table only, since the 2021-2022 Financial Services segment tables print the segment's own Total products"
+41,21,total_products,total products,^ > company metrics( > [^>]*)?$,,,,1,,,,,"Printed in full, like members; the Company Metrics table only, since the 2021-2022 Financial Services segment tables print the segment's own Total products"
 42,0,remaining_performance_obligations,us-gaap:RevenueRemainingPerformanceObligation,,xbrl,,,,,,,,The tagged amount from each 10-Q and 10-K's revenue note
 43,2,remaining_performance_obligations_all,us-gaap:RevenueRemainingPerformanceObligation,,xbrl,,,,,2026-01-01,,,"From Q1 2026 Alphabet counts contracts of a year or less too (10-Q for Q1 2026, Revenue Backlog), with no restated comparative: a new series"
 44,2,traffic_acquisition_costs,(total )?(tac|traffic acquisition costs)( \(tac\))?,^ >,,,,,,,,,Releases from 2015 ('Total TAC'); MD&A cost of revenues tables from 2009
@@ -103,12 +103,12 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 107,14,non_gaap_operating_income,(operating income|income from operations) on non-gaap basis,,,,,,,,,,GAAP to non-GAAP reconciliation table from Q2 FY2010 (65 releases). Its 'Two quarters ended' / 'Three Fiscal Quarters Ended' columns are read as three months (a parser bug that also hits the mapped Adjusted EBITDA and free cash flow rows)
 108,14,non_gaap_net_income,net income on non-gaap basis,,,,,,,,,,Reconciliation and bridge tables from Q4 FY2009 (65 releases); same year-to-date column caveat
 109,14,non_gaap_revenue,net revenue on non-gaap basis,,,,,,,,,,"Purchase-accounting revenue adjustment, Q3 FY2014 to Q4 FY2019 (22 releases)"
-110,15,comparable_sales_growth,comp sales \(ex\. fuel\)( \d)?,business highlights,,Product,Walmart U.S.,,,,,,Walmart U.S. segment table from Q1 FY2024: the parser drops the table's corner cell (the segment name) and titles it after the page heading 'Business Highlights and Strategic Initiatives'. Before Q1 FY2024 both segment tables share the title 'Segment results' and cannot be told apart
-111,15,comparable_sales_growth,comp sales \(ex\. fuel\)( \d)?,^ > (walmart international)?$,,Product,Sam's Club,,,,,,"Sam's Club U.S. segment table from Q1 FY2024: titled after the preceding Walmart International table until Q3 FY2025, untitled from Q4 FY2025"
-112,15,comparable_transactions_growth,transactions( \d)?,business highlights,,Product,Walmart U.S.,,,,,,Walmart U.S. segment table from Q1 FY2024 (see the comp sales mapping)
-113,15,comparable_transactions_growth,transactions( \d)?,^ > (walmart international)?$,,Product,Sam's Club,,,,,,Sam's Club U.S. segment table from Q1 FY2024 (see the comp sales mapping)
-114,15,average_ticket_growth,average ticket( \d)?,business highlights,,Product,Walmart U.S.,,,,,,Walmart U.S. segment table from Q1 FY2024 (see the comp sales mapping)
-115,15,average_ticket_growth,average ticket( \d)?,^ > (walmart international)?$,,Product,Sam's Club,,,,,,Sam's Club U.S. segment table from Q1 FY2024 (see the comp sales mapping)
+110,15,comparable_sales_growth,comp sales( \(ex\. fuel\))?( \d)?,> (walmart )?u\.s\.$,,Product,Walmart U.S.,,,,,,"Walmart U.S. segment table, Q1 FY2017 onward: its corner cell names it ('U.S.' to Q4 FY2023, 'Walmart U.S.' from Q1 FY2024), which the parser adds to the table title. Walmart U.S. prints 'Comp sales' until Q4 FY2017, ex. fuel after; its fuel sales are negligible"
+111,15,comparable_sales_growth,comp sales \(ex\. fuel\)( \d)?,> sam.s club u\.s\.$|^ > [^>]*$,,Product,Sam's Club,,,,,,"Sam's Club U.S. segment table, Q1 FY2017 onward: its corner reads 'Sam's Club U.S.' from Q1 FY2024 and is empty before, beside a logo; the only other segment table, Walmart International's, prints no comp sales, transactions or ticket."
+112,15,comparable_transactions_growth,(transactions|traffic)( \d)?,> (walmart )?u\.s\.$,,Product,Walmart U.S.,,,,,,Walmart U.S. segment table (see the comp sales mapping); 'Traffic' until Q4 FY2018
+113,15,comparable_transactions_growth,(transactions|traffic)( \d)?,> sam.s club u\.s\.$|^ > (?!eps and walmart u\.s\. comp sales)[^>]*$,,Product,Sam's Club,,,,,,"Sam's Club U.S. segment table (see the comp sales mapping); 'Traffic' until Q4 FY2018. Not Q1 FY2017's release, which names neither segment table: both carry its headline as their title and print Traffic and Ticket"
+114,15,average_ticket_growth,(average )?ticket( \d)?,> (walmart )?u\.s\.$,,Product,Walmart U.S.,,,,,,Walmart U.S. segment table (see the comp sales mapping); 'Ticket' until FY2021
+115,15,average_ticket_growth,(average )?ticket( \d)?,> sam.s club u\.s\.$|^ > (?!eps and walmart u\.s\. comp sales)[^>]*$,,Product,Sam's Club,,,,,,"Sam's Club U.S. segment table (see the comp sales mapping); 'Ticket' until FY2021. Not Q1 FY2017's release, which names neither segment table: both carry its headline as their title and print Traffic and Ticket"
 116,15,return_on_investment,return on investment \(roi\)( \d)?,,,,,,,,,,"'Calculation of Return on Investment' table, trailing twelve months, FY2010 onward (41 releases). Releases of Q1 FY2024 to Q1 FY2025 print the header as 'Trailing Twelve Months | Ended | 2023' with the month on another row, which the parser reads as FY 2023/FY 2024: those five releases' cells land on the fiscal year instead of the quarter until the header is fixed"
 117,15,return_on_assets,return on assets? \(roa\)( \d)?,,,,,,,,,,"Same table as ROI ('Return on asset (ROA)' once, Q3 FY2013); same header caveat for Q1 FY2024 to Q1 FY2025"
 118,15,non_gaap_eps_diluted,adjusted eps( \d)?,,,,,,,,,,"Adjusted EPS reconciliation table, FY2010 onward. Values before the February 2024 3-for-1 split are as printed then, so reprints after the split disagree by a factor of three"
@@ -156,23 +156,23 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 160,21,total_products,total products,^lending > company metrics,,Business Segment,Lending,1,,,,,"Q2-Q3 2021 Company Metrics, where the segment is a section of the table"
 161,21,total_products,total products\W+financial services segment|total financial services products,,,Business Segment,Financial Services,1,,,,,Financial Services products: Company Metrics and the segment's product table; printed in full
 162,21,total_products,total products,^financial services > company metrics,,Business Segment,Financial Services,1,,,,,"Q2-Q3 2021 Company Metrics, where the segment is a section of the table"
-163,21,total_products,personal loans,^ > lending segment results$,,Product,Personal loans,1,,,,,
-164,21,total_products,student loans,^ > lending segment results$,,Product,Student loans,1,,,,,
-165,21,total_products,home loans,^ > lending segment results$,,Product,Home loans,1,,,,,Lending products by loan type; printed in full
-166,21,total_products,(sofi )?money,^ > financial services segment results$,,Product,Money,1,,,,,
-167,21,total_products,(sofi )?invest,^ > financial services segment results$,,Product,Invest,1,,,,,
-168,21,total_products,credit card,^ > financial services segment results$,,Product,Credit Card,1,,,,,
-169,21,total_products,referred loans,^ > financial services segment results$,,Product,Referred loans,1,,,,,
-170,21,total_products,relay( \(coach\))?,^ > financial services segment results$,,Product,Relay,1,,,,,
-171,21,total_products,at work,^ > financial services segment results$,,Product,At Work,1,,,,,
-172,21,total_products,crypto,^ > financial services segment results$,,Product,Crypto,1,,,,,
-173,21,total_products,sofi plus,^ > financial services segment results$,,Product,SoFi Plus,1,,,,,Financial Services products by product; printed in full
+163,21,total_products,personal loans,^ > lending segment results( > [^>]*)?$,,Product,Personal loans,1,,,,,
+164,21,total_products,student loans,^ > lending segment results( > [^>]*)?$,,Product,Student loans,1,,,,,
+165,21,total_products,home loans,^ > lending segment results( > [^>]*)?$,,Product,Home loans,1,,,,,Lending products by loan type; printed in full
+166,21,total_products,(sofi )?money,^ > financial services segment results( > [^>]*)?$,,Product,Money,1,,,,,
+167,21,total_products,(sofi )?invest,^ > financial services segment results( > [^>]*)?$,,Product,Invest,1,,,,,
+168,21,total_products,credit card,^ > financial services segment results( > [^>]*)?$,,Product,Credit Card,1,,,,,
+169,21,total_products,referred loans,^ > financial services segment results( > [^>]*)?$,,Product,Referred loans,1,,,,,
+170,21,total_products,relay( \(coach\))?,^ > financial services segment results( > [^>]*)?$,,Product,Relay,1,,,,,
+171,21,total_products,at work,^ > financial services segment results( > [^>]*)?$,,Product,At Work,1,,,,,
+172,21,total_products,crypto,^ > financial services segment results( > [^>]*)?$,,Product,Crypto,1,,,,,
+173,21,total_products,sofi plus,^ > financial services segment results( > [^>]*)?$,,Product,SoFi Plus,1,,,,,Financial Services products by product; printed in full
 174,21,technology_platform_accounts,total accounts(\W+technology platform segment)?,technology platform|company metrics,,,,1,,,,,Technology Platform total accounts: Company Metrics 'Total Accounts — Technology Platform segment' and the segment table's 'Total accounts'; printed in full
-175,21,origination_volume,total,origination volume|> lending – originations$,,,,,,,,,Total origination volume in the Lending originations table ($ in thousands)
-176,21,origination_volume,personal loans,origination volume|> lending – originations$,,Product,Personal loans,,,,,,
-177,21,origination_volume,student loans,origination volume|> lending – originations$,,Product,Student loans,,,,,,
-178,21,origination_volume,home loans,origination volume|> lending – originations$,,Product,Home loans,,,,,,
-179,21,origination_volume,small business loans,origination volume|> lending – originations$,,Product,Small business loans,,,,,,Origination volume by loan type (Small business loans from Q3 2026)
+175,21,origination_volume,total,origination volume|> lending – originations( > [^>]*)?$,,,,,,,,,Total origination volume in the Lending originations table ($ in thousands)
+176,21,origination_volume,personal loans,origination volume|> lending – originations( > [^>]*)?$,,Product,Personal loans,,,,,,
+177,21,origination_volume,student loans,origination volume|> lending – originations( > [^>]*)?$,,Product,Student loans,,,,,,
+178,21,origination_volume,home loans,origination volume|> lending – originations( > [^>]*)?$,,Product,Home loans,,,,,,
+179,21,origination_volume,small business loans,origination volume|> lending – originations( > [^>]*)?$,,Product,Small business loans,,,,,,Origination volume by loan type (Small business loans from Q3 2026)
 180,21,fee_based_revenue,total fee-based revenue,,,,,,,,,,The Fee-Based Revenue table's total (from the Q2 2025 release)
 181,21,tangible_book_value,tangible book value( \(as of period end\))?( \(non-gaap\))?,,,,,,,,,,
 182,21,tangible_book_value_per_share,tangible book value per common share( \(non-gaap\))?,,,,,,,,,,
@@ -370,3 +370,8 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 377,1,revenue_growth,total net sales,,mdna,,,,,,,yoy,"The 10-Q MD&A's net sales tables (from the Q3 FY2009 10-Q), whose Change column beside the quarter's two dated columns the parser dates to the later one: total net sales, the company's own line; each segment's and product's rows are labelled ""Net sales"" or by their name. The 10-K's three-year tables compare two pairs and stay unread",
 378,13,revenue_growth,(total )?revenue,"^(?!.*pro forma).*(statements of income|consolidated review|periods ended|the mcgraw-hill companies|revenue (grows|increases))",,,,,,,,yoy,"The income statement's % Change column in the releases (from 2004) and the 10-Q MD&A's Consolidated Review (from 2012), revenue as reported. The pro forma statements and the segments' tables (Ratings) are other bases",
 379,6,revenue_growth,(total )?revenue,financial and operational highlights,,,,,,,,yoy,"The Financial and Operational Highlights table's % Change column in the 10-Q and 10-K MD&A (from Q1 2019; the 10-Ks' years from 2023), one consolidated revenue row per period",
+380,15,store_count,(retail )?unit counts( at period end)?,consolidated results of operations,mdna,,,1,,,,,"Exact retail units at the period end, the MD&A's Consolidated Results of Operations table (Q1 FY2013 onward; 10-Ks at the year end). Outranks the release boilerplate's rounded count ('more than 10,900 stores'). The FY2011-FY2012 10-Qs title all four unit tables alike, so they are left out"
+381,15,store_count,(retail )?unit counts( at period end)?,walmart u\.s\. segment,mdna,Product,Walmart U.S.,1,,,,,"Walmart U.S. retail units at the period end, the MD&A's segment table (Q1 FY2013 onward)"
+382,15,store_count,(retail )?unit counts( at period end)?,walmart international segment,mdna,Product,Walmart International,1,,,,,"Walmart International retail units at the period end, the MD&A's segment table (Q1 FY2013 onward)"
+383,15,store_count,(retail )?unit counts( at period end)?,sam.s club( u\.s\.)? segment,mdna,Product,Sam's Club,1,,,,,"Sam's Club U.S. clubs at the period end, the MD&A's segment table (Q1 FY2013 onward)"
+384,15,organic_revenue_growth,revenue \(constant currency\),> key results$,release,,,,,,,yoy,"The Key results table's percent Change beside each pair of fiscal columns (Q4 FY20 | Q4 FY19, FY20 | FY19), releases from Q1 FY2017 to FY2023: total revenue in constant currency",

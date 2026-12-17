@@ -600,7 +600,9 @@ def with_member_names(
 ) -> list[llm.Proposal]:
     """Each segment's figure with its member's other names on its axis
     (:func:`filings.kpis.segments.other_names`), so a sentence that names
-    Moody's Investors Service as "MIS" names it.
+    Moody's Investors Service as "MIS" names it. So does the member's name
+    without the company's words: a call says "in International" and "the
+    U.S." for Walmart International and Walmart U.S.
 
     A name of the company's own words alone ("S&P" beside S&P Global's
     Ratings) names the company, not the segment, and is left out.
@@ -610,6 +612,9 @@ def with_member_names(
         others = naming.segment_names(
             segment_names.get((p.axis, p.member), ()), company
         )
+        short = naming.without_company(p.member, company)
+        if short and short not in others:
+            others = (*others, short)
         out.append(replace(p, member_names=others) if p.member and others else p)
     return out
 
