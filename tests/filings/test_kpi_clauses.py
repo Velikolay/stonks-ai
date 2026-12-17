@@ -2321,6 +2321,23 @@ def test_a_segment_named_before_another_line_does_not_set_the_sentence():
     )
     bullet = replace(fact, quote="• Membership income grew 10.9 percent.")
     assert clauses.segment_unnamed(bullet, clauses.Setting(), walmex, lines)
+    # A mention inside another line's name is none: "U.S." in "Sam's Club
+    # U.S." does not name Walmart U.S.
+    us = replace(fact, member="Walmart U.S.", member_names=("U.S.",))
+    lines_us = ("Walmart U.S.", "Walmart International", "Sam's Club U.S.")
+    text = (
+        "Walmart U.S. comp sales grew 4%. Sam's Club U.S. comparable sales grew "
+        f"6.2%. {quote}"
+    )
+    assert not clauses.named_before(text, quote, us, lines_us)
+    # A heading between the name and the sentence opens another section.
+    guidance = "Net sales are expected to grow 3.5% to 4.5%."
+    sams = replace(fact, quote=guidance, member="Sam's Club U.S.")
+    text = (
+        "Sam's Club U.S.\n• Comp sales grew 6.2%.\n• Membership income grew "
+        f"9.4%.\nGuidance\nThe following guidance reflects expectations. {guidance}"
+    )
+    assert not clauses.named_before(text, guidance, sams, lines_us)
     # Too far back, the name sets nothing.
     far = "Sam's Club comp sales grew 2%. " + "We opened stores. " * 80 + quote
     assert clauses.segment_unnamed(fact, clauses.Setting(), far, lines)
@@ -2690,6 +2707,13 @@ def test_a_pdf_page_can_close_with_its_slide_title():
         clauses.closing_title(text, pos)
         == "Zentra Overseas - quarterly financial highlights"
     )
+    # After a table's row, the line is a release's page: its closing words
+    # are the next section's heading.
+    release = (
+        "Zentra U.S. Net sales $100.1 $95.2 5.1% • Comp sales grew 4.2% led by "
+        "grocery. • eCommerce sales grew 22%. Zentra Overseas"
+    )
+    assert clauses.closing_title(release, release.find("• eCommerce")) == ""
     # Two figures is a table row, not a page number.
     row = text.replace("Zentra Overseas - quarterly", "Zentra Overseas 12 14 quarterly")
     assert clauses.closing_title(row, row.find("• eCommerce")) == ""

@@ -694,11 +694,21 @@ def closing_title(full_text: str, pos: int) -> str:
     start = full_text.rfind("\n", 0, pos) + 1
     if not any(ch in _BULLETS for ch in full_text[start : pos + 1]):
         return ""
+    first = min(i for i in range(start, pos + 1) if full_text[i] in _BULLETS)
+    if _TABLE_ROW.search(full_text[start:first]):
+        # A table's row before the bullets is a release's page, whose text
+        # can close on the next section's heading ("... • eCommerce sales
+        # grew 22%. Walmart International"); a slide states its figures in
+        # words ("Gross profit $7.8 billion, +12.3%").
+        return ""
     end = full_text.find("\n", pos)
     rest = full_text[pos : end if end >= 0 else len(full_text)]
     closing = re.search(r"[.!?]\s+([^.!?\n•]+?)\s*$", rest)
     return _slide_title(closing.group(1)) if closing else ""
 
+
+#: Two of a table row's cells side by side: "$100.1 $95.2", "5.7% NP".
+_TABLE_ROW = re.compile(rf"(?:^|\s){_CELL_END}\s+{_CELL_END}(?=\s|$)")
 
 #: A page number a PDF prints beside a slide's title: "... highlights 16 Sales".
 _PAGE_NUMBER = re.compile(r"(?<!\S)\d{1,3}(?!\S)")
@@ -2631,6 +2641,17 @@ def _last_at(words: list[str], name: list[str]) -> int:
     return ends[-1] if ends else -1
 
 
+def _mentions(text: str, name: str) -> list[tuple[int, int]]:
+    """Where ``text`` names ``name``, word for word, with any space between
+    the words and either apostrophe."""
+    plain = text.replace("’", "'")
+    parts = re.findall(r"[A-Za-z0-9&]+", name.replace("’", "'"))
+    if not parts:
+        return []
+    pattern = r"(?<![A-Za-z0-9&])" + r"\W+".join(map(re.escape, parts))
+    return [m.span() for m in re.finditer(pattern + r"(?![A-Za-z0-9&])", plain, re.I)]
+
+
 def named_before(
     full_text: str, quote: str, proposal: llm.Proposal, lines: Sequence[str] = ()
 ) -> bool:
@@ -2640,40 +2661,63 @@ def named_before(
     the third consecutive year Sam's Club has been recognized. Membership and
     other income remains a bright spot, growing 10.5 percent. Membership
     income by itself grew 10.9 percent." Nothing after the name may name
-    another of the company's lines or call itself total, consolidated or the
-    company's.
+    another of the company's lines, call itself total, consolidated or the
+    company's, or head a section of its own ("Guidance"). A mention inside
+    another line's name is none: "U.S." in "Sam's Club U.S." does not name
+    Walmart U.S.
     """
     pos = full_text.find(quote)
     if pos < 0:
         return False
-    names = [n for n in (_words(m) for m in proposal.names()) if n]
-    headings = (
-        setting(full_text, quote).heading,
-        line_title(full_text, pos),
-        closing_title(full_text, pos),
-    )
-    if any(
-        _last_at(_words(h), n) >= 0 for h in headings for n in names
-    ) and not llm.segment_heading(full_text, quote, [(proposal.axis, proposal.member)]):
+    own = [m for m in proposal.names() if _words(m)]
+    if not own:
+        return False
+    headings = [
+        h
+        for h in (
+            setting(full_text, quote).heading,
+            llm.heading_before(full_text, pos),
+            line_title(full_text, pos),
+            closing_title(full_text, pos),
+        )
+        if h
+    ]
+    if any(_mentions(h, n) for h in headings for n in own) and not llm.segment_heading(
+        full_text, quote, [(proposal.axis, proposal.member)]
+    ):
         # A heading that mentions the segment and is not its own says whose
         # the sentence is: "Bodega and Sam's Club" heads Walmex's formats,
         # "Walmart International - key market highlights Canada" one market.
         return False
-    before = full_text[max(0, pos - NAMED_BEFORE_REACH) : pos]
-    words = _words(before)
-    at = max((_last_at(words, n) for n in names), default=-1)
-    if at < 0:
+    start = max(0, pos - NAMED_BEFORE_REACH)
+    before = full_text[start:pos]
+    own_words = [_words(n) for n in own]
+
+    def is_own(line: str) -> bool:
+        # The segment itself, or a shorter name of it: "Sam's Club" beside
+        # "Sam's Club U.S.". A line that only ends in its words ("Sam's
+        # Club U.S." beside "U.S.") is another.
+        w = _words(line)
+        return any(w == o or _last_at(o, w) >= 0 or o == w[: len(o)] for o in own_words)
+
+    others = [line for line in lines if _words(line) and not is_own(line)]
+    inside = [span for line in others for span in _mentions(before, line)]
+    named = [
+        end
+        for n in own
+        for begin, end in _mentions(before, n)
+        if not any(a <= begin and end <= b for a, b in inside)
+    ]
+    if not named:
         return False
-    own = {" ".join(n) for n in names}
-    rest = words[at:]
-    for line in lines:
-        name = _words(line)
-        joined = " ".join(name)
-        if not name or any(joined in o or o in joined for o in own):
-            continue
-        if _last_at(rest, name) >= 0:
-            return False
-    return not (COMPANY_WIDE.search(" ".join(rest)) or COMPANY_WIDE.search(quote))
+    at = max(named)
+    rest = before[at:]
+    if any(a >= at for a, _ in inside):
+        return False
+    if any(rest.rfind(h) >= 0 for h in headings):
+        # A heading between the name and the sentence opens another section.
+        return False
+    return not (COMPANY_WIDE.search(rest) or COMPANY_WIDE.search(quote))
 
 
 def segment_unnamed(

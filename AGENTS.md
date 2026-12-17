@@ -2054,8 +2054,10 @@ never a paragraph's setting, where a release's title would take its
 place. A PDF's copy prints the page number in the title ("Sam's Club -
 quarterly financial highlights 16 Sales"), which is dropped, and pypdf can
 put the title last on the page, after the bullets it heads, which is read
-there too (`closing_title`); a table's caption ("US$ in millions") is
-no title. A slide of one market's figures under the segment ("Walmart
+there too (`closing_title`), except on a line whose bullets follow a
+table's row ("Net sales $100.1 $95.2 5.1%"), a release's page, where the
+closing words are the next section's heading; a table's caption ("US$ in
+millions") is no title. A slide of one market's figures under the segment ("Walmart
 International - key market highlights Canada") is not the segment's: a
 heading that says market after the segment's name heads no segment, while
 a segment named for markets ("Market Intelligence") keeps its own. In
@@ -2099,10 +2101,15 @@ A call names a segment once and goes on without it ("This is the third
 consecutive year Sam's Club has been recognized. ... Membership income by
 itself grew 10.9 percent"), so a segment named in the 1,200 characters
 before the sentence names it too, for both checks, where nothing after
-the name names another of the company's lines or says total,
-consolidated, company or overall, and no heading over the sentence
-mentions the segment without being its own ("Bodega and Sam's Club",
-Walmex's formats; `named_before` in [clauses.py](filings/kpis/clauses.py)).
+the name names another of the company's lines, says total,
+consolidated, company or overall, or heads a section of its own
+("Guidance"), and no heading over the sentence mentions the segment
+without being its own ("Bodega and Sam's Club", Walmex's formats;
+`named_before` in [clauses.py](filings/kpis/clauses.py)). A mention
+inside another line's name is none: "U.S." in "Sam's Club U.S." names
+no Walmart U.S., and a short name another segment's name holds is no
+name of that segment at all (`with_member_names` in
+[proposals.py](filings/kpis/proposals.py)).
 It only keeps what the model filed on the segment. Showing the model such
 a sentence under the segment's name, so that it files it there, was
 measured and not kept: dev fell from 1,437 to 1,433 right facts (2 wrong
