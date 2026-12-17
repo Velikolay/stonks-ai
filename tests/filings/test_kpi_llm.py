@@ -2285,6 +2285,42 @@ def test_a_segment_sentence_stays_a_candidate_for_a_kpi_a_table_prints():
     assert llm.snippets(text, [spec], covered) == []
 
 
+def test_a_segments_name_over_a_run_of_bullets_is_the_sentences_section():
+    # PDF text: no line for the heading. The model is shown the segment's
+    # name over the bullets; a heading that names no segment is not shown.
+    spec = llm.KpiSpec(
+        "ecommerce_sales_growth",
+        "eCommerce Sales Growth",
+        "percent",
+        "rate",
+        pattern=r"e-?commerce",
+    )
+    segments = (("Product", "Zentra Overseas"),)
+    text = (
+        "Operating income (cc)1 $1.3 $1.2 $0.1 5.7% Zentra Overseas • Growth in "
+        "net sales across markets • eCommerce sales up 19%, led by pickup"
+    )
+    shown = {
+        s.text: s.section for s in llm.snippets(text, [spec], frozenset(), segments)
+    }
+    assert shown["• eCommerce sales up 19%, led by pickup"] == "Zentra Overseas"
+    other = text.replace("Zentra Overseas", "Highlights")
+    shown = {
+        s.text: s.section for s in llm.snippets(other, [spec], frozenset(), segments)
+    }
+    assert shown["• eCommerce sales up 19%, led by pickup"] == ""
+    # A heading that only mentions a segment is not that segment's.
+    other = text.replace("Zentra Overseas", "Bodega and Zentra Overseas")
+    shown = {
+        s.text: s.section for s in llm.snippets(other, [spec], frozenset(), segments)
+    }
+    assert shown["• eCommerce sales up 19%, led by pickup"] == ""
+    # Without segments nothing is looked up.
+    assert (
+        llm.segment_heading(text, "• eCommerce sales up 19%, led by pickup", ()) == ""
+    )
+
+
 def test_names_segment_matches_whole_words_and_either_apostrophe():
     segments = (("Business Segment", "Sam's Club"), ("Business Segment", "MA"))
     assert llm.names_segment("Sam’s Club comp sales grew 6.2%", segments)

@@ -541,9 +541,31 @@ _ABBREVIATION_END = re.compile(r"(?:\b[A-Z]\.){2,}$|\b(?:Inc|Corp|Co|Ltd)\.$")
 
 def _own_short_line(seg: str, heading: str) -> bool:
     """The heading is a short line of its own: "Sam's Club U.S." between a
-    segment's table and its bullets, which no title is."""
-    before = seg[: len(seg) - len(heading)]
-    return len(heading.split()) <= 4 and before.rstrip(" \t").endswith("\n")
+    segment's table and its bullets, which no title is. A PDF's text runs
+    the table, the name and the bullets into one line, so a short name
+    right after a table's last figure is one too: "... Operating income
+    (cc)1 $1.3 $1.2 $0.1 5.7% Walmart International • Growth in net sales"
+    (Walmart's releases as PDFs)."""
+    before = seg[: len(seg) - len(heading)].rstrip(" \t")
+    if len(heading.split()) > 4:
+        return False
+    if before.endswith("\n"):
+        return True
+    return bool(_TABLE_END.search(before)) and not _DATE_END.search(before)
+
+
+#: A table row's last cells: two figures or marks at least, "$0.1 5.7%",
+#: "(0.3%) NP". One figure is a title's: "... Authorizes New $5.0 Billion
+#: Share Repurchase Program", "... Fiscal Year 2026 Financial Results".
+_CELL_END = r"(?:[$(]*\d[\d.,]*%?\)?|NP|NM|n/?m)"
+_TABLE_END = re.compile(rf"(?:^|\s){_CELL_END}\s+{_CELL_END}$")
+#: A date's day and year, which read as two cells: "... for the Quarter
+#: Ended December 31, 2025 Financial Highlights" is a title's.
+_DATE_END = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s+\d{1,2},?\s+(?:19|20)\d\d$",
+    re.I,
+)
 
 
 def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:

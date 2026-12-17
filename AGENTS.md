@@ -1996,7 +1996,17 @@ one of the list, exactly. A figure under a listed segment's heading or
 naming one is that segment's (Walmart U.S. comparable sales, Uber's
 Mobility gross bookings) and is stored on `kpi_prose_facts.axis/member`,
 the statements' own member labels, so prose and table splits share a
-series. A KPI member that is a statement member's label as filed, which
+series. A PDF's text runs a segment's table, its name and its bullets into
+one line ("... $0.1 5.7% Walmart International • eCommerce sales up 19%"),
+so a name of at most four words right after two figures of a table row is
+the heading over the bullets that follow (`_own_short_line` in
+[clauses.py](filings/kpis/clauses.py)); one figure is a title's ("New $5.0
+Billion Share Repurchase Program"). The model is shown such a heading as
+the sentence's section where it starts with a listed segment's name
+(`segment_heading` in [llm.py](filings/kpis/llm.py)): "Bodega and Sam's
+Club", Walmex's formats, is not Sam's Club's. A deck whose slide title runs
+into its bullets in lower case ("Walmart International net sales •") is
+not read so. A KPI member that is a statement member's label as filed, which
 a dimension override renamed, reads under the statements' name, where that
 label names one member on the axis and is no member's name there
 ([members.py](filings/kpis/stages/members.py), from the published

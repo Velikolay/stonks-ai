@@ -926,6 +926,36 @@ def names_segment(text: str, segments: Sequence["Segment"]) -> bool:
     )
 
 
+def segment_heading(text: str, sentence: str, segments: Sequence["Segment"]) -> str:
+    """The heading over the run of bullets a sentence is one of, where it
+    names one of the company's segments, or "".
+
+    A PDF's text has no line for a heading to sit on: "... 5.7% Walmart
+    International • Growth in net sales (cc) ... • eCommerce sales up 19%".
+    The checks find the heading over such a run
+    (:func:`~filings.kpis.clauses.setting`), and the model is shown the one
+    that names a segment, so it files the bullet's plain figures under it.
+    Any other heading it finds is left out of the prompt, which then reads as
+    before for every sentence that sits under no segment.
+    """
+    if not segments:
+        return ""
+    # clauses imports this module; by the time a document is read both are
+    # loaded.
+    from . import clauses
+
+    heading = clauses.setting(text, sentence).heading
+    # The heading is the segment's own: "Sam’s Club U.S.", not "Bodega and
+    # Sam’s Club", Walmex's formats in Mexico under Walmart International.
+    plain = heading.replace("’", "'").casefold()
+    own = any(
+        member
+        and re.match(rf"{re.escape(member.replace('’', "'").casefold())}(?!\w)", plain)
+        for _, member in segments
+    )
+    return heading if own else ""
+
+
 def snippets(
     text: str,
     kpis: Sequence[KpiSpec],
@@ -994,7 +1024,7 @@ def snippets(
                 not is_prose(body) or is_heading(body) or is_table_row(body)
             ):
                 continue
-            heading = heading_before(text, a)
+            heading = heading_before(text, a) or segment_heading(text, body, segments)
             ahead = (
                 listed
                 or bool(_FORWARD.search(body))

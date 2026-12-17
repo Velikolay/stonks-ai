@@ -615,6 +615,33 @@ def test_a_bullet_under_a_year_heading_is_the_years():
     assert year_as_quarter(fact, REVENUE) is None
 
 
+def test_a_short_name_after_a_tables_last_figure_is_a_heading():
+    from filings.kpis.clauses import setting
+
+    # A PDF's text runs the segment's table, its name and its bullets into
+    # one line: past the first bullet, the name is still the heading.
+    text = (
+        "Operating income $1.4 $1.2 $0.2 16.6% Operating income (cc)1 $1.3 $1.2 "
+        "$0.1 5.7% Zentra Overseas • Growth in net sales (cc) across markets "
+        "◦ Transaction counts up • eCommerce sales up 19%, led by pickup"
+    )
+    assert setting(text, "• eCommerce sales up 19%, led by pickup").heading == (
+        "Zentra Overseas"
+    )
+    # After a year, a date or a single figure it is a title's tail.
+    for title in (
+        "Zentra Reports Results for the Quarter Ended December 31, 2025 Financial "
+        "Highlights •Revenue of $29.6 billion, up 8 percent •GAAP operating "
+        "income of $16.0 billion",
+        "Zentra Reports Q3 2026 Results •Revenue of $29.6 billion, up 8 percent "
+        "•GAAP operating income of $16.0 billion",
+        "Zentra Reports Fourth Quarter Results and Authorizes New $5.0 Billion "
+        "Share Repurchase Program •Revenue of $29.6 billion, up 8 percent "
+        "•GAAP operating income of $16.0 billion",
+    ):
+        assert setting(title, "•GAAP operating income of $16.0 billion").heading == ""
+
+
 def test_past_a_run_of_bullets_a_title_is_not_a_heading():
     from filings.kpis.clauses import setting
 

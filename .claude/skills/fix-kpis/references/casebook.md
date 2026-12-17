@@ -117,6 +117,15 @@ most of them.
 | A deck's outlook value given to the label after it (Moody's 2015-2017: "» Operating Margin • Approximately 43% » Adjusted Operating Margin • Approximately 46%"; issue 97) | The deck prints each value before the next label, and the model pairs a figure with the label that follows | Rejected `another kpi`. Open |
 | Cumulative buybacks since the listing filed as the quarter's (Moody's "Since becoming a public company in September 2000 and through June 30, 2004 ... $1.1 billion"; issue 98) | The span "since" opens is not read as a period | Rejected `period`. Open |
 
+From the Walmart re-run of 2026-12-16, after the PDF segment-heading fix
+(192 facts, 22 rejected; issues 100-102):
+
+| Symptom | Cause | Fix |
+| --- | --- | --- |
+| A Walmex bullet filed on Sam's Club (decks FY27 Q2 and Q3: "In Mexico, comp sales grew 1.6%, led by Sam's Club • eCommerce growth of 16.2%", where the release gives Sam's Club 30%; issue 101) | Sam's Club is also a Walmex format, named in the bullet before; the Walmex slide title does not reach the sentence | Rejected `part`. Open |
+| A full-year highlight filed as Q4 ("Full-year highlights … Walmart U.S. eCommerce sales grew 12% and 23% on a two-year stack", FY22 and FY23 HTML releases; issue 102) | The "Full-year highlights" heading is not read as the period; the PDF copies of the same releases got the year | Rejected `period`. Open |
+| A segment slide's bullet still filed on the company (decks: "Sam's Club - quarterly financial highlights Sales • eCommerce sales increased approximately 28%", "31% growth in Walmart Connect advertising"; issue 100) | The lower-case slide title runs into the bullets; the PDF heading rule reads only a short name after a table's figures | Rejected `part`. Open, as issues 37-38 |
+
 ## Segment figures from prose (2026-12-07)
 
 The model tier now proposes a segment's figure on the statements' member
