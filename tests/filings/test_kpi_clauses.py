@@ -628,8 +628,11 @@ def test_a_short_name_after_a_tables_last_figure_is_a_heading():
     assert setting(text, "• eCommerce sales up 19%, led by pickup").heading == (
         "Zentra Overseas"
     )
-    # After a year or a single figure it is a title's tail, as before.
+    # After a year, a date or a single figure it is a title's tail.
     for title in (
+        "Zentra Reports Results for the Quarter Ended December 31, 2025 Financial "
+        "Highlights •Revenue of $29.6 billion, up 8 percent •GAAP operating "
+        "income of $16.0 billion",
         "Zentra Reports Q3 2026 Results •Revenue of $29.6 billion, up 8 percent "
         "•GAAP operating income of $16.0 billion",
         "Zentra Reports Fourth Quarter Results and Authorizes New $5.0 Billion "
