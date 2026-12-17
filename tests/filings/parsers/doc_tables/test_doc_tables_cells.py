@@ -6,6 +6,7 @@ from datetime import date
 from decimal import Decimal
 
 from filings.parsers.doc_tables import document_cells, grid_cells, html_grids
+from filings.parsers.doc_tables.cells import is_span_line
 
 MILLION = Decimal(1_000_000)
 THOUSAND = Decimal(1_000)
@@ -830,3 +831,170 @@ def test_an_unbracketed_scale_line_above_the_figures_scales_the_table():
     assert _cell(cells, "Net income").scale == MILLION
     eps = _cell(cells, "Diluted earnings per share")
     assert (eps.unit, eps.scale) == ("per_share", 1)
+
+
+def test_a_name_in_the_corner_cell_joins_the_title():
+    """Two segment tables under one heading, each named only in its corner
+    ("U.S." beside a logo); one with no corner keeps the heading alone."""
+    html = """
+    <p style="font-weight:bold">Segment results</p>
+    <table><tr><td>U.S.</td><td>Q1 FY20</td><td>Q1 FY19</td></tr>
+    <tr><td>Comp sales</td><td>3.4%</td><td>2.1%</td></tr></table>
+    <p>Footnote</p>
+    <table><tr><td></td><td>Q1 FY20</td><td>Q1 FY19</td></tr>
+    <tr><td>Comp sales</td><td>0.3%</td><td>3.8%</td></tr></table>"""
+    titles = {c.table_title for c in _cells(html) if c.value == Decimal("3.4")}
+    assert titles == {"Segment results > U.S."}
+    titles = {c.table_title for c in _cells(html) if c.value == Decimal("0.3")}
+    assert titles == {"Segment results"}
+
+
+def test_a_corner_that_states_the_scale_or_the_period_is_not_a_name():
+    for corner in (
+        "(in millions)",
+        "Three Months Ended",
+        "Amounts in millions",
+        "Unaudited",
+        "ADVANCED MICRO DEVICES, INC.",
+    ):
+        html = f"""
+        <p style="font-weight:bold">Revenue</p>
+        <table><tr><td>{corner}</td><td>2026</td><td>2025</td></tr>
+        <tr><td>Cloud</td><td>50</td><td>40</td></tr></table>"""
+        assert {c.table_title for c in _cells(html)} == {"Revenue"}, corner
+
+
+def test_a_header_set_a_cell_too_far_right_moves_back_over_its_figures():
+    """Walmart's Q3 FY23 U.S. table: an empty cell after the name pushes
+    every header right, so the quarter's header stood over last year."""
+    html = """
+    <table>
+    <tr><td colspan="6">U.S.</td><td colspan="3"></td><td colspan="3">Q3 FY23</td>
+        <td colspan="3">Q3 FY22</td><td colspan="6">Change</td></tr>
+    <tr><td colspan="6">Net sales</td><td colspan="3">$104.8</td><td colspan="3">$96.6</td>
+        <td colspan="3">$8.2</td><td colspan="3">8.5%</td></tr>
+    <tr><td colspan="6">Transactions</td><td colspan="3">2.1%</td><td colspan="3">5.7%</td>
+        <td colspan="3">NP</td><td colspan="3">NP</td></tr>
+    </table>"""
+    cell = _cell(_cells(html), "Transactions", header="Q3 FY23")
+    assert cell.value == Decimal("2.1")
+
+
+def test_rows_set_a_cell_left_move_under_headers_and_a_placed_row_stays():
+    """Walmart's Q4 FY23 U.S. table: two groups, the rate rows a cell left of
+    their headers, operating income under its own, a "flat" cell."""
+    html = """
+    <table>
+    <tr><td colspan="6">U.S.</td><td colspan="3"></td><td colspan="3">Q4 FY23</td>
+        <td colspan="3">Q4 FY22</td><td colspan="6">Change</td><td colspan="3"></td>
+        <td colspan="3">FY23</td><td colspan="3">FY22</td><td colspan="6">Change</td></tr>
+    <tr><td colspan="6">Comp sales</td><td colspan="3">8.3%</td><td colspan="3">5.6%</td>
+        <td colspan="3">NP</td><td colspan="3">NP</td><td colspan="3"></td>
+        <td colspan="3">6.6%</td><td colspan="3">6.4%</td><td colspan="3">NP</td>
+        <td colspan="3">NP</td></tr>
+    <tr><td colspan="6">Transactions</td><td colspan="3">flat</td><td colspan="3">3.1%</td>
+        <td colspan="3">NP</td><td colspan="3">NP</td><td colspan="3"></td>
+        <td colspan="3">NP</td><td colspan="3">NP</td><td colspan="3">NP</td>
+        <td colspan="3">NP</td></tr>
+    <tr><td colspan="6">Operating income</td><td colspan="3"></td><td colspan="3">$5.4</td>
+        <td colspan="3">$5.2</td><td colspan="3">$0.2</td><td colspan="3">3.8%</td>
+        <td colspan="3"></td><td colspan="3">$20.6</td><td colspan="3">$21.6</td>
+        <td colspan="3">-$1.0</td><td colspan="3">-4.5%</td></tr>
+    </table>"""
+    values = {(c.row_label, c.column_header): c.value for c in _cells(html)}
+    assert values["Comp sales", "Q4 FY23"] == Decimal("8.3")
+    assert values["Comp sales", "FY23"] == Decimal("6.6")
+    assert values["Transactions", "Q4 FY22"] == Decimal("3.1")
+    assert values["Operating income", "Q4 FY23"] == Decimal("5.4")
+    assert values["Operating income", "FY22"] == Decimal("21.6")
+
+
+def test_a_header_over_an_unlabelled_first_column_stays_where_it_is():
+    """An empty header cell over a column some row leaves blank is no shift."""
+    html = """
+    <table>
+    <tr><td colspan="2">Item</td><td></td><td>2026</td><td>2025</td></tr>
+    <tr><td colspan="2">Revenue</td><td></td><td>5</td><td>4</td></tr>
+    <tr><td colspan="2">Cost</td><td>1</td><td>3</td><td>2</td></tr>
+    </table>"""
+    assert _cell(_cells(html), "Revenue", header="2026").value == Decimal(5)
+
+
+def test_a_span_line_over_bare_years_dates_its_block():
+    """Walmart's adjusted operating income reconciliation: a three-month and
+    a nine-month block stacked in one table, each opened by a span line and
+    a section name over bare years ("Three Months Ended October 31," |
+    "Consolidated" | "2023 | 2022")."""
+    html = """
+    <table>
+    <tr><td>Three Months Ended October 31,</td><td></td><td></td></tr>
+    <tr><td>Consolidated</td><td></td><td></td></tr>
+    <tr><td></td><td>2023</td><td>2022</td></tr>
+    <tr><td>Operating income, as reported</td><td>$6,202</td><td>$1,814</td></tr>
+    <tr><td>Nine Months Ended October 31,</td><td></td><td></td></tr>
+    <tr><td>Consolidated</td><td></td><td></td></tr>
+    <tr><td></td><td>2023</td><td>2022</td></tr>
+    <tr><td>Operating income, as reported</td><td>$19,851</td><td>$14,013</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Operating income, as reported"]
+    placed = {(c.value, c.period_end, c.period_months) for c in cells}
+    assert (Decimal("6202"), date(2023, 10, 31), 3) in placed
+    assert (Decimal("1814"), date(2022, 10, 31), 3) in placed
+    assert (Decimal("19851"), date(2023, 10, 31), 9) in placed
+    assert (Decimal("14013"), date(2022, 10, 31), 9) in placed
+    # The section name between the span line and the years heads the columns.
+    headers = {c.column_header for c in cells}
+    assert "Three Months Ended October 31 | Consolidated | 2023" in headers
+    assert "Nine Months Ended October 31 | Consolidated | 2023" in headers
+
+
+def test_a_span_line_with_no_header_after_it_keeps_the_rows_sections():
+    """A span line that rows of figures follow, with no header, heads no
+    block: the sections under it stay the rows' own."""
+    html = """
+    <table>
+    <tr><td></td><td>2023</td><td>2022</td></tr>
+    <tr><td>Three Months Ended October 31, 2023 compared</td><td></td><td></td></tr>
+    <tr><td>Revenue:</td><td></td><td></td></tr>
+    <tr><td>Product</td><td>$100</td><td>$90</td></tr>
+    <tr><td>Costs:</td><td></td><td></td></tr>
+    <tr><td>Product</td><td>$60</td><td>$55</td></tr>
+    </table>"""
+    paths = {c.value: c.row_path for c in _cells(html) if c.row_label == "Product"}
+    assert "Revenue" in paths[Decimal("100")]
+    assert "Costs" in paths[Decimal("60")]
+
+
+def test_a_span_line_that_is_a_sentence_opens_no_block():
+    assert not is_span_line(
+        "Operating income for the three months ended October 31, 2023 rose "
+        "because of higher gross profit rates across every segment"
+    )
+    assert is_span_line("Nine Months Ended October 31,")
+
+
+def test_a_change_after_two_fiscal_labels_a_year_apart_is_the_later_ones():
+    """Walmart's "Key results": no dates, a $ and a % change after each pair."""
+    html = """
+    <table>
+    <tr><td></td><td>Q4 FY20</td><td>Q4 FY19</td><td>Change</td><td>Change</td>
+        <td>FY20</td><td>FY19</td><td>Change</td><td>Change</td></tr>
+    <tr><td>Revenue (constant currency)</td><td>$141.7</td><td>$138.8</td>
+        <td>$2.9</td><td>2.1%</td><td>$528.1</td><td>$514.4</td><td>$13.7</td>
+        <td>2.7%</td></tr>
+    </table>"""
+    yoy = {
+        (c.value, c.fiscal_label)
+        for c in _cells(html)
+        if c.column_kind == "yoy" and c.unit == "percent"
+    }
+    assert yoy == {(Decimal("2.1"), "Q4 2020"), (Decimal("2.7"), "FY 2020")}
+
+
+def test_a_change_after_two_unrelated_fiscal_labels_stays_a_change():
+    html = """
+    <table>
+    <tr><td></td><td>Q4 FY20</td><td>Q3 FY20</td><td>Change</td></tr>
+    <tr><td>Revenue</td><td>$141.7</td><td>$135.0</td><td>5.0%</td></tr>
+    </table>"""
+    assert {c.column_kind for c in _cells(html) if c.unit == "percent"} == {"change"}

@@ -2,6 +2,7 @@
 
 import json
 from datetime import date
+from typing import cast
 
 from filings.documents import classify, edgar, ir, mdna
 from filings.documents.edgar import (
@@ -627,6 +628,45 @@ def test_a_20f_operating_review_is_its_mdna():
     assert b"DIRECTORS" not in section
 
 
+def test_an_item_7_that_refers_to_exhibit_13_is_read_from_the_annual_report():
+    item7 = b"""<html><body>
+    <p>ITEM 7.</p><p>MANAGEMENT'S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION
+    AND RESULTS OF OPERATIONS</p>
+    <p>The information required by this item is incorporated by reference to
+    all information under the caption "Management's Discussion and Analysis of
+    Financial Condition and Results of Operations" included in our Annual Report
+    to Shareholders. Such information is included in Exhibit 13 to this Annual
+    Report on Form 10-K.</p>
+    <p>ITEM 7A. QUANTITATIVE AND QUALITATIVE DISCLOSURES ABOUT MARKET RISK</p>
+    </body></html>"""
+    section = mdna.section_html(item7, "10-K")
+    assert section is not None and mdna.by_reference(section)
+    annual = b"""<html><body>
+    <p>Five-Year Financial Summary</p><p>Net sales $473 billion</p>
+    <p>Management's Discussion and Analysis of Financial Condition and Results
+    of Operations</p>
+    <p>Unit counts at period end were 10,942.</p><p>Net sales rose 1.6%.</p>
+    <p>Consolidated Statements of Income</p><p>Net sales 473,076</p>
+    </body></html>"""
+    numbered = annual.replace(
+        b"<p>Management's Discussion", b"<p>Item 2. Management's Discussion"
+    )
+    assert b"Unit counts" in cast(bytes, mdna.section_html(numbered, "EX-13"))
+    found = mdna.section_html(annual, "EX-13")
+    assert found is not None and b"Unit counts at period end" in found
+    assert b"Five-Year" not in found and b"473,076" not in found
+    assert not mdna.by_reference(found)
+    for words in (
+        b"Such information is included in an exhibit to this Annual Report",
+        b"Incorporated herein by reference from Exhibit (13), from the 2009",
+    ):
+        older = item7.replace(b"Such information is included in Exhibit 13", words)
+        older = older.replace(
+            b"incorporated by reference", b"incorporated herein by reference"
+        )
+        assert mdna.by_reference(cast(bytes, mdna.section_html(older, "10-K")))
+
+
 def test_a_page_of_figures_is_not_image_only_whatever_its_icons():
     icons = b'<img src="i.svg">' * 9
     table = b"<table>" + b"<tr><td>Azure</td><td>39%</td></tr>" * 40 + b"</table>"
@@ -729,3 +769,15 @@ def test_html_text_period_columns_headed_with_a_comma_and_a_lone_table():
         b"<td><p>Revenue grew strongly again here</p></td></tr></table>"
     )
     assert "Revenue grew strongly again here" in html_text(lone)
+
+
+def test_a_cache_busting_folder_is_not_part_of_an_ir_documents_url():
+    old = (
+        "https://stock.walmart.com/_assets/_ad811fbebaa93c5abb0a97787add62e4/"
+        "walmart/db/938/9996/earnings_release/Earnings+Release+%28FY27+Q2%29.pdf"
+    )
+    new = old.replace("ad811fbebaa93c5abb0a97787add62e4", "0f0e7d1c182b0216433ae2d92f")
+    assert ir.stored_url(old) == ir.stored_url(new)
+    assert ir.stored_url(old).startswith("https://stock.walmart.com/_assets/walmart/")
+    plain = "https://investors.example.com/files/q3-2026-letter.pdf"
+    assert ir.stored_url(plain) == plain

@@ -782,6 +782,58 @@ def test_a_segment_s_other_name_in_the_subject_names_the_segment():
     assert verify.objection(answer, named, growth) is None
 
 
+def test_the_segments_longest_name_in_the_subject_names_it():
+    from dataclasses import replace
+
+    growth = llm.KpiSpec(
+        "membership_fee_revenue_growth",
+        "Membership Fee Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"membership (fee )?(revenue|income)",
+    )
+    quote = "• Membership fee revenue grew 6.1%, reflecting steady growth"
+    fact = replace(
+        _fact(quote, "6.1", "units"),
+        kpi="membership_fee_revenue_growth",
+        axis="Product",
+        member="Sam's Club",
+        # As the statements label it, with a non-breaking space.
+        member_names=("Sam's\xa0Club", "Sam's\xa0Club U.S."),
+    )
+    answer = _answer(subject="membership fee revenue growth of Sam's Club U.S.")
+    assert verify.objection(answer, fact, growth) is None
+    # Without that name, "U.S." is left over and read as a region.
+    bare = replace(fact, member_names=())
+    assert verify.objection(answer, bare, growth)
+
+
+def test_a_segments_heading_names_the_segment_the_subject_leaves_out():
+    from dataclasses import replace
+
+    growth = llm.KpiSpec(
+        "membership_fee_revenue_growth",
+        "Membership Fee Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"membership (fee )?(revenue|income)",
+    )
+    fact = replace(
+        _fact("• Membership fee revenue grew 6% driven by member counts", "6", "units"),
+        kpi="membership_fee_revenue_growth",
+        axis="Product",
+        member="Sam's Club",
+    )
+    answer = _answer(subject="membership fee revenue growth")
+    assert verify.objection(answer, fact, growth).startswith("not Sam's Club")
+    assert verify.objection(answer, fact, growth, heading="Sam’s Club U.S.") is None
+    # Another segment's heading, or a subject that says it is the whole
+    # company's, names it no more.
+    assert verify.objection(answer, fact, growth, heading="Walmart International")
+    whole = _answer(subject="global membership fee revenue growth")
+    assert verify.objection(whole, fact, growth, heading="Sam’s Club U.S.")
+
+
 def test_a_kpi_named_after_its_segment_keeps_the_segments_name_in_the_subject():
     from dataclasses import replace
 

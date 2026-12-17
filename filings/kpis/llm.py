@@ -341,6 +341,9 @@ _COLUMN_HEADER = re.compile(
 _HEADING_WORD = re.compile(r"[A-Za-z][\w&’'-]*")
 
 
+_INITIALISM_END = re.compile(r"(?<![\w.])(?:[A-Z]\.){2,}$")
+
+
 def is_heading(line: str) -> bool:
     """A line that names a section: short, no full stop, its words capitalized.
 
@@ -350,6 +353,9 @@ def is_heading(line: str) -> bool:
     ends on a stop or has its small words in lower case.
     """
     line = line.strip()
+    # "Sam’s Club U.S.": the stop of an initialism ends no sentence.
+    if _INITIALISM_END.search(line):
+        line = line[:-1]
     if not line or len(line) > 140 or line[-1] in ".,;!?&":
         return False
     if line[0] in _BULLETS or line[0] in "&(%$-–—":
@@ -944,16 +950,28 @@ def segment_heading(text: str, sentence: str, segments: Sequence["Segment"]) -> 
     # loaded.
     from . import clauses
 
-    heading = clauses.setting(text, sentence).heading
-    # The heading is the segment's own: "Sam’s Club U.S.", not "Bodega and
-    # Sam’s Club", Walmex's formats in Mexico under Walmart International.
-    plain = heading.replace("’", "'").casefold()
-    own = any(
-        member
-        and re.match(rf"{re.escape(member.replace('’', "'").casefold())}(?!\w)", plain)
-        for _, member in segments
-    )
-    return heading if own else ""
+    # A slide read as HTML is one line, its title before its bullets: "Sam's
+    # Club - quarterly financial highlights Sales • ... • eCommerce sales
+    # increased approximately 28%" (Walmart's decks to FY2021), where the
+    # heading the checks find is the last words before a bullet ("Sales").
+    pos = text.find(sentence)
+    for heading in (
+        clauses.setting(text, sentence).heading,
+        clauses.line_title(text, pos) if pos >= 0 else "",
+    ):
+        # The heading is the segment's own: "Sam’s Club U.S.", not "Bodega
+        # and Sam’s Club", Walmex's formats in Mexico under Walmart
+        # International.
+        plain = heading.replace("’", "'").casefold()
+        if heading and any(
+            member
+            and re.match(
+                rf"{re.escape(member.replace('’', "'").casefold())}(?!\w)", plain
+            )
+            for _, member in segments
+        ):
+            return heading
+    return ""
 
 
 def snippets(

@@ -35,3 +35,27 @@ def segment_names(names: Iterable[str], company: str) -> tuple[str, ...]:
     company."""
     own = set(words(company))
     return tuple(n for n in names if not set(words(n)) <= own)
+
+
+def without_company(name: str, company: str) -> str:
+    """``name`` without the company's words, where it holds them and
+    something else: "Walmart International" is "International" for Walmart,
+    "Walmart U.S." is "U.S."; "" otherwise.
+
+    The rest must have a word of two letters or more, or be an initialism
+    ("U.S."), so a name is never cut to a stray letter.
+    """
+    own = set(words(company))
+    if not own or not set(words(name)) & own:
+        return ""
+    rest = name
+    for word in own:
+        rest = re.sub(
+            rf"(?<![\w']){re.escape(word)}(?:['’]s)?(?![\w'])", " ", rest, flags=re.I
+        )
+    rest = " ".join(rest.split()).strip(" -&,")
+    if rest.casefold() == name.casefold():
+        return ""
+    long_word = any(len(w) > 1 for w in words(rest))
+    initialism = re.fullmatch(r"(?:[A-Z]\.){2,}", rest) is not None
+    return rest if long_word or initialism else ""

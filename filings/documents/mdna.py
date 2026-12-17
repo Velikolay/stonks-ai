@@ -12,6 +12,13 @@ only the section is stored: from its heading to the next item's heading
 (Item 3 or 4 of a 10-Q, Item 7A or 8 of a 10-K, Item 6 of a 20-F). The table
 of contents names the same headings, so the heading followed by the longest
 section wins.
+
+A 10-K whose Item 7 only refers to the annual report filed as its Exhibit
+13 ("The information required by this item is incorporated by reference
+to ... Such information is included in Exhibit 13", Walmart's 10-Ks to
+fiscal 2017) has its MD&A read from that exhibit, from the section's
+heading to the financial statements or the auditor's report
+(:func:`by_reference`).
 """
 
 from __future__ import annotations
@@ -57,7 +64,34 @@ _ENDS = {
     "20-F": re.compile(
         r"^(?:item\s*6\s*[.:\-–—]?\s*)?directors,?\s+senior\s+management", re.I
     ),
+    # An annual report runs on from its MD&A to the statements, or to the
+    # reports on them that open that part.
+    "EX-13": re.compile(
+        r"^(?:consolidated\s+statements?\s+of\s+(?:income|operations|earnings)|"
+        r"consolidated\s+balance\s+sheets?|"
+        r"report\s+of\s+independent\s+registered|"
+        rf"management{_APOSTROPHE}s?\s+report\s+(?:to\s+(?:our\s+)?shareholders|on\s+internal))",
+        re.I,
+    ),
 }
+_STARTS["EX-13"] = re.compile(
+    # Walmart's annual reports from fiscal 2014 number it "Item 2.".
+    rf"^(?:item\s*\d+[a-z]?\s*[.:\-–—]?\s*)?management{_APOSTROPHE}s?\s+"
+    r"discussion\s+and\s+analysis",
+    re.I,
+)
+#: An Item 7 that only points to the annual report filed as Exhibit 13:
+#: "... is included in Exhibit 13", "... in an exhibit to this Annual
+#: Report" (Walmart to fiscal 2013), "... from Exhibit (13), from the 2009
+#: Annual Report to Shareholders" (McGraw-Hill).
+_BY_REFERENCE = re.compile(r"incorporated\s+(?:herein\s+)?by\s+reference", re.I)
+_ANNUAL_REPORT = re.compile(
+    r"\bexhibit\s*\(?13\)?|\bin\s+an\s+exhibit\b|"
+    r"annual\s+report\s+to\s+(?:share|stock)holders",
+    re.I,
+)
+#: Longer than that, the section holds a discussion of its own.
+_BY_REFERENCE_CHARS = 3000
 #: Elements that start a line; a heading is the text of one with no other
 #: such element inside. A table cell is not one, so a heading set in a table
 #: row ("Item 2." | "Management's Discussion ...") reads as that row.
@@ -170,6 +204,32 @@ def section_html(data: bytes, form: str) -> Optional[bytes]:
     head.insert(0, meta)
     section: bytes = lxml_html.tostring(root, encoding="utf-8")
     return section
+
+
+def by_reference(section: bytes) -> bool:
+    """The section only refers to the annual report filed as Exhibit 13."""
+    root = parse_html(section)
+    if root is None:
+        return False
+    text = " ".join((root.text_content() or "").split())
+    return (
+        len(text) <= _BY_REFERENCE_CHARS
+        and bool(_BY_REFERENCE.search(text))
+        and bool(_ANNUAL_REPORT.search(text))
+    )
+
+
+def annual_report_url(doc: FilingDocument) -> Optional[str]:
+    """The URL of the filing's Exhibit 13, the annual report, or None."""
+    from .edgar import FilingRef, index_documents
+
+    ref = FilingRef(doc.cik, doc.accession, doc.form, doc.filing_date, "")
+    for d in index_documents(ref):
+        if d.type.upper().startswith("EX-13") and d.name.lower().endswith(
+            (".htm", ".html")
+        ):
+            return f"{SEC_ARCHIVES}/{doc.cik}/{doc.accession.replace('-', '')}/{d.name}"
+    return None
 
 
 def list_documents(cik: int) -> list[FilingDocument]:
