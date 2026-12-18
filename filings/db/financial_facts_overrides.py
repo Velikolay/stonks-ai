@@ -13,7 +13,7 @@ from filings.models.financial_facts_override import (
     FinancialFactsOverrideUpdate,
 )
 
-from ..core.locks import COMPANY_LOCK
+from ..core.locks import OVERRIDE_LOCK
 from ..core.override_files import id_block
 from ..pg_schemas import Reflected
 
@@ -87,10 +87,11 @@ class FinancialFactsOverridesOperationsAsync:
         try:
             async with self.engine.connect() as conn:
                 # The next id of the company's own block, as a CSV row takes
-                # it (filings.core.override_files), under the company's lock.
+                # it (filings.core.override_files), under the lock a load of
+                # the company holds and a refresh does not.
                 await conn.execute(
                     text("SELECT pg_advisory_xact_lock(:ns, :company)"),
-                    {"ns": COMPANY_LOCK, "company": override.company_id},
+                    {"ns": OVERRIDE_LOCK, "company": override.company_id},
                 )
                 block = id_block(override.company_id)
                 table = self.overrides_table

@@ -118,13 +118,23 @@ def _definitions_at(commit: str) -> str:
         ).stdout
         for p in paths
     ]
-    return texts[0] + "".join(t.split("\n", 1)[1] for t in texts[1:])
+    return _joined(texts)
 
 
 def _definitions_now() -> str:
     paths = sorted(Path().glob(DEFINITION_FILES)) or [Path(DEFINITIONS)]
-    texts = [p.read_text() for p in paths]
-    return texts[0] + "".join(t.split("\n", 1)[1] for t in texts[1:])
+    return _joined([p.read_text() for p in paths])
+
+
+def _joined(texts: list) -> str:
+    """One CSV of several files of one header: the header once, each file
+    ended by a newline, so a file without one does not run into the next."""
+    if not texts:
+        return ""
+    ended = [t if t.endswith("\n") or not t else t + "\n" for t in texts]
+    return ended[0] + "".join(
+        t.split("\n", 1)[1] if "\n" in t else "" for t in ended[1:]
+    )
 
 
 def split(run: str, since: str) -> None:

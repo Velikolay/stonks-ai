@@ -187,3 +187,155 @@ def test_one_hash_for_the_whole_table_moves_to_one_per_company(
             )
         ).scalar_one()
     assert -1 not in companies and {2, 8} <= set(companies)
+
+
+def _last_value(engine: Engine, table: str) -> int:
+    with engine.connect() as conn:
+        return conn.execute(
+            text(
+                "SELECT pg_sequence_last_value("
+                f"pg_get_serial_sequence('{table}', 'id')::regclass)"
+            )
+        ).scalar_one()
+
+
+def _set_sequence(engine: Engine, table: str, value: int) -> None:
+    with engine.begin() as conn:
+        conn.execute(
+            text(f"SELECT setval(pg_get_serial_sequence('{table}', 'id'), {value})")
+        )
+
+
+def test_a_load_never_moves_an_id_sequence_back(test_engine: Engine, test_db_url: str):
+    """A load of another company running at once has taken ids this one
+    cannot see. A table whose CSV gives no ids takes them from the sequence
+    and leaves it alone; one whose CSV gives ids only raises it."""
+    _set_sequence(test_engine, TABLE, 9_000_000)
+    _seed(test_db_url, dry_run=False)
+    assert _last_value(test_engine, TABLE) == 9_000_000
+
+    mappings = "config.kpi_mappings"
+    _set_sequence(test_engine, mappings, 9_000_000)
+    asyncio.run(
+        seed(["kpi_mappings"], dry_run=False, database_url=test_db_url, companies=[0])
+    )
+    assert _last_value(test_engine, mappings) == 9_000_000
+    _set_sequence(test_engine, mappings, 1)
+    asyncio.run(
+        seed(["kpi_mappings"], dry_run=False, database_url=test_db_url, companies=[0])
+    )
+    assert _last_value(test_engine, mappings) > 1, "raised past the CSV's ids"
+
+
+def test_a_global_catalog_load_checks_every_companys_rows(
+    test_engine: Engine, test_db_url: str
+):
+    """A load of the global catalog reads no company's files, so a KPI it
+    drops that a company's loaded mapping names fails it."""
+    _companies(test_engine, 2)
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO config.kpi_mappings (id, company_id, kpi, row_pattern) "
+                "VALUES (299999, 2, 'no_such_kpi', 'revenue')"
+            )
+        )
+    with pytest.raises(SeedError, match="company 2 names 'no_such_kpi'"):
+        asyncio.run(
+            seed(
+                ["kpi_definitions"],
+                dry_run=False,
+                database_url=test_db_url,
+                companies=[0],
+            )
+        )
+
+
+def test_the_admin_api_does_not_wait_for_a_refresh(
+    test_engine: Engine, test_db_url: str
+):
+    """A refresh holds the company's lock for minutes; a new fact override
+    takes its id under the lock loads hold, not that one."""
+    from sqlalchemy import MetaData
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    from filings.core.locks import COMPANY_LOCK
+    from filings.db import _to_async_url
+    from filings.db.financial_facts_overrides import (
+        FinancialFactsOverridesOperationsAsync,
+    )
+    from filings.models.financial_facts_override import FinancialFactsOverrideCreate
+    from filings.pg_schemas import Reflected, reflect
+
+    _companies(test_engine, 2)
+
+    async def create() -> int:
+        engine = create_async_engine(_to_async_url(test_db_url))
+        try:
+            async with engine.connect() as conn:
+                tables = await conn.run_sync(
+                    lambda c: reflect(c, MetaData(), only=["financial_facts_overrides"])
+                )
+            ops = FinancialFactsOverridesOperationsAsync(engine, Reflected(tables))
+            made = await asyncio.wait_for(
+                ops.create(
+                    FinancialFactsOverrideCreate(
+                        company_id=2,
+                        concept="us-gaap:Revenues",
+                        statement="Income Statement",
+                        to_concept="us-gaap:Revenues",
+                    )
+                ),
+                timeout=10,
+            )
+            return made.id
+        finally:
+            await engine.dispose()
+
+    with test_engine.connect() as refresh:
+        refresh.execute(text("SELECT pg_advisory_lock(:ns, 2)"), {"ns": COMPANY_LOCK})
+        try:
+            assert asyncio.run(create()) == 200_000
+        finally:
+            refresh.execute(
+                text("SELECT pg_advisory_unlock(:ns, 2)"), {"ns": COMPANY_LOCK}
+            )
+
+
+def test_two_loads_at_once_move_the_old_table_to_one_row_per_company(
+    test_engine: Engine, test_db_url: str
+):
+    """The first loads after the change both find ``override_loads`` on its
+    old shape; one reshapes it and the other finds it done."""
+    _companies(test_engine, 2, 8)
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "CREATE TABLE config.override_loads (table_name VARCHAR PRIMARY "
+                "KEY, content_hash VARCHAR NOT NULL, row_count INTEGER NOT NULL, "
+                "loaded_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP)"
+            )
+        )
+
+    async def both() -> None:
+        await asyncio.gather(
+            *(
+                seed(
+                    ["breakdowns"],
+                    dry_run=False,
+                    database_url=test_db_url,
+                    companies=[c],
+                )
+                for c in (2, 8)
+            )
+        )
+
+    asyncio.run(both())
+    with test_engine.connect() as conn:
+        companies = conn.execute(
+            text(
+                "SELECT array_agg(company_id ORDER BY company_id) FROM "
+                "config.override_loads"
+            )
+        ).scalar_one()
+    assert companies == [2, 8]

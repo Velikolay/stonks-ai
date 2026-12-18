@@ -442,3 +442,45 @@ def test_ids_come_from_the_companys_own_block():
     assert next_id(15, [1_500_041, 7, 2_100_003]) == 1_500_042
     assert next_id(21, [1_500_041]) == 2_100_000
     assert next_id(0, []) == 1
+
+
+def test_a_scoped_check_ignores_another_companys_header_and_stray_folders(data_dir):
+    """Only the files a load reads, and the global one, are compared, and
+    a folder no company names yet (an onboarding under way) blocks only a
+    whole load."""
+    _mappings(data_dir, "companies/aaa", "100001,1,revenue,revenue")
+    (data_dir / "companies/bbb/kpi-mappings.csv").write_text(
+        "company_id,id,kpi,row_pattern\n2,200001,revenue,revenue\n"
+    )
+    (data_dir / "companies" / "zzz").mkdir()
+    rows = seed_overrides.check(["kpi_mappings"], companies=[1])["kpi_mappings"]
+    assert [r["company_id"] for r in rows] == [1]
+
+
+def test_a_scoped_header_is_compared_with_the_global_file(data_dir):
+    _mappings(data_dir, "global", "1,0,revenue,total revenues")
+    (data_dir / "companies/aaa/kpi-mappings.csv").write_text(
+        "company_id,id,kpi,row_pattern\n1,100001,revenue,revenue\n"
+    )
+    with pytest.raises(SeedError, match="companies/aaa/kpi-mappings.csv: header"):
+        seed_overrides.check(["kpi_mappings"], companies=[1])
+
+
+def test_a_broken_global_catalog_blocks_no_companys_load(data_dir):
+    """A load of one company reads the global catalog to look its KPIs up,
+    and does not check it: a half-made global edit is the global load's."""
+    _mappings(data_dir, "companies/aaa", "100001,1,revenue,revenue")
+    (data_dir / "global" / "kpi-definitions.csv").write_text(
+        DEFINITIONS_HEADER
+        + "0,revenue,Revenue,anchor,usd,flow,,,,,,,,\n"
+        + "0,revenue,Revenue again,anchor,usd,flow,,,,,,,,\n"
+    )
+    seed_overrides.check(["kpi_mappings"], companies=[1])
+    seed_overrides.check(["kpi_mappings", "kpi_definitions"], companies=[1])
+    with pytest.raises(SeedError, match="repeats the key"):
+        seed_overrides.check(["kpi_definitions"], companies=[0])
+
+
+def test_a_company_id_not_pinned_is_refused(data_dir):
+    with pytest.raises(SeedError, match="company id.s. 51 are not in"):
+        seed_overrides.check(["kpi_mappings"], companies=[51])
