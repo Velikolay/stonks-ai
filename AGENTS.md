@@ -1853,7 +1853,14 @@ every other row already sits under the headers
 (`_with_rows_under_headers` in
 [html.py](filings/parsers/doc_tables/html.py)): Walmart U.S.'s tables of
 Q4 FY2021 to Q4 FY2023 printed comp sales, transactions and ticket under
-the prior year's header, and operating income under its own.
+the prior year's header, and operating income under its own. A block's
+first row, a short name with no figures, right above another such row at
+its indent heads it in the path (`_is_block_heading` in
+[cells.py](filings/parsers/doc_tables/cells.py)): Microsoft's fiscal 2005
+to 2007 releases print "Revenue" over "Segments" over the segments' rows,
+then "Operating Income / (Loss)" over "Segments" again, and both blocks
+read "Segments" until the heading joined the path. A balance sheet's
+"Current assets" now reads "Assets > Current assets".
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is

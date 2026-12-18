@@ -178,6 +178,19 @@ class _Column:
 _NO_COLUMN = _Column("", "other", Period(), None, None, False)
 
 
+_BLOCK_HEADING = re.compile(r"^[A-Za-z][A-Za-z&/'’ ()-]*$")
+
+
+def _is_block_heading(label: str) -> bool:
+    """A short name that can head a block: no sentence, number or note."""
+    return (
+        bool(_BLOCK_HEADING.match(label))
+        and len(label.split()) <= 5
+        and not label.startswith("(")
+        and scale_in(label) is None
+    )
+
+
 def grid_cells(grid: Grid) -> list[TableCell]:
     """The numeric cells of one grid, in row then column order."""
     width = max((len(r) for r in grid.rows), default=0)
@@ -233,7 +246,10 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     block: list[_Row] = []
     columns: dict[int, _Column] = _lead_columns(grid.context, first, width)
     in_header = False
-    sections: list[list] = []  # [label, level, saw_deeper_child]
+    sections: list[list] = []  # [label, level, saw_deeper_child, row index]
+    # Whether a row of figures came since the last header: a heading over
+    # another section only opens a block.
+    figures_since_header = False
     # The last line a change-only row ("Y/Y % Growth") qualifies.
     previous_line = ""
     # A label-only line naming a span and its day ("Nine Months Ended
@@ -265,6 +281,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             continue
         if in_header:
             span_line = ""
+            figures_since_header = False
         in_header = False
         if not header_ahead[i]:
             # Rows of figures follow with no header: the span line heads no
@@ -287,11 +304,24 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             span_line = f"{span_line} | {row.label}"
             continue
         if row.kind == "section":
-            while sections and sections[-1][1] >= row.level:
+            # A block's first row, a short name, right above another section
+            # at its indent heads it: "Revenue" over "Segments" over the
+            # segments' rows, then "Operating Income / (Loss)" over
+            # "Segments" again (Microsoft's fiscal 2005 releases).
+            heading = (
+                not figures_since_header
+                and len(sections) == 1
+                and sections[0][3] == i - 1
+                and sections[0][1] == row.level
+                and _is_block_heading(sections[0][0])
+                and row.label != sections[0][0]
+            )
+            while not heading and sections and sections[-1][1] >= row.level:
                 sections.pop()
             if sections:
                 sections[-1][2] = True
-            sections.append([row.label, row.level, False])
+            # label, indent, has indented children, row index
+            sections.append([row.label, row.level, False, i])
             # A new section's change row qualifies its own lines only.
             previous_line = ""
             continue
@@ -305,6 +335,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             sections.pop()
         if sections and sections[-1][1] < row.level:
             sections[-1][2] = True
+        figures_since_header = True
         path_labels = [s[0] for s in sections]
         if _CHANGE_ROW.match(row.label):
             # "Revenues" then "Y/Y % Growth": the growth row is a change of

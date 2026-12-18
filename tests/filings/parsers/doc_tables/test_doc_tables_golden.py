@@ -187,3 +187,19 @@ def test_fixtures_are_deterministic_and_small(name):
     data = (FIXTURES / name).read_bytes()
     assert len(data) < 33_000
     assert document_cells(data, "html") == document_cells(data, "html")
+
+
+def test_a_section_over_another_at_its_indent_heads_it():
+    """Microsoft's fiscal 2005 releases print "Revenue" then "Segments" over
+    the segments' revenue, and "Operating Income / (Loss)" then "Segments"
+    over their operating income, all at one indent: the first section heads
+    the second, so the two blocks keep apart."""
+    cells = _cells("msft_q2fy05_segments.htm")
+    quarter = {"period_end": date(2004, 12, 31), "period_months": 3}
+    revenue = _one(cells, "Client", row_path="Revenue > Segments", **quarter)
+    income = _one(
+        cells, "Client", row_path="Operating Income / (Loss) > Segments", **quarter
+    )
+    assert (revenue.value, income.value) == (Decimal(3221), Decimal(2530))
+    total = _one(cells, "Total revenue", **quarter)
+    assert total.value == Decimal(10818)
