@@ -70,8 +70,10 @@ _COVER_END = re.compile(r"duly authorized", re.I)
 #: A monthly sales report's title.
 _MONTHLY_REPORT = re.compile(r"monthly\s+(?:sales|revenue)\s+report", re.I)
 #: The cover's last question, on Rule 12g3-2(b), and its answer: where a
-#: 6-K that signs at its end starts its own text.
-_COVER_QUESTION = re.compile(r"12g3-2\(b\)(?:[^)]*\))?", re.I)
+#: 6-K that signs at its end starts its own text. The question's closing
+#: parenthesis is on its line ("12g3-2(b): 82: ___.)"); a cover that prints
+#: none must not reach into the document for one ("Hsinchu (TSE: 2330)").
+_COVER_QUESTION = re.compile(r"12g3-2\(b\)(?:[^)\n]{0,60}\))?", re.I)
 #: Words after the signature block below which nothing follows it: the
 #: signer's name, title and date.
 _SIGNATURE_WORDS = 60
