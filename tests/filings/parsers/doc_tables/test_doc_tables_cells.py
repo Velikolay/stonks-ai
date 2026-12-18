@@ -681,7 +681,8 @@ def test_a_title_naming_two_years_dates_columns_headed_by_a_year():
     ]
     # The header is stored as printed.
     assert cells[0].column_header == "Three Months | 2007"
-    assert cells[2].period_end is None
+    # The change after the two years is the year over year to 2007.
+    assert (cells[2].column_kind, cells[2].period_end) == ("yoy", date(2007, 3, 31))
 
 
 def test_a_member_column_under_a_dated_title_is_not_the_line():

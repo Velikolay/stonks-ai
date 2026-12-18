@@ -1813,6 +1813,49 @@ def test_a_ratio_cell_feeds_a_percent_kpi_only_through_a_scaled_mapping():
     assert run(tagged).is_empty()
 
 
+def test_a_basis_point_cell_feeds_a_percent_kpi_through_a_scaled_mapping():
+    # Walmart's segment tables print the eCommerce contribution to comp in
+    # basis points ("~520 bps"); the KPI is in percentage points.
+    contribution = {
+        "company_id": 0,
+        "kpi": "ecommerce_comp_contribution",
+        "label": "eCommerce Contribution to Comp",
+        "category": "operating",
+        "unit": "percent",
+        "aggregation": "rate",
+    }
+    mapping = {
+        "id": 9,
+        "company_id": 0,
+        "kpi": "ecommerce_comp_contribution",
+        "row_pattern": "ecommerce contribution to comp",
+        "weight": 1,
+    }
+
+    def run(mapping):
+        cell = _cell(
+            1,
+            10,
+            "eCommerce contribution to comp",
+            "Q4 FY26",
+            Decimal("520"),
+            end="2025-09-30",
+            months=3,
+        )
+        cell["unit"] = "bps"
+        data = _data([cell])
+        data.put(
+            "kpi_definitions", frame("kpi_definitions", [*DEFINITIONS, contribution])
+        )
+        data.put("kpi_mappings", frame("kpi_mappings", [mapping]))
+        return normalized.run(data)
+
+    assert run({**mapping, "scale": Decimal("0.01")})["value"].to_list() == [
+        Decimal("5.2")
+    ]
+    assert run(mapping).is_empty()
+
+
 MEMBERS = [
     *DEFINITIONS,
     {

@@ -1841,7 +1841,13 @@ the two columns just before it, when both name the same quarter or fiscal
 year a year apart ("Q4 FY20 | Q4 FY19 | Change | Change | FY20 | FY19 |
 Change | Change", Walmart's "Key results" from fiscal 2017 to 2023), and
 never beside bare years, which a quarter's table prints too
-(`_labelled_pair_before`). A line that names a span and its day ("Three
+(`_labelled_pair_before`). A change column under no header group of its
+own, after a group of two dated columns of one span a year apart with only
+change columns between, is the change to the later one, its basis in
+parentheses its own (`_dated_pair_before`): Uber's segment revenue tables
+print "% Change" and "% Change (Constant Currency)" after "Three Months
+Ended September 30, | 2025 | 2026", and S&P Global's releases to 2007
+"% Change" after "Three Months | 2007 | 2006". A line that names a span and its day ("Three
 Months Ended October 31,") over a block whose header prints bare years
 dates that block, so a table that stacks the quarter over the nine months
 places both (`is_span_line`), and a name printed between the span line
@@ -1849,7 +1855,16 @@ and the years joins the columns' header ("Nine Months Ended October 31 |
 Consolidated | 2023"): Walmart's adjusted operating income
 reconciliations of fiscal 2024 to 2027, and the first-quarter tables of
 Microsoft, Amazon, Uber, Moody's, SoFi and others ("Three Months Ended
-March 31," over "2025 | 2024"), whose figures had been read as the year. A table
+March 31," over "2025 | 2024"), whose figures had been read as the year.
+A span printed over two lines ("Three Months Ended" over "April 30,") is
+one span line, and it heads a plain change column beside the years too:
+Walmart's first-quarter fiscal 2026 release prints its years beside the
+scale line, "(Amounts in millions ...) | 2025 | 2024 | Percent Change".
+Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
+and a row of headers that names no period right above one that does is
+that block's group: Walmart's comparable sales tables print "With Fuel |
+Without Fuel | Fuel Impact" over the quarter's block and again over the
+year's, whose groups were lost. A table
 with no header row takes its period
 from a lead-in that ends in a colon ("... to the three months ended March
 31, 2023:"). A percentage printed as "—%" is zero, and so is a change
@@ -1893,12 +1908,16 @@ but the name, read apart. Nor is a period line right under a bold
 heading ("For the Six Months Ended June 30, 2006 ..." under "Condensed
 Statement of Cash Flows (Unconsolidated)"): the heading names the table,
 unless the line names a comparison ("... compared with nine months ended
-...") or the heading is "Table of Contents". From the first quarter of 2006, when its
+...") or the heading is "Table of Contents". An underlined line marks a
+heading as bold does: Walmart's 10-Q MD&A underlines "Walmart U.S.
+Segment" over each segment's table, which had read as "Results of
+Operations" or "Table of Contents", so its fiscal 2011 and 2012 unit
+counts were three segments under one name. From the first quarter of 2006, when its
 releases headlined the consolidated results, TSMC's unconsolidated tables
 are ignored (mapping 1900300, whose id ranks it before the mappings that read those tables); 2005 and before stay as reported. The statements had read as "Table
 of Contents" at scale 1, or under a heading far above them. "In Million"
 before a currency is a scale too ("Expressed in Million New Taiwan
-Dollars"). Cells extracted before parser 25 read the old headers, so run
+Dollars"). Cells extracted before parser 26 read the old headers, so run
 `make documents-extract` before the refresh. A table's
 first row, a short name with no figures, right above another such row at
 its indent heads the table in the path (`_is_block_heading` in

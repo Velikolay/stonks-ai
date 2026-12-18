@@ -313,9 +313,14 @@ def _style(element: _Element) -> dict[str, str]:
 
 
 def _is_bold(element: _Element) -> bool:
-    if element.tag in _BOLD_TAGS:
+    """Bold, or underlined, which marks a heading the same way: Walmart's
+    10-Q MD&A underlines "Walmart U.S. Segment" over the segment's table."""
+    if element.tag in _BOLD_TAGS or element.tag == "u":
         return True
-    weight = _style(element).get("font-weight", "")
+    style = _style(element)
+    if "underline" in style.get("text-decoration", ""):
+        return True
+    weight = style.get("font-weight", "")
     return weight in {"bold", "bolder"} or weight.isdigit() and int(weight) >= 600
 
 

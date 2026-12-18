@@ -337,7 +337,13 @@ def table_rows(
             pl.when(pl.col("_kpi_unit") == "percent")
             .then(
                 (pl.col("unit") == "percent")
-                | ((pl.col("unit") == "ratio") & pl.col("mapping_scale").is_not_null())
+                # A ratio (XBRL's 0.40) or basis points (Walmart's "~520
+                # bps" eCommerce contribution to comp) is a percent KPI's
+                # where its mapping says how to scale it.
+                | (
+                    pl.col("unit").is_in(["ratio", "bps"])
+                    & pl.col("mapping_scale").is_not_null()
+                )
             )
             .otherwise(~pl.col("unit").is_in(["percent", "bps"]))
         )

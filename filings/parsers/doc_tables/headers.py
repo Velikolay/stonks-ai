@@ -51,7 +51,52 @@ _WORD_MONTHS = {"one": 1, "three": 3, "six": 6, "nine": 9, "twelve": 12}
 _MONTHS_SPAN = re.compile(
     r"\b(?P<n>one|three|six|nine|twelve|1|3|6|9|12)[\s-]+months?\b", re.I
 )
-_WEEKS_SPAN = re.compile(r"\b(?P<n>\d{1,2})[\s-]+weeks?\b", re.I)
+_WEEK_UNITS = {
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "nine": 9,
+    "twelve": 12,
+    "thirteen": 13,
+    "fourteen": 14,
+    "sixteen": 16,
+    "seventeen": 17,
+}
+_WEEK_TENS = {"twenty": 20, "thirty": 30, "forty": 40, "fifty": 50}
+_ONES = {
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+}
+#: "13 weeks", and the same spelled out: Walmart's releases head their
+#: comparable sales tables "Thirteen Weeks Ended", "Twenty-Six Weeks Ended",
+#: "Fifty-Two Weeks Ended".
+_WEEKS_SPAN = re.compile(
+    r"\b(?P<n>\d{1,2}|(?:(?:twenty|thirty|forty|fifty)(?:[\s-]+"
+    r"(?:one|two|three|four|five|six|seven|eight|nine))?)"
+    r"|four|five|six|seven|nine|twelve|thirteen|fourteen|sixteen|seventeen)"
+    r"[\s-]+weeks?\b",
+    re.I,
+)
+
+
+def _week_count(text: str) -> int:
+    """The weeks a span names, from digits or words ("Twenty-Six" is 26)."""
+    if text.isdigit():
+        return int(text)
+    words = re.split(r"[\s-]+", text.lower())
+    if words[0] in _WEEK_TENS:
+        return _WEEK_TENS[words[0]] + (_ONES[words[1]] if len(words) > 1 else 0)
+    return _WEEK_UNITS[words[0]]
+
+
 #: Weeks to months for 4-4-5 and 12-12-12-16 calendars (Costco, Walmart).
 _WEEKS = {
     4: 1,
@@ -174,7 +219,7 @@ def months_of(header: str) -> Optional[int]:
         return _WORD_MONTHS.get(n) or int(n)
     match = _WEEKS_SPAN.search(header)
     if match:
-        return _WEEKS.get(int(match.group("n")))
+        return _WEEKS.get(_week_count(match.group("n")))
     if _YEAR_SPAN.search(header):
         return 12
     if _HALF_SPAN.search(header):

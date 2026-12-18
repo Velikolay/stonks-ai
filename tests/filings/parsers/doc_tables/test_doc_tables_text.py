@@ -131,7 +131,11 @@ TITLE_DATED = """\
 
 def test_a_title_dates_columns_headed_by_years_beside_a_note():
     cells = document_cells(TITLE_DATED.encode(), "text")
-    revenue = [c for c in cells if c.row_label == "Revenue" and c.period_end]
+    revenue = [
+        c
+        for c in cells
+        if c.row_label == "Revenue" and c.period_end and c.column_kind == "period"
+    ]
     assert [(c.period_end, c.period_months, c.value) for c in revenue] == [
         (date(2004, 9, 30), 3, Decimal("1695911")),
         (date(2003, 9, 30), 3, Decimal("1602667")),
