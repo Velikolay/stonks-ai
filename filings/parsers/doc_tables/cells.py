@@ -186,9 +186,16 @@ def _is_block_heading(label: str) -> bool:
     return (
         bool(_BLOCK_HEADING.match(label))
         and len(label.split()) <= 5
-        and not label.startswith("(")
         and scale_in(label) is None
     )
+
+
+def _totals(label: str, heading: str) -> bool:
+    """Whether ``label`` totals the block ``heading`` names: "Total assets"
+    under "Assets", "TOTAL REVENUE" under "Revenue"."""
+    words = re.sub(r"[^a-z ]", "", label.lower()).split()
+    named = re.sub(r"[^a-z ]", "", heading.lower()).split()
+    return words[:1] == ["total"] and words[1 : 1 + len(named)] == named
 
 
 def grid_cells(grid: Grid) -> list[TableCell]:
@@ -246,10 +253,11 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     block: list[_Row] = []
     columns: dict[int, _Column] = _lead_columns(grid.context, first, width)
     in_header = False
-    sections: list[list] = []  # [label, level, saw_deeper_child, row index]
-    # Whether a row of figures came since the last header: a heading over
-    # another section only opens a block.
-    figures_since_header = False
+    # [label, level, saw_deeper_child, row index, heads_the_table]
+    sections: list[list] = []
+    # Whether a row of figures came before: only the table's first row can
+    # head it (``_is_block_heading``).
+    figures_seen = False
     # The last line a change-only row ("Y/Y % Growth") qualifies.
     previous_line = ""
     # A label-only line naming a span and its day ("Nine Months Ended
@@ -281,7 +289,6 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             continue
         if in_header:
             span_line = ""
-            figures_since_header = False
         in_header = False
         if not header_ahead[i]:
             # Rows of figures follow with no header: the span line heads no
@@ -304,24 +311,40 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             span_line = f"{span_line} | {row.label}"
             continue
         if row.kind == "section":
-            # A block's first row, a short name, right above another section
-            # at its indent heads it: "Revenue" over "Segments" over the
-            # segments' rows, then "Operating Income / (Loss)" over
-            # "Segments" again (Microsoft's fiscal 2005 releases).
-            heading = (
-                not figures_since_header
+            # The table's first row, a short name, right above another
+            # section at its indent heads the table: "Revenue" over
+            # "Segments" over the segments' rows, then "Operating Income /
+            # (Loss)" over "Segments" again (Microsoft's fiscal 2005
+            # releases), and "Assets" over "Current assets", then
+            # "Non-current assets". It stays over every later section at its
+            # indent until the row that totals it ("Total assets"), or a
+            # section another section follows at that indent ("Liabilities
+            # and equity" over "Current liabilities"), which closes it and
+            # heads nothing. Rows at its own indent are in none of them.
+            if (
+                not figures_seen
                 and len(sections) == 1
                 and sections[0][3] == i - 1
                 and sections[0][1] == row.level
                 and _is_block_heading(sections[0][0])
                 and row.label != sections[0][0]
-            )
-            while not heading and sections and sections[-1][1] >= row.level:
-                sections.pop()
-            if sections:
+            ):
+                sections[0][4] = True
+            else:
+                opens_block = (
+                    i + 1 < len(rows)
+                    and rows[i + 1].kind == "section"
+                    and rows[i + 1].level == row.level
+                )
+                while sections and sections[-1][1] >= row.level:
+                    if sections[-1][4] and sections[-1][1] == row.level:
+                        if not opens_block:
+                            break
+                    sections.pop()
+            if sections and sections[-1][1] < row.level:
                 sections[-1][2] = True
-            # label, indent, has indented children, row index
-            sections.append([row.label, row.level, False, i])
+            # label, indent, has indented children, row index, heads the table
+            sections.append([row.label, row.level, False, i, False])
             # A new section's change row qualifies its own lines only.
             previous_line = ""
             continue
@@ -329,14 +352,30 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             continue
         while sections and sections[-1][1] > row.level:
             sections.pop()
-        if sections and sections[-1][1] == row.level and sections[-1][2]:
+        if (
+            sections
+            and sections[-1][1] == row.level
+            and sections[-1][2]
+            and not sections[-1][4]
+        ):
             # A row back at the section's own indent after deeper children
-            # closes the section ("Total revenue" under "Revenue:").
+            # closes the section ("Total revenue" under "Revenue:"); the
+            # table's heading stays over it ("Corporate", "Total revenue").
             sections.pop()
         if sections and sections[-1][1] < row.level:
             sections[-1][2] = True
-        figures_since_header = True
+        figures_seen = True
         path_labels = [s[0] for s in sections]
+        if sections and sections[-1][4]:
+            # A row in none of the heading's sections keeps the path it had:
+            # "Corporate" and "Total revenue" after "Revenue > Segments", a
+            # statement's "Gross margin" and its indented "Total operating
+            # expenses" under "Statements of Operations Data".
+            path_labels = []
+            if _totals(row.label, sections[-1][0]):
+                # "Total assets" ends the block: the liabilities after it
+                # are no assets.
+                sections = []
         if _CHANGE_ROW.match(row.label):
             # "Revenues" then "Y/Y % Growth": the growth row is a change of
             # the line above it, so that line ends its path.

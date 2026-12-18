@@ -1861,14 +1861,25 @@ every other row already sits under the headers
 (`_with_rows_under_headers` in
 [html.py](filings/parsers/doc_tables/html.py)): Walmart U.S.'s tables of
 Q4 FY2021 to Q4 FY2023 printed comp sales, transactions and ticket under
-the prior year's header, and operating income under its own. A block's
+the prior year's header, and operating income under its own. A table's
 first row, a short name with no figures, right above another such row at
-its indent heads it in the path (`_is_block_heading` in
+its indent heads the table in the path (`_is_block_heading` in
 [cells.py](filings/parsers/doc_tables/cells.py)): Microsoft's fiscal 2005
 to 2007 releases print "Revenue" over "Segments" over the segments' rows,
 then "Operating Income / (Loss)" over "Segments" again, and both blocks
-read "Segments" until the heading joined the path. A balance sheet's
-"Current assets" now reads "Assets > Current assets".
+read "Segments" until the heading joined the path. The heading stays over
+every later sub-section at its indent ("Assets > Current assets", then
+"Assets > Non-current assets") until a row that totals it ("Total
+assets"), or a section another section follows at that indent
+("Liabilities and equity" over "Current liabilities"), which heads
+nothing. A row at the heading's own indent is in none of its sections and
+keeps a top-level path: "Total revenue", and a statement's "Gross margin"
+under an MD&A table's "Statements of Operations Data". No later section in the table heads another, so a caption after a
+repeated page header ("Commitments and contingencies" over "Stockholders'
+equity") stays apart. Cells extracted before parser 24 read the old paths:
+after pulling the change, run `make documents-extract` before the refresh,
+or Microsoft's fiscal 2005 second-quarter segments, which mappings now
+read from those paths, are gone.
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
