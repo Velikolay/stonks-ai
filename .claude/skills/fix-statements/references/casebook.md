@@ -6,7 +6,7 @@ writing anything. Add a row when a fix taught something no row covers (see
 `update-pipeline-skills`). The override CSVs' `description` column holds
 hundreds more instances. To find precedent, grep it for a phrase from the
 cause column, for example
-`grep -i "false chain" migrations/data/concept-normalization-overrides.csv`.
+`grep -ri "false chain" migrations/data --include=concept-normalization-overrides.csv`.
 
 Contents: [Labels and chains](#labels-and-chains) ·
 [Tree and subtotals](#tree-and-subtotals) · [Signs](#signs) ·

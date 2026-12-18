@@ -1,0 +1,2 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+12,ma:GeneralAndAdministrativeComponentsAxis,,,False,Expense type,,"ASU 2023-07 significant segment expenses of the single segment; they add up to G&A (2025: 7,251 + 1,272 + 537 + 2,145 + 113 = 11,318)"

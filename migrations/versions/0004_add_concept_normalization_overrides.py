@@ -104,7 +104,7 @@ def upgrade() -> None:
     """
     )
 
-    # Rows come from migrations/data/concept-normalization-overrides.csv, loaded by
+    # Rows come from migrations/data/{global,companies/*}/concept-normalization-overrides.csv, loaded by
     # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
     # which validates them; the migration only creates the table.
 

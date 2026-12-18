@@ -1,0 +1,13 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+500228,5,vehicle_deliveries,model 3 deliveries,,,Product,Model 3/Y,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019 (quarters from Q1 2018); counts printed in full though the table reads in thousands"
+500229,5,vehicle_deliveries,model s/x deliveries,,,Product,Other Models,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019; Model S/X is the Other Models member of later updates"
+500230,5,vehicle_production,model 3 production,,,Product,Model 3/Y,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+500231,5,vehicle_production,model s/x production,,,Product,Other Models,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+500232,5,energy_storage_deployed,storage deployed( \(mwh\))?,,,,,0.001,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019, printed in MWh: 0.001 makes it GWh"
+500233,5,solar_deployed,solar deployed( \(mw\))?,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019, in MW"
+500234,5,supercharger_stations,supercharger stations,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+500235,5,supercharger_connectors,supercharger connectors,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+500236,5,store_and_service_locations,store and service locations,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+500237,5,mobile_service_fleet,mobile service fleet,,,,,1,,,,,"Release 'Summary of Key Metrics', Q1 and Q2 2019"
+500238,5,automotive_gross_margin,automotive gross margin( [–-] gaap)?,,,,,,,,,,"Release 'Revenue & Gross Margin', reconciliation and key metrics tables, Q4 2015 to Q2 2019"
+500239,5,non_gaap_automotive_gross_margin_ex_sbc,automotive gross margin excluding (sbc and )?zev credits? [–-] non-gaap,,,,,,,,,,"Release reconciliation and 'Revenue & Gross Margin' tables; the Q3 2016 release's 'excluding ZEV credit' row equals the later 'excluding SBC and ZEV credit' values (Q2 2016 23.6%, Q3 2016 25.0%)"

@@ -1,0 +1,4 @@
+id,company_id,effective_date,new_shares,old_shares,action,source_url,quote
+700008,7,2004-02-11,2,1,pin,https://www.sec.gov/Archives/edgar/data/1065280/000119312504006813/dex991.htm,NETFLIX ANNOUNCES Q4 REVENUE GROWTH OF 80% YEAR OVER YEAR AND A 2-FOR-1 STOCK SPLIT
+700009,7,2015-07-14,7,1,pin,https://www.sec.gov/Archives/edgar/data/1065280/000106528015000029/nflx-63015xex991.htm,EPS and shares adjusted for 7-for-1 stock split.
+700010,7,2025-11-14,10,1,pin,https://www.sec.gov/Archives/edgar/data/1065280/000106528026000033/ex991_q425.htm,"Share and per share amounts have been retroactively adjusted to reflect the ten-for-one forward stock split which was effected on November 14, 2025."

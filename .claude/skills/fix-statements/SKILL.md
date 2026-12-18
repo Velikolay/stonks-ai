@@ -49,9 +49,13 @@ charts), and to `debug-pipeline-code` when no override can express the fix.
    the phrasing in use ("False chain onto X. Filing label is Y on the
    2022-2024 10-Ks"). The next reader must be able to tell a confirmed merge
    from a guess.
-7. **Apply and re-check**: `make overrides-check`, `make overrides-load`,
-   `make refresh COMPANY_IDS=<id>`, then diagnose again. For a global row,
-   refresh and diagnose every company that reports the concept. A weight
+7. **Apply and re-check**: `make overrides-check COMPANY_IDS=<id>`,
+   `make overrides-load COMPANY_IDS=<id>`, `make refresh COMPANY_IDS=<id>`,
+   then diagnose again. A company's rows go in its own folder,
+   `migrations/data/companies/<ticker>/`, with an `id` from its own block
+   (the next of its file). A global row goes in `migrations/data/global/`
+   and loads with `COMPANY_IDS=0`; refresh and diagnose every company that
+   reports the concept. A weight
    change is a chaining input, so re-read `10` and `03` for new chains.
    Refresh without `STAGES=`: the plain refresh rebuilds the company's KPI
    tables on the corrected lines too, and `17` (anchors, margins, EPS) is

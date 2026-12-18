@@ -1,0 +1,4 @@
+id,company_id,concept,statement,axis,member,label,form_type,from_period,to_period,to_concept,to_axis,to_member,to_member_label,to_weight,is_global,action,from_filing_period,to_filing_period
+600157,6,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,uber:OtherBetsMember,,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,uber:OtherBetsIncludingFreightMember,Other Bets including Freight,,False,,2019-03-31,2019-06-30
+600179,6,us-gaap:OperatingIncomeLoss,Income Statement,srt:ConsolidationItemsAxis,,,,,,uber:AdjustedEarningsBeforeInterestTaxesDepreciationAndAmortization,,,,,False,,2019-03-31,2019-12-31
+600180,6,us-gaap:OperatingIncomeLoss,Income Statement,srt:ConsolidationItemsAxis,,,,,,uber:AdjustedEarningsBeforeInterestTaxesDepreciationAndAmortization,,,,,False,,2026-03-31,2026-09-30

@@ -139,9 +139,12 @@ def upgrade() -> None:
     # as a hash: a table that no longer matches was edited since (through
     # the admin API or by hand), and the next load refuses to erase that
     # unless forced.
+    # One row per table and company: a load can replace one company's rows,
+    # and a hash says whether that company's were edited since.
     op.create_table(
         "override_loads",
         sa.Column("table_name", sa.String(), nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
         sa.Column("content_hash", sa.String(), nullable=False),
         sa.Column("row_count", sa.Integer(), nullable=False),
         sa.Column(
@@ -150,11 +153,12 @@ def upgrade() -> None:
             nullable=False,
             server_default=sa.text("CURRENT_TIMESTAMP"),
         ),
-        sa.PrimaryKeyConstraint("table_name"),
+        sa.PrimaryKeyConstraint("table_name", "company_id"),
         schema="config",
     )
 
-    # Rows come from migrations/data/financial-facts-overrides.csv, loaded by
+    # Rows come from migrations/data/{global,companies/*}/financial-facts-overrides.csv,
+    # loaded by
     # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
     # which validates them; the migration only creates the table.
 

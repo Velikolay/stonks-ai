@@ -1,0 +1,6 @@
+company_id,concept,statement,normalized_label,is_abstract,is_global,abstract_concept,parent_concept,description,unit,weight
+2,us-gaap:IncomeTaxesPaidNet,Cash Flow Statement,Cash paid for income taxes,False,False,,,,usd,
+2,us-gaap:IncomeTaxesPaid,Cash Flow Statement,Cash paid for income taxes,False,False,,,,usd,
+2,us-gaap:AdvertisingRevenue,Income Statement,Revenue,False,False,,,,usd,
+2,us-gaap:RevenueNotFromContractWithCustomer,Income Statement,Hedging gains (losses),False,False,,,Foreign-currency hedge included in revenue; not a segment or region,usd,
+2,us-gaap:GainLossOnOilAndGasHedgingActivity,Income Statement,Hedging gains (losses),False,False,,,2018-2020 tag for the same unallocated revenue hedge,usd,

@@ -1,0 +1,3 @@
+company_id,kind,url,document_type,pattern,from_year,note
+4,template,https://www.microsoft.com/en-us/investor/earnings/fy-{year}-q{quarter}/metrics,supplement,,2023,"Investor metrics table per quarter, from FY2023; the site is not on Q4"
+4,template,https://www.microsoft.com/en-us/investor/events/fy-{year}/earnings-fy-{year}-q{quarter},transcript,,2022,"Earnings call transcript per quarter, from FY2022 Q4"

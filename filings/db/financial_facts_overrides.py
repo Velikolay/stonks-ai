@@ -3,7 +3,7 @@
 import logging
 from typing import List, Optional
 
-from sqlalchemy import delete, insert, select, update
+from sqlalchemy import delete, func, insert, select, text, update
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -13,6 +13,8 @@ from filings.models.financial_facts_override import (
     FinancialFactsOverrideUpdate,
 )
 
+from ..core.locks import COMPANY_LOCK
+from ..core.override_files import id_block
 from ..pg_schemas import Reflected
 
 logger = logging.getLogger(__name__)
@@ -84,9 +86,23 @@ class FinancialFactsOverridesOperationsAsync:
         """Create a new override."""
         try:
             async with self.engine.connect() as conn:
+                # The next id of the company's own block, as a CSV row takes
+                # it (filings.core.override_files), under the company's lock.
+                await conn.execute(
+                    text("SELECT pg_advisory_xact_lock(:ns, :company)"),
+                    {"ns": COMPANY_LOCK, "company": override.company_id},
+                )
+                block = id_block(override.company_id)
+                table = self.overrides_table
+                last = await conn.scalar(
+                    select(func.max(table.c.id)).where(
+                        table.c.id.between(block.start, block.stop - 1)
+                    )
+                )
                 stmt = (
                     insert(self.overrides_table)
                     .values(
+                        id=(last + 1) if last is not None else max(block.start, 1),
                         company_id=override.company_id,
                         concept=override.concept,
                         statement=override.statement,

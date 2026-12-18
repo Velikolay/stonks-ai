@@ -1,0 +1,4 @@
+id,company_id,concept,statement,axis,member,label,form_type,from_period,to_period,to_concept,to_axis,to_member,to_member_label,to_weight,is_global,action,from_filing_period,to_filing_period
+2100194,21,us-gaap:IncomeTaxExpenseBenefit,Income Statement,__EMPTY__,__EMPTY__,,10-K,,,us-gaap:IncomeTaxExpenseBenefit,,,,-1,False,,2022-12-31,2022-12-31
+2100195,21,us-gaap:NoninterestExpense,Income Statement,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,,,,us-gaap:NoninterestIncome,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,Corporate/Other,,False,,,
+2100196,21,sofi:ProceedsFromSaleFinancingReceivableHeldForInvestment,Cash Flow Statement,,,,10-K,,,sofi:ProceedsFromSaleFinancingReceivableHeldForInvestment,,,,1,False,,2024-12-31,2024-12-31

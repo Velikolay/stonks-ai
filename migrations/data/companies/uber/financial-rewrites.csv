@@ -1,0 +1,5 @@
+company_id,statement,normalized_label,axis,member,period_end,granularity,action,value
+6,Income Statement,Revenue,Product,All Other revenue,2020-12-31,quarterly,add,26000000
+6,Income Statement,Revenue,Geographical,All other countries,2020-12-31,quarterly,set,1525000000
+6,Income Statement,Diluted EPS,,,2019-12-31,quarterly,delete,
+6,Income Statement,Basic EPS,,,2019-12-31,quarterly,delete,

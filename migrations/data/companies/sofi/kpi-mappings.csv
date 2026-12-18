@@ -1,0 +1,52 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+2100040,21,members,members,^ >,,,,1,,,,,Printed in full; the table's '$ in thousands' is for its dollar rows
+2100041,21,total_products,total products,^ > company metrics( > [^>]*)?$,,,,1,,,,,"Printed in full, like members; the Company Metrics table only, since the 2021-2022 Financial Services segment tables print the segment's own Total products"
+2100159,21,total_products,total products\W+lending segment|total lending products,,,Business Segment,Lending,1,,,,,Lending products: Company Metrics 'Total Products — Lending segment' and the Lending segment table's 'Total lending products'; printed in full
+2100160,21,total_products,total products,^lending > company metrics,,Business Segment,Lending,1,,,,,"Q2-Q3 2021 Company Metrics, where the segment is a section of the table"
+2100161,21,total_products,total products\W+financial services segment|total financial services products,,,Business Segment,Financial Services,1,,,,,Financial Services products: Company Metrics and the segment's product table; printed in full
+2100162,21,total_products,total products,^financial services > company metrics,,Business Segment,Financial Services,1,,,,,"Q2-Q3 2021 Company Metrics, where the segment is a section of the table"
+2100163,21,total_products,personal loans,^ > lending segment results( > [^>]*)?$,,Product,Personal loans,1,,,,,
+2100164,21,total_products,student loans,^ > lending segment results( > [^>]*)?$,,Product,Student loans,1,,,,,
+2100165,21,total_products,home loans,^ > lending segment results( > [^>]*)?$,,Product,Home loans,1,,,,,Lending products by loan type; printed in full
+2100166,21,total_products,(sofi )?money,^ > financial services segment results( > [^>]*)?$,,Product,Money,1,,,,,
+2100167,21,total_products,(sofi )?invest,^ > financial services segment results( > [^>]*)?$,,Product,Invest,1,,,,,
+2100168,21,total_products,credit card,^ > financial services segment results( > [^>]*)?$,,Product,Credit Card,1,,,,,
+2100169,21,total_products,referred loans,^ > financial services segment results( > [^>]*)?$,,Product,Referred loans,1,,,,,
+2100170,21,total_products,relay( \(coach\))?,^ > financial services segment results( > [^>]*)?$,,Product,Relay,1,,,,,
+2100171,21,total_products,at work,^ > financial services segment results( > [^>]*)?$,,Product,At Work,1,,,,,
+2100172,21,total_products,crypto,^ > financial services segment results( > [^>]*)?$,,Product,Crypto,1,,,,,
+2100173,21,total_products,sofi plus,^ > financial services segment results( > [^>]*)?$,,Product,SoFi Plus,1,,,,,Financial Services products by product; printed in full
+2100174,21,technology_platform_accounts,total accounts(\W+technology platform segment)?,technology platform|company metrics,,,,1,,,,,Technology Platform total accounts: Company Metrics 'Total Accounts — Technology Platform segment' and the segment table's 'Total accounts'; printed in full
+2100175,21,origination_volume,total,origination volume|> lending – originations( > [^>]*)?$,,,,,,,,,Total origination volume in the Lending originations table ($ in thousands)
+2100176,21,origination_volume,personal loans,origination volume|> lending – originations( > [^>]*)?$,,Product,Personal loans,,,,,,
+2100177,21,origination_volume,student loans,origination volume|> lending – originations( > [^>]*)?$,,Product,Student loans,,,,,,
+2100178,21,origination_volume,home loans,origination volume|> lending – originations( > [^>]*)?$,,Product,Home loans,,,,,,
+2100179,21,origination_volume,small business loans,origination volume|> lending – originations( > [^>]*)?$,,Product,Small business loans,,,,,,Origination volume by loan type (Small business loans from Q3 2026)
+2100180,21,fee_based_revenue,total fee-based revenue,,,,,,,,,,The Fee-Based Revenue table's total (from the Q2 2025 release)
+2100181,21,tangible_book_value,tangible book value( \(as of period end\))?( \(non-gaap\))?,,,,,,,,,,
+2100182,21,tangible_book_value_per_share,tangible book value per common share( \(non-gaap\))?,,,,,,,,,,
+2100183,21,deposits,total deposits,balance sheets,,,,,,,,,Total deposits on the release's balance sheet
+2100184,21,deposits,us-gaap:Deposits,,xbrl,,,,,,,,Total deposits as each 10-Q and 10-K tags them
+2100185,21,net_charge_off_rate,personal loans,charge-offs,,Product,Personal loans,,,,,,
+2100186,21,net_charge_off_rate,student loans,charge-offs,,Product,Student loans,,,,,,
+2100187,21,net_charge_off_rate,home loans,charge-offs,,Product,Home loans,,,,,,
+2100188,21,net_charge_off_rate,small business loans,charge-offs,,Product,Small business loans,,,,,,
+2100189,21,net_charge_off_rate,secured loans,charge-offs,,Product,Secured loans,,,,,,
+2100190,21,net_charge_off_rate,credit card,charge-offs,,Product,Credit card,,,,,,
+2100191,21,net_charge_off_rate,commercial and consumer banking,charge-offs,,Product,Commercial and consumer banking,,,,,,Annualized net charge-off ratio by loan portfolio in the Analysis of Charge-Offs table (Ratio column; a percent KPI takes only the percent cells)
+2100192,21,net_charge_off_rate,total loans,charge-offs,,,,,,,,,Total loans annualized net charge-off ratio
+2100193,21,cet1_ratio,cet1 risk-based capital,sofi technologies > regulatory capital,,,,,,,,,"SoFi Technologies' CET1 ratio (Ratio column); the bank's rows, where printed, sit under another section"
+2100194,21,contribution_profit,contribution (profit|loss)( \(loss\))?,> lending – segment results,,Business Segment,Lending,,,,,,"Lending contribution profit, labelled without the segment in 2021-2024"
+2100195,21,contribution_profit,contribution profit( \(loss\))?\W+lending( \(gaap\))?,,,Business Segment,Lending,,,,,,
+2100196,21,contribution_profit,contribution (profit|loss)( \(loss\))?,> financial services – segment results,,Business Segment,Financial Services,,,,,,"Financial Services contribution profit or loss, labelled without the segment in 2021-2024"
+2100197,21,contribution_profit,contribution profit( \(loss\))?\W+financial services,,,Business Segment,Financial Services,,,,,,
+2100198,21,contribution_profit,contribution (profit|loss)( \(loss\))?,> technology platform – segment results,,Business Segment,Technology Platform,,,,,,
+2100199,21,contribution_profit,contribution profit( \(loss\))?\W+technology platform,,,Business Segment,Technology Platform,,,,,,
+2100200,21,contribution_margin,contribution margin\W+lending( \(gaap\))?,,,Business Segment,Lending,,,,,,
+2100201,21,contribution_margin,contribution margin\W+financial services,,,Business Segment,Financial Services,,,,,,
+2100202,21,contribution_margin,contribution margin\W+technology platform,,,Business Segment,Technology Platform,,,,,,
+2100203,21,non_gaap_revenue,adjusted net revenue( \(non-gaap\))?,^(?!.*segment financials),,,,,,,,,"Adjusted net revenue, SoFi's non-GAAP revenue (global key). Not in 'Segment Financials', whose 2021-2023 tables print Lending's adjusted net revenue under the same plain label"
+2100204,21,non_gaap_revenue,adjusted net revenue\W+lending( \(non-gaap\))?,,,Business Segment,Lending,,,,,,Lending adjusted net revenue; the only segment SoFi adjusts
+2100205,21,non_gaap_net_income,adjusted net income( \(loss\))?( \(non-gaap\))?,,,,,,,,,,
+2100206,21,non_gaap_eps_diluted,adjusted earnings per share\W+diluted( \(non-gaap\))?,,,,,,,,,,
+2100207,21,financial_services_revenue_per_product,financial services revenue per product,,,,,,,,,,The release table row from Q3 2026 (with its prior-year comparative)

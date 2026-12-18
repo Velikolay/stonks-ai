@@ -4,7 +4,8 @@ Most of the covered companies host their IR site on Q4 Inc, whose public feed
 ``/feed/FinancialReport.svc/GetFinancialReportList`` lists every quarterly
 report with its documents (release, transcript, slides, supplements,
 workbooks) as JSON, so one adapter reads them all. ``migrations/data/
-ir-sources.csv`` names each company's IR host.
+ir-sources.csv`` (one per company, ``companies/<ticker>/``) names each
+company's IR host.
 
 The fetcher sends an identifying User-Agent (``IR_USER_AGENT``) and one
 request at a time. A site that refuses it (several sit behind bot walls) is
@@ -49,13 +50,14 @@ from pathlib import Path
 from typing import Any, Iterable, Optional
 from urllib.parse import unquote, urljoin, urlparse
 
+from filings.core import override_files
+
 from .classify import content_type, ir_type
 
 logger = logging.getLogger(__name__)
 
-SOURCES_CSV = (
-    Path(__file__).resolve().parents[2] / "migrations" / "data" / "ir-sources.csv"
-)
+#: Each company's IR sources, in ``migrations/data/companies/<ticker>/``.
+SOURCES_CSV = "ir-sources.csv"
 FEED_PATH = (
     "/feed/FinancialReport.svc/GetFinancialReportList"
     "?LanguageId=1&year=-1&pageSize=-1&pageNumber=0"
@@ -116,21 +118,26 @@ class IrDocument:
     fetch_url: str = ""
 
 
-def read_sources(path: Path = SOURCES_CSV) -> list[IrSource]:
-    with open(path, encoding="utf-8") as handle:
-        return [
-            IrSource(
-                int(row["company_id"]),
-                row["kind"].strip(),
-                row["url"].strip(),
-                (row.get("document_type") or "").strip(),
-                (row.get("pattern") or "").strip(),
-                int(row["from_year"]) if (row.get("from_year") or "").strip() else None,
-            )
-            for row in csv.DictReader(handle)
-            if (row.get("company_id") or "").strip()
-            and not row["company_id"].lstrip().startswith("#")
-        ]
+def read_sources(path: Optional[Path] = None) -> list[IrSource]:
+    """Every company's sources, or one file's (``path``)."""
+    if path is None:
+        rows = override_files.read_rows(SOURCES_CSV)
+    else:
+        with open(path, encoding="utf-8") as handle:
+            rows = list(csv.DictReader(handle))
+    return [
+        IrSource(
+            int(row["company_id"]),
+            row["kind"].strip(),
+            row["url"].strip(),
+            (row.get("document_type") or "").strip(),
+            (row.get("pattern") or "").strip(),
+            int(row["from_year"]) if (row.get("from_year") or "").strip() else None,
+        )
+        for row in rows
+        if (row.get("company_id") or "").strip()
+        and not row["company_id"].lstrip().startswith("#")
+    ]
 
 
 def _report_date(text: Optional[str]) -> Optional[date]:

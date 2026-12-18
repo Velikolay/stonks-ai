@@ -72,7 +72,7 @@ def upgrade() -> None:
     """
     )
 
-    # Rows come from migrations/data/dimension-normalization-overrides.csv, loaded by
+    # Rows come from migrations/data/{global,companies/*}/dimension-normalization-overrides.csv, loaded by
     # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
     # which validates them; the migration only creates the table.
 
@@ -96,7 +96,7 @@ def upgrade() -> None:
         schema="config",
     )
 
-    # Rows come from migrations/data/dimension-breakdown-overrides.csv, loaded by
+    # Rows come from migrations/data/{global,companies/*}/dimension-breakdown-overrides.csv, loaded by
     # ``make db-init`` / ``make overrides-load`` (filings.scripts.seed_overrides),
     # which validates them; the migration only creates the table.
 

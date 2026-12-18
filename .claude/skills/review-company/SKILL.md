@@ -26,13 +26,18 @@ the fix could touch.
   rows key on it, and a row under the wrong id matches nothing and fails
   silently.
 - **Fresh state**: if `git status migrations/data` shows edited CSVs, run
-  `make overrides-check`, then `make overrides-load` and
-  `make refresh COMPANY_IDS=<id>`. A database that wasn't refreshed shows
+  `make overrides-check COMPANY_IDS=<id>`, then
+  `make overrides-load COMPANY_IDS=<id>` and `make refresh COMPANY_IDS=<id>`
+  (`COMPANY_IDS=0` for edits under `global/`, then refresh every company).
+  A company's rows are in `migrations/data/companies/<ticker>/`, one file
+  per table; edit only the companies the task is about, since another run
+  may be working in another company's folder. A database that wasn't refreshed shows
   stale results, which looks like the override failed. `overrides-check`
   lists the rows each table would gain and lose; if it says a table changed
   since the last load, someone edited it through the admin API, and the
   load would erase that edit: ask the user, then export it
-  (`GET /admin/*/export`) into the CSV, or load with `FORCE=1` if they say
+  (`GET /admin/*/export?company_id=<id>`) into that company's file, or load
+  with `FORCE=1` if they say
   it can go.
 - **API**: chart-audit needs it. Check with
   `curl -s -o /dev/null -w '%{http_code}' localhost:8000/` (200 when it is
@@ -84,7 +89,8 @@ move another company's rows.
 
 ## 4. After each fix
 
-1. `make overrides-check`, then `make overrides-load`, then
+1. `make overrides-check COMPANY_IDS=<ids>`, then
+   `make overrides-load COMPANY_IDS=<ids>`, then
    `make refresh COMPANY_IDS=<ids>`, without `STAGES=`, so the KPI tables
    are rebuilt on the fixed statements. A fix that changed a segment axis,
    a member or a member's name also changes what `kpi-propose` shows the

@@ -11,17 +11,22 @@ optionally -golden-facts-remove.csv (facts.csv rows to delete) and
 references/catalog-building.md.
 
 Rows are written back with the csv module, which round-trips these files
-byte for byte, so the diff shows only real changes (definitions are sorted
-by company).
+byte for byte, so the diff shows only real changes. Each company's rows go
+to its own folder (migrations/data/companies/<ticker>/), and only the
+companies a proposal touches are rewritten; a new mapping takes the next
+id of its company's block.
 """
 
 import csv
 import re
 import sys
+from collections import defaultdict
 from pathlib import Path
 
 REPO = Path.cwd()
-DATA = REPO / "migrations/data"
+sys.path.insert(0, str(REPO))
+from filings.core import override_files  # noqa: E402
+
 GOLDEN = REPO / "filings/kpis/golden"
 PROPOSALS = Path(sys.argv[1]) if len(sys.argv) > 1 else Path("proposals")
 
@@ -98,8 +103,8 @@ def norm(row, cols):
 
 
 def main(mode):
-    defs = read(DATA / "kpi-definitions.csv")
-    maps = read(DATA / "kpi-mappings.csv")
+    defs = override_files.read_rows("kpi-definitions.csv")
+    maps = override_files.read_rows("kpi-mappings.csv")
     facts = read(GOLDEN / "facts.csv")
     golden_docs = {
         (r["source_url"], r["company_id"]) for r in read(GOLDEN / "documents.csv")
@@ -240,18 +245,30 @@ def main(mode):
     if errors or mode != "write":
         return 1 if errors else 0
 
-    next_id = max(int(r["id"]) for r in maps) + 1
+    taken = [int(r["id"]) for r in maps]
     for r in new_maps:
-        r["id"] = str(next_id)
-        next_id += 1
+        r["id"] = str(override_files.next_id(int(r["company_id"]), taken))
+        taken.append(int(r["id"]))
     replaced = {(r["company_id"], r["kpi"]) for r in new_defs}
     defs = [r for r in defs if (r["company_id"], r["kpi"]) not in replaced] + new_defs
-    defs.sort(
-        key=lambda r: int(r["company_id"])
-    )  # stable: keeps order within a company
-    write(DATA / "kpi-definitions.csv", DEF_COLS, defs)
-    maps = [edits.get(r["id"], r) for r in maps]
-    write(DATA / "kpi-mappings.csv", MAP_COLS, maps + new_maps)
+    maps = [edits.get(r["id"], r) for r in maps] + new_maps
+    touched = (
+        {r["company_id"] for r in new_defs}
+        | {r["company_id"] for r in new_maps}
+        | {r["company_id"] for r in edits.values()}
+    )
+    for name, cols, rows in (
+        ("kpi-definitions.csv", DEF_COLS, defs),
+        ("kpi-mappings.csv", MAP_COLS, maps),
+    ):
+        by_company = defaultdict(list)
+        for r in rows:
+            by_company[r["company_id"]].append(r)
+        for company in sorted(touched, key=int):
+            if by_company[company]:
+                target = override_files.path(name, int(company))
+                target.parent.mkdir(parents=True, exist_ok=True)
+                write(target, cols, by_company[company])
     facts = [r for r in facts if fact_key(r) not in removals]
     write(GOLDEN / "facts.csv", FACT_COLS, facts + new_facts)
     print("written")

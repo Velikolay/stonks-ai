@@ -1,0 +1,45 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+200043,2,remaining_performance_obligations_all,us-gaap:RevenueRemainingPerformanceObligation,,xbrl,,,,,2026-01-01,,,"From Q1 2026 Alphabet counts contracts of a year or less too (10-Q for Q1 2026, Revenue Backlog), with no restated comparative: a new series"
+200044,2,traffic_acquisition_costs,(total )?(tac|traffic acquisition costs)( \(tac\))?,^ >,,,,,,,,,Releases from 2015 ('Total TAC'); MD&A cost of revenues tables from 2009
+200045,2,traffic_acquisition_costs,(tac|traffic acquisition costs) (to google network members|related to adsense arrangements),,,Partner,Google Network,,,,,,"AdSense arrangements until 2014, Google Network Members after"
+200046,2,traffic_acquisition_costs,(tac|traffic acquisition costs) (to distribution partners|related to distribution arrangements),,,Partner,Distribution partners,,,,,,
+200047,2,tac_rate,(total )?(tac|traffic acquisition costs) as (a )?(%|percentage) of (google )?(segment )?advertising revenues( in the google business)?( \(aggregate tac rate\))?,,,,,,,,,,Printed through 2019
+200048,2,tac_rate,(tac|traffic acquisition costs) to google network members as (a )?(%|percentage) of google network members['’] (properties |websites )?revenues( \(network members tac rate\))?,,,Partner,Google Network,,,,,,TAC to Network partners over Network revenues
+200049,2,tac_rate,(tac|traffic acquisition costs) to distribution partners as (a )?(%|percentage) of google (properties|websites?) revenues( \(google properties tac rate\))?,,,Partner,Distribution partners,,,,,,TAC to distribution partners over Google properties revenues
+200050,2,paid_clicks_growth,paid clicks on google (websites|properties),,,,,,,,,yoy,"Release tables 2015-2019, the year-over-year column ('Change from Q4 2014 to Q4 2015 (YoY)'); Google websites was renamed Google properties in 2017"
+200051,2,paid_clicks_growth,paid clicks on google (websites|properties),year-over-year change,,,,,,,,,"Monetization metrics tables of 2017-2018, the rows under Year-over-year change"
+200052,2,paid_clicks_growth,paid clicks change,,mdna,,,,,2018-01-01,,,"MD&A from 2018 (Google Search & other is the 2020 name). Before 2018 the MD&A prints three tables with this label (aggregate, Google properties, Network) and nothing tells them apart, so those years come from the scoped rows"
+200053,2,paid_clicks_growth,aggregate paid clicks,,,Property,Aggregate,,,,,yoy,"Google properties and Network together, 2015-2017"
+200054,2,paid_clicks_growth,aggregate paid clicks,year-over-year change,,Property,Aggregate,,,,,,
+200055,2,paid_clicks_growth,aggregate paid clicks change,,mdna,Property,Aggregate,,,,,,
+200056,2,paid_clicks_growth,paid clicks on google network members['’] (websites|properties),,,Property,Google Network,,,,,yoy,"Clicks on Network properties, until impressions replaced them in 2018"
+200057,2,paid_clicks_growth,paid clicks on google network members['’] (websites|properties),year-over-year change,,Property,Google Network,,,,,,
+200058,2,cost_per_click_growth,cost-per-clicks? on google (websites|properties),,,,,,,,,yoy,"Release tables 2015-2019, the year-over-year column ('Change from Q4 2014 to Q4 2015 (YoY)'); Google websites was renamed Google properties in 2017"
+200059,2,cost_per_click_growth,cost-per-clicks? on google (websites|properties),year-over-year change,,,,,,,,,"Monetization metrics tables of 2017-2018, the rows under Year-over-year change"
+200060,2,cost_per_click_growth,cost-per-clicks? change,,mdna,,,,,2018-01-01,,,"MD&A from 2018 (Google Search & other is the 2020 name). Before 2018 the MD&A prints three tables with this label (aggregate, Google properties, Network) and nothing tells them apart, so those years come from the scoped rows"
+200061,2,cost_per_click_growth,aggregate cost-per-clicks?,,,Property,Aggregate,,,,,yoy,"Google properties and Network together, 2015-2017"
+200062,2,cost_per_click_growth,aggregate cost-per-clicks?,year-over-year change,,Property,Aggregate,,,,,,
+200063,2,cost_per_click_growth,aggregate cost-per-clicks? change,,mdna,Property,Aggregate,,,,,,
+200064,2,cost_per_click_growth,cost-per-clicks? on google network members['’] (websites|properties),,,Property,Google Network,,,,,yoy,"Clicks on Network properties, until impressions replaced them in 2018"
+200065,2,cost_per_click_growth,cost-per-clicks? on google network members['’] (websites|properties),year-over-year change,,Property,Google Network,,,,,,
+200066,2,impressions_growth,impressions on google network members['’] properties,,,,,,,,,yoy,"Release tables 2018-2019, the year-over-year column"
+200067,2,impressions_growth,impressions on google network members['’] properties,year-over-year change,,,,,,,,,Monetization metrics tables of 2017-2018
+200068,2,impressions_growth,impressions change,,mdna,,,,,,,,MD&A from 2018: Google Network
+200069,2,cost_per_impression_growth,cost-per-impression on google network members['’] properties,,,,,,,,,yoy,"Release tables 2018-2019, the year-over-year column"
+200070,2,cost_per_impression_growth,cost-per-impression on google network members['’] properties,year-over-year change,,,,,,,,,Monetization metrics tables of 2017-2018
+200071,2,cost_per_impression_growth,cost-per-impression change,,mdna,,,,,,,,MD&A from 2018: Google Network
+200072,2,employees,number of employees|headcount,,,,,1,,,,,Printed in full; the table's 'in millions' is for its dollar rows. Headcount until 2017
+200073,2,capital_expenditures,(less:? )?purchases of property and equipment,,,,,,-1,,,,Printed as an outflow in the cash flow statement and the free cash flow reconciliation
+200135,2,revenue_growth,(increase|change) in revenues year over year|total (consolidated )?revenue (growth( rate)?|percentage change),,,,,,,,,,"Release reconciliation tables from Q1 2015 ('Increase in revenues year over year', 'Change ...' from Q2 2021) and the MD&A geographic tables of 2015-2021"
+200136,2,organic_revenue_growth,(increase|change) in constant currency revenues year over year|(total )?constant currency (total )?(consolidated )?revenue (growth( rate)?|percentage change),,,,,,,,,,Constant currency revenue growth: the release's non-GAAP reconciliation from Q4 2015 and the MD&A geographic tables of 2015-2021
+200137,2,revenue_growth,united states revenue (growth( rate)?|percentage change),,,Geographical,United States,,,,,,"MD&A geographic tables, Q2 2015 to Q3 2021"
+200138,2,revenue_growth,emea revenue (growth|percentage change),,,Geographical,EMEA,,,,,,"MD&A geographic tables, Q1 2017 to Q3 2021"
+200139,2,revenue_growth,apac revenue (growth|percentage change),,,Geographical,APAC,,,,,,
+200140,2,revenue_growth,other americas revenue (growth|percentage change),,,Geographical,Other Americas,,,,,,
+200141,2,revenue_growth,united kingdom revenue growth rate,,,Geographical,United Kingdom,,,,,,"MD&A geographic tables, Q2 2015 to Q4 2016"
+200142,2,revenue_growth,rest of the world revenue growth rate,,,Geographical,Rest of the world,,,,,,
+200143,2,organic_revenue_growth,emea constant currency revenue (growth|percentage change),,,Geographical,EMEA,,,,,,"MD&A geographic tables, Q1 2017 to Q3 2021"
+200144,2,organic_revenue_growth,apac constant currency revenue (growth|percentage change),,,Geographical,APAC,,,,,,
+200145,2,organic_revenue_growth,other americas constant currency revenue (growth|percentage change),,,Geographical,Other Americas,,,,,,
+200146,2,organic_revenue_growth,united kingdom constant currency revenue growth rate,,,Geographical,United Kingdom,,,,,,"MD&A geographic tables, Q2 2015 to Q4 2016"
+200147,2,organic_revenue_growth,rest of the world constant currency revenue growth rate,,,Geographical,Rest of the world,,,,,,

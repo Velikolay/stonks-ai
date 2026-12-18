@@ -1,6 +1,5 @@
 """Model proposals: parsing, chunking and grounding against the document."""
 
-import csv
 import hashlib
 import json
 import re
@@ -8,12 +7,12 @@ import time
 from dataclasses import replace
 from datetime import date
 from decimal import Decimal
-from pathlib import Path
 
 import httpx
 import pytest
 
 from api.sources import source_link
+from filings.core import override_files
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.kpis import llm
 from filings.kpis.grounding import grounded, is_prose, number_in_quote, value_in_units
@@ -40,10 +39,6 @@ from filings.scripts.kpi_eval import (
     missed_kind,
     score,
     wrong_kind,
-)
-
-DEFINITIONS = (
-    Path(__file__).resolve().parents[2] / "migrations" / "data" / "kpi-definitions.csv"
 )
 
 DOCUMENT = (
@@ -2452,12 +2447,10 @@ def test_a_half_year_rate_of_a_quarterly_kpi_is_dropped():
 
 
 def test_operating_expenses_are_not_non_operating_expense():
-    with open(DEFINITIONS, newline="") as f:
-        rows = {
-            r["kpi"]: r["quote_pattern"]
-            for r in csv.DictReader(f)
-            if r["company_id"] == "0"
-        }
+    rows = {
+        r["kpi"]: r["quote_pattern"]
+        for r in override_files.read_rows("kpi-definitions.csv", companies=[0])
+    }
     for kpi in ("operating_expenses", "non_gaap_operating_expenses"):
         pattern = re.compile(rows[kpi], re.I)
         for quote in (

@@ -1,0 +1,183 @@
+company_id,concept,statement,normalized_label,is_abstract,is_global,abstract_concept,parent_concept,description,unit,weight
+0,us-gaap:LiabilitiesNoncurrent,Balance Sheet,Total Non Current Liabilities,False,True,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:Liabilities,,,1
+0,us-gaap:OperatingLeaseLiabilityCurrent,Balance Sheet,"Operating lease liabilities, current",False,True,us-gaap:LiabilitiesCurrentAbstract,us-gaap:LiabilitiesCurrent,,,1.0
+0,us-gaap:LongTermDebtAndCapitalLeaseObligations,Balance Sheet,Long-term Debt,False,True,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:LiabilitiesNoncurrent,,,1
+0,us-gaap:AccruedIncomeTaxesNoncurrent,Balance Sheet,"Income taxes payable, non-current",False,True,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:LiabilitiesNoncurrent,,,1
+0,us-gaap:ContractWithCustomerLiabilityNoncurrent,Balance Sheet,Deferred Revenue Non-current,False,True,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:LiabilitiesNoncurrent,,,1
+0,us-gaap:OperatingLeaseLiabilityNoncurrent,Balance Sheet,Operating lease liabilities,False,True,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:LiabilitiesNoncurrent,,,1
+0,us-gaap:OtherLiabilitiesNoncurrent,Balance Sheet,Other Non Current Liabilities,False,True,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:LiabilitiesNoncurrent,,,1
+0,us-gaap:LiabilitiesNoncurrentAbstract,Balance Sheet,Non-current Liabilities,True,True,us-gaap:LiabilitiesAndStockholdersEquityAbstract,,,,
+0,us-gaap:OperatingLeaseRightOfUseAsset,Balance Sheet,Operating lease assets,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1
+0,us-gaap:FinanceLeaseRightOfUseAsset,Balance Sheet,"Finance lease right-of-use assets, net",False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Walmart 10-K 2020-2026 parents this line under Total Assets. The current-plus-noncurrent gap equals this line,,1
+0,us-gaap:CapitalLeasesBalanceSheetAssetsByMajorClassNet,Balance Sheet,"Property under capital lease and financing obligations, net",False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,"Walmart 10-K 2010-2019 parents capital-lease assets under Total Assets. The current-plus-noncurrent gap equals this line. Zero in the 2020 10-K, when finance-lease ROU replaces it",,1
+0,us-gaap:DeferredIncomeTaxAssetsNet,Balance Sheet,Deferred income taxes,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1
+0,us-gaap:OtherLongTermInvestments,Balance Sheet,Non-marketable securities,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1
+0,us-gaap:NetIncomeLoss,Income Statement,Net Income,False,True,,,,,
+0,us-gaap:NetIncomeLoss,Comprehensive Income,Net Income,False,True,,,,,
+0,us-gaap:ProfitLoss,Income Statement,Net Income,False,True,,,,,
+0,us-gaap:IncomeLossFromContinuingOperationsAfterIncomeTaxes,Income Statement,Net Income,False,True,,,,,
+0,us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest,Income Statement,Income Before Tax from Continuing Operations,False,True,,,,,
+0,us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments,Income Statement,Income Before Tax from Continuing Operations,False,True,,,,,
+0,us-gaap:CashAndCashEquivalentsAtCarryingValue,Balance Sheet,Cash and Cash Equivalents,False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
+0,us-gaap:CashAndCashEquivalentsAtCarryingValue,Cash Flow Statement,Cash and Cash Equivalents,False,True,,,Same BS cash stock when tagged on CFS; do not treat as a flow,,
+0,us-gaap:Cash,Balance Sheet,Cash and Cash Equivalents,False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
+0,us-gaap:CashEquivalentsAtCarryingValue,Balance Sheet,Cash and Cash Equivalents,False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
+0,us-gaap:Assets,Balance Sheet,Total Assets,False,True,,,,,
+0,us-gaap:AssetsTotal,Balance Sheet,Total Assets,False,True,,,,,
+0,us-gaap:Liabilities,Balance Sheet,Total Liabilities,False,True,,us-gaap:LiabilitiesAndStockholdersEquity,,,1.0
+0,us-gaap:LiabilitiesTotal,Balance Sheet,Total Liabilities,False,True,,us-gaap:LiabilitiesAndStockholdersEquity,,,1.0
+0,us-gaap:AccruedLiabilities,Balance Sheet,Accrued Liabilities,False,True,,,,,
+0,us-gaap:AccruedLiabilitiesCurrent,Balance Sheet,Accrued Liabilities,False,True,us-gaap:LiabilitiesCurrentAbstract,us-gaap:LiabilitiesCurrent,,,1.0
+0,us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,Balance Sheet,Total Equity including NCI,False,True,,us-gaap:LiabilitiesAndStockholdersEquity,Inclusive equity subtotal; distinct from Total Equity to avoid dedup drop,,1.0
+0,us-gaap:Equity,Balance Sheet,Total Equity,False,True,,us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,,,1.0
+0,us-gaap:NetCashProvidedByUsedInOperatingActivities,Cash Flow Statement,Operating Cash Flow,False,True,,,,,
+0,us-gaap:NetCashProvidedByUsedInOperatingActivitiesContinuingOperations,Cash Flow Statement,Operating Cash Flow,False,True,,,,,
+0,us-gaap:NetCashProvidedByUsedInInvestingActivities,Cash Flow Statement,Investing Cash Flow,False,True,,,,,
+0,us-gaap:NetCashProvidedByUsedInInvestingActivitiesContinuingOperations,Cash Flow Statement,Investing Cash Flow,False,True,,,,,
+0,us-gaap:NetCashProvidedByUsedInFinancingActivities,Cash Flow Statement,Financing Cash Flow,False,True,,,,,
+0,us-gaap:NetCashProvidedByUsedInFinancingActivitiesContinuingOperations,Cash Flow Statement,Financing Cash Flow,False,True,,,,,
+0,us-gaap:FreeCashFlow,Cash Flow Statement,Free Cash Flow,False,True,,,,,
+0,us-gaap:EarningsPerShareBasic,Income Statement,Basic EPS,False,True,,,,,
+0,us-gaap:EarningsPerShareDiluted,Income Statement,Diluted EPS,False,True,,,,,
+0,us-gaap:CommonStockDividendsPerShareDeclared,Income Statement,Cash Dividends Per Share,False,True,,,,,
+0,us-gaap:LongTermDebt,Balance Sheet,Long-term Debt,False,True,,,,,
+0,us-gaap:ShortTermBorrowings,Balance Sheet,Short-term Debt,False,True,,,,,
+0,us-gaap:ShortTermDebt,Balance Sheet,Short-term Debt,False,True,,,,,
+0,us-gaap:MarketableSecuritiesCurrent,Balance Sheet,Current Marketable Securities,False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
+0,us-gaap:AvailableForSaleSecuritiesCurrent,Balance Sheet,Current Marketable Securities,False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
+0,us-gaap:AvailableForSaleSecuritiesNoncurrent,Balance Sheet,Non-current Marketable Securities,False,True,,,,,
+0,us-gaap:AvailableForSaleSecuritiesDebtSecuritiesNoncurrent,Balance Sheet,Non-current Marketable Securities,False,True,,,,,
+0,us-gaap:DeferredRevenueCurrent,Balance Sheet,Deferred Revenue,False,True,,,,,
+0,us-gaap:ContractWithCustomerLiabilityCurrent,Balance Sheet,Deferred Revenue,False,True,,,,,
+0,us-gaap:ProceedsFromPaymentsForOtherFinancingActivities,Cash Flow Statement,Other Financing Activities,False,True,,,,,
+0,us-gaap:PaymentsForProceedsFromOtherInvestingActivities,Cash Flow Statement,Other Investing Activities,False,True,,,,,
+0,us-gaap:OtherNoncashIncomeExpense,Cash Flow Statement,Other Income Expenses,False,True,,,,,
+0,us-gaap:Revenues,Income Statement,Revenue,False,True,,,,,
+0,us-gaap:AssetsNoncurrentAbstract,Balance Sheet,Non-current Assets,True,True,us-gaap:AssetsAbstract,,,,
+0,us-gaap:Goodwill,Balance Sheet,Goodwill,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1.0
+0,us-gaap:IntangibleAssetsNetExcludingGoodwill,Balance Sheet,Intangible Assets Excluding Goodwill,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1.0
+0,us-gaap:LongTermDebtNoncurrent,Balance Sheet,Long-term Debt,False,True,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:LiabilitiesNoncurrent,,,1.0
+0,us-gaap:DeferredRevenueNoncurrent,Balance Sheet,Deferred Revenue Non-current,False,True,,us-gaap:LiabilitiesNoncurrent,,,1.0
+0,us-gaap:LiabilitiesAndStockholdersEquityAbstract,Balance Sheet,Liabilities and Shareholders' Equity,True,True,,,,,
+0,us-gaap:LiabilitiesAndStockholdersEquity,Balance Sheet,"Total liabilities, redeemable non-controlling interests and equity",False,True,us-gaap:LiabilitiesAndStockholdersEquityAbstract,,"BS total; parent for Liabilities, mezzanine NCI, and equity",,
+0,us-gaap:NonredeemableNoncontrollingInterest,Balance Sheet,Non-redeemable non-controlling interests,False,True,,us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,Under inclusive equity subtotal,,1.0
+0,us-gaap:RedeemableNoncontrollingInterestEquityCarryingAmount,Balance Sheet,Redeemable non-controlling interests,False,True,,us-gaap:LiabilitiesAndStockholdersEquity,Mezzanine under L+mezz+equity total,,1.0
+0,us-gaap:LiabilitiesCurrentAbstract,Balance Sheet,Current liabilities,True,True,us-gaap:LiabilitiesAndStockholdersEquityAbstract,,,,
+0,us-gaap:AccountsPayable,Balance Sheet,Accounts Payable,False,True,us-gaap:LiabilitiesCurrentAbstract,us-gaap:LiabilitiesCurrent,,,1.0
+0,us-gaap:AccountsPayableCurrent,Balance Sheet,Accounts Payable,False,True,us-gaap:LiabilitiesCurrentAbstract,us-gaap:LiabilitiesCurrent,,,1.0
+0,us-gaap:AssetsCurrent,Balance Sheet,Total Current Assets,False,True,us-gaap:AssetsCurrentAbstract,us-gaap:Assets,,,1.0
+0,us-gaap:AssetsNoncurrent,Balance Sheet,Total Non Current Assets,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:Assets,,,1.0
+0,us-gaap:LiabilitiesCurrent,Balance Sheet,Total Current Liabilities,False,True,us-gaap:LiabilitiesCurrentAbstract,us-gaap:Liabilities,,,1.0
+0,us-gaap:OperatingExpenses,Income Statement,Operating Expenses,False,True,,,,,
+0,us-gaap:StockholdersEquity,Balance Sheet,Total Equity,False,True,,us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,Uber/parent equity under inclusive equity subtotal,,1.0
+0,us-gaap:MarketableSecuritiesNoncurrent,Balance Sheet,Non-current Marketable Securities,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1.0
+0,us-gaap:PropertyPlantAndEquipmentNet,Balance Sheet,"Property, Plant and Equipment",False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1.0
+0,us-gaap:PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization,Balance Sheet,"Property, Plant and Equipment",False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,"Long-form PPE. Filers tag it under Assets, and the yearly series copies that abstract onto every year",,1.0
+0,us-gaap:OtherAssetsNoncurrent,Balance Sheet,Other Non Current Assets,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1.0
+0,us-gaap:AssetsAbstract,Balance Sheet,Assets,True,True,,,,,
+0,us-gaap:AssetsCurrentAbstract,Balance Sheet,Current Assets,True,True,us-gaap:AssetsAbstract,,Section header parallel to Non-current Assets,,
+0,us-gaap:PrepaidExpenseAndOtherAssetsCurrent,Balance Sheet,Prepaid expenses and other current assets,False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
+0,us-gaap:SalesRevenueNet,Income Statement,Revenue,False,True,,,,,
+0,us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax,Income Statement,Revenue,False,True,,,,,
+0,us-gaap:CostOfGoodsAndServicesSold,Income Statement,Cost of Revenue,False,True,,,,,
+0,us-gaap:CostOfRevenue,Income Statement,Cost of Revenue,False,True,,,,,
+0,us-gaap:CostOfGoodsSold,Income Statement,Cost of Revenue,False,True,,,,,
+0,us-gaap:GrossProfit,Income Statement,Gross Profit,False,True,,,,,
+0,us-gaap:GrossProfitLoss,Income Statement,Gross Profit,False,True,,,,,
+0,us-gaap:OperatingIncomeLoss,Income Statement,Operating Income,False,True,,,,,
+0,us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxes,Income Statement,Operating Income,False,True,,,,,
+0,us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax,Income Statement,Revenue,False,True,,,,,
+0,us-gaap:OperatingRevenues,Income Statement,Revenue,False,True,,,,,
+0,us-gaap:AccountsReceivableNetCurrent,Balance Sheet,"Accounts receivable, net",False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
+0,us-gaap:CommonStockIncludingAdditionalPaidInCapital,Balance Sheet,Common stock and paid-in capital,False,True,,,Merged singular/plural US-GAAP rename; strip share-count suffix from labels,,
+0,us-gaap:CommonStocksIncludingAdditionalPaidInCapital,Balance Sheet,Common stock and paid-in capital,False,True,,,Merged singular/plural US-GAAP rename; strip share-count suffix from labels,,
+0,us-gaap:StockIssuedDuringPeriodValueShareBasedCompensation,Statement of Equity,Stock-based compensation expense,False,True,,,Exact comparative bridge to Adjustments...RequisiteServicePeriod rejected by false_matches (FY2010),,
+0,us-gaap:StockIssuedDuringPeriodValueShareBasedCompensation,Comprehensive Income,Stock-based compensation expense,False,True,,,Exact comparative bridge to Adjustments...RequisiteServicePeriod rejected by false_matches (FY2010),,
+0,us-gaap:AdjustmentsToAdditionalPaidInCapitalSharebasedCompensationRequisiteServicePeriodRecognitionValue,Statement of Equity,Stock-based compensation expense,False,True,,,,,
+0,us-gaap:AdjustmentsToAdditionalPaidInCapitalSharebasedCompensationRequisiteServicePeriodRecognitionValue,Comprehensive Income,Stock-based compensation expense,False,True,,,,,
+0,us-gaap:AdjustmentsToAdditionalPaidInCapitalTaxEffectFromShareBasedCompensation,Statement of Equity,Stock-based compensation income tax benefits,False,True,,,Pre-2011 concept wrongly labeled Income Tax Expense; renamed to AdjustmentTo...Net,,
+0,us-gaap:AdjustmentsToAdditionalPaidInCapitalTaxEffectFromShareBasedCompensation,Comprehensive Income,Stock-based compensation income tax benefits,False,True,,,Pre-2011 concept wrongly labeled Income Tax Expense; renamed to AdjustmentTo...Net,,
+0,us-gaap:AdjustmentToAdditionalPaidInCapitalIncomeTaxEffectFromShareBasedCompensationNet,Statement of Equity,Stock-based compensation income tax benefits,False,True,,,Unify benefits/deficiencies labels across periods,,
+0,us-gaap:AdjustmentToAdditionalPaidInCapitalIncomeTaxEffectFromShareBasedCompensationNet,Comprehensive Income,Stock-based compensation income tax benefits,False,True,,,Unify benefits/deficiencies labels across periods,,
+0,us-gaap:ShortTermInvestments,Balance Sheet,Current Marketable Securities,False,True,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,,,1.0
+0,us-gaap:OtherComprehensiveIncomeLossNetOfTaxPeriodIncreaseDecreaseAbstract,Comprehensive Income,Other comprehensive income,True,True,,,,,
+0,us-gaap:OtherComprehensiveIncomeLossNetOfTaxPeriodIncreaseDecreaseAbstract,Statement of Equity,Other comprehensive income,True,True,,,,,
+0,us-gaap:RetainedEarningsAccumulatedDeficit,Balance Sheet,Retained earnings,False,True,,,Strip AOCI dollar amounts from labels,,
+0,us-gaap:ProceedsFromRepaymentsOfShortTermDebtMaturingInThreeMonthsOrLess,Cash Flow Statement,"Proceeds from issuance (repayments) of short-term debt, maturities of 90 days or less, net",False,True,,,Prevent chaining from absorbing unrelated debt-payment concepts,,
+0,us-gaap:PaymentsOfDebtExtinguishmentCosts,Cash Flow Statement,Payments of debt extinguishment costs,False,True,,,Was falsely chained into short-term debt proceeds,,
+0,us-gaap:PaymentsOfDebtRestructuringCosts,Cash Flow Statement,Payments of debt restructuring costs,False,True,,,Was falsely chained into short-term debt proceeds,,
+0,us-gaap:CommonStockValue,Balance Sheet,Common stock,False,True,,,Strip share-count / par-value suffix from labels,,
+0,us-gaap:OtherComprehensiveIncomeLossNetOfTax,Comprehensive Income,Other comprehensive income,False,True,,,,,
+0,us-gaap:ProceedsFromIssuanceOfLongTermDebt,Cash Flow Statement,Proceeds from issuance of long-term debt,False,True,,,Generic global label; UBER presentation is company-specific,,
+0,us-gaap:RepaymentsOfLongTermDebt,Cash Flow Statement,Repayments of long-term debt,False,True,,,Generic global label; UBER presentation is company-specific,,
+0,us-gaap:PaymentsToAcquireBusinessesNetOfCashAcquired,Cash Flow Statement,"Acquisition of businesses, net of cash acquired",False,True,,,Prevent acquisition label from absorbing unrelated concepts,,
+0,us-gaap:AssetImpairmentCharges,Cash Flow Statement,Asset impairments,False,True,,,Generic label across MSFT and UBER,,
+0,us-gaap:PaymentsForRepurchaseOfCommonStock,Cash Flow Statement,Repurchases of common stock,False,True,,,Prevent repurchase label from absorbing impairments,,
+0,us-gaap:PaymentsToAcquireAvailableForSaleSecuritiesDebt,Cash Flow Statement,Purchases of marketable securities,False,True,,,False-chain group break (UBER IPO-era CFS),,
+0,us-gaap:PaymentsRelatedToTaxWithholdingForShareBasedCompensation,Cash Flow Statement,Taxes paid related to net share settlement of equity awards,False,True,,,False-chain group break (UBER IPO-era CFS),,
+0,us-gaap:PaymentsToAcquireIntangibleAssets,Cash Flow Statement,Purchase of intangible assets,False,True,,,False-chain group break (UBER IPO-era CFS),,
+0,us-gaap:EquityMethodInvestments,Balance Sheet,Equity method investments,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,,,1.0
+0,us-gaap:CapitalLeaseObligationsNoncurrent,Balance Sheet,"Capital lease obligations, less current portion",False,True,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:LiabilitiesNoncurrent,Long-term capital lease parented to Total Liabilities. Meta 10-K 2012-2016 gap equals this line,,1.0
+0,us-gaap:IntangibleAssetsNetIncludingGoodwill,Balance Sheet,"Goodwill and intangible assets, net",False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Combined goodwill and intangibles reported outside Total Non Current Assets. Meta 10-K 2012-2013 gap equals this line,,1.0
+0,us-gaap:EquitySecuritiesWithoutReadilyDeterminableFairValueAmount,Balance Sheet,Non-marketable equity investments,False,True,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Non-marketable equity securities reported outside Total Non Current Assets. Meta 10-K 2020 gap equals this line,,1.0
+0,us-gaap:ExcessTaxBenefitFromShareBasedCompensationFinancingActivities,Cash Flow Statement,"Excess tax benefit from share-based award activity, financing",False,True,,,Same amount as the operating excess-tax line. Dedup was dropping the financing line and breaking financing cash flow,,
+0,us-gaap:ExcessTaxBenefitFromShareBasedCompensationOperatingActivities,Cash Flow Statement,"Excess tax benefit from share-based award activity, operating",False,True,,,Operating excess-tax benefit. Kept distinct from the financing line that reports the same amount,,
+0,ifrs-full:Revenue,Income Statement,Revenue,False,True,,,IFRS revenue,,
+0,ifrs-full:Revenue,Comprehensive Income,Revenue,False,True,,,IFRS revenue,,
+0,ifrs-full:RevenueFromContractsWithCustomers,Income Statement,Revenue,False,True,,,IFRS revenue from contracts with customers,,
+0,ifrs-full:RevenueFromContractsWithCustomers,Comprehensive Income,Revenue,False,True,,,IFRS revenue from contracts with customers,,
+0,ifrs-full:CostOfSales,Income Statement,Cost of Revenue,False,True,,,IFRS cost of sales,,
+0,ifrs-full:CostOfSales,Comprehensive Income,Cost of Revenue,False,True,,,IFRS cost of sales,,
+0,ifrs-full:GrossProfit,Income Statement,Gross Profit,False,True,,,IFRS gross profit,,
+0,ifrs-full:GrossProfit,Comprehensive Income,Gross Profit,False,True,,,IFRS gross profit,,
+0,ifrs-full:ProfitLossFromOperatingActivities,Income Statement,Operating Income,False,True,,,IFRS profit from operating activities,,
+0,ifrs-full:ProfitLossFromOperatingActivities,Comprehensive Income,Operating Income,False,True,,,IFRS profit from operating activities,,
+0,ifrs-full:ProfitLossBeforeTax,Income Statement,Income Before Tax from Continuing Operations,False,True,,,IFRS profit before tax,,
+0,ifrs-full:ProfitLossBeforeTax,Comprehensive Income,Income Before Tax from Continuing Operations,False,True,,,IFRS profit before tax,,
+0,ifrs-full:IncomeTaxExpenseContinuingOperations,Income Statement,Income tax expense,False,True,,,IFRS income tax on continuing operations,,
+0,ifrs-full:IncomeTaxExpenseContinuingOperations,Comprehensive Income,Income tax expense,False,True,,,IFRS income tax on continuing operations,,
+0,ifrs-full:ProfitLoss,Income Statement,Net Income,False,True,,,IFRS profit for the period,,
+0,ifrs-full:ProfitLoss,Comprehensive Income,Net Income,False,True,,,IFRS profit for the period,,
+0,ifrs-full:BasicEarningsLossPerShare,Income Statement,Basic EPS,False,True,,,IFRS basic earnings per share,,
+0,ifrs-full:BasicEarningsLossPerShare,Comprehensive Income,Basic EPS,False,True,,,IFRS basic earnings per share,,
+0,ifrs-full:DilutedEarningsLossPerShare,Income Statement,Diluted EPS,False,True,,,IFRS diluted earnings per share,,
+0,ifrs-full:DilutedEarningsLossPerShare,Comprehensive Income,Diluted EPS,False,True,,,IFRS diluted earnings per share,,
+0,ifrs-full:ProfitLossAttributableToOwnersOfParent,Income Statement,Net income attributable to shareholders of the parent,False,True,,,Distinct from comprehensive income attributable to the parent,,
+0,ifrs-full:ProfitLossAttributableToOwnersOfParent,Comprehensive Income,Net income attributable to shareholders of the parent,False,True,,,Distinct from comprehensive income attributable to the parent,,
+0,ifrs-full:ProfitLossAttributableToNoncontrollingInterests,Income Statement,Net income attributable to noncontrolling interests,False,True,,,Distinct from comprehensive income attributable to noncontrolling interests,,
+0,ifrs-full:ProfitLossAttributableToNoncontrollingInterests,Comprehensive Income,Net income attributable to noncontrolling interests,False,True,,,Distinct from comprehensive income attributable to noncontrolling interests,,
+0,ifrs-full:ComprehensiveIncomeAttributableToOwnersOfParent,Income Statement,Comprehensive income attributable to shareholders of the parent,False,True,,,Distinct from net income attributable to the parent,,
+0,ifrs-full:ComprehensiveIncomeAttributableToOwnersOfParent,Comprehensive Income,Comprehensive income attributable to shareholders of the parent,False,True,,,Distinct from net income attributable to the parent,,
+0,ifrs-full:ComprehensiveIncomeAttributableToNoncontrollingInterests,Income Statement,Comprehensive income attributable to noncontrolling interests,False,True,,,Distinct from net income attributable to noncontrolling interests,,
+0,ifrs-full:ComprehensiveIncomeAttributableToNoncontrollingInterests,Comprehensive Income,Comprehensive income attributable to noncontrolling interests,False,True,,,Distinct from net income attributable to noncontrolling interests,,
+0,ifrs-full:Assets,Balance Sheet,Total Assets,False,True,,,IFRS total assets,,
+0,ifrs-full:EquityAndLiabilities,Balance Sheet,Total liabilities and equity,False,True,,,Same amount as total assets; kept off that label so dedup does not drop it,,
+0,ifrs-full:CurrentAssets,Balance Sheet,Total Current Assets,False,True,,,IFRS total current assets,,
+0,ifrs-full:NoncurrentAssets,Balance Sheet,Total Non Current Assets,False,True,,,IFRS total noncurrent assets,,
+0,ifrs-full:CurrentLiabilities,Balance Sheet,Total Current Liabilities,False,True,,,IFRS total current liabilities,,
+0,ifrs-full:NoncurrentLiabilities,Balance Sheet,Total Non Current Liabilities,False,True,,,IFRS total noncurrent liabilities,,
+0,ifrs-full:Liabilities,Balance Sheet,Total Liabilities,False,True,,,IFRS total liabilities,,
+0,ifrs-full:Equity,Balance Sheet,Total Equity including NCI,False,True,,,IFRS equity including noncontrolling interests,,
+0,ifrs-full:CurrentAssetsAbstract,Balance Sheet,Current Assets,True,True,,,IFRS current assets section,,
+0,ifrs-full:NoncurrentAssetsAbstract,Balance Sheet,Non-current Assets,True,True,,,IFRS noncurrent assets section,,
+0,ifrs-full:CurrentLiabilitiesAbstract,Balance Sheet,Current liabilities,True,True,,,IFRS current liabilities section,,
+0,ifrs-full:NoncurrentLiabilitiesAbstract,Balance Sheet,Non-current Liabilities,True,True,,,IFRS noncurrent liabilities section,,
+0,ifrs-full:CurrentFinancialAssetsAtAmortisedCost,Balance Sheet,"Financial assets at amortized cost, current",False,True,,,Current portion; the noncurrent line shares the filing label,,
+0,ifrs-full:NoncurrentFinancialAssetsAtAmortisedCost,Balance Sheet,"Financial assets at amortized cost, non-current",False,True,,,Noncurrent portion; the current line shares the filing label,,
+0,ifrs-full:CurrentFinancialAssetsAtFairValueThroughOtherComprehensiveIncome,Balance Sheet,"Financial assets at fair value through other comprehensive income, current",False,True,,,Current portion; the noncurrent line shares the filing label,,
+0,ifrs-full:NoncurrentFinancialAssetsAtFairValueThroughOtherComprehensiveIncome,Balance Sheet,"Financial assets at fair value through other comprehensive income, non-current",False,True,,,Noncurrent portion; the current line shares the filing label,,
+0,ifrs-full:CurrentFinancialAssetsAtFairValueThroughProfitOrLoss,Balance Sheet,"Financial assets at fair value through profit or loss, current",False,True,,,Current portion; the noncurrent line shares the filing label,,
+0,ifrs-full:NoncurrentFinancialAssetsAtFairValueThroughProfitOrLoss,Balance Sheet,"Financial assets at fair value through profit or loss, non-current",False,True,,,Noncurrent portion; the current line shares the filing label,,
+0,ifrs-full:OtherNoncurrentLiabilities,Balance Sheet,Other noncurrent liabilities,False,True,,,Distinct from other equity reserves,,
+0,ifrs-full:OtherReserves,Balance Sheet,Other equity reserves,False,True,,,Distinct from other noncurrent liabilities,,
+0,us-gaap:SegmentReportingOtherItemAmount,Income Statement,Other segment items,False,True,,,"ASU 2023-07 other segment items; filers label it after the segment column (Operating segments - Graphics) or Other",usd,
+0,us-gaap:InterestIncomeOther,Income Statement,Other interest income,False,True,,,"Banks label it Other under Interest income, beside Other under interest expense and noninterest income, so dedup kept one of three (SOFI)",usd,
+0,us-gaap:InterestExpenseOther,Income Statement,Other interest expense,False,True,,,"Banks label it Other under Interest expense (SOFI)",usd,
+0,us-gaap:NoninterestIncomeOther,Income Statement,Other noninterest income,False,True,,,"Banks label it Other under Noninterest income (SOFI)",usd,
+0,us-gaap:InterestIncomeOther,Comprehensive Income,Other interest income,False,True,,,"A combined statement of operations and comprehensive income repeats the income statement lines (SOFI)",usd,
+0,us-gaap:InterestExpenseOther,Comprehensive Income,Other interest expense,False,True,,,"A combined statement of operations and comprehensive income repeats the income statement lines (SOFI)",usd,
+0,us-gaap:NoninterestIncomeOther,Comprehensive Income,Other noninterest income,False,True,,,"A combined statement of operations and comprehensive income repeats the income statement lines (SOFI)",usd,
+0,us-gaap:GainLossOnSecuritizationOfFinancialAssets,Income Statement,Securitization gains (losses),False,True,,,"SOFI labels it Securitizations under noninterest income, the same label as its securitization interest income, so dedup kept one of the two",usd,
+0,us-gaap:GainLossOnSecuritizationOfFinancialAssets,Comprehensive Income,Securitization gains (losses),False,True,,,A combined statement of operations and comprehensive income repeats the income statement lines (SOFI),usd,
+0,us-gaap:RevenuesNetOfInterestExpense,Income Statement,Revenue,False,True,,,"A bank's total net revenue (net interest income plus noninterest income) is its revenue line (SOFI)",,
+0,us-gaap:RevenuesNetOfInterestExpense,Comprehensive Income,Revenue,False,True,,,"A bank's total net revenue; combined statement of operations and comprehensive income (SOFI)",,

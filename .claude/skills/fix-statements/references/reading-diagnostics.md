@@ -71,7 +71,8 @@ its conflict:
   or ratio is wrong, or the split is in a filing the parser left out.
 - *override deletes no split*: the delete's date or ratio matches nothing.
 
-After editing `stock-split-overrides.csv`, `make overrides-load` and a full
+After editing the company's `stock-split-overrides.csv`,
+`make overrides-load COMPANY_IDS=<id>` and a full
 `make refresh COMPANY_IDS=<id>`: `filing_splits` runs with the statements,
 so `STAGES=splits` alone leaves Q4 EPS on the old splits.
 

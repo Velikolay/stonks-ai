@@ -136,14 +136,34 @@ def config_tables(stages: Sequence[Stage]) -> list[str]:
 
 
 async def load_overrides(
-    conn: asyncpg.Connection, stages: Optional[Sequence[Stage]] = None
+    conn: asyncpg.Connection,
+    stages: Optional[Sequence[Stage]] = None,
+    company_id: int = 0,
 ) -> dict[str, pl.DataFrame]:
-    """The config tables of the pipelines ``stages`` belong to (all, by
-    default), whole: every company reads the global rows."""
-    return {
-        name: await db.load(conn, TABLES[name])
-        for name in config_tables(STAGES if stages is None else stages)
-    }
+    """One owner's rows of the config tables the pipelines of ``stages``
+    belong to (all, by default): the global rows (company 0), which every
+    company reads, or one company's. They are read in one snapshot, so a
+    load committing meanwhile is seen in every table or in none."""
+    async with conn.transaction(isolation="repeatable_read", readonly=True):
+        return {
+            name: await db.load(
+                conn, TABLES[name], where=f"company_id = {int(company_id)}"
+            )
+            for name in config_tables(STAGES if stages is None else stages)
+        }
+
+
+def _with_own_overrides(
+    shared: dict[str, pl.DataFrame], own: dict[str, pl.DataFrame]
+) -> dict[str, pl.DataFrame]:
+    """The global rows with one company's beside them, in the order a whole
+    table loads (``Table.order_by``)."""
+    joined = {}
+    for name, frame in shared.items():
+        both = pl.concat([frame, own[name]], how="vertical") if name in own else frame
+        # A table with ids loads in id order; the others put company_id first.
+        joined[name] = both.sort("id") if "id" in both.columns else both
+    return joined
 
 
 def _tables_read(stage: Stage) -> list[str]:
@@ -234,7 +254,9 @@ async def refresh_company(
 ) -> RefreshReport:
     """Load, compute and write one company, one transaction per group.
 
-    Raises when a ``financials`` stage, or writing its tables, fails: no
+    ``overrides`` are the global config rows; the company's own are read
+    here, under its lock (:func:`filings.core.db.company_lock`), which is
+    held until its tables are written. Raises when a ``financials`` stage, or writing its tables, fails: no
     group of the company is written then. An isolated group that fails is
     in the report, and the other groups are written.
     """
@@ -244,10 +266,19 @@ async def refresh_company(
         shuffle_seed=shuffle_seed,
         views=VIEWS,
     )
-    for name, frame in overrides.items():
-        data.put(name, frame)
     produced = {stage.output.name for stage in stages}
-    async with pool.acquire() as conn:
+    async with pool.acquire() as conn, db.company_lock(
+        conn,
+        company_id,
+        waiting=lambda: logger.info(
+            "company %s: waiting for another load or refresh of it", company_id
+        ),
+    ):
+        # The company's own rows are read under its lock, so a load of them
+        # that committed before this company's turn is the one it reads.
+        own = await load_overrides(conn, stages, company_id)
+        for name, frame in _with_own_overrides(overrides, own).items():
+            data.put(name, frame)
         for stage in stages:
             for name in _tables_read(stage):
                 if name not in data and name not in produced:

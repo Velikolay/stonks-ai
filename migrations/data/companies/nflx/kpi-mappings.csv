@@ -1,0 +1,62 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+700012,7,paid_memberships,global streaming paid memberships,,,,,,,,,,Letter summary table from Q4 2018
+700013,7,paid_memberships,paid (streaming )?(members|memberships)( at end of period)?,total streaming,,,,,,,,,2015 to 2019 segment tables
+700014,7,paid_net_additions,global streaming paid net additions,,,,,,,,,,
+700015,7,paid_memberships,paid (streaming )?memberships( at end of period)?,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+700016,7,paid_memberships,paid (streaming )?memberships( at end of period)?,EMEA|Europe,,Geographical,EMEA,,,,,,
+700017,7,paid_memberships,paid (streaming )?memberships( at end of period)?,LATAM|Latin America,,Geographical,LATAM,,,,,,
+700018,7,paid_memberships,paid (streaming )?memberships( at end of period)?,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+700019,7,paid_net_additions,paid net (streaming )?(membership )?additions( \(losses\))?,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+700020,7,paid_net_additions,paid net (streaming )?(membership )?additions( \(losses\))?,EMEA|Europe,,Geographical,EMEA,,,,,,
+700021,7,paid_net_additions,paid net (streaming )?(membership )?additions( \(losses\))?,LATAM|Latin America,,Geographical,LATAM,,,,,,
+700022,7,paid_net_additions,paid net (streaming )?(membership )?additions( \(losses\))?,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+700023,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership|arpu,UCAN|United States and Canada,,Geographical,UCAN,,,,,,
+700024,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership|arpu,EMEA|Europe,,Geographical,EMEA,,,,,,
+700025,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership|arpu,LATAM|Latin America,,Geographical,LATAM,,,,,,
+700026,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership|arpu,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+700027,7,subscribers,subscribers: end of period,,,,,,,,,,"DVD-era total subscribers, 2003 to 2011; a different measure from paid memberships"
+700036,7,ignore,revenue,^ >,,,,,,2011-10-01,2014-06-30,,"Letter summary tables for Q1 2012 to Q2 2014 print Domestic streaming revenue first with no section row (the Q2 2014 letter's forecast column too: US, international and total streaming, no DVD); total revenue comes from the statements table (Revenues)"
+700039,7,churn_rate,(domestic )?churn,,,,,,,,,,Monthly churn as Netflix printed it from 2004 to 2012; Domestic churn in 2011 and 2012 is the same measure after international launched
+700093,7,content_spend,additions to (streaming )?content (assets|library),cash flows? from operating,,,,,-1,,,,Printed negative in the cash flow statement's operating section
+700261,7,average_revenue_per_membership,average (monthly )?revenue per (paying )?(streaming )?membership,^total streaming >,,,,,,,,,"Worldwide ARM, printed in the regional tables of the Q4 2019 and Q1 2020 letters and 10-K"
+700262,7,total_memberships,total (members|memberships)( at end of period)?,^(total streaming)? >,,,,,,,,,"Total Streaming rows of the letter summary and segment tables, 2014 to Q3 2018; the 2017-2018 summary prints the total with no section row"
+700263,7,total_memberships,total (members|memberships|subscriptions)( at end of period)?,^(domestic streaming|us streaming|domestic) >,,Product,Domestic Streaming,,,,,,"Segment tables and letter summaries, 2012 to Q3 2018 (subscriptions in 2012, members to Q1 2015, memberships after)"
+700264,7,total_memberships,total (members|memberships|subscriptions)( at end of period)?,^international( streaming)? >,,Product,International Streaming,,,,,,
+700265,7,total_memberships,total (members|memberships|subscriptions)( at end of period)?,^domestic dvd >,,Product,Domestic DVD,,,,,,
+700266,7,paid_memberships,paid (members|memberships|subscriptions)( at end of period)?,^(domestic streaming|us streaming|domestic) >,,Product,Domestic Streaming,,,,,,Segment tables 2012 to Q3 2019 and letter summaries to Q3 2019 (US Streaming is the letters' name)
+700267,7,paid_memberships,paid (members|memberships|subscriptions)( at end of period)?,^international( streaming)? >,,Product,International Streaming,,,,,,
+700268,7,paid_memberships,paid (members|memberships|subscriptions)( at end of period)?,^domestic dvd >,,Product,Domestic DVD,,,,,,
+700269,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,^(domestic streaming|us streaming) >,,Product,Domestic Streaming,,,,,,Segment tables Q3 2018 to Q4 2019
+700270,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,^international streaming >,,Product,International Streaming,,,,,,
+700271,7,total_net_additions,net (subscription )?additions,^total streaming >,,,,,,,,,"Q1 2014 letter; the 2014-2018 summaries print Net Additions with no section row for the total, US and international alike, so those rows are not mapped"
+700272,7,total_net_additions,net (subscription )?additions,^(domestic streaming|domestic) >,,Product,Domestic Streaming,,,,,,Letter summaries 2012 to Q4 2013 (net subscription additions in 2012)
+700273,7,total_net_additions,net (subscription )?additions,^international( streaming)? >,,Product,International Streaming,,,,,,
+700274,7,total_net_additions,net (subscription )?additions,^domestic dvd >,,Product,Domestic DVD,,,,,,
+700275,7,arm_growth,% change as compared to prior-year period,UCAN|United States and Canada,,Geographical,UCAN,,,,,,"Regional table of the 10-K, 10-Q and supplement, Q1 2017 to Q4 2024: the row under average revenue per membership"
+700276,7,arm_growth,% change as compared to prior-year period,EMEA|Europe,,Geographical,EMEA,,,,,,
+700277,7,arm_growth,% change as compared to prior-year period,LATAM|Latin America,,Geographical,LATAM,,,,,,
+700278,7,arm_growth,% change as compared to prior-year period,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+700279,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,UCAN|United States and Canada,,Geographical,UCAN,,,,,,"Regional table of the 10-K, 10-Q and supplement, Q1 2017 to Q4 2024; 'F/X Neutral Y/Y % ARPU Growth' in the 2019-2020 letters"
+700280,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,EMEA|Europe,,Geographical,EMEA,,,,,,
+700281,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,LATAM|Latin America,,Geographical,LATAM,,,,,,
+700282,7,organic_arm_growth,constant currency % change as compared to prior-year period|f/x neutral y/y % arpu growth,APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+700283,7,revenue_growth,y/y % growth,^ucan( streaming)? > (streaming )?revenues? > regional breakdown,,Geographical,UCAN,,,,,,"The regional table's growth row under its Revenue line (the parser puts the line in a change row's path); under ARM it is ARM growth, mapped apart"
+700284,7,revenue_growth,y/y % growth,^emea > (streaming )?revenues? > regional breakdown,,Geographical,EMEA,,,,,,
+700285,7,revenue_growth,y/y % growth,^latam > (streaming )?revenues? > regional breakdown,,Geographical,LATAM,,,,,,
+700286,7,revenue_growth,y/y % growth,^apac > (streaming )?revenues? > regional breakdown,,Geographical,APAC,,,,,,
+700287,7,organic_revenue_growth,f/x neutral y/y % growth,^ucan( streaming)? > (streaming )?revenues? > regional breakdown,,Geographical,UCAN,,,,,,"The regional table's growth row under its Revenue line (the parser puts the line in a change row's path); under ARM it is ARM growth, mapped apart"
+700288,7,organic_revenue_growth,f/x neutral y/y % growth,^emea > (streaming )?revenues? > regional breakdown,,Geographical,EMEA,,,,,,
+700289,7,organic_revenue_growth,f/x neutral y/y % growth,^latam > (streaming )?revenues? > regional breakdown,,Geographical,LATAM,,,,,,
+700290,7,organic_revenue_growth,f/x neutral y/y % growth,^apac > (streaming )?revenues? > regional breakdown,,Geographical,APAC,,,,,,
+700291,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),UCAN|United States and Canada,,Geographical,UCAN,,,,,,"Regional table of the 10-K, 10-Q and supplement, Q1 2017 to Q4 2024"
+700292,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),EMEA|Europe,,Geographical,EMEA,,,,,,
+700293,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),LATAM|Latin America,,Geographical,LATAM,,,,,,
+700294,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),APAC|Asia-Pacific,,Geographical,APAC,,,,,,
+700295,7,average_paid_memberships,average (paid (streaming )?memberships( during period)?|paying memberships|number of paying memberships),^total streaming >,,,,,,,,,
+700296,7,content_amortization,amortization of (streaming content (library|assets)|content assets),operating,,,,,,,,,"Cash flow statement, operating section: streaming content from Q2 2011 (DVD amortization is its own row to 2019); content assets from 2020 after DVD was folded in"
+700297,7,content_obligations,us-gaap:PurchaseObligation,,xbrl,,,,,,,,"Total streaming content obligations, tagged in each 10-Q and 10-K content note from 2012"
+700298,7,content_obligations,total streaming content obligations|streaming content obligations\**( \(\$b\))?,,,,,,,,,,Letter summary table ($B) from 2014 to 2020; the release's supplemental balance sheet information from 2021
+700299,7,gross_subscriber_additions,gross subscribers? additions:? during period,^(subscriber information)? >,,,,,,,,,"Consolidated Other Data table of the releases, 2003 to Q4 2010"
+700300,7,subscriber_acquisition_cost,subscriber acquisition cost( - consolidated)?,,,,,1,,,,,"Consolidated Other Data table of the releases, 2003 to Q4 2010: marketing expense over gross subscriber additions"
+700327,7,eps_diluted,diluted eps,,release,,,,,,,,"The letter summary table's Diluted EPS row (2017-2026): its forecast column is the next quarter's EPS guidance; its result cells repeat XBRL"
+700373,7,revenue,revenue,^total \(including dvd\) >,,,,,,,,,"Letter summary rows for Total (Including DVD), Q3 2012 to Q4 2018: the company's revenue. Its forecast column is the only quarterly revenue guidance Netflix printed from Q2 2017 to Q4 2018; before Q2 2017 the forecasts cover streaming segments only",

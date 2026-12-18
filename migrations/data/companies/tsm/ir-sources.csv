@@ -1,0 +1,2 @@
+company_id,kind,url,document_type,pattern,from_year,note
+#19,wayback,investor.tsmc.com/english/*,,transcript|management.?report|release|presentation,,"Transcripts, management reports, releases and decks from 2000; behind Cloudflare, read from the Internet Archive"

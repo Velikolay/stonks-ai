@@ -1,0 +1,11 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+16,us-gaap:StatementBusinessSegmentsAxis,mco:MoodysInvestorsServiceMember,,False,Business Segment,Moody's Investors Service,External segment revenue. Same member label as early operating income on ConsolidationItems
+16,us-gaap:StatementBusinessSegmentsAxis,mco:MoodysAnalyticsMember,,False,Business Segment,Moody's Analytics,External segment revenue. Same member label as early operating income on ConsolidationItems
+16,srt:ConsolidationItemsAxis,MIS,,False,Business Segment,Moody's Investors Service,Segment operating income through 2017. Shares the MIS label with the revenue member
+16,srt:ConsolidationItemsAxis,MA,,False,Business Segment,Moody's Analytics,Segment operating income through 2017. Shares the MA label with the revenue member
+16,us-gaap:StatementBusinessSegmentsAxis,us-gaap:IntersegmentEliminationMember,,False,Business Segment,Eliminations,"Intersegment royalty; with MA and MIS (segment totals before eliminations) it adds up to revenue, FY2015 10-K: 1,163.4 + 2,427.7 - 106.6 = 3,484.5"
+16,srt:ConsolidationItemsAxis,us-gaap:IntersegmentEliminationMember,,False,Business Segment,Eliminations,Intersegment royalty beside the segments on the same cut
+16,srt:ConsolidationItemsAxis,,U.S. Plans - MA - Total Decision Solutions,False,Geographical,U.S. Plans - MA - Decision Solutions,"FY2024 10-K relabels MA Decision Solutions as Total Decision Solutions; 2024: 306 + 514 + 570 = 1,390 U.S. Plans - MA"
+16,srt:ConsolidationItemsAxis,,Non-U.S. - MA - Total Decision Solutions,False,Geographical,Non-U.S. - MA - Decision Solutions,"FY2024 10-K relabel of Decision Solutions (946 for 2024)"
+16,srt:ConsolidationItemsAxis,,Relationship Revenue - MA - Total Decision Solutions,False,Product,Relationship Revenue - MA - Decision Solutions,"FY2024 10-K relabel; 2024: 849 + 911 + 1,374 = 3,134 Relationship Revenue - MA"
+16,srt:ConsolidationItemsAxis,,Transaction Revenue - MA - Total Decision Solutions,False,Product,Transaction Revenue - MA - Decision Solutions,"FY2024 10-K relabel of Decision Solutions (142 for 2024)"

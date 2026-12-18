@@ -1,0 +1,6 @@
+id,company_id,concept,statement,axis,member,label,form_type,from_period,to_period,to_concept,to_axis,to_member,to_member_label,to_weight,is_global,action,from_filing_period,to_filing_period
+900035,9,us-gaap:AccountsPayableTradeCurrent,Balance Sheet,__EMPTY__,__EMPTY__,Partners payable,,,,us-gaap:AccountsPayableOtherCurrent,,,,,False
+900080,9,us-gaap:AdvertisingRevenue,Income Statement,__EMPTY__,__EMPTY__,,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,us-gaap:AdvertisingMember,Advertising,,False
+900081,9,us-gaap:OtherSalesRevenueNet,Income Statement,__EMPTY__,__EMPTY__,,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,us-gaap:ServiceOtherMember,Other revenue,,False
+900203,9,us-gaap:EarningsPerShareBasic,Income Statement,__EMPTY__,__EMPTY__,,10-Q,,,us-gaap:EarningsPerShareBasic,,,,-1,False,,2012-09-30,2012-09-30
+900204,9,us-gaap:EarningsPerShareDiluted,Income Statement,__EMPTY__,__EMPTY__,,10-Q,,,us-gaap:EarningsPerShareDiluted,,,,-1,False,,2012-09-30,2012-09-30

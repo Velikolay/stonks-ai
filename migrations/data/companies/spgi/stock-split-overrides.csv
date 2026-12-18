@@ -1,0 +1,2 @@
+id,company_id,effective_date,new_shares,old_shares,action,source_url,quote
+1300016,13,2005-05-17,2,1,pin,https://www.sec.gov/Archives/edgar/data/64040/000127528705002708/tm3141ex99.txt,"All prior year earnings per share have been adjusted to reflect the two-for-one stock split that was distributed on May 17, 2005 to shareholders of record on May 6, 2005."

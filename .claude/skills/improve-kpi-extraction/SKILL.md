@@ -173,7 +173,7 @@ measure is debatable.
 quarter in the same words (Alphabet's "Aggregate paid clicks ... increased
 approximately 26% over the fourth quarter of 2012") is read by a regular
 expression: exact, instant, and checked by the same grounding (`method`
-`pattern` in `migrations/data/kpi-manual-facts.csv`).
+`pattern` in the company's `kpi-manual-facts.csv`).
 
 **Rejections are counted.** A reviewer's rejection carries a reason in
 the error names `kpi-eval` prints, in `review.kpi_fact_decisions`, so

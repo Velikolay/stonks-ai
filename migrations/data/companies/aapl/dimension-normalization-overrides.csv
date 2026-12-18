@@ -1,0 +1,15 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+1,us-gaap:StatementBusinessSegmentsAxis,,iPhone and related products and services,False,Product,iPhone,AAPL 2010-2012 product line
+1,us-gaap:StatementBusinessSegmentsAxis,,iPad and related products and services,False,Product,iPad,AAPL 2010-2012 product line
+1,us-gaap:StatementBusinessSegmentsAxis,,iPod,False,Product,iPod,AAPL 2010-2014 product line
+1,us-gaap:StatementBusinessSegmentsAxis,,Other music related products and services,False,Product,Other music related products and services,AAPL 2010-2012 product line
+1,us-gaap:StatementBusinessSegmentsAxis,,Peripherals and Other Hardware,False,Product,Peripherals and Other Hardware,AAPL 2010-2012 product line
+1,us-gaap:StatementBusinessSegmentsAxis,,"Software, service and other net sales",False,Product,"Software, service and other net sales",AAPL 2010-2012 product line
+1,us-gaap:StatementBusinessSegmentsAxis,,Accessories,False,Product,Accessories,AAPL 2013-2014 product line
+1,us-gaap:StatementBusinessSegmentsAxis,aapl:TotalMacsMember,,False,Product,Mac,"AAPL 2008-2012 Mac line, which the FY2013 10-K tags as aapl:AppleMacMember. FY2012 10-K: 80,477 + 32,424 + 5,615 + 8,534 + 2,778 + 3,459 + 23,221 = 156,508"
+1,us-gaap:StatementBusinessSegmentsAxis,aapl:DesktopsMember,,False,Product,Mac desktops,"Part of Mac, FY2010-2012 10-Ks: 6,040 + 17,181 = 23,221 in FY2012"
+1,us-gaap:StatementBusinessSegmentsAxis,aapl:PortablesMember,,False,Product,Mac portables,Part of Mac; see aapl:DesktopsMember
+1,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Geographical,Corporate non-segment,"R&D and corporate costs beside the five regional segments, so segment operating income and expenses add up to the line (FY2025 10-K: 175,677 - 42,627 = 133,050)"
+1,us-gaap:StatementBusinessSegmentsAxis,aapl:RetailMember,,False,Geographical,Retail,"Segment beside the regional segments through FY2014; FY2012 revenue 57,512 + 33,274 + 36,323 + 10,571 + 18,828 = 156,508"
+1,us-gaap:StatementBusinessSegmentsAxis,aapl:RetailSegmentMember,,False,Geographical,Retail,"Same segment, later qname"
+1,us-gaap:SegmentReportingInformationBySegmentAxis,aapl:RetailMember,,False,Geographical,Retail,"Same segment, earliest 10-Ks' axis"

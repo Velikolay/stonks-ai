@@ -1,0 +1,16 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+1600091,16,ignore,(adjusted )?operating margin( \(\d\))?,,,,,,,,2017-12-31,,"Moody's 2012-2017 releases print operating margins only in segment tables whose title the parser takes from a footnote and whose columns name the segment (MIS, MA): the first column is MIS, not the company"
+1600119,16,annual_recurring_revenue,(total )?ma arr,,,,,,,,,,MA ARR in the Key Performance Metrics table ('Total MA ARR') and the results summary ('MA ARR')
+1600120,16,annual_recurring_revenue,(total )?decision solutions|total ds,annualized recurring,,Product,Decision Solutions,,,,,,
+1600121,16,annual_recurring_revenue,research and insights,annualized recurring,,Product,Research and Insights,,,,,,
+1600122,16,annual_recurring_revenue,data and information,annualized recurring,,Product,Data and Information,,,,,,
+1600123,16,annual_recurring_revenue,banking,annualized recurring,,Product,Banking,,,,,,
+1600124,16,annual_recurring_revenue,insurance,annualized recurring,,Product,Insurance,,,,,,
+1600125,16,annual_recurring_revenue,kyc,annualized recurring,,Product,KYC,,,,,,Decision Solutions' three lines; KYC from the Q4 2023 release
+1600126,16,non_gaap_operating_margin,mco adjusted operating margin,,,,,,,,,,The company's adjusted operating margin in the results summary table
+1600127,16,non_gaap_operating_margin,ma adjusted operating margin,,,Business Segment,MA,,,,,,
+1600128,16,non_gaap_operating_margin,mis adjusted operating margin,,,Business Segment,MIS,,,,,,
+1600129,16,operating_margin,mco operating margin,,,,,,,,,,
+1600130,16,non_gaap_eps_diluted,mco adjusted diluted eps,,,,,,,,,,
+1600332,16,ignore,"adjusted (operating income|income from operations|net income|(diluted )?(eps|earnings per share)).*",moody.s analytics|moody.s investors service|bureau van dijk|stand-alone,,,,,,,,,"A segment's or an acquired business's adjusted figures (Moody's Analytics, MIS, Bureau van Dijk stand-alone), not the company's"
+1600370,16,ignore,adjusted (operating income|income from operations|operating margin)( \(non-gaap\))?( \(\d\))?,,,,,,,,,,"Moody's prints MIS's and MA's adjusted operating income and margin beside the company's, the segment named only in the column header ('Three Months Ended December 31, | 2021 | MIS'); those columns are the segment's",\|\s*(mis|ma|moody.s analytics|moody.s investors service)\s*(\||$)

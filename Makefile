@@ -45,8 +45,8 @@ help:
 	@echo "  xbrl-facts      - A filing's XBRL facts with every dimension (ACCESSION=, CONCEPT=, DIMENSION=)"
 	@echo "  parser-snapshot - Parse a fixed sample of filings (OUT=dir, SAMPLE=file optional)"
 	@echo "  parser-compare  - Diff two parser snapshots (BASE=dir NEW=dir)"
-	@echo "  overrides-load  - Sync migrations/data/*.csv overrides into the database"
-	@echo "  overrides-check - Show what overrides-load would change (dry run)"
+	@echo "  overrides-load  - Sync the override CSVs (migrations/data/global, companies/<ticker>) into the database (COMPANY_IDS= one company's rows only, 0 global; TABLES=, FORCE=1)"
+	@echo "  overrides-check - Show what overrides-load would change (dry run; COMPANY_IDS=, TABLES=)"
 	@echo "  diagnose        - Run the data-quality queries in sql/diagnostics (COMPANY_IDS=, FILES=)"
 	@echo ""
 	@echo "KPI commands (see docs/kpi-pipeline.md):"
@@ -192,11 +192,11 @@ parser-compare:
 
 overrides-load:
 	@echo "📤 Syncing override CSVs..."
-	python -m filings.scripts.seed_overrides $(if $(FORCE),--force) $(if $(TABLES),--tables $(TABLES))
+	python -m filings.scripts.seed_overrides $(if $(FORCE),--force) $(if $(TABLES),--tables $(TABLES)) $(if $(COMPANY_IDS),--companies $(COMPANY_IDS))
 
 overrides-check:
 	@echo "🔎 Checking override CSVs (dry run)..."
-	python -m filings.scripts.seed_overrides --dry-run $(if $(TABLES),--tables $(TABLES))
+	python -m filings.scripts.seed_overrides --dry-run $(if $(TABLES),--tables $(TABLES)) $(if $(COMPANY_IDS),--companies $(COMPANY_IDS))
 
 chart-audit:
 	node filings/scripts/chart_audit.mjs \

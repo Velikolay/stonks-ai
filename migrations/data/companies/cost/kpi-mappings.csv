@@ -1,0 +1,2 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+1700321,17,ignore,net sales( \(\d\))?,,,,,,,,,,"Costco's revenue is total revenue: net sales plus membership fees. 'Net Sales' alone (the 10-Q MD&A's table, in millions with no scale line in the section) is not revenue"

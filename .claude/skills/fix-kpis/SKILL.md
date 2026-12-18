@@ -53,7 +53,7 @@ with fix-statements or fix-segments, not here.
 ```bash
 make documents-ingest COMPANY_IDS=<id>       # only when documents are missing
 make documents-extract COMPANY_IDS=<id>
-make overrides-load
+make overrides-load COMPANY_IDS=<id>         # this company's rows only; 0 for global/
 make refresh COMPANY_IDS=<id>                # plain after new documents; STAGES=kpi after a KPI CSV edit alone
 make diagnose COMPANY_IDS=<id> FILES=17
 ```
@@ -64,12 +64,20 @@ company-facts documents, and `STAGES=kpi` would leave them on the derived
 figure. Once the documents are in, an edit to `kpi-definitions.csv`,
 `kpi-mappings.csv` or `kpi-manual-facts.csv` needs only `STAGES=kpi`.
 
+A company's rows are in its own folder, `migrations/data/companies/<ticker>/`
+(`global/` holds company 0's catalog and mappings), and a new row's `id` is
+the next of that file, in the company's block (`company_id × 100,000` up).
+Edit only the folders of the companies the task is about: other runs may be
+working in theirs, and a whole-table load or a rewrite of another company's
+file undoes their work. A global row changes every company; propose it
+instead of adding it in a one-company run.
+
 Work `17`'s sections in this order, since each one's fix changes the next
 (section titles as `17` prints them):
 
 1. **KPI quarters with no stored earnings release** and **Documents not
    extracted**: a source is missing or unread. Check
-   `migrations/data/ir-sources.csv`, then
+   the company's `ir-sources.csv`, then
    `make documents-ingest COMPANY_IDS=<id> SOURCES=...` and
    `make documents-extract`.
 2. **Anchor KPIs that do not tie to XBRL** (`revenue`, `operating_income`,
@@ -281,8 +289,8 @@ nothing rebuilds either table, so back them up with `make review-backup
 DEST=<dir>`.
 
 A figure no run can find (a number read off a chart, one stated only in a
-footnote) goes in `migrations/data/kpi-manual-facts.csv` with its source
-and quote, and `make overrides-load`; every row there is used. A manual
+footnote) goes in the company's `kpi-manual-facts.csv` with its source
+and quote, and `make overrides-load COMPANY_IDS=<id>`; every row there is used. A manual
 row is a gap in the extractor until shown otherwise: label its document
 into `dev` and try a general fix (`improve-kpi-extraction`) first, and
 delete the row once the extractor finds the fact.

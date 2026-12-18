@@ -1,0 +1,17 @@
+id,company_id,concept,statement,axis,member,label,form_type,from_period,to_period,to_concept,to_axis,to_member,to_member_label,to_weight,is_global,action,from_filing_period,to_filing_period
+1400110,14,us-gaap:PaymentsToAcquireBusinessesNetOfCashAcquired,Cash Flow Statement,,,,10-K,2014-11-02,2019-11-03,us-gaap:PaymentsToAcquireBusinessesNetOfCashAcquired,,,,-1,False,,,
+1400111,14,us-gaap:NetIncomeLoss,Income Statement,__EMPTY__,__EMPTY__,,,2016-05-01,2018-02-04,avgo:NetIncomeAttributableToOrdinaryShares,,,,,False,,,
+1400112,14,us-gaap:NetIncomeLoss,Income Statement,__EMPTY__,__EMPTY__,,,2018-05-06,2019-08-04,avgo:NetIncomeAttributableToCommonStock,,,,,False,,,
+1400113,14,us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic,Income Statement,__EMPTY__,__EMPTY__,,,2016-07-31,2017-10-29,avgo:NetIncomeAvailableToCommonStockholders,,,,,False,,,
+1400167,14,us-gaap:SalesRevenueNet,Income Statement,us-gaap:StatementBusinessSegmentsAxis,avgo:EnterpriseStorageMember,,,,,us-gaap:SalesRevenueNet,us-gaap:StatementBusinessSegmentsAxis,avgo:EnterpriseStorageMember,Enterprise storage,,False,,2015-02-01,2015-08-02
+1400168,14,us-gaap:SalesRevenueNet,Income Statement,us-gaap:StatementBusinessSegmentsAxis,avgo:WiredInfrastructureMember,,,,,us-gaap:SalesRevenueNet,us-gaap:StatementBusinessSegmentsAxis,avgo:WiredInfrastructureMember,Wired Infrastructure,,False,,2015-02-01,2015-08-02
+1400169,14,us-gaap:OperatingIncomeLoss,Income Statement,us-gaap:StatementBusinessSegmentsAxis,avgo:EnterpriseStorageMember,,,,,us-gaap:OperatingIncomeLoss,us-gaap:StatementBusinessSegmentsAxis,avgo:EnterpriseStorageMember,Enterprise storage,,False,,2015-02-01,2015-08-02
+1400170,14,us-gaap:OperatingIncomeLoss,Income Statement,us-gaap:StatementBusinessSegmentsAxis,avgo:WiredInfrastructureMember,,,,,us-gaap:OperatingIncomeLoss,us-gaap:StatementBusinessSegmentsAxis,avgo:WiredInfrastructureMember,Wired Infrastructure,,False,,2015-02-01,2015-08-02
+1400171,14,us-gaap:Goodwill,Balance Sheet,us-gaap:StatementBusinessSegmentsAxis,avgo:EnterpriseStorageMember,,,,,us-gaap:Goodwill,us-gaap:StatementBusinessSegmentsAxis,avgo:EnterpriseStorageMember,Enterprise storage,,False,,2015-02-01,2015-08-02
+1400172,14,us-gaap:Goodwill,Balance Sheet,us-gaap:StatementBusinessSegmentsAxis,avgo:WiredInfrastructureMember,,,,,us-gaap:Goodwill,us-gaap:StatementBusinessSegmentsAxis,avgo:WiredInfrastructureMember,Wired Infrastructure,,False,,2015-02-01,2015-08-02
+1400173,14,avgo:SemiconductorSolutionsCostOfRevenue,Income Statement,,,,,,,us-gaap:CostOfRevenue,,,,,False
+1400174,14,avgo:SemiconductorSolutionsResearchAndDevelopment,Income Statement,,,,,,,us-gaap:ResearchAndDevelopmentExpense,,,,,False
+1400175,14,avgo:SemiconductorSolutionsSellingGeneralAndAdministrative,Income Statement,,,,,,,us-gaap:SellingGeneralAndAdministrativeExpense,,,,,False
+1400176,14,avgo:InfrastructureSoftwareCostOfRevenue,Income Statement,,,,,,,us-gaap:CostOfRevenue,,,,,False
+1400177,14,avgo:InfrastructureSoftwareResearchAndDevelopment,Income Statement,,,,,,,us-gaap:ResearchAndDevelopmentExpense,,,,,False
+1400178,14,avgo:InfrastructureSoftwareSellingGeneralAndAdministrative,Income Statement,,,,,,,us-gaap:SellingGeneralAndAdministrativeExpense,,,,,False

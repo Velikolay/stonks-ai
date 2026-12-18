@@ -1,0 +1,2 @@
+id,company_id,concept,statement,axis,member,label,form_type,from_period,to_period,to_concept,to_axis,to_member,to_member_label,to_weight,is_global,action,from_filing_period,to_filing_period
+300210,3,us-gaap:IncomeTaxesPaidNet,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-K,,,us-gaap:IncomeTaxesPaidNet,,,,-1,False,,2019-12-31,2019-12-31

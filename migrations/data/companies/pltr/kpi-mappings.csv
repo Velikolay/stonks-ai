@@ -1,0 +1,5 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+1800131,18,non_gaap_operating_income,adjusted income( \(loss\))? from operations,,,,,,,,,,"Reconciliation table 'Adjusted Income from Operations and Adjusted Operating Margin', Q1 2020 to Q3 2026, continuous (thousands)"
+1800132,18,non_gaap_net_income,adjusted net income( \(loss\))? attributable to common stockholders,,,,,,,,,,"Reconciliation table 'Adjusted Net Income Attributable to Common Stockholders'; the ', diluted' row is the EPS numerator and is left out"
+1800133,18,non_gaap_eps_diluted,"adjusted (earnings( \(loss\))? per share|eps),? diluted",,,,,,,,,,"Reconciliation table 'Adjusted Earnings (Loss) per Share, Diluted'"
+1800134,18,free_cash_flow,adjusted free cash flow,,,,,,,,,,"Palantir's only free cash flow measure is adjusted free cash flow (cash from operations less capex, plus employer payroll taxes on equity awards); golden facts already label it free_cash_flow (optional)"

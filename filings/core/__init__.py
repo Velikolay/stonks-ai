@@ -7,6 +7,9 @@
   stages read, and the published frames built from them.
 - :mod:`.ids`: deterministic row ids.
 - :mod:`.periods`: a company's fiscal calendar from its ``filings`` rows.
+- :mod:`.override_files`: where the override CSVs live, one per table and
+  owner, and each company's block of ids.
+- :mod:`.locks`: the advisory lock a load and a refresh hold per company.
 
 Core imports nothing else in ``filings`` but the other core modules.
 """

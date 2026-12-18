@@ -8,13 +8,15 @@ no foreign keys between them, so nothing else needs to be kept in step.
 from __future__ import annotations
 
 import os
+from contextlib import asynccontextmanager
 from decimal import Decimal
-from typing import Any, Iterable, Iterator, Optional
+from typing import Any, AsyncGenerator, Callable, Iterable, Iterator, Optional
 
 import asyncpg
 import polars as pl
 from dotenv import load_dotenv
 
+from filings.core.locks import COMPANY_LOCK
 from filings.core.schemas import Table
 
 _DRIVER_PREFIXES = (
@@ -39,6 +41,29 @@ def to_dsn(database_url: str) -> str:
         if database_url.startswith(prefix):
             return "postgresql://" + database_url[len(prefix) :]
     return database_url
+
+
+@asynccontextmanager
+async def company_lock(
+    conn: asyncpg.Connection,
+    company_id: int,
+    waiting: Optional[Callable[[], None]] = None,
+) -> AsyncGenerator[None, None]:
+    """Hold ``company_id``'s lock on ``conn`` for the block. ``waiting`` is
+    called once when another session holds it, before this one waits."""
+    got = await conn.fetchval(
+        "SELECT pg_try_advisory_lock($1, $2)", COMPANY_LOCK, company_id
+    )
+    if not got:
+        if waiting is not None:
+            waiting()
+        await conn.execute("SELECT pg_advisory_lock($1, $2)", COMPANY_LOCK, company_id)
+    try:
+        yield
+    finally:
+        await conn.execute(
+            "SELECT pg_advisory_unlock($1, $2)", COMPANY_LOCK, company_id
+        )
 
 
 def frame_from_records(table: Table, records: Iterable[Any]) -> pl.DataFrame:

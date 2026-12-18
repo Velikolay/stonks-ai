@@ -1,0 +1,4 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+8,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Business Segment,All Other,"NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line"
+8,us-gaap:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Business Segment,All Other,"NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line"
+8,us-gaap:StatementBusinessSegmentsAxis,nvda:AllOtherMember,,False,Business Segment,All Other,"NVIDIA All Other (stock comp, acquisition and corporate costs) on the segment axis, so segments plus All Other add up to the line"

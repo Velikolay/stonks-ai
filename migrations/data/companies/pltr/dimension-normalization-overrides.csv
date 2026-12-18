@@ -1,0 +1,13 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+18,srt:ConsolidationItemsAxis,Commercial,,False,Product,Commercial,Commercial segment revenue
+18,srt:ConsolidationItemsAxis,Government,,False,Product,Government,Government segment revenue
+18,srt:ConsolidationItemsAxis,Government Operating Segment,,False,Product,Government,2022-2024 label for the same government segment
+18,srt:StatementGeographicalAxis,France - Geographic Concentration Risk,,False,Geographical,France,Same revenue as country:FR
+18,srt:StatementGeographicalAxis,United Kingdom - Geographic Concentration Risk,,False,Geographical,United Kingdom,Same revenue as country:GB
+18,srt:StatementGeographicalAxis,United States - Geographic Concentration Risk,,False,Geographical,United States,Same revenue as country:US
+18,srt:StatementGeographicalAxis,Rest of world - Geographic Concentration Risk,,False,Geographical,Rest of world,Same revenue as the rest-of-world member
+18,us-gaap:StatementBusinessSegmentsAxis,pltr:CommercialMember,,False,Product,Commercial,Segment on Product with revenue so contribution and operating income share the cut
+18,us-gaap:StatementBusinessSegmentsAxis,pltr:CommercialOperatingSegmentMember,,False,Product,Commercial,Segment on Product with revenue so contribution and operating income share the cut
+18,us-gaap:StatementBusinessSegmentsAxis,pltr:CommercialSegmentMember,,False,Product,Commercial,Segment on Product with revenue so contribution and operating income share the cut
+18,us-gaap:StatementBusinessSegmentsAxis,pltr:GovernmentOperatingSegmentMember,,False,Product,Government,Segment on Product with revenue so contribution and operating income share the cut
+18,us-gaap:StatementBusinessSegmentsAxis,us-gaap:GovernmentMember,,False,Product,Government,Segment on Product with revenue so contribution and operating income share the cut

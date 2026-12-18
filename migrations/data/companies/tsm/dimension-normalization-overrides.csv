@@ -1,0 +1,6 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+19,ifrs-full:GeographicalAreasAxis,us-gaap:AsiaMember,,False,Geographical,Asia,2015-2017 Asia region on the geography axis
+19,ifrs-full:GeographicalAreasAxis,tsm:OtherCountriesMember,,False,Geographical,Other countries,Residual geography; not the product Others line
+19,ifrs-full:MeasurementAxis,,,False,Technology,,Wafer revenue by process node
+19,ifrs-full:MarketsOfCustomersAxis,,,False,Platform,,Revenue by end market
+19,ifrs-full:MarketsOfCustomersAxis,tsm:OtherPlatformsMember,,False,Platform,Other platforms,Residual end market; not the product Others line
