@@ -47,7 +47,10 @@ Contents: [Process](#process) · [Brief for a researcher](#brief-for-a-researche
    disappear, an existing one may only extend, and spot-check new series
    against figures you know (the company's headline numbers). The
    undimensioned line has an empty `member`, not null.
-8. **Run `17`** for every company touched and work it as the skill says.
+8. **Run `17` and `19`** for every company touched and work them as the
+   skill says, the completeness pass included: a new key comes in sparse
+   wherever its mapping reads one table of several, and its segments come
+   in only where a mapping names them.
 9. **Record** parser and schema limits the researchers hit in
    [casebook.md](casebook.md), and new decisions in this file.
 10. **Tune to high precision and recall.** A new catalog lowers both at

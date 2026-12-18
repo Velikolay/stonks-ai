@@ -259,10 +259,30 @@ prints it in a table that no mapping reads:
 - **Prose only:** the model's job; a pattern of them goes to
   `improve-kpi-extraction`.
 
-Then look at series, not documents: `17`'s "Missing quarters inside a KPI
-series", or the quarters a KPI's series lacks between its first and last.
-For each, ask whether the company printed it that quarter (open the release)
-before calling it a gap; a KPI disclosed once a year is not one.
+Then look at series, not documents: run `fix-kpis`'s completeness pass
+(`make diagnose COMPANY_IDS=<id> FILES=19` and its `coverage_grid.py`) and
+work it to its end. `17` lists a gap only between a series' first and
+last quarter. The Walmart review of December 2026 found most of its gaps
+outside that span, where only a reader looking at the charts saw them:
+late starts, early stops, a segment thinner than its siblings or absent,
+years missing beside four quarters. For each, ask whether the company
+printed the figure (open the release) before calling it a gap. A KPI
+disclosed once a year is not one. A gap the company never filled is
+recorded as a dismissed `gap` issue, as that pass says.
+
+The decisions you just made are evidence for it. `19`'s "Rejected facts in
+slots the KPI lacks" lists them:
+
+- **A `part` in a quarter the segment's series lacks** is a figure the
+  document states for that segment, so that series should hold it. Walmart
+  lost 161 segment eCommerce bullets this way, and most of its Sam's Club
+  membership growth. A pattern of them is an extractor fix
+  (`improve-kpi-extraction`); a few that no rule reaches are manual facts.
+- **An `another kpi`** may be a measure the catalog lacks.
+- **An `other basis`** belongs on the twin key.
+
+Ask, for every reason you rejected more than a few facts with, where the
+right figure for those slots now comes from.
 
 ## 8. Score and report
 
@@ -284,5 +304,6 @@ in review"), and the user's answers go in their memory.
 ## Stop condition
 
 The company has no undecided fact, every problem found is a closed issue or
-an open one with its cause written down, `fix-kpis`'s stop condition holds,
-and the user has the open questions.
+an open one with its cause written down, `fix-kpis`'s stop condition holds
+(the completeness pass and `19` included), and the user has the open
+questions.

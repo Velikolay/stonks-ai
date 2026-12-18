@@ -1,6 +1,6 @@
 ---
 name: fix-kpis
-description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources) and taking it to high precision and recall, mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, quarters with no release, and manual facts. Deciding the model's proposed facts is the review-kpi-proposals skill. Use it for diagnostic 17, edits to kpi-definitions.csv, kpi-mappings.csv or kpi-manual-facts.csv, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, wrong or unsourced for a company.
+description: Fix and complete a company's KPIs from untagged documents in this pipeline (earnings releases, letters, MD&A, transcripts, IR pages). It covers building a company's full KPI catalog (definitions, mappings and golden labels, researched from its filings, IR site and outside sources) and taking it to high precision and recall, mapping table row labels to KPIs, adding catalog definitions, anchors that miss XBRL, gaps in a KPI series, series that start late or stop early, segments or years a KPI lacks, KPIs the catalog lacks, quarters with no release, and manual facts. Deciding the model's proposed facts is the review-kpi-proposals skill. Use it for diagnostics 17 and 19 (KPI completeness), edits to kpi-definitions.csv, kpi-mappings.csv or kpi-manual-facts.csv, whenever a user asks which KPIs a company reports or wants KPIs added for a company, and whenever a user says a KPI (subscribers, paid clicks, ARR, churn, guidance, non-GAAP margin) is missing, sparse, has gaps, lacks a segment, is wrong or unsourced for a company, or asks whether a company's KPIs are complete.
 ---
 
 # Fix KPIs
@@ -22,6 +22,25 @@ table the parser reads wrong.
 Each KPI row carries `source_url` and `source_quote`. Do not add a value
 that cannot name its document. That is the reason the tiers exist, and the
 user relies on it.
+
+## Complete, not only correct
+
+A reader judges the KPI page by what is missing as much as by what is
+wrong. In the Walmart review of December 2026
+([docs/wmt-kpi-review-2026-12.md](../../../docs/wmt-kpi-review-2026-12.md))
+the owner found 23 problems in three rounds, and most were gaps that no
+agent had flagged. They were series that started in FY2023 while the
+releases printed them from FY2016, a series that stopped three quarters
+early, segments that held 12 quarters beside a company series that held
+70, KPIs split by one segment of three, years missing beside four
+quarters, and guidance that moved to a unit no key could hold. `17` lists
+a gap only between a series' own first and last quarter, so none of these
+was a row there.
+
+So treat every shortfall as a gap until a document shows the company did
+not print the figure. "Not printed" is a finding you make by opening the
+document, not an assumption. The completeness pass below is how; it is
+part of every KPI task, not only onboarding.
 
 ## Procedure
 
@@ -75,6 +94,104 @@ Work `17`'s sections in this order, since each one's fix changes the next
    lists the causes that are not defects (rounded prints, reprints, rules).
 7. **Extracted facts awaiting review**: decide them with `review-kpi-proposals`. **Guidance with
    no result** usually means the result's period hasn't been extracted yet.
+
+Then run the completeness pass.
+
+## Completeness pass
+
+Run it once `17` is worked, after every refresh that changed the
+company's KPIs, and before reporting a company's KPIs as done:
+
+```bash
+make diagnose COMPANY_IDS=<id> FILES=19
+venv/bin/python .claude/skills/fix-kpis/scripts/coverage_grid.py <id>   # --kpis a,b --since 2010
+```
+
+**Read the grid first**, KPI by KPI, the way a reader reads the page. It
+prints one line per series (the company, then each segment), one
+character per fiscal year: the number of quarters held, `·` for none, and
+under it the years (`Y`) and the guidance (`g`). Look for:
+
+- a series that starts later than the company's others, or stops before
+  the latest quarter;
+- a hole inside a series;
+- a segment thinner than its siblings, or absent beside them;
+- quarters with no year;
+- guidance that stops while results go on.
+
+Write down every one you see before opening a document.
+
+**Then work `19`'s sections.** Each is evidence, ranked from the
+cheapest fix to the most expensive. Work the first three before judging
+the series list, since their fixes fill most of it:
+
+| Section | Means | Usual fix (Walmart, December 2026) |
+| --- | --- | --- |
+| Table rows naming a KPI in periods it lacks | A table prints a row the KPI's own words name, and no mapping reads it | A mapping. Walmart's MD&A prints "Gross profit margin as a percentage of net sales" in 44 quarters that `gross_margin` lacks. A row that only shares the words (the ROI table's "Adjusted operating income", which adds back depreciation and rent) gets an `ignore` mapping |
+| Cells under a series label left unread in periods it lacks | The exact label a series reads is printed in another table, column or document type, unread | Widen `path_pattern` or `column_pattern`, or add a mapping with the segment's `axis` and `member`. Walmart's: comparable sales in "Segment results" tables named only in their corner cell; segment gross profit and operating expenses beside the consolidated rows; the segment columns of the adjusted operating income reconciliation |
+| Rejected facts in slots the KPI lacks | Prose says something about the slot, and review rejected it as not this series' figure | `part`: the figure belongs on a segment series; get it there by a measured extractor fix (`improve-kpi-extraction`), else a manual fact. `another kpi`: the catalog may lack the KPI. `other basis`: the twin key (`non_gaap_`, `organic_`) should hold it |
+| KPI series short of the company span | The series' shortfall in numbers: missing inside, after its last quarter, before its first, and where the company or a sibling segment has a value | Open the document of the first missing quarter (and of the last one present) and look for the figure |
+| Segments a split KPI lacks | A KPI split by some of the company's segments and not all | The segment's table rows or prose. Walmart's membership fee growth had Sam's Club alone |
+| Years missing beside four quarters | A rate's or average's year is never derived, so it must be printed somewhere | The Q4 release's full-year column, a "Percent Change" column, the 10-K's MD&A |
+| Guidance that stopped | The company stopped guiding the KPI, or moved it to a basis or unit no key holds | A new key is the owner's decision (Walmart's `capex_percent_of_net_sales`); a basis move goes to the twin key |
+
+**Decide every shortfall** by opening the documents. There are three
+answers, and only these three:
+
+1. **A table prints it**: a mapping. This is exact and the cheapest fix,
+   so look for a table before prose. `docs.document_cells` of that
+   quarter's documents holds it; search them for the value or the label.
+2. **Only prose states it**: run `make kpi-propose COMPANY_IDS=<id>
+   KPIS=<key>` (cached and cheap after a check change) and review what
+   comes out with `review-kpi-proposals`. Where the extractor drops a
+   figure the document states, label the document into `dev` and fix the
+   extractor with `improve-kpi-extraction`. A manual fact comes last.
+3. **The company did not print it**: record that once, so the next run
+   does not search again. File a `gap` issue on the series (its KPI,
+   `axis`, `member`, `kind`, and no period), then dismiss it with cause
+   `not_a_defect`. The resolution names the documents read on each side
+   of the shortfall, for example: "FY2016-FY2022 releases print
+   comparable sales by segment only; checked Q1 FY2016 and Q4 FY2022."
+   `19` then leaves that series out, and `00` keeps the reason. Reopen
+   the issue to see the series again.
+
+```bash
+ID=$(curl -s -X POST "http://localhost:8000/admin/issues/?ticker=<T>" -H 'Content-Type: application/json' \
+  -d '{"area":"kpi","issue_type":"gap","metric":"<kpi>","axis":"<axis>","member":"<member>",
+       "kind":"actual","note":"<the shortfall 19 or the grid showed>","detected_by":"diagnose:19"}' | jq .id)
+curl -s -X POST "http://localhost:8000/admin/issues/$ID/status?ticker=<T>" -H 'Content-Type: application/json' \
+  -d '{"status":"dismissed","cause":"not_a_defect","resolution":"<what the documents print instead; which were checked>"}'
+```
+
+A partial answer is a finding too. A series filled from the statements
+for recent years, with prose before that (Walmart's segment operating
+income), still leaves prose-era holes; file and work those as their own
+shortfall.
+
+**KPIs the catalog lacks** reach `19` only through `another kpi`
+rejections and guidance that stopped. So also read, top to bottom, the
+latest release and deck, and one release from each era: one about every
+five years, and one either side of a resegmentation or a new reporting
+format. Every figure in the highlights, segment tables and outlook must be
+one of these:
+
+- a statement line;
+- a KPI series that holds it for that quarter;
+- noted as left out (a one-off, or a measure printed for less than two
+  years).
+
+Note every figure that is none of these. A new measure is a definition and
+the owner's decision of what it means (Walmart's capex as a share of net
+sales). A KPI the company prints per segment needs every segment, not
+only the company figure. Walmart's segment tables gave gross profit,
+operating expenses and adjusted operating income for each segment; only
+the company's had been mapped.
+
+**Try hard before calling a gap.** A series the documents cannot fill
+from one source often fills from another: tables, then the MD&A
+(`SOURCES=mdna`), the 10-K's tagged facts (`xbrl`), IR decks and
+transcripts (`ir`), the statements' segment lines. Report what was left
+open with its cause, as a data issue, never as a silent gap.
 
 ## Mapping a KPI
 
@@ -190,7 +307,12 @@ result. When a rejection has a pattern, it belongs to
 that the company published one for, no unmapped label that is a KPI, no
 mapped cell left unplaced, no gap inside a series, no anchor that misses, no
 print that disagrees without an explanation naming the document (a
-restatement is a valid one), and no proposed row left unreviewed.
+restatement is a valid one), and no proposed row left unreviewed; `19`
+lists nothing for the company (each shortfall filled, or recorded as a
+dismissed `gap` issue naming the documents); and the latest release and
+one release per era have been read against the page, with every figure in
+them accounted for. A gap you could not close is an open issue with its
+cause, and the report to the user lists it.
 
 ## Keep this skill current
 

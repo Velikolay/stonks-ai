@@ -9,7 +9,7 @@ only sections that return rows::
     python -m filings.refresh.parity.diagnose --companies 2,4 --files 14,16
 
 ``--files`` names files by number (``1`` is ``01_coverage.sql`` alone, not
-``10`` to ``18``) or by the start of their name; one that names no file is
+``10`` to ``19``) or by the start of their name; one that names no file is
 an error, so a typo does not read as a clean company. A section with no
 ``company_id`` column cannot be filtered and is printed for every company,
 marked "(all companies)".

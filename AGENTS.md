@@ -184,7 +184,7 @@ starting that kind of task.
 | Something looks wrong, or check a company or all of them; holds the stop condition | [review-company](.claude/skills/review-company/SKILL.md) |
 | Statement lines, labels, tree, signs, Balance Sheet (`01`-`12`) | [fix-statements](.claude/skills/fix-statements/SKILL.md) |
 | Segment, product and geographic splits and charts (`13`-`16`, chart-audit) | [fix-segments](.claude/skills/fix-segments/SKILL.md) |
-| KPI mapping, gaps, anchors, manual facts (`17`) | [fix-kpis](.claude/skills/fix-kpis/SKILL.md) |
+| KPI mapping, gaps, completeness, anchors, manual facts (`17`, `19`) | [fix-kpis](.claude/skills/fix-kpis/SKILL.md) |
 | Decide the model's proposed KPI facts, file their issues, fix their causes | [review-kpi-proposals](.claude/skills/review-kpi-proposals/SKILL.md) |
 | The model tier's precision and recall (`kpi-eval`) | [improve-kpi-extraction](.claude/skills/improve-kpi-extraction/SKILL.md) |
 | Parser and refresh code, when no override can express the fix | [debug-pipeline-code](.claude/skills/debug-pipeline-code/SKILL.md) |
@@ -1579,7 +1579,7 @@ puts in the session setting `diagnose.companies`, once, in a `scope` CTE
 filters on `scope.companies IS NULL OR company_id = ANY(scope.companies)`:
 NULL under plain `psql`, every company (`17`'s row labels).
 `FILES=14,16` restricts it to files by number (`FILES=1` is `01` alone, not
-`10` to `18`), or by the start of a name; one that names no file is an
+`10` to `19`), or by the start of a name; one that names no file is an
 error. Every section carries `company_id`, which a test holds; one without
 would print for every company, titled "(all companies)". Use it, not the
 plain target: plain `make diagnose` runs each file through `psql` for every
@@ -1623,12 +1623,13 @@ run lists the pinned companies the API does not know yet as skipped.
 | `16_chart_breaks.sql` | One period that looks wrong beside its neighbours: members covering a different share of the line than the periods around it, a member negative between positive periods, two members carrying the same values under two names, distinct members of one filing merged into one label |
 | `17_kpis.sql` | KPI quarters with no release, documents not extracted, unmapped row labels, mapped rows never placed in a period, gaps in quarterly, half-yearly and yearly KPI series, prints that disagree, anchors that do not tie to XBRL, flows whose quarters miss the year, one quarter off its neighbours, facts awaiting review, guidance with no result |
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
+| `19_kpi_coverage.sql` | KPI completeness: series short of the company's span (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that no mapping reads, a series' own label left unread in another table or column, rejected prose facts in slots a series lacks, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
 [fix-statements](.claude/skills/fix-statements/references/reading-diagnostics.md),
 `13`-`16` in [fix-segments](.claude/skills/fix-segments/references/reading-diagnostics.md),
-`17` in [fix-kpis](.claude/skills/fix-kpis/SKILL.md).
+`17` and `19` in [fix-kpis](.claude/skills/fix-kpis/SKILL.md).
 
 ## Balance Sheet structure
 
