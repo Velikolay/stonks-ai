@@ -1,0 +1,21 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+300208,3,paid_units_growth,ww paid units -- y/y growth,,,,,,,,,,Supplemental metrics table from Q2 2015 (columns back to Q2 2014)
+300209,3,seller_unit_mix,ww seller unit mix -- % of ww paid units,,,,,,,,,,Supplemental metrics table from Q2 2015 (columns back to Q2 2014)
+300210,3,employees,employees \(full-time and part-time(; excludes contractors & temporary personnel)?\),,,,,1,,,,,"Supplemental metrics table from 2003; printed in full in a table 'in millions, except employee data', so scale 1"
+300211,3,shipping_costs,ww shipping costs,,,,,,,,,,Supplemental metrics table from Q1 2008; the Y/Y growth row beside it is not matched
+300212,3,free_cash_flow_ttm,free cash flow( \(operating cash flow less purchases of (fixed assets|property and equipment)\))? ?(—|--) ?ttm,cash flows and shares,,,,,,,,,Supplemental metrics table from 2002; the TTM Y/Y growth rows and the lease-adjusted variants are not matched. 2015-2017 quarters were reprinted after the 2016 change to net of proceeds and incentives; dedup keeps the period's own release
+300213,3,inventory_turnover,"inventory turnover(,? average)? ?(—|--) ?ttm",balance sheet,,,,1,,,,,"Printed as a ratio in a table 'in millions, except inventory turnover', so scale 1"
+300214,3,accounts_payable_days,accounts payable days ?(—|--) ?ending,balance sheet,,,,1,,,,,"Printed in days in a table 'in millions, except ... accounts payable days', so scale 1"
+300215,3,operating_margin,(gaap )?operating margin ?(—|--) ?% of ww net sales,results of operations,,,,,,,,,Consolidated GAAP operating margin from the supplemental table; the TTM row and the 2003-2005 'Consolidated segment operating margin' are not matched
+300216,3,gross_margin,gross margin ?(—|--) ?% of ww net sales,results of operations,,,,,,,,,Supplemental table 2003-2010; the TTM row is not matched
+300217,3,organic_revenue_growth,"ww net sales ?(—|--) ?y/y growth,? excluding (f/x|the effect of foreign exchange rates)",results of operations,,,,,,,,,Worldwide net sales growth excluding F/X from the supplemental table (2004 on); the TTM row is not matched
+300218,3,organic_revenue_growth,"net sales ?(—|--) ?y/y growth( \(decline\))?,? excluding (f/x|the effect of foreign exchange rates)",north america segment,,Product,North America,,,,,,"Segment net sales growth excluding F/X; Amazon's segments are on the Product axis in the financial tables; 2014 quarters were reprinted without AWS in 2015, and dedup keeps the period's own release"
+300219,3,organic_revenue_growth,"net sales ?(—|--) ?y/y growth( \(decline\))?,? excluding (f/x|the effect of foreign exchange rates)",international segment,,Product,International,,,,,,
+300220,3,organic_revenue_growth,"net sales ?(—|--) ?y/y growth( \(decline\))?,? excluding (f/x|the effect of foreign exchange rates)",aws segment,,Product,AWS,,,,,,From Q1 2015
+300221,3,organic_revenue_growth,"online stores -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Online stores,,,,,,"Net sales by groups of similar products, from Q1 2017"
+300222,3,organic_revenue_growth,"physical stores -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Physical stores,,,,,,
+300223,3,organic_revenue_growth,"third-party seller services -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Third-party seller services,,,,,,
+300224,3,organic_revenue_growth,"subscription services -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Subscription services,,,,,,
+300225,3,organic_revenue_growth,"advertising services -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Advertising services,,,,,,From Q1 2022
+300226,3,organic_revenue_growth,"aws -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,AWS,,,,,,The product-group row; the same figure as the AWS segment row
+300227,3,organic_revenue_growth,"other -{1,2} y/y growth( \(decline\))?,? excluding f/x",,,Product,Other,,,2022-01-01,,,"Product group 'Other' from Q1 2022, when advertising moved out of it into its own row; the 2017-2021 'Other' was mostly advertising and the Q1 2022 release reprints those years at other values, so earlier periods are left out"

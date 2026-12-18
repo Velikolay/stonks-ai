@@ -1,0 +1,3 @@
+id,company_id,effective_date,new_shares,old_shares,action,source_url,quote
+500006,5,2020-08-31,5,1,pin,https://www.sec.gov/Archives/edgar/data/1318605/000156459021002645/tsla-ex991_99.htm,Prior period results have been retroactively adjusted to reflect the five-for-one stock split effected in the form of a stock dividend in August 2020.
+500007,5,2022-08-24,3,1,pin,https://www.sec.gov/Archives/edgar/data/1318605/000156459022034639/tsla-ex991_89.htm,Prior period results have been retroactively adjusted to reflect the three-for-one stock split effected in the form of a stock dividend in August 2022.

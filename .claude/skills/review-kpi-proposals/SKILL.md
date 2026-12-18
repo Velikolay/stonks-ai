@@ -164,8 +164,8 @@ prompt; the agent reads the file.
 > Read the quote in its document whenever the verdict is not `backed`:
 > `venv/bin/python .claude/skills/review-kpi-proposals/scripts/review_facts.py doc <id>`
 > prints the text before it (heading, paragraph label, the bullet's lead-in).
-> The KPI's meaning is its definition in `migrations/data/kpi-definitions.csv`
-> (company row over the global one).
+> The KPI's meaning is its definition in `kpi-definitions.csv`
+> (`migrations/data/companies/<ticker>/` over `global/`).
 >
 > Reject, with the reason in brackets, when the figure is:
 > a segment's, region's or product's figure filed as the company's, or a

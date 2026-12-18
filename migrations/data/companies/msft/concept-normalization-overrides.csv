@@ -1,0 +1,4 @@
+company_id,concept,statement,normalized_label,is_abstract,is_global,abstract_concept,parent_concept,description,unit,weight
+4,msft:AdjustmentsToAdditionalPaidInCapitalIncomeTaxEffectFromShareBasedCompensationNet,Statement of Equity,Stock-based compensation income tax benefits,False,False,,,MSFT-local concept bridged exactly across form types to us-gaap:AdjustmentTo...Net,usd,
+4,msft:AdjustmentsToAdditionalPaidInCapitalIncomeTaxEffectFromShareBasedCompensationNet,Comprehensive Income,Stock-based compensation income tax benefits,False,False,,,MSFT-local concept bridged exactly across form types to us-gaap:AdjustmentTo...Net,usd,
+4,msft:RetainedEarningsAccumulatedDeficitAndAccumulatedOtherComprehensiveIncomeLossNetOfTax,Balance Sheet,Retained earnings,False,False,,,MSFT combined retained+AOCI concept; same line as RetainedEarningsAccumulatedDeficit,usd,

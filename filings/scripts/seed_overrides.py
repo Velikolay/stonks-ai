@@ -45,13 +45,26 @@ from collections import Counter
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
-from typing import AbstractSet, Callable, Dict, List, Optional, Sequence, Set
+from typing import (
+    AbstractSet,
+    Callable,
+    Dict,
+    Iterable,
+    List,
+    Optional,
+    Sequence,
+    Set,
+    cast,
+)
 
 from dotenv import load_dotenv
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import Delete, MetaData, Table, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
+from filings.core import override_files
+from filings.core.locks import COMPANY_LOCK, OVERRIDE_LOCK, TABLE_LOCK
+from filings.core.override_files import COMPANY_IDS_CSV, ID_BLOCK, OverrideFile
 from filings.db import _to_async_url
 from filings.pg_schemas import qualified, reflect
 from filings.refresh.published import LINES, line_key
@@ -59,19 +72,18 @@ from filings.splits.resolve import DELETE, PIN
 
 logger = logging.getLogger(__name__)
 
-DATA_DIR = Path(__file__).resolve().parents[2] / "migrations" / "data"
-
-CONCEPT_CSV = DATA_DIR / "concept-normalization-overrides.csv"
-DIMENSION_CSV = DATA_DIR / "dimension-normalization-overrides.csv"
-FACTS_CSV = DATA_DIR / "financial-facts-overrides.csv"
-BREAKDOWNS_CSV = DATA_DIR / "dimension-breakdown-overrides.csv"
-REWRITES_CSV = DATA_DIR / "financial-rewrites.csv"
-KPI_DEFINITIONS_CSV = DATA_DIR / "kpi-definitions.csv"
-KPI_MAPPINGS_CSV = DATA_DIR / "kpi-mappings.csv"
-KPI_MANUAL_FACTS_CSV = DATA_DIR / "kpi-manual-facts.csv"
-STOCK_SPLIT_OVERRIDES_CSV = DATA_DIR / "stock-split-overrides.csv"
-COMPANY_IDS_CSV = DATA_DIR / "company-ids.csv"
-IR_SOURCES_CSV = DATA_DIR / "ir-sources.csv"
+#: Each override CSV's file name. A file of that name sits in ``global/``
+#: and in each company's folder (:mod:`filings.core.override_files`).
+CONCEPT_CSV = "concept-normalization-overrides.csv"
+DIMENSION_CSV = "dimension-normalization-overrides.csv"
+FACTS_CSV = "financial-facts-overrides.csv"
+BREAKDOWNS_CSV = "dimension-breakdown-overrides.csv"
+REWRITES_CSV = "financial-rewrites.csv"
+KPI_DEFINITIONS_CSV = "kpi-definitions.csv"
+KPI_MAPPINGS_CSV = "kpi-mappings.csv"
+KPI_MANUAL_FACTS_CSV = "kpi-manual-facts.csv"
+STOCK_SPLIT_OVERRIDES_CSV = "stock-split-overrides.csv"
+IR_SOURCES_CSV = "ir-sources.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
@@ -135,7 +147,7 @@ def _parse_bool(value: Optional[str], row_num: int, column: str) -> bool:
         return True
     if parsed in ("false", "0", "no", "f", ""):
         return False
-    raise SeedError(f"Row {row_num}: invalid boolean in {column!r}: {value!r}")
+    raise SeedError(f"{row_num}: invalid boolean in {column!r}: {value!r}")
 
 
 def _parse_decimal(
@@ -148,9 +160,7 @@ def _parse_decimal(
     try:
         return Decimal(parsed)
     except InvalidOperation as e:
-        raise SeedError(
-            f"Row {row_num}: invalid number in {column!r}: {value!r}"
-        ) from e
+        raise SeedError(f"{row_num}: invalid number in {column!r}: {value!r}") from e
 
 
 def _parse_date(value: Optional[str], row_num: int, column: str) -> Optional[date]:
@@ -162,7 +172,7 @@ def _parse_date(value: Optional[str], row_num: int, column: str) -> Optional[dat
         return datetime.strptime(parsed, "%Y-%m-%d").date()
     except ValueError as e:
         raise SeedError(
-            f"Row {row_num}: invalid date in {column!r} (expected YYYY-MM-DD): {value!r}"
+            f"{row_num}: invalid date in {column!r} (expected YYYY-MM-DD): {value!r}"
         ) from e
 
 
@@ -172,27 +182,56 @@ def _parse_int(value: Optional[str], row_num: int, column: str) -> int:
     try:
         return int(parsed)  # type: ignore[arg-type]
     except (TypeError, ValueError) as e:
-        raise SeedError(
-            f"Row {row_num}: invalid integer in {column!r}: {value!r}"
-        ) from e
+        raise SeedError(f"{row_num}: invalid integer in {column!r}: {value!r}") from e
 
 
-def _read_csv(path: Path, comments: bool = False) -> List[tuple[int, Dict[str, str]]]:
-    """Read a CSV into (row_number, row) pairs, skipping fully blank lines.
+class Line(int):
+    """A row's line in its CSV, which messages name with its file
+    (``companies/wmt/kpi-mappings.csv row 12``); ``owner`` is the company
+    whose folder the file is in, None for a file read on its own."""
+
+    file: str
+    owner: Optional[int]
+
+    def __new__(cls, number: int, file: str, owner: Optional[int] = None) -> "Line":
+        line = super().__new__(cls, number)
+        line.file = file
+        line.owner = owner
+        return line
+
+    def __str__(self) -> str:
+        return f"{self.file} row {int(self)}"
+
+    def __format__(self, spec: str) -> str:
+        return format(str(self), spec)
+
+    __repr__ = __str__
+
+
+def _read_csv(
+    path: Path,
+    comments: bool = False,
+    name: Optional[str] = None,
+    owner: Optional[int] = None,
+) -> List[tuple[Line, Dict[str, str]]]:
+    """Read a CSV into (line, row) pairs, skipping fully blank lines.
 
     A row with more fields than the header is refused: an unquoted comma in
     a description, or in a pattern's ``{0,80}``, shifts every later column,
     and the row would load with its values in the wrong ones. With
     ``comments``, a row whose first field starts with ``#`` is left out
     before that check (``ir-sources.csv`` comments out sources not in use).
+    ``name`` is the file as messages call it, ``owner`` the company whose
+    folder holds it.
     """
     if not path.is_file():
         raise SeedError(f"CSV not found: {path}")
+    name = name or path.name
 
     with open(path, "r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         rows = [
-            (row_num, row)
+            (Line(row_num, name, owner), row)
             for row_num, row in enumerate(reader, start=2)
             if any(
                 (value or "").strip()
@@ -212,16 +251,83 @@ def _read_csv(path: Path, comments: bool = False) -> List[tuple[int, Dict[str, s
             # An unquoted comma ("operations.{0,80}\bmargin") shifts every
             # later column; the row would load with half a pattern.
             raise SeedError(
-                f"{path.name} row {row_num}: more fields than the header has; "
+                f"{row_num}: more fields than the header has; "
                 "quote any field that contains a comma"
             )
     return rows
 
 
+def _header(path: Path) -> List[str]:
+    with open(path, "r", encoding="utf-8", newline="") as f:
+        return next(csv.reader(f), [])
+
+
+def _owned_files(
+    file_name: str, companies: Optional[Iterable[int]] = None
+) -> List[OverrideFile]:
+    """The files of ``file_name`` a load reads: every owner's, or only
+    ``companies``' (0 is ``global/``). A whole load refuses folders under
+    ``companies/`` that name no pinned company. A file whose header is not
+    the others' is refused, of the files read and the global one: a load
+    of one company never fails on another company's file."""
+    if companies is None:
+        stray = override_files.stray_folders()
+        if stray:
+            raise SeedError(
+                "folder(s) under migrations/data/companies name no company in "
+                f"{COMPANY_IDS_CSV.name} (its first ticker, in lower case): "
+                + ", ".join(p.name for p in stray)
+            )
+    found = override_files.files(file_name, companies)
+    compared = (
+        found
+        if companies is None
+        else override_files.files(file_name, sorted({0, *companies}))
+    )
+    headers = {f.name: _header(f.path) for f in compared}
+    if len({tuple(h) for h in headers.values()}) > 1:
+        usual = Counter(tuple(h) for h in headers.values()).most_common(1)[0][0]
+        odd = [name for name, h in headers.items() if tuple(h) != usual]
+        raise SeedError(
+            f"{', '.join(odd)}: header differs from the other {file_name} files "
+            f"({','.join(usual)}); copy it from one of them"
+        )
+    return found
+
+
+def _source_rows(
+    path: Optional[Path],
+    file_name: str,
+    companies: Optional[Iterable[int]] = None,
+    comments: bool = False,
+) -> List[tuple[Line, Dict[str, str]]]:
+    """The rows of one file (``path``), or of every owner's ``file_name``
+    (only ``companies``' when given), global first."""
+    if path is not None:
+        return _read_csv(path, comments)
+    rows: List[tuple[Line, Dict[str, str]]] = []
+    for owned in _owned_files(file_name, companies):
+        rows.extend(_read_csv(owned.path, comments, owned.name, owned.company_id))
+    return rows
+
+
 def _append(parsed: List[dict], row_num: int, record: dict) -> None:
     """Keep a parsed row with its line in the CSV (``_row``), for messages;
-    the row written to the database leaves it out (:func:`_db_rows`)."""
+    the row written to the database leaves it out (:func:`_db_rows`). A row
+    in a company's folder is that company's."""
+    owner = getattr(row_num, "owner", None)
+    if owner is not None and record.get("company_id") != owner:
+        raise SeedError(
+            f"{row_num}: company_id {record.get('company_id')} in the folder of "
+            f"company {owner}; a file holds its own company's rows only"
+        )
     parsed.append({**record, "_row": row_num})
+
+
+def _where(row: dict, label: str) -> str:
+    """A row as messages name it: its file and line."""
+    line = row.get("_row")
+    return str(line) if isinstance(line, Line) else f"{label} row {line}"
 
 
 def _db_rows(rows: List[dict]) -> List[dict]:
@@ -233,14 +339,16 @@ def _require(row: Dict[str, str], fields: Sequence[str], row_num: int) -> None:
     missing = [field for field in fields if not (row.get(field) or "").strip()]
     if missing:
         raise SeedError(
-            f"Row {row_num}: missing required column value(s): {', '.join(missing)}"
+            f"{row_num}: missing required column value(s): {', '.join(missing)}"
         )
 
 
-def parse_concept_rows(path: Path = CONCEPT_CSV) -> List[dict]:
+def parse_concept_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse the concept normalization overrides CSV."""
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, CONCEPT_CSV, companies):
         _require(
             row,
             ["company_id", "concept", "statement", "normalized_label"],
@@ -268,10 +376,12 @@ def parse_concept_rows(path: Path = CONCEPT_CSV) -> List[dict]:
     return parsed
 
 
-def parse_dimension_rows(path: Path = DIMENSION_CSV) -> List[dict]:
+def parse_dimension_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse the dimension normalization overrides CSV."""
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, DIMENSION_CSV, companies):
         _require(row, ["company_id", "axis", "normalized_axis_label"], row_num)
         tags = _optional(row.get("tags"))
         _append(
@@ -293,10 +403,12 @@ def parse_dimension_rows(path: Path = DIMENSION_CSV) -> List[dict]:
     return parsed
 
 
-def parse_facts_rows(path: Path = FACTS_CSV) -> List[dict]:
+def parse_facts_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse the financial facts overrides CSV."""
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, FACTS_CSV, companies):
         _require(row, ["company_id", "concept", "statement", "to_concept"], row_num)
         to_axis = _optional_empty_sentinel(row.get("to_axis"))
         to_member = _optional_empty_sentinel(row.get("to_member"))
@@ -306,19 +418,18 @@ def parse_facts_rows(path: Path = FACTS_CSV) -> List[dict]:
             target is not None for target in targets
         ):
             raise SeedError(
-                f"Row {row_num}: to_axis, to_member and to_member_label must be "
+                f"{row_num}: to_axis, to_member and to_member_label must be "
                 "either all set or all blank"
             )
 
         action = (_optional(row.get("action")) or "rewrite").lower()
         if action not in ("rewrite", "clone"):
             raise SeedError(
-                f"Row {row_num}: action must be rewrite or clone, got {action!r}"
+                f"{row_num}: action must be rewrite or clone, got {action!r}"
             )
         if action == "clone" and not all(target is not None for target in targets):
             raise SeedError(
-                f"Row {row_num}: clone requires to_axis, to_member and "
-                "to_member_label"
+                f"{row_num}: clone requires to_axis, to_member and " "to_member_label"
             )
 
         record = {
@@ -353,7 +464,9 @@ def parse_facts_rows(path: Path = FACTS_CSV) -> List[dict]:
     return parsed
 
 
-def parse_rewrite_rows(path: Path = REWRITES_CSV) -> List[dict]:
+def parse_rewrite_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse financial rewrites.
 
     ``granularity`` is ``quarterly`` or ``yearly``. ``delete`` removes one
@@ -364,7 +477,7 @@ def parse_rewrite_rows(path: Path = REWRITES_CSV) -> List[dict]:
     and must be blank for ``delete``.
     """
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, REWRITES_CSV, companies):
         _require(
             row,
             [
@@ -381,18 +494,18 @@ def parse_rewrite_rows(path: Path = REWRITES_CSV) -> List[dict]:
         granularity = row["granularity"].strip().lower()
         if action not in ("delete", "set", "add"):
             raise SeedError(
-                f"Row {row_num}: action must be delete, set, or add, not {action!r}"
+                f"{row_num}: action must be delete, set, or add, not {action!r}"
             )
         if granularity not in ("quarterly", "yearly"):
             raise SeedError(
-                f"Row {row_num}: granularity must be quarterly or yearly, "
+                f"{row_num}: granularity must be quarterly or yearly, "
                 f"not {granularity!r}"
             )
         amount = _parse_decimal(row.get("value"), row_num, "value")
         if action == "delete" and amount is not None:
-            raise SeedError(f"Row {row_num}: delete must not set a value")
+            raise SeedError(f"{row_num}: delete must not set a value")
         if action != "delete" and amount is None:
-            raise SeedError(f"Row {row_num}: {action} requires a value")
+            raise SeedError(f"{row_num}: {action} requires a value")
         _append(
             parsed,
             row_num,
@@ -411,7 +524,9 @@ def parse_rewrite_rows(path: Path = REWRITES_CSV) -> List[dict]:
     return parsed
 
 
-def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
+def parse_breakdown_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse the dimension breakdown overrides CSV.
 
     A blank ``parent_member`` is the undimensioned line; a blank
@@ -419,12 +534,12 @@ def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
     leaves the parent without breakdowns.
     """
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, BREAKDOWNS_CSV, companies):
         _require(row, ["company_id", "axis"], row_num)
         members = [m.strip() for m in (row.get("members") or "").split(";")]
         members = [m for m in members if m]
         if len(members) == 1:
-            raise SeedError(f"Row {row_num}: members needs two entries or none")
+            raise SeedError(f"{row_num}: members needs two entries or none")
         _append(
             parsed,
             row_num,
@@ -439,10 +554,12 @@ def parse_breakdown_rows(path: Path = BREAKDOWNS_CSV) -> List[dict]:
     return parsed
 
 
-def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
+def parse_kpi_definition_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse the KPI catalog: one row per KPI, company 0 for a global one."""
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, KPI_DEFINITIONS_CSV, companies):
         _require(
             row,
             ["company_id", "kpi", "label", "category", "unit", "aggregation"],
@@ -452,18 +569,18 @@ def parse_kpi_definition_rows(path: Path = KPI_DEFINITIONS_CSV) -> List[dict]:
         category = row["category"].strip().lower()
         if aggregation not in _KPI_AGGREGATIONS:
             raise SeedError(
-                f"Row {row_num}: aggregation must be one of {_KPI_AGGREGATIONS}"
+                f"{row_num}: aggregation must be one of {_KPI_AGGREGATIONS}"
             )
         if category not in _KPI_CATEGORIES:
-            raise SeedError(f"Row {row_num}: category must be one of {_KPI_CATEGORIES}")
+            raise SeedError(f"{row_num}: category must be one of {_KPI_CATEGORIES}")
         statement = _optional(row.get("statement"))
         statement_label = _optional(row.get("statement_label"))
         if (statement is None) != (statement_label is None):
-            raise SeedError(f"Row {row_num}: statement and statement_label go together")
+            raise SeedError(f"{row_num}: statement and statement_label go together")
         check_prints = _parse_bool(row.get("check_prints"), row_num, "check_prints")
         if check_prints and statement is None:
             raise SeedError(
-                f"Row {row_num}: check_prints needs the statement line to check "
+                f"{row_num}: check_prints needs the statement line to check "
                 "against (statement, statement_label)"
             )
         _append(
@@ -503,14 +620,16 @@ def _pattern(row: Dict[str, str], column: str, row_num: int) -> Optional[str]:
         try:
             re.compile(pattern)
         except re.error as e:
-            raise SeedError(f"Row {row_num}: bad {column} {pattern!r}: {e}") from e
+            raise SeedError(f"{row_num}: bad {column} {pattern!r}: {e}") from e
     return pattern
 
 
-def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
+def parse_kpi_mapping_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse the row-label-to-KPI mappings; every pattern must compile."""
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, KPI_MAPPINGS_CSV, companies):
         _require(row, ["id", "company_id", "kpi", "row_pattern"], row_num)
         row_pattern = _pattern(row, "row_pattern", row_num)
         path_pattern = _pattern(row, "path_pattern", row_num)
@@ -518,7 +637,7 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
         weight = _parse_decimal(row.get("weight"), row_num, "weight")
         column_kind = _optional(row.get("column_kind")) or "period"
         if column_kind not in ("period", "yoy"):
-            raise SeedError(f"Row {row_num}: column_kind must be period or yoy")
+            raise SeedError(f"{row_num}: column_kind must be period or yoy")
         _append(
             parsed,
             row_num,
@@ -545,13 +664,15 @@ def parse_kpi_mapping_rows(path: Path = KPI_MAPPINGS_CSV) -> List[dict]:
     return parsed
 
 
-def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]:
+def parse_stock_split_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse the stock split overrides. A ``pin`` (the default) adds a split
     or fixes its date and names the document that announced it; a ``delete``
     vetoes the split the sources show on that date and ratio, and its quote
     says why."""
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, STOCK_SPLIT_OVERRIDES_CSV, companies):
         _require(
             row,
             ["id", "company_id", "effective_date", "new_shares", "old_shares"],
@@ -559,13 +680,13 @@ def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]
         )
         action = (_optional(row.get("action")) or PIN).lower()
         if action not in (PIN, DELETE):
-            raise SeedError(f"Row {row_num}: action must be {PIN} or {DELETE}")
+            raise SeedError(f"{row_num}: action must be {PIN} or {DELETE}")
         _require(row, ["source_url", "quote"] if action == PIN else ["quote"], row_num)
         new, old = (
             _parse_int(row[c], row_num, c) for c in ("new_shares", "old_shares")
         )
         if new <= 0 or old <= 0 or new == old:
-            raise SeedError(f"Row {row_num}: a split changes the share count")
+            raise SeedError(f"{row_num}: a split changes the share count")
         _append(
             parsed,
             row_num,
@@ -585,10 +706,12 @@ def parse_stock_split_rows(path: Path = STOCK_SPLIT_OVERRIDES_CSV) -> List[dict]
     return parsed
 
 
-def parse_kpi_manual_fact_rows(path: Path = KPI_MANUAL_FACTS_CSV) -> List[dict]:
+def parse_kpi_manual_fact_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
     """Parse the KPI figures entered by hand; each needs its source and quote."""
     parsed: List[dict] = []
-    for row_num, row in _read_csv(path):
+    for row_num, row in _source_rows(path, KPI_MANUAL_FACTS_CSV, companies):
         _require(
             row,
             [
@@ -607,9 +730,9 @@ def parse_kpi_manual_fact_rows(path: Path = KPI_MANUAL_FACTS_CSV) -> List[dict]:
         kind = row["kind"].strip().lower()
         method = row["method"].strip().lower()
         if kind not in ("actual", "guidance"):
-            raise SeedError(f"Row {row_num}: kind must be actual or guidance")
+            raise SeedError(f"{row_num}: kind must be actual or guidance")
         if method not in ("manual", "pattern"):
-            raise SeedError(f"Row {row_num}: method must be manual or pattern")
+            raise SeedError(f"{row_num}: method must be manual or pattern")
         quarter = _optional(row.get("fiscal_quarter"))
         months = _optional(row.get("period_months"))
         record = {
@@ -637,11 +760,11 @@ def parse_kpi_manual_fact_rows(path: Path = KPI_MANUAL_FACTS_CSV) -> List[dict]:
             "method": method,
         }
         if kind == "actual" and record["value"] is None:
-            raise SeedError(f"Row {row_num}: an actual needs a value")
+            raise SeedError(f"{row_num}: an actual needs a value")
         if kind == "guidance" and all(
             record[c] is None for c in ("value", "low", "high")
         ):
-            raise SeedError(f"Row {row_num}: guidance needs a value, low or high")
+            raise SeedError(f"{row_num}: guidance needs a value, low or high")
         _append(parsed, row_num, record)
     return parsed
 
@@ -696,21 +819,29 @@ def read_company_ids(path: Path = COMPANY_IDS_CSV) -> Set[int]:
 
 
 def ir_source_errors(
-    path: Path = IR_SOURCES_CSV, companies: AbstractSet[int] = frozenset()
+    path: Optional[Path] = None,
+    companies: AbstractSet[int] = frozenset(),
+    scope: Optional[Iterable[int]] = None,
 ) -> List[str]:
     """What is wrong with ``ir-sources.csv``: an unknown kind is skipped by
-    :func:`filings.documents.ir.discover`, so a typo there reads nothing."""
+    :func:`filings.documents.ir.discover`, so a typo there reads nothing.
+    ``path`` reads one file, else every company's (``scope``'s when given)."""
     from filings.documents.ir import KINDS
 
     errors: List[str] = []
-    for row_num, row in _read_csv(path, comments=True):
+    for row_num, row in _source_rows(path, IR_SOURCES_CSV, scope, comments=True):
         company = (row.get("company_id") or "").strip()
-        where = f"{path.name} row {row_num}"
+        where = str(row_num)
         if not company.isdigit():
             errors.append(f"{where}: company_id {company!r} is not a number")
             continue
         if companies and int(company) not in companies:
             errors.append(f"{where}: company_id {company} is not in company-ids.csv")
+        owner = getattr(row_num, "owner", None)
+        if owner is not None and int(company) != owner:
+            errors.append(
+                f"{where}: company_id {company} in the folder of company {owner}"
+            )
         kind = (row.get("kind") or "").strip()
         if kind not in KINDS:
             errors.append(f"{where}: kind {kind!r} is not one of {sorted(KINDS)}")
@@ -719,19 +850,33 @@ def ir_source_errors(
     return errors
 
 
-def validate(parsed: Dict[str, List[dict]], companies: Set[int]) -> List[str]:
+#: Tables whose CSV carries ``id``: each company takes ids from its own block
+#: (:func:`filings.core.override_files.id_block`).
+_ID_TABLES = ("facts", "kpi_mappings", "kpi_manual_facts", "stock_split_overrides")
+
+
+def validate(
+    parsed: Dict[str, List[dict]],
+    companies: Set[int],
+    catalog: Optional[Set[tuple]] = None,
+    check_kpis: bool = True,
+) -> List[str]:
     """Every problem across rows: one message per problem, empty when none.
 
     ``parsed`` is keyed by the ``--tables`` names. A check that needs
     another file (a mapping's KPI needs the catalog) runs when both are
-    given.
+    given. ``catalog`` adds ``(company_id, kpi)`` keys a mapping may name
+    beyond the parsed definitions, read but not checked here (the global
+    catalog in a load of one company); ``check_kpis`` false skips the KPI
+    names, when that catalog could not be read.
     """
     errors: List[str] = []
     for name, rows in parsed.items():
-        label = TABLE_CHOICES[name][1].name
-        seen: Dict[tuple, int] = {}
+        label = TABLE_CHOICES[name][1]
+        seen: Dict[tuple, object] = {}
         for index, row in enumerate(rows):
-            where = f"{label} row {row.get('_row', index + 2)}"
+            row.setdefault("_row", index + 2)
+            where = _where(row, label)
             if row["company_id"] not in companies:
                 errors.append(
                     f"{where}: company_id {row['company_id']} is not in "
@@ -744,35 +889,53 @@ def validate(parsed: Dict[str, List[dict]], companies: Set[int]) -> List[str]:
             if name == "facts" and row.get("id") is None:
                 errors.append(f"{where}: id is blank; give it the next integer")
                 continue
+            if name in _ID_TABLES and row["id"] // ID_BLOCK != row["company_id"]:
+                start = row["company_id"] * ID_BLOCK
+                errors.append(
+                    f"{where}: id {row['id']} is outside company "
+                    f"{row['company_id']}'s ids, {max(start, 1)} to "
+                    f"{start + ID_BLOCK - 1}; take the next id of its file"
+                )
             key = _KEYS[name](row)
             if key in seen:
-                errors.append(f"{where}: repeats the key of row {seen[key]}: {key}")
+                first = seen[key]
+                same = isinstance(first, Line) and first.file == getattr(
+                    row["_row"], "file", None
+                )
+                shown = (
+                    f"row {int(cast(int, first))}"
+                    if same
+                    else _where({"_row": first}, label)
+                )
+                errors.append(f"{where}: repeats the key of {shown}: {key}")
             else:
-                seen[key] = row.get("_row", index + 2)
+                seen[key] = row["_row"]
         if name == "concept":
             errors.extend(_concept_link_errors(rows, label))
-    if "kpi_definitions" in parsed:
-        catalog = {(r["company_id"], r["kpi"]) for r in parsed["kpi_definitions"]}
-        for row in parsed["kpi_definitions"]:
+    if "kpi_definitions" in parsed or catalog is not None:
+        catalog = set(catalog or ()) | {
+            (r["company_id"], r["kpi"]) for r in parsed.get("kpi_definitions", ())
+        }
+        for row in parsed.get("kpi_definitions", ()):
             # A KPI is bound to a line the statements publish, by the
             # statement and label that line is shown under.
-            statement, shown = row.get("statement"), row.get("statement_label")
-            if statement is not None and line_key(statement, shown) is None:
+            statement, bound = row.get("statement"), row.get("statement_label")
+            if statement is not None and line_key(statement, bound) is None:
                 lines = "; ".join(f"{v.statement} / {v.label}" for v in LINES.values())
                 errors.append(
-                    f"{KPI_DEFINITIONS_CSV.name} row {row.get('_row')}: the "
-                    f"statements publish no line {shown!r} on {statement!r}. "
+                    f"{_where(row, KPI_DEFINITIONS_CSV)}: the "
+                    f"statements publish no line {bound!r} on {statement!r}. "
                     f"They publish: {lines} (filings/refresh/published.py)"
                 )
-        for name in ("kpi_mappings", "kpi_manual_facts"):
-            label = TABLE_CHOICES[name][1].name
+        for name in ("kpi_mappings", "kpi_manual_facts") if check_kpis else ():
+            label = TABLE_CHOICES[name][1]
             for row in parsed.get(name, ()):
                 kpi = row["kpi"]
                 if kpi == _IGNORE_KPI and name == "kpi_mappings":
                     continue
                 if (0, kpi) not in catalog and (row["company_id"], kpi) not in catalog:
                     errors.append(
-                        f"{label} row {row.get('_row')}: KPI {kpi!r} is not in "
+                        f"{_where(row, label)}: KPI {kpi!r} is not in "
                         f"kpi-definitions.csv for company {row['company_id']} or 0"
                     )
     return errors
@@ -784,7 +947,7 @@ def _concept_link_errors(rows: List[dict], label: str) -> List[str]:
     declared = {(r["company_id"], r["statement"], r["concept"]) for r in rows}
     errors = []
     for row in rows:
-        where = f"{label} row {row.get('_row')}"
+        where = _where(row, label)
         for column in ("parent_concept", "abstract_concept"):
             target = row[column]
             if target and (row["company_id"], row["statement"], target) not in declared:
@@ -797,25 +960,69 @@ def _concept_link_errors(rows: List[dict], label: str) -> List[str]:
     return errors
 
 
-def parse_all(tables: Sequence[str]) -> Dict[str, List[dict]]:
-    """Every selected CSV parsed, each row carrying its line as ``_row``."""
-    return {name: _PARSERS[name][1]() for name in tables}
+def parse_all(
+    tables: Sequence[str], companies: Optional[Iterable[int]] = None
+) -> Dict[str, List[dict]]:
+    """Every selected CSV parsed, each row carrying its line as ``_row``:
+    every owner's files, or only ``companies``' (0 is ``global/``)."""
+    scope = None if companies is None else sorted(set(companies))
+    return {name: _PARSERS[name][1](companies=scope) for name in tables}
 
 
-def check(tables: Sequence[str]) -> Dict[str, List[dict]]:
-    """Parse and validate the selected CSVs; raise :class:`SeedError` with
-    every problem at once. The catalog is read for the KPI checks even when
-    it is not being loaded."""
-    parsed = parse_all(tables)
-    companies = read_company_ids()
-    with_catalog = dict(parsed)
-    if "kpi_definitions" not in with_catalog and {
-        "kpi_mappings",
-        "kpi_manual_facts",
-    } & set(tables):
-        with_catalog["kpi_definitions"] = parse_kpi_definition_rows()
-    errors = validate(with_catalog, companies)
-    errors += ir_source_errors(companies=companies)
+def _catalog_keys(companies: Optional[List[int]]) -> Optional[Set[tuple]]:
+    """``(company_id, kpi)`` of the catalog files of ``companies`` (every
+    owner's when None), read as lookup data: ``None`` when a file of a load
+    of some companies does not parse, so a half-finished edit of the global
+    catalog blocks no company's load (a whole load still fails on it)."""
+    try:
+        rows = parse_kpi_definition_rows(companies=companies)
+    except SeedError as e:
+        if companies is None:
+            raise
+        logger.warning(
+            "the catalog of companies %s does not parse, so KPI names are not "
+            "checked against it: %s",
+            companies,
+            e,
+        )
+        return None
+    return {(r["company_id"], r["kpi"]) for r in rows}
+
+
+def check(
+    tables: Sequence[str], companies: Optional[Iterable[int]] = None
+) -> Dict[str, List[dict]]:
+    """Parse and validate the selected CSVs, every owner's or only
+    ``companies``'; raise :class:`SeedError` with every problem at once.
+    The catalog (``companies``' and the global one) is read for the KPI
+    checks even when it is not being loaded, as lookup data, and another
+    company's files are not read: a run on one company never fails on
+    another's edit. ``companies`` must be pinned in company-ids.csv (0 is
+    the global rows)."""
+    pinned = read_company_ids()
+    if companies is not None:
+        unpinned = sorted(set(companies) - pinned - {0})
+        if unpinned:
+            raise SeedError(
+                f"company id(s) {', '.join(map(str, unpinned))} are not in "
+                f"{COMPANY_IDS_CSV.name}; nothing was loaded"
+            )
+    parsed = parse_all(tables, companies)
+    # The catalog files not being loaded that a mapping may name: every
+    # owner's or ``companies``' and the global one when the catalog is not
+    # loaded, the global one when it is loaded for some companies only.
+    lookup: Optional[Set[tuple]] = None
+    check_kpis = True
+    if {"kpi_mappings", "kpi_manual_facts"} & set(tables):
+        if "kpi_definitions" not in parsed:
+            others = None if companies is None else sorted({0, *companies})
+        else:
+            others = [] if companies is None or 0 in companies else [0]
+        if others is None or others:
+            lookup = _catalog_keys(others)
+            check_kpis = lookup is not None
+    errors = validate(parsed, pinned, lookup, check_kpis)
+    errors += ir_source_errors(companies=pinned, scope=companies)
     if errors:
         raise SeedError(
             f"{len(errors)} problem(s) in the override CSVs:\n  " + "\n  ".join(errors)
@@ -850,14 +1057,17 @@ def _filter_known_companies(
     return kept
 
 
-async def _sync_concept(conn: AsyncConnection, table: Table, rows: List[dict]) -> None:
+async def _sync_concept(
+    conn: AsyncConnection, table: Table, rows: List[dict], scope: Optional[list]
+) -> None:
     """Replace concept overrides, deferring self-referencing columns.
 
     ``parent_concept`` and ``abstract_concept`` are foreign keys back into this
     same table, so rows are inserted without them and wired up afterwards. That
-    avoids having to order the inserts parent-first.
+    avoids having to order the inserts parent-first. A parent is always a row
+    of the same company, so one company's rows are replaced alone.
     """
-    await conn.execute(table.delete())
+    await conn.execute(_delete(table, scope))
     if not rows:
         return
     rows = _db_rows(rows)
@@ -890,20 +1100,41 @@ async def _sync_concept(conn: AsyncConnection, table: Table, rows: List[dict]) -
         )
 
 
-async def _sync_simple(conn: AsyncConnection, table: Table, rows: List[dict]) -> None:
-    """Replace a table that has no self-referencing foreign keys."""
-    await conn.execute(table.delete())
+def _delete(table: Table, scope: Optional[list]) -> Delete:
+    """Delete the whole table, or only ``scope``'s companies' rows."""
+    if scope is None:
+        return table.delete()
+    return table.delete().where(table.c.company_id.in_(scope))
+
+
+async def _sync_simple(
+    conn: AsyncConnection, table: Table, rows: List[dict], scope: Optional[list]
+) -> None:
+    """Replace a table that has no self-referencing foreign keys, or only
+    ``scope``'s companies' rows of it."""
+    await conn.execute(_delete(table, scope))
     if rows:
         await conn.execute(table.insert(), _db_rows(rows))
 
 
-async def _reset_sequence(conn: AsyncConnection, table_name: str) -> None:
-    """Move the id sequence past any explicitly inserted ids."""
+async def _raise_sequence(conn: AsyncConnection, table_name: str) -> None:
+    """Move the id sequence past the ids the CSV wrote, never back.
+
+    A load of another company running at once has written ids this
+    transaction cannot see, so the sequence is only raised, and read and
+    moved under the table's lock, held until commit: every load takes the
+    tables in one order, so two never wait on each other in a circle.
+    """
+    name = qualified(table_name)
+    sequence = f"pg_get_serial_sequence('{name}', 'id')::regclass"
+    await conn.execute(
+        sa_text("SELECT pg_advisory_xact_lock(:ns, hashtext(:name))"),
+        {"ns": TABLE_LOCK, "name": name},
+    )
     await conn.execute(
         sa_text(
-            f"SELECT setval(pg_get_serial_sequence('{qualified(table_name)}', 'id'), "
-            "COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) "
-            f"FROM {qualified(table_name)}"
+            f"SELECT setval({sequence}, m) FROM (SELECT MAX(id) AS m FROM {name}) t "
+            f"WHERE m > COALESCE(pg_sequence_last_value({sequence}), 0)"
         )
     )
 
@@ -935,9 +1166,12 @@ _SENTINEL_COLUMNS = {"axis", "member", "to_axis", "to_member", "to_member_label"
 
 
 def csv_header(name: str) -> List[str]:
-    """The column order of the repo CSV for ``name``."""
-    with open(_EXPORTED[name], "r", encoding="utf-8", newline="") as f:
-        return next(csv.reader(f))
+    """The column order of the repo CSV for ``name``: every file of it has
+    the same header (:func:`_owned_files`)."""
+    found = override_files.files(_EXPORTED[name])
+    if not found:
+        raise SeedError(f"no {_EXPORTED[name]} under migrations/data")
+    return _header(found[0].path)
 
 
 def _cell(name: str, column: str, value: object) -> str:
@@ -962,8 +1196,9 @@ def format_csv(name: str, rows: Sequence[dict]) -> str:
     """Write override rows (column -> value) as the repo CSV writes them.
 
     The inverse of the ``parse_*_rows`` function for ``name``: the text the
-    admin API exports parses back to the same rows, so an export can replace
-    the file in ``migrations/data`` and ``make overrides-load`` is a no-op.
+    admin API exports parses back to the same rows, so one company's export
+    can replace its file (``companies/<ticker>/``, or ``global/`` for
+    company 0) and ``make overrides-load COMPANY_IDS=<id>`` is a no-op.
     """
     header = csv_header(name)
     # The database returns rows in no order: sort by the table's key, so two
@@ -1001,11 +1236,31 @@ def _hashable(value: object) -> object:
 
 
 async def _contents(
-    conn: AsyncConnection, table: Table, columns: Sequence[str]
+    conn: AsyncConnection,
+    table: Table,
+    columns: Sequence[str],
+    scope: Optional[list] = None,
 ) -> Counter:
-    """The table's rows on ``columns``, counted: what a load changes."""
-    result = await conn.execute(select(*(table.c[c] for c in columns)))
+    """The table's rows on ``columns``, counted: what a load changes; only
+    ``scope``'s companies' when given."""
+    query = select(*(table.c[c] for c in columns))
+    if scope is not None:
+        query = query.where(table.c.company_id.in_(scope))
+    result = await conn.execute(query)
     return Counter(tuple(_hashable(v) for v in row) for row in result)
+
+
+async def _by_company(
+    conn: AsyncConnection, table: Table, columns: Sequence[str]
+) -> Dict[int, Counter]:
+    """The table's rows on ``columns``, counted per company."""
+    result = await conn.execute(
+        select(table.c.company_id, *(table.c[c] for c in columns))
+    )
+    found: Dict[int, Counter] = {}
+    for row in result:
+        found.setdefault(row[0], Counter())[tuple(_hashable(v) for v in row[1:])] += 1
+    return found
 
 
 def _report(
@@ -1059,29 +1314,161 @@ def _hash_columns(table: Table) -> List[str]:
 #: Revision 0003's ``override_loads``, for a database migrated before it.
 _CREATE_LOADS = f"""
 CREATE TABLE IF NOT EXISTS {qualified(LOADS_TABLE)} (
-    table_name VARCHAR NOT NULL PRIMARY KEY,
+    table_name VARCHAR NOT NULL,
+    company_id INTEGER NOT NULL,
     content_hash VARCHAR NOT NULL,
     row_count INTEGER NOT NULL,
-    loaded_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP
+    loaded_at TIMESTAMP WITHOUT TIME ZONE NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    PRIMARY KEY (table_name, company_id)
 )
+"""
+#: ``override_loads`` as it was before loads were per company: one hash per
+#: table, kept under this company id until the next load replaces it.
+_WHOLE_TABLE = -1
+_PER_COMPANY_LOADS = f"""
+ALTER TABLE {qualified(LOADS_TABLE)} ADD COLUMN company_id INTEGER NOT NULL
+    DEFAULT {_WHOLE_TABLE};
+ALTER TABLE {qualified(LOADS_TABLE)} ALTER COLUMN company_id DROP DEFAULT;
+ALTER TABLE {qualified(LOADS_TABLE)} DROP CONSTRAINT override_loads_pkey;
+ALTER TABLE {qualified(LOADS_TABLE)} ADD PRIMARY KEY (table_name, company_id);
 """
 
 
-async def _recorded_hashes(conn: AsyncConnection, loads: Table) -> Dict[str, str]:
-    result = await conn.execute(select(loads.c.table_name, loads.c.content_hash))
-    return {name: digest for name, digest in result.all()}
+async def _ensure_loads(conn: AsyncConnection, metadata: MetaData) -> Table:
+    """``override_loads``, created or moved to one row per company.
+
+    Two loads that start at once may both find it missing or on the old
+    shape: the first takes the lock until it commits, and the second
+    looks again once it has the lock, and finds it done."""
+
+    async def ready() -> bool:
+        return bool(
+            await conn.scalar(
+                sa_text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_schema = 'config' AND table_name = :table "
+                    "AND column_name = 'company_id'"
+                ),
+                {"table": LOADS_TABLE},
+            )
+        )
+
+    if not await ready():
+        await conn.execute(
+            sa_text("SELECT pg_advisory_xact_lock(:ns, hashtext(:name))"),
+            {"ns": TABLE_LOCK, "name": qualified(LOADS_TABLE)},
+        )
+        exists = await conn.scalar(
+            sa_text("SELECT to_regclass(:name) IS NOT NULL"),
+            {"name": qualified(LOADS_TABLE)},
+        )
+        if not exists:
+            await conn.execute(sa_text(_CREATE_LOADS))
+        elif not await ready():
+            for statement in _PER_COMPANY_LOADS.strip().split(";"):
+                if statement.strip():
+                    await conn.execute(sa_text(statement))
+    reflected = await conn.run_sync(
+        lambda sync_conn: reflect(sync_conn, metadata, only=[LOADS_TABLE])
+    )
+    return cast(Table, reflected[LOADS_TABLE])
+
+
+async def _recorded_hashes(conn: AsyncConnection, loads: Table) -> Dict[tuple, str]:
+    result = await conn.execute(
+        select(loads.c.table_name, loads.c.company_id, loads.c.content_hash)
+    )
+    return {(name, company): digest for name, company, digest in result.all()}
 
 
 async def _record_load(
-    conn: AsyncConnection, loads: Table, table_name: str, contents: Counter
+    conn: AsyncConnection,
+    loads: Table,
+    table_name: str,
+    company_id: int,
+    contents: Counter,
 ) -> None:
-    await conn.execute(loads.delete().where(loads.c.table_name == table_name))
+    await conn.execute(
+        loads.delete().where(
+            (loads.c.table_name == table_name) & (loads.c.company_id == company_id)
+        )
+    )
     await conn.execute(
         loads.insert().values(
             table_name=table_name,
+            company_id=company_id,
             content_hash=content_hash(contents),
             row_count=sum(contents.values()),
         )
+    )
+
+
+async def _lock_companies(conn: AsyncConnection, companies: Iterable[int]) -> None:
+    """Take each company's locks until the transaction ends, in id order so
+    two loads never wait on each other in a circle: the refresh's, and the
+    one the admin API picks an id under."""
+    for company in sorted(set(companies)):
+        for ns in (COMPANY_LOCK, OVERRIDE_LOCK):
+            await conn.execute(
+                sa_text("SELECT pg_advisory_xact_lock(:ns, :company)"),
+                {"ns": ns, "company": company},
+            )
+
+
+def _edited(
+    table_name: str,
+    recorded: Dict[tuple, str],
+    stands: Dict[int, Counter],
+    scope: Optional[list],
+) -> List[int]:
+    """The companies whose rows of the table were edited since their last
+    load, of ``scope`` (every company when None); ``_WHOLE_TABLE`` when the
+    table still carries one hash for all and that no longer holds."""
+    whole = recorded.get((table_name, _WHOLE_TABLE))
+    if whole is not None:
+        everything = sum(stands.values(), Counter())
+        return [_WHOLE_TABLE] if whole != content_hash(everything) else []
+    companies = (
+        {c for (name, c) in recorded if name == table_name} | set(stands)
+        if scope is None
+        else set(scope)
+    )
+    return sorted(
+        c
+        for c in companies
+        if (table_name, c) in recorded
+        and recorded[(table_name, c)] != content_hash(stands.get(c, Counter()))
+    )
+
+
+async def _kpis_off_catalog(conn: AsyncConnection) -> List[str]:
+    """Rows of ``kpi_mappings`` and ``kpi_manual_facts``, any company's,
+    naming a KPI neither the global catalog nor the company's defines, as
+    the database stands inside the load: a load of the global catalog
+    reads no company's files, so it checks their loaded rows."""
+    definitions = qualified("kpi_definitions")
+    found: List[str] = []
+    for table_name in ("kpi_mappings", "kpi_manual_facts"):
+        result = await conn.execute(
+            sa_text(
+                f"SELECT r.company_id, r.kpi, count(*) FROM {qualified(table_name)} r "
+                "WHERE r.kpi <> :ignore AND NOT EXISTS (SELECT 1 FROM "
+                f"{definitions} d WHERE d.kpi = r.kpi "
+                "AND d.company_id IN (0, r.company_id)) "
+                "GROUP BY 1, 2 ORDER BY 1, 2"
+            ),
+            {"ignore": _IGNORE_KPI},
+        )
+        found.extend(
+            f"{table_name}: company {company} names {kpi!r} in {n} row(s)"
+            for company, kpi, n in result.all()
+        )
+    return found
+
+
+def _named(table_name: str, company: int) -> str:
+    return (
+        table_name if company == _WHOLE_TABLE else f"{table_name} (company {company})"
     )
 
 
@@ -1090,42 +1477,39 @@ async def seed(
     dry_run: bool,
     database_url: Optional[str] = None,
     force: bool = False,
+    companies: Optional[Iterable[int]] = None,
 ) -> None:
     """Sync the selected override CSVs into the database.
 
     The CSVs are parsed and validated whole first; nothing is written when
-    any is wrong. A dry run performs the load and rolls it back. A table
-    edited since the last load is refused unless ``force``.
+    any is wrong. ``companies`` replaces only those companies' rows (0 is
+    the global rows) from their own files and leaves every other company's
+    alone; without it every table is replaced whole. A dry run performs the
+    load and rolls it back. A company whose rows were edited since its last
+    load is refused unless ``force``. The load holds each company's lock
+    (:data:`COMPANY_LOCK`) until it commits.
     """
     database_url = database_url or os.getenv("DATABASE_URL")
     if not database_url:
         raise SeedError("DATABASE_URL is not set (see env.example)")
 
-    parsed = {name: (_PARSERS[name][0], rows) for name, rows in check(tables).items()}
+    scope = None if companies is None else sorted(set(companies))
+    parsed = {
+        name: (_PARSERS[name][0], rows) for name, rows in check(tables, scope).items()
+    }
 
     edited: List[str] = []
     engine = create_async_engine(_to_async_url(database_url))
     try:
         async with engine.begin() as conn:
             metadata = MetaData()
-            names = ["companies", LOADS_TABLE] + [
-                table_name for table_name, _ in parsed.values()
-            ]
+            names = ["companies"] + [table_name for table_name, _ in parsed.values()]
             reflected = await conn.run_sync(
                 lambda sync_conn: reflect(sync_conn, metadata, only=names)
             )
             known = await _known_company_ids(conn, reflected["companies"])
-            if LOADS_TABLE not in reflected:
-                # A database migrated before revision 0003 gained the table.
-                await conn.execute(sa_text(_CREATE_LOADS))
-                reflected.update(
-                    await conn.run_sync(
-                        lambda sync_conn: reflect(
-                            sync_conn, metadata, only=[LOADS_TABLE]
-                        )
-                    )
-                )
-            loads = reflected[LOADS_TABLE]
+            await _lock_companies(conn, known | {0} if scope is None else scope)
+            loads = await _ensure_loads(conn, metadata)
             recorded = await _recorded_hashes(conn, loads)
 
             for name, (table_name, rows) in parsed.items():
@@ -1133,52 +1517,89 @@ async def seed(
                 rows = _filter_known_companies(rows, known, table_name)
                 # The columns the CSV gives: a serial id it leaves out, and
                 # the timestamps, change on every load and are no change.
-                given = set(rows[0]) if rows else set(table.c.keys()) - _STAMPS
+                given = (
+                    set(rows[0]) - {"_row"} if rows else set(table.c.keys()) - _STAMPS
+                )
                 columns = [c.name for c in table.columns if c.name in given]
-                before = await _contents(conn, table, columns)
+                before = await _contents(conn, table, columns, scope)
                 hashed = _hash_columns(table)
-                stands = await _contents(conn, table, hashed)
-                if table_name in recorded and recorded[table_name] != content_hash(
-                    stands
-                ):
-                    edited.append(table_name)
+                stands = await _by_company(conn, table, hashed)
+                drifted = _edited(table_name, recorded, stands, scope)
+                edited.extend(_named(table_name, c) for c in drifted)
 
                 if name == "concept":
-                    await _sync_concept(conn, table, rows)
+                    await _sync_concept(conn, table, rows, scope)
                 else:
-                    await _sync_simple(conn, table, rows)
-                    # setval is not rolled back with the transaction, so a
-                    # dry run leaves the sequence alone.
-                    if "id" in table.c and not dry_run:
-                        await _reset_sequence(conn, table_name)
+                    await _sync_simple(conn, table, rows, scope)
+                    # Only ids the CSV gives pass the sequence by; the other
+                    # tables took theirs from it. setval is not rolled back
+                    # with the transaction, so a dry run leaves it alone.
+                    if "id" in given and not dry_run:
+                        await _raise_sequence(conn, table_name)
 
-                after = await _contents(conn, table, columns)
-                if table_name in edited:
+                after = await _contents(conn, table, columns, scope)
+                if drifted:
                     logger.warning(
                         "%s was edited since the last load (admin API or by "
                         "hand); the load would remove the rows marked -",
-                        table_name,
+                        ", ".join(_named(table_name, c) for c in drifted),
                     )
                     _report(table_name, columns, before, after, tag="[edited]")
                 elif dry_run:
                     _report(table_name, columns, before, after)
                 else:
                     logger.info(
-                        "%s: replaced %s row(s) with %s row(s) from CSV",
+                        "%s: replaced %s row(s) with %s row(s) from CSV%s",
                         table_name,
                         sum(before.values()),
                         len(rows),
+                        "" if scope is None else f" for companies {scope}",
                     )
                 if not dry_run:
-                    await _record_load(
-                        conn, loads, table_name, await _contents(conn, table, hashed)
+                    now = await _by_company(conn, table, hashed)
+                    whole = (table_name, _WHOLE_TABLE) in recorded
+                    # A table that carried one hash for all moves to a hash
+                    # per company, every company's, checked above as one.
+                    # A whole load records every company, one with no rows
+                    # too, so a row the admin API adds for it is an edit.
+                    written = (
+                        set(now)
+                        | {c for (n, c) in recorded if n == table_name}
+                        | (known | {0} if scope is None else set(scope))
+                        if scope is None or whole
+                        else set(scope)
                     )
+                    for company in sorted(written - {_WHOLE_TABLE}):
+                        await _record_load(
+                            conn,
+                            loads,
+                            table_name,
+                            company,
+                            now.get(company, Counter()),
+                        )
+                    if whole:
+                        await conn.execute(
+                            loads.delete().where(
+                                (loads.c.table_name == table_name)
+                                & (loads.c.company_id == _WHOLE_TABLE)
+                            )
+                        )
 
+            if scope is not None and 0 in scope and "kpi_definitions" in parsed:
+                orphans = await _kpis_off_catalog(conn)
+                if orphans:
+                    raise SeedError(
+                        "the global catalog no longer has KPIs that other "
+                        "companies' rows name; rename or remove them in those "
+                        "companies' files first. Nothing was written:\n  "
+                        + "\n  ".join(orphans)
+                    )
             if edited and not dry_run and not force:
                 raise SeedError(
                     f"{', '.join(edited)} changed since the last load; export "
-                    "the edits to the CSV (GET /admin/*/export) or load with "
-                    "FORCE=1 to discard them. Nothing was written."
+                    "the edits to the company's CSV (GET /admin/*/export?"
+                    "company_id=) or load with FORCE=1 to discard them. "
+                    "Nothing was written."
                 )
             if dry_run:
                 raise _Rollback()
@@ -1195,7 +1616,9 @@ async def seed(
 
     if not dry_run:
         logger.info(
-            "Overrides synced. Run 'make refresh' to recompute derived financials."
+            "Overrides synced. Run 'make refresh%s' to recompute derived "
+            "financials.",
+            "" if scope is None else f" COMPANY_IDS={','.join(map(str, scope))}",
         )
 
 
@@ -1227,6 +1650,13 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         action="store_true",
         help="Replace a table edited since the last load, discarding the edit",
     )
+    parser.add_argument(
+        "--companies",
+        help=(
+            "Comma-separated company ids: read, check and replace only their "
+            "rows, from their own files (0 is the global rows); default: all"
+        ),
+    )
     return parser.parse_args(argv)
 
 
@@ -1248,15 +1678,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         )
         return 2
 
+    companies = (
+        [int(c) for c in args.companies.split(",") if c.strip()]
+        if args.companies
+        else None
+    )
     try:
         if args.validate_only:
-            parsed = check(tables)
+            parsed = check(tables, companies)
             logger.info(
                 "The override CSVs are valid: %s",
                 ", ".join(f"{name} {len(rows)}" for name, rows in parsed.items()),
             )
         else:
-            asyncio.run(seed(tables, args.dry_run, force=args.force))
+            asyncio.run(
+                seed(tables, args.dry_run, force=args.force, companies=companies)
+            )
     except SeedError as e:
         logger.error("%s", e)
         return 2

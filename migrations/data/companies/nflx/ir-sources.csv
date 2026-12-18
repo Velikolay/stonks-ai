@@ -1,0 +1,9 @@
+company_id,kind,url,document_type,pattern,from_year,note
+7,q4,https://ir.netflix.net,,,,Transcripts from 2010; financial statements workbook
+7,page,https://about.netflix.com/en/news/what-we-watched-a-netflix-engagement-report,report,,,"Engagement report, H1 2023: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2023,report,,,"Engagement report, H2 2023, with the 2023 total: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2024,report,,,"Engagement report, H1 2024: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2024,report,,,"Engagement report, H2 2024: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2025,report,,,"Engagement report, H1 2025: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-second-half-of-2025,report,,,"Engagement report, H2 2025: total hours viewed"
+7,page,https://about.netflix.com/en/news/what-we-watched-the-first-half-of-2026,report,,,"Engagement report, H1 2026: total hours viewed"

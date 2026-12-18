@@ -1,0 +1,2 @@
+id,company_id,effective_date,new_shares,old_shares,action,source_url,quote
+300004,3,2022-05-27,20,1,pin,https://www.sec.gov/Archives/edgar/data/1018724/000101872422000017/amzn-20220630xex991.htm,"All share and per share information throughout this release has been retroactively adjusted to reflect the 20-for-1 stock split effected on May 27, 2022."

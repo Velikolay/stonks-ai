@@ -43,6 +43,15 @@ def locked_companies() -> Dict[int, str]:
     return companies
 
 
+def first_tickers() -> Dict[int, str]:
+    """Return pinned company id to the first ticker listed for it, which
+    names its folder of override CSVs (``companies/googl/``)."""
+    tickers: Dict[int, str] = {}
+    for company_id, ticker, _name in _locked_rows():
+        tickers.setdefault(company_id, ticker)
+    return tickers
+
+
 def locked_company_id(tickers: Sequence[str]) -> Optional[int]:
     """Return the pinned company id when any ticker is locked.
 

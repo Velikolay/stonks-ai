@@ -1,0 +1,18 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+4,srt:ConsolidationItemsAxis,msft:CorporateAndReconcilingItemsMember,,False,Business Segment,Corporate and Other,"Corporate and Other on the segment axis, so the three segments and it add up to operating income (FY2016 10-K: 9,358 + 6,142 + 12,461 - 7,779 = 20,182)"
+4,us-gaap:ConsolidationItemsAxis,msft:CorporateAndReconcilingItemsMember,,False,Business Segment,Corporate and Other,"Corporate and Other on the segment axis, so the three segments and it add up to operating income (FY2016 10-K: 9,358 + 6,142 + 12,461 - 7,779 = 20,182)"
+4,msft:ConsolidationItemsAxis,msft:CorporateAndReconcilingItemsMember,,False,Business Segment,Corporate and Other,"Corporate and Other on the segment axis, so the three segments and it add up to operating income (FY2016 10-K: 9,358 + 6,142 + 12,461 - 7,779 = 20,182)"
+4,us-gaap:ConsolidationItemsAxis,msft:CommercialMember,,False,Business Segment,Commercial,FY2013-2015 segment structure; on the segment axis with Corporate and Other
+4,us-gaap:ConsolidationItemsAxis,msft:DevicesAndConsumerMember,,False,Business Segment,Devices and Consumer,FY2013-2015 segment structure; on the segment axis with Corporate and Other
+4,us-gaap:ConsolidationItemsAxis,Commercial Licensing,,False,Business Segment,Commercial Licensing,FY2013-2015 segment structure; on the segment axis with Corporate and Other
+4,us-gaap:ConsolidationItemsAxis,Commercial Other,,False,Business Segment,Commercial Other,FY2013-2015 segment structure; on the segment axis with Corporate and Other
+4,us-gaap:ConsolidationItemsAxis,Devices and Consumer Licensing,,False,Business Segment,Devices and Consumer Licensing,FY2013-2015 segment structure; on the segment axis with Corporate and Other
+4,us-gaap:ConsolidationItemsAxis,Devices and Consumer Other,,False,Business Segment,Devices and Consumer Other,FY2013-2015 segment structure; on the segment axis with Corporate and Other
+4,srt:ProductOrServiceAxis,msft:DynamicsMember,,False,Product,Dynamics products and cloud services,FY2023 10-K and Q1 FY2024 10-Q name; FY2022-2023 equal the FY2024 10-K (4687 and 5437)
+4,us-gaap:StatementBusinessSegmentsAxis,msft:WindowsAndWindowsLiveMember,,False,Business Segment,Windows Division,"Renamed Windows Division from the Q2 FY2013 10-Q (fiscal 2012 Q2: 4,709 as Windows & Windows Live, 4,714 as Windows Division)"
+4,msft:ProductsOrServicesSecondaryCategorizationAxis,msft:CommercialCloudMember,,False,msft:ProductsOrServicesSecondaryCategorizationAxis,Microsoft Cloud,"Renamed Microsoft Cloud in the FY2022 10-K, which prints fiscal 2020 and 2021 at the Commercial Cloud values"
+4,us-gaap:ProductOrServiceAxis,msft:WindowsPCOperatingSystemsMember,,False,Product,Windows PC operating system,"Same line as WindowsOperatingSystemsForComputingDevicesMember: equal for fiscal 2011 and 2012 in the FY2014 10-K"
+4,us-gaap:ProductOrServiceAxis,msft:WindowsPersonalComputerOperatingSystemsMember,,False,Product,Windows PC operating system,"FY2012 10-K qname for Windows PC operating systems; equal to the FY2014 10-K for fiscal 2012"
+4,us-gaap:ProductOrServiceAxis,msft:XboxPlatformMember,,False,Product,Xbox,"FY2014 10-K name; fiscal 2014 equals Xbox in the FY2015-2016 10-Ks"
+4,msft:AggregatedSegmentsAxis,msft:CommercialMember,,False,Business Segment,Commercial,"FY2014 10-Qs tag Commercial on this axis; Q1 FY2014 opex 4,022 + 2,288 + 771 = 7,081"
+4,msft:AggregatedSegmentsAxis,msft:DevicesAndConsumerMember,,False,Business Segment,Devices and Consumer,"Same 10-Qs"

@@ -1,0 +1,2 @@
+company_id,kind,url,document_type,pattern,from_year,note
+#2,wayback,abc.xyz/*,,earnings.?(call.?)?transcript,,"Earnings call transcripts from 2016; abc.xyz is behind Cloudflare, so read from the Internet Archive"

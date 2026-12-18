@@ -1,0 +1,2 @@
+company_id,statement,normalized_label,axis,member,period_end,granularity,action,value
+10,Income Statement,Revenue,Product,All Other,2013-12-28,quarterly,add,2000000

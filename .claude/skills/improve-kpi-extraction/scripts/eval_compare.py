@@ -30,7 +30,9 @@ import sys
 from pathlib import Path
 
 GOLDEN = Path("filings/kpis/golden/documents.csv")
+#: The catalog before December 2026 was one file; since, one per company.
 DEFINITIONS = "migrations/data/kpi-definitions.csv"
+DEFINITION_FILES = "migrations/data/companies/*/kpi-definitions.csv"
 
 
 def _load(path: str) -> dict:
@@ -101,14 +103,43 @@ def _company_keys(text: str) -> set[tuple[str, str]]:
     return {(r["company_id"], r["kpi"]) for r in rows if r["company_id"] != "0"}
 
 
-def split(run: str, since: str) -> None:
-    old = subprocess.run(
-        ["git", "show", f"{since}:{DEFINITIONS}"],
+def _definitions_at(commit: str) -> str:
+    """Every company's catalog rows at ``commit``, header once per file."""
+    names = subprocess.run(
+        ["git", "ls-tree", "-r", "--name-only", commit, "migrations/data"],
         capture_output=True,
         text=True,
         check=True,
-    ).stdout
-    added = _company_keys(Path(DEFINITIONS).read_text()) - _company_keys(old)
+    ).stdout.split()
+    paths = [n for n in names if Path(n).match(DEFINITION_FILES)] or [DEFINITIONS]
+    texts = [
+        subprocess.run(
+            ["git", "show", f"{commit}:{p}"], capture_output=True, text=True, check=True
+        ).stdout
+        for p in paths
+    ]
+    return _joined(texts)
+
+
+def _definitions_now() -> str:
+    paths = sorted(Path().glob(DEFINITION_FILES)) or [Path(DEFINITIONS)]
+    return _joined([p.read_text() for p in paths])
+
+
+def _joined(texts: list) -> str:
+    """One CSV of several files of one header: the header once, each file
+    ended by a newline, so a file without one does not run into the next."""
+    if not texts:
+        return ""
+    ended = [t if t.endswith("\n") or not t else t + "\n" for t in texts]
+    return ended[0] + "".join(
+        t.split("\n", 1)[1] if "\n" in t else "" for t in ended[1:]
+    )
+
+
+def split(run: str, since: str) -> None:
+    old = _definitions_at(since)
+    added = _company_keys(_definitions_now()) - _company_keys(old)
     company = _company()
     sides = {"new": collections.Counter(), "existing": collections.Counter()}
     for o in _load(run)["outcomes"]:

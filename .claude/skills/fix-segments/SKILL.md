@@ -93,8 +93,8 @@ applies.
 - A one-period number nothing else can express: `financial-rewrites.csv`,
   last.
 
-Then `make overrides-check`, `make overrides-load`,
-`make refresh COMPANY_IDS=<id>`, re-diagnose, and re-run the audit with
+Then `make overrides-check COMPANY_IDS=<id>`,
+`make overrides-load COMPANY_IDS=<id>`, `make refresh COMPANY_IDS=<id>`, re-diagnose, and re-run the audit with
 `BASE=`.
 
 The KPIs use the segments. The plain refresh rebuilds the company's KPI

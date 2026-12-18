@@ -1,0 +1,4 @@
+id,company_id,effective_date,new_shares,old_shares,action,source_url,quote
+800011,8,2006-04-06,2,1,pin,https://www.sec.gov/Archives/edgar/data/1045810/000119312506230536/dex991.htm,"Reflects a two-for-one stock split effective on April 6, 2006."
+800012,8,2021-07-19,4,1,pin,https://www.sec.gov/Archives/edgar/data/1045810/000104581021000128/q2fy22pr.htm,"On July 19, 2021, the company completed a four-for-one split of its common stock in the form of a stock dividend to shareholders of record as of June 21, 2021."
+800013,8,2024-06-07,10,1,pin,https://www.sec.gov/Archives/edgar/data/1045810/000104581024000113/q1fy25pr.htm,"Ten-for-one forward stock split effective June 7, 2024"

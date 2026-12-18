@@ -1,6 +1,6 @@
 """Add stock splits: what each source shows, a person's word on them, and the merge.
 
-Config, loaded from ``migrations/data/stock-split-overrides.csv`` by ``make
+Config, loaded from ``migrations/data/{global,companies/*}/stock-split-overrides.csv`` by ``make
 overrides-load``: ``stock_split_overrides``, a pin that adds a split or fixes
 its date, or a delete that vetoes one.
 

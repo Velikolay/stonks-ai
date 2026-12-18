@@ -1,0 +1,15 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+6,srt:ConsolidationItemsAxis,Mobility,,False,Product,Mobility,UBER segment OI uses ConsolidationItemsAxis; align with Revenue Product
+6,srt:ConsolidationItemsAxis,Delivery,,False,Product,Delivery,UBER segment OI uses ConsolidationItemsAxis; align with Revenue Product
+6,srt:ConsolidationItemsAxis,Freight,,False,Product,Freight,UBER segment OI uses ConsolidationItemsAxis; align with Revenue Product
+6,srt:ConsolidationItemsAxis,Rides,,False,Product,Mobility,Pre-Mobility segment name for OI
+6,srt:ConsolidationItemsAxis,Eats,,False,Product,Delivery,Pre-Delivery segment name for OI
+6,us-gaap:StatementBusinessSegmentsAxis,uber:MobilityMember,,False,Product,Mobility,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:RidesMember,,False,Product,Mobility,"Rides, renamed Mobility in the 2020 10-K"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:DeliveryMember,,False,Product,Delivery,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:EatsMember,,False,Product,Delivery,"Eats, renamed Delivery in the 2020 10-K"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:FreightMember,,False,Product,Freight,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:OtherBetsMember,,False,Product,Other Bets,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:ATGAndOtherTechnologyProgramsMember,,False,Product,ATG and Other Technology Programs,"Uber segment on Product with revenue, so operating income and segment costs share the cut"
+6,us-gaap:StatementBusinessSegmentsAxis,uber:CorePlatformMember,,False,Product,Core Platform,2019 segment: Rides and Eats together
+6,us-gaap:StatementBusinessSegmentsAxis,uber:AllOtherMember,,False,Product,All Other,"Uber segment on Product with revenue, so operating income and segment costs share the cut"

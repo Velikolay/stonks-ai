@@ -1,0 +1,4 @@
+id,company_id,concept,statement,axis,member,label,form_type,from_period,to_period,to_concept,to_axis,to_member,to_member_label,to_weight,is_global,action,from_filing_period,to_filing_period
+800135,8,us-gaap:OperatingIncomeLoss,Income Statement,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,,,,us-gaap:OperatingIncomeLoss,srt:ConsolidationItemsAxis,us-gaap:OperatingSegmentsMember,Operating Segments,,False,,2026-01-25,2026-07-26
+800205,8,us-gaap:IncreaseDecreaseInAccruedLiabilitiesAndOtherOperatingLiabilities,Cash Flow Statement,__EMPTY__,__EMPTY__,Other long-term liabilities,10-Q,,,us-gaap:IncreaseDecreaseInOtherNoncurrentLiabilities,,,,,False,,,
+800208,8,us-gaap:Revenues,Income Statement,us-gaap:ProductOrServiceAxis,nvda:OEMIPMember,,,,,us-gaap:Revenues,us-gaap:ProductOrServiceAxis,nvda:OEMIPMember,OEM & IP,,False,,2018-07-29,2018-07-29

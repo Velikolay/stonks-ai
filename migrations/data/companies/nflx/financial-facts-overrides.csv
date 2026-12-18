@@ -1,0 +1,12 @@
+id,company_id,concept,statement,axis,member,label,form_type,from_period,to_period,to_concept,to_axis,to_member,to_member_label,to_weight,is_global,action,from_filing_period,to_filing_period
+700023,7,us-gaap:RelatedPartyTransactionDueFromToRelatedParty,Balance Sheet,,,,,,,us-gaap:RelatedPartyTransactionDueFromToRelatedParty,,,,1,False
+700146,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,Asia-Pacific,,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,Streaming - Asia-Pacific,Streaming - Asia-Pacific,,False,clone
+700147,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,Asia-Pacific (APAC),,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,Streaming - Asia-Pacific,Streaming - Asia-Pacific,,False,clone
+700148,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,"Europe, Middle East, and Africa",,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,"Streaming - Europe, Middle East, and Africa","Streaming - Europe, Middle East, and Africa",,False,clone
+700149,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,"Europe, Middle East, and Africa (EMEA)",,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,"Streaming - Europe, Middle East, and Africa","Streaming - Europe, Middle East, and Africa",,False,clone
+700150,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,Latin America,,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,Streaming - Latin America,Streaming - Latin America,,False,clone
+700151,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,Latin America (LATAM),,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,Streaming - Latin America,Streaming - Latin America,,False,clone
+700152,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,United States and Canada,,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,Streaming - United States and Canada,Streaming - United States and Canada,,False,clone
+700153,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,United States and Canada (UCAN),,,,,us-gaap:Revenues,srt:ProductOrServiceAxis,Streaming - United States and Canada,Streaming - United States and Canada,,False,clone
+700154,7,us-gaap:Revenues,Income Statement,srt:ProductOrServiceAxis,nflx:DVDMember,,,2019-03-31,,us-gaap:Revenues,us-gaap:StatementBusinessSegmentsAxis,nflx:DomesticDvdMember,Domestic DVD,,False
+700206,7,us-gaap:ProceedsFromIssuanceOfCommonStock,Cash Flow Statement,__EMPTY__,__EMPTY__,"Proceeds from public offering of common stock, net of issuance costs",,,,nflx:ProceedsfromPublicOfferingofCommonStock,,,,,False,,,

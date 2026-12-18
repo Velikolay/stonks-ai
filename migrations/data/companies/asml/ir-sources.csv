@@ -1,0 +1,3 @@
+company_id,kind,url,document_type,pattern,from_year,note
+#20,wayback,www.asml.com/*,,transcript|remarks,,"Investor call transcripts and prepared remarks 2018-2024; behind Akamai, read from the Internet Archive"
+#20,wayback,ourbrand.asml.com/*,,transcript|remarks,,"Investor call transcripts from 2024, read from the Internet Archive"

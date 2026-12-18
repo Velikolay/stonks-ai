@@ -1,0 +1,30 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+2,us-gaap:StatementBusinessSegmentsAxis,goog:GoogleServicesMember,,False,Product,Google Services,Segment revenue and costs on the same cut as operating income
+2,us-gaap:StatementBusinessSegmentsAxis,goog:GoogleServicesSegmentMember,,False,Product,Google Services,2021-2022 segment member id
+2,us-gaap:StatementBusinessSegmentsAxis,goog:GoogleCloudMember,,False,Product,Google Cloud,Segment revenue and costs on the same cut as operating income
+2,us-gaap:StatementBusinessSegmentsAxis,goog:GoogleCloudSegmentMember,,False,Product,Google Cloud,2021-2022 segment member id
+2,us-gaap:StatementBusinessSegmentsAxis,us-gaap:AllOtherSegmentsMember,,False,Product,Other Bets,
+2,us-gaap:StatementBusinessSegmentsAxis,goog:GoogleInc.Member,,False,Product,Google,Pre-2021 Google segment; filing label is Google
+2,us-gaap:StatementBusinessSegmentsAxis,goog:HomeSegmentMember,,False,Product,Motorola Home,2012 Q2-Q3 Motorola Home segment
+2,us-gaap:StatementBusinessSegmentsAxis,goog:MobileSegmentMember,,False,Product,Motorola Mobile,2012-2013 Motorola Mobile segment
+2,dei:LegalEntityAxis,goog:MotorolaEntityMember,,False,dei:LegalEntityAxis,Motorola entity,2012 legal-entity total; Home and Mobile already add up
+2,dei:LegalEntityAxis,Hardware and other,,False,dei:LegalEntityAxis,Hardware and other,2013 legal-entity hardware line; same amount as the Motorola Mobile segment
+2,us-gaap:ConsolidationItemsAxis,goog:MotorolaConsolidationMember,,False,us-gaap:ConsolidationItemsAxis,Motorola consolidation,2013 reconciliation line; the segment member is the one that adds up
+2,us-gaap:StatementBusinessSegmentsAxis,goog:OtherRevenueHedgingGainLossMember,,False,Product,Hedging gains (losses),Unallocated foreign-currency hedge cloned onto Product
+2,srt:StatementGeographicalAxis,goog:GeographicRevenueHedgingGainLossMember,,False,Geographical,Hedging gains (losses),Same hedge cloned onto Geographical
+2,us-gaap:StatementBusinessSegmentsAxis,Other sales,,False,Product,Other revenues including Google Cloud,2015-2018 Google revenue other than advertising; includes Google Cloud
+2,srt:ProductOrServiceAxis,goog:OtherRevenuesIncludingCloudMember,,False,Product,Other revenues including Google Cloud,2018 10-K and 2019 Q2-Q3 still include Google Cloud; 2019 10-K other excludes it
+2,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Product,Reconciling items,Corporate costs in the segment operating-income reconciliation
+2,us-gaap:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Product,Reconciling items,Corporate costs in the segment operating-income reconciliation
+2,us-gaap:ProductOrServiceAxis,goog:RepeatedTotalMember,,False,us-gaap:ProductOrServiceAxis,Repeated total,2014 10-K copy of total revenue filed on the advertising member
+2,us-gaap:ProductOrServiceAxis,goog:AdvertisingRevenueMember,,False,Product,Google advertising,2018 advertising subtotal
+2,srt:ProductOrServiceAxis,goog:AdvertisingRevenueMember,,False,Product,Google advertising,2018 advertising subtotal
+2,srt:ProductOrServiceAxis,goog:GoogleAdvertisingRevenueMember,,False,Product,Google advertising,
+2,us-gaap:ProductOrServiceAxis,goog:GoogleWebSitesMember,,False,Product,Google properties,2015 name for Google properties
+2,us-gaap:ProductOrServiceAxis,goog:GoogleNetworkWebSitesMember,,False,Product,Google Network,2015 name for Google Network
+2,us-gaap:ProductOrServiceAxis,goog:GoogleNetworkMembersPropertiesMember,,False,Product,Google Network,2016-2021 name for Google Network
+2,srt:ProductOrServiceAxis,goog:GoogleNetworkMembersPropertiesMember,,False,Product,Google Network,2016-2021 name for Google Network
+2,srt:ProductOrServiceAxis,goog:OtherRevenuesMember,,False,Product,"Google subscriptions, platforms, and devices",Google other until 2024; the Q1 and Q2 2024 10-Qs reprint 2023's Google other (7413M and 8142M) under the new member
+2,us-gaap:IncomeStatementLocationAxis,us-gaap:SalesMember,,False,us-gaap:IncomeStatementLocationAxis,Revenues,"The revenue line itself, as the derivatives note locates hedge gains; not a product (182,527 for 2020)"
+2,us-gaap:ProductOrServiceAxis,goog:AdvertisingMember,,False,us-gaap:IncomeStatementLocationAxis,Revenues,"FY2014 10-K tags total revenues with AdvertisingMember (66,001 for 2014); shares the Revenues label with the line above"
+2,us-gaap:ConsolidationItemsAxis,us-gaap:MaterialReconcilingItemsMember,,False,Product,Reconciling items,"FY2013 10-K Elimination and unallocated items; 2013 OI: 18,561 - 1,029 - 3,566 = 13,966"

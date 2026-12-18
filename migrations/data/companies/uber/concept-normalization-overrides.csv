@@ -1,0 +1,73 @@
+company_id,concept,statement,normalized_label,is_abstract,is_global,abstract_concept,parent_concept,description,unit,weight
+6,us-gaap:AssetsAbstract,Balance Sheet,Assets,True,False,,,UBER scaffold for company-scoped asset parents,,
+6,us-gaap:AssetsCurrentAbstract,Balance Sheet,Current Assets,True,False,us-gaap:AssetsAbstract,,UBER scaffold for Current Assets abstract,,
+6,us-gaap:Assets,Balance Sheet,Total Assets,False,False,,,UBER scaffold for company-scoped asset parents,usd,
+6,us-gaap:AssetsNoncurrentAbstract,Balance Sheet,Non-current Assets,True,False,us-gaap:AssetsAbstract,,UBER scaffold for company-scoped asset parents,,
+6,us-gaap:AssetsNoncurrent,Balance Sheet,Total Non Current Assets,False,False,us-gaap:AssetsNoncurrentAbstract,us-gaap:Assets,UBER scaffold; synthetic NC assets under Total Assets,usd,1.0
+6,us-gaap:AssetsCurrent,Balance Sheet,Total Current Assets,False,False,us-gaap:AssetsCurrentAbstract,us-gaap:Assets,UBER scaffold; current assets under Total Assets,usd,1.0
+6,us-gaap:LiabilitiesAndStockholdersEquityAbstract,Balance Sheet,Liabilities and Shareholders' Equity,True,False,,,UBER scaffold for company-scoped liability parents,,
+6,us-gaap:LiabilitiesAndStockholdersEquity,Balance Sheet,"Total liabilities, redeemable non-controlling interests and equity",False,False,us-gaap:LiabilitiesAndStockholdersEquityAbstract,,UBER scaffold for equity/liability total parents,usd,
+6,us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,Balance Sheet,Total Equity including NCI,False,False,,us-gaap:LiabilitiesAndStockholdersEquity,UBER scaffold; inclusive equity under L+mezz+equity,usd,1.0
+6,us-gaap:StockholdersEquity,Balance Sheet,Total Equity,False,False,,us-gaap:StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest,UBER scaffold; parent equity under inclusive equity,usd,1.0
+6,us-gaap:Liabilities,Balance Sheet,Total Liabilities,False,False,,,UBER scaffold for company-scoped liability parents,usd,
+6,us-gaap:LiabilitiesCurrentAbstract,Balance Sheet,Current liabilities,True,False,us-gaap:LiabilitiesAndStockholdersEquityAbstract,,UBER scaffold for company-scoped liability parents,,
+6,us-gaap:LiabilitiesCurrent,Balance Sheet,Total Current Liabilities,False,False,us-gaap:LiabilitiesCurrentAbstract,us-gaap:Liabilities,UBER scaffold; current liabilities under Total Liabilities,usd,1.0
+6,us-gaap:LiabilitiesNoncurrentAbstract,Balance Sheet,Non-current Liabilities,True,False,us-gaap:LiabilitiesAndStockholdersEquityAbstract,,UBER scaffold for company-scoped liability parents,,
+6,us-gaap:LiabilitiesNoncurrent,Balance Sheet,Total Non Current Liabilities,False,False,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:Liabilities,UBER scaffold; synthetic NC liabilities under Total Liabilities,usd,1.0
+6,us-gaap:CostOfGoodsAndServiceExcludingDepreciationDepletionAndAmortization,Income Statement,Cost of Revenue,False,False,,,Common tech/SaaS COGS concept (ex-D&A),usd,
+6,us-gaap:NetIncomeLossAttributableToNoncontrollingInterest,Income Statement,Net income attributable to noncontrolling interests,False,False,,,Strip trailing net-of-tax phrase from labels,usd,
+6,us-gaap:RestrictedCashAndCashEquivalentsAtCarryingValue,Balance Sheet,Restricted cash and cash equivalents,False,False,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,Current restricted cash under Current Assets,usd,1.0
+6,us-gaap:RestrictedCashAndCashEquivalentsNoncurrent,Balance Sheet,"Restricted cash and cash equivalents, noncurrent",False,False,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Noncurrent restricted cash under Total Non Current Assets,usd,1.0
+6,us-gaap:TemporaryEquityCarryingAmountAttributableToParent,Balance Sheet,Redeemable convertible preferred stock,False,False,,,Strip share-count / liquidation-preference suffix,usd,
+6,uber:AccruedLiabilitiesAndOtherLiabilitiesCurrent,Balance Sheet,Accrued Liabilities,False,False,us-gaap:LiabilitiesCurrentAbstract,us-gaap:LiabilitiesCurrent,One-out-one-in successor to AccruedLiabilitiesCurrent; under Total Current Liabilities,usd,1.0
+6,uber:OperationsAndSupportExpense,Income Statement,Operations and support,False,False,,,,usd,
+6,uber:InsuranceReserveCurrent,Balance Sheet,Short-term insurance reserves,False,False,us-gaap:LiabilitiesCurrentAbstract,us-gaap:LiabilitiesCurrent,Short-term insurance reserves under Total Current Liabilities,usd,1.0
+6,uber:InsuranceReserveNoncurrent,Balance Sheet,Long-term insurance reserves,False,False,us-gaap:LiabilitiesNoncurrentAbstract,us-gaap:LiabilitiesNoncurrent,Long-term insurance reserves under Total Non Current Liabilities,usd,1.0
+6,us-gaap:ProceedsFromIssuanceOfSeniorLongTermDebt,Cash Flow Statement,"Issuance of term loan and notes, net of issuance costs",False,False,,,Same line as ProceedsFromIssuanceOfLongTermDebt (10-Q concept),usd,
+6,us-gaap:RepaymentsOfNotesPayable,Cash Flow Statement,Principal repayment on notes payable,False,False,,,Distinct from term-loan repayments; coexist in same periods,usd,
+6,us-gaap:PaymentsToAcquireNotesReceivable,Cash Flow Statement,Purchases of notes receivable,False,False,,,Was falsely chained into debt proceeds,usd,
+6,us-gaap:DisposalGroupNotDiscontinuedOperationGainLossOnDisposal,Cash Flow Statement,Gain on business divestitures,False,False,,,Was falsely chained into debt proceeds,usd,
+6,us-gaap:GainOnSaleOfInvestments,Cash Flow Statement,Gain from sale of investments,False,False,,,Was falsely chained into acquisition payments,usd,
+6,us-gaap:LossOnSaleOfInvestments,Cash Flow Statement,Loss from sale of investments,False,False,,,Was falsely chained into acquisition payments,usd,
+6,us-gaap:PaymentsForDerivativeInstrumentFinancingActivities,Cash Flow Statement,Purchase of Capped Calls,False,False,,,Prevent capped-call label from absorbing impairments,usd,
+6,us-gaap:RestrictedInvestments,Balance Sheet,Restricted investments,False,False,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Prevent restricted-investments label pollution; under Total Non Current Assets,usd,1.0
+6,us-gaap:AssetsOfDisposalGroupIncludingDiscontinuedOperationCurrent,Balance Sheet,Assets held for sale,False,False,us-gaap:AssetsCurrentAbstract,us-gaap:AssetsCurrent,Assets held for sale under Current Assets,usd,1.0
+6,uber:IncreaseDecreaseFundsHeldByInsurers,Cash Flow Statement,Collateral held by insurer,False,False,,,Was falsely chained into debt proceeds,usd,
+6,uber:FundsHeldByInsurer,Balance Sheet,Collateral held by insurer,False,False,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Was falsely chained into Restricted investments; under Total Non Current Assets,usd,1.0
+6,uber:MarketableandNonMarketableInvestments,Balance Sheet,Investments,False,False,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Strip amortized-cost parentheticals; under Total Non Current Assets,usd,1.0
+6,uber:ImpairmentLossDebtAndEquitySecuritiesAvailableForSale,Cash Flow Statement,Impairment of debt and equity securities,False,False,,,Was falsely chained into Purchase of Capped Calls,usd,
+6,uber:AssetImpairmentChargesExcludingEquityMethodInvestments,Cash Flow Statement,Asset impairment charges,False,False,,,Was falsely chained into acquisition payments,usd,
+6,uber:IncreaseDecreaseinOperatingLeaseLiabilities,Cash Flow Statement,Operating lease liabilities,False,False,,,Typo casing variant; merge with IncreaseDecreaseInOperatingLeaseLiabilities,usd,
+6,uber:IncreaseDecreaseInOperatingLeaseLiabilities,Cash Flow Statement,Operating lease liabilities,False,False,,,Merge with us-gaap:IncreaseDecreaseInOperatingLeaseLiability,usd,
+6,us-gaap:IncreaseDecreaseInOperatingLeaseLiability,Cash Flow Statement,Operating lease liabilities,False,False,,,Successor to uber:IncreaseDecreaseInOperatingLeaseLiabilities,usd,
+6,us-gaap:EmbeddedDerivativeGainLossOnEmbeddedDerivativeNet,Cash Flow Statement,Revaluation of derivative liabilities,False,False,,,Was falsely chained into Collateral held by insurer,usd,
+6,us-gaap:GainsLossesOnExtinguishmentOfDebt,Cash Flow Statement,Gain on extinguishment of debt,False,False,,,Was falsely chained into Collateral held by insurer,usd,
+6,us-gaap:ProceedsFromDivestitureOfBusinessesNetOfCashDivested,Cash Flow Statement,Proceeds from business divestiture,False,False,,,Was falsely chained into Collateral held by insurer,usd,
+6,us-gaap:ImpairmentOfInvestments,Cash Flow Statement,Impairment of debt and equity securities,False,False,,,Was falsely chained into Repurchases of common stock,usd,
+6,us-gaap:EquityMethodInvestmentOtherThanTemporaryImpairment,Cash Flow Statement,Impairment of equity method investment,False,False,,,Was falsely chained into Repurchases of common stock,usd,
+6,us-gaap:LiabilitiesOfDisposalGroupIncludingDiscontinuedOperationCurrent,Balance Sheet,Liabilities held for sale,False,False,us-gaap:LiabilitiesCurrentAbstract,us-gaap:LiabilitiesCurrent,Liabilities held for sale under Total Current Liabilities,usd,1.0
+6,uber:MarketableAndNonMarketableInvestments,Balance Sheet,Investments,False,False,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Casing successor; under Total Non Current Assets,usd,1.0
+6,us-gaap:ImpairmentOfLongLivedAssetsToBeDisposedOf,Cash Flow Statement,Impairment on long-lived assets held for sale,False,False,,,Was falsely chained into Collateral held by insurer,usd,
+6,us-gaap:ProceedsFromIssuanceOfPreferredStockAndPreferenceStock,Cash Flow Statement,Proceeds from issuance of preferred stock,False,False,,,Was falsely chained into Collateral held by insurer,usd,
+6,uber:RevaluationOnCallOption,Cash Flow Statement,Revaluation of call option,False,False,,,Was falsely chained into Repurchases of common stock,usd,
+6,us-gaap:ProceedsFromEquityMethodInvestmentDividendsOrDistributionsReturnOfCapital,Cash Flow Statement,Return of capital from equity method investee,False,False,,,Was falsely chained into Repurchases of common stock,usd,
+6,us-gaap:ProceedsFromDivestitureOfBusinesses,Cash Flow Statement,Proceeds from business divestiture,False,False,,,Was falsely chained into Repurchases of common stock,usd,
+6,uber:ProceedsFromIssuanceAndSaleOfSubsidiaryStockUnits,Cash Flow Statement,Proceeds from issuance and sale of subsidiary stock units,False,False,,,Was falsely chained into Repurchases of common stock,usd,
+6,us-gaap:ProceedsFromMinorityShareholders,Cash Flow Statement,Proceeds from minority shareholders,False,False,,,Was falsely chained into Repurchases of common stock,usd,
+6,us-gaap:FairValueAdjustmentOfWarrants,Cash Flow Statement,Fair value adjustment of warrants,False,False,,,Was falsely chained into Collateral held by insurer,usd,
+6,us-gaap:ProceedsFromIssuanceOfPrivatePlacement,Cash Flow Statement,Proceeds from issuance of common stock related to private placement,False,False,,,False-chain group break (UBER IPO-era CFS),usd,
+6,us-gaap:ProceedsFromIssuanceInitialPublicOffering,Cash Flow Statement,"Proceeds from issuance of common stock upon IPO, net of offering costs",False,False,,,False-chain group break (UBER IPO-era CFS),usd,
+6,us-gaap:RepaymentsOfLinesOfCredit,Cash Flow Statement,Principal repayment on revolving lines of credit,False,False,,,False-chain group break (UBER IPO-era CFS),usd,
+6,us-gaap:PaidInKindInterest,Cash Flow Statement,Payment-in-kind interest,False,False,,,False-chain group break (UBER IPO-era CFS),usd,
+6,us-gaap:PaymentsToAcquireEquityMethodInvestments,Cash Flow Statement,Purchase of equity method investments,False,False,,,False-chain group break (UBER IPO-era CFS),usd,
+6,us-gaap:ProceedsFromIssuanceOfRedeemableConvertiblePreferredStock,Cash Flow Statement,"Proceeds from issuance of redeemable convertible preferred stock, net of issuance costs",False,False,,,False-chain group break (UBER IPO-era CFS),usd,
+6,us-gaap:PaymentsForRepurchaseOfEquity,Cash Flow Statement,Repurchase of outstanding shares,False,False,,,False-chain group break (UBER IPO-era CFS),usd,
+6,us-gaap:ProceedsFromLinesOfCredit,Cash Flow Statement,Proceeds from revolving lines of credit,False,False,,,False-chain group break (UBER IPO-era CFS),usd,
+6,uber:ProceedsFromSaleOfNonMarketableEquitySecurities,Cash Flow Statement,Proceeds from sale of non-marketable equity securities,False,False,,,False-chain group break,usd,
+6,uber:ProceedsFromDissolutionOfJointVentureAndSubsequentProceeds,Cash Flow Statement,Dissolution of joint venture and subsequent proceeds,False,False,,,False-chain group break,usd,
+6,uber:RepurchaseofStockSubjectToPutOption,Cash Flow Statement,Repurchase of stock subject to put options,False,False,,,False-chain group break,usd,
+6,uber:PaymentsToAcquireDebtSecuritiesNotReadilyMarketable,Cash Flow Statement,Purchase of non-marketable debt securities,False,False,,,False-chain group break,usd,
+6,us-gaap:ProceedsFromIssuanceOfLongTermDebt,Cash Flow Statement,"Issuance of term loan and notes, net of issuance costs",False,False,,,UBER-specific 10-K presentation; merges with senior long-term debt concept,usd,
+6,us-gaap:RepaymentsOfLongTermDebt,Cash Flow Statement,Principal repayment on term loan and notes,False,False,,,UBER-specific presentation,usd,
+6,us-gaap:PropertyPlantAndEquipmentAndFinanceLeaseRightOfUseAssetAfterAccumulatedDepreciationAndAmortization,Balance Sheet,"Property, Plant and Equipment",False,False,us-gaap:AssetsNoncurrentAbstract,us-gaap:AssetsNoncurrent,Long-form PPE under Total Non Current Assets,usd,1.0
+6,us-gaap:CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents,Cash Flow Statement,"Cash and cash equivalents, and restricted cash and cash equivalents, end of period",False,False,,,"Uber captions the closing balance only ""End of period"" under a section header, and its FY2019-2023 10-Ks ""End of period, excluding cash classified within assets held for sale""; the opening line turns this round",usd,

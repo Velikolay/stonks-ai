@@ -25,7 +25,11 @@ and each refresh stage do. Paths are relative to the repository root.
    with the next free id. Overrides key on that id, and ingest and migration
    0002 both read this file, so a fresh database lands the company on the
    same id. Add every ticker that shares the CIK (Alphabet's GOOGL, GOOG)
-   under the same id.
+   under the same id. The company's override files go in
+   `migrations/data/companies/<first ticker, lower case>/`, one per table,
+   each with the header of the same file in another company's folder;
+   rows that carry `id` take it from the company's block, `company_id ×
+   100,000` up (AGENTS.md, Override cookbook).
 2. Ingest **without** `LIMIT`:
 
    ```bash
@@ -61,9 +65,9 @@ and each refresh stage do. Paths are relative to the repository root.
    recording when the sources agree. `11`'s "Stock splits whose sources
    disagree" must list nothing for the company; each conflict and its fix
    is in fix-statements' reading-diagnostics. A `pin` row in
-   `migrations/data/stock-split-overrides.csv` gives a split its
+   the company's `stock-split-overrides.csv` gives a split its
    announcement's date and quote, a `delete` row vetoes one; then `make
-   overrides-load` and a full `make refresh COMPANY_IDS=<id>`, since
+   overrides-load COMPANY_IDS=<id>` and a full `make refresh COMPANY_IDS=<id>`, since
    `STAGES=splits` does not rebuild the statements' `filing_splits`.
 
 ## Phase 2: Statements
@@ -101,7 +105,7 @@ If a statement or segment fix lands after this phase started:
 ```bash
 make documents-ingest COMPANY_IDS=<id>     # SOURCES=edgar,mdna,xbrl,ir
 make documents-extract COMPANY_IDS=<id>
-make overrides-load && make refresh COMPANY_IDS=<id>   # no STAGES=, see below
+make overrides-load COMPANY_IDS=<id> && make refresh COMPANY_IDS=<id>   # no STAGES=, see below
 make diagnose COMPANY_IDS=<id> FILES=17
 ```
 
@@ -113,7 +117,7 @@ statements on the derived Q4 EPS. Read the statement diagnostics again
 too, since those quarters can move by a cent or more.
 
 1. If the company publishes IR documents beyond EDGAR, add its source to
-   `migrations/data/ir-sources.csv`.
+   `migrations/data/companies/<ticker>/ir-sources.csv`.
 2. `17`'s coverage shows which quarters have a release, letter, MD&A or
    transcript. Map the table KPIs first (`fix-kpis`): table cells are exact
    and need no model.

@@ -1,0 +1,9 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+3,us-gaap:StatementBusinessSegmentsAxis,amzn:NorthAmericaSegmentMember,,False,Product,North America,"Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut"
+3,us-gaap:StatementBusinessSegmentsAxis,amzn:InternationalSegmentMember,,False,Product,International,"Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut"
+3,us-gaap:StatementBusinessSegmentsAxis,amzn:AmazonWebServicesSegmentMember,,False,Product,AWS,"Amazon segment; on Product with the AWS product line so revenue, operating income and expenses share one cut"
+3,us-gaap:StatementGeographicalAxis,us-gaap:NorthAmericaMember,,False,Product,North America,Segment tagged as a region beside OperatingSegmentsMember; not the country cut
+3,us-gaap:StatementGeographicalAxis,amzn:InternationalRegionsMember,,False,Product,International,Segment tagged as a region beside OperatingSegmentsMember; not the country cut
+3,amzn:RegionReportingInformationByRegionAxis,amzn:NorthAmericaMember,,False,Product,North America,2009-2011 segment axis
+3,amzn:RegionReportingInformationByRegionAxis,us-gaap:NorthAmericaMember,,False,Product,North America,2009-2011 segment axis
+3,amzn:RegionReportingInformationByRegionAxis,amzn:InternationalRegionsMember,,False,Product,International,2009-2011 segment axis

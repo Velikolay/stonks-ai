@@ -6,7 +6,7 @@
 > documents-audit`, `make extract-snapshot` / `extract-compare`, the
 > `ir-documents.csv` manifest and the Playwright fallback. IR documents are
 > read by `make documents-ingest SOURCES=ir` from
-> `migrations/data/ir-sources.csv`, whose kinds (`q4`, `links`, `template`,
+> each company's `ir-sources.csv` (`migrations/data/companies/<ticker>/`), whose kinds (`q4`, `links`, `template`,
 > `page`) are listed in AGENTS.md; parser regressions are checked with the
 > golden fixtures in `tests/filings/parsers/doc_tables/`.
 

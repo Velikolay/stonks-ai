@@ -1,0 +1,2 @@
+id,company_id,effective_date,new_shares,old_shares,action,source_url,quote
+1200015,12,2014-01-21,10,1,pin,https://www.sec.gov/Archives/edgar/data/1141391/000119312514029641/d667437dex991.htm,Diluted EPS figures adjusted for the company’s ten-for-one stock split

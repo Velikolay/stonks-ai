@@ -1,0 +1,5 @@
+company_id,concept,statement,normalized_label,is_abstract,is_global,abstract_concept,parent_concept,description,unit,weight
+15,us-gaap:SalesRevenueNet,Income Statement,Net sales,False,False,,,Walmart net sales through fiscal 2018. The global Revenue label collides with us-gaap:Revenues in the same period and dedup drops total revenues,usd,
+15,us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax,Income Statement,Net sales,False,False,,,"ASC 606 successor of SalesRevenueNet, fiscal 2019 onward. Same net-sales line, kept off Revenue so total revenues survives dedup",usd,
+15,us-gaap:ProfitLoss,Income Statement,Consolidated net income,False,False,,,Consolidated net income including NCI. The global Net Income label collides with us-gaap:NetIncomeLoss and dedup drops income attributable to Walmart,usd,
+15,us-gaap:Land,Balance Sheet,Land,False,False,,,Walmart fiscal 2010 and 2011 10-K tags land with the property and equipment total label. It is a component of property and equipment: 22591000000 and 24386000000,usd,

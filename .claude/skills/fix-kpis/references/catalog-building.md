@@ -1,8 +1,9 @@
 # Building a company's KPI catalog
 
 How to give a company (or all of them) the complete set of KPIs it reports:
-definitions in `migrations/data/kpi-definitions.csv`, mappings in
-`kpi-mappings.csv` where a stored table prints them, and golden labels so
+definitions in `kpi-definitions.csv`, mappings in `kpi-mappings.csv` where
+a stored table prints them (each company's in
+`migrations/data/companies/<ticker>/`, the global ones in `global/`), and golden labels so
 `kpi-eval` keeps measuring honestly. First done for all 21 companies in
 December 2026: about 175 definitions, 200 mappings and 660 golden labels,
 researched by seven parallel agents with the brief below.

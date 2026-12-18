@@ -1,0 +1,3 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+800010,8,non_gaap_eps_diluted,non-gaap,diluted net income( \(loss\))? per share,,,,,,,,,NVIDIA's reconciliation prints GAAP and Non-GAAP rows under 'Diluted net income per share'
+800011,8,non_gaap_operating_expenses,non-gaap operating expenses,,,,,,,,,,

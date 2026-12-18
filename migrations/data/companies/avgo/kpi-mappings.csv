@@ -1,0 +1,4 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+1400107,14,non_gaap_operating_income,(operating income|income from operations) on non-gaap basis,,,,,,,,,,GAAP to non-GAAP reconciliation table from Q2 FY2010 (65 releases). Its 'Two quarters ended' / 'Three Fiscal Quarters Ended' columns are read as three months (a parser bug that also hits the mapped Adjusted EBITDA and free cash flow rows)
+1400108,14,non_gaap_net_income,net income on non-gaap basis,,,,,,,,,,Reconciliation and bridge tables from Q4 FY2009 (65 releases); same year-to-date column caveat
+1400109,14,non_gaap_revenue,net revenue on non-gaap basis,,,,,,,,,,"Purchase-accounting revenue adjustment, Q3 FY2014 to Q4 FY2019 (22 releases)"

@@ -1,0 +1,45 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+13,srt:ConsolidationItemsAxis,Ratings,,False,Business Segment,Ratings,Reportable segment; same cut as operating income
+13,srt:ConsolidationItemsAxis,Operating Segments - Ratings,,False,Business Segment,Ratings,2024 successor; external revenue kept distinct from intersegment and combined totals
+13,srt:ConsolidationItemsAxis,Operating segments - Ratings,,False,Business Segment,Ratings,Lowercase parent label on the same external segment total
+13,srt:ConsolidationItemsAxis,Market Intelligence,,False,Business Segment,Market Intelligence,Reportable segment
+13,srt:ConsolidationItemsAxis,Operating Segments - Market Intelligence,,False,Business Segment,Market Intelligence,2024 successor of Market Intelligence
+13,srt:ConsolidationItemsAxis,Operating segments - Market Intelligence,,False,Business Segment,Market Intelligence,Lowercase parent label on the same external segment total
+13,srt:ConsolidationItemsAxis,Indices,,False,Business Segment,Indices,Reportable segment
+13,srt:ConsolidationItemsAxis,Operating Segments - Indices,,False,Business Segment,Indices,2024 successor of Indices
+13,srt:ConsolidationItemsAxis,Operating segments - Indices,,False,Business Segment,Indices,Lowercase parent label on the same external segment total
+13,srt:ConsolidationItemsAxis,Energy,,False,Business Segment,Energy,Reportable segment
+13,srt:ConsolidationItemsAxis,Operating Segments - Energy,,False,Business Segment,Energy,2025 successor of Commodity Insights
+13,srt:ConsolidationItemsAxis,Operating segments - Energy,,False,Business Segment,Energy,Lowercase parent label on the same external segment total
+13,srt:ConsolidationItemsAxis,Mobility,,False,Business Segment,Mobility,Reportable segment
+13,srt:ConsolidationItemsAxis,Operating Segments - Mobility,,False,Business Segment,Mobility,2024 successor of Mobility
+13,srt:ConsolidationItemsAxis,Operating segments - Mobility,,False,Business Segment,Mobility,Lowercase parent label on the same external segment total
+13,srt:ConsolidationItemsAxis,Engineering Solutions,,False,Business Segment,Engineering Solutions,Reportable segment
+13,srt:ConsolidationItemsAxis,Operating segments - Engineering Solutions,,False,Business Segment,Engineering Solutions,External segment total
+13,srt:ConsolidationItemsAxis,Commodity Insights,,False,Business Segment,Energy,Reportable segment through 2024; renamed Energy in the FY2025 10-K
+13,srt:ConsolidationItemsAxis,Operating Segments - Commodity Insights,,False,Business Segment,Energy,2024 successor of Commodity Insights
+13,srt:ConsolidationItemsAxis,Operating segments - Commodity Insights,,False,Business Segment,Energy,Lowercase parent label on the same external segment total
+13,srt:ConsolidationItemsAxis,Platts,,False,Business Segment,Platts,2016-2021 predecessor of Commodity Insights
+13,srt:ConsolidationItemsAxis,Corporate,,False,Business Segment,Corporate,Corporate segment on the same cut as the reportable segments
+13,us-gaap:ConsolidationItemsAxis,Corporate,,False,Business Segment,Corporate,Earlier corporate member on the legacy consolidation axis
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:EnergySegmentMember,,False,Business Segment,Energy,"Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:CommodityInsightsSegmentMember,,False,Business Segment,Energy,"Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:CommodityInsightsMember,,False,Business Segment,Energy,"Commodity Insights, renamed Energy in the FY2025 10-K (FY2024 revenue 2,142 under both names); one series so the segment split is not a twin"
+13,srt:ConsolidationItemsAxis,us-gaap:IntersegmentEliminationMember,,False,Business Segment,Intersegment Elimination,Eliminations on the same cut as the reportable segments
+13,srt:ConsolidationItemsAxis,us-gaap:CorporateNonSegmentMember,,False,Business Segment,Corporate,"Corporate unallocated expense beside the segments (FY2021 10-K: 4,647 - 426 = 4,221 operating income)"
+13,us-gaap:ConsolidationItemsAxis,us-gaap:MaterialReconcilingItemsMember,,False,Business Segment,Corporate,"FY2013-2017 unallocated expense (FY2016: 3,496 - 127 = 3,369)"
+13,us-gaap:StatementBusinessSegmentsAxis,us-gaap:UnallocatedAmountToSegmentMember,,False,Business Segment,Corporate,"FY2011-2012 corporate (FY2012: 1,517 - 306 = 1,211)"
+13,us-gaap:ConsolidationItemsAxis,us-gaap:IntersegmentEliminationMember,,False,Business Segment,Intersegment Elimination,"Operating income eliminations (zero) on revenue's segment axis"
+13,us-gaap:StatementBusinessSegmentsAxis,mhp:StandardAndPoorsMember,,False,Business Segment,Ratings,"S&P Ratings and S&P Global Ratings before the Ratings name; equal for 2014-2015 in the FY2016 10-K"
+13,us-gaap:StatementBusinessSegmentsAxis,mhfi:StandardAndPoorsMember,,False,Business Segment,Ratings,"S&P Ratings and S&P Global Ratings before the Ratings name; equal for 2014-2015 in the FY2016 10-K"
+13,us-gaap:StatementBusinessSegmentsAxis,mhfi:SpRatingsMember,,False,Business Segment,Ratings,"S&P Ratings and S&P Global Ratings before the Ratings name; equal for 2014-2015 in the FY2016 10-K"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:SpRatingsMember,,False,Business Segment,Ratings,"S&P Ratings and S&P Global Ratings before the Ratings name; equal for 2014-2015 in the FY2016 10-K"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:SPGlobalRatingsMember,,False,Business Segment,Ratings,"S&P Ratings and S&P Global Ratings before the Ratings name; equal for 2014-2015 in the FY2016 10-K"
+13,us-gaap:StatementBusinessSegmentsAxis,mhp:StandardAndPoorsIndicesMember,,False,Business Segment,Indices,"S&P Indices and S&P DJ Indices before the Indices name; equal for 2014-2015"
+13,us-gaap:StatementBusinessSegmentsAxis,mhfi:StandardAndPoorsIndicesMember,,False,Business Segment,Indices,"S&P Indices and S&P DJ Indices before the Indices name; equal for 2014-2015"
+13,us-gaap:StatementBusinessSegmentsAxis,mhfi:SpdjIndicesMember,,False,Business Segment,Indices,"S&P Indices and S&P DJ Indices before the Indices name; equal for 2014-2015"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:SpdjIndicesMember,,False,Business Segment,Indices,"S&P Indices and S&P DJ Indices before the Indices name; equal for 2014-2015"
+13,us-gaap:StatementBusinessSegmentsAxis,mhfi:StandardPoorsGlobalMarketIntelligenceMember,,False,Business Segment,Market Intelligence,"S&P Global Market Intelligence, the 2016 10-Q name"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:SPGlobalMarketIntelligenceMember,,False,Business Segment,Market Intelligence,"S&P Global Market Intelligence, the 2016 10-Q name"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:StandardPoorsGlobalMarketIntelligenceMember,,False,Business Segment,Market Intelligence,"S&P Global Market Intelligence, the 2016 10-Q name"
+13,us-gaap:StatementBusinessSegmentsAxis,spgi:SPGlobalPlattsMember,,False,Business Segment,Platts,"S&P Global Platts, the 2016 10-Q name"

@@ -225,9 +225,9 @@ def test_a_company_not_pinned_in_company_ids_is_reported(tmp_path):
 def test_a_mapping_to_a_kpi_the_catalog_lacks_is_reported():
     catalog = [{"company_id": 0, "kpi": "revenue", "_row": 2}]
     mappings = [
-        {"id": 1, "company_id": 7, "kpi": "revenue", "_row": 2},
-        {"id": 2, "company_id": 7, "kpi": "ignore", "_row": 3},
-        {"id": 3, "company_id": 7, "kpi": "subscribers", "_row": 4},
+        {"id": 700001, "company_id": 7, "kpi": "revenue", "_row": 2},
+        {"id": 700002, "company_id": 7, "kpi": "ignore", "_row": 3},
+        {"id": 700003, "company_id": 7, "kpi": "subscribers", "_row": 4},
     ]
     errors = seed_overrides.validate(
         {"kpi_definitions": catalog, "kpi_mappings": mappings}, {0, 7}
@@ -352,3 +352,135 @@ def test_the_load_hash_reads_one_weight_at_any_scale():
     assert seed_overrides.content_hash(
         Counter({(1, Decimal("1.0")): 1})
     ) == seed_overrides.content_hash(Counter({(1, Decimal("1.0000")): 1}))
+
+
+MAPPINGS_HEADER = (
+    "id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,"
+    "weight,from_period,to_period,column_kind,description,column_pattern\n"
+)
+DEFINITIONS_HEADER = (
+    "company_id,kpi,label,category,unit,aggregation,check_prints,quote_pattern,"
+    "description,from_year,to_year,statement,statement_label,display_order\n"
+)
+
+
+@pytest.fixture
+def data_dir(tmp_path, monkeypatch):
+    """A ``migrations/data`` with a global folder and two companies'."""
+    from filings.core import override_files
+
+    monkeypatch.setattr(override_files, "DATA_DIR", tmp_path)
+    monkeypatch.setattr(override_files, "GLOBAL_DIR", tmp_path / "global")
+    monkeypatch.setattr(override_files, "COMPANIES_DIR", tmp_path / "companies")
+    monkeypatch.setattr(override_files, "first_tickers", lambda: {1: "AAA", 2: "BBB"})
+    monkeypatch.setattr(seed_overrides, "read_company_ids", lambda: {0, 1, 2})
+    monkeypatch.setattr(seed_overrides, "ir_source_errors", lambda **_: [])
+    for folder in ("global", "companies/aaa", "companies/bbb"):
+        (tmp_path / folder).mkdir(parents=True)
+    (tmp_path / "global" / "kpi-definitions.csv").write_text(
+        DEFINITIONS_HEADER + "0,revenue,Revenue,anchor,usd,flow,,,,,,,,\n"
+    )
+    return tmp_path
+
+
+def _mappings(data_dir, folder, *rows):
+    (data_dir / folder / "kpi-mappings.csv").write_text(
+        MAPPINGS_HEADER + "".join(f"{r},,,,,,,,,,,\n" for r in rows)
+    )
+
+
+def test_each_company_folder_is_read_global_first(data_dir):
+    _mappings(data_dir, "companies/bbb", "200001,2,revenue,net sales")
+    _mappings(data_dir, "companies/aaa", "100001,1,revenue,revenue")
+    _mappings(data_dir, "global", "1,0,revenue,total revenues")
+    rows = seed_overrides.check(["kpi_mappings"])["kpi_mappings"]
+    assert [r["id"] for r in rows] == [1, 100001, 200001]
+    assert str(rows[1]["_row"]) == "companies/aaa/kpi-mappings.csv row 2"
+
+
+def test_a_row_in_another_companys_folder_is_refused(data_dir):
+    _mappings(data_dir, "companies/aaa", "200001,2,revenue,revenue")
+    with pytest.raises(SeedError, match="in the folder of company 1"):
+        seed_overrides.check(["kpi_mappings"])
+
+
+def test_an_id_outside_the_companys_block_is_reported(data_dir):
+    _mappings(data_dir, "companies/aaa", "7,1,revenue,revenue")
+    with pytest.raises(SeedError, match="outside company 1's ids, 100000 to 199999"):
+        seed_overrides.check(["kpi_mappings"])
+
+
+def test_a_scoped_check_reads_only_its_companies_files(data_dir):
+    """A run on one company never fails on another's half-made edit."""
+    _mappings(data_dir, "companies/aaa", "100001,1,revenue,revenue")
+    _mappings(data_dir, "companies/bbb", "200001,2,no_such_kpi,revenue")
+    rows = seed_overrides.check(["kpi_mappings"], companies=[1])["kpi_mappings"]
+    assert [r["company_id"] for r in rows] == [1]
+    with pytest.raises(SeedError, match="no_such_kpi"):
+        seed_overrides.check(["kpi_mappings"])
+
+
+def test_a_file_whose_header_differs_is_refused(data_dir):
+    _mappings(data_dir, "companies/aaa", "100001,1,revenue,revenue")
+    (data_dir / "companies/bbb/kpi-mappings.csv").write_text(
+        "company_id,id,kpi,row_pattern\n2,200001,revenue,revenue\n"
+    )
+    with pytest.raises(SeedError, match="companies/bbb/kpi-mappings.csv: header"):
+        seed_overrides.check(["kpi_mappings"])
+
+
+def test_a_folder_that_names_no_company_is_refused(data_dir):
+    (data_dir / "companies" / "zzz").mkdir()
+    with pytest.raises(SeedError, match="name no company.*zzz"):
+        seed_overrides.check(["kpi_mappings"])
+
+
+def test_ids_come_from_the_companys_own_block():
+    from filings.core.override_files import id_block, next_id
+
+    assert id_block(15) == range(1_500_000, 1_600_000)
+    assert next_id(15, [1_500_041, 7, 2_100_003]) == 1_500_042
+    assert next_id(21, [1_500_041]) == 2_100_000
+    assert next_id(0, []) == 1
+
+
+def test_a_scoped_check_ignores_another_companys_header_and_stray_folders(data_dir):
+    """Only the files a load reads, and the global one, are compared, and
+    a folder no company names yet (an onboarding under way) blocks only a
+    whole load."""
+    _mappings(data_dir, "companies/aaa", "100001,1,revenue,revenue")
+    (data_dir / "companies/bbb/kpi-mappings.csv").write_text(
+        "company_id,id,kpi,row_pattern\n2,200001,revenue,revenue\n"
+    )
+    (data_dir / "companies" / "zzz").mkdir()
+    rows = seed_overrides.check(["kpi_mappings"], companies=[1])["kpi_mappings"]
+    assert [r["company_id"] for r in rows] == [1]
+
+
+def test_a_scoped_header_is_compared_with_the_global_file(data_dir):
+    _mappings(data_dir, "global", "1,0,revenue,total revenues")
+    (data_dir / "companies/aaa/kpi-mappings.csv").write_text(
+        "company_id,id,kpi,row_pattern\n1,100001,revenue,revenue\n"
+    )
+    with pytest.raises(SeedError, match="companies/aaa/kpi-mappings.csv: header"):
+        seed_overrides.check(["kpi_mappings"], companies=[1])
+
+
+def test_a_broken_global_catalog_blocks_no_companys_load(data_dir):
+    """A load of one company reads the global catalog to look its KPIs up,
+    and does not check it: a half-made global edit is the global load's."""
+    _mappings(data_dir, "companies/aaa", "100001,1,revenue,revenue")
+    (data_dir / "global" / "kpi-definitions.csv").write_text(
+        DEFINITIONS_HEADER
+        + "0,revenue,Revenue,anchor,usd,flow,,,,,,,,\n"
+        + "0,revenue,Revenue again,anchor,usd,flow,,,,,,,,\n"
+    )
+    seed_overrides.check(["kpi_mappings"], companies=[1])
+    seed_overrides.check(["kpi_mappings", "kpi_definitions"], companies=[1])
+    with pytest.raises(SeedError, match="repeats the key"):
+        seed_overrides.check(["kpi_definitions"], companies=[0])
+
+
+def test_a_company_id_not_pinned_is_refused(data_dir):
+    with pytest.raises(SeedError, match="company id.s. 51 are not in"):
+        seed_overrides.check(["kpi_mappings"], companies=[51])

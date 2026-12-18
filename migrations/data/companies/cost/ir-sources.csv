@@ -1,0 +1,2 @@
+company_id,kind,url,document_type,pattern,from_year,note
+17,q4,https://investor.costco.com,,,,"Feed lists annual reports and proxies only (skipped); results and monthly sales come from EDGAR. Pages behind Cloudflare, feed is not"

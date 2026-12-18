@@ -9,14 +9,12 @@ is run on both engines over the same labels and headers, and must agree.
 """
 
 import asyncio
-import csv
 import re
 
 import asyncpg
 
-from filings.core import db
+from filings.core import db, override_files
 from filings.refresh.parity.snapshot import DIAGNOSTICS_DIR
-from filings.scripts.seed_overrides import KPI_MAPPINGS_CSV
 
 #: The translation 17 applies, as written there.
 TRANSLATE = "regexp_replace({}, '\\\\b', '\\\\y', 'g')"
@@ -61,8 +59,7 @@ HEADERS = [
 
 
 def _patterns() -> list[tuple[str, str]]:
-    with open(KPI_MAPPINGS_CSV, encoding="utf-8", newline="") as f:
-        rows = list(csv.DictReader(f))
+    rows = override_files.read_rows("kpi-mappings.csv")
     return sorted(
         {
             (column, row[column])

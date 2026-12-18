@@ -1,0 +1,3 @@
+id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
+1000100,10,free_cash_flow_margin,free cash flow margin( %)?,,,,,,,,,,"Release 'SELECTED CORPORATE DATA' table and its free cash flow reconciliation, Q4 2021 onward"
+1000101,10,employees,headcount( \(excludes foundry segment\))?,,,,,1,,,,,"Release 'Selected Corporate Data', 2003 to Q3 2016; counts printed in full though the table reads in thousands or millions. 'Excludes Foundry segment' (2009-2010) is AMD's own staff while GLOBALFOUNDRIES was consolidated"

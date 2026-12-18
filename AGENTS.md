@@ -36,7 +36,7 @@ flowchart TD
     prose["kpi_prose_facts + review decisions"] --> kpi
     docs --> splits["splits group: document_splits, stock_splits"]
     fs --> splits
-    csv["migrations/data/*.csv"] --> overrides[config tables]
+    csv["migrations/data/global + companies/&lt;ticker&gt;/*.csv"] --> overrides[config tables]
     overrides --> p1
     overrides --> p2
     overrides --> p3
@@ -94,7 +94,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends ([filings/market/](filings/market/)); `exchange_rates` converts by them |
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts` | Facts as read from the sources, never edited: XBRL, and the figures the model read from prose |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
-| `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from `migrations/data/*.csv` by `make overrides-load` |
+| `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
 | `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
@@ -159,9 +159,9 @@ make refresh COMPANY_IDS=1,2
 make diagnose COMPANY_IDS=1,2              # FILES=14,16 narrows to some files
 make chart-audit TICKERS=AAPL,MSFT         # needs the API running
 
-# 4. Fix: edit the CSVs in migrations/data/, then
-make overrides-check         # validates, loads in a transaction, lists the change, rolls back
-make overrides-load
+# 4. Fix: edit the company's CSVs in migrations/data/companies/<ticker>/, then
+make overrides-check COMPANY_IDS=1,2   # validates, loads in a transaction, lists the change, rolls back
+make overrides-load COMPANY_IDS=1,2    # replaces those companies' rows only
 make refresh COMPANY_IDS=1,2   # no STAGES=: the KPI tables are rebuilt on the new statements
 
 # 5. Back to step 3
@@ -1146,7 +1146,7 @@ gives a wrong Q4.
   split, older than its first release stored.
 
 `stock_splits` merges both with
-[stock-split-overrides.csv](migrations/data/stock-split-overrides.csv)
+`stock-split-overrides.csv` (in each company's folder)
 ([resolve.py](filings/splits/resolve.py)). Evidence of one ratio whose
 windows overlap is one split, between the latest print on the old count
 and the earliest on the new. Its date is a pin's, else a sentence's where
@@ -1233,8 +1233,8 @@ summed the same way is dropped where the filing's EPS by class differs by
 more than 5%, since the classes then convert at different rates
 (`without_summed_share_counts`):
 Visa's 1,933 million Class A diluted shares, which already count B and C
-as converted, read 2,067 million with them. Fact overrides 201-202 clone
-Class A onto the line, as 197-198 do for its EPS. Alphabet's classes earn
+as converted, read 2,067 million with them. Fact overrides 1100201-1100202 clone
+Class A onto the line, as 1100197-1100198 do for its EPS. Alphabet's classes earn
 the same per share, a cent of rounding apart at times, so their sum is its
 count and stays. Members on other
 axes keep the total: Moody's 2018 10-Qs print EPS beside "Under Previous
@@ -1277,8 +1277,8 @@ company, is in [docs/restatements.md](docs/restatements.md).
 
 ## Override cookbook
 
-The CSVs in [migrations/data/](migrations/data/) are each the source of truth
-for one config table, all loaded by
+The CSVs in [migrations/data/](migrations/data/) are the source of truth
+for the config tables, one file name per table, all loaded by
 [seed_overrides.py](filings/scripts/seed_overrides.py) (`--tables` names
 them): `concept-normalization-overrides.csv` (`concept`),
 `dimension-normalization-overrides.csv` (`dimension`),
@@ -1291,8 +1291,58 @@ Two more are read where they are used and checked by the same loader:
 (`make documents-ingest SOURCES=ir`). This section covers the first five;
 the KPI files are in [fix-kpis](.claude/skills/fix-kpis/SKILL.md) and the
 split overrides under Stock splits above. `make overrides-load` replaces the
-table contents with the CSV, so deleting a line removes the override.
+table contents with the CSVs, so deleting a line removes the override.
 Always follow with `make refresh`.
+
+**One folder per owner.** Each file name is in a folder per owner, with
+the full header in every file ([override_files.py](filings/core/override_files.py)):
+
+```
+migrations/data/
+  company-ids.csv                         the registry, ids and tickers
+  global/kpi-mappings.csv                 company 0's rows, for every filer
+  companies/wmt/kpi-mappings.csv          Walmart's (15) rows only
+  companies/googl/financial-facts-overrides.csv
+```
+
+A company's folder is named by the first ticker `company-ids.csv` lists for
+it, in lower case, and holds that company's rows alone: the loader refuses
+a row whose `company_id` is not its folder's, and a file whose header
+differs from the global file of its name or another file it reads; a whole
+load also refuses a folder no pinned company names. Copy the header from
+another company's file to start one. A missing file is no rows. `make
+overrides-load COMPANY_IDS=15` (and `overrides-check`) reads, checks and
+replaces Walmart's rows alone, and reads the global catalog to look its
+KPIs up without checking it, so a run on one company never fails on or
+rewrites another's, nor on a half-made global edit. An id `company-ids.csv`
+does not pin is refused. `COMPANY_IDS=0` loads the global rows, which
+change every company, so refresh them all after it; it reads no company's
+files, so a global catalog load checks the KPIs every company's loaded
+mappings and manual facts name, and fails on one it no longer defines.
+Without `COMPANY_IDS` every table is replaced whole.
+
+**Ids per company.** Where a file carries `id` (`financial-facts-overrides.csv`,
+`kpi-mappings.csv`, `kpi-manual-facts.csv`, `stock-split-overrides.csv`),
+each company takes ids from its own block, `company_id × 100,000` to the
+next: global rows keep 1 to 99,999, Walmart's run from 1,500,000. Take the
+next id of the company's own file; the loader refuses an id outside the
+block, so two runs on two companies never take one id. Ids filed before
+December 2026 were renumbered by that rule, so an older note's "fact
+override 134" (AMD) is 1000134, its last five digits the old id.
+
+**Parallel runs.** A load and a refresh hold an advisory lock per company
+(`COMPANY_LOCK` in [core/locks.py](filings/core/locks.py)): a load from its
+first read to its commit on each company it writes, a refresh while it
+reads that company's own config rows, computes and writes it. Two loads or
+refreshes of one company take turns, and a refresh waiting logs so; other
+companies never wait. The admin API picks a new override's id under a
+second lock, `OVERRIDE_LOCK`, which a load holds too and a refresh does
+not, so it waits for a load of the company, never for its refresh. A load
+only raises a table's id sequence, under that table's lock, since a load of
+another company at once has taken ids it cannot see. The refresh reads the global rows once, in one
+snapshot, so a global load committing meanwhile is seen in every table or
+none. Each load records a hash per table and company (`config.override_loads`),
+and a company edited since its last load blocks only that company's load.
 
 Blank cells mean NULL. In `financial-facts-overrides.csv` only, the literal
 `__EMPTY__` means "match the empty string" as opposed to blank, which means
@@ -1479,10 +1529,10 @@ comparatives alone. Bound a member rewrite by filing period whenever a later
 filing restated those periods. A rewrite bounded only by `from_period` and
 `to_period` also catches the restated reprints. `dimension_normalization`
 then sees two values in one slot and drops the slot, so the target member
-gets no mapping. Alphabet's overrides 63 and 65 left Q2 and Q3 2019 other
+gets no mapping. Alphabet's overrides 200063 and 200065 left Q2 and Q3 2019 other
 revenues on the raw axis that way, drawn as "Google (remainder)". The `id` column is preserved so admin CSV exports
-round-trip. The loader inserts the file in one batch, so once any row has an
-`id`, a new row needs the next integer too. A blank `id` fails the load.
+round-trip, and a clone's row id is a hash of it. A new row takes the next id
+of its company's block (Ids per company, above); a blank `id` fails the load.
 
 `action` is `rewrite` or `clone`. Blank means `rewrite`: one matching row
 replaces the fact, and a company-specific row beats a global one. `clone`
@@ -1490,7 +1540,7 @@ keeps the fact and inserts an extra copy for every matching row, so one
 undimensioned line can be placed on two axes. A clone requires `to_axis`,
 `to_member` and `to_member_label`; `__EMPTY__` in all three puts the copy on
 the undimensioned line. Visa prints EPS only by class of stock, and Alphabet
-did from the second quarter of 2015 through 2017, so overrides 197-200 clone
+did from the second quarter of 2015 through 2017, so overrides 1100197-1100198 and 200199-200200 clone
 Class A onto the line (bounded by period for Alphabet, whose other years tag
 the line and whose Class A differs from it by a cent in some). Its
 `to_concept` is what the copy is
@@ -1513,7 +1563,7 @@ A revenue note sometimes lists the product split as its own concepts, with no ax
 Flip a sign for one form type only:
 
 ```csv
-6,5,us-gaap:IncomeTaxExpenseBenefit,Income Statement,,,,10-K,,,us-gaap:IncomeTaxExpenseBenefit,,,,-1,False
+500006,5,us-gaap:IncomeTaxExpenseBenefit,Income Statement,,,,10-K,,,us-gaap:IncomeTaxExpenseBenefit,,,,-1,False
 ```
 
 `to_weight` only flips the value against a concept weight: the value is
@@ -1522,14 +1572,14 @@ with no concept weight the fact's own weight is the resolved one. A concept
 whose global row leaves `weight` blank (Operating Income) needs a
 company-specific concept row with `weight` 1 beside the fact override. AMD's
 10-Ks from FY2022 tag the All Other operating loss as a positive
-`MaterialReconcilingItemsMember` amount; fact override 134 sets `to_weight`
+`MaterialReconcilingItemsMember` amount; fact override 1000134 sets `to_weight`
 -1 and the company 10 `us-gaap:OperatingIncomeLoss` row sets weight 1. Check
 that no other fact of that concept has raw weight -1 first, or it flips too.
 
 Scope a rewrite to a single filing period:
 
 ```csv
-7,5,us-gaap:NetIncomeLoss,Income Statement,,,,,2018-09-30,,us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic,,,,,False
+500007,5,us-gaap:NetIncomeLoss,Income Statement,,,,,2018-09-30,,us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic,,,,,False
 ```
 
 Give a line its own member while it meant something else. Tesla counted
@@ -1537,15 +1587,15 @@ regulatory credits inside automotive sales until the fiscal 2021 10-K, and that
 10-K's comparatives moved them out, so the rewrite is bounded by the filing:
 
 ```csv
-95,5,us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax,Income Statement,srt:ProductOrServiceAxis,tsla:AutomotiveRegulatoryCreditsMember,,,,,us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax,srt:ProductOrServiceAxis,tsla:RegulatoryCreditsInAutomotiveSalesMember,Regulatory credits included in automotive sales,,False,,,2021-09-30
+500095,5,us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax,Income Statement,srt:ProductOrServiceAxis,tsla:AutomotiveRegulatoryCreditsMember,,,,,us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax,srt:ProductOrServiceAxis,tsla:RegulatoryCreditsInAutomotiveSalesMember,Regulatory credits included in automotive sales,,False,,,2021-09-30
 ```
 
 Keep an undimensioned hedge and also report it on both cuts. The source
 concept stays; each clone is revenue on one axis:
 
 ```csv
-66,2,us-gaap:RevenueNotFromContractWithCustomer,Income Statement,__EMPTY__,__EMPTY__,,,,,us-gaap:Revenues,us-gaap:StatementBusinessSegmentsAxis,goog:OtherRevenueHedgingGainLossMember,Hedging gains (losses),,False,clone
-67,2,us-gaap:RevenueNotFromContractWithCustomer,Income Statement,__EMPTY__,__EMPTY__,,,,,us-gaap:Revenues,srt:StatementGeographicalAxis,goog:GeographicRevenueHedgingGainLossMember,Hedging gains (losses),,False,clone
+200066,2,us-gaap:RevenueNotFromContractWithCustomer,Income Statement,__EMPTY__,__EMPTY__,,,,,us-gaap:Revenues,us-gaap:StatementBusinessSegmentsAxis,goog:OtherRevenueHedgingGainLossMember,Hedging gains (losses),,False,clone
+200067,2,us-gaap:RevenueNotFromContractWithCustomer,Income Statement,__EMPTY__,__EMPTY__,,,,,us-gaap:Revenues,srt:StatementGeographicalAxis,goog:GeographicRevenueHedgingGainLossMember,Hedging gains (losses),,False,clone
 ```
 
 Every CSV is checked whole before anything is written
@@ -1558,7 +1608,7 @@ the catalog lacks, a KPI bound to a line the statements do not publish, an
 `ir-sources.csv` kind that `discover` does not read,
 and a `company_id` that `company-ids.csv` does not pin. `make
 overrides-check` performs the load in a transaction, lists the rows each
-table would gain and lose, and rolls it back (`TABLES=concept,facts` narrows both targets to some tables); `python -m
+table would gain and lose, and rolls it back (`TABLES=concept,facts` narrows both targets to some tables, `COMPANY_IDS=` to some companies); `python -m
 filings.scripts.seed_overrides --validate-only` checks without a database,
 as CI does. The migrations create the config tables empty, and `make
 db-init` loads them all through the same loader.
@@ -1686,10 +1736,10 @@ make diagnose COMPANY_IDS=7 FILES=17
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
 | `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
-| `kpi-definitions.csv` | `migrations/data/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there), the statement line the value is read from (`statement`, `statement_label`), whether a document's print is checked against it (`check_prints`) and its place among the KPI page's GAAP results (`display_order`). Company 0 is global |
-| `kpi-mappings.csv` | `migrations/data/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
+| `kpi-definitions.csv` | `migrations/data/{global,companies/<ticker>}/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there), the statement line the value is read from (`statement`, `statement_label`), whether a document's print is checked against it (`check_prints`) and its place among the KPI page's GAAP results (`display_order`). Company 0 is global |
+| `kpi-mappings.csv` | `migrations/data/{global,companies/<ticker>}/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own. A run where a request failed or a document was missing from the store writes what it found and skips `REPLACE`. A failed request exits non-zero, and re-running asks only what failed, the rest is cached; a missing document is a warning, fixed by `make documents-ingest` |
-| `kpi-manual-facts.csv` | `migrations/data/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
+| `kpi-manual-facts.csv` | `migrations/data/companies/<ticker>/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
 | `kpi_facts_normalized` | [kpis/stages/normalized.py](filings/kpis/stages/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
 | `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [kpis/stages/periods.py](filings/kpis/stages/periods.py) | Derived quarters, halves and years by aggregation |
 | `kpi_guidance` | [kpis/stages/guidance.py](filings/kpis/stages/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
@@ -1735,7 +1785,7 @@ whose URL is the filing's index; a cell's row label is the concept
 every filer that tags it.
 
 **Sources on IR sites.** `ir` reads the rows of
-[ir-sources.csv](migrations/data/ir-sources.csv) by kind
+`ir-sources.csv` (in each company's folder) by kind
 ([ir.py](filings/documents/ir.py)), one request at a time with an
 identifying User-Agent, and nothing follows links beyond the listed page:
 `q4` is Q4 Inc's JSON feed of every quarterly report (most of the
@@ -2224,7 +2274,8 @@ skill.
 - Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
 - Never hand-edit `financial_facts_normalized`, `quarterly_financials`, `yearly_financials`, or any `*_normalization` table. They are rebuilt on every refresh and your edit will vanish.
 - Never edit the seeded override rows inside `migrations/versions/`. Edit the CSVs and run `make overrides-load`.
-- `make overrides-load` replaces whole tables from the CSVs. Each load records a hash of every table it wrote (`config.override_loads`), and a table edited since, through the admin API or by hand, is refused: the load lists the rows it would remove, and `make overrides-check` reports the drift and exits non-zero. Export the edits with `GET /admin/*/export`, which writes the repo's CSV format (the export parses back to the same rows), and replace the CSV with it: export without `company_id`, since a filtered export holds that company's rows alone and replacing the CSV with it deletes every other company's on the next load. `FORCE=1` discards the edits.
+- Load what you changed: `make overrides-load COMPANY_IDS=<ids>` for a company's own rows, `COMPANY_IDS=0` for global rows, and a whole load only when every company is yours. Each load records a hash per table and company (`config.override_loads`), and a company whose rows were edited since, through the admin API or by hand, is refused: the load lists the rows it would remove, and `make overrides-check` reports the drift and exits non-zero. Export the edits with `GET /admin/*/export?company_id=<id>`, which writes the repo's CSV format (the export parses back to the same rows), and replace that company's file with it (`companies/<ticker>/`, or `global/` for 0). `FORCE=1` discards the edits.
+- Edit only the files of the companies your task is about, and never another company's folder or `global/` without saying so: runs on other companies may be working in theirs at the same time.
 - Always `make refresh` after changing overrides, and always re-run `make diagnose COMPANY_IDS=...` after refreshing. An unrefreshed database shows stale results and looks like the override failed.
 - Do not report a company's charts as fixed until `16` and the chart-audit breaks for it are clear or explained. Fixing only the period someone asked about leaves the next one for them to find.
 - Do not widen an override's scope to silence a diagnostic. If a global override fixes one company and breaks another, the mapping is wrong.

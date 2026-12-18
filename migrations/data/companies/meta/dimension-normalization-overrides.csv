@@ -1,0 +1,5 @@
+company_id,axis,member,member_label,is_global,normalized_axis_label,normalized_member_label,tags
+9,us-gaap:StatementBusinessSegmentsAxis,fb:FamilyOfAppsMember,,False,Product,Family of Apps,Segment revenue and operating income on Product beside Advertising and Other revenue
+9,us-gaap:StatementBusinessSegmentsAxis,meta:FamilyOfAppsMember,,False,Product,Family of Apps,Successor member of fb:FamilyOfAppsMember
+9,us-gaap:StatementBusinessSegmentsAxis,fb:RealityLabsMember,,False,Product,Reality Labs,Reality Labs revenue and operating income share this segment
+9,us-gaap:StatementBusinessSegmentsAxis,meta:RealityLabsMember,,False,Product,Reality Labs,Successor member of fb:RealityLabsMember

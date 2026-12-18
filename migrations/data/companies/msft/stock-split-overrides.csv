@@ -1,0 +1,2 @@
+id,company_id,effective_date,new_shares,old_shares,action,source_url,quote
+400005,4,2003-02-14,2,1,pin,https://www.sec.gov/Archives/edgar/data/789019/000119312503066282/dex991.htm,"The three months ended September 30, 2002 results have been restated to reflect a two-for-one stock split in February 2003 and for the retroactive adoption of SFAS 123, Accounting for Stock Based Compensation."

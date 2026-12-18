@@ -1,0 +1,10 @@
+company_id,concept,statement,normalized_label,is_abstract,is_global,abstract_concept,parent_concept,description,unit,weight
+5,us-gaap:CostOfGoodsAndServicesSold,Income Statement,Cost of goods and services,False,False,,,,usd,
+5,us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic,Income Statement,Net income attributable to common stockholders,False,False,,,,usd,
+5,us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic,Comprehensive Income,Net income attributable to common stockholders,False,False,,,,usd,
+5,us-gaap:IncomeLossFromContinuingOperationsPerBasicAndDilutedShare,Income Statement,Diluted EPS,False,False,,,Loss years' one basic and diluted EPS (2011-2013 10-Qs and 10-Ks),usdPerShare,
+5,us-gaap:EarningsPerShareBasicAndDiluted,Income Statement,Diluted EPS,False,False,,,Loss years' one basic and diluted EPS (2014-2017 10-Qs and 10-Ks),usdPerShare,
+5,tsla:WeightedAverageSharesUsedInComputingNetLossPerShareOfCommonStockBasicAndDiluted,Income Statement,Diluted (in shares),False,False,,,Loss years' one basic and diluted share count (2011-2017),shares,
+5,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDiluted1,Income Statement,Diluted (in shares),False,False,,,Loss years' one basic and diluted share count (2011-2017),shares,
+5,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDilutedOne,Income Statement,Diluted (in shares),False,False,,,Loss years' one basic and diluted share count (2011-2017),shares,
+5,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted,Income Statement,Diluted (in shares),False,False,,,Loss years' one basic and diluted share count (2011-2017),shares,
