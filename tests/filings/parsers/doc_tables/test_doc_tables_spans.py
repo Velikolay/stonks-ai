@@ -99,3 +99,50 @@ def test_a_span_line_that_names_its_years_dates_each_column_by_its_own():
     </table>"""
     cells = [c for c in _cells(html) if c.row_label == "Operating Income"]
     assert [c.period_end for c in cells[:2]] == [date(2012, 3, 31), date(2011, 3, 31)]
+
+
+def test_a_change_after_three_years_stays_a_change():
+    """A 10-K prints three years and two changes after them: which pair each
+    compares is not said, so neither is dated to the middle year."""
+    html = """<table>
+    <tr><td></td><td colspan=3>Year Ended December 31,</td><td></td><td></td></tr>
+    <tr><td>(In millions)</td><td>2026</td><td>2025</td><td>2024</td>
+        <td>% Change</td><td>% Change</td></tr>
+    <tr><td>Revenue</td><td>300</td><td>200</td><td>100</td><td>50%</td>
+        <td>100%</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [c.column_kind for c in cells] == [
+        "period",
+        "period",
+        "period",
+        "change",
+        "change",
+    ]
+
+
+def test_an_increase_decrease_column_is_a_plain_change():
+    """ "% Increase (Decrease)" is a change as it stands: its parenthetical
+    is no basis."""
+    html = """<table>
+    <tr><td></td><td colspan=2>Three Months Ended March 31,</td><td></td></tr>
+    <tr><td>(In millions)</td><td>2026</td><td>2025</td>
+        <td>% Increase (Decrease)</td></tr>
+    <tr><td>Revenue</td><td>110</td><td>100</td><td>10%</td></tr>
+    </table>"""
+    (change,) = [c for c in _cells(html) if c.column_kind == "yoy"]
+    assert (change.period_end, change.value) == (date(2026, 3, 31), 10)
+
+
+def test_an_underlined_link_names_no_table():
+    """EDGAR filings underline their links back ("Table of Contents"): the
+    bold heading above stays the table's title."""
+    html = """<p><b>Results of Operations</b></p><p>Revenue grew.</p>
+    <p><a href="#toc"><u>Table of Contents</u></a></p>
+    <table><tr><td></td><td>Three Months Ended March 31, 2026</td></tr>
+    <tr><td>Revenue</td><td>110</td></tr></table>"""
+    assert {c.table_title for c in _cells(html)} == {"Results of Operations"}
+    linked = html.replace(
+        '<a href="#toc"><u>', '<a href="#toc" style="text-' 'decoration: underline">'
+    ).replace("</u></a>", "</a>")
+    assert {c.table_title for c in _cells(linked)} == {"Results of Operations"}

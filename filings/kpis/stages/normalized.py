@@ -208,14 +208,32 @@ def table_rows(
     instead: a mapping that reads a row's results reads its forecast too,
     and only a period still to end when the document came out is kept.
     """
-    docs = data.table("source_documents").select(
-        pl.col("id").alias("document_id"),
-        "document_type",
-        "published_date",
-        pl.col("url").alias("source_url"),
-        pl.col("fiscal_year").alias("_doc_year"),
-        pl.col("fiscal_quarter").alias("_doc_quarter"),
-        pl.col("form_type").alias("_doc_form"),
+    # A filing's tagged facts are its own where they are for the filing's
+    # fiscal period as ``filings`` holds it now: a document keeps the period
+    # it was stored with, which a later correction of the cover (NVIDIA's
+    # fiscal 2021 10-Qs) leaves behind.
+    filed = (
+        data.table("filings")
+        .select(
+            pl.col("number").alias("_accession"),
+            pl.col("fiscal_year").alias("_filed_year"),
+            pl.col("fiscal_quarter").alias("_filed_quarter"),
+        )
+        .unique("_accession", keep="first")
+    )
+    docs = (
+        data.table("source_documents")
+        .with_columns(pl.col("accession").alias("_accession"))
+        .join(filed, on="_accession", how="left")
+        .select(
+            pl.col("id").alias("document_id"),
+            "document_type",
+            "published_date",
+            pl.col("url").alias("source_url"),
+            pl.coalesce("_filed_year", "fiscal_year").alias("_doc_year"),
+            pl.coalesce("_filed_quarter", "fiscal_quarter").alias("_doc_quarter"),
+            pl.col("form_type").alias("_doc_form"),
+        )
     )
     kinds = ["forecast"] if forecast else ["period", "yoy"]
     cells = (

@@ -122,14 +122,26 @@ def _describe(row: dict[str, Any]) -> str:
         span = _SPAN_NAME.get(months, f"{months}M")
         period = f"{span} Q{quarter} {year}"
     described = f"{period} = {_plain(row['value'])} ({row['source_url']})"
-    # A reprint says so in the calculation too, which keeps a quarter derived
-    # from it out of the years as filed (run_yearly): Visa's fiscal 2017
-    # third quarter is the nine months its fiscal 2018 10-Q reprinted less
-    # the half year.
+    return described + _reprinted_words(row)
+
+
+def _reprinted_words(row: dict[str, Any]) -> str:
+    """The words that mark a component as a reprint, for the calculation it
+    joins.
+
+    A reprint says so in the calculation too, which keeps a period derived
+    from it out of the years as filed (run_yearly): Visa's fiscal 2017 third
+    quarter is the nine months its fiscal 2018 10-Q reprinted less the half
+    year, and a total from a split one of whose members is a reprint is a
+    reprint as well.
+    """
     reprinted = _REPRINTED_IN.search(row.get("source_quote") or "")
-    if reprinted and row.get("source") in REPRINT_SOURCES:
-        described += reprinted.group(0)
-    return described
+    if reprinted and (
+        row.get("source") in REPRINT_SOURCES
+        or (row.get("source_quote") or "").startswith("= ")
+    ):
+        return reprinted.group(0)
+    return ""
 
 
 def _output(
@@ -375,7 +387,9 @@ def _summed(
         parts = [cut[m] for m in best]
         value = sum((p["value"] for p in parts), Decimal(0))
         quote = "= " + " + ".join(
-            f"{p['member']} {_plain(p['value'])} ({p['source_url']})" for p in parts
+            f"{p['member']} {_plain(p['value'])} ({p['source_url']})"
+            + _reprinted_words(p)
+            for p in parts
         )
         base = {**parts[0], "axis": "", "member": ""}
         out.append(_output(base, value, *period, "calculated", parts[0], quote))
@@ -433,6 +447,8 @@ def _weighted(
         quote = f"= weighted by {best}: " + ", ".join(
             f"{m} {_plain(cut[m]['value'])} x {_plain(by[m]['value'])} "
             f"({cut[m]['source_url']})"
+            + _reprinted_words(cut[m])
+            + _reprinted_words(by[m])
             for m in members
         )
         parts = [cut[m] for m in members]

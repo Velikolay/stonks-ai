@@ -428,36 +428,51 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     return _common_size(out)
 
 
+#: The line a common-size statement's shares are of: revenue or sales.
+_SHARE_BASE = re.compile(
+    r"^(?:total\s+)?(?:net\s+)?(?:revenues?|sales)(?:,?\s+net)?"
+    r"(?:\s+and\s+(?:other\s+)?(?:revenues?|income))?\s*(?:\(\d+\))?$",
+    re.I,
+)
+
+
 def _common_size(cells: list[TableCell]) -> list[TableCell]:
-    """A column whose first figure prints "100%" and whose other figures are
-    percentages or print no unit holds percentages of that first line.
+    """A column whose first figure is revenue at "100%" and whose other
+    figures are percentages or print no unit holds percentages of revenue.
 
     A common-size statement prints "%" on its first and last rows only:
     NVIDIA's 10-Q "Results of Operations" reads "Revenue 100.0%", then
     "Total operating expenses 34.7" and "Net income (loss) 6.9%", and the
-    34.7 was read as an amount.
+    34.7 was read as an amount. The first row must be the line the others
+    are shares of, so a growth or ownership rate of 100% above amounts
+    leaves them as they are, and each header block of a column is judged on
+    its own.
     """
-    columns: dict[int, list[TableCell]] = {}
+    columns: dict[tuple[int, str], list[TableCell]] = {}
     for cell in cells:
         if cell.value is not None:
-            columns.setdefault(cell.column_index, []).append(cell)
+            key = (cell.column_index, cell.column_header)
+            columns.setdefault(key, []).append(cell)
     shares = set()
-    for j, column in columns.items():
+    for key, column in columns.items():
         column.sort(key=lambda c: c.row_index)
         first = column[0]
         if (
             first.unit == "percent"
             and first.value == 100
+            and _SHARE_BASE.match(first.row_label.strip())
             and any(c.unit == "unknown" for c in column)
             and all(c.unit in ("percent", "unknown") for c in column)
         ):
-            shares.add(j)
+            shares.add(key)
     if not shares:
         return cells
     return [
         (
             replace(c, unit="percent", scale=Decimal(1), currency=None)
-            if c.column_index in shares and c.unit == "unknown" and c.value is not None
+            if (c.column_index, c.column_header) in shares
+            and c.unit == "unknown"
+            and c.value is not None
             else c
         )
         for c in cells
@@ -877,8 +892,13 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
         *group, own = [s.strip() for s in column.header.split("|")]
         # A basis in parentheses after it is the change's own: "% Change
         # (Constant Currency)" beside "% Change" (Uber's segment revenue).
-        plain = _CHANGE_BASIS.sub("", split_footnote(own)[0])
-        if not _PLAIN_CHANGE.fullmatch(plain):
+        # "% Increase (Decrease)" is plain as it stands, before a
+        # parenthetical is read as a basis.
+        own_text = split_footnote(own)[0]
+        if not (
+            _PLAIN_CHANGE.fullmatch(own_text)
+            or _PLAIN_CHANGE.fullmatch(_CHANGE_BASIS.sub("", own_text))
+        ):
             continue
         dated = [
             c.period
@@ -954,7 +974,8 @@ def _dated_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
     Ended September 30," and print "% Change" and "% Change (Constant
     Currency)" after the group, under nothing. The two columns just before
     it, with only change columns between, must be of one span and a year
-    apart.
+    apart. A third dated column of that span before them makes it a 10-K's
+    change between three years, which says nothing of which pair it is.
     """
     pair: list[Period] = []
     for k in sorted((k for k in columns if k < j), reverse=True):
@@ -964,8 +985,11 @@ def _dated_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
         if c.kind != "period" or c.period.period_end is None:
             break
         pair.append(c.period)
-        if len(pair) == 2:
+        if len(pair) == 3:
             break
+    if len(pair) == 3 and pair[2].months == pair[0].months:
+        return None
+    pair = pair[:2]
     if len(pair) != 2 or pair[0].months != pair[1].months:
         return None
     early, late = sorted(pair, key=lambda p: cast(date, p.period_end))

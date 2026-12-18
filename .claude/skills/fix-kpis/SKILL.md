@@ -93,7 +93,9 @@ Work `17`'s sections in this order, since each one's fix changes the next
    column's period or kind wasn't read. Look at the column header and the
    section path in `document_cells`. Each cell is listed under the mapping
    the refresh gives it, so a cell an `ignore` row outranks, or a bounded
-   mapping matches only outside its bounds, is not here.
+   mapping matches only outside its bounds, is not here. A bound is tested
+   on the column's date, else the period end its fiscal label names
+   ("2Q06"), as the refresh tests it.
 5. **Missing quarters, halves or years inside a series**, and **Flow KPIs
    whose four quarters do not sum to the year**: a missing document, a label
    printed differently that quarter (widen `row_pattern`), or a figure only
