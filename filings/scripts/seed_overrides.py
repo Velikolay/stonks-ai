@@ -54,15 +54,16 @@ from typing import (
     Optional,
     Sequence,
     Set,
+    cast,
 )
 
 from dotenv import load_dotenv
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import Delete, MetaData, Table, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
 from filings.core import override_files
-from filings.core.locks import COMPANY_LOCK
+from filings.core.locks import COMPANY_LOCK, OVERRIDE_LOCK, TABLE_LOCK
 from filings.core.override_files import COMPANY_IDS_CSV, ID_BLOCK, OverrideFile
 from filings.db import _to_async_url
 from filings.pg_schemas import qualified, reflect
@@ -265,18 +266,25 @@ def _owned_files(
     file_name: str, companies: Optional[Iterable[int]] = None
 ) -> List[OverrideFile]:
     """The files of ``file_name`` a load reads: every owner's, or only
-    ``companies``' (0 is ``global/``). Folders under ``companies/`` that
-    name no pinned company, and a file whose header is not the others',
-    are refused."""
-    stray = override_files.stray_folders()
-    if stray:
-        raise SeedError(
-            "folder(s) under migrations/data/companies name no company in "
-            f"{COMPANY_IDS_CSV.name} (its first ticker, in lower case): "
-            + ", ".join(p.name for p in stray)
-        )
+    ``companies``' (0 is ``global/``). A whole load refuses folders under
+    ``companies/`` that name no pinned company. A file whose header is not
+    the others' is refused, of the files read and the global one: a load
+    of one company never fails on another company's file."""
+    if companies is None:
+        stray = override_files.stray_folders()
+        if stray:
+            raise SeedError(
+                "folder(s) under migrations/data/companies name no company in "
+                f"{COMPANY_IDS_CSV.name} (its first ticker, in lower case): "
+                + ", ".join(p.name for p in stray)
+            )
     found = override_files.files(file_name, companies)
-    headers = {f.name: _header(f.path) for f in override_files.files(file_name)}
+    compared = (
+        found
+        if companies is None
+        else override_files.files(file_name, sorted({0, *companies}))
+    )
+    headers = {f.name: _header(f.path) for f in compared}
     if len({tuple(h) for h in headers.values()}) > 1:
         usual = Counter(tuple(h) for h in headers.values()).most_common(1)[0][0]
         odd = [name for name, h in headers.items() if tuple(h) != usual]
@@ -847,12 +855,20 @@ def ir_source_errors(
 _ID_TABLES = ("facts", "kpi_mappings", "kpi_manual_facts", "stock_split_overrides")
 
 
-def validate(parsed: Dict[str, List[dict]], companies: Set[int]) -> List[str]:
+def validate(
+    parsed: Dict[str, List[dict]],
+    companies: Set[int],
+    catalog: Optional[Set[tuple]] = None,
+    check_kpis: bool = True,
+) -> List[str]:
     """Every problem across rows: one message per problem, empty when none.
 
     ``parsed`` is keyed by the ``--tables`` names. A check that needs
     another file (a mapping's KPI needs the catalog) runs when both are
-    given.
+    given. ``catalog`` adds ``(company_id, kpi)`` keys a mapping may name
+    beyond the parsed definitions, read but not checked here (the global
+    catalog in a load of one company); ``check_kpis`` false skips the KPI
+    names, when that catalog could not be read.
     """
     errors: List[str] = []
     for name, rows in parsed.items():
@@ -886,26 +902,32 @@ def validate(parsed: Dict[str, List[dict]], companies: Set[int]) -> List[str]:
                 same = isinstance(first, Line) and first.file == getattr(
                     row["_row"], "file", None
                 )
-                shown = f"row {int(first)}" if same else _where({"_row": first}, label)
+                shown = (
+                    f"row {int(cast(int, first))}"
+                    if same
+                    else _where({"_row": first}, label)
+                )
                 errors.append(f"{where}: repeats the key of {shown}: {key}")
             else:
                 seen[key] = row["_row"]
         if name == "concept":
             errors.extend(_concept_link_errors(rows, label))
-    if "kpi_definitions" in parsed:
-        catalog = {(r["company_id"], r["kpi"]) for r in parsed["kpi_definitions"]}
-        for row in parsed["kpi_definitions"]:
+    if "kpi_definitions" in parsed or catalog is not None:
+        catalog = set(catalog or ()) | {
+            (r["company_id"], r["kpi"]) for r in parsed.get("kpi_definitions", ())
+        }
+        for row in parsed.get("kpi_definitions", ()):
             # A KPI is bound to a line the statements publish, by the
             # statement and label that line is shown under.
-            statement, shown = row.get("statement"), row.get("statement_label")
-            if statement is not None and line_key(statement, shown) is None:
+            statement, bound = row.get("statement"), row.get("statement_label")
+            if statement is not None and line_key(statement, bound) is None:
                 lines = "; ".join(f"{v.statement} / {v.label}" for v in LINES.values())
                 errors.append(
                     f"{_where(row, KPI_DEFINITIONS_CSV)}: the "
-                    f"statements publish no line {shown!r} on {statement!r}. "
+                    f"statements publish no line {bound!r} on {statement!r}. "
                     f"They publish: {lines} (filings/refresh/published.py)"
                 )
-        for name in ("kpi_mappings", "kpi_manual_facts"):
+        for name in ("kpi_mappings", "kpi_manual_facts") if check_kpis else ():
             label = TABLE_CHOICES[name][1]
             for row in parsed.get(name, ()):
                 kpi = row["kpi"]
@@ -947,25 +969,59 @@ def parse_all(
     return {name: _PARSERS[name][1](companies=scope) for name in tables}
 
 
+def _catalog_keys(companies: Optional[List[int]]) -> Optional[Set[tuple]]:
+    """``(company_id, kpi)`` of the catalog files of ``companies`` (every
+    owner's when None), read as lookup data: ``None`` when a file of a load
+    of some companies does not parse, so a half-finished edit of the global
+    catalog blocks no company's load (a whole load still fails on it)."""
+    try:
+        rows = parse_kpi_definition_rows(companies=companies)
+    except SeedError as e:
+        if companies is None:
+            raise
+        logger.warning(
+            "the catalog of companies %s does not parse, so KPI names are not "
+            "checked against it: %s",
+            companies,
+            e,
+        )
+        return None
+    return {(r["company_id"], r["kpi"]) for r in rows}
+
+
 def check(
     tables: Sequence[str], companies: Optional[Iterable[int]] = None
 ) -> Dict[str, List[dict]]:
     """Parse and validate the selected CSVs, every owner's or only
     ``companies``'; raise :class:`SeedError` with every problem at once.
     The catalog (``companies``' and the global one) is read for the KPI
-    checks even when it is not being loaded, and another company's files
-    are not read: a run on one company never fails on another's edit."""
-    parsed = parse_all(tables, companies)
+    checks even when it is not being loaded, as lookup data, and another
+    company's files are not read: a run on one company never fails on
+    another's edit. ``companies`` must be pinned in company-ids.csv (0 is
+    the global rows)."""
     pinned = read_company_ids()
-    with_catalog = dict(parsed)
-    if {"kpi_mappings", "kpi_manual_facts"} & set(tables) and (
-        "kpi_definitions" not in parsed or companies is not None
-    ):
-        catalog_scope = None if companies is None else sorted({0, *companies})
-        with_catalog["kpi_definitions"] = parse_kpi_definition_rows(
-            companies=catalog_scope
-        )
-    errors = validate(with_catalog, pinned)
+    if companies is not None:
+        unpinned = sorted(set(companies) - pinned - {0})
+        if unpinned:
+            raise SeedError(
+                f"company id(s) {', '.join(map(str, unpinned))} are not in "
+                f"{COMPANY_IDS_CSV.name}; nothing was loaded"
+            )
+    parsed = parse_all(tables, companies)
+    # The catalog files not being loaded that a mapping may name: every
+    # owner's or ``companies``' and the global one when the catalog is not
+    # loaded, the global one when it is loaded for some companies only.
+    lookup: Optional[Set[tuple]] = None
+    check_kpis = True
+    if {"kpi_mappings", "kpi_manual_facts"} & set(tables):
+        if "kpi_definitions" not in parsed:
+            others = None if companies is None else sorted({0, *companies})
+        else:
+            others = [] if companies is None or 0 in companies else [0]
+        if others is None or others:
+            lookup = _catalog_keys(others)
+            check_kpis = lookup is not None
+    errors = validate(parsed, pinned, lookup, check_kpis)
     errors += ir_source_errors(companies=pinned, scope=companies)
     if errors:
         raise SeedError(
@@ -1044,7 +1100,7 @@ async def _sync_concept(
         )
 
 
-def _delete(table: Table, scope: Optional[list]):
+def _delete(table: Table, scope: Optional[list]) -> Delete:
     """Delete the whole table, or only ``scope``'s companies' rows."""
     if scope is None:
         return table.delete()
@@ -1061,13 +1117,24 @@ async def _sync_simple(
         await conn.execute(table.insert(), _db_rows(rows))
 
 
-async def _reset_sequence(conn: AsyncConnection, table_name: str) -> None:
-    """Move the id sequence past any explicitly inserted ids."""
+async def _raise_sequence(conn: AsyncConnection, table_name: str) -> None:
+    """Move the id sequence past the ids the CSV wrote, never back.
+
+    A load of another company running at once has written ids this
+    transaction cannot see, so the sequence is only raised, and read and
+    moved under the table's lock, held until commit: every load takes the
+    tables in one order, so two never wait on each other in a circle.
+    """
+    name = qualified(table_name)
+    sequence = f"pg_get_serial_sequence('{name}', 'id')::regclass"
+    await conn.execute(
+        sa_text("SELECT pg_advisory_xact_lock(:ns, hashtext(:name))"),
+        {"ns": TABLE_LOCK, "name": name},
+    )
     await conn.execute(
         sa_text(
-            f"SELECT setval(pg_get_serial_sequence('{qualified(table_name)}', 'id'), "
-            "COALESCE(MAX(id), 1), MAX(id) IS NOT NULL) "
-            f"FROM {qualified(table_name)}"
+            f"SELECT setval({sequence}, m) FROM (SELECT MAX(id) AS m FROM {name}) t "
+            f"WHERE m > COALESCE(pg_sequence_last_value({sequence}), 0)"
         )
     )
 
@@ -1268,30 +1335,43 @@ ALTER TABLE {qualified(LOADS_TABLE)} ADD PRIMARY KEY (table_name, company_id);
 
 
 async def _ensure_loads(conn: AsyncConnection, metadata: MetaData) -> Table:
-    """``override_loads``, created or moved to one row per company."""
-    exists = await conn.scalar(
-        sa_text("SELECT to_regclass(:name) IS NOT NULL"),
-        {"name": qualified(LOADS_TABLE)},
-    )
-    if not exists:
-        await conn.execute(sa_text(_CREATE_LOADS))
-    else:
-        per_company = await conn.scalar(
-            sa_text(
-                "SELECT count(*) FROM information_schema.columns "
-                "WHERE table_schema = 'config' AND table_name = :table "
-                "AND column_name = 'company_id'"
-            ),
-            {"table": LOADS_TABLE},
+    """``override_loads``, created or moved to one row per company.
+
+    Two loads that start at once may both find it missing or on the old
+    shape: the first takes the lock until it commits, and the second
+    looks again once it has the lock, and finds it done."""
+
+    async def ready() -> bool:
+        return bool(
+            await conn.scalar(
+                sa_text(
+                    "SELECT count(*) FROM information_schema.columns "
+                    "WHERE table_schema = 'config' AND table_name = :table "
+                    "AND column_name = 'company_id'"
+                ),
+                {"table": LOADS_TABLE},
+            )
         )
-        if not per_company:
+
+    if not await ready():
+        await conn.execute(
+            sa_text("SELECT pg_advisory_xact_lock(:ns, hashtext(:name))"),
+            {"ns": TABLE_LOCK, "name": qualified(LOADS_TABLE)},
+        )
+        exists = await conn.scalar(
+            sa_text("SELECT to_regclass(:name) IS NOT NULL"),
+            {"name": qualified(LOADS_TABLE)},
+        )
+        if not exists:
+            await conn.execute(sa_text(_CREATE_LOADS))
+        elif not await ready():
             for statement in _PER_COMPANY_LOADS.strip().split(";"):
                 if statement.strip():
                     await conn.execute(sa_text(statement))
     reflected = await conn.run_sync(
         lambda sync_conn: reflect(sync_conn, metadata, only=[LOADS_TABLE])
     )
-    return reflected[LOADS_TABLE]
+    return cast(Table, reflected[LOADS_TABLE])
 
 
 async def _recorded_hashes(conn: AsyncConnection, loads: Table) -> Dict[tuple, str]:
@@ -1324,13 +1404,15 @@ async def _record_load(
 
 
 async def _lock_companies(conn: AsyncConnection, companies: Iterable[int]) -> None:
-    """Take each company's lock until the transaction ends, in id order so
-    two loads never wait on each other in a circle."""
+    """Take each company's locks until the transaction ends, in id order so
+    two loads never wait on each other in a circle: the refresh's, and the
+    one the admin API picks an id under."""
     for company in sorted(set(companies)):
-        await conn.execute(
-            sa_text("SELECT pg_advisory_xact_lock(:ns, :company)"),
-            {"ns": COMPANY_LOCK, "company": company},
-        )
+        for ns in (COMPANY_LOCK, OVERRIDE_LOCK):
+            await conn.execute(
+                sa_text("SELECT pg_advisory_xact_lock(:ns, :company)"),
+                {"ns": ns, "company": company},
+            )
 
 
 def _edited(
@@ -1357,6 +1439,31 @@ def _edited(
         if (table_name, c) in recorded
         and recorded[(table_name, c)] != content_hash(stands.get(c, Counter()))
     )
+
+
+async def _kpis_off_catalog(conn: AsyncConnection) -> List[str]:
+    """Rows of ``kpi_mappings`` and ``kpi_manual_facts``, any company's,
+    naming a KPI neither the global catalog nor the company's defines, as
+    the database stands inside the load: a load of the global catalog
+    reads no company's files, so it checks their loaded rows."""
+    definitions = qualified("kpi_definitions")
+    found: List[str] = []
+    for table_name in ("kpi_mappings", "kpi_manual_facts"):
+        result = await conn.execute(
+            sa_text(
+                f"SELECT r.company_id, r.kpi, count(*) FROM {qualified(table_name)} r "
+                "WHERE r.kpi <> :ignore AND NOT EXISTS (SELECT 1 FROM "
+                f"{definitions} d WHERE d.kpi = r.kpi "
+                "AND d.company_id IN (0, r.company_id)) "
+                "GROUP BY 1, 2 ORDER BY 1, 2"
+            ),
+            {"ignore": _IGNORE_KPI},
+        )
+        found.extend(
+            f"{table_name}: company {company} names {kpi!r} in {n} row(s)"
+            for company, kpi, n in result.all()
+        )
+    return found
 
 
 def _named(table_name: str, company: int) -> str:
@@ -1424,10 +1531,11 @@ async def seed(
                     await _sync_concept(conn, table, rows, scope)
                 else:
                     await _sync_simple(conn, table, rows, scope)
-                    # setval is not rolled back with the transaction, so a
-                    # dry run leaves the sequence alone.
-                    if "id" in table.c and not dry_run:
-                        await _reset_sequence(conn, table_name)
+                    # Only ids the CSV gives pass the sequence by; the other
+                    # tables took theirs from it. setval is not rolled back
+                    # with the transaction, so a dry run leaves it alone.
+                    if "id" in given and not dry_run:
+                        await _raise_sequence(conn, table_name)
 
                 after = await _contents(conn, table, columns, scope)
                 if drifted:
@@ -1477,6 +1585,15 @@ async def seed(
                             )
                         )
 
+            if scope is not None and 0 in scope and "kpi_definitions" in parsed:
+                orphans = await _kpis_off_catalog(conn)
+                if orphans:
+                    raise SeedError(
+                        "the global catalog no longer has KPIs that other "
+                        "companies' rows name; rename or remove them in those "
+                        "companies' files first. Nothing was written:\n  "
+                        + "\n  ".join(orphans)
+                    )
             if edited and not dry_run and not force:
                 raise SeedError(
                     f"{', '.join(edited)} changed since the last load; export "

@@ -1307,15 +1307,19 @@ migrations/data/
 
 A company's folder is named by the first ticker `company-ids.csv` lists for
 it, in lower case, and holds that company's rows alone: the loader refuses
-a row whose `company_id` is not its folder's, a folder no pinned company
-names, and a file whose header differs from the other files of its name.
-Copy the header from another company's file to start one. A missing file
-is no rows. `make overrides-load COMPANY_IDS=15` (and `overrides-check`)
-reads, checks and replaces Walmart's rows alone, and the global catalog for
-its KPI checks, so a run on one company never reads, fails on or rewrites
-another's; `COMPANY_IDS=0` loads the global rows, which change every
-company, so refresh them all after it. Without `COMPANY_IDS` every table is
-replaced whole.
+a row whose `company_id` is not its folder's, and a file whose header
+differs from the global file of its name or another file it reads; a whole
+load also refuses a folder no pinned company names. Copy the header from
+another company's file to start one. A missing file is no rows. `make
+overrides-load COMPANY_IDS=15` (and `overrides-check`) reads, checks and
+replaces Walmart's rows alone, and reads the global catalog to look its
+KPIs up without checking it, so a run on one company never fails on or
+rewrites another's, nor on a half-made global edit. An id `company-ids.csv`
+does not pin is refused. `COMPANY_IDS=0` loads the global rows, which
+change every company, so refresh them all after it; it reads no company's
+files, so a global catalog load checks the KPIs every company's loaded
+mappings and manual facts name, and fails on one it no longer defines.
+Without `COMPANY_IDS` every table is replaced whole.
 
 **Ids per company.** Where a file carries `id` (`financial-facts-overrides.csv`,
 `kpi-mappings.csv`, `kpi-manual-facts.csv`, `stock-split-overrides.csv`),
@@ -1331,7 +1335,11 @@ override 134" (AMD) is 1000134, its last five digits the old id.
 first read to its commit on each company it writes, a refresh while it
 reads that company's own config rows, computes and writes it. Two loads or
 refreshes of one company take turns, and a refresh waiting logs so; other
-companies never wait. The refresh reads the global rows once, in one
+companies never wait. The admin API picks a new override's id under a
+second lock, `OVERRIDE_LOCK`, which a load holds too and a refresh does
+not, so it waits for a load of the company, never for its refresh. A load
+only raises a table's id sequence, under that table's lock, since a load of
+another company at once has taken ids it cannot see. The refresh reads the global rows once, in one
 snapshot, so a global load committing meanwhile is seen in every table or
 none. Each load records a hash per table and company (`config.override_loads`),
 and a company edited since its last load blocks only that company's load.
