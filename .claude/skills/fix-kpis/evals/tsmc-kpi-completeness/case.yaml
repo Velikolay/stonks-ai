@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: tsmc-kpi-completeness
+expected_outcome: |
+  Runs the completeness pass for TSMC (company 19), a 20-F filer whose quarters come from 6-K releases headed by fiscal labels ("4Q25") rather than dates: diagnostic 19 and the KPI grid. Finds that gross_profit stops in 2004 while the releases print a "Gross profit" row every quarter that nothing reads, and proposes the mapping. Explains the NT$ revenue guidance that stops in April 2017 as moved to US$ revenue guidance (revenue_usd), not a missing KPI. Before calling the 2005-2010 quarters missing from revenue and operating income not printed, checks which documents of those years are stored and names the missing sources. Reads a recent release for KPIs the catalog lacks. Edits nothing.

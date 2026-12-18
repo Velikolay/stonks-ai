@@ -138,8 +138,9 @@ LIMIT 200;
 -- the others. A label for another measure that the words happen to fit
 -- (Walmart's ROI "Adjusted operating income", which adds back depreciation
 -- and rent) is explained by an `ignore` mapping. A three-month figure, a
--- balance or a column with no span stands for its quarter, and twelve
--- months closing a fiscal year for the year (checked against yearly_kpis);
+-- balance (a stock KPI's only) or a column with no span stands for its quarter, and twelve
+-- months closing a fiscal year for the year (checked against yearly_kpis),
+-- whether the column prints a date or a fiscal label;
 -- a trailing twelve months (Walmart's ROI numerator) or a year to date
 -- stands for neither. Labels a table series of the same KPI reads are the
 -- next section's.
@@ -225,12 +226,24 @@ labels AS MATERIALIZED (
     GROUP BY company_id, row_label, unit
     HAVING COUNT(*) >= 2
 ),
--- The company's definition, else the global one.
+-- The company's definition, else the global one. Its words are its
+-- quote_pattern, else the global row's (a company row may leave it blank
+-- to keep a KPI out of the model's prompts), else its label without a
+-- parenthesis, so a KPI with no pattern is still looked for.
 definitions AS MATERIALIZED (
     SELECT DISTINCT ON (c.company_id, d.kpi)
-           c.company_id, d.kpi, d.unit, d.quote_pattern, d.from_year, d.to_year
+           c.company_id, d.kpi, d.unit, d.category, d.aggregation, d.from_year, d.to_year,
+           regexp_replace(
+               regexp_replace(
+                   coalesce(nullif(d.quote_pattern, ''), nullif(g.quote_pattern, ''),
+                            regexp_replace(
+                                regexp_replace(d.label, '\s*\(.*\)\s*$', ''),
+                                '([.^$*+?()\[\]{}|\\])', '\\\1', 'g')),
+                   '\\b', '\\y', 'g'),
+               ',[0-9]{3,}\}', ',255}', 'g') AS words
     FROM (SELECT DISTINCT company_id FROM labels) c
     JOIN config.kpi_definitions d ON d.company_id IN (0, c.company_id)
+    LEFT JOIN config.kpi_definitions g ON g.company_id = 0 AND g.kpi = d.kpi
     ORDER BY c.company_id, d.kpi, d.company_id DESC
 ),
 -- As in 17: patterns are Python's, \b is \y here, and each pattern is
@@ -239,18 +252,17 @@ definitions AS MATERIALIZED (
 -- 255, and a label is at most 120 characters, so the bound is capped.
 named AS MATERIALIZED (
     SELECT l.company_id, l.row_label, l.unit, l.documents, d.kpi,
-           d.from_year, d.to_year
+           d.aggregation, d.from_year, d.to_year
     FROM definitions d
     CROSS JOIN LATERAL (
         SELECT l.*
         FROM labels l
-        WHERE l.company_id = d.company_id
-          AND l.row_label ~* regexp_replace(
-                  regexp_replace(d.quote_pattern, '\\b', '\\y', 'g'),
-                  ',[0-9]{3,}\}', ',255}', 'g')
+        WHERE l.company_id = d.company_id AND l.row_label ~* d.words
         OFFSET 0
     ) l
-    WHERE coalesce(d.quote_pattern, '') <> ''
+    -- An adjusted or non-GAAP row is the twin's, as an Adjusted or
+    -- Non-GAAP column is in the KPI refresh: a GAAP KPI skips it.
+    WHERE (d.category = 'non_gaap' OR l.row_label !~* '(adjusted|non-?gaap|non gaap)')
       AND CASE d.unit
               WHEN 'percent' THEN l.unit = 'percent'
               WHEN 'usd' THEN l.unit = 'currency'
@@ -276,21 +288,51 @@ candidates AS MATERIALIZED (
         SELECT company_id, kpi, row_label FROM own
     )
 ),
-cells AS MATERIALIZED (
-    SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, c.n,
-           d.url, d.document_type, f.column_kind, f.column_header, f.period_end,
-           CASE WHEN f.period_months = 12 THEN 'year' ELSE 'quarter' END AS slot,
-           f.row_path || ' > ' || coalesce(f.table_title, '') AS path
+-- The cells to place, picked by label first: placing every cell of every
+-- company before the label filter took minutes.
+picked AS MATERIALIZED (
+    SELECT f.*
     FROM docs.document_cells f
+    WHERE f.column_kind = 'period'
+      AND f.value IS NOT NULL
+      AND (f.company_id, btrim(f.row_label), f.unit) IN
+          (SELECT company_id, row_label, unit FROM candidates)
+      AND f.id NOT IN (SELECT document_cell_id FROM read)
+),
+cells AS MATERIALIZED (
+    SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, p.n,
+           d.url, d.document_type, f.column_kind, f.column_header, f.period_end,
+           p.slot, f.row_path || ' > ' || coalesce(f.table_title, '') AS path,
+           f.period_end IS NOT NULL AND coalesce(f.period_months, 0) = 0 AS balance
+    FROM picked f
     JOIN docs.source_documents d ON d.id = f.document_id
-    JOIN calendar c ON c.company_id = f.company_id AND c.day = f.period_end
+    LEFT JOIN calendar c ON c.company_id = f.company_id AND c.day = f.period_end
+    -- A column is placed by its date, else by its fiscal label ("Q3 2025",
+    -- "FY 2025"), as the KPI stage does (filings/kpis/stages/calendar.py):
+    -- TSMC's releases head their columns "4Q25" and print no date.
+    CROSS JOIN LATERAL (
+        SELECT
+            CASE WHEN f.period_end IS NOT NULL THEN c.n
+                 WHEN f.fiscal_label ~ '^Q[1-4] [0-9]{4}$'
+                 THEN substr(f.fiscal_label, 4)::int * 4 + substr(f.fiscal_label, 2, 1)::int - 1
+                 WHEN f.fiscal_label ~ '^FY [0-9]{4}$'
+                 THEN substr(f.fiscal_label, 4)::int * 4 + 3
+            END AS n,
+            CASE WHEN f.period_end IS NOT NULL THEN
+                      CASE WHEN coalesce(f.period_months, 0) IN (0, 3) THEN 'quarter'
+                           WHEN f.period_months = 12 AND c.n % 4 = 3 THEN 'year' END
+                 WHEN f.fiscal_label ~ '^Q[1-4] [0-9]{4}$'
+                  AND coalesce(f.period_months, 3) IN (0, 3) THEN 'quarter'
+                 WHEN f.fiscal_label ~ '^FY [0-9]{4}$'
+                  AND coalesce(f.period_months, 12) = 12 THEN 'year'
+            END AS slot
+    ) p
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
       AND d.document_type <> 'xbrl'
+      AND p.n IS NOT NULL AND p.slot IS NOT NULL
       -- A period that had not ended at publication is a forecast.
-      AND f.period_end <= d.published_date
-      AND (coalesce(f.period_months, 0) IN (0, 3)
-           OR (f.period_months = 12 AND c.n % 4 = 3))
+      AND (f.period_end IS NULL OR f.period_end <= d.published_date)
       AND (f.company_id, btrim(f.row_label), f.unit) IN
           (SELECT company_id, row_label, unit FROM candidates)
       AND f.id NOT IN (SELECT document_cell_id FROM read)
@@ -339,6 +381,9 @@ JOIN cells c
 -- reckons a handful of cells here, ran NOT EXISTS as a nested loop.
 WHERE (n.company_id, n.kpi, c.slot, c.n) NOT IN (SELECT company_id, kpi, slot, n FROM held)
   AND c.id NOT IN (SELECT id FROM ignored)
+  -- A dated column with no span is a balance, which only a stock KPI
+  -- reads, as in the KPI refresh: unearned revenue is no revenue.
+  AND (n.aggregation = 'stock' OR NOT c.balance)
   AND c.n / 4 BETWEEN coalesce(n.from_year, 0) AND coalesce(n.to_year, 9999)
 GROUP BY n.company_id, n.kpi, n.row_label, n.documents
 ORDER BY n.company_id, COUNT(DISTINCT (c.slot, c.n)) DESC, n.kpi
@@ -429,11 +474,11 @@ read AS MATERIALIZED (
 ),
 own AS MATERIALIZED (
     SELECT DISTINCT r.company_id, r.kpi, r.axis, r.member,
-           btrim(c.row_label) AS row_label, c.unit, b.from_year, b.to_year
+           btrim(c.row_label) AS row_label, c.unit, b.aggregation, b.from_year, b.to_year
     FROM read r
     JOIN docs.document_cells c ON c.id = r.document_cell_id
     LEFT JOIN LATERAL (
-        SELECT d.from_year, d.to_year
+        SELECT d.aggregation, d.from_year, d.to_year
         FROM config.kpi_definitions d
         WHERE d.kpi = r.kpi AND d.company_id IN (0, r.company_id)
         ORDER BY d.company_id DESC
@@ -441,21 +486,49 @@ own AS MATERIALIZED (
     ) b ON true
     WHERE r.source = 'table'
 ),
+-- The cells to place, picked by label first: placing every cell of every
+-- company before the label filter took minutes.
+picked AS MATERIALIZED (
+    SELECT f.*
+    FROM docs.document_cells f
+    WHERE f.column_kind = 'period'
+      AND f.value IS NOT NULL
+      AND (f.company_id, btrim(f.row_label)) IN (SELECT company_id, row_label FROM own)
+      AND f.id NOT IN (SELECT document_cell_id FROM read)
+),
 unread AS MATERIALIZED (
     SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, f.document_id,
            f.row_path || ' > ' || coalesce(f.table_title, '') AS path,
-           f.column_header, f.column_kind, f.period_end, d.document_type, c.n, f.value,
-           CASE WHEN f.period_months = 12 THEN 'year' ELSE 'quarter' END AS slot,
-           f.value * coalesce(f.scale, 1) AS scaled, d.url
-    FROM docs.document_cells f
+           f.column_header, f.column_kind, f.period_end, d.document_type, p.n, f.value,
+           p.slot, f.value * coalesce(f.scale, 1) AS scaled, d.url,
+           f.period_end IS NOT NULL AND coalesce(f.period_months, 0) = 0 AS balance
+    FROM scope, picked f
     JOIN docs.source_documents d ON d.id = f.document_id
-    JOIN calendar c ON c.company_id = f.company_id AND c.day = f.period_end,
-    scope
+    LEFT JOIN calendar c ON c.company_id = f.company_id AND c.day = f.period_end
+    -- A column is placed by its date, else by its fiscal label ("Q3 2025",
+    -- "FY 2025"), as the KPI stage does (filings/kpis/stages/calendar.py):
+    -- TSMC's releases head their columns "4Q25" and print no date.
+    CROSS JOIN LATERAL (
+        SELECT
+            CASE WHEN f.period_end IS NOT NULL THEN c.n
+                 WHEN f.fiscal_label ~ '^Q[1-4] [0-9]{4}$'
+                 THEN substr(f.fiscal_label, 4)::int * 4 + substr(f.fiscal_label, 2, 1)::int - 1
+                 WHEN f.fiscal_label ~ '^FY [0-9]{4}$'
+                 THEN substr(f.fiscal_label, 4)::int * 4 + 3
+            END AS n,
+            CASE WHEN f.period_end IS NOT NULL THEN
+                      CASE WHEN coalesce(f.period_months, 0) IN (0, 3) THEN 'quarter'
+                           WHEN f.period_months = 12 AND c.n % 4 = 3 THEN 'year' END
+                 WHEN f.fiscal_label ~ '^Q[1-4] [0-9]{4}$'
+                  AND coalesce(f.period_months, 3) IN (0, 3) THEN 'quarter'
+                 WHEN f.fiscal_label ~ '^FY [0-9]{4}$'
+                  AND coalesce(f.period_months, 12) = 12 THEN 'year'
+            END AS slot
+    ) p
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
-      AND f.period_end <= d.published_date
-      AND (coalesce(f.period_months, 0) IN (0, 3)
-           OR (f.period_months = 12 AND c.n % 4 = 3))
+      AND p.n IS NOT NULL AND p.slot IS NOT NULL
+      AND (f.period_end IS NULL OR f.period_end <= d.published_date)
       AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
       AND (f.company_id, btrim(f.row_label)) IN (SELECT company_id, row_label FROM own)
       AND f.id NOT IN (SELECT document_cell_id FROM read)
@@ -510,6 +583,7 @@ FROM own o
 JOIN unread u
   ON u.company_id = o.company_id AND u.row_label = o.row_label AND u.unit = o.unit
 WHERE u.id NOT IN (SELECT id FROM ignored)
+  AND (o.aggregation = 'stock' OR NOT u.balance)
   AND u.n / 4 BETWEEN coalesce(o.from_year, 0) AND coalesce(o.to_year, 9999)
   AND NOT EXISTS (
         SELECT 1 FROM held k
@@ -530,6 +604,254 @@ WHERE u.id NOT IN (SELECT id FROM ignored)
     )
 GROUP BY o.company_id, o.kpi, o.axis, o.member, o.row_label
 ORDER BY o.company_id, COUNT(DISTINCT (u.slot, u.n)) DESC, o.kpi, o.axis, o.member
+LIMIT 200;
+
+\echo '--- Segment rows in tables naming a KPI in periods it lacks ---'
+-- A segment table puts the measure in its title or section and the
+-- segment in the row: Uber's "Revenue" table prints Mobility, Delivery and
+-- Freight, Walmart's "Segment results" print each segment's comparable
+-- sales. A row named exactly for a member the company's KPI tables carry
+-- (any KPI, any axis), in a table whose title or section path the KPI's
+-- words name, with cells nothing read in quarters or years that member's
+-- series of the KPI lacks, is listed. The unit must fit the KPI's, an
+-- `ignore` mapping that matches the cell takes it out, and a cell is
+-- placed as in the sections above. A segment's other names (an older
+-- name, the label as filed) are not members here: the KPI tables carry
+-- the statements' names.
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+-- The fiscal quarter each day closes, as the KPI stage places a column
+-- (FiscalCalendar in filings/fiscal_periods.py): a period end a 10-K, 10-Q
+-- or 20-F of the company declared, within a week; else a whole number of
+-- quarters before a year end, within 30 days, where the year ends before
+-- the first annual report are the earliest one shifted by whole years, up
+-- to twelve. So a 20-F filer's 6-K quarters (TSMC, ASML) and the releases
+-- before the first XBRL filing (Walmart's, to FY2003) are placed too.
+known AS (
+    SELECT DISTINCT ON (company_id, fiscal_year, fiscal_quarter)
+           company_id, fiscal_year, fiscal_quarter, fiscal_period_end AS period_end
+    FROM core.filings, scope
+    WHERE form_type IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A')
+      AND NOT is_shell
+      AND fiscal_quarter BETWEEN 1 AND 4
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    ORDER BY company_id, fiscal_year, fiscal_quarter, fiscal_period_end, id
+),
+year_ends AS (
+    SELECT company_id, fiscal_year, period_end FROM known WHERE fiscal_quarter = 4
+    UNION
+    SELECT e.company_id, e.fiscal_year - k, (e.period_end - make_interval(years => k))::date
+    FROM (
+        SELECT DISTINCT ON (company_id) company_id, fiscal_year, period_end
+        FROM known WHERE fiscal_quarter = 4
+        ORDER BY company_id, period_end
+    ) e, generate_series(1, 12) AS k
+),
+-- A month's last day maps to the earlier month's last day, as in
+-- _months_before: Walmart's January 31 year end closes October 31.
+estimated AS (
+    SELECT y.company_id, y.fiscal_year, q AS fiscal_quarter,
+           CASE WHEN y.period_end + 1 = date_trunc('month', y.period_end + 1)::date
+                THEN (date_trunc('month', y.period_end::timestamp
+                                          - make_interval(months => 3 * (4 - q)))
+                      + INTERVAL '1 month - 1 day')::date
+                ELSE (y.period_end - make_interval(months => 3 * (4 - q)))::date
+           END AS period_end
+    FROM year_ends y, generate_series(1, 4) AS q
+),
+quarter_ends AS (
+    SELECT company_id, fiscal_year * 4 + fiscal_quarter - 1 AS n, period_end, 7 AS days
+    FROM known
+    UNION ALL
+    SELECT e.company_id, e.fiscal_year * 4 + e.fiscal_quarter - 1, e.period_end, 30
+    FROM estimated e
+    WHERE NOT EXISTS (
+        SELECT 1 FROM known k
+        WHERE k.company_id = e.company_id AND k.fiscal_year = e.fiscal_year
+          AND k.fiscal_quarter = e.fiscal_quarter
+    )
+),
+-- Every such day with its quarter, so a cell joins on its date, not on a
+-- range; a declared period end wins over an estimate.
+calendar AS MATERIALIZED (
+    SELECT DISTINCT ON (company_id, day) company_id, day::date AS day, n
+    FROM quarter_ends,
+         generate_series(period_end - days, period_end + days, INTERVAL '1 day') AS day
+    ORDER BY company_id, day, days, n
+),
+members AS MATERIALIZED (
+    SELECT DISTINCT company_id, member
+    FROM derived.quarterly_kpis, scope
+    WHERE member <> ''
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
+-- The company's definition, else the global one. Its words are its
+-- quote_pattern, else the global row's (a company row may leave it blank
+-- to keep a KPI out of the model's prompts), else its label without a
+-- parenthesis, so a KPI with no pattern is still looked for.
+definitions AS MATERIALIZED (
+    SELECT DISTINCT ON (c.company_id, d.kpi)
+           c.company_id, d.kpi, d.unit, d.category, d.aggregation, d.from_year, d.to_year,
+           regexp_replace(
+               regexp_replace(
+                   coalesce(nullif(d.quote_pattern, ''), nullif(g.quote_pattern, ''),
+                            regexp_replace(
+                                regexp_replace(d.label, '\s*\(.*\)\s*$', ''),
+                                '([.^$*+?()\[\]{}|\\])', '\\\1', 'g')),
+                   '\\b', '\\y', 'g'),
+               ',[0-9]{3,}\}', ',255}', 'g') AS words
+    FROM (SELECT DISTINCT company_id FROM members) c
+    JOIN config.kpi_definitions d ON d.company_id IN (0, c.company_id)
+    LEFT JOIN config.kpi_definitions g ON g.company_id = 0 AND g.kpi = d.kpi
+    ORDER BY c.company_id, d.kpi, d.company_id DESC
+),
+read AS MATERIALIZED (
+    SELECT k.document_cell_id
+    FROM derived.kpi_facts_normalized k, scope
+    WHERE k.document_cell_id IS NOT NULL
+      AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
+),
+-- One row per member, unit and table path first, matched once per KPI.
+rows AS MATERIALIZED (
+    SELECT DISTINCT f.company_id, btrim(f.row_label) AS member, f.unit,
+           f.row_path || ' > ' || coalesce(f.table_title, '') AS path
+    FROM docs.document_cells f
+    JOIN docs.source_documents d ON d.id = f.document_id, scope
+    WHERE f.column_kind = 'period'
+      AND f.value IS NOT NULL
+      AND d.document_type <> 'xbrl'
+      AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
+      AND (f.company_id, btrim(f.row_label)) IN (SELECT company_id, member FROM members)
+),
+named AS MATERIALIZED (
+    SELECT r.company_id, r.member, r.unit, r.path, d.kpi, d.aggregation,
+           d.from_year, d.to_year
+    FROM definitions d
+    CROSS JOIN LATERAL (
+        SELECT r.*
+        FROM rows r
+        WHERE r.company_id = d.company_id AND r.path ~* d.words
+        OFFSET 0
+    ) r
+    -- A table that says adjusted or non-GAAP is the twin's: Uber's
+    -- "Adjusted Net Revenue" by segment is not its revenue.
+    WHERE (d.category = 'non_gaap' OR r.path !~* '(adjusted|non-?gaap|non gaap)')
+      AND CASE d.unit
+              WHEN 'percent' THEN r.unit = 'percent'
+              WHEN 'usd' THEN r.unit = 'currency'
+              WHEN 'usd_per_share' THEN r.unit = 'per_share'
+              ELSE r.unit NOT IN ('percent', 'currency', 'per_share')
+          END
+),
+-- The cells to place, picked by label first: placing every cell of every
+-- company before the label filter took minutes.
+picked AS MATERIALIZED (
+    SELECT f.*
+    FROM docs.document_cells f
+    WHERE f.column_kind = 'period'
+      AND f.value IS NOT NULL
+      AND (f.company_id, btrim(f.row_label), f.unit, f.row_path || ' > ' || coalesce(f.table_title, ''))
+          IN (SELECT DISTINCT company_id, member, unit, path FROM named)
+      AND f.id NOT IN (SELECT document_cell_id FROM read)
+),
+cells AS MATERIALIZED (
+    SELECT f.id, f.company_id, btrim(f.row_label) AS member, f.unit, f.document_id,
+           f.row_path || ' > ' || coalesce(f.table_title, '') AS path,
+           f.column_header, f.column_kind, f.period_end, d.document_type, p.n, p.slot, d.url,
+           f.period_end IS NOT NULL AND coalesce(f.period_months, 0) = 0 AS balance
+    FROM picked f
+    JOIN docs.source_documents d ON d.id = f.document_id
+    LEFT JOIN calendar c ON c.company_id = f.company_id AND c.day = f.period_end
+    -- A column is placed by its date, else by its fiscal label ("Q3 2025",
+    -- "FY 2025"), as the KPI stage does (filings/kpis/stages/calendar.py):
+    -- TSMC's releases head their columns "4Q25" and print no date.
+    CROSS JOIN LATERAL (
+        SELECT
+            CASE WHEN f.period_end IS NOT NULL THEN c.n
+                 WHEN f.fiscal_label ~ '^Q[1-4] [0-9]{4}$'
+                 THEN substr(f.fiscal_label, 4)::int * 4 + substr(f.fiscal_label, 2, 1)::int - 1
+                 WHEN f.fiscal_label ~ '^FY [0-9]{4}$'
+                 THEN substr(f.fiscal_label, 4)::int * 4 + 3
+            END AS n,
+            CASE WHEN f.period_end IS NOT NULL THEN
+                      CASE WHEN coalesce(f.period_months, 0) IN (0, 3) THEN 'quarter'
+                           WHEN f.period_months = 12 AND c.n % 4 = 3 THEN 'year' END
+                 WHEN f.fiscal_label ~ '^Q[1-4] [0-9]{4}$'
+                  AND coalesce(f.period_months, 3) IN (0, 3) THEN 'quarter'
+                 WHEN f.fiscal_label ~ '^FY [0-9]{4}$'
+                  AND coalesce(f.period_months, 12) = 12 THEN 'year'
+            END AS slot
+    ) p
+    WHERE f.column_kind = 'period'
+      AND f.value IS NOT NULL
+      AND d.document_type <> 'xbrl'
+      AND p.n IS NOT NULL AND p.slot IS NOT NULL
+      AND (f.period_end IS NULL OR f.period_end <= d.published_date)
+      AND (f.company_id, btrim(f.row_label), f.unit, f.row_path || ' > ' || coalesce(f.table_title, ''))
+          IN (SELECT DISTINCT company_id, member, unit, path FROM named)
+      AND f.id NOT IN (SELECT document_cell_id FROM read)
+),
+ignored AS MATERIALIZED (
+    SELECT DISTINCT c.id
+    FROM cells c
+    JOIN config.kpi_mappings m
+      ON m.kpi = 'ignore' AND m.company_id IN (0, c.company_id)
+     AND m.column_kind = c.column_kind
+    WHERE c.member ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
+      AND (m.path_pattern IS NULL
+           OR c.path ~* regexp_replace(m.path_pattern, '\\b', '\\y', 'g'))
+      AND (m.document_type IS NULL OR m.document_type = c.document_type)
+      AND (m.column_pattern IS NULL
+           OR coalesce(c.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
+      AND (m.from_period IS NULL OR c.period_end >= m.from_period)
+      AND (m.to_period IS NULL OR c.period_end <= m.to_period)
+),
+held AS MATERIALIZED (
+    SELECT company_id, kpi, member, 'quarter' AS slot, fiscal_year * 4 + fiscal_quarter - 1 AS n
+    FROM derived.quarterly_kpis, scope
+    WHERE member <> '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    UNION ALL
+    SELECT company_id, kpi, member, 'year', fiscal_year * 4 + 3
+    FROM derived.yearly_kpis, scope
+    WHERE member <> '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
+explained AS (
+    SELECT company_id, metric, member
+    FROM review.data_issues
+    WHERE area = 'kpi' AND issue_type = 'gap' AND status = 'dismissed'
+      AND cause = 'not_a_defect' AND fiscal_year IS NULL
+      AND coalesce(kind, 'actual') = 'actual'
+)
+SELECT
+    n.company_id,
+    n.kpi,
+    n.member,
+    COUNT(DISTINCT c.n) FILTER (WHERE c.slot = 'quarter') AS quarters_lacked,
+    COUNT(DISTINCT c.n) FILTER (WHERE c.slot = 'year') AS years_lacked,
+    COUNT(DISTINCT c.document_id) AS documents,
+    MIN(c.n) / 4 || ' Q' || (MIN(c.n) % 4 + 1) AS first_lacking,
+    MAX(c.n) / 4 || ' Q' || (MAX(c.n) % 4 + 1) AS last_lacking,
+    MIN(c.path) AS sample_path,
+    MAX(c.url) AS sample_url
+FROM named n
+JOIN cells c
+  ON c.company_id = n.company_id AND c.member = n.member
+ AND c.unit = n.unit AND c.path = n.path
+WHERE c.id NOT IN (SELECT id FROM ignored)
+  AND (n.aggregation = 'stock' OR NOT c.balance)
+  AND c.n / 4 BETWEEN coalesce(n.from_year, 0) AND coalesce(n.to_year, 9999)
+  AND (n.company_id, n.kpi, n.member, c.slot, c.n) NOT IN (
+        SELECT company_id, kpi, member, slot, n FROM held
+    )
+  AND NOT EXISTS (
+        SELECT 1 FROM explained x
+        WHERE x.company_id = n.company_id AND x.metric = n.kpi AND x.member = n.member
+    )
+GROUP BY n.company_id, n.kpi, n.member
+ORDER BY n.company_id, COUNT(DISTINCT (c.slot, c.n)) DESC, n.kpi, n.member
 LIMIT 200;
 
 \echo '--- Rejected facts in slots the KPI lacks ---'

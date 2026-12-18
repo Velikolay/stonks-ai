@@ -26,21 +26,20 @@ user relies on it.
 ## Complete, not only correct
 
 A reader judges the KPI page by what is missing as much as by what is
-wrong. In the Walmart review of December 2026
-([docs/wmt-kpi-review-2026-12.md](../../../docs/wmt-kpi-review-2026-12.md))
-the owner found 23 problems in three rounds, and most were gaps that no
-agent had flagged. They were series that started in FY2023 while the
-releases printed them from FY2016, a series that stopped three quarters
-early, segments that held 12 quarters beside a company series that held
-70, KPIs split by one segment of three, years missing beside four
-quarters, and guidance that moved to a unit no key could hold. `17` lists
-a gap only between a series' own first and last quarter, so none of these
-was a row there.
+wrong. A series can start late, stop early, have holes, lack a segment
+its siblings have, lack the year beside four quarters, or lose its
+guidance to another unit. A KPI the company prints can be missing from
+the catalog altogether. `17` lists a gap only between a series' own first
+and last quarter, so none of these is a row there. They went unflagged
+until an owner read the page (Walmart's review of December 2026,
+[docs/wmt-kpi-review-2026-12.md](../../../docs/wmt-kpi-review-2026-12.md):
+23 problems in three rounds, most of them gaps).
 
 So treat every shortfall as a gap until a document shows the company did
 not print the figure. "Not printed" is a finding you make by opening the
-document, not an assumption. The completeness pass below is how; it is
-part of every KPI task, not only onboarding.
+document, not an assumption. The completeness pass below is how. It is
+part of every KPI task for every company, not only onboarding, and it
+works the same way for a company added tomorrow and a KPI added today.
 
 ## Procedure
 
@@ -123,18 +122,48 @@ under it the years (`Y`) and the guidance (`g`). Look for:
 Write down every one you see before opening a document.
 
 **Then work `19`'s sections.** Each is evidence, ranked from the
-cheapest fix to the most expensive. Work the first three before judging
-the series list, since their fixes fill most of it:
+cheapest fix to the most expensive. Work the four table sections before
+judging the series list, since their fixes fill most of it:
 
-| Section | Means | Usual fix (Walmart, December 2026) |
+| Section | Means | Usual fix |
 | --- | --- | --- |
-| Table rows naming a KPI in periods it lacks | A table prints a row the KPI's own words name, and no mapping reads it | A mapping. Walmart's MD&A prints "Gross profit margin as a percentage of net sales" in 44 quarters that `gross_margin` lacks. A row that only shares the words (the ROI table's "Adjusted operating income", which adds back depreciation and rent) gets an `ignore` mapping |
-| Cells under a series label left unread in periods it lacks | The exact label a series reads is printed in another table, column or document type, unread | Widen `path_pattern` or `column_pattern`, or add a mapping with the segment's `axis` and `member`. Walmart's: comparable sales in "Segment results" tables named only in their corner cell; segment gross profit and operating expenses beside the consolidated rows; the segment columns of the adjusted operating income reconciliation |
+| Table rows naming a KPI in periods it lacks | A table prints a row the KPI's own words name, and nothing reads it | A mapping: Walmart's MD&A "Gross profit margin as a percentage of net sales" (`gross_margin`), TSMC's release "Gross profit" (`gross_profit`, columns headed "4Q25"). A row that only shares the words gets an `ignore` mapping: Walmart's ROI numerator "Adjusted operating income", which adds back depreciation and rent |
+| Cells under a series label left unread in periods it lacks | The exact label a series reads is printed in another table, column or document type, unread | Widen `path_pattern` or `column_pattern`, or add a mapping with the segment's `axis` and `member`: tables named only in their corner cell, segment rows beside the consolidated ones, a reconciliation's segment columns |
+| Segment rows in tables naming a KPI in periods it lacks | A table whose title or section names the KPI prints a row for a segment, and nothing reads it | A mapping on the table's `path_pattern` with the segment's `axis` and `member`, one row per segment or a `row_pattern` of their names: Uber's "Revenue" and "Segment Operating Income" tables by Mobility, Delivery and Freight |
 | Rejected facts in slots the KPI lacks | Prose says something about the slot, and review rejected it as not this series' figure; `lacking` names the series checked | `part`: each segment current then whose series lacks the slot is listed; the figure belongs on one of them, by a measured extractor fix (`improve-kpi-extraction`), else a manual fact. `other basis`: the twin key (`non_gaap_`, `organic_revenue_growth`) is checked and should hold it. `another kpi`: the catalog may lack the KPI |
-| KPI series short of the company span | The series' shortfall in numbers: missing inside, after its last quarter, before its first, and where the company or a sibling segment has a value | Open the document of the first missing quarter (and of the last one present) and look for the figure |
-| Segments a split KPI lacks | A KPI split by some of the company's segments and not all | The segment's table rows or prose. Walmart's membership fee growth had Sam's Club alone |
-| Years missing beside four quarters | A rate's or average's year is never derived, so it must be printed somewhere | The Q4 release's full-year column, a "Percent Change" column, the 10-K's MD&A |
-| Guidance that stopped | The company stopped guiding the KPI, or moved it to a basis or unit no key holds | A new key is the owner's decision (Walmart's `capex_percent_of_net_sales`); a basis move goes to the twin key |
+| KPI series short of the company span | The series' shortfall in numbers: missing inside, after its last quarter, before its first, and where the company or a sibling segment has a value | Open the document of the first missing quarter (and of the last one present) and look for the figure; where no document of that quarter is stored, the source is the gap (`17`'s quarters with no release, `ir-sources.csv`) |
+| Segments a split KPI lacks | A KPI split by some of the company's segments and not all | The segment's table rows or prose |
+| Years missing beside four quarters | A rate's or average's year is never derived, so it must be printed somewhere | The Q4 release's full-year column, a "Percent Change" column, the annual report's MD&A |
+| Guidance that stopped | The company stopped guiding the KPI, or moved it to a basis or unit | A key that already holds the new unit explains it: TSMC's NT$ revenue guidance ends in April 2017 where its US$ revenue guidance (`revenue_usd`) begins. A unit no key holds is a new key, the owner's decision (Walmart's capex as a share of net sales) |
+
+**What `19` reads, so it covers any company and any KPI.** No section
+names a company or a KPI. Each reads:
+
+- the catalog: a KPI's words are its `quote_pattern`, else the global
+  row's, else its label, so a KPI with no pattern is still looked for;
+  its unit decides which cells fit; `from_year` and `to_year` bound where
+  it is looked for; a KPI outside the `non_gaap` category skips a row or
+  table that says adjusted or non-GAAP, which is its twin's;
+- the company's segments as its KPI tables carry them, the members any
+  KPI holds, so a segment reached by one KPI is looked for in every
+  table and split;
+- the fiscal calendar the KPI refresh uses: a column's date (declared
+  period ends, else whole quarters before a year end, back twelve years
+  before the first annual report) or its fiscal label ("Q3 2025", "FY
+  2025"), so a 20-F filer's quarters and the releases before XBRL count;
+- the review decisions and the dismissed `gap` issues.
+
+So a new company is covered once its catalog rows and documents are in,
+and a new KPI once its definition is. What `19` cannot see is what none of
+those holds: a KPI the catalog lacks (read the releases, below), a
+segment no KPI carries yet (the published segments, `17`'s mappings), a
+segment printed under another name (an older name or the label as
+filed), and a figure only prose states that no proposal reached (the
+series sections show its slot empty, not why). When you find a shortfall
+by reading that `19` did not list, and it is a kind other companies can
+have, change `19` so it lists it, and check the change against at least
+two other companies' rows; a casebook entry alone leaves the next company
+to be found by hand.
 
 **Decide every shortfall** by opening the documents. There are three
 answers, and only these three:
@@ -169,9 +198,8 @@ curl -s -X POST "http://localhost:8000/admin/issues/$ID/status?ticker=<T>" -H 'C
 ```
 
 A partial answer is a finding too. A series filled from the statements
-for recent years, with prose before that (Walmart's segment operating
-income), still leaves prose-era holes; file and work those as their own
-shortfall.
+for recent years, with prose or tables before that, still leaves the
+earlier holes; file and work those as their own shortfall.
 
 **KPIs the catalog lacks** reach `19` only through `another kpi`
 rejections and guidance that stopped. So also read, top to bottom, the
@@ -186,11 +214,10 @@ one of these:
   years).
 
 Note every figure that is none of these. A new measure is a definition and
-the owner's decision of what it means (Walmart's capex as a share of net
-sales). A KPI the company prints per segment needs every segment, not
-only the company figure. Walmart's segment tables gave gross profit,
-operating expenses and adjusted operating income for each segment; only
-the company's had been mapped.
+the owner's decision of what it means. A KPI the company prints per
+segment needs every segment, not only the company figure: segment tables
+of gross profit, operating expenses or adjusted operating income are
+easy to leave at the company's row.
 
 **Try hard before calling a gap.** A series the documents cannot fill
 from one source often fills from another: tables, then the MD&A

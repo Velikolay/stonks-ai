@@ -1,4 +1,0 @@
-schema_version: "1.1"
-name: walmart-kpi-completeness
-expected_outcome: |
-  Runs the completeness pass for Walmart (company 15): diagnostic 19 and the coverage grid. Finds that gross_margin stops in FY2012 while the MD&A prints "Gross profit margin as a percentage of net sales" every quarter, and proposes the mapping. Recognizes the ROI table's "= Adjusted operating income" as another measure, not non-GAAP operating income. Looks beyond gaps inside a series (late starts, early stops, thin or absent segments, missing years, guidance that stopped), decides shortfalls with document evidence, and reads a recent release for KPIs the catalog lacks. Edits nothing.

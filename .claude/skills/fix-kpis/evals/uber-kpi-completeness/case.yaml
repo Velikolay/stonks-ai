@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: uber-kpi-completeness
+expected_outcome: |
+  Runs the completeness pass for Uber (company 6): diagnostic 19 and the KPI grid. Finds that revenue by segment (Mobility, Delivery, Freight) stops in 2024 Q4 while the releases' "Revenue" tables print those segment rows through 2026, and that the "Segment Operating Income" tables from 2025 print each segment's operating income that operating_income lacks; proposes mappings with each segment's axis and member. Keeps the "Adjusted Net Revenue" segment rows off GAAP revenue. Decides other shortfalls with document evidence and reads a recent release for KPIs the catalog lacks. Edits nothing.

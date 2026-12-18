@@ -262,10 +262,10 @@ prints it in a table that no mapping reads:
 Then look at series, not documents: run `fix-kpis`'s completeness pass
 (`make diagnose COMPANY_IDS=<id> FILES=19` and `make kpi-grid COMPANY_ID=<id>`) and
 work it to its end. `17` lists a gap only between a series' first and
-last quarter. The Walmart review of December 2026 found most of its gaps
-outside that span, where only a reader looking at the charts saw them:
-late starts, early stops, a segment thinner than its siblings or absent,
-years missing beside four quarters. For each, ask whether the company
+last quarter, and most gaps lie outside that span, where only a reader
+looking at the charts sees them: late starts, early stops, a segment
+thinner than its siblings or absent, years missing beside four
+quarters. For each, ask whether the company
 printed the figure (open the release) before calling it a gap. A KPI
 disclosed once a year is not one. A gap the company never filled is
 recorded as a dismissed `gap` issue, as that pass says.
@@ -275,9 +275,9 @@ slots the KPI lacks" lists them:
 
 - **A `part` in a quarter a segment's series lacks** (the section lists
   each segment current then that lacks it, in `lacking`) is a figure the
-  document states for one of them, so that series should hold it. Walmart
-  lost 161 segment eCommerce bullets this way, and most of its Sam's Club
-  membership growth. A pattern of them is an extractor fix
+  document states for one of them, so that series should hold it (Walmart
+  lost 161 segment eCommerce bullets this way). A pattern of them is an
+  extractor fix
   (`improve-kpi-extraction`); a few that no rule reaches are manual facts.
 - **An `another kpi`** may be a measure the catalog lacks.
 - **An `other basis`** belongs on the twin key, whose series is the one
