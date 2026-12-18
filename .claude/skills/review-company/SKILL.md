@@ -61,7 +61,7 @@ fixing anything:
 | `00`: an open issue a reader reported, by its `area` (below) | `fix-statements` for `statement`, `fix-segments` for `segment`, `fix-kpis` for `kpi` |
 | `01`–`12`: coverage, unmapped concepts, duplicates, gaps, rollups, orphans, signs, quarters vs 10-K, conflicts, unlinked series, anomalies, Balance Sheet | `fix-statements` |
 | `13`–`16`, and chart-audit's axes that do not add up and its breaks | `fix-segments` |
-| `17`, KPI tables and mappings | `fix-kpis` |
+| `17`, KPI tables and mappings; `19`, KPI completeness (series that start late or stop early, segments, years and guidance a KPI lacks, prints nothing reads) | `fix-kpis` |
 | `18`: override rows that match nothing | `fix-statements` for concept rows, fact overrides and rewrites; `fix-segments` for dimension rows |
 | Proposed KPI rows to review (`raw.kpi_prose_facts` with no decision) | `review-kpi-proposals` |
 | Extraction precision or recall, `make kpi-eval` | `improve-kpi-extraction` |
@@ -138,7 +138,8 @@ company you have not explained. Explain each remaining rollup,
 sign-flip, conflicting-fact, value-anomaly, and remainder row as a
 source-data artifact. Segments get their own pass once the rest holds (the
 `fix-segments` skill). For KPIs, the `fix-kpis` skill has its own stop
-condition.
+condition, which includes its completeness pass (`19`): a KPI page with
+no wrong value can still be missing half its quarters.
 
 The stop condition is re-checked after every fix, for every company the fix
 could touch, not only the period that prompted it. A user asking about one

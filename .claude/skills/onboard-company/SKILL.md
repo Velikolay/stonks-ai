@@ -134,6 +134,14 @@ too, since those quarters can move by a cent or more.
    errors of a new kind through `improve-kpi-extraction`. Run
    `make review-backup DEST=<dir>` once the review is done: decisions live
    only in the database.
+6. Completeness: run `fix-kpis`'s completeness pass (`make diagnose
+   COMPANY_IDS=<id> FILES=19` and `make kpi-grid COMPANY_ID=<id>`) and read the latest
+   release and one release per era against the KPI page. Every series
+   short of the company's span, every segment a split KPI lacks, every
+   year missing beside four quarters and every guidance series that stops
+   is filled, or recorded as a dismissed `gap` issue naming the
+   documents. A new company is the cheapest time to find these, before
+   the owner has to.
 
 ## Checkpoints with the user
 

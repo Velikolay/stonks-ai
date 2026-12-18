@@ -8,7 +8,8 @@ Contents: [Tables that cannot be mapped](#tables-that-cannot-be-mapped) ·
 [Mappings that read the wrong row](#mappings-that-read-the-wrong-row) ·
 [Sources not stored](#sources-not-stored) ·
 [Wrong proposals found in review](#wrong-proposals-found-in-review) ·
-[Prints the statement figure outvotes](#prints-the-statement-figure-outvotes)
+[Prints the statement figure outvotes](#prints-the-statement-figure-outvotes) ·
+[Series short of the company span](#series-short-of-the-company-span-walmart-2026-12)
 
 ## Tables that cannot be mapped
 
@@ -173,3 +174,31 @@ table before treating it as a defect.
 | A quarter differs from the filing's own tag (Netflix's Q2 2010 operating cash flow, 62.0 against 60.3 million) | The 10-Q tags its quarter on a revised first quarter; the statements derive the six months less the first quarter as filed, and keep 60.3 as `restated_value` | None. The only such cash flow quarter in the 21 companies |
 | A calculated fourth quarter a little off the company's own print (Alphabet's Q4 2012 operating income, 3,432 against 3,394 in its release and its 2012 10-K's quarterly table; Amazon's Q4 2012 net income, 98 against 97; S&P Global's Q4 2013 net income, 172 against 171) | The year less nine months mixes a basis change (Alphabet's Motorola home business) or rounding; a calculated quarter gives way only where every print is more than 2% off | Left as is: three quarters, all before 2014. A rule that ranked the year's own 10-K table or release print above a calculated Q4 would fix them; recent years' calculated Q4s match the releases exactly, so it was not made |
 | An annual margin off every print by a point or more (Alphabet's FY2018 and FY2021-2023 operating margin, 19.24% beside 20%, 30.55% beside 30-32%) and Broadcom's Q2 FY2020 gross margin (55.54% beside 55%) | Not checked: the prints may be a segment's margin or a quarter's placed on the year | Open: read the documents behind those cells |
+
+## Series short of the company span (Walmart, 2026-12)
+
+Walmart's owner found these by reading the KPI page over three rounds
+([docs/wmt-kpi-review-2026-12.md](../../../../docs/wmt-kpi-review-2026-12.md)).
+`17` listed almost none of them, and `19` was written so that the next
+company's show up as rows. Before calling a shortfall "not printed", look
+for its cause here.
+
+| What the page showed | Cause | Fix | `19` section that shows it |
+| --- | --- | --- | --- |
+| Comp sales, ticket and transactions by segment from FY2023 only, with releases from FY2016 | The FY2016-2022 tables are all titled "Segment results"; only the corner cell names the segment, so the mapping's `path_pattern` missed them | Parser: the corner cell joins the title (`_with_corner`); mappings on `> u\.s\.$` | Cells under a series label left unread; KPI series short of the company span (`missing_before`) |
+| Non-GAAP operating income in 7 quarters of 52, missing the last 3 | An `ignore` row kept out every "adjusted operating income" row, and the reconciliation's "Consolidated" column was not mapped | Mappings with `column_pattern` | KPI series short (`missing_inside`, `missing_after`) |
+| Segment non-GAAP operating income in one quarter | The reconciliation's segment columns were not mapped | One mapping per segment column | Cells under a series label left unread; Segments a split KPI lacks |
+| Segment gross profit and operating expenses: two points | The segment tables beside the consolidated rows were not mapped | Mappings by path | Cells under a series label left unread |
+| Company operating expenses: one point | The release income statement row was not mapped | Mapping | Table rows naming a KPI in quarters it lacks |
+| Gross margin to FY2012 only (found by `19`, after the review) | The MD&A row "Gross profit margin as a percentage of net sales" is not mapped | Mapping | Table rows naming a KPI in quarters it lacks |
+| Average ticket missing for one quarter | The cell printed the word "flat" | Parser: "flat" and "—%" read 0 | KPI series short (`missing_inside`) |
+| Segment eCommerce and membership growth with holes | The segment's bullets were filed on the company and rejected as `part`: a PDF lost the heading, a deck the slide title, a call named the segment once | Extractor rules (heading between table and bullets, slide titles, the look-back), measured on `dev` | Rejected facts in slots the KPI lacks (`part`); KPI series short (`segment_has_not_this`) |
+| Segment operating income in 12 quarters of 70 | The KPI pipeline read segments from prose only; the statements had every quarter | The published `segment_lines` frame | KPI series short (`company_has_not_this`) |
+| Revenue growth with no years; yearly operating expenses one point | A rate's year is never derived, and the income statement's "Percent Change" column was undated | Parser dates the change column; mapping | Years missing beside four quarters |
+| Capex guidance stopping after FY2022 | From FY2023 Walmart guides capex as a share of net sales, which the dollar key cannot hold | Owner decision: `capex_percent_of_net_sales` | Guidance that stopped |
+| Advertising growth thin for Walmart U.S. and Sam's Club; membership fee growth for Sam's Club alone | Segment figures in prose under names the checks did not tie to the segment ("Walmart Connect"), deck figures filed on the company, or not printed | Extractor fixes, a manual fact; the rest open as issues 110 and 112, or explained | Segments a split KPI lacks; KPI series short (`segment_has_not_this`) |
+
+Not every row is a defect. Walmart stated company eCommerce growth not at
+all in FY2018-FY2023, only its segments'. It guides the full-year tax rate
+only from FY2023, and has guided adjusted EPS only since FY2020. Each of
+these is a dismissed `gap` issue, so the next run does not search again.
