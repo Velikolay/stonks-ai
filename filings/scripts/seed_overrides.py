@@ -54,10 +54,11 @@ from typing import (
     Optional,
     Sequence,
     Set,
+    cast,
 )
 
 from dotenv import load_dotenv
-from sqlalchemy import MetaData, Table, select
+from sqlalchemy import Delete, MetaData, Table, select
 from sqlalchemy import text as sa_text
 from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
 
@@ -901,7 +902,11 @@ def validate(
                 same = isinstance(first, Line) and first.file == getattr(
                     row["_row"], "file", None
                 )
-                shown = f"row {int(first)}" if same else _where({"_row": first}, label)
+                shown = (
+                    f"row {int(cast(int, first))}"
+                    if same
+                    else _where({"_row": first}, label)
+                )
                 errors.append(f"{where}: repeats the key of {shown}: {key}")
             else:
                 seen[key] = row["_row"]
@@ -914,12 +919,12 @@ def validate(
         for row in parsed.get("kpi_definitions", ()):
             # A KPI is bound to a line the statements publish, by the
             # statement and label that line is shown under.
-            statement, shown = row.get("statement"), row.get("statement_label")
-            if statement is not None and line_key(statement, shown) is None:
+            statement, bound = row.get("statement"), row.get("statement_label")
+            if statement is not None and line_key(statement, bound) is None:
                 lines = "; ".join(f"{v.statement} / {v.label}" for v in LINES.values())
                 errors.append(
                     f"{_where(row, KPI_DEFINITIONS_CSV)}: the "
-                    f"statements publish no line {shown!r} on {statement!r}. "
+                    f"statements publish no line {bound!r} on {statement!r}. "
                     f"They publish: {lines} (filings/refresh/published.py)"
                 )
         for name in ("kpi_mappings", "kpi_manual_facts") if check_kpis else ():
@@ -1095,7 +1100,7 @@ async def _sync_concept(
         )
 
 
-def _delete(table: Table, scope: Optional[list]):
+def _delete(table: Table, scope: Optional[list]) -> Delete:
     """Delete the whole table, or only ``scope``'s companies' rows."""
     if scope is None:
         return table.delete()
@@ -1366,7 +1371,7 @@ async def _ensure_loads(conn: AsyncConnection, metadata: MetaData) -> Table:
     reflected = await conn.run_sync(
         lambda sync_conn: reflect(sync_conn, metadata, only=[LOADS_TABLE])
     )
-    return reflected[LOADS_TABLE]
+    return cast(Table, reflected[LOADS_TABLE])
 
 
 async def _recorded_hashes(conn: AsyncConnection, loads: Table) -> Dict[tuple, str]:
@@ -1442,7 +1447,7 @@ async def _kpis_off_catalog(conn: AsyncConnection) -> List[str]:
     the database stands inside the load: a load of the global catalog
     reads no company's files, so it checks their loaded rows."""
     definitions = qualified("kpi_definitions")
-    found = []
+    found: List[str] = []
     for table_name in ("kpi_mappings", "kpi_manual_facts"):
         result = await conn.execute(
             sa_text(
