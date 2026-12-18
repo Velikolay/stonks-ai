@@ -425,7 +425,43 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             sections.pop()
     if title != grid.title:
         out = [replace(c, table_title=title) for c in out]
-    return out
+    return _common_size(out)
+
+
+def _common_size(cells: list[TableCell]) -> list[TableCell]:
+    """A column whose first figure prints "100%" and whose other figures are
+    percentages or print no unit holds percentages of that first line.
+
+    A common-size statement prints "%" on its first and last rows only:
+    NVIDIA's 10-Q "Results of Operations" reads "Revenue 100.0%", then
+    "Total operating expenses 34.7" and "Net income (loss) 6.9%", and the
+    34.7 was read as an amount.
+    """
+    columns: dict[int, list[TableCell]] = {}
+    for cell in cells:
+        if cell.value is not None:
+            columns.setdefault(cell.column_index, []).append(cell)
+    shares = set()
+    for j, column in columns.items():
+        column.sort(key=lambda c: c.row_index)
+        first = column[0]
+        if (
+            first.unit == "percent"
+            and first.value == 100
+            and any(c.unit == "unknown" for c in column)
+            and all(c.unit in ("percent", "unknown") for c in column)
+        ):
+            shares.add(j)
+    if not shares:
+        return cells
+    return [
+        (
+            replace(c, unit="percent", scale=Decimal(1), currency=None)
+            if c.column_index in shares and c.unit == "unknown" and c.value is not None
+            else c
+        )
+        for c in cells
+    ]
 
 
 def _parse(grid: Grid, i: int, j: int, text: str) -> Optional[Parsed]:

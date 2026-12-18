@@ -1673,7 +1673,7 @@ run lists the pinned companies the API does not know yet as skipped.
 | `16_chart_breaks.sql` | One period that looks wrong beside its neighbours: members covering a different share of the line than the periods around it, a member negative between positive periods, two members carrying the same values under two names, distinct members of one filing merged into one label |
 | `17_kpis.sql` | KPI quarters with no release, documents not extracted, unmapped row labels, mapped rows never placed in a period, gaps in quarterly, half-yearly and yearly KPI series, prints that disagree, anchors that do not tie to XBRL, flows whose quarters miss the year, one quarter off its neighbours, facts awaiting review, guidance with no result |
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
-| `19_kpi_coverage.sql` | KPI completeness: series short of the company's span (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads, a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
+| `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads, a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -1961,7 +1961,13 @@ was text. "~$1.11 billion" is a value, and "24% / 22%" (Microsoft's
 investor metrics: growth as reported, then in constant currency) is its
 first percentage. A column of "Two Fiscal Quarters Ended" is six months
 (Broadcom's half year), one headed "(As a percentage of net revenue)" holds
-percentages though its cells print no "%", a bare date under a title that
+percentages though its cells print no "%", and so does a column whose
+first figure prints "100%" and whose others print "%" or no unit at all,
+a common-size statement (NVIDIA's, Alphabet's, Meta's and Palantir's
+"Results of Operations" as a share of revenue: "Revenue 100.0%", "Total
+operating expenses 34.7", "Net income 6.9%"; `_common_size` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 27), whose 34.7
+had read as an amount, a bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
 or "(in billions)" scale a table. Outlook tables whose title names no
@@ -2073,8 +2079,18 @@ Each print of a slot ranks by its `source`: `statement`, then
 `company_facts` (the facts a 10-Q or 10-K tagged, EDGAR's company facts,
 document type `xbrl`), then `table` (a document's table cell), then
 `extracted` (prose), then `reprint` (a statement figure of a prior period,
-printed only as a later filing's comparative), so wherever the statement
-tables hold a figure as filed it is the value. Two exceptions: a calculated per-share quarter is no figure and
+printed only as a later filing's comparative, and a tagged fact of a
+period its filing did not report on), so wherever the statement
+tables hold a figure as filed it is the value. Walmart's FY2010
+second-quarter 10-Q tags FY2009's half year of operating cash flow at
+10,164 million, where FY2009's own release printed 9,983: as a
+`company_facts` print it ranked first, and FY2009's second quarter read
+6,459 instead of the 6,278 the first prints give. Such a tag is quoted
+"as reprinted in the 10-Q filed ...", and like a statement reprint it
+fills only a quarter or year the prints as filed leave empty, so it never
+joins them in a sum: Netflix's 2008 operating cash flow is the 284.0
+million its next 10-K reprinted, not 297.7 from two letters' quarters and
+two comparatives. Two exceptions: a calculated per-share quarter is no figure and
 is not used (a Q4 the year's 10-K tagged is reported, and is), and a calculated quarter that every document print of the slot
 contradicts (none within 2%) ranks after the tables, since a fourth quarter
 as a restated year less nine months filed on the old basis is wrong

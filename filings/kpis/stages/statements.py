@@ -66,14 +66,25 @@ SOURCE_RANK = {
 }
 #: How a reprint's quote names the later filing that printed it.
 REPRINTED = ", as reprinted in the "
+#: The sources a reprint can come from: a statement figure, or a fact a
+#: filing tagged for a period it did not report on.
+REPRINT_SOURCES = frozenset({"statement", "company_facts"})
 
 
 def is_reprint() -> pl.Expr:
-    """A row of ``kpi_facts_normalized`` is a statement reprint (or a ratio
-    of one): a figure of a period before the first filing."""
+    """A row of ``kpi_facts_normalized`` is a reprint: a statement figure of
+    a period before the first filing (or a ratio of one), or a fact a
+    filing tagged for a period it did not report on, its comparative
+    (.normalized)."""
+    quote = pl.col("source_quote")
     return (
-        (pl.col("source") == "statement")
-        & pl.col("source_quote").str.contains(REPRINTED, literal=True)
+        quote.str.contains(REPRINTED, literal=True)
+        & (
+            pl.col("source").is_in(list(REPRINT_SOURCES))
+            # A quarter or year calculated from a reprint quotes it so
+            # (.periods).
+            | quote.str.starts_with("= ")
+        )
     ).fill_null(False)
 
 

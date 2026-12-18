@@ -40,6 +40,7 @@ check each part.
 
 from __future__ import annotations
 
+import re
 from collections import defaultdict
 from decimal import Decimal
 from itertools import combinations
@@ -51,11 +52,15 @@ from filings.core.ids import positive_hash
 from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.schemas import HALF_YEARLY_KPIS, QUARTERLY_KPIS, YEARLY_KPIS, Table
-from filings.kpis.stages.statements import is_reprint
+from filings.kpis.stages.statements import REPRINT_SOURCES, REPRINTED, is_reprint
 
 SERIES = ("kpi", "axis", "member")
 
 _SPAN_NAME = {3: "Q", 6: "6M", 9: "9M", 12: "FY"}
+
+
+#: The words a reprint's quote names its filing with, to its next separator.
+_REPRINTED_IN = re.compile(re.escape(REPRINTED) + r"[^|]*?filed \d{4}-\d{2}-\d{2}")
 
 
 def _printed(data: CompanyData) -> pl.DataFrame:
@@ -112,7 +117,15 @@ def _describe(row: dict[str, Any]) -> str:
     else:
         span = _SPAN_NAME.get(months, f"{months}M")
         period = f"{span} Q{quarter} {year}"
-    return f"{period} = {_plain(row['value'])} ({row['source_url']})"
+    described = f"{period} = {_plain(row['value'])} ({row['source_url']})"
+    # A reprint says so in the calculation too, which keeps a quarter derived
+    # from it out of the years as filed (run_yearly): Visa's fiscal 2017
+    # third quarter is the nine months its fiscal 2018 10-Q reprinted less
+    # the half year.
+    reprinted = _REPRINTED_IN.search(row.get("source_quote") or "")
+    if reprinted and row.get("source") in REPRINT_SOURCES:
+        described += reprinted.group(0)
+    return described
 
 
 def _output(

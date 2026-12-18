@@ -16,16 +16,22 @@
 -- is looked for in its own years only, in every section.
 -- Procedure: the fix-kpis skill, "Completeness pass".
 
-\echo '--- KPI series short of the company span ---'
+\echo '--- KPI series short of their span ---'
 -- One row per quarterly series that is short anywhere: quarters missing
--- inside it, quarters after its last one up to the company's latest KPI
--- quarter, quarters before its first one back to the earliest quarter any
--- KPI series of the company holds, and quarters the KPI has for the company
--- or for a sibling segment (same KPI and axis) where this series has none.
+-- inside it, quarters after its last one up to the end of its window,
+-- quarters before its first one back to the window's start, and quarters
+-- in the window the KPI has for the company or for a sibling segment (same
+-- KPI and axis) where this series has none. A company series' window is
+-- the company's: the earliest and latest quarter any company series holds.
+-- A segment's is its own: the quarters any KPI holds for that member, so a
+-- segment is not short of the years before it was reported (Microsoft's
+-- fiscal 2016 segments beside releases back to 2003), and a later
+-- presentation's segment is not short of an earlier one's quarters.
 -- Walmart's comparable sales by segment started in FY2023 with releases
--- back to FY2003, its non-GAAP operating income stopped three quarters
--- early, and its segment operating income held 12 of 70 quarters beside a
--- company series with all of them: all three are rows here.
+-- back to FY2003 and segment sales beside them, its non-GAAP operating
+-- income stopped three quarters early, and its segment operating income
+-- held 12 of 70 quarters beside a company series with all of them: all
+-- three are rows here.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py): its filter outside the query
@@ -39,9 +45,29 @@ q AS MATERIALIZED (
     WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
 ),
 -- The company's latest KPI quarter, and the earliest: how far back its
--- documents give KPIs at all (Walmart's releases, to FY2003).
+-- documents give KPIs at all (Walmart's releases, to FY2003). Company
+-- series only, so a segment series never stretches it; a company with
+-- segment series alone takes theirs.
 span AS (
-    SELECT company_id, MIN(n) AS first_q, MAX(n) AS last_q FROM q GROUP BY company_id
+    SELECT company_id,
+           coalesce(MIN(n) FILTER (WHERE member = ''), MIN(n)) AS first_q,
+           coalesce(MAX(n) FILTER (WHERE member = ''), MAX(n)) AS last_q
+    FROM q GROUP BY company_id
+),
+-- A segment's own window: the quarters any KPI holds for its member.
+member_span AS (
+    SELECT company_id, axis, member, MIN(n) AS first_q, MAX(n) AS last_q
+    FROM q WHERE member <> ''
+    GROUP BY company_id, axis, member
+),
+windows AS MATERIALIZED (
+    SELECT s.company_id, s.kpi, s.axis, s.member,
+           coalesce(m.first_q, p.first_q) AS first_q,
+           coalesce(m.last_q, p.last_q) AS last_q
+    FROM (SELECT DISTINCT company_id, kpi, axis, member FROM q) s
+    JOIN span p ON p.company_id = s.company_id
+    LEFT JOIN member_span m
+      ON m.company_id = s.company_id AND m.axis = s.axis AND m.member = s.member
 ),
 series AS (
     SELECT company_id, kpi, axis, member,
@@ -50,15 +76,20 @@ series AS (
     FROM q
     GROUP BY company_id, kpi, axis, member
 ),
--- Quarters another series of the same KPI has and this one lacks.
+-- Quarters in its window another series of the same KPI has and this
+-- one lacks.
 elsewhere AS (
     SELECT s.company_id, s.kpi, s.axis, s.member,
            COUNT(DISTINCT o.n) FILTER (WHERE o.member = '') AS company_has,
            COUNT(DISTINCT o.n) FILTER (WHERE o.member <> '' AND o.axis = s.axis) AS segment_has
     FROM series s
+    JOIN windows w
+      ON w.company_id = s.company_id AND w.kpi = s.kpi
+     AND w.axis = s.axis AND w.member = s.member
     JOIN q o
       ON o.company_id = s.company_id AND o.kpi = s.kpi
      AND NOT (o.axis = s.axis AND o.member = s.member)
+     AND o.n BETWEEN w.first_q AND w.last_q
     WHERE NOT EXISTS (
         SELECT 1 FROM q x
         WHERE x.company_id = s.company_id AND x.kpi = s.kpi
@@ -73,7 +104,7 @@ explained AS (
       AND cause = 'not_a_defect' AND fiscal_year IS NULL
       AND coalesce(kind, 'actual') = 'actual'
 ),
--- The company's span clipped to the years the KPI stands for: the
+-- The series' window clipped to the years the KPI stands for: the
 -- company's definition, else the global one.
 measured AS (
     SELECT
@@ -87,7 +118,9 @@ measured AS (
         coalesce(e.company_has, 0) AS company_has_not_this,
         coalesce(e.segment_has, 0) AS segment_has_not_this
     FROM series s
-    JOIN span p ON p.company_id = s.company_id
+    JOIN windows p
+      ON p.company_id = s.company_id AND p.kpi = s.kpi
+     AND p.axis = s.axis AND p.member = s.member
     LEFT JOIN LATERAL (
         SELECT d.from_year, d.to_year
         FROM config.kpi_definitions d
@@ -401,7 +434,13 @@ LIMIT 200;
 -- already holds for that quarter, under any member, is a copy and is left
 -- out, and so is a cell an `ignore` mapping matches with every condition;
 -- a cell stands for a quarter or a year as in the section above. The label
--- is not the member: read the path to see whose cell it is.
+-- is not the member: read the path to see whose cell it is. A label that
+-- does not name the KPI (a segment's name, "Y/Y % Growth") is read from
+-- its table, so its cell is listed only in a table whose title or path
+-- names the KPI, or under a path (sections and title) the series reads
+-- that label under: the Mobility row of Uber's take rates is no revenue
+-- growth, nor the "Y/Y % Growth" of the ARPU block in Netflix's regional
+-- breakdown, whose revenue block the series reads.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
@@ -472,19 +511,37 @@ read AS MATERIALIZED (
     WHERE k.document_cell_id IS NOT NULL
       AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
 ),
-own AS MATERIALIZED (
+own_cells AS MATERIALIZED (
     SELECT DISTINCT r.company_id, r.kpi, r.axis, r.member,
-           btrim(c.row_label) AS row_label, c.unit, b.aggregation, b.from_year, b.to_year
+           btrim(c.row_label) AS row_label, c.unit,
+           c.row_path || ' > ' || coalesce(c.table_title, '') AS path
     FROM read r
     JOIN docs.document_cells c ON c.id = r.document_cell_id
+    WHERE r.source = 'table'
+),
+-- The KPI's words as in the sections above: its quote_pattern, else the
+-- global row's, else its label.
+own AS MATERIALIZED (
+    SELECT o.company_id, o.kpi, o.axis, o.member, o.row_label, o.unit,
+           b.aggregation, b.from_year, b.to_year, b.words,
+           o.row_label ~* b.words AS label_names_kpi
+    FROM (SELECT DISTINCT company_id, kpi, axis, member, row_label, unit FROM own_cells) o
     LEFT JOIN LATERAL (
-        SELECT d.aggregation, d.from_year, d.to_year
+        SELECT d.aggregation, d.from_year, d.to_year,
+               regexp_replace(
+                   regexp_replace(
+                       coalesce(nullif(d.quote_pattern, ''), nullif(g.quote_pattern, ''),
+                                regexp_replace(
+                                    regexp_replace(d.label, '\s*\(.*\)\s*$', ''),
+                                    '([.^$*+?()\[\]{}|\\])', '\\\1', 'g')),
+                       '\\b', '\\y', 'g'),
+                   ',[0-9]{3,}\}', ',255}', 'g') AS words
         FROM config.kpi_definitions d
-        WHERE d.kpi = r.kpi AND d.company_id IN (0, r.company_id)
+        LEFT JOIN config.kpi_definitions g ON g.company_id = 0 AND g.kpi = d.kpi
+        WHERE d.kpi = o.kpi AND d.company_id IN (0, o.company_id)
         ORDER BY d.company_id DESC
         LIMIT 1
     ) b ON true
-    WHERE r.source = 'table'
 ),
 -- The cells to place, picked by label first: placing every cell of every
 -- company before the label filter took minutes.
@@ -585,6 +642,14 @@ JOIN unread u
 WHERE u.id NOT IN (SELECT id FROM ignored)
   AND (o.aggregation = 'stock' OR NOT u.balance)
   AND u.n / 4 BETWEEN coalesce(o.from_year, 0) AND coalesce(o.to_year, 9999)
+  AND (o.label_names_kpi
+       OR u.path ~* o.words
+       OR EXISTS (
+            SELECT 1 FROM own_cells t
+            WHERE t.company_id = o.company_id AND t.kpi = o.kpi AND t.axis = o.axis
+              AND t.member = o.member AND t.row_label = o.row_label
+              AND t.path = u.path
+       ))
   AND NOT EXISTS (
         SELECT 1 FROM held k
         WHERE k.company_id = o.company_id AND k.kpi = o.kpi AND k.axis = o.axis
