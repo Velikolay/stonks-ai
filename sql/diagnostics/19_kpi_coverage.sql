@@ -9,31 +9,39 @@
 -- explained series is recorded once, as a `gap` issue on its KPI, axis and
 -- member with no period, dismissed with cause `not_a_defect` and the
 -- documents in its resolution: every series section below then leaves that
--- series out, and `00` keeps the reason. Reopen the issue to see it again.
+-- series out. `00` lists open issues only, so read the reasons with
+-- `GET /admin/issues/?ticker=<T>&status=dismissed&area=kpi`, and reopen an
+-- issue to see its series here again. A KPI bounded by from_year and
+-- to_year (Netflix's subscribers to 2011, its paid memberships from then)
+-- is looked for in its own years only, in every section.
 -- Procedure: the fix-kpis skill, "Completeness pass".
 
 \echo '--- KPI series short of the company span ---'
 -- One row per quarterly series that is short anywhere: quarters missing
 -- inside it, quarters after its last one up to the company's latest KPI
 -- quarter, quarters before its first one back to the earliest quarter any
--- KPI series of the company holds, and quarters the KPI has for the company or for a sibling
--- segment (same KPI and axis) where this series has none. Walmart's
--- comparable sales by segment started in FY2023 with releases back to
--- FY2003, its non-GAAP operating income stopped three quarters early, and
--- its segment operating income held 12 of 70 quarters beside a company
--- series with all of them: all three are rows here.
-WITH q AS (
+-- KPI series of the company holds, and quarters the KPI has for the company
+-- or for a sibling segment (same KPI and axis) where this series has none.
+-- Walmart's comparable sales by segment started in FY2023 with releases
+-- back to FY2003, its non-GAAP operating income stopped three quarters
+-- early, and its segment operating income held 12 of 70 quarters beside a
+-- company series with all of them: all three are rows here.
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py): its filter outside the query
+    -- never reaches a materialized CTE. NULL under plain psql: every company.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+q AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, source,
            fiscal_year * 4 + fiscal_quarter - 1 AS n
-    FROM derived.quarterly_kpis
+    FROM derived.quarterly_kpis, scope
+    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
 ),
-latest AS (
-    SELECT company_id, MAX(n) AS last_q FROM q GROUP BY company_id
-),
--- The earliest quarter any KPI series of the company holds: how far back
--- its documents give KPIs at all (Walmart's releases, to FY2003).
-earliest AS (
-    SELECT company_id, MIN(n) AS first_q FROM q GROUP BY company_id
+-- The company's latest KPI quarter, and the earliest: how far back its
+-- documents give KPIs at all (Walmart's releases, to FY2003).
+span AS (
+    SELECT company_id, MIN(n) AS first_q, MAX(n) AS last_q FROM q GROUP BY company_id
 ),
 series AS (
     SELECT company_id, kpi, axis, member,
@@ -65,18 +73,28 @@ explained AS (
       AND cause = 'not_a_defect' AND fiscal_year IS NULL
       AND coalesce(kind, 'actual') = 'actual'
 ),
+-- The company's span clipped to the years the KPI stands for: the
+-- company's definition, else the global one.
 measured AS (
     SELECT
         s.company_id, s.kpi, s.axis, s.member, s.sources,
         s.first_q, s.last_q, s.quarters,
         s.last_q - s.first_q + 1 - s.quarters AS missing_inside,
-        l.last_q - s.last_q AS missing_after,
-        s.first_q - r.first_q AS missing_before,
+        greatest(0, least(p.last_q, coalesce(b.to_year * 4 + 3, p.last_q)) - s.last_q)
+            AS missing_after,
+        greatest(0, s.first_q - greatest(p.first_q, coalesce(b.from_year * 4, p.first_q)))
+            AS missing_before,
         coalesce(e.company_has, 0) AS company_has_not_this,
         coalesce(e.segment_has, 0) AS segment_has_not_this
     FROM series s
-    JOIN latest l ON l.company_id = s.company_id
-    JOIN earliest r ON r.company_id = s.company_id
+    JOIN span p ON p.company_id = s.company_id
+    LEFT JOIN LATERAL (
+        SELECT d.from_year, d.to_year
+        FROM config.kpi_definitions d
+        WHERE d.kpi = s.kpi AND d.company_id IN (0, s.company_id)
+        ORDER BY d.company_id DESC
+        LIMIT 1
+    ) b ON true
     LEFT JOIN elsewhere e
       ON e.company_id = s.company_id AND e.kpi = s.kpi
      AND e.axis = s.axis AND e.member = s.member
@@ -108,37 +126,86 @@ ORDER BY company_id,
 LIMIT 200;
 
 \echo '--- Table rows naming a KPI in periods it lacks ---'
--- Row labels no mapping reads that the KPI's own quote_pattern names, with
--- cells in fiscal quarters the company's series of that KPI lacks: a table
--- prints the KPI and nothing reads it. Walmart's MD&A prints "Gross profit
--- margin as a percentage of net sales" in 44 quarters gross_margin lacks.
--- The unit must fit the KPI's (percent cells for a percent KPI, currency for
--- usd). A label for another measure that the words happen to fit (Walmart's
--- ROI "Adjusted operating income", which adds back depreciation and rent)
--- is explained by an `ignore` mapping. A cell's period end is placed on the
--- fiscal quarter a filing of the company closed within a week of it. A
--- three-month figure, a balance or a column with no span stands for that
--- quarter, and twelve months closing a fiscal year for the year (checked
--- against yearly_kpis); a trailing twelve months (Walmart's ROI
--- numerator) or a year to date stands for neither. A KPI bounded by
--- from_year and to_year (Netflix's subscribers to 2011, its paid
--- memberships from then) is looked for in its own years only.
+-- Table cells nothing read whose row label the KPI's own quote_pattern
+-- names, in fiscal quarters or years the company's series of that KPI
+-- lacks: a table prints the KPI and nothing reads it. Walmart's MD&A prints
+-- "Gross profit margin as a percentage of net sales" in 44 quarters
+-- gross_margin lacks. The unit must fit the KPI's (percent cells for a
+-- percent KPI, currency for usd). A cell is read when the KPI tables hold
+-- it, and taken out when an `ignore` mapping matches it with every
+-- condition (row, path, document type, column, column kind, period
+-- bounds): a label one mapping reads in some tables or years is listed for
+-- the others. A label for another measure that the words happen to fit
+-- (Walmart's ROI "Adjusted operating income", which adds back depreciation
+-- and rent) is explained by an `ignore` mapping. A three-month figure, a
+-- balance or a column with no span stands for its quarter, and twelve
+-- months closing a fiscal year for the year (checked against yearly_kpis);
+-- a trailing twelve months (Walmart's ROI numerator) or a year to date
+-- stands for neither. Labels a table series of the same KPI reads are the
+-- next section's.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
-    -- (filings/refresh/parity/diagnose.py): its filter outside the query
-    -- never reaches a materialized CTE. NULL under plain psql: every company.
+    -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
     SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
 ),
--- Every day within a week of a period end a filing of the company closed,
--- with that fiscal quarter: a cell joins on its date, not on a range.
-calendar AS MATERIALIZED (
-    SELECT DISTINCT company_id, day::date AS day,
-           fiscal_year * 4 + fiscal_quarter - 1 AS n
-    FROM core.filings, scope,
-         generate_series(fiscal_period_end - 7, fiscal_period_end + 7, INTERVAL '1 day') AS day
-    WHERE form_type IN ('10-K', '10-Q', '20-F') AND NOT is_shell
+-- The fiscal quarter each day closes, as the KPI stage places a column
+-- (FiscalCalendar in filings/fiscal_periods.py): a period end a 10-K, 10-Q
+-- or 20-F of the company declared, within a week; else a whole number of
+-- quarters before a year end, within 30 days, where the year ends before
+-- the first annual report are the earliest one shifted by whole years, up
+-- to twelve. So a 20-F filer's 6-K quarters (TSMC, ASML) and the releases
+-- before the first XBRL filing (Walmart's, to FY2003) are placed too.
+known AS (
+    SELECT DISTINCT ON (company_id, fiscal_year, fiscal_quarter)
+           company_id, fiscal_year, fiscal_quarter, fiscal_period_end AS period_end
+    FROM core.filings, scope
+    WHERE form_type IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A')
+      AND NOT is_shell
       AND fiscal_quarter BETWEEN 1 AND 4
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    ORDER BY company_id, fiscal_year, fiscal_quarter, fiscal_period_end, id
+),
+year_ends AS (
+    SELECT company_id, fiscal_year, period_end FROM known WHERE fiscal_quarter = 4
+    UNION
+    SELECT e.company_id, e.fiscal_year - k, (e.period_end - make_interval(years => k))::date
+    FROM (
+        SELECT DISTINCT ON (company_id) company_id, fiscal_year, period_end
+        FROM known WHERE fiscal_quarter = 4
+        ORDER BY company_id, period_end
+    ) e, generate_series(1, 12) AS k
+),
+-- A month's last day maps to the earlier month's last day, as in
+-- _months_before: Walmart's January 31 year end closes October 31.
+estimated AS (
+    SELECT y.company_id, y.fiscal_year, q AS fiscal_quarter,
+           CASE WHEN y.period_end + 1 = date_trunc('month', y.period_end + 1)::date
+                THEN (date_trunc('month', y.period_end::timestamp
+                                          - make_interval(months => 3 * (4 - q)))
+                      + INTERVAL '1 month - 1 day')::date
+                ELSE (y.period_end - make_interval(months => 3 * (4 - q)))::date
+           END AS period_end
+    FROM year_ends y, generate_series(1, 4) AS q
+),
+quarter_ends AS (
+    SELECT company_id, fiscal_year * 4 + fiscal_quarter - 1 AS n, period_end, 7 AS days
+    FROM known
+    UNION ALL
+    SELECT e.company_id, e.fiscal_year * 4 + e.fiscal_quarter - 1, e.period_end, 30
+    FROM estimated e
+    WHERE NOT EXISTS (
+        SELECT 1 FROM known k
+        WHERE k.company_id = e.company_id AND k.fiscal_year = e.fiscal_year
+          AND k.fiscal_quarter = e.fiscal_quarter
+    )
+),
+-- Every such day with its quarter, so a cell joins on its date, not on a
+-- range; a declared period end wins over an estimate.
+calendar AS MATERIALIZED (
+    SELECT DISTINCT ON (company_id, day) company_id, day::date AS day, n
+    FROM quarter_ends,
+         generate_series(period_end - days, period_end + days, INTERVAL '1 day') AS day
+    ORDER BY company_id, day, days, n
 ),
 -- One row per label and document first, as in 17's unmapped labels.
 printed AS (
@@ -158,19 +225,6 @@ labels AS MATERIALIZED (
     GROUP BY company_id, row_label, unit
     HAVING COUNT(*) >= 2
 ),
--- As in 17: patterns are Python's, \b is \y here, and each pattern is
--- compiled once against every label (OFFSET 0 keeps the lateral).
-mapped AS MATERIALIZED (
-    SELECT DISTINCT l.company_id, l.row_label
-    FROM config.kpi_mappings m
-    CROSS JOIN LATERAL (
-        SELECT l.company_id, l.row_label
-        FROM labels l
-        WHERE (l.company_id = m.company_id OR m.company_id = 0)
-          AND l.row_label ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
-        OFFSET 0
-    ) l
-),
 -- The company's definition, else the global one.
 definitions AS MATERIALIZED (
     SELECT DISTINCT ON (c.company_id, d.kpi)
@@ -179,7 +233,9 @@ definitions AS MATERIALIZED (
     JOIN config.kpi_definitions d ON d.company_id IN (0, c.company_id)
     ORDER BY c.company_id, d.kpi, d.company_id DESC
 ),
--- A quote_pattern may repeat up to 700 times (.{0,700}); Postgres allows
+-- As in 17: patterns are Python's, \b is \y here, and each pattern is
+-- compiled once against every label (OFFSET 0 keeps the lateral). A
+-- quote_pattern may repeat up to 700 times (.{0,700}); Postgres allows
 -- 255, and a label is at most 120 characters, so the bound is capped.
 named AS MATERIALIZED (
     SELECT l.company_id, l.row_label, l.unit, l.documents, d.kpi,
@@ -202,15 +258,27 @@ named AS MATERIALIZED (
               ELSE l.unit NOT IN ('percent', 'currency', 'per_share')
           END
 ),
-unread AS MATERIALIZED (
+-- What the KPI tables read, and the labels each table series reads.
+read AS MATERIALIZED (
+    SELECT k.company_id, k.kpi, k.source, k.document_cell_id
+    FROM derived.kpi_facts_normalized k, scope
+    WHERE k.document_cell_id IS NOT NULL
+      AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
+),
+own AS MATERIALIZED (
+    SELECT DISTINCT r.company_id, r.kpi, btrim(c.row_label) AS row_label
+    FROM read r JOIN docs.document_cells c ON c.id = r.document_cell_id
+    WHERE r.source = 'table'
+),
+candidates AS MATERIALIZED (
     SELECT n.* FROM named n
-    WHERE NOT EXISTS (
-        SELECT 1 FROM mapped x
-        WHERE x.company_id = n.company_id AND x.row_label = n.row_label
+    WHERE (n.company_id, n.kpi, n.row_label) NOT IN (
+        SELECT company_id, kpi, row_label FROM own
     )
 ),
 cells AS MATERIALIZED (
-    SELECT f.company_id, btrim(f.row_label) AS row_label, f.unit, c.n, d.url,
+    SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, c.n,
+           d.url, d.document_type, f.column_kind, f.column_header, f.period_end,
            CASE WHEN f.period_months = 12 THEN 'year' ELSE 'quarter' END AS slot,
            f.row_path || ' > ' || coalesce(f.table_title, '') AS path
     FROM docs.document_cells f
@@ -219,20 +287,39 @@ cells AS MATERIALIZED (
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
       AND d.document_type <> 'xbrl'
+      -- A period that had not ended at publication is a forecast.
+      AND f.period_end <= d.published_date
       AND (coalesce(f.period_months, 0) IN (0, 3)
            OR (f.period_months = 12 AND c.n % 4 = 3))
       AND (f.company_id, btrim(f.row_label), f.unit) IN
-          (SELECT company_id, row_label, unit FROM unread)
+          (SELECT company_id, row_label, unit FROM candidates)
+      AND f.id NOT IN (SELECT document_cell_id FROM read)
 ),
--- The quarters and years each series holds, once; a year sits on its
--- fourth quarter's index.
+ignored AS MATERIALIZED (
+    SELECT DISTINCT c.id
+    FROM cells c
+    JOIN config.kpi_mappings m
+      ON m.kpi = 'ignore' AND m.company_id IN (0, c.company_id)
+     AND m.column_kind = c.column_kind
+    WHERE c.row_label ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
+      AND (m.path_pattern IS NULL
+           OR c.path ~* regexp_replace(m.path_pattern, '\\b', '\\y', 'g'))
+      AND (m.document_type IS NULL OR m.document_type = c.document_type)
+      AND (m.column_pattern IS NULL
+           OR coalesce(c.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
+      AND (m.from_period IS NULL OR c.period_end >= m.from_period)
+      AND (m.to_period IS NULL OR c.period_end <= m.to_period)
+),
+-- The quarters and years each company series holds, once; a year sits on
+-- its fourth quarter's index.
 held AS MATERIALIZED (
-    SELECT company_id, kpi, axis, member, value, 'quarter' AS slot,
-           fiscal_year * 4 + fiscal_quarter - 1 AS n
-    FROM derived.quarterly_kpis
+    SELECT company_id, kpi, 'quarter' AS slot, fiscal_year * 4 + fiscal_quarter - 1 AS n
+    FROM derived.quarterly_kpis, scope
+    WHERE member = '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     UNION ALL
-    SELECT company_id, kpi, axis, member, value, 'year', fiscal_year * 4 + 3
-    FROM derived.yearly_kpis
+    SELECT company_id, kpi, 'year', fiscal_year * 4 + 3
+    FROM derived.yearly_kpis, scope
+    WHERE member = '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 )
 SELECT
     n.company_id,
@@ -245,14 +332,13 @@ SELECT
     MAX(c.n) / 4 || ' Q' || (MAX(c.n) % 4 + 1) AS last_lacking,
     MIN(c.path) AS sample_path,
     MAX(c.url) AS sample_url
-FROM unread n
+FROM candidates n
 JOIN cells c
   ON c.company_id = n.company_id AND c.row_label = n.row_label AND c.unit = n.unit
 -- NOT IN on a materialized set is one hashed lookup; the planner, which
 -- reckons a handful of cells here, ran NOT EXISTS as a nested loop.
-WHERE (n.company_id, n.kpi, c.slot, c.n) NOT IN (
-        SELECT company_id, kpi, slot, n FROM held WHERE member = ''
-    )
+WHERE (n.company_id, n.kpi, c.slot, c.n) NOT IN (SELECT company_id, kpi, slot, n FROM held)
+  AND c.id NOT IN (SELECT id FROM ignored)
   AND c.n / 4 BETWEEN coalesce(n.from_year, 0) AND coalesce(n.to_year, 9999)
 GROUP BY n.company_id, n.kpi, n.row_label, n.documents
 ORDER BY n.company_id, COUNT(DISTINCT (c.slot, c.n)) DESC, n.kpi
@@ -261,43 +347,104 @@ LIMIT 200;
 \echo '--- Cells under a series label left unread in periods it lacks ---'
 -- A series read from tables takes its values from some row labels. The
 -- same label elsewhere (another table, another column, another document
--- type) whose cells no mapping read, in a quarter the series lacks, is
+-- type) whose cells nothing read, in a quarter the series lacks, is
 -- usually the same KPI under a path_pattern or column_pattern that left it
 -- out: Walmart's comparable sales in the FY2016-2022 "Segment results"
 -- tables, named only in their corner cell; its segment operating expenses
 -- and gross profit beside the consolidated rows; the segment columns of its
 -- adjusted operating income reconciliation. A cell whose value the KPI
 -- already holds for that quarter, under any member, is a copy and is left
--- out, and a cell stands for a quarter as in the section above. The label
+-- out, and so is a cell an `ignore` mapping matches with every condition;
+-- a cell stands for a quarter or a year as in the section above. The label
 -- is not the member: read the path to see whose cell it is.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
     SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
 ),
--- Every day within a week of a period end a filing of the company closed,
--- with that fiscal quarter: a cell joins on its date, not on a range.
-calendar AS MATERIALIZED (
-    SELECT DISTINCT company_id, day::date AS day,
-           fiscal_year * 4 + fiscal_quarter - 1 AS n
-    FROM core.filings, scope,
-         generate_series(fiscal_period_end - 7, fiscal_period_end + 7, INTERVAL '1 day') AS day
-    WHERE form_type IN ('10-K', '10-Q', '20-F') AND NOT is_shell
+-- The fiscal quarter each day closes, as the KPI stage places a column
+-- (FiscalCalendar in filings/fiscal_periods.py): a period end a 10-K, 10-Q
+-- or 20-F of the company declared, within a week; else a whole number of
+-- quarters before a year end, within 30 days, where the year ends before
+-- the first annual report are the earliest one shifted by whole years, up
+-- to twelve. So a 20-F filer's 6-K quarters (TSMC, ASML) and the releases
+-- before the first XBRL filing (Walmart's, to FY2003) are placed too.
+known AS (
+    SELECT DISTINCT ON (company_id, fiscal_year, fiscal_quarter)
+           company_id, fiscal_year, fiscal_quarter, fiscal_period_end AS period_end
+    FROM core.filings, scope
+    WHERE form_type IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A')
+      AND NOT is_shell
       AND fiscal_quarter BETWEEN 1 AND 4
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    ORDER BY company_id, fiscal_year, fiscal_quarter, fiscal_period_end, id
 ),
-own AS MATERIALIZED (
-    SELECT DISTINCT k.company_id, k.kpi, k.axis, k.member,
-           btrim(c.row_label) AS row_label, c.unit
-    FROM derived.kpi_facts_normalized k
-    JOIN docs.document_cells c ON c.id = k.document_cell_id, scope
-    WHERE k.source = 'table'
+year_ends AS (
+    SELECT company_id, fiscal_year, period_end FROM known WHERE fiscal_quarter = 4
+    UNION
+    SELECT e.company_id, e.fiscal_year - k, (e.period_end - make_interval(years => k))::date
+    FROM (
+        SELECT DISTINCT ON (company_id) company_id, fiscal_year, period_end
+        FROM known WHERE fiscal_quarter = 4
+        ORDER BY company_id, period_end
+    ) e, generate_series(1, 12) AS k
+),
+-- A month's last day maps to the earlier month's last day, as in
+-- _months_before: Walmart's January 31 year end closes October 31.
+estimated AS (
+    SELECT y.company_id, y.fiscal_year, q AS fiscal_quarter,
+           CASE WHEN y.period_end + 1 = date_trunc('month', y.period_end + 1)::date
+                THEN (date_trunc('month', y.period_end::timestamp
+                                          - make_interval(months => 3 * (4 - q)))
+                      + INTERVAL '1 month - 1 day')::date
+                ELSE (y.period_end - make_interval(months => 3 * (4 - q)))::date
+           END AS period_end
+    FROM year_ends y, generate_series(1, 4) AS q
+),
+quarter_ends AS (
+    SELECT company_id, fiscal_year * 4 + fiscal_quarter - 1 AS n, period_end, 7 AS days
+    FROM known
+    UNION ALL
+    SELECT e.company_id, e.fiscal_year * 4 + e.fiscal_quarter - 1, e.period_end, 30
+    FROM estimated e
+    WHERE NOT EXISTS (
+        SELECT 1 FROM known k
+        WHERE k.company_id = e.company_id AND k.fiscal_year = e.fiscal_year
+          AND k.fiscal_quarter = e.fiscal_quarter
+    )
+),
+-- Every such day with its quarter, so a cell joins on its date, not on a
+-- range; a declared period end wins over an estimate.
+calendar AS MATERIALIZED (
+    SELECT DISTINCT ON (company_id, day) company_id, day::date AS day, n
+    FROM quarter_ends,
+         generate_series(period_end - days, period_end + days, INTERVAL '1 day') AS day
+    ORDER BY company_id, day, days, n
+),
+read AS MATERIALIZED (
+    SELECT k.company_id, k.kpi, k.axis, k.member, k.source, k.document_cell_id
+    FROM derived.kpi_facts_normalized k, scope
+    WHERE k.document_cell_id IS NOT NULL
       AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
 ),
+own AS MATERIALIZED (
+    SELECT DISTINCT r.company_id, r.kpi, r.axis, r.member,
+           btrim(c.row_label) AS row_label, c.unit, b.from_year, b.to_year
+    FROM read r
+    JOIN docs.document_cells c ON c.id = r.document_cell_id
+    LEFT JOIN LATERAL (
+        SELECT d.from_year, d.to_year
+        FROM config.kpi_definitions d
+        WHERE d.kpi = r.kpi AND d.company_id IN (0, r.company_id)
+        ORDER BY d.company_id DESC
+        LIMIT 1
+    ) b ON true
+    WHERE r.source = 'table'
+),
 unread AS MATERIALIZED (
-    SELECT f.company_id, btrim(f.row_label) AS row_label, f.unit, f.document_id,
+    SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, f.document_id,
            f.row_path || ' > ' || coalesce(f.table_title, '') AS path,
-           f.column_header, c.n, f.value,
+           f.column_header, f.column_kind, f.period_end, d.document_type, c.n, f.value,
            CASE WHEN f.period_months = 12 THEN 'year' ELSE 'quarter' END AS slot,
            f.value * coalesce(f.scale, 1) AS scaled, d.url
     FROM docs.document_cells f
@@ -306,21 +453,37 @@ unread AS MATERIALIZED (
     scope
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
+      AND f.period_end <= d.published_date
       AND (coalesce(f.period_months, 0) IN (0, 3)
            OR (f.period_months = 12 AND c.n % 4 = 3))
       AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
-      AND btrim(f.row_label) IN (SELECT row_label FROM own)
-      AND NOT EXISTS (
-          SELECT 1 FROM derived.kpi_facts_normalized k WHERE k.document_cell_id = f.id
-      )
+      AND (f.company_id, btrim(f.row_label)) IN (SELECT company_id, row_label FROM own)
+      AND f.id NOT IN (SELECT document_cell_id FROM read)
+),
+ignored AS MATERIALIZED (
+    SELECT DISTINCT u.id
+    FROM unread u
+    JOIN config.kpi_mappings m
+      ON m.kpi = 'ignore' AND m.company_id IN (0, u.company_id)
+     AND m.column_kind = u.column_kind
+    WHERE u.row_label ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
+      AND (m.path_pattern IS NULL
+           OR u.path ~* regexp_replace(m.path_pattern, '\\b', '\\y', 'g'))
+      AND (m.document_type IS NULL OR m.document_type = u.document_type)
+      AND (m.column_pattern IS NULL
+           OR coalesce(u.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
+      AND (m.from_period IS NULL OR u.period_end >= m.from_period)
+      AND (m.to_period IS NULL OR u.period_end <= m.to_period)
 ),
 held AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, value, 'quarter' AS slot,
            fiscal_year * 4 + fiscal_quarter - 1 AS n
-    FROM derived.quarterly_kpis
+    FROM derived.quarterly_kpis, scope
+    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
     UNION ALL
     SELECT company_id, kpi, axis, member, value, 'year', fiscal_year * 4 + 3
-    FROM derived.yearly_kpis
+    FROM derived.yearly_kpis, scope
+    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
 ),
 explained AS (
     SELECT company_id, metric, axis, member
@@ -346,7 +509,9 @@ SELECT
 FROM own o
 JOIN unread u
   ON u.company_id = o.company_id AND u.row_label = o.row_label AND u.unit = o.unit
-WHERE NOT EXISTS (
+WHERE u.id NOT IN (SELECT id FROM ignored)
+  AND u.n / 4 BETWEEN coalesce(o.from_year, 0) AND coalesce(o.to_year, 9999)
+  AND NOT EXISTS (
         SELECT 1 FROM held k
         WHERE k.company_id = o.company_id AND k.kpi = o.kpi AND k.axis = o.axis
           AND k.member = o.member AND k.slot = u.slot AND k.n = u.n
@@ -368,17 +533,107 @@ ORDER BY o.company_id, COUNT(DISTINCT (u.slot, u.n)) DESC, o.kpi, o.axis, o.memb
 LIMIT 200;
 
 \echo '--- Rejected facts in slots the KPI lacks ---'
--- Prose facts a reviewer rejected for a quarter or year the series still
--- lacks: the document says something about that slot, and the rejection
--- only said it was not this series' figure. By reason: `part` is a
--- segment's or product's figure filed on the company, so the segment's
--- series should hold it (Walmart's 161 eCommerce bullets, its Sam's Club
--- membership growth); `other basis` is the twin KPI's (adjusted, constant
--- currency); `another kpi` may be a KPI the catalog lacks (Walmart's capex
--- as a share of net sales); `period` a figure for a period next to it.
--- Each wants the right figure from somewhere: an accepted fact on the
--- right key or member, a mapping, a manual fact, or an extractor fix.
-WITH explained AS (
+-- Prose facts a reviewer rejected for a quarter or a year that the series
+-- the figure belongs to still lacks: the document says something about
+-- that slot, and the rejection only said it was not this series' figure.
+-- A prose fact for a quarter carries its fiscal quarter, one for a year
+-- none. Which series is checked depends on the reason:
+-- `part` on the company is a segment's or product's figure, so each of
+-- the company's segments current then (a member three KPIs or more carry
+-- for four quarters or more) that the KPI lacks in that slot is listed in
+-- `lacking` (Walmart's 161 eCommerce bullets, its Sam's Club membership
+-- growth); a company with no segments lists no part, and a KPI never
+-- split lists its parts only where four slots or more have one. `other basis` is the
+-- twin key's figure (`non_gaap_`, `organic_revenue_growth`), so the twin's
+-- series is checked. Every other reason checks the series it was filed on:
+-- `another kpi` may be a KPI the catalog lacks (Walmart's capex as a share
+-- of net sales), `period` a figure for a period next to it. Each wants the
+-- right figure from somewhere: an accepted fact on the right key or
+-- member, a mapping, a manual fact, or an extractor fix.
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+decided AS MATERIALIZED (
+    SELECT d.fact_key, d.company_id, d.kpi, d.axis, d.member, d.reason,
+           d.fiscal_year, d.source_url,
+           CASE WHEN d.fiscal_quarter IS NULL THEN 'year' ELSE 'quarter' END AS slot,
+           CASE WHEN d.fiscal_quarter IS NULL THEN d.fiscal_year * 4 + 3
+                ELSE d.fiscal_year * 4 + d.fiscal_quarter - 1 END AS n,
+           CASE WHEN d.reason <> 'other basis' THEN d.kpi
+                WHEN d.kpi LIKE 'non\_gaap\_%' THEN substr(d.kpi, 10)
+                WHEN d.kpi = 'revenue_growth' THEN 'organic_revenue_growth'
+                WHEN d.kpi = 'organic_revenue_growth' THEN 'revenue_growth'
+                ELSE 'non_gaap_' || d.kpi END AS checked_kpi
+    FROM review.kpi_fact_decisions d, scope
+    WHERE d.status = 'rejected'
+      AND d.kind = 'actual'
+      AND ((d.fiscal_quarter IS NOT NULL AND coalesce(d.period_months, 3) = 3)
+           OR (d.fiscal_quarter IS NULL AND coalesce(d.period_months, 12) = 12))
+      AND (scope.companies IS NULL OR d.company_id = ANY(scope.companies))
+),
+held AS MATERIALIZED (
+    SELECT company_id, kpi, axis, member, 'quarter' AS slot,
+           fiscal_year * 4 + fiscal_quarter - 1 AS n
+    FROM derived.quarterly_kpis, scope
+    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+    UNION ALL
+    SELECT company_id, kpi, axis, member, 'year', fiscal_year * 4 + 3
+    FROM derived.yearly_kpis, scope
+    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+),
+-- The company's segments, as in "Segments a split KPI lacks" below.
+s AS (
+    SELECT company_id, kpi, axis, member, COUNT(*) AS quarters,
+           MIN(n) AS first_q, MAX(n) AS last_q
+    FROM held
+    WHERE member <> '' AND slot = 'quarter'
+    GROUP BY company_id, kpi, axis, member
+),
+segments AS MATERIALIZED (
+    SELECT company_id, axis, member, MIN(first_q) AS first_q, MAX(last_q) AS last_q
+    FROM s
+    WHERE quarters >= 4
+    GROUP BY company_id, axis, member
+    HAVING COUNT(*) >= 3
+),
+-- A KPI with no segment series takes parts only where four slots or more
+-- have one: a few parts of a KPI never split are a product's or a
+-- program's figure (Walmart+ members beside daily active users).
+parts AS (
+    SELECT company_id, kpi, COUNT(DISTINCT n) AS slots
+    FROM decided
+    WHERE reason = 'part' AND member = ''
+    GROUP BY company_id, kpi
+),
+lacking AS (
+    -- A part: each segment current in the slot whose series lacks it.
+    SELECT d.*, d.kpi || ' / ' || g.member AS lacking
+    FROM decided d
+    JOIN parts p ON p.company_id = d.company_id AND p.kpi = d.kpi
+    JOIN segments g
+      ON g.company_id = d.company_id AND d.n BETWEEN g.first_q AND g.last_q
+    WHERE d.reason = 'part' AND d.member = ''
+      AND (p.slots >= 4
+           OR EXISTS (SELECT 1 FROM s WHERE s.company_id = d.company_id AND s.kpi = d.kpi))
+      AND NOT EXISTS (
+          SELECT 1 FROM held k
+          WHERE k.company_id = d.company_id AND k.kpi = d.kpi AND k.axis = g.axis
+            AND k.member = g.member AND k.slot = d.slot AND k.n = d.n
+      )
+    UNION ALL
+    -- Any other: the series it was filed on, or the twin's.
+    SELECT d.*, d.checked_kpi || CASE WHEN d.member <> '' THEN ' / ' || d.member ELSE '' END
+    FROM decided d
+    WHERE NOT (d.reason = 'part' AND d.member = '')
+      AND NOT EXISTS (
+          SELECT 1 FROM held k
+          WHERE k.company_id = d.company_id AND k.kpi = d.checked_kpi AND k.axis = d.axis
+            AND k.member = d.member AND k.slot = d.slot AND k.n = d.n
+      )
+),
+explained AS (
     SELECT company_id, metric, axis, member
     FROM review.data_issues
     WHERE area = 'kpi' AND issue_type = 'gap' AND status = 'dismissed'
@@ -386,60 +641,56 @@ WITH explained AS (
       AND coalesce(kind, 'actual') = 'actual'
 )
 SELECT
-    d.company_id,
-    d.kpi,
-    d.axis,
-    d.member,
-    d.reason,
-    CASE WHEN d.period_months = 12 THEN 'year' ELSE 'quarter' END AS slot,
-    COUNT(*) AS facts,
-    COUNT(DISTINCT (d.fiscal_year, d.fiscal_quarter)) AS slots,
-    MIN(d.fiscal_year) AS first_year,
-    MAX(d.fiscal_year) AS last_year,
-    MAX(d.source_url) AS sample_url
-FROM review.kpi_fact_decisions d
-WHERE d.status = 'rejected'
-  AND d.kind = 'actual'
-  AND d.fiscal_year IS NOT NULL
-  AND coalesce(d.period_months, 3) IN (3, 12)
-  AND (d.period_months = 12 OR d.fiscal_quarter IS NOT NULL)
-  AND NOT EXISTS (
-        SELECT 1 FROM derived.quarterly_kpis k
-        WHERE coalesce(d.period_months, 3) = 3
-          AND k.company_id = d.company_id AND k.kpi = d.kpi AND k.axis = d.axis
-          AND k.member = d.member AND k.fiscal_year = d.fiscal_year
-          AND k.fiscal_quarter = d.fiscal_quarter
-    )
-  AND NOT EXISTS (
-        SELECT 1 FROM derived.yearly_kpis y
-        WHERE d.period_months = 12
-          AND y.company_id = d.company_id AND y.kpi = d.kpi AND y.axis = d.axis
-          AND y.member = d.member AND y.fiscal_year = d.fiscal_year
-    )
+    l.company_id,
+    l.kpi,
+    l.axis,
+    l.member,
+    l.reason,
+    l.slot,
+    string_agg(DISTINCT l.lacking, '; ') AS lacking,
+    COUNT(DISTINCT l.fact_key) AS facts,
+    COUNT(DISTINCT l.n) AS slots,
+    MIN(l.fiscal_year) AS first_year,
+    MAX(l.fiscal_year) AS last_year,
+    MAX(l.source_url) AS sample_url
+FROM lacking l
+LEFT JOIN LATERAL (
+    SELECT d.from_year, d.to_year
+    FROM config.kpi_definitions d
+    WHERE d.kpi = l.checked_kpi AND d.company_id IN (0, l.company_id)
+    ORDER BY d.company_id DESC
+    LIMIT 1
+) b ON true
+WHERE l.fiscal_year BETWEEN coalesce(b.from_year, 0) AND coalesce(b.to_year, 9999)
   AND NOT EXISTS (
         SELECT 1 FROM explained x
-        WHERE x.company_id = d.company_id AND x.metric = d.kpi
-          AND x.member = d.member AND x.axis IN ('', d.axis)
+        WHERE x.company_id = l.company_id AND x.metric = l.checked_kpi
+          AND x.member = l.member AND x.axis IN ('', l.axis)
     )
-GROUP BY d.company_id, d.kpi, d.axis, d.member, d.reason,
-         CASE WHEN d.period_months = 12 THEN 'year' ELSE 'quarter' END
-ORDER BY d.company_id, facts DESC, d.kpi
+GROUP BY l.company_id, l.kpi, l.axis, l.member, l.reason, l.slot
+ORDER BY l.company_id, facts DESC, l.kpi
 LIMIT 200;
 
 \echo '--- Segments a split KPI lacks ---'
 -- A KPI split by segment that leaves out a segment the company's other KPIs
--- carry on that axis, in years the split covers: Walmart's advertising
--- growth had International and not Walmart U.S. or Sam's Club, its
--- membership fee growth Sam's Club alone. A company segment is a member
--- three KPIs or more carry for four quarters or more; it counts only where
--- its own quarters overlap the split's by four or more, so a segment of an
--- older presentation (Microsoft's divisions before 2016) is not one.
-WITH s AS (
+-- carry on that axis, in years the split covers: Walmart's membership fee
+-- growth had Sam's Club alone. A company segment is a member three KPIs or
+-- more carry for four quarters or more; it counts only where its own
+-- quarters overlap the split's, within the KPI's years, by four or more,
+-- so a segment of an older presentation (Microsoft's divisions before
+-- 2016) is not one.
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+s AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, COUNT(*) AS quarters,
            MIN(fiscal_year * 4 + fiscal_quarter - 1) AS first_q,
            MAX(fiscal_year * 4 + fiscal_quarter - 1) AS last_q
-    FROM derived.quarterly_kpis
+    FROM derived.quarterly_kpis, scope
     WHERE member <> ''
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     GROUP BY company_id, kpi, axis, member
 ),
 segments AS (
@@ -462,29 +713,43 @@ explained AS (
     WHERE area = 'kpi' AND issue_type = 'gap' AND status = 'dismissed'
       AND cause = 'not_a_defect' AND fiscal_year IS NULL
       AND coalesce(kind, 'actual') = 'actual'
+),
+overlapping AS (
+    SELECT sp.company_id, sp.kpi, sp.axis, g.member, g.kpis, sp.members_present,
+           least(sp.last_q, g.last_q, coalesce(b.to_year * 4 + 3, g.last_q))
+           - greatest(sp.first_q, g.first_q, coalesce(b.from_year * 4, g.first_q))
+           + 1 AS overlap_quarters
+    FROM split sp
+    JOIN segments g ON g.company_id = sp.company_id AND g.axis = sp.axis
+    LEFT JOIN LATERAL (
+        SELECT d.from_year, d.to_year
+        FROM config.kpi_definitions d
+        WHERE d.kpi = sp.kpi AND d.company_id IN (0, sp.company_id)
+        ORDER BY d.company_id DESC
+        LIMIT 1
+    ) b ON true
 )
 SELECT
-    sp.company_id,
-    sp.kpi,
-    sp.axis,
-    g.member AS missing_member,
-    g.kpis AS kpis_on_member,
-    least(sp.last_q, g.last_q) - greatest(sp.first_q, g.first_q) + 1 AS overlap_quarters,
-    sp.members_present
-FROM split sp
-JOIN segments g ON g.company_id = sp.company_id AND g.axis = sp.axis
-WHERE least(sp.last_q, g.last_q) - greatest(sp.first_q, g.first_q) + 1 >= 4
+    o.company_id,
+    o.kpi,
+    o.axis,
+    o.member AS missing_member,
+    o.kpis AS kpis_on_member,
+    o.overlap_quarters,
+    o.members_present
+FROM overlapping o
+WHERE o.overlap_quarters >= 4
   AND NOT EXISTS (
         SELECT 1 FROM s
-        WHERE s.company_id = sp.company_id AND s.kpi = sp.kpi
-          AND s.axis = sp.axis AND s.member = g.member
+        WHERE s.company_id = o.company_id AND s.kpi = o.kpi
+          AND s.axis = o.axis AND s.member = o.member
     )
   AND NOT EXISTS (
         SELECT 1 FROM explained x
-        WHERE x.company_id = sp.company_id AND x.metric = sp.kpi
-          AND x.member = g.member AND x.axis IN ('', sp.axis)
+        WHERE x.company_id = o.company_id AND x.metric = o.kpi
+          AND x.member = o.member AND x.axis IN ('', o.axis)
     )
-ORDER BY sp.company_id, sp.kpi, sp.axis, g.member
+ORDER BY o.company_id, o.kpi, o.axis, o.member
 LIMIT 200;
 
 \echo '--- Years missing beside four quarters ---'
@@ -496,9 +761,15 @@ LIMIT 200;
 -- year until its income statement's "Percent Change" column was read. A
 -- company that states no full-year figure is explained (Walmart's
 -- membership fee growth, an owner decision).
-WITH q AS (
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+q AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, fiscal_year, COUNT(*) AS quarters
-    FROM derived.quarterly_kpis
+    FROM derived.quarterly_kpis, scope
+    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
     GROUP BY company_id, kpi, axis, member, fiscal_year
 ),
 explained AS (
@@ -518,7 +789,15 @@ SELECT
     MAX(q.fiscal_year) AS last_year,
     string_agg(q.fiscal_year::text, ',' ORDER BY q.fiscal_year) AS fiscal_years
 FROM q
+LEFT JOIN LATERAL (
+    SELECT d.from_year, d.to_year
+    FROM config.kpi_definitions d
+    WHERE d.kpi = q.kpi AND d.company_id IN (0, q.company_id)
+    ORDER BY d.company_id DESC
+    LIMIT 1
+) b ON true
 WHERE q.quarters = 4
+  AND q.fiscal_year BETWEEN coalesce(b.from_year, 0) AND coalesce(b.to_year, 9999)
   AND NOT EXISTS (
         SELECT 1 FROM derived.yearly_kpis y
         WHERE y.company_id = q.company_id AND y.kpi = q.kpi AND y.axis = q.axis
@@ -540,16 +819,29 @@ LIMIT 200;
 -- Walmart's capex guidance became a share of net sales in FY2023, which
 -- the dollar key could not take, until capex_percent_of_net_sales; its
 -- EPS guidance moved to adjusted EPS in FY2020. Open the release after
--- the last issue and read its outlook before calling it stopped.
-WITH g AS (
+-- the last issue and read its outlook before calling it stopped. A KPI
+-- whose years ended (to_year) before the company's latest guidance is not
+-- listed.
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+guided AS MATERIALIZED (
+    SELECT company_id, kpi, axis, member, issued_date, fiscal_year
+    FROM derived.kpi_guidance, scope
+    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+),
+g AS (
     SELECT company_id, kpi, axis, member, COUNT(*) AS issues,
            MIN(issued_date) AS first_issued, MAX(issued_date) AS last_issued
-    FROM derived.kpi_guidance
+    FROM guided
     GROUP BY company_id, kpi, axis, member
 ),
 latest AS (
-    SELECT company_id, MAX(issued_date) AS company_last_issued
-    FROM derived.kpi_guidance
+    SELECT company_id, MAX(issued_date) AS company_last_issued,
+           MAX(fiscal_year) AS company_last_year
+    FROM guided
     GROUP BY company_id
 ),
 explained AS (
@@ -571,8 +863,16 @@ SELECT
     l.company_last_issued - g.last_issued AS days_before_latest
 FROM g
 JOIN latest l ON l.company_id = g.company_id
+LEFT JOIN LATERAL (
+    SELECT d.to_year
+    FROM config.kpi_definitions d
+    WHERE d.kpi = g.kpi AND d.company_id IN (0, g.company_id)
+    ORDER BY d.company_id DESC
+    LIMIT 1
+) b ON true
 WHERE g.issues >= 3
   AND g.last_issued < l.company_last_issued - 400
+  AND (b.to_year IS NULL OR b.to_year >= l.company_last_year)
   AND NOT EXISTS (
         SELECT 1 FROM explained x
         WHERE x.company_id = g.company_id AND x.metric = g.kpi

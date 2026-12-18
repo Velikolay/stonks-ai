@@ -273,13 +273,15 @@ recorded as a dismissed `gap` issue, as that pass says.
 The decisions you just made are evidence for it. `19`'s "Rejected facts in
 slots the KPI lacks" lists them:
 
-- **A `part` in a quarter the segment's series lacks** is a figure the
-  document states for that segment, so that series should hold it. Walmart
+- **A `part` in a quarter a segment's series lacks** (the section lists
+  each segment current then that lacks it, in `lacking`) is a figure the
+  document states for one of them, so that series should hold it. Walmart
   lost 161 segment eCommerce bullets this way, and most of its Sam's Club
   membership growth. A pattern of them is an extractor fix
   (`improve-kpi-extraction`); a few that no rule reaches are manual facts.
 - **An `another kpi`** may be a measure the catalog lacks.
-- **An `other basis`** belongs on the twin key.
+- **An `other basis`** belongs on the twin key, whose series is the one
+  checked.
 
 Ask, for every reason you rejected more than a few facts with, where the
 right figure for those slots now comes from.

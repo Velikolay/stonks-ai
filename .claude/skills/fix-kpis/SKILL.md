@@ -85,7 +85,8 @@ Work `17`'s sections in this order, since each one's fix changes the next
 5. **Missing quarters, halves or years inside a series**, and **Flow KPIs
    whose four quarters do not sum to the year**: a missing document, a label
    printed differently that quarter (widen `row_pattern`), or a figure only
-   in prose (`make kpi-propose COMPANY_IDS=<id> KPIS=<key>`).
+   in prose (`make kpi-propose COMPANY_IDS=<id> KPIS=<key>`, a model run:
+   ask the user first).
 6. **KPI prints that disagree** and **One KPI quarter off beside its
    neighbours**: a restatement (explain it, naming both documents) or a
    wrong placement or scale. Where the statement figure outvotes every
@@ -129,7 +130,7 @@ the series list, since their fixes fill most of it:
 | --- | --- | --- |
 | Table rows naming a KPI in periods it lacks | A table prints a row the KPI's own words name, and no mapping reads it | A mapping. Walmart's MD&A prints "Gross profit margin as a percentage of net sales" in 44 quarters that `gross_margin` lacks. A row that only shares the words (the ROI table's "Adjusted operating income", which adds back depreciation and rent) gets an `ignore` mapping |
 | Cells under a series label left unread in periods it lacks | The exact label a series reads is printed in another table, column or document type, unread | Widen `path_pattern` or `column_pattern`, or add a mapping with the segment's `axis` and `member`. Walmart's: comparable sales in "Segment results" tables named only in their corner cell; segment gross profit and operating expenses beside the consolidated rows; the segment columns of the adjusted operating income reconciliation |
-| Rejected facts in slots the KPI lacks | Prose says something about the slot, and review rejected it as not this series' figure | `part`: the figure belongs on a segment series; get it there by a measured extractor fix (`improve-kpi-extraction`), else a manual fact. `another kpi`: the catalog may lack the KPI. `other basis`: the twin key (`non_gaap_`, `organic_`) should hold it |
+| Rejected facts in slots the KPI lacks | Prose says something about the slot, and review rejected it as not this series' figure; `lacking` names the series checked | `part`: each segment current then whose series lacks the slot is listed; the figure belongs on one of them, by a measured extractor fix (`improve-kpi-extraction`), else a manual fact. `other basis`: the twin key (`non_gaap_`, `organic_revenue_growth`) is checked and should hold it. `another kpi`: the catalog may lack the KPI |
 | KPI series short of the company span | The series' shortfall in numbers: missing inside, after its last quarter, before its first, and where the company or a sibling segment has a value | Open the document of the first missing quarter (and of the last one present) and look for the figure |
 | Segments a split KPI lacks | A KPI split by some of the company's segments and not all | The segment's table rows or prose. Walmart's membership fee growth had Sam's Club alone |
 | Years missing beside four quarters | A rate's or average's year is never derived, so it must be printed somewhere | The Q4 release's full-year column, a "Percent Change" column, the 10-K's MD&A |
@@ -141,9 +142,11 @@ answers, and only these three:
 1. **A table prints it**: a mapping. This is exact and the cheapest fix,
    so look for a table before prose. `docs.document_cells` of that
    quarter's documents holds it; search them for the value or the label.
-2. **Only prose states it**: run `make kpi-propose COMPANY_IDS=<id>
-   KPIS=<key>` (cached and cheap after a check change) and review what
-   comes out with `review-kpi-proposals`. Where the extractor drops a
+2. **Only prose states it**: `make kpi-propose COMPANY_IDS=<id>
+   KPIS=<key>`, then review what comes out with `review-kpi-proposals`.
+   It is a model run, so ask the user before starting it (AGENTS.md),
+   with the documents it would ask and what it would cost; after a
+   change to the checks alone most of it is cached. Where the extractor drops a
    figure the document states, label the document into `dev` and fix the
    extractor with `improve-kpi-extraction`. A manual fact comes last.
 3. **The company did not print it**: record that once, so the next run
@@ -152,8 +155,10 @@ answers, and only these three:
    `not_a_defect`. The resolution names the documents read on each side
    of the shortfall, for example: "FY2016-FY2022 releases print
    comparable sales by segment only; checked Q1 FY2016 and Q4 FY2022."
-   `19` then leaves that series out, and `00` keeps the reason. Reopen
-   the issue to see the series again.
+   `19` then leaves that series out. `00` lists open issues only, so
+   read the reasons with `GET /admin/issues/?ticker=<T>&status=dismissed&area=kpi`
+   before searching a series again, and reopen the issue to see it in
+   `19` again.
 
 ```bash
 ID=$(curl -s -X POST "http://localhost:8000/admin/issues/?ticker=<T>" -H 'Content-Type: application/json' \

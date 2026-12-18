@@ -95,8 +95,11 @@ async def grid(
     for r in guidance:
         guided[(r["kpi"], r["axis"], r["member"])].add(r["fiscal_year"])
 
+    # Guided years count too: a Q4 release guides the next year, and a KPI
+    # may have guidance only.
     every = [y for series in held.values() for y in series]
     every += [y for series in yearly.values() for y in series]
+    every += [y for series in guided.values() for y in series]
     if not every:
         return f"Company {company} has no KPI rows."
     start = since or min(every)
@@ -109,7 +112,7 @@ async def grid(
         if kpis is None or key[0] in kpis:
             by_kpi[key[0]].append(key)
 
-    width = max([len(k[2] or "company") for ks in by_kpi.values() for k in ks] + [7])
+    width = max([len(k[2] or "company") for ks in by_kpi.values() for k in ks] + [10])
     width = min(width, 32)
     lines = [
         f"Company {company}, fiscal years {start}-{end}"
@@ -135,7 +138,7 @@ async def grid(
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
     load_dotenv()
-    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser = argparse.ArgumentParser(description=(__doc__ or "").splitlines()[0])
     parser.add_argument("company", type=int)
     parser.add_argument("--kpis", help="Comma-separated KPI keys (default all)")
     parser.add_argument("--since", type=int, help="First fiscal year shown")
