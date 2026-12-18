@@ -126,3 +126,20 @@ def test_rows_keep_their_order():
     )
     out = on_own_fiscal_period(rows, CALENDAR)
     assert out["period_end"].to_list() == rows["period_end"].to_list()
+
+
+def test_a_late_xbrl_filer_s_calendar_reaches_its_first_releases():
+    # TSMC's first XBRL 20-F is for 2015 and its 6-Ks reach back to 2002:
+    # twelve years before 2015 left 2002's quarters with no period end, so
+    # a mapping bounded by period never read them.
+    calendar = _calendar(
+        ("20-F", date(2015, 12, 31), 2015, 4),
+        ("20-F", date(2016, 12, 31), 2016, 4),
+    )
+    assert calendar.period_end_of(2002, 2) == date(2002, 6, 30)
+    assert calendar.period_of(date(2000, 9, 30)) == (2000, 3)
+
+
+def test_an_early_filer_s_calendar_still_reaches_twelve_years_back():
+    calendar = _calendar(("10-K", date(2009, 6, 30), 2009, 4))
+    assert calendar.period_end_of(1998, 4) == date(1998, 6, 30)

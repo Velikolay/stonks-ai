@@ -31,7 +31,7 @@ from lxml import html as lxml_html
 from lxml.etree import _Element
 
 from . import Grid
-from .cells import scale_in
+from .cells import scale_in, scale_match
 from .encoding import decode
 from .values import is_year, parse_value, split_footnote
 
@@ -74,6 +74,7 @@ _RIGHT_SYMBOL = re.compile(
 _MARK_LIST = re.compile(r"\(?(?:\d{1,2}|[A-Za-z])(?:\s*,\s*(?:\d{1,2}|[A-Za-z]))+\)?")
 _LENGTH = re.compile(r"(-?(?:\d+\.?\d*|\.\d+))\s*(pt|px|em|in|%)?")
 _PAREN_LINE = re.compile(r"^\(.*\)$")
+_TRAILING_MARK = re.compile(r"(?:\s*[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾*]+)+$")
 _NOT_TITLE = re.compile(
     r"^(?:unaudited|subject to reclassification|continued|page \d+|\d+)$", re.I
 )
@@ -92,6 +93,8 @@ def html_grids(html: str | bytes) -> list[Grid]:
     blocks: list[tuple[str, bool]] = []
     since: list[str] = []  # blocks since the previous table
     last_scale = ""  # the latest text stating a scale, in or between tables
+    box_title = ""  # the name a box of heading lines gives the next table
+    box_lines = 0  # how many of ``since`` the box printed
     for kind, payload, bold in _walk(root):
         if kind == "block":
             block = cast(str, payload)  # a block's payload is its text
@@ -101,14 +104,33 @@ def html_grids(html: str | bytes) -> list[Grid]:
             continue
         table = cast(_Element, payload)  # a table's is its element
         rows, indents = _table_rows(table)
+        # Only a bold box is a heading: a box of plain text (highlights, a
+        # footnote) is left as a table the next one may continue.
+        box = _box_lines(table, rows) if _all_bold(table) else []
         previous = grids[-1] if grids else None
         if not since and previous is not None:
             # Nothing printed between two tables: the second continues the
             # first (a statement split across pages), and shares its title.
             title, context = previous.title, previous.context
         else:
-            title = _caption(table) or _title(blocks)
+            # A box names the table only right above it: a heading printed
+            # between them is the table's own.
+            named = box_title if len(since) == box_lines else ""
+            title = _caption(table) or named or _title(blocks)
+            if _is_fragment(title) and since:
+                # The end of a bracket the line before opened ("Except for
+                # Per Share Amounts and Shares Outstanding)") names nothing:
+                # the statement's name is in the bold lines above it, as in
+                # a box (TSMC's unconsolidated and consolidated statements,
+                # one after the other under the same lines but the name).
+                run: list[str] = []
+                for text, bold in reversed(blocks[-len(since) :]):
+                    if not bold:
+                        break
+                    run.insert(0, text)
+                title = _box_title(run) or title
             context = " ".join(since[-2:])
+        box_title = ""
         title = _inner_title(rows) or title
         own = " ".join([context, title] + [" ".join(r) for r in rows[:6]])
         if scale_in(own) is None and last_scale:
@@ -129,7 +151,94 @@ def html_grids(html: str | bytes) -> list[Grid]:
             )
         )
         since = []
+        if box:
+            # A box of heading lines (TSMC's statements print their name,
+            # period and scale in a one-cell table above the figures) heads
+            # the next table as those lines would printed above it.
+            blocks.extend((line, True) for line in box)
+            since = list(box)
+            box_title = _box_title(box)
+            box_lines = len(since)
+            box_scale = _scale_line(box)
+            if box_scale:
+                last_scale = box_scale
     return grids
+
+
+def _box_lines(table: _Element, rows: list[list[str]]) -> list[str]:
+    """The lines of a table that only holds heading text, else nothing.
+
+    Such a table has a few rows of one text cell each and no figure: a
+    statement's name, its period and its scale, one line each.
+    """
+    if not rows or len(rows) > 6 or any(any(r[1:]) for r in rows):
+        return []
+    if any(_FIGURE.match(r[0]) for r in rows):
+        return []
+    lines: list[str] = []
+    for cell in table.iter("td", "th"):
+        text = _text_lines(cell)
+        lines.extend(line for line in (_clean(x) for x in text) if line)
+    if not lines or sum(len(x) for x in lines) > 600:
+        return []
+    return lines
+
+
+#: A line that dates a statement rather than naming it.
+#: An MD&A heading that names a comparison ("Nine months ended September 30,
+#: 2013 compared with nine months ended September 30, 2012") is the table's
+#: title, not a statement's period line under its name.
+_COMPARISON = re.compile(r"\bcompared (?:with|to)\b", re.I)
+_CONTENTS = re.compile(r"^table of contents$", re.I)
+_PERIOD_LINE = re.compile(
+    r"^(?:(?:for|as of|as at)\b|(?:three|six|nine|twelve)\s+months\b)", re.I
+)
+
+
+def _is_fragment(text: str) -> bool:
+    """A line that closes a bracket it did not open."""
+    core = _TRAILING_MARK.sub("", text)
+    return core.endswith(")") and "(" not in core
+
+
+def _box_title(lines: list[str]) -> str:
+    """The statement's name among a box's lines: the last that is not a
+    parenthetical, the end of one ("Except for Per Share Amounts and
+    Shares Outstanding)") or the period line under the name."""
+    for line in reversed(lines):
+        core = _TRAILING_MARK.sub("", line)
+        if len(core) >= 200 or not re.search(r"[A-Za-z]", core):
+            continue
+        if core.startswith("(") or (core.endswith(")") and "(" not in core):
+            continue
+        if _PERIOD_LINE.match(core) or _NOT_TITLE.match(core):
+            continue
+        return core
+    return ""
+
+
+def _text_lines(element: _Element) -> list[str]:
+    """An element's text broken at its ``<br>`` and block children."""
+    parts: list[str] = [""]
+
+    def visit(node: _Element, sup: bool) -> None:
+        tag = node.tag.lower() if isinstance(node.tag, str) else ""
+        if tag in _SKIP:
+            return
+        sup = sup or (bool(tag) and _is_superscript(node))
+        if tag == "br" or tag in _BLOCKS:
+            parts.append("")
+        if tag and node.text:
+            parts[-1] += _superscript(node.text) if sup else node.text
+        for child in node:
+            visit(child, sup)
+            if child.tail:
+                parts[-1] += _superscript(child.tail) if sup else child.tail
+        if tag in _BLOCKS:
+            parts.append("")
+
+    visit(element, False)
+    return parts
 
 
 def _walk(element: _Element) -> Iterator[tuple[str, object, bool]]:
@@ -310,12 +419,26 @@ def _title(blocks: list[tuple[str, bool]]) -> str:
     """Nearest heading above the table.
 
     A bold, short block, skipping the parenthetical lines that sit between a
-    statement's name and its table ("(In millions)", "(Unaudited)").
+    statement's name and its table ("(In millions)", "(Unaudited)"), and a
+    period line right under a bold heading: "Condensed Statement of Cash
+    Flows (Unconsolidated)" over "For the Six Months Ended June 30, 2006 ..."
+    names the table, and only the name says which basis it is on.
     """
-    for text, bold in reversed(blocks):
+    for i in range(len(blocks) - 1, -1, -1):
+        text, bold = blocks[i]
         if not text or not bold or len(text) >= 200:
             continue
-        if _PAREN_LINE.match(text) or _NOT_TITLE.match(text):
+        # A footnote mark after the parenthetical is not part of the line:
+        # "(Figures in Millions of New Taiwan Dollars (NTD)) ⁽¹⁾".
+        core = _TRAILING_MARK.sub("", text)
+        if _PAREN_LINE.match(core) or _NOT_TITLE.match(core):
+            continue
+        if (
+            _PERIOD_LINE.match(core)
+            and not _COMPARISON.search(core)
+            and i > 0
+            and _is_heading_line(blocks[i - 1])
+        ):
             continue
         if not re.search(r"[A-Za-z]", text):
             continue
@@ -323,14 +446,40 @@ def _title(blocks: list[tuple[str, bool]]) -> str:
     return ""
 
 
+def _is_heading_line(block: tuple[str, bool]) -> bool:
+    """A bold block that could name a table: short, with letters, no period.
+
+    "Table of Contents", a page's link back, names nothing.
+    """
+    text, bold = block
+    core = _TRAILING_MARK.sub("", text)
+    return (
+        bold
+        and 0 < len(text) < 200
+        and re.search(r"[A-Za-z]", text) is not None
+        and not _PAREN_LINE.match(core)
+        and not _NOT_TITLE.match(core)
+        and not _PERIOD_LINE.match(core)
+        and not _CONTENTS.match(core)
+    )
+
+
 def _scale_line(texts: list[str]) -> str:
-    """The last of ``texts`` that states a scale, cut to its parenthetical."""
+    """The last of ``texts`` that states a scale, cut to its parenthetical.
+
+    Where no parenthetical states it alone (TSMC's "(Expressed in Millions
+    of New Taiwan Dollars ("NTD") and U.S. Dollars ("USD") Except for Per
+    Share Amounts ...)" nests its own), the words around the scale are kept:
+    the first 200 characters of the line ended before it.
+    """
     for text in reversed(texts):
-        if text and scale_in(text) is not None:
+        found = scale_match(text) if text else None
+        if found is not None:
             for group in re.findall(r"\([^()]*\)", text):
                 if scale_in(group) is not None:
                     return cast(str, group)  # re.findall's are typed Any
-            return text[:200]
+            at = found[0]
+            return text[max(0, at.start() - 100) : at.end() + 100]
     return ""
 
 
@@ -418,6 +567,49 @@ def _with_rows_under_headers(placed: list[list[_Placed]]) -> None:
         return
 
 
+def _headers_over_values(
+    placed: list[list[_Placed]],
+    intervals: list[list[_Interval]],
+    labelled: list[bool],
+    label_end: int,
+) -> set[int]:
+    """Header cells that start left of the values and reach over them.
+
+    TSMC's 2005-2006 releases span "2Q06" and "Amount*" over a spacer cell
+    and the first value column, so the header starts before the values do
+    and read as a row label, leaving the quarter's figures with no header.
+    In a header row that prints several headers, a cell that starts right
+    of every row label and ends past the start of the values heads the
+    column it reaches. A lone line ("(Unit: NT$ million, except for EPS)")
+    stays where it is.
+    """
+    body = [
+        k
+        for k, (rows, has_label) in enumerate(zip(intervals, labelled))
+        if has_label and any(lo >= label_end for lo, *_ in rows)
+    ]
+    if not body:
+        return set()
+    label_stop = max(
+        (
+            c.start + c.span
+            for k in body
+            for c in placed[k]
+            if c.text and c.start < label_end
+        ),
+        default=0,
+    )
+    out: set[int] = set()
+    for row in placed[: body[0]]:
+        texts = [c for c in row if c.text]
+        if len(texts) < 2 or any(c.start < label_stop for c in texts):
+            continue
+        for c in texts:
+            if c.start < label_end < c.start + c.span:
+                out.add(id(c))
+    return out
+
+
 def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
     placed = _place(table)
     if not placed:
@@ -427,6 +619,7 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
     labelled = _labelled(placed)
     label_end = _label_end(placed, intervals, labelled)
     columns = _logical_columns(intervals, label_end, labelled)
+    heads = _headers_over_values(placed, intervals, labelled, label_end)
     rows: list[list[str]] = []
     raw_indents: list[Optional[float]] = []
     for row, row_intervals in zip(placed, intervals):
@@ -434,7 +627,7 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
         label_parts: list[str] = []
         indent: Optional[float] = None
         for cell in row:
-            if not cell.text:
+            if not cell.text or id(cell) in heads:
                 continue
             if cell.start < label_end and not _LEFT_SYMBOL.match(cell.text):
                 label_parts.append(cell.text)
@@ -452,7 +645,7 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
                         break
         # Text cells (headers, notes) that are not part of a value interval.
         for cell in row:
-            if not cell.text or cell.start < label_end:
+            if not cell.text or (cell.start < label_end and id(cell) not in heads):
                 continue
             if _LEFT_SYMBOL.match(cell.text) or _RIGHT_SYMBOL.match(cell.text):
                 continue

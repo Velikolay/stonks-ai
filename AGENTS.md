@@ -1758,7 +1758,11 @@ that scrolls to the row. Do not add a value that cannot name its document.
 only document is its own body, described as nothing but "FORM 6-K", is
 kept when the text after its cover reads like results: TSMC furnished its
 earnings presentation and management report that way until 2023
-(`reads_like_results` in [edgar.py](filings/documents/edgar.py)). A 6-K read
+(`reads_like_results` in [edgar.py](filings/documents/edgar.py)). Its 6-Ks
+to 2010 put the release or the report right after the cover's questions
+and sign at the end, so where nothing but the signer follows the
+signature block, the text between the cover's Rule 12g3-2(b) question and
+the signature is read instead (`_own_text`). A 6-K read
 and rejected that way is remembered in the document store, per version of
 that rule (`RESULTS_TEXT_VERSION`), so a re-run does not download it again.
 `mdna` stores
@@ -1799,7 +1803,10 @@ A report is dated by the first EDGAR earnings release within 100 days
 after its fiscal quarter's end, not by the feed: Q4 Inc dated Visa's
 fiscal 2008-2009 reports one release late. A quarter before the first XBRL
 filing takes its end from the company's year ends
-(`FiscalCalendar.period_end_of`). A listed EDGAR document filed under a
+(`FiscalCalendar.period_end_of`), which reach back 12 years before the
+first annual report and at least to 2000 (`HISTORY_FROM`): TSMC's first
+XBRL 20-F is for 2015 and its 6-Ks reach 2002, whose columns had no
+period end and so no mapping bounded by period read them. A listed EDGAR document filed under a
 CIK that is not one of the company's is skipped (`ir.edgar_filer`): S&P
 Global's feed lists IHS Markit's own releases. A stored document is
 known by its URL without a cache-busting folder (`ir.stored_url`):
@@ -1861,7 +1868,38 @@ every other row already sits under the headers
 (`_with_rows_under_headers` in
 [html.py](filings/parsers/doc_tables/html.py)): Walmart U.S.'s tables of
 Q4 FY2021 to Q4 FY2023 printed comp sales, transactions and ticket under
-the prior year's header, and operating income under its own. A table's
+the prior year's header, and operating income under its own. The
+reverse, a header set over the label column, heads the values it
+reaches: in a header row of several headers, a cell that starts right of
+every row label and runs past the start of the values heads that column
+(`_headers_over_values`). TSMC's 2005-2006 releases span "2Q06" and
+"Amount*" over a spacer and the quarter's figures, which had no period
+and left each quarter to the management report filed a day later. A
+bold table of one column of heading lines and no figure (TSMC's statements
+print their name, period and scale in a box above the table) reads as
+those lines printed above the next table (`_box_lines`); a box of plain
+text (highlights, a footnote) stays a table the next one continues, as
+before. A table right under such a box is named by the
+last line that is not a parenthetical, its end or a period line, so the
+statement's name and basis title it ("Condensed Income Statements
+(Unconsolidated)"; `_box_title`). A scale line whose parentheses nest
+keeps the words around the scale (`_scale_line`), and a parenthetical
+followed by a footnote mark is no title. Nor is the end of a bracket the
+line before opened ("Except for Per Share Amounts and Shares
+Outstanding)"): such a table takes the name from the bold lines above
+it, as under a box (`_is_fragment`), so TSMC's unconsolidated and
+consolidated statements, printed one after the other under the same lines
+but the name, read apart. Nor is a period line right under a bold
+heading ("For the Six Months Ended June 30, 2006 ..." under "Condensed
+Statement of Cash Flows (Unconsolidated)"): the heading names the table,
+unless the line names a comparison ("... compared with nine months ended
+...") or the heading is "Table of Contents". From the first quarter of 2006, when its
+releases headlined the consolidated results, TSMC's unconsolidated tables
+are ignored (mapping 1900300, whose id ranks it before the mappings that read those tables); 2005 and before stay as reported. The statements had read as "Table
+of Contents" at scale 1, or under a heading far above them. "In Million"
+before a currency is a scale too ("Expressed in Million New Taiwan
+Dollars"). Cells extracted before parser 25 read the old headers, so run
+`make documents-extract` before the refresh. A table's
 first row, a short name with no figures, right above another such row at
 its indent heads the table in the path (`_is_block_heading` in
 [cells.py](filings/parsers/doc_tables/cells.py)): Microsoft's fiscal 2005
@@ -2039,6 +2077,11 @@ in any cell is read at the scale its document's undimensioned anchors in
 such tables match within 0.5% (Alphabet's, Moody's and Walmart's releases),
 or, where the document has none, at the stated scale of its anchors that
 match (Moody's releases state millions on the income statement only). A
+document the statements reach no figure of (a 20-F filer's quarters, a
+release before the first XBRL filing) is checked the same way against the
+prints other documents make of those anchors at a stated scale: ASML's
+releases print "Net sales | Q3 2011 | 1,459" with no scale, and its
+quarterly summary of the same day 1,458.5 in millions. A
 cell at scale 1 in a table that states a scale is an exception it states
 ("in thousands, except ARM") and keeps it. `17` lists anchors no table
 print ties to; one means a column was placed in the wrong period or read at

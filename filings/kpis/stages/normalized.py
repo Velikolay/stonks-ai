@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import re
 from functools import lru_cache
+from typing import Optional
 
 import polars as pl
 
@@ -411,63 +412,51 @@ def with_unstated_scale(
     cells that match is the document's (Moody's releases state millions on
     the income statement and nowhere else). Which print is the value needs
     no check: the statement figure takes its slot.
+
+    A document the statements reach no figure of (a 20-F filer's quarters,
+    a release before the first XBRL filing) is checked the same way against
+    the prints other documents make of those KPIs at a stated scale: ASML's
+    releases print "Net sales | Q3 2011 | 1,459" with no scale, and its
+    quarterly summary of the same day 1,458.5 in millions.
     """
     keys = ["kpi", "fiscal_year", "fiscal_quarter", "period_months"]
     checked = defs.filter(pl.col("check_prints").fill_null(False))["kpi"].to_list()
-    if statements.is_empty() or not checked:
+    if rows.is_empty() or not checked:
         return rows
     # The company's own figure: a segment's statement line checks no print.
-    xbrl = statements.filter(
-        pl.col("kpi").is_in(checked) & (pl.col("axis") == "")
-    ).select(
-        *[pl.col(k).cast(rows.schema[k]) for k in keys],
-        pl.col("value").cast(pl.Float64).alias("_xbrl"),
+    xbrl = (
+        statements.filter(pl.col("kpi").is_in(checked) & (pl.col("axis") == ""))
+        if not statements.is_empty()
+        else statements
     )
-    value = pl.col("value").cast(pl.Float64)
-
-    def matches(factor: float) -> pl.Expr:
-        return (value * factor - pl.col("_xbrl")).abs() <= (
-            SAME_FIGURE * pl.col("_xbrl").abs()
+    figures = (
+        xbrl.select(
+            *[pl.col(k).cast(rows.schema[k]) for k in keys],
+            pl.lit(None, dtype=pl.Int32).alias("_ref_document"),
+            pl.col("value").cast(pl.Float64).alias("_xbrl"),
         )
-
-    unstated = pl.lit(None, dtype=pl.Float64)
-    for candidate in reversed(UNSTATED_SCALES):
-        unstated = pl.when(matches(candidate)).then(candidate).otherwise(unstated)
-    # The company's own figure: a segment's cell is not the line.
-    cells = (
-        rows.filter(pl.col("axis") == "")
-        .join(xbrl, on=keys, how="inner")
-        .filter(pl.col("_xbrl") != 0)
+        if not xbrl.is_empty()
+        else None
     )
-    evidence = (
-        pl.concat(
-            [
-                # An unscaled print, at the scale that makes it the figure.
-                cells.filter(pl.col("_unscaled")).select(
-                    "document_id",
-                    unstated.alias("_factor"),
-                    pl.lit(0).alias("_stated"),
-                ),
-                # A print at its table's stated scale that is the figure: the
-                # document's scale where no unscaled print says it (Moody's
-                # releases state millions on the income statement only).
-                cells.filter(~pl.col("_unscaled") & matches(1)).select(
-                    "document_id",
-                    pl.col("_scale").alias("_factor"),
-                    pl.lit(1).alias("_stated"),
-                ),
-            ]
+    evidence = _scale_evidence(rows, figures, keys, stated=True)
+    # Other documents' prints at a stated scale, for the documents the
+    # statements reach none of.
+    printed = (
+        rows.filter(
+            pl.col("kpi").is_in(checked)
+            & (pl.col("axis") == "")
+            & ~pl.col("_unscaled")
+            & (pl.col("value") != 0)
         )
-        .filter(pl.col("_factor").is_not_null())
-        .filter(pl.col("_stated") == pl.col("_stated").min().over("document_id"))
-        .group_by("document_id")
-        .agg(
-            pl.col("_factor").n_unique().alias("_factors"),
-            pl.col("_factor").first().alias("_doc_factor"),
+        .select(
+            *keys,
+            pl.col("document_id").cast(pl.Int32).alias("_ref_document"),
+            pl.col("value").cast(pl.Float64).alias("_xbrl"),
         )
-        .filter(pl.col("_factors") == 1)
-        .select("document_id", "_doc_factor")
+        .unique()
     )
+    rest = rows.filter(~pl.col("document_id").is_in(evidence["document_id"].implode()))
+    evidence = pl.concat([evidence, _scale_evidence(rest, printed, keys, stated=False)])
     apply = (
         pl.when(pl.col("_unscaled") & pl.col("_doc_factor").is_not_null())
         .then(pl.col("_doc_factor"))
@@ -482,6 +471,78 @@ def with_unstated_scale(
             (pl.col("_scale") * apply).alias("_scale"),
         )
         .drop("_doc_factor")
+    )
+
+
+def _scale_evidence(
+    rows: pl.DataFrame,
+    figures: Optional[pl.DataFrame],
+    keys: list[str],
+    stated: bool,
+) -> pl.DataFrame:
+    """Each document's one scale its anchor prints match ``figures`` at.
+
+    ``figures`` holds a reference value per KPI and period (``_xbrl``) and
+    the document it was printed in (``_ref_document``, null for a statement
+    figure), which a document's own prints are never checked against. With
+    ``stated``, a print at its table's stated scale that is the figure gives
+    the document's scale where no unscaled print says it.
+    """
+    empty = pl.DataFrame(
+        schema={"document_id": rows.schema["document_id"], "_doc_factor": pl.Float64}
+    )
+    if figures is None or figures.is_empty() or rows.is_empty():
+        return empty
+    value = pl.col("value").cast(pl.Float64)
+
+    def matches(factor: float) -> pl.Expr:
+        return (value * factor - pl.col("_xbrl")).abs() <= (
+            SAME_FIGURE * pl.col("_xbrl").abs()
+        )
+
+    unstated = pl.lit(None, dtype=pl.Float64)
+    for candidate in reversed(UNSTATED_SCALES):
+        unstated = pl.when(matches(candidate)).then(candidate).otherwise(unstated)
+    # The company's own figure: a segment's cell is not the line.
+    cells = (
+        rows.filter(pl.col("axis") == "")
+        .join(figures, on=keys, how="inner")
+        .filter(pl.col("_xbrl") != 0)
+        .filter(
+            pl.col("_ref_document").is_null()
+            | (pl.col("_ref_document") != pl.col("document_id"))
+        )
+    )
+    parts = [
+        # An unscaled print, at the scale that makes it the figure.
+        cells.filter(pl.col("_unscaled")).select(
+            "document_id",
+            unstated.alias("_factor"),
+            pl.lit(0).alias("_stated"),
+        )
+    ]
+    if stated:
+        # A print at its table's stated scale that is the figure: the
+        # document's scale where no unscaled print says it (Moody's
+        # releases state millions on the income statement only).
+        parts.append(
+            cells.filter(~pl.col("_unscaled") & matches(1)).select(
+                "document_id",
+                pl.col("_scale").alias("_factor"),
+                pl.lit(1).alias("_stated"),
+            )
+        )
+    return (
+        pl.concat(parts)
+        .filter(pl.col("_factor").is_not_null())
+        .filter(pl.col("_stated") == pl.col("_stated").min().over("document_id"))
+        .group_by("document_id")
+        .agg(
+            pl.col("_factor").n_unique().alias("_factors"),
+            pl.col("_factor").first().alias("_doc_factor"),
+        )
+        .filter(pl.col("_factors") == 1)
+        .select("document_id", "_doc_factor")
     )
 
 

@@ -548,6 +548,41 @@ def test_a_6k_body_described_only_as_its_form_is_read_for_results():
     assert [r.check_text for r in exhibits_of(filing, "6-K", bare)] == [True, True]
 
 
+def test_a_6k_that_signs_at_its_end_is_read_between_its_cover_and_signature():
+    """TSMC's 6-Ks to 2010 put the release or the management report right
+    after the cover's questions and sign at the end, so nothing follows the
+    signature but the signer."""
+    questions = (
+        "FORM 6-K REPORT OF FOREIGN PRIVATE ISSUER (Indicate by check mark ...) "
+        "Form 20-F x Form 40-F o ... pursuant to Rule 12g3-2(b) under the "
+        "Securities Exchange Act of 1934.) Yes o No x (If Yes is marked, "
+        "indicated below the file number assigned to the registrant in "
+        "connection with Rule 12g3-2(b): 82: ___.)\n"
+    )
+    signature = (
+        "\nSIGNATURES ... has duly caused this report to be signed on its behalf "
+        "by the undersigned, thereunto duly authorized.\nTaiwan Semiconductor "
+        "Manufacturing Company Ltd.\nDate: April 26, 2007 By /s/Lora Ho Lora Ho "
+        "Vice President & Chief Financial Officer"
+    )
+    release = "TSMC Reports First Quarter EPS of NT$0.73\nHsinchu, Taiwan ..."
+    report = "FOR IMMEDIATE RELEASE\n1Q07 Quarterly Management\nReport April 26"
+    notice = "TSMC Board of Directors approves capital appropriations ..."
+    read = edgar.reads_like_results
+    assert read(questions + release + signature) == "release"
+    assert read(questions + report + signature) == "supplement"
+    assert read(questions + notice + signature) is None
+    deck = (
+        "TSMC 2010 Fourth Quarter Investor Conference Agenda ... 4Q10 Financial Results"
+    )
+    assert read(questions + deck + signature) == "deck"
+    monthly = (
+        "TSMC Monthly Sales Report - March 2005\nHsinchu ... TSMC will hold its "
+        "first quarter 2005 results conference"
+    )
+    assert read(questions + monthly + signature) is None
+
+
 def test_link_periods_read_every_label_shape():
     assert ir.link_period("Earnings_Release_(FY27_Q3).pdf") == (2027, 3)
     assert ir.link_period("AMD Q2 2026 Earnings Slides") == (2026, 2)

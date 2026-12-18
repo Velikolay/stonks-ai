@@ -757,6 +757,30 @@ def test_an_unscaled_anchor_outweighs_a_stated_scale_beside_it():
     assert values["free_cash_flow"] == Decimal(1_200_000_000)
 
 
+def test_a_document_no_statement_reaches_takes_the_scale_another_prints_at():
+    # ASML's releases print "Net sales | Q3 2011 | 1,459" with no scale and
+    # no quarterly statement to check it by; another document prints the
+    # quarter in millions, so the release's unscaled cells are millions.
+    release = [
+        _cell(1, 10, "Revenues", "Q3'25", 9_001, fiscal="Q3 2025"),
+        _cell(2, 10, "Free cash flow", "Q3'25", 1_200, fiscal="Q3 2025"),
+    ]
+    summary = {
+        **_cell(3, 11, "Revenues", "Q3'25", 9_000, fiscal="Q3 2025", scale=1_000_000),
+        "table_index": 1,
+    }
+    out = _printed(_anchored(release + [summary], xbrl=[]))
+    by_document = {
+        (r["document_id"], r["kpi"]): r["value"] for r in out.iter_rows(named=True)
+    }
+    assert by_document[(10, "revenue")] == Decimal(9_001_000_000)
+    assert by_document[(10, "free_cash_flow")] == Decimal(1_200_000_000)
+
+    # With no other print the document stays at its printed scale.
+    alone = _printed(_anchored(release, xbrl=[]))
+    assert set(alone["value"].to_list()) == {Decimal(9_001), Decimal(1_200)}
+
+
 def test_a_segment_s_cell_does_not_set_a_document_s_scale():
     # A segment's revenue of 9,000 beside the company's 9 billion: it is no
     # evidence of millions, so the document stays at its printed scale.
