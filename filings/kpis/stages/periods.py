@@ -6,8 +6,9 @@ period may be derived from depends on the KPI's aggregation:
 =========  ======================================  ===========================
            quarter                                  year
 =========  ======================================  ===========================
-flow       printed; else year-to-date less the     printed; else the sum of
-           quarters before it (Q4 = year - 9M)     four quarters
+flow       printed; else year-to-date less the     printed; else its printed
+           quarters before it (Q4 = year - 9M)     split's total; else the
+                                                   sum of four quarters
 stock      the balance printed at the quarter end  the balance at year end
 rate       printed only                            printed only
 average    printed only                            printed only
@@ -29,6 +30,9 @@ quarter both exist, four quarters at least. Netflix printed domestic and
 international streaming paid memberships from Q3 2011 and a global total
 only from Q1 2013, always their sum without DVD. An average per member
 (ARM) is weighted instead, by a count average on the same split.
+A flow's year does the same before it sums its quarters
+(``years_from_splits``): the year's own release beats quarters first
+printed months earlier.
 
 A derived row is ``source_type = 'calculated'``, and so is a printed row
 ``kpi_facts_normalized`` marks calculated (a statement quarter the statement
@@ -586,17 +590,60 @@ def yearly_rows(rows: pl.DataFrame, quarterly: pl.DataFrame) -> list[dict[str, A
     return out
 
 
+def _derived(row: dict[str, Any]) -> bool:
+    """A row the period stages calculated: its quote spells the arithmetic."""
+    return (row.get("source_quote") or "").startswith("= ")
+
+
+def years_from_splits(
+    years: list[dict[str, Any]],
+    quarters: list[dict[str, Any]],
+    aggregation: dict[str, str],
+) -> list[dict[str, Any]]:
+    """A flow's years that print a split and no total, totalled from the split.
+
+    The year's own documents beat the sum of its quarters: Walmart's fiscal
+    2009 release prints the year's net sales and membership income, 401,244
+    and 4,363 million, while its quarters as first printed add up to
+    405,728. Which members add up is learned as for the quarters
+    (``totals_from_splits``), from every quarter and year that prints the
+    total beside the split; only printed figures take part, so a year summed
+    from its quarters, or a member year summed from the member's quarters,
+    neither counts as evidence nor fills a year.
+    """
+    flows = {k: a for k, a in aggregation.items() if a == "flow"}
+    if not flows:
+        return []
+    periods = [r for r in quarters if not _derived(r)] + [
+        {**r, "fiscal_quarter": 0} for r in years if not _derived(r)
+    ]
+    out = []
+    for r in totals_from_splits(periods, flows):
+        if r["fiscal_quarter"] != 0:
+            continue
+        base = {**r, "axis": "", "member": ""}
+        out.append(_output(base, r["value"], r["fiscal_year"], None, "calculated", r))
+    return out
+
+
 def run_yearly(data: CompanyData) -> pl.DataFrame:
     quarterly = data.table("quarterly_kpis")
     calendar = calendar_of(data.table("filings"))
+    printed = _printed(data)
+    aggregation = dict(printed.select("kpi", "aggregation").unique().iter_rows())
     # Years as filed sum quarters as filed: a quarter derived from a reprint
     # (a fourth quarter as the reprinted year less nine months) waits for
     # the pass that admits reprints, where the reprinted year wins anyway.
     filed = quarterly.filter(~is_reprint())
-    rows = _reprints_last(
-        _printed(data),
-        lambda p, reprints: yearly_rows(p, quarterly if reprints else filed),
-    )
+
+    def rows_of(prints: pl.DataFrame, reprints: bool) -> list[dict[str, Any]]:
+        quarters = quarterly if reprints else filed
+        rows = yearly_rows(prints, quarters)
+        split = years_from_splits(rows, quarters.to_dicts(), aggregation)
+        taken = {_slot(r) for r in split}
+        return [r for r in rows if _slot(r) not in taken] + split
+
+    rows = _reprints_last(printed, rows_of)
     if not rows:
         return YEARLY_KPIS.empty()
     for r in rows:

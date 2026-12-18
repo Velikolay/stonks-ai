@@ -1986,7 +1986,12 @@ the same way. An average per member (Netflix's ARM) is the members'
 average weighted by a count average on the same split, kept only when that
 weight reproduces the printed totals (Q4 2018 to Q1 2020 for Netflix, so
 its global ARM now runs 2017 to 2024). The quote spells out the sum or the
-weights with each member's URL. Rates never combine.
+weights with each member's URL. Rates never combine. A flow's year that
+prints a split and no total takes the split's total the same way, before
+the sum of its quarters (`years_from_splits`): Walmart's fiscal 2009
+release prints the year's net sales and membership income, 401,244 and
+4,363 million, where its quarters as first printed add up to 405,728.
+Only printed figures count, as evidence or as parts.
 
 **Half years and other spans.** A KPI published twice a year has no
 quarters. A prose or manual fact states its span in `period_months`: 6 with
