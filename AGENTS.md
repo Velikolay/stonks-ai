@@ -1965,8 +1965,9 @@ investor metrics: growth as reported, then in constant currency) is its
 first percentage. A column of "Two Fiscal Quarters Ended" is six months
 (Broadcom's half year), one headed "(As a percentage of net revenue)" holds
 percentages though its cells print no "%", and so does a column whose
-first figure prints "100%" and whose others print "%" or no unit at all,
-a common-size statement (NVIDIA's, Alphabet's, Meta's and Palantir's
+first figure is revenue or sales at "100%" and whose others, under the
+same header, print "%" or no unit at all (a growth or ownership rate of
+100% above amounts is no such line), a common-size statement (NVIDIA's, Alphabet's, Meta's and Palantir's
 "Results of Operations" as a share of revenue: "Revenue 100.0%", "Total
 operating expenses 34.7", "Net income 6.9%"; `_common_size` in
 [cells.py](filings/parsers/doc_tables/cells.py), parser 27), whose 34.7

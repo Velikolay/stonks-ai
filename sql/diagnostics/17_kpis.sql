@@ -76,6 +76,51 @@ WITH scope AS (
     -- never reaches a materialized CTE. NULL under plain psql: every company.
     SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
 ),
+-- The period end a fiscal label ("Q3 2025", "FY 2025") names, from the
+-- company's filings and, before them, its year ends a quarter at a time,
+-- as the KPI stage resolves a column with no date (filings/kpis/stages/
+-- calendar.py, and 19's calendar): bounds are tested on it.
+known AS (
+    SELECT DISTINCT ON (company_id, fiscal_year, fiscal_quarter)
+           company_id, fiscal_year, fiscal_quarter, fiscal_period_end AS period_end
+    FROM core.filings, scope
+    WHERE form_type IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A')
+      AND NOT is_shell
+      AND fiscal_quarter BETWEEN 1 AND 4
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    ORDER BY company_id, fiscal_year, fiscal_quarter, fiscal_period_end, id
+),
+year_ends AS (
+    SELECT company_id, fiscal_year, period_end FROM known WHERE fiscal_quarter = 4
+    UNION
+    SELECT e.company_id, e.fiscal_year - k, (e.period_end - make_interval(years => k))::date
+    FROM (
+        SELECT DISTINCT ON (company_id) company_id, fiscal_year, period_end
+        FROM known WHERE fiscal_quarter = 4
+        ORDER BY company_id, period_end
+    ) e, generate_series(1, 12) AS k
+),
+label_ends AS MATERIALIZED (
+    SELECT DISTINCT ON (company_id, label) company_id, label, period_end
+    FROM (
+        SELECT company_id, 'Q' || fiscal_quarter || ' ' || fiscal_year AS label,
+               period_end, 0 AS rank
+        FROM known
+        UNION ALL
+        SELECT company_id, 'FY ' || fiscal_year, period_end, 1 FROM year_ends
+        UNION ALL
+        SELECT y.company_id, 'Q' || q || ' ' || y.fiscal_year,
+               CASE WHEN y.period_end + 1 = date_trunc('month', y.period_end + 1)::date
+                    THEN (date_trunc('month', y.period_end::timestamp
+                                              - make_interval(months => 3 * (4 - q)))
+                          + INTERVAL '1 month - 1 day')::date
+                    ELSE (y.period_end - make_interval(months => 3 * (4 - q)))::date
+               END,
+               2
+        FROM year_ends y, generate_series(1, 4) AS q
+    ) e
+    ORDER BY company_id, label, rank, period_end
+),
 printed AS (
     SELECT
         f.company_id,
@@ -134,7 +179,8 @@ mapped AS MATERIALIZED (
 ),
 -- Labels conditional `ignore` rows alone match: each cell is dropped where
 -- one of them matches it with every condition. A bound is tested on the
--- cell's date, else (a fiscal label) the document's.
+-- cell's date, else the one its fiscal label names; a cell with neither
+-- fails every bound, as in the refresh.
 partial AS MATERIALIZED (
     SELECT DISTINCT company_id, row_label FROM matched
     EXCEPT
@@ -144,6 +190,7 @@ untaken AS MATERIALIZED (
     SELECT f.company_id, f.row_label, f.document_id, f.row_path, f.unit, d.published_date
     FROM docs.document_cells f
     JOIN docs.source_documents d ON d.id = f.document_id
+    LEFT JOIN label_ends le ON le.company_id = f.company_id AND le.label = f.fiscal_label
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
       AND (f.company_id, f.row_label) IN (SELECT company_id, row_label FROM partial)
@@ -159,12 +206,12 @@ untaken AS MATERIALIZED (
             AND (m.document_type IS NULL OR m.document_type = d.document_type)
             AND (m.column_pattern IS NULL
                  OR coalesce(f.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
-            AND (m.from_period IS NULL
-                 OR coalesce(f.period_end, CASE WHEN f.fiscal_label IS NOT NULL
-                                                THEN d.published_date END) >= m.from_period)
-            AND (m.to_period IS NULL
-                 OR coalesce(f.period_end, CASE WHEN f.fiscal_label IS NOT NULL
-                                                THEN d.published_date END) <= m.to_period)
+            AND ((m.from_period IS NULL AND m.to_period IS NULL)
+                 OR (coalesce(f.period_end, le.period_end) IS NOT NULL
+                     AND (m.from_period IS NULL
+                          OR coalesce(f.period_end, le.period_end) >= m.from_period)
+                     AND (m.to_period IS NULL
+                          OR coalesce(f.period_end, le.period_end) <= m.to_period)))
       )
 ),
 partly AS (
@@ -200,8 +247,9 @@ LIMIT 100;
 -- company's before the global ones, a mapping with a path, document type
 -- or column condition before one without, then the lowest id. A cell an
 -- `ignore` row wins, or that a bounded mapping only matches outside its
--- bounds, is not listed; a bound is tested on the cell's date, and an
--- undated cell fails every bound, as in the refresh. The unit must then
+-- bounds, is not listed; a bound is tested on the cell's date, else the
+-- one its fiscal label names, and a cell with neither fails every bound,
+-- as in the refresh. The unit must then
 -- fit the KPI's: a percent KPI takes percent cells, or ratio and
 -- basis-point cells through a mapping with a scale.
 WITH scope AS (
@@ -209,6 +257,51 @@ WITH scope AS (
     -- (filings/refresh/parity/diagnose.py): its filter outside the query
     -- never reaches a materialized CTE. NULL under plain psql: every company.
     SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+-- The period end a fiscal label ("Q3 2025", "FY 2025") names, from the
+-- company's filings and, before them, its year ends a quarter at a time,
+-- as the KPI stage resolves a column with no date (filings/kpis/stages/
+-- calendar.py, and 19's calendar): bounds are tested on it.
+known AS (
+    SELECT DISTINCT ON (company_id, fiscal_year, fiscal_quarter)
+           company_id, fiscal_year, fiscal_quarter, fiscal_period_end AS period_end
+    FROM core.filings, scope
+    WHERE form_type IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A')
+      AND NOT is_shell
+      AND fiscal_quarter BETWEEN 1 AND 4
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    ORDER BY company_id, fiscal_year, fiscal_quarter, fiscal_period_end, id
+),
+year_ends AS (
+    SELECT company_id, fiscal_year, period_end FROM known WHERE fiscal_quarter = 4
+    UNION
+    SELECT e.company_id, e.fiscal_year - k, (e.period_end - make_interval(years => k))::date
+    FROM (
+        SELECT DISTINCT ON (company_id) company_id, fiscal_year, period_end
+        FROM known WHERE fiscal_quarter = 4
+        ORDER BY company_id, period_end
+    ) e, generate_series(1, 12) AS k
+),
+label_ends AS MATERIALIZED (
+    SELECT DISTINCT ON (company_id, label) company_id, label, period_end
+    FROM (
+        SELECT company_id, 'Q' || fiscal_quarter || ' ' || fiscal_year AS label,
+               period_end, 0 AS rank
+        FROM known
+        UNION ALL
+        SELECT company_id, 'FY ' || fiscal_year, period_end, 1 FROM year_ends
+        UNION ALL
+        SELECT y.company_id, 'Q' || q || ' ' || y.fiscal_year,
+               CASE WHEN y.period_end + 1 = date_trunc('month', y.period_end + 1)::date
+                    THEN (date_trunc('month', y.period_end::timestamp
+                                              - make_interval(months => 3 * (4 - q)))
+                          + INTERVAL '1 month - 1 day')::date
+                    ELSE (y.period_end - make_interval(months => 3 * (4 - q)))::date
+               END,
+               2
+        FROM year_ends y, generate_series(1, 4) AS q
+    ) e
+    ORDER BY company_id, label, rank, period_end
 ),
 labels AS MATERIALIZED (
     SELECT DISTINCT f.company_id, btrim(f.row_label) AS label, f.column_kind
@@ -246,6 +339,7 @@ winners AS MATERIALIZED (
      AND btrim(f.row_label) = r.label
      AND f.column_kind = r.column_kind
     JOIN docs.source_documents d ON d.id = f.document_id
+    LEFT JOIN label_ends le ON le.company_id = f.company_id AND le.label = f.fiscal_label
     JOIN matched x
       ON x.company_id = r.company_id AND x.label = r.label AND x.column_kind = r.column_kind
     JOIN config.kpi_mappings m ON m.id = x.mapping_id
@@ -259,9 +353,11 @@ winners AS MATERIALIZED (
       AND (m.column_pattern IS NULL
            OR coalesce(f.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
       AND ((m.from_period IS NULL AND m.to_period IS NULL)
-           OR (f.period_end IS NOT NULL
-               AND (m.from_period IS NULL OR f.period_end >= m.from_period)
-               AND (m.to_period IS NULL OR f.period_end <= m.to_period)))
+           OR (coalesce(f.period_end, le.period_end) IS NOT NULL
+               AND (m.from_period IS NULL
+                    OR coalesce(f.period_end, le.period_end) >= m.from_period)
+               AND (m.to_period IS NULL
+                    OR coalesce(f.period_end, le.period_end) <= m.to_period)))
     ORDER BY f.id,
              m.company_id <> f.company_id,
              m.path_pattern IS NULL AND m.document_type IS NULL AND m.column_pattern IS NULL,

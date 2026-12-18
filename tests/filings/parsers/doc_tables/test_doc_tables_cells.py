@@ -1022,3 +1022,19 @@ def test_a_common_size_column_holds_percentages_between_its_marked_rows():
 
     assert unit_of("100.0%") == ("percent", 1)
     assert unit_of("41.0%")[0] == "unknown"
+
+
+def test_a_rate_of_100_percent_above_amounts_is_no_common_size_line():
+    """Only revenue at 100% makes the column a share of it: a growth rate
+    of 100% over amounts in thousands leaves them amounts."""
+    from filings.parsers.doc_tables import document_cells
+
+    html = """<table>
+    <tr><td>(in thousands)</td><td>Three Months Ended March 31, 2026</td></tr>
+    <tr><td>Revenue growth</td><td>100%</td></tr>
+    <tr><td>Revenue</td><td>9,000</td></tr>
+    <tr><td>Operating income</td><td>1,200</td></tr>
+    </table>"""
+    cells = {c.row_label: c for c in document_cells(html.encode(), "html")}
+    assert cells["Revenue"].unit != "percent"
+    assert cells["Revenue"].scale == THOUSAND

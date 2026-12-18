@@ -1923,7 +1923,7 @@ def test_a_tagged_comparative_ranks_after_the_period_s_own_print():
             "fiscal_quarter": quarter,
         }
 
-    def run(document):
+    def run(document, filings=None):
         data = _data(
             [
                 _cell(
@@ -1947,6 +1947,8 @@ def test_a_tagged_comparative_ranks_after_the_period_s_own_print():
             ]
         )
         data.put("source_documents", frame("source_documents", [*DOCUMENTS, document]))
+        if filings:
+            data.put("filings", frame("filings", [*CALENDAR_FILINGS, *filings]))
         out = normalized.run(data)
         return (
             out.filter(~pl.col("is_duplicate")).select("value", "source").row(0),
@@ -1958,6 +1960,20 @@ def test_a_tagged_comparative_ranks_after_the_period_s_own_print():
     # Quoted as a reprint, which is how the period stage knows it.
     assert quote.endswith(", as reprinted in the 10-Q filed 2026-10-30")
     kept, quote = run(tagged(12, "2025-11-01", 2025, 3))
+    assert kept == (Decimal(125), "company_facts")
+    assert "reprinted" not in quote
+    # A document stored before its filing's cover was corrected keeps the
+    # old period; the filing's current one decides.
+    stale = {**tagged(12, "2025-11-01", 2024, 3), "accession": "0001-25-000003"}
+    filing = {
+        "id": 9,
+        "number": "0001-25-000003",
+        "form_type": "10-Q",
+        "fiscal_period_end": "2025-09-30",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 3,
+    }
+    kept, quote = run(stale, [filing])
     assert kept == (Decimal(125), "company_facts")
     assert "reprinted" not in quote
 
@@ -2627,3 +2643,50 @@ def test_a_segment_name_of_the_companys_own_words_does_not_move_its_facts():
     )
     out = accepted_facts(data)
     assert list(zip(out["axis"], out["member"])) == [("Business Segment", "Ratings")]
+
+
+def _split_row(year, quarter, member, value, quote=None, source="table"):
+    return {
+        "company_id": 1,
+        "kpi": "free_cash_flow",
+        "label": "Free Cash Flow",
+        "category": "non_gaap",
+        "unit": "usd",
+        "axis": "Product" if member else "",
+        "member": member,
+        "fiscal_year": year,
+        "fiscal_quarter": quarter,
+        "value": Decimal(value),
+        "source": source,
+        "source_type": "reported",
+        "document_id": 1,
+        "source_url": f"https://ir.example.com/{year}q{quarter}.htm",
+        "source_quote": quote or f"{member or 'Total'} | Q{quarter} | {value}",
+        "period_end": None,
+    }
+
+
+def test_a_total_from_a_split_with_a_reprinted_member_is_a_reprint():
+    # Four quarters print the total beside A and B; 2023 Q1 prints A alone,
+    # and B only as a later 10-Q's comparative.
+    rows = []
+    for q in (1, 2, 3, 4):
+        rows += [
+            _split_row(2024, q, "A", 10 + q),
+            _split_row(2024, q, "B", 5),
+            _split_row(2024, q, "", 15 + q),
+        ]
+    rows += [
+        _split_row(2023, 1, "A", 9),
+        _split_row(
+            2023,
+            1,
+            "B",
+            4,
+            quote="B | 3 months | 4, as reprinted in the 10-Q filed 2024-05-01",
+            source="company_facts",
+        ),
+    ]
+    (total,) = periods.totals_from_splits(rows, {"free_cash_flow": "flow"})
+    assert total["value"] == Decimal(13)
+    assert total["source_quote"].endswith(", as reprinted in the 10-Q filed 2024-05-01")
