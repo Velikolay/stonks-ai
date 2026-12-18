@@ -581,6 +581,17 @@ def test_a_6k_that_signs_at_its_end_is_read_between_its_cover_and_signature():
         "first quarter 2005 results conference"
     )
     assert read(questions + monthly + signature) is None
+    # A cover whose last question closes no parenthesis: the document's own
+    # first one ("(TSE: 2330)") is not the question's.
+    unclosed = (
+        "FORM 6-K ... pursuant to Rule 12g3-2(b) under the Securities "
+        "Exchange Act of 1934: Yes o No x\n"
+    )
+    monthly_tse = (
+        "TSMC Monthly Sales Report - March 2005\nHsinchu (TSE: 2330) TSMC will "
+        "hold its first quarter 2005 results conference"
+    )
+    assert read(unclosed + monthly_tse + signature) is None
 
 
 def test_link_periods_read_every_label_shape():

@@ -1835,7 +1835,9 @@ its revenue growth from FY2013, Apple's 10-Q net sales change from fiscal
 2009 and S&P Global's revenue change from 2004. A table with no header
 group is one group (S&P Global's first quarters: "2026", "2025", "%
 Change"); a header the filer misaligned ("2009 | Three Months | 2008")
-stays a change, and so does a 10-K's change between three years. Where
+stays a change, and so does a 10-K's change between three years, after
+them too. "% Increase (Decrease)" is a plain change; its parenthetical is
+no basis. Where
 the columns name fiscal periods instead of dates, a change is read against
 the two columns just before it, when both name the same quarter or fiscal
 year a year apart ("Q4 FY20 | Q4 FY19 | Change | Change | FY20 | FY19 |
@@ -1909,7 +1911,8 @@ heading ("For the Six Months Ended June 30, 2006 ..." under "Condensed
 Statement of Cash Flows (Unconsolidated)"): the heading names the table,
 unless the line names a comparison ("... compared with nine months ended
 ...") or the heading is "Table of Contents". An underlined line marks a
-heading as bold does: Walmart's 10-Q MD&A underlines "Walmart U.S.
+heading as bold does, outside a link ("Table of Contents" names no
+table): Walmart's 10-Q MD&A underlines "Walmart U.S.
 Segment" over each segment's table, which had read as "Results of
 Operations" or "Table of Contents", so its fiscal 2011 and 2012 unit
 counts were three segments under one name. From the first quarter of 2006, when its

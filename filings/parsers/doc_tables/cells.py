@@ -877,8 +877,13 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
         *group, own = [s.strip() for s in column.header.split("|")]
         # A basis in parentheses after it is the change's own: "% Change
         # (Constant Currency)" beside "% Change" (Uber's segment revenue).
-        plain = _CHANGE_BASIS.sub("", split_footnote(own)[0])
-        if not _PLAIN_CHANGE.fullmatch(plain):
+        # "% Increase (Decrease)" is plain as it stands, before a
+        # parenthetical is read as a basis.
+        own_text = split_footnote(own)[0]
+        if not (
+            _PLAIN_CHANGE.fullmatch(own_text)
+            or _PLAIN_CHANGE.fullmatch(_CHANGE_BASIS.sub("", own_text))
+        ):
             continue
         dated = [
             c.period
@@ -954,7 +959,8 @@ def _dated_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
     Ended September 30," and print "% Change" and "% Change (Constant
     Currency)" after the group, under nothing. The two columns just before
     it, with only change columns between, must be of one span and a year
-    apart.
+    apart. A third dated column of that span before them makes it a 10-K's
+    change between three years, which says nothing of which pair it is.
     """
     pair: list[Period] = []
     for k in sorted((k for k in columns if k < j), reverse=True):
@@ -964,8 +970,11 @@ def _dated_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
         if c.kind != "period" or c.period.period_end is None:
             break
         pair.append(c.period)
-        if len(pair) == 2:
+        if len(pair) == 3:
             break
+    if len(pair) == 3 and pair[2].months == pair[0].months:
+        return None
+    pair = pair[:2]
     if len(pair) != 2 or pair[0].months != pair[1].months:
         return None
     early, late = sorted(pair, key=lambda p: cast(date, p.period_end))
