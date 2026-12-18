@@ -1,23 +1,22 @@
 """A company's KPI coverage as a grid: one character per fiscal year.
 
-The procedure is in ../SKILL.md (fix-kpis, "Completeness pass"). Run from
-the repository root with the venv's Python; DATABASE_URL comes from .env.
-
-    coverage_grid.py COMPANY_ID [--kpis a,b] [--since 2009]
+    make kpi-grid COMPANY_ID=15 [KPIS=a,b] [SINCE=2009]
+    python -m filings.scripts.kpi_grid 15 [--kpis a,b] [--since 2009]
 
 For every KPI of the company, one line per series (the company, then each
 segment), one character per fiscal year from the earliest year any series
-holds to the latest:
+holds or is guided for to the latest:
 
     4 3 2 1   quarters the series holds that year
     ·         none
     Y         a row in yearly_kpis (on the "year" line)
     g         guidance issued for that year or one of its quarters
 
-It reads what a reader of the KPI page sees, all at once, so a late start,
+It shows what a reader of the KPI page sees, all at once, so a late start,
 an early stop, a gap, a segment that is missing or thinner than its
 siblings, a year missing beside four quarters and guidance that stops all
-show without a query. Diagnostic 19 lists the same shortfalls as rows.
+show without a query. Diagnostic 19 lists the same shortfalls as rows; the
+procedure is the fix-kpis skill's "Completeness pass".
 """
 
 from __future__ import annotations
@@ -25,16 +24,28 @@ from __future__ import annotations
 import argparse
 import asyncio
 import collections
-import os
-import sys
-from typing import Optional, Sequence
+from typing import Any, Iterable, Mapping, Optional, Sequence
 
-sys.path.insert(0, os.getcwd())
+import asyncpg
+from dotenv import load_dotenv
 
-import asyncpg  # noqa: E402
-from dotenv import load_dotenv  # noqa: E402
+from filings.core import db
 
-from filings.core import db  # noqa: E402
+QUARTERS = """
+SELECT kpi, axis, member, fiscal_year, COUNT(*) AS n,
+       string_agg(DISTINCT source, ',') AS sources
+FROM derived.quarterly_kpis
+WHERE company_id = $1
+GROUP BY 1, 2, 3, 4
+"""
+
+YEARS = """
+SELECT kpi, axis, member, fiscal_year FROM derived.yearly_kpis WHERE company_id = $1
+"""
+
+GUIDANCE = """
+SELECT kpi, axis, member, fiscal_year FROM derived.kpi_guidance WHERE company_id = $1
+"""
 
 FIRST_RELEASE = """
 SELECT MIN(published_date)
@@ -42,12 +53,20 @@ FROM docs.source_documents
 WHERE company_id = $1 AND document_type IN ('release', 'letter')
 """
 
+#: The narrowest and widest name column: wide enough for "  guidance".
+MIN_WIDTH = 10
+MAX_WIDTH = 32
+
+Row = Mapping[str, Any]
+Key = tuple[str, str, str]
+
 
 def _cell(count: int) -> str:
     return str(count) if count else "·"
 
 
-def _header(years: list[int]) -> str:
+def _header(years: Sequence[int]) -> str:
+    """Every fifth year written out, starting over its own column."""
     marks = [" "] * len(years)
     for i, year in enumerate(years):
         if year % 5 == 0:
@@ -57,63 +76,48 @@ def _header(years: list[int]) -> str:
     return "".join(marks)
 
 
-async def grid(
-    url: str, company: int, kpis: Optional[set[str]], since: Optional[int]
-) -> str:
-    conn = await asyncpg.connect(db.to_dsn(url))
-    try:
-        quarters = await conn.fetch(
-            "SELECT kpi, axis, member, fiscal_year, COUNT(*) AS n, "
-            "string_agg(DISTINCT source, ',') AS sources "
-            "FROM derived.quarterly_kpis WHERE company_id = $1 GROUP BY 1, 2, 3, 4",
-            company,
-        )
-        years = await conn.fetch(
-            "SELECT kpi, axis, member, fiscal_year FROM derived.yearly_kpis "
-            "WHERE company_id = $1",
-            company,
-        )
-        guidance = await conn.fetch(
-            "SELECT kpi, axis, member, fiscal_year FROM derived.kpi_guidance "
-            "WHERE company_id = $1",
-            company,
-        )
-        first_release = await conn.fetchval(FIRST_RELEASE, company)
-    finally:
-        await conn.close()
+def _key(row: Row) -> Key:
+    return row["kpi"], row["axis"], row["member"]
 
-    held: dict = collections.defaultdict(dict)
-    sources: dict = collections.defaultdict(set)
+
+def render(
+    company: int,
+    quarters: Iterable[Row],
+    years: Iterable[Row],
+    guidance: Iterable[Row],
+    first_release: Optional[object] = None,
+    kpis: Optional[set[str]] = None,
+    since: Optional[int] = None,
+) -> str:
+    """The grid of the rows the three queries return."""
+    held: dict[Key, dict[int, int]] = collections.defaultdict(dict)
+    sources: dict[Key, set[str]] = collections.defaultdict(set)
     for r in quarters:
-        key = (r["kpi"], r["axis"], r["member"])
-        held[key][r["fiscal_year"]] = r["n"]
-        sources[key].update(r["sources"].split(","))
-    yearly: dict = collections.defaultdict(set)
+        held[_key(r)][r["fiscal_year"]] = r["n"]
+        sources[_key(r)].update(r["sources"].split(","))
+    yearly: dict[Key, set[int]] = collections.defaultdict(set)
     for r in years:
-        yearly[(r["kpi"], r["axis"], r["member"])].add(r["fiscal_year"])
-    guided: dict = collections.defaultdict(set)
+        yearly[_key(r)].add(r["fiscal_year"])
+    guided: dict[Key, set[int]] = collections.defaultdict(set)
     for r in guidance:
-        guided[(r["kpi"], r["axis"], r["member"])].add(r["fiscal_year"])
+        guided[_key(r)].add(r["fiscal_year"])
 
     # Guided years count too: a Q4 release guides the next year, and a KPI
     # may have guidance only.
-    every = [y for series in held.values() for y in series]
-    every += [y for series in yearly.values() for y in series]
-    every += [y for series in guided.values() for y in series]
+    every = [y for table in (held, yearly, guided) for s in table.values() for y in s]
     if not every:
         return f"Company {company} has no KPI rows."
     start = since or min(every)
     end = max(every)
     span = list(range(start, end + 1))
 
-    keys = set(held) | set(yearly) | set(guided)
-    by_kpi: dict = collections.defaultdict(list)
-    for key in keys:
+    by_kpi: dict[str, list[Key]] = collections.defaultdict(list)
+    for key in set(held) | set(yearly) | set(guided):
         if kpis is None or key[0] in kpis:
             by_kpi[key[0]].append(key)
 
-    width = max([len(k[2] or "company") for ks in by_kpi.values() for k in ks] + [10])
-    width = min(width, 32)
+    names = [len(k[2] or "company") for ks in by_kpi.values() for k in ks]
+    width = min(max(names + [MIN_WIDTH]), MAX_WIDTH)
     lines = [
         f"Company {company}, fiscal years {start}-{end}"
         f" (first stored release: {first_release})",
@@ -134,6 +138,20 @@ async def grid(
                 row = "".join("g" if y in guided[key] else "·" for y in span)
                 lines.append(f"{'  guidance':{width}}  {row}")
     return "\n".join(lines)
+
+
+async def grid(
+    url: str, company: int, kpis: Optional[set[str]], since: Optional[int]
+) -> str:
+    conn = await asyncpg.connect(db.to_dsn(url))
+    try:
+        quarters = await conn.fetch(QUARTERS, company)
+        years = await conn.fetch(YEARS, company)
+        guidance = await conn.fetch(GUIDANCE, company)
+        first_release = await conn.fetchval(FIRST_RELEASE, company)
+    finally:
+        await conn.close()
+    return render(company, quarters, years, guidance, first_release, kpis, since)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:

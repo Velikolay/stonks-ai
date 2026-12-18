@@ -1,6 +1,6 @@
 .PHONY: help install format lint test clean db-init db-reset db-status \
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
-	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval doc-tables
+	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -58,6 +58,7 @@ help:
 	@echo "  kpi-propose       - Propose KPI facts and guidance from prose with the model (COMPANY_IDS=, TYPES=, SINCE=, KPIS=, JOBS=4)"
 	@echo "  kpi-accept        - Accept proposed guidance from releases, remarks and letters that is a range or printed twice (COMPANY_IDS=, KIND=guidance, WRITE=1)"
 	@echo "  kpi-eval          - Score the model against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, PRODUCTION=1, SINCE=, UNTIL=, JOBS=8, OUT=run.json, BASE=earlier.json, V=1)"
+	@echo "  kpi-grid          - A company's KPI coverage, one character per series and fiscal year (COMPANY_ID=, KPIS=, SINCE=)"
 	@echo "  doc-tables        - Print one document's parsed tables (DOC=url-or-path)"
 	@echo "  psql            - Open an interactive psql shell"
 	@echo ""
@@ -264,6 +265,11 @@ kpi-accept:
 	@test -n "$(COMPANY_IDS)" || (echo "Set COMPANY_IDS=1,2" && exit 2)
 	python -m filings.scripts.kpi_accept --companies $(COMPANY_IDS) \
 		$(if $(KIND),--kind $(KIND)) $(if $(WRITE),--write)
+
+kpi-grid:
+	@test -n "$(COMPANY_ID)" || (echo "Set COMPANY_ID=15" && exit 2)
+	python -m filings.scripts.kpi_grid $(COMPANY_ID) \
+		$(if $(KPIS),--kpis $(KPIS)) $(if $(SINCE),--since $(SINCE))
 
 kpi-eval:
 	python -m filings.scripts.kpi_eval $(if $(SPLIT),--split $(SPLIT)) $(if $(ONLY),--only $(ONLY)) \

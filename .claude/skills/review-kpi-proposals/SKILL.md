@@ -260,7 +260,7 @@ prints it in a table that no mapping reads:
   `improve-kpi-extraction`.
 
 Then look at series, not documents: run `fix-kpis`'s completeness pass
-(`make diagnose COMPANY_IDS=<id> FILES=19` and its `coverage_grid.py`) and
+(`make diagnose COMPANY_IDS=<id> FILES=19` and `make kpi-grid COMPANY_ID=<id>`) and
 work it to its end. `17` lists a gap only between a series' first and
 last quarter. The Walmart review of December 2026 found most of its gaps
 outside that span, where only a reader looking at the charts saw them:

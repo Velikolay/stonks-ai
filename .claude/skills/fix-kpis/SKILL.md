@@ -105,7 +105,7 @@ company's KPIs, and before reporting a company's KPIs as done:
 
 ```bash
 make diagnose COMPANY_IDS=<id> FILES=19
-venv/bin/python .claude/skills/fix-kpis/scripts/coverage_grid.py <id>   # --kpis a,b --since 2010
+make kpi-grid COMPANY_ID=<id>              # KPIS=a,b SINCE=2010
 ```
 
 **Read the grid first**, KPI by KPI, the way a reader reads the page. It
