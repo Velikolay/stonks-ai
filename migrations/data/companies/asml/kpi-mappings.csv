@@ -31,3 +31,5 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 2000177,20,net_bookings_units,net bookings new systems \((in )?units\),,,Product,New systems,,,,,,"Supplement ratios, 2004-2006",
 2000178,20,net_bookings_units,net bookings used systems \((in )?units\),,,Product,Used systems,,,,,,"Supplement ratios, 2004-2006",
 2000179,20,ignore,customer support( / sales)?,,,,,,,,,,"Employees by function (Customer Support FTEs), not customers",
+2000180,20,ignore,.*,,,,,,,,,,"The statutory interim reports (July, 2009-2019) head their columns 'Unaudited | 2012' for the six months, which reads as the year; the quarters come from the releases and supplements",^unaudited\b
+2000181,20,effective_tax_rate,us-gaap:EffectiveIncomeTaxRateContinuingOperations,,xbrl,,,,-1,2016-01-01,2019-12-31,,"The FY2016-FY2019 20-Fs tag a tax expense's rate negative (FY2016 -0.13, the release's 13.0%), where the 20-Fs before and after tag it positive",
