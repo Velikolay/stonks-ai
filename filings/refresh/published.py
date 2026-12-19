@@ -134,6 +134,10 @@ SEGMENT_MEMBERS = pl.Schema(
         "last_revenue_year": pl.Int64,
         # Operating income is reported on a member of this name, on any axis.
         "has_operating_income": pl.Boolean,
+        # A segment note's own measure is reported on the member, on this
+        # axis: with operating income, what makes it a reporting segment in
+        # ``segment_lines``.
+        "reports_segment_measure": pl.Boolean,
     }
 )
 #: One row per axis and label as filed that names a member under another
@@ -438,7 +442,17 @@ def _segment_measure_members(
     for every segment.
     """
     columns = ["statement", "normalized_label", "axis", "member", "fiscal_year"]
-    frames = [f.select(columns) for f in (quarterly, yearly) if not f.is_empty()]
+    # Rows as every other frame reads them: no section header, and only a
+    # figure printed on either basis (a member a restatement dropped keeps a
+    # row with no ``value``, and its original only where it was filed).
+    printed = ~pl.col("is_abstract") & (
+        pl.col("value").is_not_null() | pl.col("original_value").is_not_null()
+    )
+    frames = [
+        f.filter(printed).select(columns)
+        for f in (quarterly, yearly)
+        if not f.is_empty()
+    ]
     empty = pl.DataFrame(schema={"axis": pl.String, "member": pl.String})
     if not frames:
         return empty
@@ -470,12 +484,20 @@ def _segment_measure_members(
     )
 
 
-def segment_members(yearly: pl.DataFrame) -> pl.DataFrame:
+def segment_members(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame:
     """The members ``yearly_financials`` splits any line by
-    (:data:`SEGMENT_MEMBERS`), in axis and member order."""
+    (:data:`SEGMENT_MEMBERS`), in axis and member order.
+
+    Whether a member is a reporting segment is decided as
+    :func:`segment_lines` decides it, from the quarters and the years:
+    operating income on it, or a segment note's measure.
+    """
     cut = yearly.filter((pl.col("axis") != "") & (pl.col("member") != ""))
     if cut.is_empty():
         return pl.DataFrame(schema=SEGMENT_MEMBERS)
+    measured = _segment_measure_members(quarterly, yearly).with_columns(
+        pl.lit(True).alias("reports_segment_measure")
+    )
     revenue = pl.col("normalized_label") == LINES["revenue"].label
     earning = (
         cut.filter(pl.col("normalized_label") == LINES["operating_income"].label)[
@@ -491,6 +513,8 @@ def segment_members(yearly: pl.DataFrame) -> pl.DataFrame:
             pl.col("fiscal_year").filter(revenue).max().alias("last_revenue_year"),
         )
         .with_columns(pl.col("member").is_in(earning).alias("has_operating_income"))
+        .join(measured, on=["axis", "member"], how="left")
+        .with_columns(pl.col("reports_segment_measure").fill_null(False))
         .sort("axis", "member")
         .select(SEGMENT_MEMBERS.names())
         .cast(dtypes_of(SEGMENT_MEMBERS))
@@ -542,7 +566,10 @@ VIEWS: dict[str, View] = {
             SEGMENT_LINES,
         ),
         View(
-            "segment_members", ("yearly_financials",), segment_members, SEGMENT_MEMBERS
+            "segment_members",
+            ("quarterly_financials", "yearly_financials"),
+            segment_members,
+            SEGMENT_MEMBERS,
         ),
         View(
             "member_renames",

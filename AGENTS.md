@@ -395,8 +395,9 @@ stored nowhere:
   member operating income is reported on, on its axis, or a segment note's
   own measure: see below), read like `standard_lines`, as first printed.
 - `segment_members`: each axis and member the yearly statements split a
-  line by, its rows and last year of revenue, and whether operating income
-  is reported on it.
+  line by, its rows and last year of revenue, whether operating income
+  is reported on it, and whether a segment note's own measure is (the
+  rule `segment_lines` reads, so the extractor lists the same segments).
 - `member_renames`: each label as filed that the statements show under
   another name, on the axis they show the member on, where it names one
   member there and is no member's own name (Moody's MIS and MA). The KPI
@@ -2235,7 +2236,8 @@ constant currency (`preface_basis` in [llm.py](filings/kpis/llm.py)).
 
 **Segments.** A company whose statements report segments or regions
 (revenue members on Business Segment, Geographical or Product that also
-carry operating income, or members its KPI tables already hold; at most
+carry operating income or a segment note's own measure, or members its KPI
+tables already hold; at most
 15, bookkeeping members such as Corporate or Eliminations left out:
 [segments.py](filings/kpis/segments.py), from the published
 `segment_members`) gets them listed in its prompt,

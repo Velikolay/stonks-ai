@@ -80,10 +80,12 @@ def enabled() -> bool:
 
 def _reporting(members: pl.DataFrame) -> list[tuple[str, str, int, int]]:
     """A reporting segment: a member of a cut of revenue that operating
-    income is reported on, as (axis, member, last year, weight) rows."""
+    income or a segment note's own measure is reported on, as
+    ``segment_lines`` counts one, as (axis, member, last year, weight)
+    rows."""
     return list(
         members.filter(
-            pl.col("has_operating_income")
+            (pl.col("has_operating_income") | pl.col("reports_segment_measure"))
             & (pl.col("revenue_rows") > 0)
             & pl.col("axis").is_in(AXES)
         )
