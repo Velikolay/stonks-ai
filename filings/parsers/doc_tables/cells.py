@@ -258,6 +258,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     title = _with_corner(grid.title, rows)
     day = ended_on(f"{grid.title} {grid.context}")
     quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
+    title_months = _title_months(grid.title)
     own_period = _table_period(grid, rows)
 
     out: list[TableCell] = []
@@ -303,6 +304,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             )
             if quarterly:
                 columns = _quarters(columns)
+            elif title_months is not None:
+                columns = _quarters(columns, title_months)
             columns = _on_own_period(columns, own_period, _block_rows(rows, i))
             continue
         if (
@@ -673,6 +676,20 @@ def _is_caption(corner: str) -> bool:
     return len(letters) > 1 and corner.upper() == corner and len("".join(letters)) > 4
 
 
+#: A corner's name followed by the table's scale in parentheses: "GAAP ($ in
+#: billions, except earnings per share)".
+_NAMED_SCALE = re.compile(r"^(?P<name>[^()]+?)\s*\((?P<scale>[^()]+)\)$")
+
+
+def _corner_name(corner: str) -> str:
+    """The corner without a trailing parenthetical that states the scale,
+    which the scale rules read; the words before it name the table."""
+    found = _NAMED_SCALE.match(corner)
+    if found and scale_in(found["scale"]) is not None:
+        return found["name"]
+    return corner
+
+
 def _with_corner(title: str, rows: list[_Row]) -> str:
     """The table's title, with the name its corner cell prints.
 
@@ -683,9 +700,12 @@ def _with_corner(title: str, rows: list[_Row]) -> str:
     Initiatives") is the same for every segment. A corner that states the
     scale ("(in millions)") or a period ("Three Months Ended") is read
     elsewhere and adds nothing; one of more than five words is a caption.
+    A name followed by the scale in parentheses keeps the name: a
+    results summary printed twice, headed "GAAP ($ in billions, ...)"
+    and "Non-GAAP ($ in billions, ...)", and only the corner tells them apart.
     """
     head = next((r for r in rows if r.kind == "header"), None)
-    corner = head.label.strip() if head is not None else ""
+    corner = _corner_name(head.label.strip()) if head is not None else ""
     if (
         not corner
         or len(corner.split()) > 5
@@ -976,9 +996,27 @@ _SPAN_WORDS = re.compile(
 )
 
 
-def _quarters(columns: dict[int, "_Column"]) -> dict[int, "_Column"]:
+#: A title that is a span and nothing else: "Three Months Ended", "Year
+#: Ended", printed over columns headed by their dates alone.
+_SPAN_TITLE = re.compile(
+    r"(?:(?:three|six|nine|twelve)\s+months|(?:fiscal\s+)?years?|quarters?)"
+    r"\s+ended:?",
+    re.I,
+)
+
+
+def _title_months(title: str) -> Optional[int]:
+    """The span a title that names only a span gives its columns."""
+    if not _SPAN_TITLE.fullmatch((title or "").strip()):
+        return None
+    return months_of(title)
+
+
+def _quarters(columns: dict[int, "_Column"], months: int = 3) -> dict[int, "_Column"]:
     """Under a quarterly title, a column of a bare date is the quarter
-    ending that day; a header that prints its own span keeps it."""
+    ending that day; a header that prints its own span keeps it. Under a
+    title that is a span alone ("Year Ended" over "January 28, 2007"), a
+    bare date ends that span."""
     out = {}
     for j, column in columns.items():
         period = column.period
@@ -987,7 +1025,7 @@ def _quarters(columns: dict[int, "_Column"]) -> dict[int, "_Column"]:
             and period.months is None
             and not _SPAN_WORDS.search(column.header)
         ):
-            column = replace(column, period=replace(period, months=3))
+            column = replace(column, period=replace(period, months=months))
         out[j] = column
     return out
 
@@ -1145,6 +1183,11 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
         # "% Increase (Decrease)" is plain as it stands, before a
         # parenthetical is read as a basis.
         own_text = split_footnote(own)[0]
+        if _YEAR_ON_YEAR.fullmatch(own_text.rstrip("*† ")):
+            late = _labelled_year_pair(columns, j)
+            if late is not None and column.period.months in (None, late.months):
+                out[j] = replace(column, kind="yoy", period=late)
+            continue
         if not (
             _PLAIN_CHANGE.fullmatch(own_text)
             or _PLAIN_CHANGE.fullmatch(_CHANGE_BASIS.sub("", own_text))
@@ -1214,6 +1257,50 @@ def _labelled_pair_before(columns: dict[int, _Column], j: int) -> Optional[Perio
     if not a or not b or a["q"] != b["q"] or abs(int(a["y"]) - int(b["y"])) != 1:
         return None
     return pair[0] if int(a["y"]) > int(b["y"]) else pair[1]
+
+
+#: A change column whose header names the comparison as over the year:
+#: "Y/Y", "YoY", "Y-o-Y", "Year over year", with a "%" or "change".
+_YEAR_ON_YEAR = re.compile(
+    r"(?:%\s*)?(?:y\s*/\s*y|yoy|y-o-y|year[- ]over[- ]year)(?:\s*(?:%|change))?",
+    re.I,
+)
+
+
+def _labelled_year_pair(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The later of the one pair of fiscal periods a year apart among the
+    labelled columns a year-over-year change column follows.
+
+    A summary heads "Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q | Y/Y": the change
+    that says it is over the year compares the quarter with the same
+    quarter a year back, whatever columns stand between. The run of
+    columns naming a quarter or a fiscal year right before it, with only
+    change columns between, must hold exactly one such pair.
+    """
+    run: list[Period] = []
+    for k in sorted((k for k in columns if k < j), reverse=True):
+        c = columns[k]
+        if c.kind in {"change", "yoy"} and not run:
+            continue
+        own = c.header.split("|")[-1]
+        if (
+            c.kind != "period"
+            or c.period.period_end is not None
+            or not _NAMES_FISCAL.search(own)
+        ):
+            break
+        run.append(c.period)
+    labels = [_FISCAL.fullmatch(p.fiscal_label or "") for p in run]
+    pairs = [
+        (run[a], run[b])
+        for a in range(len(run))
+        for b in range(len(run))
+        if labels[a]
+        and labels[b]
+        and labels[a]["q"] == labels[b]["q"]
+        and int(labels[a]["y"]) - int(labels[b]["y"]) == 1
+    ]
+    return pairs[0][0] if len(pairs) == 1 else None
 
 
 def _dated_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
