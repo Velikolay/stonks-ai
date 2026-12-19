@@ -798,7 +798,21 @@ def _spans_from_labels(
     for row, row_texts in zip(block, out):
         match = _SPAN.search(row.label or "")
         filled = [k for k in row_texts if k >= first]
-        if not match or not filled or first in row_texts:
+        if not match or not filled:
+            continue
+        if is_span_line(row.label) and all(
+            is_year(row_texts[k])
+            or _PLAIN_CHANGE.fullmatch(split_footnote(row_texts[k])[0])
+            for k in filled
+        ):
+            # A whole span line in the label cell beside bare years heads
+            # them: Microsoft's fiscal 2004 10-Qs print "Three Months Ended
+            # Sept. 30 | 2002 | 2003" under "Revenue" and "Operating
+            # Income/(Loss)", whose years had no span and were never placed.
+            for k in filled:
+                row_texts[k] = f"{row.label.strip()} | {row_texts[k]}"
+            continue
+        if first in row_texts:
             continue
         for j in range(first, min(filled)):
             row_texts[j] = match.group(0)

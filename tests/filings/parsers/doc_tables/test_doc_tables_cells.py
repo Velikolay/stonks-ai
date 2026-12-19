@@ -1038,3 +1038,32 @@ def test_a_rate_of_100_percent_above_amounts_is_no_common_size_line():
     cells = {c.row_label: c for c in document_cells(html.encode(), "html")}
     assert cells["Revenue"].unit != "percent"
     assert cells["Revenue"].scale == THOUSAND
+
+
+def test_a_span_line_in_the_label_cell_heads_the_years_beside_it():
+    """Microsoft's fiscal 2004 10-Qs head the segment table's years with the
+    span in the label cell: "Three Months Ended Sept. 30 | 2002 | 2003"."""
+    html = """<p>SEGMENT PRODUCT REVENUE/OPERATING INCOME (LOSS)</p>
+    <table><tr><td>(In millions)</td><td colspan=2>Revenue</td>
+    <td colspan=2>Operating Income/(Loss)</td></tr>
+    <tr><td>Three Months Ended Sept. 30</td><td>2002</td><td>2003</td>
+    <td>2002</td><td>2003</td></tr>
+    <tr><td>Client</td><td>$2,807</td><td>$2,809</td><td>$2,270</td><td>$2,264</td></tr>
+    </table>"""
+    client = [c for c in _cells(html) if c.row_label == "Client"]
+    assert [(c.period_end, c.period_months) for c in client] == [
+        (date(2002, 9, 30), 3),
+        (date(2003, 9, 30), 3),
+        (date(2002, 9, 30), 3),
+        (date(2003, 9, 30), 3),
+    ]
+    assert client[3].column_header == (
+        "Operating Income/(Loss) | Three Months Ended Sept. 30 | 2003"
+    )
+
+
+def test_a_span_without_its_day_in_the_label_cell_leaves_filled_columns_alone():
+    html = """<table><tr><td>Three Months</td><td>2016</td><td>2015</td></tr>
+    <tr><td>Revenue</td><td>$1,482</td><td>$1,342</td></tr></table>"""
+    revenue = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [c.column_header for c in revenue] == ["2016", "2015"]

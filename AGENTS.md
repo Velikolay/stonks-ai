@@ -1868,6 +1868,12 @@ A span printed over two lines ("Three Months Ended" over "April 30,") is
 one span line, and it heads a plain change column beside the years too:
 Walmart's first-quarter fiscal 2026 release prints its years beside the
 scale line, "(Amounts in millions ...) | 2025 | 2024 | Percent Change".
+A whole span line in a header row's label cell, beside bare years, heads
+those years (`_spans_from_labels` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 28): Microsoft's
+fiscal 2004 10-Qs head the MD&A segment table "Three Months Ended Sept. 30
+| 2002 | 2003" under "Revenue" and "Operating Income/(Loss)", whose years
+had no span and were never placed.
 Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
 that block's group: Walmart's comparable sales tables print "With Fuel |

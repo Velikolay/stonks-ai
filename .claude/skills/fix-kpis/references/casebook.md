@@ -72,6 +72,7 @@ until fixed.
 | A 20-F filer's MD&A | Item 5, Operating and Financial Review | Read since December 2026 (`mdna.py`); ASML's integrated reports from about 2020 have no Item 5 heading and stay out |
 | Transcripts and data files on an IR site not on Q4's feed | A results page that links every quarter's files, or one URL per quarter | An `ir-sources.csv` row of kind `links` (pattern on the file URLs; Walmart, AMD) or `template` (`{year}`, `{quarter}`; Microsoft). Dry-run `ir.page_links` on the saved page first and check every file's type and period |
 | An IR site that refuses an identified client (Alphabet, Tesla, Broadcom, TSMC, ASML) | Cloudflare or Akamai | Nothing that poses as a browser. Check the feed path and the files' CDN host alone first: Costco's pages are walled and its feed is not. The `wayback` kind reads the Internet Archive's copies; its rows are commented out pending the owner's decision |
+| Segment figures for quarters whose release prints no table, before the first XBRL filing (Microsoft's fiscal 2005 Q3, 2006 Q1-Q3, 2007 Q1) | The 10-Qs' MD&A, which `mdna` skipped when the filing had no XBRL row | `make documents-ingest SOURCES=mdna` stores a 10-Q or 10-K filed before the first XBRL filing, placed by the fiscal calendar; then mappings for its tables (Microsoft's fiscal 2004 table puts the measure in the column: `column_pattern`, 400577-400590) |
 
 ## Wrong proposals found in review
 
