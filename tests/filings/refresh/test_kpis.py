@@ -1502,6 +1502,63 @@ def test_a_yoy_mapping_reads_change_columns_and_no_other_mapping_does():
     assert out.select("kpi", "value").rows() == [("paid_clicks_growth", Decimal(31))]
 
 
+def test_an_other_mapping_reads_the_basis_column_its_pattern_names():
+    # Costco's comparable sales: "16 Weeks" as reported beside "16 Weeks |
+    # Adjusted*", excluding gasoline prices and foreign exchange.
+    reported = _cell(1, 10, "Total Company", "Q3 2025", 9, fiscal="Q3 2025")
+    adjusted = _cell(2, 10, "Total Company", "Q3 2025 | Adjusted*", 7, fiscal="Q3 2025")
+    adjusted["column_kind"] = "other"
+    for c in (reported, adjusted):
+        c["unit"] = "percent"
+    defs = [
+        *DEFINITIONS,
+        *(
+            {
+                "company_id": 1,
+                "kpi": kpi,
+                "label": kpi,
+                "category": "operating",
+                "unit": "percent",
+                "aggregation": "rate",
+            }
+            for kpi in ("comp", "adjusted_comp")
+        ),
+    ]
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_cells=[reported, adjusted],
+        kpi_definitions=defs,
+        kpi_mappings=[
+            *MAPPINGS,
+            {
+                "id": 4,
+                "company_id": 1,
+                "kpi": "comp",
+                "row_pattern": "total company",
+                "weight": 1,
+            },
+            {
+                "id": 5,
+                "company_id": 1,
+                "kpi": "adjusted_comp",
+                "row_pattern": "total company",
+                "column_kind": "other",
+                "column_pattern": "adjusted",
+                "weight": 1,
+            },
+        ],
+        kpi_prose_facts=[],
+    )
+    out = normalized.run(data).sort("kpi")
+    # The period mapping never reads the other column, nor the other mapping
+    # the period one.
+    assert out.select("kpi", "value").rows() == [
+        ("adjusted_comp", Decimal(7)),
+        ("comp", Decimal(9)),
+    ]
+
+
 def test_a_column_pattern_reads_the_measure_a_column_header_names():
     # Visa's operating data: the region in the row, the measure in the column.
     header = "For the 3 Months Ended September 30, 2025 | {}"

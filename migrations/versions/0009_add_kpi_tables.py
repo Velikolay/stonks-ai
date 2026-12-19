@@ -235,7 +235,8 @@ def upgrade() -> None:
             ["company_id"], ["core.companies.id"], name="fk_kpi_mappings_company_id"
         ),
         sa.CheckConstraint(
-            "column_kind IN ('period', 'yoy')", name="ck_kpi_mappings_column_kind"
+            "column_kind IN ('period', 'yoy', 'other')",
+            name="ck_kpi_mappings_column_kind",
         ),
         schema="config",
     )

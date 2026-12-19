@@ -252,7 +252,10 @@ def table_rows(
             pl.col("form_type").alias("_doc_form"),
         )
     )
-    kinds = ["forecast"] if forecast else ["period", "yoy"]
+    # An ``other`` column (a basis or adjustment its header names:
+    # "Adjusted*", "excluding these effects") is read only by a mapping
+    # whose ``column_kind`` says so, in the columns its pattern finds.
+    kinds = ["forecast"] if forecast else ["period", "yoy", "other"]
     cells = (
         data.table("document_cells")
         .filter(pl.col("value").is_not_null())
@@ -341,7 +344,8 @@ def table_rows(
     # A bounded mapping applies only inside its bounds; outside them the cell
     # falls through to the next mapping that matches it.
     # A mapping reads one kind of column: a growth KPI the year-over-year
-    # change columns, every other KPI the period columns beside them.
+    # change columns, a mapping of another basis the ``other`` columns its
+    # pattern names, every other KPI the period columns beside them.
     candidates = candidates.filter(
         pl.col("_column_kind") == "period"
         if forecast
