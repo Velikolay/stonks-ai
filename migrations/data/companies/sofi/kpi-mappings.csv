@@ -76,3 +76,10 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 2100231,21,non_gaap_revenue,adjusted net revenue( \(non-gaap\))?,^lending >|> lending( –)? segment results,,Business Segment,Lending,,,,,,"Lending's adjusted net revenue under its own heading: Segment Financials' Lending block, the 10-Q and 10-K Lending segment tables"
 2100232,21,non_gaap_revenue,adjusted net revenue( \(non-gaap\))?,^consolidated >,,,,,,,,,The company's adjusted net revenue in Segment Financials' consolidated block (2019-2020 quarters)
 2100233,21,ignore,net (income|loss)( \(loss\))? attributable to common stockholders.*,,,,,,,,,,"Net income less the preferred dividends, the EPS numerator: global 3 had read it as net income, which the statements give"
+2100234,21,contribution_profit,contribution (profit|loss)( \(loss\))?,^lending >,,Business Segment,Lending,,,,,,"Segment Financials' Lending block (2019-2026), the only print of 2019 Q2 to 2020 Q1"
+2100235,21,contribution_profit,contribution (profit|loss)( \(loss\))?,^technology platform >,,Business Segment,Technology Platform,,,,,,As 2100234
+2100236,21,contribution_profit,contribution (profit|loss)( \(loss\))?,^financial services >,,Business Segment,Financial Services,,,,,,As 2100234
+2100237,21,contribution_profit,contribution loss,^ > segment financials$,release,Business Segment,Financial Services,,,,,,"Segment Financials' Financial Services block to 2023, the only one that prints a contribution loss, which no other block's line names so it stays outside the heading"
+2100238,21,cet1_ratio,cet1 risk-based capital,^sofi technologies > capital management,mdna,,,,,,,,"The 10-Q MD&A's capital table, SoFi Technologies' Ratio column (Q3 2022 to Q3 2023, before the release tables 2100193 reads); the bank's rows sit under SoFi Bank",ratio
+2100239,21,net_income,net (income|loss)( \(loss\))?,^consolidated >,release,,,,,,,,"Segment Financials' consolidated block, the only print of 2019's quarters"
+2100240,21,revenue_growth,total net revenue,> year ended december 31\W+\d{4} compared to,mdna,,,,,,,yoy,The FY2021 10-K MD&A's year-over-year table
