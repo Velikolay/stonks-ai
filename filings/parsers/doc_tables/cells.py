@@ -269,6 +269,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     # Whether a row of figures came before: only the table's first row can
     # head it (``_is_block_heading``).
     figures_seen = False
+    # The labels the header rows so far print in the label column.
+    header_labels: set[str] = set()
     # The last line a change-only row ("Y/Y % Growth") qualifies.
     previous_line = ""
     # A label-only line naming a span and its day ("Nine Months Ended
@@ -296,6 +298,20 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                     else []
                 )
                 block = renamed
+            if (
+                figures_seen
+                and _words(row.label) in header_labels
+                and _names_rows(row.label)
+            ):
+                # A header that repeats an earlier header's label starts the
+                # table again, and its rows' paths afresh: Mastercard's 2007
+                # operating performance table prints "All MasterCard Credit,
+                # Charge and Debit Programs" beside the measures over each
+                # year's block, and the second year's regions read under the
+                # first block's last section, "MasterCard Debit Programs".
+                sections = []
+            if _words(row.label):
+                header_labels.add(_words(row.label))
             block.append(row)
             in_header = True
             columns = _columns(
@@ -671,6 +687,17 @@ def _is_caption(corner: str) -> bool:
     RECLASSIFICATION"), not a segment's ("U.S.", "MIS")."""
     letters = re.findall(r"[A-Za-z]+", corner)
     return len(letters) > 1 and corner.upper() == corner and len("".join(letters)) > 4
+
+
+def _names_rows(label: str) -> bool:
+    """A header row's label that names the rows under it, not their scale
+    ("(Thousands)"), period or basis."""
+    return (
+        bool(re.search(r"[A-Za-z]", label))
+        and not _NOT_CORNER.search(label)
+        and scale_in(label) is None
+        and not has_period_words(label)
+    )
 
 
 def _with_corner(title: str, rows: list[_Row]) -> str:
@@ -1112,7 +1139,76 @@ def _columns(
             currency=currency_in(header),
             percent="%" in header,
         )
-    return _year_over_year(out)
+    return _year_over_year(_growth_of_measures(out))
+
+
+#: A change column's own header that says only "growth", with a basis
+#: ("Growth (Local)", "Growth (Nominal USD)"), or names its measure first
+#: ("Purchase Trans. Growth").
+_GROWTH = re.compile(r"(?:(?P<measure>.*\S)\s+)?growth(?:\s*\([^()]*\))?", re.I)
+
+
+def _words(text: str) -> str:
+    """The words and figures of a text, without case or punctuation."""
+    return " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
+
+
+def _growth_of_measures(columns: dict[int, _Column]) -> dict[int, _Column]:
+    """A growth column inside a dated group of measures is the measure's
+    change over the year, and is named after it.
+
+    Mastercard's and Visa's operating performance tables head one period's
+    block "Three Months Ended September 30, 2026", then "GDV (Bil.) |
+    Growth (USD) | Growth (Local) | Purchase Volume (Bil.) | Growth (Local)
+    | ... | Cash Volume (Bil.) | Growth (Local)": each growth column grows
+    the measure column before it, over the same period a year earlier, and
+    three of them read "Growth (Local)" alone. Such a column takes the
+    measure's header before its own ("... | GDV (Bil.) | Growth (Local)")
+    and the kind ``yoy``, on the group's period. A growth column that names
+    its measure ("Purchase Trans. Growth") keeps its header where the column
+    before it is that measure's. Only a column whose period has a date and a
+    span, under the same header group as a measure column of that period
+    before it, with nothing but other growth columns between.
+    """
+    out = dict(columns)
+    for j, column in columns.items():
+        if column.kind != "change" or column.period.period_end is None:
+            continue
+        if column.period.months is None:
+            continue
+        segments = [s.strip() for s in column.header.split("|")]
+        measure: Optional[_Column] = None
+        for k in sorted((k for k in columns if k < j), reverse=True):
+            before = columns[k]
+            if before.kind == "change" and before.period == column.period:
+                continue
+            if before.kind == "period" and before.period == column.period:
+                measure = before
+            break
+        if measure is None:
+            continue
+        theirs = [s.strip() for s in measure.header.split("|")]
+        shared = 0
+        while (
+            shared < min(len(segments), len(theirs)) - 1
+            and segments[shared] == theirs[shared]
+        ):
+            shared += 1
+        if shared == 0:
+            continue
+        own = " ".join(split_footnote(s)[0] for s in segments[shared:])
+        named = " ".join(theirs[shared:])
+        found = _GROWTH.fullmatch(own)
+        if not found or not re.search(r"[A-Za-z]", named) or has_period_words(named):
+            continue
+        if found["measure"]:
+            if not _words(named).startswith(_words(found["measure"])):
+                continue
+            header = column.header
+        else:
+            header = " | ".join([*segments[:shared], named, own])
+        out[j] = replace(column, header=header, kind="yoy")
+    return out
 
 
 #: A change column's own segment when it says nothing but "change":
