@@ -1,2 +1,9 @@
 company_id,kind,url,document_type,pattern,from_year,note
 18,q4,https://investors.palantir.com,,,,Business update decks
+18,links,https://investors.palantir.com/reports-2021.html,,business.*update|investor.*presentation,,"Business Update decks per quarter (one results page per year; the Q4 deck is ""FY 2021 Business Update""). Add the next year's page when it appears"
+18,links,https://investors.palantir.com/reports-2022.html,,business.*update|investor.*presentation,,Business Update decks per quarter
+18,links,https://investors.palantir.com/reports-2023.html,,business.*update|investor.*presentation,,Business Update decks per quarter
+18,links,https://investors.palantir.com/reports-2024.html,,business.*update|investor.*presentation,,Business Update decks per quarter
+18,links,https://investors.palantir.com/reports-2025.html,,business.*update|investor.*presentation,,Business Update and Investor Presentation decks per quarter
+18,links,https://investors.palantir.com/reports-2026.html,,business.*update|investor.*presentation,,Business Update decks per quarter
+18,page,https://investors.palantir.com/files/Accompanying%20Remarks%20-%202021%20Financial%20Results.pdf,remarks,,,"Prepared remarks for FY2021 (February 17, 2022), the only remarks the results pages link; dated by its text"
