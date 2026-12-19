@@ -233,6 +233,42 @@ def months_of(header: str) -> Optional[int]:
     return None
 
 
+def span_key(header: str) -> Optional[str]:
+    """The span a header prints, exactly: "16 weeks" for "16 Weeks Ended" or
+    "Sixteen Weeks", "3 months" for "Three Months Ended"; None for none.
+
+    Weeks are kept as counted, not as months: a 26-week retail period is not
+    the 24-week half year printed beside it."""
+    match = _MONTHS_SPAN.search(header)
+    if match:
+        n = match.group("n").lower()
+        return f"{_WORD_MONTHS.get(n) or int(n)} months"
+    match = _WEEKS_SPAN.search(header)
+    if match:
+        return f"{_week_count(match.group('n'))} weeks"
+    return None
+
+
+def names_year(header: str) -> bool:
+    """A header that prints a year, alone or in a date."""
+    return bool(_YEAR.search(header))
+
+
+#: A span printed alone, perhaps with "Ended": "12 Weeks", "Sixteen Weeks
+#: Ended", "Three Months Ended".
+_ENDED = re.compile(r"(?:\s+ended)?", re.I)
+
+
+def is_span_alone(text: str) -> bool:
+    """A label that is a span and nothing else ("12 Weeks", "52 Weeks")."""
+    text = text.strip()
+    for span in (_WEEKS_SPAN, _MONTHS_SPAN):
+        match = span.match(text)
+        if match and _ENDED.fullmatch(text, match.end()):
+            return True
+    return False
+
+
 def period_end_of(header: str) -> Optional[date]:
     """The single date a header prints, the year possibly in another row.
 

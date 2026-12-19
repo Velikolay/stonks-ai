@@ -33,6 +33,7 @@ from lxml.etree import _Element
 from . import Grid
 from .cells import is_period_alone, scale_in, scale_match
 from .encoding import decode
+from .headers import is_span_alone
 from .values import is_year, parse_value, split_footnote
 
 _BLOCKS = {
@@ -563,6 +564,9 @@ def _inner_title(rows: list[list[str]]) -> str:
             and not _PAREN_LINE.match(text)
             and not text.endswith(":")
             and re.search(r"[A-Za-z]", text)
+            # A span alone heads the value column, not the table
+            # (cells._span_over_values).
+            and not is_span_alone(text)
         ):
             found = text
     return found
