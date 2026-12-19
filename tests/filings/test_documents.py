@@ -71,6 +71,36 @@ def test_a_legacy_filing_needs_an_exhibit_that_reads_like_results():
     assert len(exhibits_of(filing, "legacy", other)) == 1
 
 
+def test_an_old_8k_of_exhibits_or_other_events_is_read_by_its_text():
+    filings = [
+        _filing("a", "2009-10-09", "8.01,9.01"),
+        _filing("b", "2004-10-07", "9.01"),
+        _filing("c", "2003-05-28", "7"),
+        _filing("d", "2009-11-16", "1.01,9.01"),  # an agreement
+        _filing("e", "2015-10-09", "8.01,9.01"),  # items reliable since 2011
+    ]
+    picked = {f.accession: why for f, why in candidate_filings(filings)}
+    assert picked == {"a": "exhibits", "b": "exhibits", "c": "exhibits"}
+    docs = [IndexDocument("2", "EX-99", "", "firstqtrearn2005.txt", 1)]
+    refs = exhibits_of(filings[0], "exhibits", docs)
+    assert [r.check_text for r in refs] == [True]
+    assert (
+        edgar.reads_like_results(
+            "COSTCO WHOLESALE CORPORATION REPORTS FOURTH QUARTER AND FISCAL "
+            "YEAR 2009 OPERATING RESULTS"
+        )
+        == "release"
+    )
+    assert (
+        edgar.reads_like_results(
+            "COSTCO WHOLESALE CORPORATION RELEASES FOURTH QUARTER AND FISCAL YEAR "
+            "2004 RESULTS OF OPERATIONS"
+        )
+        == "release"
+    )
+    assert edgar.reads_like_results("Costco announces quarterly dividend") is None
+
+
 def test_letters_and_decks_in_exhibit_99_1_keep_their_type():
     assert classify.exhibit_type("EX-99.1", "Shareholder letter", "x.htm") == "letter"
     assert classify.exhibit_type("EX-99.1", "EX-99.1", "tsla-update.htm") == "release"

@@ -11,6 +11,11 @@ carry them:
 - before 2011, an 8-K whose items metadata is empty (EDGAR's item list is
   unreliable for old filings) when one of its Exhibit 99 descriptions reads
   like results;
+- before 2011, an 8-K that lists only other events and exhibits (Items 5,
+  7 and 9 before August 2004, 8.01 and 9.01 after) when the text of one of
+  its Exhibit 99 documents reads like results: Costco furnished four
+  quarters' releases that way, its fourth quarter of fiscal 2009 under
+  Item 8.01 (``reads_like_results``, checked once downloaded);
 - for a foreign filer, every 6-K with an exhibit whose description or file
   name reads like results (ASML's releases, TSMC's presentations), and a
   6-K whose documents are described by nothing but their type, when the
@@ -41,6 +46,9 @@ SEC_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
 LEGACY_ITEMS_UNTIL = date(2004, 8, 23)
 #: EDGAR's items metadata is unreliable before this date.
 ITEMS_RELIABLE_FROM = date(2011, 1, 1)
+#: The items of an 8-K that furnishes only an exhibit or an other event:
+#: before 2011 some filers furnished a quarter's release under them.
+_EXHIBIT_ITEMS = {"5", "7", "9", "8.01", "9.01"}
 #: A Regulation FD 8-K this close to an earnings 8-K belongs to it.
 NEAR_EARNINGS_DAYS = 3
 
@@ -57,7 +65,7 @@ _RESULTS_TEXT = re.compile(
     r"(?:\d{4} )?(?:earnings|results|eps|financial results)|"
     r"quarter(?:ly)?\s+earnings\s+conference|management\s+report|"
     r"\b[1-4]Q\d{2} (?:financial results|earnings)|"
-    r"reports? (?:its )?(?:first|second|third|fourth) quarter|"
+    r"(?:reports?|releases?) (?:its )?(?:first|second|third|fourth) quarter|"
     r"reports? q[1-4]\b|"
     # A quarter's statements: "Summary U.S. GAAP Consolidated Statements of
     # Operations ... Three months ended" (ASML's EX-99.3).
@@ -135,8 +143,14 @@ def _is_earnings(filing: FilingRef) -> bool:
     return filing.filing_date < LEGACY_ITEMS_UNTIL and bool(re.search(r"\b12\b", items))
 
 
+def _exhibit_items_only(items: str) -> bool:
+    found = {i.strip() for i in (items or "").split(",") if i.strip()}
+    return bool(found) and found <= _EXHIBIT_ITEMS
+
+
 def candidate_filings(filings: Iterable[FilingRef]) -> list[tuple[FilingRef, str]]:
-    """The filings to read, each with why: earnings, near_earnings, legacy, 6-K."""
+    """The filings to read, each with why: earnings, near_earnings, legacy,
+    exhibits, 6-K."""
     filings = sorted(filings, key=lambda f: (f.filing_date, f.accession))
     earnings_dates = [f.filing_date for f in filings if _is_earnings(f)]
     picked = []
@@ -151,6 +165,8 @@ def candidate_filings(filings: Iterable[FilingRef]) -> list[tuple[FilingRef, str
             picked.append((f, "near_earnings"))
         elif not (f.items or "").strip() and f.filing_date < ITEMS_RELIABLE_FROM:
             picked.append((f, "legacy"))
+        elif f.filing_date < ITEMS_RELIABLE_FROM and _exhibit_items_only(f.items):
+            picked.append((f, "exhibits"))
     return picked
 
 
@@ -183,6 +199,10 @@ def exhibits_of(
         check_text = True
     elif reason == "legacy" and not described:
         return []
+    elif reason == "exhibits":
+        # Other events and exhibits are mostly no results (a dividend, a
+        # debt offering): the text decides, after download.
+        check_text = True
     refs = []
     for d in exhibits:
         kind = content_type(d.name)
