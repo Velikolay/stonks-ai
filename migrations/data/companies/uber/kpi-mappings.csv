@@ -57,3 +57,9 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 600526,6,adjusted_ebitda,other bets|all other,^ > segment adjusted ebitda,mdna,Product,All Other,,,2020-07-01,2020-12-31,,"As 514, the second half of 2020: the nine months and the year only, which the 2020 10-Qs and 10-K print on the basis filed",nine months|year ended
 600527,6,adjusted_ebitda,other bets|all other,^ > segment adjusted ebitda,mdna,Product,All Other,,,2021-01-01,,,"As 514, from 2021",\bended\b
 600528,6,ignore,non-gaap (sales and marketing|research and development|operations and support|general and administrative|cost of revenue exclusive of depreciation and amortization),non-gaap costs and operating expenses,,,,,,,,,"The releases' Non-GAAP Costs and Operating Expenses reconciliation (Q1 2021 to Q4 2024): each cost line on the non-GAAP basis, with no total, so no KPI; 19 read 'Non-GAAP Sales and marketing' as non-GAAP revenue",
+600529,6,revenue_growth,mobility,^(revenue)? > revenue$,,Product,Mobility,,,,,yoy,"Segment revenue growth, the % Change column of the releases' and MD&A's Revenue tables (Q3 2019 on), printed after the quarter's two years under no header of its own; the constant-currency column beside it is mapping 600532's",^% change$
+600530,6,revenue_growth,delivery,^(revenue)? > revenue$,,Product,Delivery,,,,,yoy,As 600529,^% change$
+600531,6,revenue_growth,freight,^(revenue)? > revenue$,,Product,Freight,,,,,yoy,As 600529,^% change$
+600532,6,organic_revenue_growth,mobility,^(revenue)? > revenue$,,Product,Mobility,,,,,yoy,"The same tables' % Change (Constant Currency) column (see 600529)",constant currency
+600533,6,organic_revenue_growth,delivery,^(revenue)? > revenue$,,Product,Delivery,,,,,yoy,As 600532,constant currency
+600534,6,organic_revenue_growth,freight,^(revenue)? > revenue$,,Product,Freight,,,,,yoy,As 600532,constant currency

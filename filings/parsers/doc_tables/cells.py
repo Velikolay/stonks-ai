@@ -278,6 +278,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         elif kind not in {"empty", "title", "section"}:
             ahead = False
         header_ahead[i] = ahead
+    span_words = ""
     for i, row in enumerate(rows):
         if row.kind == "header":
             if not in_header:
@@ -297,6 +298,28 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             # Rows of figures follow with no header: the span line heads no
             # block, and the sections under it are the rows' own.
             span_line = ""
+        # A span printed over two lines, its words above its day ("Three
+        # Months Ended" over "April 30,": Walmart's first-quarter fiscal 2026
+        # release, whose years sit beside the scale line), is one span line.
+        joined = f"{span_words} {row.label}" if span_words and row.label else ""
+        span_words = ""
+        if (
+            joined
+            and row.kind in {"title", "section"}
+            and header_ahead[i]
+            and is_span_line(joined)
+        ):
+            span_line = joined
+            sections = []
+            continue
+        if (
+            row.kind in {"title", "section"}
+            and header_ahead[i]
+            and _SPAN.search(row.label or "")
+            and not _MONTH.search(row.label or "")
+            and len(row.label) <= 40
+        ):
+            span_words = row.label
         if row.kind in {"empty", "title"} or (
             row.kind == "section" and is_span_line(row.label) and header_ahead[i]
         ):
@@ -568,6 +591,19 @@ def _classify(rows: list[_Row]) -> None:
             row.kind = "body"
             in_header = False
         after_span = False
+    # A row of headers that names no period, right above one that does, is
+    # that header's group: Walmart's comparable sales tables print "With
+    # Fuel | Without Fuel | Fuel Impact" over "13 Weeks Ended" and again over
+    # "52 Weeks Ended", and the second block's groups were lost.
+    for k in range(len(rows) - 2, body_start - 1, -1):
+        row = rows[k]
+        if (
+            row.kind == "empty"
+            and len(row.texts) >= 2
+            and _is_header_like(row)
+            and rows[k + 1].kind == "header"
+        ):
+            row.kind = "header"
 
 
 def _filled(block: list[_Row], width: int, first: int) -> list[dict[int, str]]:
@@ -588,6 +624,7 @@ def _filled(block: list[_Row], width: int, first: int) -> list[dict[int, str]]:
     return out
 
 
+_YEAR_IN = re.compile(r"\b(?:19|20)\d\d\b")
 _ENDED_ON = re.compile(
     r"\bended\s+((?:January|February|March|April|May|June|July|August|September"
     r"|October|November|December)\s+\d{1,2})\s*,?\s*(?:19|20)\d\d\s+and\s+(?:19|20)\d\d\b",
@@ -728,9 +765,23 @@ def _columns(
     texts = _filled(block, width, first) if fill else [row.texts for row in block]
     texts = _spans_from_labels(block, texts, first)
     values = [t for row_texts in texts for j, t in row_texts.items() if j >= first]
-    if span_line and values and all(is_year(t) for t in values):
-        # The span line heads every column of bare years below it.
-        texts = [{j: span_line for j in range(first, width)}, *texts]
+    if (
+        span_line
+        and any(is_year(t) for t in values)
+        and all(
+            is_year(t) or _PLAIN_CHANGE.fullmatch(split_footnote(t)[0]) for t in values
+        )
+    ):
+        if _YEAR_IN.search(span_line):
+            # A span line that names its years ("Three months ended March
+            # 31, 2012 and 2011", S&P Global's 2012 releases) gives the day
+            # alone; each column keeps its own year.
+            day = day or ended_on(span_line)
+        else:
+            # The span line heads every column of bare years below it, and
+            # a plain change column beside them ("2025 | 2024 | Percent
+            # Change").
+            texts = [{j: span_line for j in range(first, width)}, *texts]
     out = {}
     for j in range(first, width):
         segments: list[str] = []
@@ -765,6 +816,7 @@ def _columns(
 
 #: A change column's own segment when it says nothing but "change":
 #: "Percent Change", "% Chg", "% Increase (Decrease)".
+_CHANGE_BASIS = re.compile(r"\s*\([A-Za-z][A-Za-z .-]*\)$")
 _PLAIN_CHANGE = re.compile(
     r"(?:%|percent(?:age)?)?\s*(?:change|chg\.?|increase\s*(?:/\s*)?\(?decrease\)?)",
     re.I,
@@ -787,7 +839,15 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
         if column.kind != "change":
             continue
         *group, own = [s.strip() for s in column.header.split("|")]
-        if not _PLAIN_CHANGE.fullmatch(split_footnote(own)[0]):
+        # A basis in parentheses after it is the change's own: "% Change
+        # (Constant Currency)" beside "% Change" (Uber's segment revenue).
+        # "% Increase (Decrease)" is plain as it stands, before a
+        # parenthetical is read as a basis.
+        own_text = split_footnote(own)[0]
+        if not (
+            _PLAIN_CHANGE.fullmatch(own_text)
+            or _PLAIN_CHANGE.fullmatch(_CHANGE_BASIS.sub("", own_text))
+        ):
             continue
         dated = [
             c.period
@@ -797,7 +857,9 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             and [s.strip() for s in c.header.split("|")][:-1] == group
         ]
         if not dated:
-            late = _labelled_pair_before(columns, j)
+            late = _labelled_pair_before(columns, j) or (
+                _dated_pair_before(columns, j) if not group else None
+            )
             if late is not None and column.period.months in (None, late.months):
                 out[j] = replace(column, kind="yoy", period=late)
             continue
@@ -851,6 +913,37 @@ def _labelled_pair_before(columns: dict[int, _Column], j: int) -> Optional[Perio
     if not a or not b or a["q"] != b["q"] or abs(int(a["y"]) - int(b["y"])) != 1:
         return None
     return pair[0] if int(a["y"]) > int(b["y"]) else pair[1]
+
+
+def _dated_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The later of the two dated columns a change column with no header
+    group of its own follows.
+
+    Uber's segment revenue tables group "2025 | 2026" under "Three Months
+    Ended September 30," and print "% Change" and "% Change (Constant
+    Currency)" after the group, under nothing. The two columns just before
+    it, with only change columns between, must be of one span and a year
+    apart. A third dated column of that span before them makes it a 10-K's
+    change between three years, which says nothing of which pair it is.
+    """
+    pair: list[Period] = []
+    for k in sorted((k for k in columns if k < j), reverse=True):
+        c = columns[k]
+        if c.kind in {"change", "yoy"} and not pair:
+            continue
+        if c.kind != "period" or c.period.period_end is None:
+            break
+        pair.append(c.period)
+        if len(pair) == 3:
+            break
+    if len(pair) == 3 and pair[2].months == pair[0].months:
+        return None
+    pair = pair[:2]
+    if len(pair) != 2 or pair[0].months != pair[1].months:
+        return None
+    early, late = sorted(pair, key=lambda p: cast(date, p.period_end))
+    days = (cast(date, late.period_end) - cast(date, early.period_end)).days
+    return late if 360 <= days <= 371 else None
 
 
 _LEAD = re.compile(

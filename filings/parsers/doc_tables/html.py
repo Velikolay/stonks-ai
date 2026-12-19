@@ -213,6 +213,8 @@ def _box_title(lines: list[str]) -> str:
             continue
         if _PERIOD_LINE.match(core) or _NOT_TITLE.match(core):
             continue
+        if _CONTENTS.match(core):
+            continue
         return core
     return ""
 
@@ -312,10 +314,28 @@ def _style(element: _Element) -> dict[str, str]:
     return out
 
 
+def _is_underlined(element: _Element) -> bool:
+    """Underlined outside a link: a link's underline ("Table of Contents",
+    "Back to index") marks no heading."""
+    if element.tag != "u" and "underline" not in _style(element).get(
+        "text-decoration", ""
+    ):
+        return False
+    node: Optional[_Element] = element
+    while node is not None:
+        if node.tag == "a":
+            return False
+        node = node.getparent()
+    return not any(n.tag == "a" for n in element.iter())
+
+
 def _is_bold(element: _Element) -> bool:
-    if element.tag in _BOLD_TAGS:
+    """Bold, or underlined, which marks a heading the same way: Walmart's
+    10-Q MD&A underlines "Walmart U.S. Segment" over the segment's table."""
+    if element.tag in _BOLD_TAGS or _is_underlined(element):
         return True
-    weight = _style(element).get("font-weight", "")
+    style = _style(element)
+    weight = style.get("font-weight", "")
     return weight in {"bold", "bolder"} or weight.isdigit() and int(weight) >= 600
 
 
@@ -432,6 +452,9 @@ def _title(blocks: list[tuple[str, bool]]) -> str:
         # "(Figures in Millions of New Taiwan Dollars (NTD)) ⁽¹⁾".
         core = _TRAILING_MARK.sub("", text)
         if _PAREN_LINE.match(core) or _NOT_TITLE.match(core):
+            continue
+        if _CONTENTS.match(core):
+            # A page's link back names nothing.
             continue
         if (
             _PERIOD_LINE.match(core)

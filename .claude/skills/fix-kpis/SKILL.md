@@ -246,7 +246,11 @@ header) when the row names a region or a basis and the column names the
 measure (Visa's "Visa Inc." row under "Total Volume", "As adjusted" under
 "Diluted Earnings per Share"). Make a `column_pattern` on a reconciliation
 also require a span word, since a bare year can head a quarter. A mapping's `scale` replaces the table's when
-the parser read it wrong, `weight` -1 flips a sign. A KPI whose definition
+the parser read it wrong, `weight` -1 flips a sign. A percent KPI takes
+percent cells only, and a ratio (0.40) or basis-point cell ("~520 bps")
+only through a mapping whose `scale` converts it (100, 0.01); without one
+the cell is left out, so a KPI printed only in bps has no series until
+it is mapped. A KPI whose definition
 changed gets a new key bounded by `from_period`/`to_period`, never one key
 across the change.
 

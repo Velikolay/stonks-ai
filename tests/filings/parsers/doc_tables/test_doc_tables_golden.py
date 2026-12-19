@@ -166,20 +166,24 @@ def test_costco_weeks():
 
 def test_uber_highlights_label_footnotes_and_counts():
     cells = _cells("uber_q326_highlights.htm")
-    trips = _one(cells, "Trips", period_end=date(2026, 9, 30))
+    trips = _one(cells, "Trips", period_end=date(2026, 9, 30), column_kind="period")
     assert (trips.value, trips.unit, trips.scale) == (Decimal(4061), "count", MILLION)
     net = _one(
         cells,
         "GAAP Net income attributable to Uber Technologies, Inc.",
         period_end=date(2026, 9, 30),
+        column_kind="period",
     )
     assert (net.value, net.footnote) == (Decimal(512), "2")
+    # The change after the quarter's two years, under no header group of its
+    # own, is the year over year to the later one.
     change = _one(
         cells,
         "GAAP Net income attributable to Uber Technologies, Inc.",
-        column_kind="change",
+        column_kind="yoy",
     )
     assert (change.value, change.unit) == (Decimal(-92), "percent")
+    assert (change.period_end, change.period_months) == (date(2026, 9, 30), 3)
 
 
 @pytest.mark.parametrize("name", sorted(p.name for p in FIXTURES.glob("*.htm")))
