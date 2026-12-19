@@ -827,3 +827,51 @@ def test_a_cache_busting_folder_is_not_part_of_an_ir_documents_url():
     assert ir.stored_url(old).startswith("https://stock.walmart.com/_assets/walmart/")
     plain = "https://investors.example.com/files/q3-2026-letter.pdf"
     assert ir.stored_url(plain) == plain
+
+
+def test_a_10q_older_than_the_first_xbrl_filing_is_placed_by_its_calendar():
+    # Microsoft's fiscal year ends June 30 and is named by the year it ends
+    # in; its first XBRL filing is the 10-Q of October 2009.
+    from filings.fiscal_periods import FiscalCalendar
+    from filings.scripts.documents import _before_xbrl
+
+    calendar = FiscalCalendar(
+        tuple(date(year, 6, 30) for year in range(2004, 2011)), offset=0
+    )
+    first = date(2009, 10, 23)
+
+    def doc(form: str, filed: date, report: date | None) -> mdna.FilingDocument:
+        return mdna.FilingDocument(1, "a", form, filed, "q.htm", report)
+
+    assert _before_xbrl(
+        doc("10-Q", date(2005, 10, 27), date(2005, 9, 30)), first, calendar
+    ) == (2006, 1)
+    assert _before_xbrl(
+        doc("10-Q", date(2006, 4, 27), date(2006, 3, 31)), first, calendar
+    ) == (2006, 3)
+    assert _before_xbrl(
+        doc("10-K", date(2006, 8, 25), date(2006, 6, 30)), first, calendar
+    ) == (2006, 4)
+    # A filing after the first XBRL one is another entity's or a shell's.
+    assert (
+        _before_xbrl(
+            doc("10-Q", date(2010, 1, 28), date(2009, 12, 31)), first, calendar
+        )
+        is None
+    )
+    # No period to place it by, a 10-Q on a year end, an amendment.
+    assert _before_xbrl(doc("10-Q", date(2005, 10, 27), None), first, calendar) is None
+    assert (
+        _before_xbrl(doc("10-Q", date(2006, 8, 25), date(2006, 6, 30)), first, calendar)
+        is None
+    )
+    assert (
+        _before_xbrl(
+            doc("10-Q/A", date(2005, 11, 1), date(2005, 9, 30)), first, calendar
+        )
+        is None
+    )
+    assert (
+        _before_xbrl(doc("10-Q", date(2005, 10, 27), date(2005, 9, 30)), None, calendar)
+        is None
+    )

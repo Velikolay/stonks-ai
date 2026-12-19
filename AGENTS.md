@@ -1779,7 +1779,13 @@ exhibit instead, its MD&A up to the consolidated statements
 S&P Global's to 2010, whose stubs held no figure, now give Walmart's store
 counts by segment for every fiscal year end from 2009. A stub stored
 before is replaced on the next `make documents-ingest SOURCES=mdna` when
-nothing was read from it. Alphabet's paid clicks, impressions and TAC are only
+nothing was read from it. A 10-Q or 10-K filed before the company's first
+XBRL filing has no `filings` row, and is stored too, placed in the fiscal
+quarter its report date falls in by the company's fiscal calendar, a 10-K
+only on a year end and a 10-Q only off one (`_before_xbrl` in
+[documents.py](filings/scripts/documents.py)): Microsoft's fiscal 2002 to
+2009 10-Qs print its segments' revenue and operating income every quarter,
+where five quarters' releases print no table. Alphabet's paid clicks, impressions and TAC are only
 there after its releases stopped printing them in 2020. `xbrl` stores each
 such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing

@@ -255,13 +255,24 @@ async def ingest_mdna(
     known = await _stored_accessions(conn, company_id, "mdna")
     references = await _stored_references(conn, company_id, store)
     ciks = await _company_ciks(conn, company_id)
+    first_filed = await conn.fetchval(
+        "SELECT min(filing_date) FROM core.filings "
+        "WHERE company_id = $1 AND registry = 'SEC' AND NOT is_shell",
+        company_id,
+    )
+    calendar = await _calendar(conn, company_id)
     listed = await asyncio.to_thread(
         lambda: list(mdna.discover(ciks, known - set(references)))
     )
     stored = 0
     for doc in listed:
         filing = own.get(doc.accession)
-        if filing is None:
+        period = (
+            (filing["fiscal_year"], filing["fiscal_quarter"])
+            if filing is not None
+            else _before_xbrl(doc, first_filed, calendar)
+        )
+        if period is None:
             continue
         url = doc.url
         try:
@@ -313,10 +324,38 @@ async def ingest_mdna(
             accession=doc.accession,
             form_type=doc.form,
             title="Management's discussion and analysis",
-            fiscal_year=filing["fiscal_year"],
-            fiscal_quarter=filing["fiscal_quarter"],
+            fiscal_year=period[0],
+            fiscal_quarter=period[1],
         )
     return stored
+
+
+def _before_xbrl(
+    doc: mdna.FilingDocument,
+    first_filed: Optional[date],
+    calendar: Optional[FiscalCalendar],
+) -> Optional[tuple[int, int]]:
+    """The fiscal period of a 10-Q or 10-K filed before the company's first
+    XBRL filing, which ``core.filings`` does not hold.
+
+    Placed by the period it reports on, in the company's fiscal calendar,
+    as the release of that quarter is: Microsoft's fiscal 2005 to 2009
+    10-Qs print its segments' revenue and operating income, which the
+    releases of some quarters leave out. A filing after the first XBRL one
+    that ``core.filings`` lacks is another entity's or a shell's, and stays
+    out.
+    """
+    if first_filed is None or calendar is None or doc.report_date is None:
+        return None
+    if doc.filing_date >= first_filed or doc.form not in ("10-Q", "10-K"):
+        return None
+    period = calendar.period_of(doc.report_date)
+    if period is None:
+        return None
+    year, quarter = period
+    if (doc.form == "10-K") != (quarter == 4):
+        return None
+    return year, quarter
 
 
 async def ingest_xbrl(
