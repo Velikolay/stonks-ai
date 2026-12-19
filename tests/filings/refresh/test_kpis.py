@@ -2830,3 +2830,21 @@ def test_a_trailing_twelve_months_row_is_read_only_by_a_mapping_that_names_them(
         rows, "Net income attributable to common stockholders (GAAP)", "", "release"
     )
     assert [m["id"] for m in found] == [3, 9]
+
+
+def test_a_sixteen_week_fourth_quarter_is_the_quarter():
+    """Four months (16 or 17 weeks) closing the year are its fourth quarter;
+    four months closing another quarter are no quarter."""
+    cal = _calendar(NVIDIA_FILINGS)
+    assert resolve(cal, date(2026, 1, 25), 4, None, stock=False) == (
+        2026,
+        4,
+        3,
+        date(2026, 1, 25),
+    )
+    assert resolve(cal, date(2025, 10, 26), 4, None, stock=False) == (
+        2026,
+        3,
+        4,
+        date(2025, 10, 26),
+    )
