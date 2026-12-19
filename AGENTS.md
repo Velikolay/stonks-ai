@@ -1789,7 +1789,10 @@ earnings presentation and management report that way until 2023
 to 2010 put the release or the report right after the cover's questions
 and sign at the end, so where nothing but the signer follows the
 signature block, the text between the cover's Rule 12g3-2(b) question and
-the signature is read instead (`_own_text`). A 6-K read
+the signature is read instead (`_own_text`). A title broken over two
+lines is one title: TSMC's third-quarter 2012 release heads "TSMC Reports
+Third" over "Quarter EPS of NT$1.90", and was rejected until
+`RESULTS_TEXT_VERSION` 3. A 6-K read
 and rejected that way is remembered in the document store, per version of
 that rule (`RESULTS_TEXT_VERSION`), so a re-run does not download it again.
 `mdna` stores
@@ -1897,7 +1900,10 @@ group is one group (S&P Global's first quarters: "2026", "2025", "%
 Change"); a header the filer misaligned ("2009 | Three Months | 2008")
 stays a change, and so does a 10-K's change between three years, after
 them too. "% Increase (Decrease)" is a plain change; its parenthetical is
-no basis. Where
+no basis. A change that names the year it is from ("% Change in NT$ from
+2023", TSMC's 20-F MD&A from 2015) is the change to the year after it,
+where the nearest period column before it is that year (`_year_before`,
+parser 37): TSMC's yearly revenue growth 2014-2025 had no period. Where
 the columns name fiscal periods instead of dates, a change is read against
 the two columns just before it, when both name the same quarter or fiscal
 year a year apart ("Q4 FY20 | Q4 FY19 | Change | Change | FY20 | FY19 |
