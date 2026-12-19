@@ -170,9 +170,9 @@ Consumer, fiscal 2014-2015 and again from fiscal 2027, issue 166) is two
 members in the statements once fact overrides give the old one its own
 name ("Devices and Consumer (FY2013-FY2015)"), but prose facts accepted
 earlier stay on the plain name, so the KPI series of the new segment
-reaches back across the hole. Reject those facts (with no reason: the
-figure is right and only its member is wrong, which no reason names) and
-enter each figure again on the old member in `kpi-manual-facts.csv` with
+reaches back across the hole. Reject those facts with the reason `member`
+(the figure is right, its member is not), which `19` counts as met once
+another member of the axis holds the slot, and enter each figure again on the old member in `kpi-manual-facts.csv` with
 its quote, or map the table that prints it. Do not rename the member
 for those years from the fact overrides: they also untangle labels a
 filing crossed (AMD's 2022-2024 Data Center, Gaming and Client), where a

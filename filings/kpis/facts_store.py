@@ -59,6 +59,10 @@ REASONS = (
     "another kpi",
     "part",
     "other basis",
+    # The figure of another member of its axis, filed on a member that
+    # shares its name (Microsoft's fiscal 2014-2015 Devices and Consumer
+    # filed on the fiscal 2027 segment); kpi-eval counts it a "cut" too.
+    "member",
 )
 
 
