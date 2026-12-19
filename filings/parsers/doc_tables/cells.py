@@ -1192,6 +1192,10 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
     for j, column in columns.items():
         if column.kind != "change":
             continue
+        named = _named_year_over_year(columns, column)
+        if named is not None:
+            out[j] = replace(column, kind="yoy", period=named)
+            continue
         *group, own = [s.strip() for s in column.header.split("|")]
         # A basis in parentheses after it is the change's own: "% Change
         # (Constant Currency)" beside "% Change" (Uber's segment revenue).
@@ -1227,6 +1231,50 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             continue
         out[j] = replace(column, kind="yoy", period=late)
     return out
+
+
+#: A header that spells out that its change is over the year: "Year/Year
+#: Change", "Year-over-Year". The short forms ("Y/Y", "YoY") stay a change
+#: here: tables print them beside a quarter, its quarter before and a
+#: year before far more often, and their dating is not measured.
+_SAYS_YEAR_OVER_YEAR = re.compile(
+    r"\byear\s*/\s*year\b|\byear[\s-]+over[\s-]+year\b", re.I
+)
+
+
+def _named_year_over_year(
+    columns: dict[int, _Column], column: _Column
+) -> Optional[Period]:
+    """The period a change column that says it is over the year ends on,
+    where the table's periods hold one such pair (parser 39).
+
+    Apple's data sheets head their columns "Q3'06 Actual | Q4'05 Actual |
+    Q4'06 Actual | Sequential Change | Year/Year Change": the year's change
+    is to the one quarter whose quarter a year before is in the table too.
+    Only fiscal periods count (a quarter or a fiscal year the headers name,
+    or a date), every column of the table, each period once; two such pairs
+    or none leave the column a change.
+    """
+    if not _SAYS_YEAR_OVER_YEAR.search(column.header) or column.period.found:
+        return None
+    periods: list[Period] = []
+    for c in columns.values():
+        if c.kind == "period" and c.period not in periods:
+            periods.append(c.period)
+    pairs = []
+    for late in periods:
+        for early in periods:
+            if late.months != early.months or late.months is None:
+                continue
+            if late.fiscal_label and early.fiscal_label:
+                a = _FISCAL.fullmatch(late.fiscal_label)
+                b = _FISCAL.fullmatch(early.fiscal_label)
+                if a and b and a["q"] == b["q"] and int(a["y"]) - int(b["y"]) == 1:
+                    pairs.append(late)
+            elif late.period_end and early.period_end:
+                if 360 <= (late.period_end - early.period_end).days <= 371:
+                    pairs.append(late)
+    return pairs[0] if len(pairs) == 1 else None
 
 
 _FISCAL = re.compile(r"(?P<q>Q[1-4]|FY) (?P<y>\d{4})")

@@ -211,3 +211,34 @@ def test_a_table_of_one_period_or_of_dates_keeps_its_own_headers():
     )
     backlog = [c for c in _cells(dates) if c.row_label == "Backlog"]
     assert [c.period_end for c in backlog] == [None, None]
+
+
+def test_a_year_over_year_change_is_to_the_quarter_a_year_after_another():
+    """Apple's data sheets print the quarter, the quarter before and the
+    quarter a year before, then "Sequential Change" and "Year/Year
+    Change": the year's change is to the quarter whose year-ago quarter
+    the table prints."""
+    html = """<table>
+    <tr><td></td><td>Q3'06 Actual</td><td>Q4'05 Actual</td><td>Q4'06 Actual</td>
+        <td>Sequential Change</td><td>Year/Year Change</td></tr>
+    <tr><td></td><td>Rev M$</td><td>Rev M$</td><td>Rev M$</td><td>Rev.</td>
+        <td>Rev.</td></tr>
+    <tr><td>Americas</td><td>$2,188</td><td>$1,771</td><td>$2,297</td><td>5%</td>
+        <td>30%</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Americas"]
+    assert [(c.column_kind, c.fiscal_label) for c in cells[3:]] == [
+        ("change", None),
+        ("yoy", "Q4 2006"),
+    ]
+
+
+def test_a_year_over_year_change_beside_two_such_pairs_stays_a_change():
+    html = """<table>
+    <tr><td></td><td>Q4'05</td><td>Q4'06</td><td>FY05</td><td>FY06</td>
+        <td>Year/Year Change</td></tr>
+    <tr><td>Revenue</td><td>1,771</td><td>2,297</td><td>7,000</td><td>8,000</td>
+        <td>30%</td></tr>
+    </table>"""
+    (change,) = [c for c in _cells(html) if c.column_index == 5]
+    assert change.column_kind == "change"
