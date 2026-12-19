@@ -2739,3 +2739,37 @@ def test_a_total_from_a_split_with_a_reprinted_member_is_a_reprint():
     (total,) = periods.totals_from_splits(rows, {"free_cash_flow": "flow"})
     assert total["value"] == Decimal(13)
     assert total["source_quote"].endswith(", as reprinted in the 10-Q filed 2024-05-01")
+
+
+def test_a_trailing_twelve_months_row_is_read_only_by_a_mapping_that_names_them():
+    """Tesla's "Net income attributable to common stockholders – TTM (GAAP)"
+    sits under a quarter's column; the global net income mapping does not
+    take it, and Amazon's "Free cash flow -- TTM" mapping does."""
+    quarterly = {
+        "id": 3,
+        "kpi": "net_income",
+        "row_pattern": "net income( attributable to common stockholders)?.*",
+    }
+    trailing = {
+        "id": 7,
+        "kpi": "free_cash_flow_ttm",
+        "row_pattern": "free cash flow ?(—|--) ?ttm",
+    }
+    blocker = {"id": 9, "kpi": normalized.IGNORE, "row_pattern": ".*"}
+    rows = [
+        {**m, "path_pattern": None, "document_type": None}
+        for m in (quarterly, trailing, blocker)
+    ]
+    found = normalized.matching_mappings(
+        rows,
+        "Net income attributable to common stockholders – TTM (GAAP)",
+        "",
+        "release",
+    )
+    assert [m["id"] for m in found] == [9]
+    found = normalized.matching_mappings(rows, "Free cash flow -- TTM", "", "release")
+    assert [m["id"] for m in found] == [7, 9]
+    found = normalized.matching_mappings(
+        rows, "Net income attributable to common stockholders (GAAP)", "", "release"
+    )
+    assert [m["id"] for m in found] == [3, 9]

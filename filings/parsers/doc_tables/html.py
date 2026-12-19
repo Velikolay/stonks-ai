@@ -31,7 +31,7 @@ from lxml import html as lxml_html
 from lxml.etree import _Element
 
 from . import Grid
-from .cells import scale_in, scale_match
+from .cells import is_period_alone, scale_in, scale_match
 from .encoding import decode
 from .values import is_year, parse_value, split_footnote
 
@@ -108,6 +108,7 @@ def html_grids(html: str | bytes) -> list[Grid]:
         # footnote) is left as a table the next one may continue.
         box = _box_lines(table, rows) if _all_bold(table) else []
         previous = grids[-1] if grids else None
+        period_line = ""
         if not since and previous is not None:
             # Nothing printed between two tables: the second continues the
             # first (a statement split across pages), and shares its title.
@@ -130,6 +131,8 @@ def html_grids(html: str | bytes) -> list[Grid]:
                     run.insert(0, text)
                 title = _box_title(run) or title
             context = " ".join(since[-2:])
+            if since and is_period_alone(since[-1]):
+                period_line = since[-1]
         box_title = ""
         inner = _inner_title(rows)
         title = inner or title
@@ -156,6 +159,7 @@ def html_grids(html: str | bytes) -> list[Grid]:
                 follows=previous is not None
                 and not _names_statement(inner)
                 and all(map(_is_furniture, since)),
+                period_line=period_line,
             )
         )
         since = []

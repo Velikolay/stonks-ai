@@ -158,6 +158,68 @@ ORDER BY company_id,
          kpi, axis, member
 LIMIT 200;
 
+\echo '--- Splits that stop while the company series goes on ---'
+-- A KPI's split whose every member stops a year or more before the
+-- company's series of that KPI does. The series section measures a
+-- segment against the quarters any KPI holds for its member, so a split
+-- that ends whole leaves no member short of its own window. Tesla's
+-- production and deliveries by model (Model 3/Y, Other Models) ended in Q2
+-- 2019, read from the 2019 key metrics tables only, while the company
+-- series ran on and its production and deliveries releases printed the
+-- split every quarter to 2026. A split the company stopped printing is
+-- explained like a series: a dismissed gap issue on the KPI and axis with
+-- no member, or one on every member.
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+q AS MATERIALIZED (
+    SELECT company_id, kpi, axis, member, fiscal_year * 4 + fiscal_quarter - 1 AS n
+    FROM derived.quarterly_kpis, scope
+    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+),
+splits AS (
+    SELECT company_id, kpi, axis,
+           string_agg(DISTINCT member, '; ' ORDER BY member) AS members,
+           COUNT(DISTINCT member) AS member_count,
+           MAX(n) AS split_last
+    FROM q WHERE member <> ''
+    GROUP BY company_id, kpi, axis
+),
+company AS (
+    SELECT company_id, kpi, MAX(n) AS company_last
+    FROM q WHERE member = ''
+    GROUP BY company_id, kpi
+),
+explained AS (
+    SELECT company_id, metric, axis, member
+    FROM review.data_issues
+    WHERE area = 'kpi' AND issue_type = 'gap' AND status = 'dismissed'
+      AND cause = 'not_a_defect' AND fiscal_year IS NULL
+      AND coalesce(kind, 'actual') = 'actual'
+)
+SELECT s.company_id, s.kpi, s.axis, s.members,
+       s.split_last / 4 || ' Q' || (s.split_last % 4 + 1) AS split_last_quarter,
+       c.company_last / 4 || ' Q' || (c.company_last % 4 + 1) AS company_last_quarter,
+       c.company_last - s.split_last AS quarters_after
+FROM splits s
+JOIN company c ON c.company_id = s.company_id AND c.kpi = s.kpi
+WHERE c.company_last - s.split_last >= 4
+  AND NOT EXISTS (
+      SELECT 1 FROM explained x
+      WHERE x.company_id = s.company_id AND x.metric = s.kpi
+        AND x.axis = s.axis AND x.member = ''
+  )
+  AND (
+      SELECT COUNT(DISTINCT x.member) FROM explained x
+      WHERE x.company_id = s.company_id AND x.metric = s.kpi
+        AND x.axis IN ('', s.axis) AND x.member <> ''
+        AND x.member = ANY(string_to_array(s.members, '; '))
+  ) < s.member_count
+ORDER BY s.company_id, quarters_after DESC, s.kpi, s.axis
+LIMIT 200;
+
 \echo '--- Table rows naming a KPI in periods it lacks ---'
 -- Table cells nothing read whose row label the KPI's own quote_pattern
 -- names, in fiscal quarters or years the company's series of that KPI
