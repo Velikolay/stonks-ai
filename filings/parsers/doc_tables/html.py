@@ -31,7 +31,7 @@ from lxml import html as lxml_html
 from lxml.etree import _Element
 
 from . import Grid
-from .cells import is_period_alone, scale_in, scale_match
+from .cells import is_period_alone, is_span_alone, scale_in, scale_match
 from .encoding import decode
 from .values import is_year, parse_value, split_footnote
 
@@ -550,7 +550,9 @@ def _inner_title(rows: list[list[str]]) -> str:
     Rows before the first one with text over the value columns, holding a
     label only: "NVIDIA CORPORATION", "CONDENSED CONSOLIDATED BALANCE
     SHEETS", "(In millions)". The last that is not parenthetical and has two
-    words or more wins; a lone "GAAP" over a summary is not a title.
+    words or more wins; a lone "GAAP" over a summary is not a title, nor a
+    span with its day ("Three months ended,", ASML's quarterly summaries,
+    whose statement's name is printed above the table).
     """
     found = ""
     for row in rows:
@@ -563,6 +565,7 @@ def _inner_title(rows: list[list[str]]) -> str:
             and not _PAREN_LINE.match(text)
             and not text.endswith(":")
             and re.search(r"[A-Za-z]", text)
+            and not is_span_alone(text)
         ):
             found = text
     return found
