@@ -498,12 +498,10 @@ def _span_over_values(
         return
 
 
+#: A row or header that names its own basis.
+_OWN_BASIS = re.compile(r"\bexclud|\bgaap\b|\badjusted\b|\breported\b", re.I)
 #: Words a lead-in's basis runs to: "..., excluding these effects, comparable
 #: sales were as follows:".
-#: A row or header that names its own basis.
-_OWN_BASIS = re.compile(
-    r"\bexclud|\bw/o\b|\bwithout\b|\bgaap\b|\badjusted\b|\breported\b", re.I
-)
 _BASIS_END = re.compile(r"\s+(?:were|are|was|is)\b.*$", re.I)
 
 
