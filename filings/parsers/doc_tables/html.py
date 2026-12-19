@@ -104,6 +104,7 @@ def html_grids(html: str | bytes) -> list[Grid]:
             continue
         table = cast(_Element, payload)  # a table's is its element
         rows, indents = _table_rows(table)
+        rows = _with_decimals_joined(rows)
         # Only a bold box is a heading: a box of plain text (highlights, a
         # footnote) is left as a table the next one may continue.
         box = _box_lines(table, rows) if _all_bold(table) else []
@@ -936,6 +937,42 @@ def _value_intervals(row: list[_Placed]) -> list[_Interval]:
         end = left.start + left.span
         merged.append([left.start, end, left.text, left.start, end])
     return [tuple(m) for m in merged if _is_value_text(m[2])]
+
+
+_FRACTION = re.compile(r"\.\d+\)?%?[\u00b9\u00b2\u00b3\u2070-\u2079]*")
+_WHOLE = re.compile(r"\(?-?\d{1,3}(?:,\d{3})*")
+_DASHES = {"-", "--", "\u2014", "\u2013"}
+
+
+def _with_decimals_joined(rows: list[list[str]]) -> list[list[str]]:
+    """A column of bare decimal fractions after a column of whole numbers
+    holds the second half of each figure.
+
+    ASML's 2004-2005 quarterly summaries set "329" and ".1" in two cells
+    under one date, so 329.1 read as 329 and 0.1. Only where every figure
+    of the column is such a fraction, two at least, each beside a whole
+    number.
+    """
+    width = max((len(r) for r in rows), default=0)
+    out = [list(r) for r in rows]
+    for j in range(2, width):
+        cells = [(i, r[j]) for i, r in enumerate(out) if j < len(r) and r[j]]
+        figures = [
+            (i, t)
+            for i, t in cells
+            if (_is_value_text(t) and not is_year(t)) or _FRACTION.fullmatch(t)
+        ]
+        fractions = [i for i, t in figures if _FRACTION.fullmatch(t)]
+        if (
+            len(fractions) < 2
+            or len(fractions) != len([t for _, t in figures if t not in _DASHES])
+            or not all(_WHOLE.fullmatch(out[i][j - 1]) for i in fractions)
+        ):
+            continue
+        for i in fractions:
+            out[i][j - 1] += out[i][j]
+            out[i][j] = ""
+    return out
 
 
 def _is_value_text(text: str) -> bool:
