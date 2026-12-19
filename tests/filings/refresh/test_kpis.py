@@ -2645,6 +2645,55 @@ def test_a_segment_name_of_the_companys_own_words_does_not_move_its_facts():
     assert list(zip(out["axis"], out["member"])) == [("Business Segment", "Ratings")]
 
 
+def _flow_member(id, year, quarter, member, value, months=3):
+    return {
+        **_actual(id, "free_cash_flow", year, quarter, Decimal(value)),
+        "axis": "Product",
+        "member": member,
+        "period_months": months,
+    }
+
+
+def test_a_flow_year_totals_its_own_printed_split_before_its_quarters():
+    # Walmart's fiscal 2009: net sales and membership income every quarter,
+    # their total printed in 2024-2025 only, and the year's own release
+    # printing the year's split at less than its quarters as first printed.
+    facts, n = [], 0
+    for year in (2023, 2024, 2025):
+        for q in (1, 2, 3, 4):
+            n += 2
+            facts += [
+                _flow_member(n, year, q, "Net sales", 100 + q),
+                _flow_member(n + 1, year, q, "Membership", 10),
+            ]
+            if year >= 2024:
+                facts.append(
+                    {
+                        **_actual(
+                            1000 + n, "free_cash_flow", year, q, Decimal(110 + q)
+                        ),
+                        "period_months": 3,
+                    }
+                )
+    facts += [
+        _flow_member(500, 2023, 4, "Net sales", 405, months=12),
+        _flow_member(501, 2023, 4, "Membership", 39, months=12),
+    ]
+    data = _data([], extracted=facts)
+    data.put("kpi_facts_normalized", normalized.run(data))
+    data.put("quarterly_kpis", periods.run_quarterly(data))
+    years = periods.run_yearly(data).filter(pl.col("axis") == "")
+    year = years.filter(pl.col("fiscal_year") == 2023).row(0, named=True)
+    # 405 + 39, not the quarters' 111 + 112 + 113 + 114 = 450.
+    assert year["value"] == Decimal(444)
+    assert year["source_type"] == "calculated"
+    assert year["source_quote"].startswith("= Membership 39 (")
+    # A year that prints no split still sums its quarters.
+    assert years.filter(pl.col("fiscal_year") == 2024)["value"].to_list() == [
+        Decimal(450)
+    ]
+
+
 def _split_row(year, quarter, member, value, quote=None, source="table"):
     return {
         "company_id": 1,
