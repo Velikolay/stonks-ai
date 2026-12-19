@@ -142,7 +142,7 @@ judging the series list, since their fixes fill most of it:
 
 | Section | Means | Usual fix |
 | --- | --- | --- |
-| Table rows naming a KPI in periods it lacks | A table prints a row the KPI's own words name, and nothing reads it | A mapping: Walmart's MD&A "Gross profit margin as a percentage of net sales" (`gross_margin`), TSMC's release "Gross profit" (`gross_profit`, columns headed "4Q25"). A row that only shares the words gets an `ignore` mapping: Walmart's ROI numerator "Adjusted operating income", which adds back depreciation and rent |
+| Table rows naming a KPI in periods it lacks | A table prints a row the KPI's own words name, and nothing reads it | A mapping: Walmart's MD&A "Gross profit margin as a percentage of net sales" (`gross_margin`), TSMC's release "Gross profit" (`gross_profit`, columns headed "4Q25"). A change column on a KPI's own line is its growth KPI's (`revenue_growth`, `organic_revenue_growth` where the header says constant currency): Tesla's MD&A "Total revenues \| Change", a mapping with `column_kind` `yoy`. A row that only shares the words gets an `ignore` mapping: Walmart's ROI numerator "Adjusted operating income", which adds back depreciation and rent |
 | Cells under a series label left unread in periods it lacks | The exact label a series reads is printed in another table, column or document type, unread. A label that does not name the KPI (a segment's name, "Y/Y % Growth") counts only in a table whose title or path names the KPI, or under a path the series reads it under | Widen `path_pattern` or `column_pattern`, or add a mapping with the segment's `axis` and `member`: tables named only in their corner cell, segment rows beside the consolidated ones, a reconciliation's segment columns |
 | Segment rows in tables naming a KPI in periods it lacks | A table whose title or section names the KPI prints a row for a segment, and nothing reads it | A mapping on the table's `path_pattern` with the segment's `axis` and `member`, one row per segment or a `row_pattern` of their names: Uber's "Revenue" and "Segment Operating Income" tables by Mobility, Delivery and Freight |
 | Rejected facts in slots the KPI lacks | Prose says something about the slot, and review rejected it as not this series' figure; `lacking` names the series checked | `part`: each segment current then whose series lacks the slot is listed; the figure belongs on one of them, by a measured extractor fix (`improve-kpi-extraction`), else a manual fact. `other basis`: the twin key (`non_gaap_`, `organic_revenue_growth`) is checked and should hold it. `another kpi`: the catalog may lack the KPI |
@@ -159,6 +159,21 @@ names a company or a KPI. Each reads:
   its unit decides which cells fit; `from_year` and `to_year` bound where
   it is looked for; a KPI outside the `non_gaap` category skips a row or
   table that says adjusted or non-GAAP, which is its twin's;
+- the catalog's growth keys: a key ending in `_growth` is its line's key
+  with `_growth` after it, and `organic_` before it on the
+  constant-currency basis, so a change column ("% Change") on the line
+  (the line's KPI's words, else the key's) is the growth KPI's print, its
+  basis read from the column header (constant currency is the
+  `organic_` key's, adjusted or non-GAAP the `non_gaap_` twin's); the
+  words must name the whole label but for "Total" and the like, so "Cost
+  of revenue" is no revenue growth; a company's change must agree with
+  the growth its line's own figures give, where the line holds both
+  years, so a segment's or another basis' column is no company growth; a
+  table named for a member is that member's, and a growth KPI is split
+  only by reporting segments (members another statement line's KPI
+  carries, as segments carry operating income, or the growth KPI already
+  holds). Name a new growth KPI that way and its change columns are
+  looked for;
 - the company's segments as its KPI tables carry them, the members any
   KPI holds, so a segment reached by one KPI is looked for in every
   table and split; a segment's series is measured against the quarters

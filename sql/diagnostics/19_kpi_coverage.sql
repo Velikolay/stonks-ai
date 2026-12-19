@@ -176,11 +176,19 @@ LIMIT 200;
 -- whether the column prints a date or a fiscal label;
 -- a trailing twelve months (Walmart's ROI numerator) or a year to date
 -- stands for neither. Labels a table series of the same KPI reads are the
--- next section's.
+-- next section's. A change column on a KPI's own line ("Total revenues |
+-- Change") is listed for the line's growth KPI (see definitions below).
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
     SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+-- The words that put a column on another basis, once: constant currency,
+-- the organic_ twin's, worded as the global organic_revenue_growth pattern
+-- words it; adjusted or non-GAAP, the non_gaap_ twin's.
+bases AS (
+    SELECT '(organic|constant[- ]?(currency|dollars?)|currency[- ]neutral|excluding.{0,80}(currency|foreign exchange|exchange rates?)|f/?x[- ]neutral|foreign exchange (\(f/?x\) )?neutral|adjust(ed|ing) for (currency|foreign exchange|f/?x)|\yex[- ]?f/?x\y|\(cc\)|\ycc\y)'::text AS organic,
+           '(adjusted|non-?gaap|non gaap)'::text AS adjusted
 ),
 -- The fiscal quarter each day closes, as the KPI stage places a column
 -- (FiscalCalendar in filings/fiscal_periods.py): a period end a 10-K, 10-Q
@@ -243,27 +251,27 @@ calendar AS MATERIALIZED (
 ),
 -- One row per label and document first, as in 17's unmapped labels.
 printed AS (
-    SELECT f.company_id, btrim(f.row_label) AS row_label, f.unit, f.document_id
+    SELECT f.company_id, btrim(f.row_label) AS row_label, f.unit, f.document_id, f.column_kind
     FROM docs.document_cells f
     JOIN docs.source_documents d ON d.id = f.document_id, scope
-    WHERE f.column_kind = 'period'
+    WHERE f.column_kind IN ('period', 'yoy')
       AND f.value IS NOT NULL
       AND d.document_type <> 'xbrl'
       AND length(f.row_label) BETWEEN 3 AND 120
       AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
-    GROUP BY 1, 2, 3, 4
+    GROUP BY 1, 2, 3, 4, 5
 ),
 labels AS MATERIALIZED (
-    SELECT company_id, row_label, unit, COUNT(*) AS documents
+    SELECT company_id, row_label, unit, column_kind, COUNT(*) AS documents
     FROM printed
-    GROUP BY company_id, row_label, unit
+    GROUP BY company_id, row_label, unit, column_kind
     HAVING COUNT(*) >= 2
 ),
 -- The company's definition, else the global one. Its words are its
 -- quote_pattern, else the global row's (a company row may leave it blank
 -- to keep a KPI out of the model's prompts), else its label without a
 -- parenthesis, so a KPI with no pattern is still looked for.
-definitions AS MATERIALIZED (
+catalog AS MATERIALIZED (
     SELECT DISTINCT ON (c.company_id, d.kpi)
            c.company_id, d.kpi, d.unit, d.category, d.aggregation, d.from_year, d.to_year,
            regexp_replace(
@@ -279,18 +287,42 @@ definitions AS MATERIALIZED (
     LEFT JOIN config.kpi_definitions g ON g.company_id = 0 AND g.kpi = d.kpi
     ORDER BY c.company_id, d.kpi, d.company_id DESC
 ),
+-- A change column ("% Change" beside the line, column kind yoy) on a
+-- KPI's own line is its growth KPI's print: a growth key is its line's key
+-- with _growth after it (revenue_growth, paid_clicks_growth), and organic_
+-- before it on the constant-currency basis. Its line's words are the
+-- line's KPI's, else the key's words, so a growth KPI whose line has no
+-- KPI of its own is looked for too. Tesla's MD&A prints "Total revenues |
+-- Change" every quarter; the label never says growth. The words must name
+-- the whole label, but for "Total" and the like before it and a
+-- parenthesis after: a change on "Cost of revenue", "Total automotive
+-- revenues" or "As a percent of revenue" is no revenue growth.
+definitions AS MATERIALIZED (
+    SELECT company_id, kpi, unit, category, aggregation, from_year, to_year, words,
+           'period' AS column_kind, NULL::boolean AS organic, NULL::text AS line
+    FROM catalog
+    UNION ALL
+    SELECT g.company_id, g.kpi, g.unit, g.category, g.aggregation, g.from_year, g.to_year,
+           '^\W*((total|net|consolidated|gaap|reported)\s+)*(' || coalesce(b.words, replace(k.line, '_', ' ')) || ')(\s*\([^)]*\))?\W*$',
+           'yoy', g.kpi ~ '^organic_', k.line
+    FROM catalog g
+    CROSS JOIN LATERAL (SELECT regexp_replace(g.kpi, '^(organic_)?(.+)_growth$', '\2') AS line) k
+    LEFT JOIN catalog b ON b.company_id = g.company_id AND b.kpi = k.line
+    WHERE g.kpi ~ '_growth$' AND g.unit = 'percent'
+),
 -- As in 17: patterns are Python's, \b is \y here, and each pattern is
 -- compiled once against every label (OFFSET 0 keeps the lateral). A
 -- quote_pattern may repeat up to 700 times (.{0,700}); Postgres allows
 -- 255, and a label is at most 120 characters, so the bound is capped.
 named AS MATERIALIZED (
-    SELECT l.company_id, l.row_label, l.unit, l.documents, d.kpi,
-           d.aggregation, d.from_year, d.to_year
+    SELECT l.company_id, l.row_label, l.unit, l.column_kind, l.documents, d.kpi,
+           d.category, d.aggregation, d.from_year, d.to_year, d.organic, d.line
     FROM definitions d
     CROSS JOIN LATERAL (
         SELECT l.*
         FROM labels l
-        WHERE l.company_id = d.company_id AND l.row_label ~* d.words
+        WHERE l.company_id = d.company_id AND l.column_kind = d.column_kind
+          AND l.row_label ~* d.words
         OFFSET 0
     ) l
     -- An adjusted or non-GAAP row is the twin's, as an Adjusted or
@@ -302,6 +334,30 @@ named AS MATERIALIZED (
               WHEN 'usd_per_share' THEN l.unit = 'per_share'
               ELSE l.unit NOT IN ('percent', 'currency', 'per_share')
           END
+),
+-- Every member a KPI print carries: a change column in a table named for
+-- one, by its title or its title's or row path's last part (Microsoft's
+-- fiscal 2005-2009 "Client" and "Server and Tools" tables, each with its
+-- own "Revenue" row; its 10-Q segment results under a row path of the
+-- segment), is that member's, not the company's.
+members AS MATERIALIZED (
+    SELECT DISTINCT company_id, member
+    FROM derived.kpi_facts_normalized, scope
+    WHERE member <> ''
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
+-- The line's own figures, to check a change column against: a company's
+-- "Revenue | % Change" in a table named for a segment, or in a non-GAAP
+-- column, is no growth of the company's revenue.
+levels AS MATERIALIZED (
+    SELECT company_id, kpi, axis, member, 'quarter' AS slot,
+           fiscal_year * 4 + fiscal_quarter - 1 AS n, value
+    FROM derived.quarterly_kpis, scope
+    WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    UNION ALL
+    SELECT company_id, kpi, axis, member, 'year', fiscal_year * 4 + 3, value
+    FROM derived.yearly_kpis, scope
+    WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- What the KPI tables read, and the labels each table series reads.
 read AS MATERIALIZED (
@@ -326,16 +382,19 @@ candidates AS MATERIALIZED (
 picked AS MATERIALIZED (
     SELECT f.*
     FROM docs.document_cells f
-    WHERE f.column_kind = 'period'
+    WHERE f.column_kind IN ('period', 'yoy')
       AND f.value IS NOT NULL
-      AND (f.company_id, btrim(f.row_label), f.unit) IN
-          (SELECT company_id, row_label, unit FROM candidates)
+      AND (f.company_id, btrim(f.row_label), f.unit, f.column_kind) IN
+          (SELECT company_id, row_label, unit, column_kind FROM candidates)
       AND f.id NOT IN (SELECT document_cell_id FROM read)
 ),
 cells AS MATERIALIZED (
-    SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, p.n,
+    SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, f.value, p.n,
            d.url, d.document_type, f.column_kind, f.column_header, f.period_end,
            p.slot, f.row_path || ' > ' || coalesce(f.table_title, '') AS path,
+           btrim(coalesce(f.table_title, '')) AS title,
+           btrim(regexp_replace(coalesce(f.table_title, ''), '^.*>', '')) AS title_tail,
+           btrim(regexp_replace(coalesce(f.row_path, ''), '^.*>', '')) AS path_tail,
            f.period_end IS NOT NULL AND coalesce(f.period_months, 0) = 0 AS balance
     FROM picked f
     JOIN docs.source_documents d ON d.id = f.document_id
@@ -360,14 +419,14 @@ cells AS MATERIALIZED (
                   AND coalesce(f.period_months, 12) = 12 THEN 'year'
             END AS slot
     ) p
-    WHERE f.column_kind = 'period'
+    WHERE f.column_kind IN ('period', 'yoy')
       AND f.value IS NOT NULL
       AND d.document_type <> 'xbrl'
       AND p.n IS NOT NULL AND p.slot IS NOT NULL
       -- A period that had not ended at publication is a forecast.
       AND (f.period_end IS NULL OR f.period_end <= d.published_date)
-      AND (f.company_id, btrim(f.row_label), f.unit) IN
-          (SELECT company_id, row_label, unit FROM candidates)
+      AND (f.company_id, btrim(f.row_label), f.unit, f.column_kind) IN
+          (SELECT company_id, row_label, unit, column_kind FROM candidates)
       AND f.id NOT IN (SELECT document_cell_id FROM read)
 ),
 ignored AS MATERIALIZED (
@@ -410,10 +469,44 @@ SELECT
 FROM candidates n
 JOIN cells c
   ON c.company_id = n.company_id AND c.row_label = n.row_label AND c.unit = n.unit
+ AND c.column_kind = n.column_kind
 -- NOT IN on a materialized set is one hashed lookup; the planner, which
 -- reckons a handful of cells here, ran NOT EXISTS as a nested loop.
 WHERE (n.company_id, n.kpi, c.slot, c.n) NOT IN (SELECT company_id, kpi, slot, n FROM held)
   AND c.id NOT IN (SELECT id FROM ignored)
+  -- A column that says adjusted or non-GAAP is the twin's, as in the KPI
+  -- refresh: a GAAP KPI skips it.
+  AND (n.category = 'non_gaap' OR coalesce(c.column_header, '') !~* (SELECT adjusted FROM bases))
+  -- A change column's basis is in its header ("% Change (Constant
+  -- Currency)"): it is the organic twin's, and only its.
+  AND (n.organic IS NULL
+       OR (coalesce(c.column_header, '') ~* (SELECT organic FROM bases)) = n.organic)
+  -- A change column in a table named for a member is the member's.
+  AND (c.column_kind <> 'yoy'
+       OR ((c.company_id, c.title) NOT IN (SELECT company_id, member FROM members)
+           AND (c.company_id, c.title_tail) NOT IN (SELECT company_id, member FROM members)
+           AND (c.company_id, c.path_tail) NOT IN (SELECT company_id, member FROM members)))
+  -- And it agrees with the line's own growth where the line has both
+  -- years; a constant-currency rate need not.
+  AND (c.column_kind <> 'yoy' OR n.organic
+       OR (NOT EXISTS (
+                SELECT 1 FROM levels a
+                 JOIN levels b ON b.company_id = a.company_id AND b.kpi = a.kpi
+                  AND b.axis = a.axis AND b.member = a.member
+                  AND b.slot = a.slot AND b.n = a.n - 4 AND b.value <> 0
+                 WHERE a.company_id = c.company_id AND a.kpi = n.line
+                   AND a.axis = '' AND a.member = ''
+                   AND a.slot = c.slot AND a.n = c.n)
+            OR EXISTS (
+                SELECT 1 FROM levels a
+                 JOIN levels b ON b.company_id = a.company_id AND b.kpi = a.kpi
+                  AND b.axis = a.axis AND b.member = a.member
+                  AND b.slot = a.slot AND b.n = a.n - 4 AND b.value <> 0
+                 WHERE a.company_id = c.company_id AND a.kpi = n.line
+                   AND a.axis = '' AND a.member = ''
+                   AND a.slot = c.slot AND a.n = c.n
+                   AND abs((a.value / b.value - 1) * 100 - c.value)
+                       <= greatest(1, 0.03 * abs((a.value / b.value - 1) * 100)))))
   -- A dated column with no span is a balance, which only a stock KPI
   -- reads, as in the KPI refresh: unearned revenue is no revenue.
   AND (n.aggregation = 'stock' OR NOT c.balance)
@@ -440,11 +533,20 @@ LIMIT 200;
 -- names the KPI, or under a path (sections and title) the series reads
 -- that label under: the Mobility row of Uber's take rates is no revenue
 -- growth, nor the "Y/Y % Growth" of the ARPU block in Netflix's regional
--- breakdown, whose revenue block the series reads.
+-- breakdown, whose revenue block the series reads. A label a series reads
+-- in change columns is looked for in change columns only, on the series'
+-- basis, and a growth KPI's label is named by its line's words.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
     SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+-- The words that put a column on another basis, once: constant currency,
+-- the organic_ twin's, worded as the global organic_revenue_growth pattern
+-- words it; adjusted or non-GAAP, the non_gaap_ twin's.
+bases AS (
+    SELECT '(organic|constant[- ]?(currency|dollars?)|currency[- ]neutral|excluding.{0,80}(currency|foreign exchange|exchange rates?)|f/?x[- ]neutral|foreign exchange (\(f/?x\) )?neutral|adjust(ed|ing) for (currency|foreign exchange|f/?x)|\yex[- ]?f/?x\y|\(cc\)|\ycc\y)'::text AS organic,
+           '(adjusted|non-?gaap|non gaap)'::text AS adjusted
 ),
 -- The fiscal quarter each day closes, as the KPI stage places a column
 -- (FiscalCalendar in filings/fiscal_periods.py): a period end a 10-K, 10-Q
@@ -505,6 +607,30 @@ calendar AS MATERIALIZED (
          generate_series(period_end - days, period_end + days, INTERVAL '1 day') AS day
     ORDER BY company_id, day, days, n
 ),
+-- Every member a KPI print carries: a change column in a table named for
+-- one, by its title or its title's or row path's last part (Microsoft's
+-- fiscal 2005-2009 "Client" and "Server and Tools" tables, each with its
+-- own "Revenue" row; its 10-Q segment results under a row path of the
+-- segment), is that member's, not the company's.
+members AS MATERIALIZED (
+    SELECT DISTINCT company_id, member
+    FROM derived.kpi_facts_normalized, scope
+    WHERE member <> ''
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
+-- The line's own figures, to check a change column against: a company's
+-- "Revenue | % Change" in a table named for a segment, or in a non-GAAP
+-- column, is no growth of the company's revenue.
+levels AS MATERIALIZED (
+    SELECT company_id, kpi, axis, member, 'quarter' AS slot,
+           fiscal_year * 4 + fiscal_quarter - 1 AS n, value
+    FROM derived.quarterly_kpis, scope
+    WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    UNION ALL
+    SELECT company_id, kpi, axis, member, 'year', fiscal_year * 4 + 3, value
+    FROM derived.yearly_kpis, scope
+    WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
 read AS MATERIALIZED (
     SELECT k.company_id, k.kpi, k.axis, k.member, k.source, k.document_cell_id
     FROM derived.kpi_facts_normalized k, scope
@@ -513,7 +639,7 @@ read AS MATERIALIZED (
 ),
 own_cells AS MATERIALIZED (
     SELECT DISTINCT r.company_id, r.kpi, r.axis, r.member,
-           btrim(c.row_label) AS row_label, c.unit,
+           btrim(c.row_label) AS row_label, c.unit, c.column_kind,
            c.row_path || ' > ' || coalesce(c.table_title, '') AS path
     FROM read r
     JOIN docs.document_cells c ON c.id = r.document_cell_id
@@ -522,12 +648,22 @@ own_cells AS MATERIALIZED (
 -- The KPI's words as in the sections above: its quote_pattern, else the
 -- global row's, else its label.
 own AS MATERIALIZED (
-    SELECT o.company_id, o.kpi, o.axis, o.member, o.row_label, o.unit,
-           b.aggregation, b.from_year, b.to_year, b.words,
-           o.row_label ~* b.words AS label_names_kpi
-    FROM (SELECT DISTINCT company_id, kpi, axis, member, row_label, unit FROM own_cells) o
+    SELECT o.company_id, o.kpi, o.axis, o.member, o.row_label, o.unit, o.column_kind,
+           b.category, b.aggregation, b.from_year, b.to_year, b.words,
+           regexp_replace(o.kpi, '^(organic_)?(.+)_growth$', '\2') AS line,
+           -- A growth KPI read from change columns is named by its line's
+           -- words, as in the section above.
+           CASE WHEN o.column_kind = 'yoy' AND o.kpi ~ '_growth$'
+                THEN o.row_label ~* ('^\W*((total|net|consolidated|gaap|reported)\s+)*(' || coalesce(
+                         l.words,
+                         replace(regexp_replace(o.kpi, '^(organic_)?(.+)_growth$', '\2'), '_', ' '))
+                         || ')(\s*\([^)]*\))?\W*$')
+                ELSE o.row_label ~* b.words
+           END AS label_names_kpi
+    FROM (SELECT DISTINCT company_id, kpi, axis, member, row_label, unit, column_kind
+          FROM own_cells) o
     LEFT JOIN LATERAL (
-        SELECT d.aggregation, d.from_year, d.to_year,
+        SELECT d.category, d.aggregation, d.from_year, d.to_year,
                regexp_replace(
                    regexp_replace(
                        coalesce(nullif(d.quote_pattern, ''), nullif(g.quote_pattern, ''),
@@ -542,13 +678,30 @@ own AS MATERIALIZED (
         ORDER BY d.company_id DESC
         LIMIT 1
     ) b ON true
+    LEFT JOIN LATERAL (
+        SELECT
+               regexp_replace(
+                   regexp_replace(
+                       coalesce(nullif(d.quote_pattern, ''), nullif(g.quote_pattern, ''),
+                                regexp_replace(
+                                    regexp_replace(d.label, '\s*\(.*\)\s*$', ''),
+                                    '([.^$*+?()\[\]{}|\\])', '\\\1', 'g')),
+                       '\\b', '\\y', 'g'),
+                   ',[0-9]{3,}\}', ',255}', 'g') AS words
+        FROM config.kpi_definitions d
+        LEFT JOIN config.kpi_definitions g ON g.company_id = 0 AND g.kpi = d.kpi
+        WHERE d.kpi = regexp_replace(o.kpi, '^(organic_)?(.+)_growth$', '\2')
+          AND d.company_id IN (0, o.company_id)
+        ORDER BY d.company_id DESC
+        LIMIT 1
+    ) l ON o.kpi ~ '_growth$'
 ),
 -- The cells to place, picked by label first: placing every cell of every
 -- company before the label filter took minutes.
 picked AS MATERIALIZED (
     SELECT f.*
     FROM docs.document_cells f
-    WHERE f.column_kind = 'period'
+    WHERE f.column_kind IN ('period', 'yoy')
       AND f.value IS NOT NULL
       AND (f.company_id, btrim(f.row_label)) IN (SELECT company_id, row_label FROM own)
       AND f.id NOT IN (SELECT document_cell_id FROM read)
@@ -556,6 +709,9 @@ picked AS MATERIALIZED (
 unread AS MATERIALIZED (
     SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, f.document_id,
            f.row_path || ' > ' || coalesce(f.table_title, '') AS path,
+           btrim(coalesce(f.table_title, '')) AS title,
+           btrim(regexp_replace(coalesce(f.table_title, ''), '^.*>', '')) AS title_tail,
+           btrim(regexp_replace(coalesce(f.row_path, ''), '^.*>', '')) AS path_tail,
            f.column_header, f.column_kind, f.period_end, d.document_type, p.n, f.value,
            p.slot, f.value * coalesce(f.scale, 1) AS scaled, d.url,
            f.period_end IS NOT NULL AND coalesce(f.period_months, 0) = 0 AS balance
@@ -582,7 +738,7 @@ unread AS MATERIALIZED (
                   AND coalesce(f.period_months, 12) = 12 THEN 'year'
             END AS slot
     ) p
-    WHERE f.column_kind = 'period'
+    WHERE f.column_kind IN ('period', 'yoy')
       AND f.value IS NOT NULL
       AND p.n IS NOT NULL AND p.slot IS NOT NULL
       AND (f.period_end IS NULL OR f.period_end <= d.published_date)
@@ -639,7 +795,38 @@ SELECT
 FROM own o
 JOIN unread u
   ON u.company_id = o.company_id AND u.row_label = o.row_label AND u.unit = o.unit
+ AND u.column_kind = o.column_kind
 WHERE u.id NOT IN (SELECT id FROM ignored)
+  -- A column that says adjusted or non-GAAP is the twin's.
+  AND (o.category = 'non_gaap' OR coalesce(u.column_header, '') !~* (SELECT adjusted FROM bases))
+  -- A growth KPI's change column is on its basis, in no table named for
+  -- another member, and agrees with its line's growth where the line has
+  -- both years, as in the section above.
+  AND (o.kpi !~ '_growth$' OR u.column_kind <> 'yoy'
+       OR ((coalesce(u.column_header, '') ~* (SELECT organic FROM bases)) = (o.kpi ~ '^organic_')
+           AND (o.member <> ''
+                OR ((u.company_id, u.title) NOT IN (SELECT company_id, member FROM members)
+                    AND (u.company_id, u.title_tail) NOT IN (SELECT company_id, member FROM members)
+                    AND (u.company_id, u.path_tail) NOT IN (SELECT company_id, member FROM members)))
+           AND (o.kpi ~ '^organic_'
+                OR (NOT EXISTS (
+                SELECT 1 FROM levels a
+                 JOIN levels b ON b.company_id = a.company_id AND b.kpi = a.kpi
+                  AND b.axis = a.axis AND b.member = a.member
+                  AND b.slot = a.slot AND b.n = a.n - 4 AND b.value <> 0
+                 WHERE a.company_id = u.company_id AND a.kpi = o.line
+                   AND a.axis = o.axis AND a.member = o.member
+                   AND a.slot = u.slot AND a.n = u.n)
+            OR EXISTS (
+                SELECT 1 FROM levels a
+                 JOIN levels b ON b.company_id = a.company_id AND b.kpi = a.kpi
+                  AND b.axis = a.axis AND b.member = a.member
+                  AND b.slot = a.slot AND b.n = a.n - 4 AND b.value <> 0
+                 WHERE a.company_id = u.company_id AND a.kpi = o.line
+                   AND a.axis = o.axis AND a.member = o.member
+                   AND a.slot = u.slot AND a.n = u.n
+                   AND abs((a.value / b.value - 1) * 100 - u.value)
+                       <= greatest(1, 0.03 * abs((a.value / b.value - 1) * 100)))))))
   AND (o.aggregation = 'stock' OR NOT u.balance)
   AND u.n / 4 BETWEEN coalesce(o.from_year, 0) AND coalesce(o.to_year, 9999)
   AND (o.label_names_kpi
@@ -648,7 +835,7 @@ WHERE u.id NOT IN (SELECT id FROM ignored)
             SELECT 1 FROM own_cells t
             WHERE t.company_id = o.company_id AND t.kpi = o.kpi AND t.axis = o.axis
               AND t.member = o.member AND t.row_label = o.row_label
-              AND t.path = u.path
+              AND t.column_kind = u.column_kind AND t.path = u.path
        ))
   AND NOT EXISTS (
         SELECT 1 FROM held k
@@ -680,13 +867,22 @@ LIMIT 200;
 -- words name, with cells nothing read in quarters or years that member's
 -- series of the KPI lacks, is listed. The unit must fit the KPI's, an
 -- `ignore` mapping that matches the cell takes it out, and a cell is
--- placed as in the sections above. A segment's other names (an older
--- name, the label as filed) are not members here: the KPI tables carry
--- the statements' names.
+-- placed as in the sections above. A change column on a segment's row, in
+-- a table the line's words name, is that segment's growth KPI's: Apple's
+-- 10-Q "Net Sales by Operating Segment" prints each region's change. A
+-- segment's other names (an older name, the label as filed) are not
+-- members here: the KPI tables carry the statements' names.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
     SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+-- The words that put a column on another basis, once: constant currency,
+-- the organic_ twin's, worded as the global organic_revenue_growth pattern
+-- words it; adjusted or non-GAAP, the non_gaap_ twin's.
+bases AS (
+    SELECT '(organic|constant[- ]?(currency|dollars?)|currency[- ]neutral|excluding.{0,80}(currency|foreign exchange|exchange rates?)|f/?x[- ]neutral|foreign exchange (\(f/?x\) )?neutral|adjust(ed|ing) for (currency|foreign exchange|f/?x)|\yex[- ]?f/?x\y|\(cc\)|\ycc\y)'::text AS organic,
+           '(adjusted|non-?gaap|non gaap)'::text AS adjusted
 ),
 -- The fiscal quarter each day closes, as the KPI stage places a column
 -- (FiscalCalendar in filings/fiscal_periods.py): a period end a 10-K, 10-Q
@@ -753,11 +949,31 @@ members AS MATERIALIZED (
     WHERE member <> ''
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
+-- A growth KPI is split by reporting segments only: the members another
+-- statement line's KPI carries, as segments carry operating income, and
+-- the members the growth KPI already holds. Walmart's revenue splits into
+-- net sales and membership income, whose growth is no segment's.
+segments AS MATERIALIZED (
+    SELECT DISTINCT k.company_id, g.kpi, k.member
+    FROM derived.kpi_facts_normalized k
+    JOIN config.kpi_definitions d
+      ON d.kpi = k.kpi AND d.company_id IN (0, k.company_id) AND coalesce(d.statement, '') <> ''
+    JOIN config.kpi_definitions g
+      ON g.company_id IN (0, k.company_id) AND g.kpi ~ '_growth$'
+     AND regexp_replace(g.kpi, '^(organic_)?(.+)_growth$', '\2') <> k.kpi, scope
+    WHERE k.member <> ''
+      AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
+    UNION
+    SELECT DISTINCT company_id, kpi, member
+    FROM derived.kpi_facts_normalized, scope
+    WHERE member <> '' AND kpi ~ '_growth$'
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
 -- The company's definition, else the global one. Its words are its
 -- quote_pattern, else the global row's (a company row may leave it blank
 -- to keep a KPI out of the model's prompts), else its label without a
 -- parenthesis, so a KPI with no pattern is still looked for.
-definitions AS MATERIALIZED (
+catalog AS MATERIALIZED (
     SELECT DISTINCT ON (c.company_id, d.kpi)
            c.company_id, d.kpi, d.unit, d.category, d.aggregation, d.from_year, d.to_year,
            regexp_replace(
@@ -773,6 +989,28 @@ definitions AS MATERIALIZED (
     LEFT JOIN config.kpi_definitions g ON g.company_id = 0 AND g.kpi = d.kpi
     ORDER BY c.company_id, d.kpi, d.company_id DESC
 ),
+-- A change column ("% Change" beside the line, column kind yoy) on a
+-- KPI's own line is its growth KPI's print: a growth key is its line's key
+-- with _growth after it (revenue_growth, paid_clicks_growth), and organic_
+-- before it on the constant-currency basis. Its line's words are the
+-- line's KPI's, else the key's words, so a growth KPI whose line has no
+-- KPI of its own is looked for too. Tesla's MD&A prints "Total revenues |
+-- Change" every quarter; the label never says growth.
+definitions AS MATERIALIZED (
+    SELECT company_id, kpi, unit, category, aggregation, from_year, to_year, words,
+           'period' AS column_kind, NULL::boolean AS organic, NULL::text AS line,
+           NULL::text AS label_words
+    FROM catalog
+    UNION ALL
+    SELECT g.company_id, g.kpi, g.unit, g.category, g.aggregation, g.from_year, g.to_year,
+           coalesce(b.words, '\y' || replace(k.line, '_', ' ') || '\y'),
+           'yoy', g.kpi ~ '^organic_', k.line,
+           '^\W*((total|net|consolidated|gaap|reported)\s+)*(' || coalesce(b.words, replace(k.line, '_', ' ')) || ')(\s+by\s+[^>]*)?(\s*\([^)]*\))?\W*$'
+    FROM catalog g
+    CROSS JOIN LATERAL (SELECT regexp_replace(g.kpi, '^(organic_)?(.+)_growth$', '\2') AS line) k
+    LEFT JOIN catalog b ON b.company_id = g.company_id AND b.kpi = k.line
+    WHERE g.kpi ~ '_growth$' AND g.unit = 'percent'
+),
 read AS MATERIALIZED (
     SELECT k.document_cell_id
     FROM derived.kpi_facts_normalized k, scope
@@ -781,49 +1019,77 @@ read AS MATERIALIZED (
 ),
 -- One row per member, unit and table path first, matched once per KPI.
 rows AS MATERIALIZED (
-    SELECT DISTINCT f.company_id, btrim(f.row_label) AS member, f.unit,
-           f.row_path || ' > ' || coalesce(f.table_title, '') AS path
+    SELECT DISTINCT f.company_id, m.member, btrim(f.row_label) AS row_label, f.unit,
+           f.column_kind, f.row_path || ' > ' || coalesce(f.table_title, '') AS path
     FROM docs.document_cells f
-    JOIN docs.source_documents d ON d.id = f.document_id, scope
-    WHERE f.column_kind = 'period'
+    JOIN docs.source_documents d ON d.id = f.document_id
+    -- A change column on the line's row in a table named for a segment
+    -- (its title or the last part of its title or row path) is that
+    -- segment's: Microsoft's "Client" table and "Revenue" row.
+    CROSS JOIN LATERAL (
+        SELECT btrim(f.row_label) AS member
+        UNION
+        SELECT x FROM unnest(ARRAY[
+            btrim(coalesce(f.table_title, '')),
+            btrim(regexp_replace(coalesce(f.table_title, ''), '^.*>', '')),
+            btrim(regexp_replace(coalesce(f.row_path, ''), '^.*>', ''))]) x
+        WHERE f.column_kind = 'yoy'
+    ) m, scope
+    WHERE f.column_kind IN ('period', 'yoy')
       AND f.value IS NOT NULL
       AND d.document_type <> 'xbrl'
       AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
-      AND (f.company_id, btrim(f.row_label)) IN (SELECT company_id, member FROM members)
+      AND (f.company_id, m.member) IN (SELECT company_id, member FROM members)
 ),
 named AS MATERIALIZED (
-    SELECT r.company_id, r.member, r.unit, r.path, d.kpi, d.aggregation,
-           d.from_year, d.to_year
+    SELECT r.company_id, r.member, r.row_label, r.unit, r.column_kind, r.path, d.kpi,
+           d.category, d.aggregation, d.from_year, d.to_year, d.organic
     FROM definitions d
     CROSS JOIN LATERAL (
         SELECT r.*
         FROM rows r
-        WHERE r.company_id = d.company_id AND r.path ~* d.words
+        WHERE r.company_id = d.company_id AND r.column_kind = d.column_kind
+          AND CASE
+                  WHEN d.column_kind = 'period' THEN r.row_label = r.member AND r.path ~* d.words
+                  -- A change column: the line's words name the whole row
+                  -- label, under a member's title or row path, or a whole
+                  -- part of the path over a member's row, "by" what it
+                  -- splits by allowed ("Revenue > SEGMENT RESULTS", Apple's
+                  -- "Net sales by reportable segment"); "Revenue and
+                  -- operating income by segment" names no one line.
+                  WHEN r.row_label <> r.member THEN r.row_label ~* d.label_words
+                  ELSE EXISTS (
+                      SELECT 1 FROM regexp_split_to_table(r.path, '\s*>\s*') part
+                      WHERE part ~* d.label_words)
+              END
         OFFSET 0
     ) r
     -- A table that says adjusted or non-GAAP is the twin's: Uber's
     -- "Adjusted Net Revenue" by segment is not its revenue.
-    WHERE (d.category = 'non_gaap' OR r.path !~* '(adjusted|non-?gaap|non gaap)')
+    WHERE (d.category = 'non_gaap' OR r.path !~* (SELECT adjusted FROM bases))
       AND CASE d.unit
               WHEN 'percent' THEN r.unit = 'percent'
               WHEN 'usd' THEN r.unit = 'currency'
               WHEN 'usd_per_share' THEN r.unit = 'per_share'
               ELSE r.unit NOT IN ('percent', 'currency', 'per_share')
           END
+      AND (d.column_kind = 'period'
+           OR (r.company_id, d.kpi, r.member) IN (SELECT company_id, kpi, member FROM segments))
 ),
 -- The cells to place, picked by label first: placing every cell of every
 -- company before the label filter took minutes.
 picked AS MATERIALIZED (
     SELECT f.*
     FROM docs.document_cells f
-    WHERE f.column_kind = 'period'
+    WHERE f.column_kind IN ('period', 'yoy')
       AND f.value IS NOT NULL
-      AND (f.company_id, btrim(f.row_label), f.unit, f.row_path || ' > ' || coalesce(f.table_title, ''))
-          IN (SELECT DISTINCT company_id, member, unit, path FROM named)
+      AND (f.company_id, btrim(f.row_label), f.unit, f.column_kind,
+           f.row_path || ' > ' || coalesce(f.table_title, ''))
+          IN (SELECT DISTINCT company_id, row_label, unit, column_kind, path FROM named)
       AND f.id NOT IN (SELECT document_cell_id FROM read)
 ),
 cells AS MATERIALIZED (
-    SELECT f.id, f.company_id, btrim(f.row_label) AS member, f.unit, f.document_id,
+    SELECT f.id, f.company_id, btrim(f.row_label) AS row_label, f.unit, f.document_id,
            f.row_path || ' > ' || coalesce(f.table_title, '') AS path,
            f.column_header, f.column_kind, f.period_end, d.document_type, p.n, p.slot, d.url,
            f.period_end IS NOT NULL AND coalesce(f.period_months, 0) = 0 AS balance
@@ -850,13 +1116,14 @@ cells AS MATERIALIZED (
                   AND coalesce(f.period_months, 12) = 12 THEN 'year'
             END AS slot
     ) p
-    WHERE f.column_kind = 'period'
+    WHERE f.column_kind IN ('period', 'yoy')
       AND f.value IS NOT NULL
       AND d.document_type <> 'xbrl'
       AND p.n IS NOT NULL AND p.slot IS NOT NULL
       AND (f.period_end IS NULL OR f.period_end <= d.published_date)
-      AND (f.company_id, btrim(f.row_label), f.unit, f.row_path || ' > ' || coalesce(f.table_title, ''))
-          IN (SELECT DISTINCT company_id, member, unit, path FROM named)
+      AND (f.company_id, btrim(f.row_label), f.unit, f.column_kind,
+           f.row_path || ' > ' || coalesce(f.table_title, ''))
+          IN (SELECT DISTINCT company_id, row_label, unit, column_kind, path FROM named)
       AND f.id NOT IN (SELECT document_cell_id FROM read)
 ),
 ignored AS MATERIALIZED (
@@ -865,7 +1132,7 @@ ignored AS MATERIALIZED (
     JOIN config.kpi_mappings m
       ON m.kpi = 'ignore' AND m.company_id IN (0, c.company_id)
      AND m.column_kind = c.column_kind
-    WHERE c.member ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
+    WHERE c.row_label ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
       AND (m.path_pattern IS NULL
            OR c.path ~* regexp_replace(m.path_pattern, '\\b', '\\y', 'g'))
       AND (m.document_type IS NULL OR m.document_type = c.document_type)
@@ -903,9 +1170,15 @@ SELECT
     MAX(c.url) AS sample_url
 FROM named n
 JOIN cells c
-  ON c.company_id = n.company_id AND c.member = n.member
- AND c.unit = n.unit AND c.path = n.path
+  ON c.company_id = n.company_id AND c.row_label = n.row_label
+ AND c.unit = n.unit AND c.path = n.path AND c.column_kind = n.column_kind
 WHERE c.id NOT IN (SELECT id FROM ignored)
+  -- A column that says adjusted or non-GAAP is the twin's.
+  AND (n.category = 'non_gaap' OR coalesce(c.column_header, '') !~* (SELECT adjusted FROM bases))
+  -- A change column's basis is in its header: the organic twin's, and
+  -- only its.
+  AND (n.organic IS NULL
+       OR (coalesce(c.column_header, '') ~* (SELECT organic FROM bases)) = n.organic)
   AND (n.aggregation = 'stock' OR NOT c.balance)
   AND c.n / 4 BETWEEN coalesce(n.from_year, 0) AND coalesce(n.to_year, 9999)
   AND (n.company_id, n.kpi, n.member, c.slot, c.n) NOT IN (
