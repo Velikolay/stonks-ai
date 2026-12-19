@@ -739,9 +739,14 @@ applies and the bars stay at the filed values; the cap keeps any missing
 member larger than 0.1% from passing. A view missing one of its own members
 in a period draws that period on an earlier presentation that adds up, even
 when other series would fill the view's gap: Microsoft's fiscal 2027 segments
-share the Devices and Consumer name with its fiscal 2013-2015 segment, and
+shared the Devices and Consumer name with its fiscal 2013-2015 segment, and
 filling December 2014 with Commercial and Corporate and Other kept Commercial
-from opening into its split. Drill down through a
+from opening into its split. Both segments are tagged
+`msft:DevicesAndConsumerMember`, so fact overrides 400142-400149 move the
+fiscal 2013-2015 facts (on `ConsolidationItemsAxis` and
+`msft:AggregatedSegmentsAxis`, which the fiscal 2027 filings do not use) onto
+a member of their own, "Devices and Consumer (FY2013-FY2015)": as one member
+the KPI series joined two businesses across a 43-quarter hole. Drill down through a
 member's own `breakdowns`. A member in no breakdown is not additive. A flat
 axis wider than 16 members is skipped, and so are per-share amounts. A fact with several stored XBRL dimensions is not part of that flat list,
 unless every extra dimension is the axis default or a member carried by every
