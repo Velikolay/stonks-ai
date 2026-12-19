@@ -1067,3 +1067,17 @@ def test_a_span_without_its_day_in_the_label_cell_leaves_filled_columns_alone():
     <tr><td>Revenue</td><td>$1,482</td><td>$1,342</td></tr></table>"""
     revenue = [c for c in _cells(html) if c.row_label == "Revenue"]
     assert [c.column_header for c in revenue] == ["2016", "2015"]
+
+
+def test_a_span_line_in_the_label_cell_that_names_its_years_dates_each_column():
+    """A label naming the years beside it gives each column its own year,
+    not the first one it names."""
+    html = """<table><tr><td>Three Months Ended March 31, 2012 and 2011</td>
+    <td>2012</td><td>2011</td></tr>
+    <tr><td>Revenue</td><td>$1,482</td><td>$1,342</td></tr></table>"""
+    revenue = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [(c.period_end, c.period_months) for c in revenue] == [
+        (date(2012, 3, 31), 3),
+        (date(2011, 3, 31), 3),
+    ]
+    assert revenue[1].column_header == "Three Months Ended March 31 | 2011"
