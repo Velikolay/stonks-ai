@@ -82,6 +82,7 @@ def test_the_published_columns_are_fixed():
         "revenue_rows": pl.Int64,
         "last_revenue_year": pl.Int64,
         "has_operating_income": pl.Boolean,
+        "reports_segment_measure": pl.Boolean,
     }
     assert dict(published.MEMBER_RENAMES) == {
         "axis": pl.String,
@@ -294,6 +295,7 @@ def _member(id, label, axis, member, year=2025):
 
 def test_members_say_what_they_carry():
     members = published.segment_members(
+        _quarterly([]),
         _yearly(
             [
                 _member(1, "Revenue", "Business Segment", "Cloud", 2024),
@@ -306,13 +308,13 @@ def test_members_say_what_they_carry():
                 # The undimensioned line is no member.
                 _line(6, "Revenue", "c", 1),
             ]
-        )
+        ),
     )
     assert members.schema == published.SEGMENT_MEMBERS
     assert members.rows() == [
-        ("Business Segment", "Cloud", 2, 2025, True),
-        ("Business Segment", "Devices", 0, None, False),
-        ("Product", "Search", 1, 2025, False),
+        ("Business Segment", "Cloud", 2, 2025, True, False),
+        ("Business Segment", "Devices", 0, None, False, False),
+        ("Product", "Search", 1, 2025, False, False),
     ]
 
 
@@ -389,3 +391,86 @@ def test_the_pipeline_loads_the_tables_a_published_frame_is_built_from():
     assert {"quarterly_financials", "yearly_financials"} <= set(tables)
     assert "dimension_normalization" in tables
     assert set(tables) <= set(schemas.TABLES)
+
+
+def test_a_segment_notes_measure_on_every_revenue_member_makes_them_segments():
+    # Uber: Segment Adjusted EBITDA on Mobility and Delivery, no operating
+    # income by segment and no undimensioned EBITDA line. A line whose name
+    # says revenue (Broadcom's "Revenue reclassed amount"), one on some of
+    # revenue's members only, and one with an undimensioned row are none.
+    def member(id, label, name, value=100, axis="Product"):
+        return _line(
+            id,
+            label,
+            "us-gaap:Revenues" if label == "Revenue" else "uber:Measure",
+            value,
+            1,
+            axis=axis,
+            member=name,
+            original_value=value,
+        )
+
+    rows = [
+        member(1, "Revenue", "Mobility", 7_000),
+        member(2, "Revenue", "Delivery", 4_000),
+        member(3, "Segment Adjusted EBITDA", "Mobility", 2_000),
+        member(4, "Segment Adjusted EBITDA", "Delivery", 900),
+        member(5, "Revenue", "Americas", 5_000, axis="Geographical"),
+        member(6, "Revenue", "Europe", 3_000, axis="Geographical"),
+        member(7, "Revenue reclassed amount", "Americas", 10, axis="Geographical"),
+        member(8, "Revenue reclassed amount", "Europe", 10, axis="Geographical"),
+        member(9, "Revenue", "Grocery", 2_000, axis="Business Segment"),
+        member(10, "Revenue", "Fuel", 1_000, axis="Business Segment"),
+        member(11, "Contribution", "Grocery", 500, axis="Business Segment"),
+        member(12, "Revenue", "Ads", 900, axis="Channel"),
+        member(13, "Revenue", "Subscriptions", 800, axis="Channel"),
+        member(14, "Gross profit", "Ads", 300, axis="Channel"),
+        member(15, "Gross profit", "Subscriptions", 200, axis="Channel"),
+        _line(16, "Gross profit", "us-gaap:GrossProfit", 500, 1),
+    ]
+    lines = published.segment_lines(_quarterly(rows), _yearly([]))
+    assert lines.select("line", "member", "value").rows() == [
+        ("revenue", "Delivery", Decimal(4_000)),
+        ("revenue", "Mobility", Decimal(7_000)),
+    ]
+    # The members frame says so too, on the axis the measure is on, so the
+    # extractor lists the segments the lines carry.
+    yearly = _yearly([{**r, "fiscal_quarter": None} for r in rows])
+    members = published.segment_members(_quarterly([]), yearly)
+    assert members.filter(pl.col("reports_segment_measure")).select(
+        "axis", "member"
+    ).rows() == [("Product", "Delivery"), ("Product", "Mobility")]
+
+
+def test_a_segment_measure_is_read_on_printed_rows_only():
+    # A heading row under the measure's label, and a member a restatement
+    # dropped (a row with no figure), do not hide the measure's segments.
+    def member(id, label, name, value=100, **more):
+        return _line(
+            id,
+            label,
+            "us-gaap:Revenues" if label == "Revenue" else "uber:Measure",
+            value,
+            1,
+            axis="Product",
+            member=name,
+            **{"original_value": value, **more},
+        )
+
+    rows = [
+        member(1, "Revenue", "Mobility", 7_000),
+        member(2, "Revenue", "Delivery", 4_000),
+        member(3, "Revenue", "Freight", None, original_value=None),
+        member(4, "Segment Adjusted EBITDA", "Mobility", 2_000),
+        member(5, "Segment Adjusted EBITDA", "Delivery", 900),
+        _line(
+            6,
+            "Segment Adjusted EBITDA",
+            "uber:MeasureAbstract",
+            None,
+            1,
+            is_abstract=True,
+        ),
+    ]
+    lines = published.segment_lines(_quarterly(rows), _yearly([]))
+    assert sorted(lines["member"].unique().to_list()) == ["Delivery", "Mobility"]

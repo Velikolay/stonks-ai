@@ -392,11 +392,12 @@ stored nowhere:
   diluted EPS and operating cash flow by key and period, as first printed,
   with `calculated` and `reprint` flags, the concept and the filing.
 - `segment_lines`: revenue and operating income by reporting segment (a
-  member operating income is reported on, on its axis), read like
-  `standard_lines`, as first printed.
+  member operating income is reported on, on its axis, or a segment note's
+  own measure: see below), read like `standard_lines`, as first printed.
 - `segment_members`: each axis and member the yearly statements split a
-  line by, its rows and last year of revenue, and whether operating income
-  is reported on it.
+  line by, its rows and last year of revenue, whether operating income
+  is reported on it, and whether a segment note's own measure is (the
+  rule `segment_lines` reads, so the extractor lists the same segments).
 - `member_renames`: each label as filed that the statements show under
   another name, on the axis they show the member on, where it names one
   member there and is no member's own name (Moody's MIS and MA). The KPI
@@ -739,9 +740,16 @@ applies and the bars stay at the filed values; the cap keeps any missing
 member larger than 0.1% from passing. A view missing one of its own members
 in a period draws that period on an earlier presentation that adds up, even
 when other series would fill the view's gap: Microsoft's fiscal 2027 segments
-share the Devices and Consumer name with its fiscal 2013-2015 segment, and
+shared the Devices and Consumer name with the segment its fiscal 2014 and
+2015 filings reported, and
 filling December 2014 with Commercial and Corporate and Other kept Commercial
-from opening into its split. Drill down through a
+from opening into its split. Both segments are tagged
+`msft:DevicesAndConsumerMember`, so fact overrides 400142-400149 move the
+facts those two years' filings tag on it, for fiscal 2012 to 2015 (on
+`ConsolidationItemsAxis` and
+`msft:AggregatedSegmentsAxis`, which the fiscal 2027 filings do not use) onto
+a member of their own, "Devices and Consumer (FY2013-FY2015)": as one member
+the KPI series joined two businesses across a 43-quarter hole. Drill down through a
 member's own `breakdowns`. A member in no breakdown is not additive. A flat
 axis wider than 16 members is skipped, and so are per-share amounts. A fact with several stored XBRL dimensions is not part of that flat list,
 unless every extra dimension is the axis default or a member carried by every
@@ -1779,7 +1787,13 @@ exhibit instead, its MD&A up to the consolidated statements
 S&P Global's to 2010, whose stubs held no figure, now give Walmart's store
 counts by segment for every fiscal year end from 2009. A stub stored
 before is replaced on the next `make documents-ingest SOURCES=mdna` when
-nothing was read from it. Alphabet's paid clicks, impressions and TAC are only
+nothing was read from it. A 10-Q or 10-K filed before the company's first
+XBRL filing has no `filings` row, and is stored too, placed in the fiscal
+quarter its report date falls in by the company's fiscal calendar, a 10-K
+only on a year end and a 10-Q only off one (`_before_xbrl` in
+[documents.py](filings/scripts/documents.py)): Microsoft's 10-Qs of
+fiscal 2003 to 2008 print its segments' operating income, and from fiscal
+2005 their revenue, where five quarters' releases print no table. Alphabet's paid clicks, impressions and TAC are only
 there after its releases stopped printing them in 2020. `xbrl` stores each
 such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
@@ -1862,6 +1876,12 @@ A span printed over two lines ("Three Months Ended" over "April 30,") is
 one span line, and it heads a plain change column beside the years too:
 Walmart's first-quarter fiscal 2026 release prints its years beside the
 scale line, "(Amounts in millions ...) | 2025 | 2024 | Percent Change".
+A whole span line in a header row's label cell, beside bare years, heads
+those years (`_spans_from_labels` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 28): Microsoft's
+fiscal 2004 10-Qs head the MD&A segment table "Three Months Ended Sept. 30
+| 2002 | 2003" under "Revenue" and "Operating Income/(Loss)", whose years
+had no span and were never placed.
 Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
 that block's group: Walmart's comparable sales tables print "With Fuel |
@@ -2042,10 +2062,21 @@ comparable across companies. Where a table prints one (Netflix's churn to
 it (`standard_lines`, above), undimensioned: revenue, operating income, net
 income, diluted EPS and operating cash flow. Revenue and operating income
 are also that line by reporting segment (`segment_lines`), each segment on
-the statements' axis and member, bookkeeping members (corporate,
+the statements' axis and member. A reporting segment is a member operating
+income is reported on, or one of the members a segment note's own measure
+is reported on: an Income Statement line with members and no undimensioned
+row, which names no revenue or sales, and which in some fiscal year is
+reported on exactly the members (two at least) revenue is split by on that
+axis that year (`_segment_measure_members` in
+[published.py](filings/refresh/published.py)). Uber's Segment Adjusted
+EBITDA makes Mobility, Delivery and Freight segments, whose operating
+income is reported by segment only to 2019, and so its segments' revenue
+is the statements' every quarter from 2018, where prose had given it to
+the nearest $0.1 billion from 2020 and nothing from 2025; Tesla's,
+Netflix's and Palantir's segments gain the same way. Bookkeeping members (corporate,
 eliminations, the whole of the segments as Alphabet's 2011-2013
 "Operating Segments", a reconciling line as S&P Global's "Equity in income
-of unconsolidated subsidiaries") left out by the segment vocabulary's rule (`is_segment` in
+of unconsolidated subsidiaries") are left out by the segment vocabulary's rule (`is_segment` in
 [segments.py](filings/kpis/segments.py)), and a bound margin is the
 segment's line over its own revenue. A table's or the model's print of a
 segment ranks after it and fills only the periods the statements lack:
@@ -2205,7 +2236,8 @@ constant currency (`preface_basis` in [llm.py](filings/kpis/llm.py)).
 
 **Segments.** A company whose statements report segments or regions
 (revenue members on Business Segment, Geographical or Product that also
-carry operating income, or members its KPI tables already hold; at most
+carry operating income or a segment note's own measure, or members its KPI
+tables already hold; at most
 15, bookkeeping members such as Corporate or Eliminations left out:
 [segments.py](filings/kpis/segments.py), from the published
 `segment_members`) gets them listed in its prompt,

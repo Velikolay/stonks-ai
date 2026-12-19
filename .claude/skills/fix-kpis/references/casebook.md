@@ -60,6 +60,8 @@ until fixed.
 | Half-year or nine-month totals kept as a quarter | "Two Fiscal Quarters Ended" was read as three months (Broadcom) | Fixed in the parser (`months_of`) |
 | Dollar KPIs of a few dozen | A "(As a percentage of net revenue)" column whose cells print no "%" read as dollars (Broadcom) | Fixed in the parser: the header marks the column percent |
 | A point-in-time ratio or a trailing-twelve-month figure has only year-end values | A `rate` needs a span; a reading at a date (SoFi's CET1 ratio) or a TTM figure at each quarter end (Walmart's ROI and ROA) has none | Define it `stock`: a reading at the period end, whose year is its fourth quarter. The prompt prints aggregation, so this re-asks that company's requests |
+| Moody's Q4 2018 operating margin 28.4% where the statements give 35.5% | Bureau van Dijk's stand-alone performance table after the 2017 acquisition, and the MIS and MA tables, read as the company by global mapping 38 | An ignore row for the stand-alone table (1600379), and the segment tables read onto their segments (1600371-1600378); a table titled for a segment or an acquired business is not the company |
+| Alphabet's Q3 2013 non-GAAP operating margin 27.3% (open) | Global mapping 87 reads every column of a table titled non-GAAP, and the 'Google \| GAAP' column won over 'Consolidated \| Non-GAAP' (29.2%) | Not fixed: a `column_pattern` on 87 that leaves out columns ending in GAAP or Segment, which only Alphabet's table reaches |
 
 ## Sources not stored
 
@@ -72,6 +74,7 @@ until fixed.
 | A 20-F filer's MD&A | Item 5, Operating and Financial Review | Read since December 2026 (`mdna.py`); ASML's integrated reports from about 2020 have no Item 5 heading and stay out |
 | Transcripts and data files on an IR site not on Q4's feed | A results page that links every quarter's files, or one URL per quarter | An `ir-sources.csv` row of kind `links` (pattern on the file URLs; Walmart, AMD) or `template` (`{year}`, `{quarter}`; Microsoft). Dry-run `ir.page_links` on the saved page first and check every file's type and period |
 | An IR site that refuses an identified client (Alphabet, Tesla, Broadcom, TSMC, ASML) | Cloudflare or Akamai | Nothing that poses as a browser. Check the feed path and the files' CDN host alone first: Costco's pages are walled and its feed is not. The `wayback` kind reads the Internet Archive's copies; its rows are commented out pending the owner's decision |
+| Segment figures for quarters whose release prints no table, before the first XBRL filing (Microsoft's fiscal 2005 Q3, 2006 Q1-Q3, 2007 Q1) | The 10-Qs' MD&A, which `mdna` skipped when the filing had no XBRL row | `make documents-ingest SOURCES=mdna` stores a 10-Q or 10-K filed before the first XBRL filing, placed by the fiscal calendar; then mappings for its tables (Microsoft's fiscal 2004 table puts the measure in the column: `column_pattern`, 400577-400590) |
 
 ## Wrong proposals found in review
 

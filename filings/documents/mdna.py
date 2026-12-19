@@ -100,6 +100,13 @@ _HEADING_CHARS = 250
 _BARE_ITEM = re.compile(r"item\s*\d+[a-z]?\s*[.:]?", re.I)
 
 
+#: The version of the section rule (``section_html``): a filing older than
+#: the company's first XBRL filing in which it found no MD&A is remembered
+#: per version, so a re-run does not download it again, and a change to the
+#: rule that could find more raises it.
+SECTION_VERSION = 1
+
+
 @dataclass(frozen=True)
 class FilingDocument:
     """A 10-Q or 10-K's primary document."""
@@ -109,6 +116,9 @@ class FilingDocument:
     form: str
     filing_date: date
     name: str
+    #: The period the filing reports on, from EDGAR's listing: a filing
+    #: older than the company's first XBRL filing is placed by it.
+    report_date: Optional[date] = None
 
     @property
     def url(self) -> str:
@@ -249,9 +259,19 @@ def list_documents(cik: int) -> list[FilingDocument]:
                 form=str(row.form),
                 filing_date=date.fromisoformat(str(row.filing_date)[:10]),
                 name=name,
+                report_date=_listed_date(getattr(row, "reportDate", None)),
             )
         )
     return out
+
+
+def _listed_date(value: Any) -> Optional[date]:
+    """A listing's date column, which may be blank, as a date."""
+    text = str(value or "")[:10]
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
 
 
 def discover(ciks: list[int], known_accessions: set[str]) -> Iterator[FilingDocument]:
