@@ -25,7 +25,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 36
+PARSER_VERSION = 37
 
 
 @dataclass(frozen=True)
@@ -51,6 +51,10 @@ class Grid:
     #: The line right above the table when it is nothing but a period ("Q4
     #: 2025", "2025"): the period of a table whose columns name none.
     period_line: str = ""
+    #: The day the document's tables are dated by, where their titles name
+    #: one (``cells.document_day``): a header of a span and a year ("Three
+    #: Months | 2025") under a title that names no day ends on it.
+    document_day: str = ""
 
 
 @dataclass(frozen=True)
@@ -217,9 +221,15 @@ def document_grids(data: bytes, content_type: str) -> list[Grid]:
 
 def document_cells(data: bytes, content_type: str) -> list[TableCell]:
     """Every numeric cell of a document: ``html``, ``xlsx`` or ``text``."""
+    from .cells import document_day
+
     out: list[TableCell] = []
     previous: list[TableCell] = []
-    for grid in document_grids(data, content_type):
+    grids = document_grids(data, content_type)
+    day = document_day(grids)
+    for grid in grids:
+        if day:
+            grid = replace(grid, document_day=day)
         cells = grid_cells_after(grid, previous)
         if cells:
             previous = cells
