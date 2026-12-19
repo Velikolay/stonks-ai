@@ -690,6 +690,20 @@ def _corner_name(corner: str) -> str:
     return corner
 
 
+def _names_table(name: str, title: str) -> bool:
+    """A short name, not a scale, period, caption or the title again."""
+    return not (
+        not name
+        or len(name.split()) > 5
+        or not re.search(r"[A-Za-z]", name)
+        or _NOT_CORNER.search(name)
+        or _is_caption(name)
+        or scale_in(name) is not None
+        or has_period_words(name)
+        or name.casefold() in title.casefold()
+    )
+
+
 def _with_corner(title: str, rows: list[_Row]) -> str:
     """The table's title, with the name its corner cell prints.
 
@@ -700,23 +714,21 @@ def _with_corner(title: str, rows: list[_Row]) -> str:
     Initiatives") is the same for every segment. A corner that states the
     scale ("(in millions)") or a period ("Three Months Ended") is read
     elsewhere and adds nothing; one of more than five words is a caption.
-    A name followed by the scale in parentheses keeps the name: a
-    results summary printed twice, headed "GAAP ($ in billions, ...)"
-    and "Non-GAAP ($ in billions, ...)", and only the corner tells them apart.
+    A name followed by the scale in parentheses keeps the name ("Contractual
+    obligations (in thousands)"). Where the corner names nothing, the one
+    title row the table prints above its header names it instead: a results
+    summary printed twice on two bases spans "GAAP" and "Non-GAAP" over the
+    header, which only that row tells apart.
     """
-    head = next((r for r in rows if r.kind == "header"), None)
-    corner = _corner_name(head.label.strip()) if head is not None else ""
-    if (
-        not corner
-        or len(corner.split()) > 5
-        or not re.search(r"[A-Za-z]", corner)
-        or _NOT_CORNER.search(corner)
-        or _is_caption(corner)
-        or scale_in(corner) is not None
-        or has_period_words(corner)
-        or corner.casefold() in title.casefold()
-    ):
+    at = next((k for k, r in enumerate(rows) if r.kind == "header"), None)
+    if at is None:
         return title
+    corner = _corner_name(rows[at].label.strip())
+    if not _names_table(corner, title):
+        lines = [r.label.strip() for r in rows[:at] if r.kind == "title" and r.label]
+        corner = lines[0] if len(lines) == 1 else ""
+        if not _names_table(corner, title):
+            return title
     return f"{title} > {corner}" if title else corner
 
 

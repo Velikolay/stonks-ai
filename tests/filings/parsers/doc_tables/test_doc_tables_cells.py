@@ -950,6 +950,24 @@ def test_a_year_over_year_column_without_one_pair_a_year_apart_stays_a_change():
     assert cells["Y/Y"].column_kind == "change"
 
 
+def test_a_basis_row_over_the_header_names_the_table():
+    """The summary printed twice, its basis in a row spanning the table
+    above the header and the scale in the corner."""
+    html = """
+    <p style="font-weight:bold">Q3 Fiscal 2027 Summary</p>
+    <table><tr><td colspan="3">GAAP</td></tr>
+    <tr><td>($ in billions)</td><td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$65.3</td><td>$59.7</td></tr></table>
+    <table><tr><td colspan="3">Non-GAAP</td></tr>
+    <tr><td>($ in billions)</td><td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$64.9</td><td>$59.1</td></tr></table>"""
+    cells = [c for c in _cells(html) if c.column_header == "Q3 FY27"]
+    assert {(c.table_title, c.value) for c in cells} == {
+        ("Q3 Fiscal 2027 Summary > GAAP", Decimal("65.3")),
+        ("Q3 Fiscal 2027 Summary > Non-GAAP", Decimal("64.9")),
+    }
+
+
 def test_a_header_set_a_cell_too_far_right_moves_back_over_its_figures():
     """Walmart's Q3 FY23 U.S. table: an empty cell after the name pushes
     every header right, so the quarter's header stood over last year."""
