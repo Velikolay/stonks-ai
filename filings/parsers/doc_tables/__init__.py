@@ -26,7 +26,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 37
+PARSER_VERSION = 38
 
 
 @dataclass(frozen=True)
@@ -213,7 +213,7 @@ def with_periods_of(
     cells: list[TableCell], previous: list[TableCell]
 ) -> list[TableCell]:
     """``cells`` with the periods of the table before, whose headers they
-    repeat without them (parser 37).
+    repeat without them (parser 38).
 
     A data sheet prints its segments under "Q4'06 Actual | CPU Units K |
     Rev M$" and, as a table of its own under the same title, its products
