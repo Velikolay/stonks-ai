@@ -287,6 +287,11 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             ahead = False
         header_ahead[i] = ahead
     span_words = ""
+    # The rows the columns were read from, periods kept from a header above
+    # included, and those of the header before the current one, whose
+    # periods a header repeated in the body may leave out.
+    heading: list[_Row] = []
+    above: list[_Row] = []
     for i, row in enumerate(rows):
         if row.kind == "header":
             if not in_header:
@@ -295,11 +300,16 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                     if block and _renames(row, set(block[-1].texts.values()))
                     else []
                 )
+                if heading:
+                    above = heading
                 block = renamed
             block.append(row)
             in_header = True
             columns = _columns(
                 block, width, first, grid.numbers is not None, day, span_line
+            )
+            columns, heading = _with_periods_above(
+                columns, block, above, width, first, grid.numbers is not None, day
             )
             if quarterly:
                 columns = _quarters(columns)
@@ -1113,6 +1123,49 @@ def _columns(
             percent="%" in header,
         )
     return _year_over_year(out)
+
+
+def _with_periods_above(
+    columns: dict[int, _Column],
+    block: list[_Row],
+    above: list[_Row],
+    width: int,
+    first: int,
+    fill: bool,
+    day: Optional[str],
+) -> tuple[dict[int, _Column], list[_Row]]:
+    """A header repeated in the body keeps the periods it leaves out.
+
+    A data sheet prints its quarters once, over the segments' units and
+    revenue, and over the products' rows repeats only "Units K | Rev $M"
+    and the change columns, so the products' figures had no period; a
+    segment table prints "Three Months" and "Twelve Months" once, over its
+    revenue, and over its expenses and operating profit repeats only the
+    years. A header block in the body that names no period and repeats a
+    heading of the header above it takes each column's period from the
+    rows of that header that name one, but for rows it repeats whole,
+    where they date the column (parser 37). Returns the columns and the
+    rows they were read from, so the next block repeated keeps them too.
+    """
+    if not above or any(r is a for r in block for a in above):
+        return columns, block
+    if any(c.period.found for c in columns.values()):
+        return columns, block
+    own = {t for r in block for t in r.texts.values()}
+    if not own & {t for r in above for t in r.texts.values()}:
+        return columns, block
+    dated = [
+        r
+        for r in above
+        if any(read_period(t).found for t in r.texts.values())
+        and not set(r.texts.values()) <= own
+    ]
+    if not dated:
+        return columns, block
+    kept = _columns(dated + block, width, first, fill, day)
+    return {
+        j: kept[j] if kept[j].period.found else column for j, column in columns.items()
+    }, dated + block
 
 
 #: A change column's own segment when it says nothing but "change":
