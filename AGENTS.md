@@ -392,8 +392,8 @@ stored nowhere:
   diluted EPS and operating cash flow by key and period, as first printed,
   with `calculated` and `reprint` flags, the concept and the filing.
 - `segment_lines`: revenue and operating income by reporting segment (a
-  member operating income is reported on, on its axis), read like
-  `standard_lines`, as first printed.
+  member operating income is reported on, on its axis, or a segment note's
+  own measure: see below), read like `standard_lines`, as first printed.
 - `segment_members`: each axis and member the yearly statements split a
   line by, its rows and last year of revenue, and whether operating income
   is reported on it.
@@ -2059,10 +2059,21 @@ comparable across companies. Where a table prints one (Netflix's churn to
 it (`standard_lines`, above), undimensioned: revenue, operating income, net
 income, diluted EPS and operating cash flow. Revenue and operating income
 are also that line by reporting segment (`segment_lines`), each segment on
-the statements' axis and member, bookkeeping members (corporate,
+the statements' axis and member. A reporting segment is a member operating
+income is reported on, or one of the members a segment note's own measure
+is reported on: an Income Statement line with members and no undimensioned
+row, which names no revenue or sales, and which in some fiscal year is
+reported on exactly the members (two at least) revenue is split by on that
+axis that year (`_segment_measure_members` in
+[published.py](filings/refresh/published.py)). Uber's Segment Adjusted
+EBITDA makes Mobility, Delivery and Freight segments, whose operating
+income is reported by segment only to 2019, and so its segments' revenue
+is the statements' every quarter from 2018, where prose had given it to
+the nearest $0.1 billion from 2020 and nothing from 2025; Tesla's,
+Netflix's and Palantir's segments gain the same way. Bookkeeping members (corporate,
 eliminations, the whole of the segments as Alphabet's 2011-2013
 "Operating Segments", a reconciling line as S&P Global's "Equity in income
-of unconsolidated subsidiaries") left out by the segment vocabulary's rule (`is_segment` in
+of unconsolidated subsidiaries") are left out by the segment vocabulary's rule (`is_segment` in
 [segments.py](filings/kpis/segments.py)), and a bound margin is the
 segment's line over its own revenue. A table's or the model's print of a
 segment ranks after it and fills only the periods the statements lack:

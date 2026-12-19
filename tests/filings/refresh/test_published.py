@@ -389,3 +389,45 @@ def test_the_pipeline_loads_the_tables_a_published_frame_is_built_from():
     assert {"quarterly_financials", "yearly_financials"} <= set(tables)
     assert "dimension_normalization" in tables
     assert set(tables) <= set(schemas.TABLES)
+
+
+def test_a_segment_notes_measure_on_every_revenue_member_makes_them_segments():
+    # Uber: Segment Adjusted EBITDA on Mobility and Delivery, no operating
+    # income by segment and no undimensioned EBITDA line. A line whose name
+    # says revenue (Broadcom's "Revenue reclassed amount"), one on some of
+    # revenue's members only, and one with an undimensioned row are none.
+    def member(id, label, name, value=100, axis="Product"):
+        return _line(
+            id,
+            label,
+            "us-gaap:Revenues" if label == "Revenue" else "uber:Measure",
+            value,
+            1,
+            axis=axis,
+            member=name,
+            original_value=value,
+        )
+
+    rows = [
+        member(1, "Revenue", "Mobility", 7_000),
+        member(2, "Revenue", "Delivery", 4_000),
+        member(3, "Segment Adjusted EBITDA", "Mobility", 2_000),
+        member(4, "Segment Adjusted EBITDA", "Delivery", 900),
+        member(5, "Revenue", "Americas", 5_000, axis="Geographical"),
+        member(6, "Revenue", "Europe", 3_000, axis="Geographical"),
+        member(7, "Revenue reclassed amount", "Americas", 10, axis="Geographical"),
+        member(8, "Revenue reclassed amount", "Europe", 10, axis="Geographical"),
+        member(9, "Revenue", "Grocery", 2_000, axis="Business Segment"),
+        member(10, "Revenue", "Fuel", 1_000, axis="Business Segment"),
+        member(11, "Contribution", "Grocery", 500, axis="Business Segment"),
+        member(12, "Revenue", "Ads", 900, axis="Channel"),
+        member(13, "Revenue", "Subscriptions", 800, axis="Channel"),
+        member(14, "Gross profit", "Ads", 300, axis="Channel"),
+        member(15, "Gross profit", "Subscriptions", 200, axis="Channel"),
+        _line(16, "Gross profit", "us-gaap:GrossProfit", 500, 1),
+    ]
+    lines = published.segment_lines(_quarterly(rows), _yearly([]))
+    assert lines.select("line", "member", "value").rows() == [
+        ("revenue", "Delivery", Decimal(4_000)),
+        ("revenue", "Mobility", Decimal(7_000)),
+    ]

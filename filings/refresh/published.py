@@ -381,8 +381,13 @@ def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame
     its axis: Walmart's Walmart U.S., International and Sam's Club, every
     quarter from 2009, and their revenue where the revenue line carries
     them (from fiscal 2025; before, the statements split net sales only).
-    A member of revenue alone (a product line) is a split, not a segment,
-    and is left out; so is one that only splits revenue on another axis.
+    A member a segment note's own measure is reported on counts too: an
+    Income Statement line with members and no undimensioned row, which the
+    parser stores for the ASU 2023-07 segment expenses and a filer's own
+    profit measure (Uber's Segment Adjusted EBITDA on Mobility, Delivery and
+    Freight, whose operating income is not reported by segment). A member
+    of revenue alone (a product line) is a split, not a segment, and is
+    left out; so is one that only splits revenue on another axis.
     Bookkeeping members (corporate, eliminations) are the reader's to
     leave out.
     """
@@ -397,7 +402,12 @@ def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame
         )
         for key in SEGMENT_LINE_KEYS
     }
-    reporting = on_line["operating_income"].select(by).unique()
+    reporting = pl.concat(
+        [
+            on_line["operating_income"].select(by),
+            _segment_measure_members(quarterly, yearly),
+        ]
+    ).unique()
     parts = [
         _one_per_period(rows.join(reporting, on=by, how="semi"), by=by).with_columns(
             pl.lit(key).alias("line")
@@ -408,6 +418,56 @@ def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame
         pl.concat(parts, how="diagonal_relaxed").select(SEGMENT_LINES.names()),
         ["line", "axis", ordering.by_text("member"), *PERIOD],
     ).cast(dtypes_of(SEGMENT_LINES))
+
+
+#: A line whose name says revenue or sales is a split or an adjustment of
+#: revenue, not a segment's measure: Meta's "Revenue subject to change in
+#: sales arrangements", Broadcom's "Revenue reclassed amount".
+_REVENUE_WORDS = r"(?i)\b(revenues?|sales)\b"
+
+
+def _segment_measure_members(
+    quarterly: pl.DataFrame, yearly: pl.DataFrame
+) -> pl.DataFrame:
+    """The axis and members a segment note's measure is reported on.
+
+    The measure is an Income Statement line with members and no
+    undimensioned row in any period, which names no revenue, and which in
+    some fiscal year is reported on exactly the members, two at least, that
+    revenue is split by on that axis that year: a measure the note reports
+    for every segment.
+    """
+    columns = ["statement", "normalized_label", "axis", "member", "fiscal_year"]
+    frames = [f.select(columns) for f in (quarterly, yearly) if not f.is_empty()]
+    empty = pl.DataFrame(schema={"axis": pl.String, "member": pl.String})
+    if not frames:
+        return empty
+    rows = pl.concat(frames, how="vertical_relaxed").filter(
+        pl.col("statement") == "Income Statement"
+    )
+    totals = rows.filter(pl.col("axis") == "").select("normalized_label").unique()
+    cut = rows.filter((pl.col("axis") != "") & (pl.col("member") != ""))
+    revenue = (
+        cut.filter(pl.col("normalized_label") == LINES["revenue"].label)
+        .group_by("axis", "fiscal_year")
+        .agg(pl.col("member").unique().sort().alias("members"))
+    )
+    measures = (
+        cut.filter(pl.col("normalized_label") != LINES["revenue"].label)
+        .join(totals, on="normalized_label", how="anti")
+        .filter(~pl.col("normalized_label").str.contains(_REVENUE_WORDS))
+        .group_by("normalized_label", "axis", "fiscal_year")
+        .agg(pl.col("member").unique().sort().alias("members"))
+        .filter(pl.col("members").list.len() >= 2)
+    )
+    matched = measures.join(revenue, on=["axis", "fiscal_year", "members"])
+    if matched.is_empty():
+        return empty
+    return (
+        matched.explode("members")
+        .select("axis", pl.col("members").alias("member"))
+        .unique()
+    )
 
 
 def segment_members(yearly: pl.DataFrame) -> pl.DataFrame:
