@@ -208,6 +208,78 @@ def _totals(label: str, heading: str) -> bool:
     return words[:1] == ["total"] and words[1 : 1 + len(named)] == named
 
 
+#: Lines two sections must both print to be blocks of one table.
+_BLOCK_LINES = 3
+
+_TRAILING_PAREN = re.compile(r"(\s*\([^()]*\))+$")
+
+
+def _line_key(label: str) -> str:
+    """A line's label as blocks compare it: without case or a trailing
+    parenthetical, since one block's "Total noninterest income (loss)" is
+    another's "Total noninterest income"."""
+    return _TRAILING_PAREN.sub("", label).casefold()
+
+
+def _labels_repeated_under_siblings(rows: list[_Row]) -> set[tuple[int, str]]:
+    """The (section row, label) pairs where another section at the same
+    indent prints the label too.
+
+    A "Total ..." row at its section's indent usually totals the section
+    ("Total revenue" under "Revenue") and closes it. A table of blocks, one
+    per segment, prints the same lines under each heading at the heading's
+    own indent ("Lending", then "Total interest income", "Total net
+    revenue", "Contribution profit"; then "Financial Services" and the same
+    rows): there a total is the block's own line, and its heading stays
+    over the rows after it. A section is such a block where another at its
+    indent prints at least ``_BLOCK_LINES`` of its lines, indented
+    subtotals included, and its lines at its indent that any other block
+    prints there count, so a statement's "Total"
+    under "Revenue" and again under "Expenses" still closes each, and so
+    does a "Total revenue" printed once more under a geographic split.
+    Labels compare by ``_line_key``.
+    """
+    heading: dict[int, int] = {}  # indent -> row index of its section
+    labels: dict[int, set[str]] = {}  # lines at the section's own indent
+    lines: dict[int, set[str]] = {}  # every line under it, subtotals too
+    for i, row in enumerate(rows):
+        if row.kind == "section":
+            for level in [lv for lv in heading if lv >= row.level]:
+                del heading[level]
+            heading[row.level] = i
+            labels[i] = set()
+            lines[i] = set()
+        elif row.kind == "body" and row.label:
+            for level in [lv for lv in heading if lv > row.level]:
+                del heading[level]
+            if row.level in heading:
+                labels[heading[row.level]].add(_line_key(row.label))
+            if heading:
+                lines[heading[max(heading)]].add(_line_key(row.label))
+
+    def siblings(i: int) -> list[int]:
+        name = rows[i].label.casefold()
+        return [
+            j
+            for j in labels
+            if j != i
+            and rows[j].level == rows[i].level
+            and rows[j].label.casefold() != name
+        ]
+
+    blocks = {
+        i
+        for i in labels
+        if any(len(lines[i] & lines[j]) >= _BLOCK_LINES for j in siblings(i))
+    }
+    out: set[tuple[int, str]] = set()
+    for i in blocks:
+        for j in siblings(i):
+            if j in blocks:
+                out.update((i, label) for label in labels[i] & labels[j])
+    return out
+
+
 def grid_cells(grid: Grid) -> list[TableCell]:
     """The numeric cells of one grid, in row then column order."""
     width = max((len(r) for r in grid.rows), default=0)
@@ -266,6 +338,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     in_header = False
     # [label, level, saw_deeper_child, row index, heads_the_table]
     sections: list[list] = []
+    repeated = _labels_repeated_under_siblings(rows)
     # Whether a row of figures came before: only the table's first row can
     # head it (``_is_block_heading``).
     figures_seen = False
@@ -431,7 +504,14 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             # A row back at the section's own indent after deeper children
             # closes the section ("Total revenue" under "Revenue:"); the
             # table's heading stays over it ("Corporate", "Total revenue").
-            sections.pop()
+            # A line another heading's block prints too is this block's
+            # own, after an indented subtotal of its lines ("Total net
+            # revenue" under "Lending", then "Adjusted net revenue"): the
+            # section stays, and its rows at its indent are its lines again.
+            if (sections[-1][3], _line_key(row.label)) in repeated:
+                sections[-1][2] = False
+            else:
+                sections.pop()
         if sections and sections[-1][1] < row.level:
             sections[-1][2] = True
         figures_seen = True
@@ -465,7 +545,12 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 skip,
             )
         )
-        if _TOTAL.match(row.label) and sections and sections[-1][1] == row.level:
+        if (
+            _TOTAL.match(row.label)
+            and sections
+            and sections[-1][1] == row.level
+            and (sections[-1][3], _line_key(row.label)) not in repeated
+        ):
             sections.pop()
     if title != grid.title:
         out = [replace(c, table_title=title) for c in out]
