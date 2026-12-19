@@ -1205,7 +1205,10 @@ LIMIT 200;
 -- growth); a company with no segments lists no part, and a KPI never
 -- split lists its parts only where four slots or more have one. `other basis` is the
 -- twin key's figure (`non_gaap_`, `organic_revenue_growth`), so the twin's
--- series is checked. Every other reason checks the series it was filed on:
+-- series is checked. `member` is another member's figure on the same axis
+-- (a segment name a later presentation reuses), so it is met where any
+-- other member of the axis holds the slot. Every other reason checks the
+-- series it was filed on:
 -- `another kpi` may be a KPI the catalog lacks (Walmart's capex as a share
 -- of net sales), `period` a figure for a period next to it. Each wants the
 -- right figure from somewhere: an accepted fact on the right key or
@@ -1283,14 +1286,19 @@ lacking AS (
             AND k.member = g.member AND k.slot = d.slot AND k.n = d.n
       )
     UNION ALL
-    -- Any other: the series it was filed on, or the twin's.
-    SELECT d.*, d.checked_kpi || CASE WHEN d.member <> '' THEN ' / ' || d.member ELSE '' END
+    -- Any other: the series it was filed on, or the twin's; for `member`,
+    -- any other member of its axis.
+    SELECT d.*, d.checked_kpi || CASE
+               WHEN d.reason = 'member' THEN ' / a member other than ' || d.member
+               WHEN d.member <> '' THEN ' / ' || d.member ELSE '' END
     FROM decided d
     WHERE NOT (d.reason = 'part' AND d.member = '')
       AND NOT EXISTS (
           SELECT 1 FROM held k
           WHERE k.company_id = d.company_id AND k.kpi = d.checked_kpi AND k.axis = d.axis
-            AND k.member = d.member AND k.slot = d.slot AND k.n = d.n
+            AND CASE WHEN d.reason = 'member' THEN k.member NOT IN ('', d.member)
+                     ELSE k.member = d.member END
+            AND k.slot = d.slot AND k.n = d.n
       )
 ),
 explained AS (

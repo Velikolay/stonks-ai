@@ -139,7 +139,8 @@ check, Balance Sheet identities hold, dimension axis splits are gone, `14`
 lists no member the chart draws with a remainder, the first three queries of
 `15` list nothing for the company but explained rows, and neither `16`, nor
 the breaks, nor the axes that do not add up that `make chart-audit` prints
-list a period you have not explained, and `18` lists no override row of the
+list a period you have not explained, its KPI page lists no page bug for
+the company (a cut wider than the palette is a finding to report), and `18` lists no override row of the
 company you have not explained. Explain each remaining rollup,
 sign-flip, conflicting-fact, value-anomaly, and remainder row as a
 source-data artifact. Segments get their own pass once the rest holds (the
@@ -180,7 +181,7 @@ Each of these lists was built because a reader once found a problem before
 a diagnostic did:
 
 ```bash
-make chart-audit OUT=runs/audit.jsonl     # all companies; prints three lists
+make chart-audit OUT=runs/audit.jsonl     # all companies; statement charts, then the KPI page's cuts
 make diagnose COMPANY_IDS=<id> FILES=14,15,16
 ```
 
