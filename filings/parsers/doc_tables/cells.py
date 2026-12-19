@@ -376,7 +376,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                     sections.pop()
             if sections and sections[-1][1] < row.level:
                 sections[-1][2] = True
-            level = row.level
+            level: float = row.level
             if (
                 sections
                 and sections[-1][1] < row.level
@@ -482,7 +482,8 @@ def _percent_blocks(cells: list[TableCell]) -> list[TableCell]:
             continue
         for cell in block[1:]:
             if (
-                cell.unit in ("currency", "unknown")
+                cell.value is not None
+                and cell.unit in ("currency", "unknown")
                 and _BARE_FIGURE.match(cell.raw_text.strip())
                 and abs(cell.value) <= 1000
                 # A row that states its own money or scale is no rate:

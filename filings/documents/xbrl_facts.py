@@ -148,7 +148,7 @@ def row_label(fact: dict[str, Any]) -> str:
     [srt:MajorCustomersAxis=amzn:AnthropicMember]``."""
     dims = fact.get("dims")
     if not dims:
-        return fact["concept"]
+        return str(fact["concept"])
     cut = ", ".join(f"{axis}={member}" for axis, member in sorted(dims.items()))
     return f"{fact['concept']} [{cut}]"
 

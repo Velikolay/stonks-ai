@@ -154,7 +154,7 @@ def _context(element: etree._Element, declared: dict[str, str]) -> Optional[dict
         dims[axis] = _qname(member.text or "", member.nsmap, declared)
     for member in element.iter(f"{{{_XBRLDI}}}typedMember"):
         axis = _qname(member.get("dimension", ""), member.nsmap, declared)
-        dims[axis] = "".join(member.itertext()).strip()
+        dims[axis] = "".join(str(text) for text in member.itertext()).strip()
     if instant:
         return {"end": instant.strip()[:10], "dims": dims}
     if start and end:
