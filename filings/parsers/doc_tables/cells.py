@@ -1116,10 +1116,14 @@ def _columns(
 
 
 #: A change column's own segment when it says nothing but "change":
-#: "Percent Change", "% Chg", "% Increase (Decrease)".
+#: "Percent Change", "% Chg", "% Increase (Decrease)", "Growth", and a
+#: change that says which sign is favorable ("% Change Favorable
+#: (Unfavorable)"), which names no basis.
 _CHANGE_BASIS = re.compile(r"\s*\([A-Za-z][A-Za-z .-]*\)$")
 _PLAIN_CHANGE = re.compile(
-    r"(?:%|percent(?:age)?)?\s*(?:change|chg\.?|increase\s*(?:/\s*)?\(?decrease\)?)",
+    r"(?:%|percent(?:age)?)?\s*"
+    r"(?:change|chg\.?|growth|increase\s*(?:/\s*)?\(?decrease\)?)"
+    r"(?:\s+favou?rable\s*/?\s*\(\s*unfavou?rable\s*\))?",
     re.I,
 )
 
