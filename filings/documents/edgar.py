@@ -51,18 +51,20 @@ _RESULTS = re.compile(
 )
 #: A results document's own words, read after a 6-K's cover page: the title
 #: of an earnings presentation, management report or release. A monthly
-#: revenue report or a board resolution prints none of them.
+#: revenue report or a board resolution prints none of them. A title broken
+#: over two lines is one title: TSMC's third-quarter 2012 release heads
+#: "TSMC Reports Third" over "Quarter EPS of NT$1.90".
 _RESULTS_TEXT = re.compile(
-    r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th)) quarter "
-    r"(?:\d{4} )?(?:earnings|results|eps|financial results)|"
+    r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th))\s+quarter\s+"
+    r"(?:\d{4}\s+)?(?:earnings|results|eps|financial\s+results)|"
     r"quarter(?:ly)?\s+earnings\s+conference|management\s+report|"
-    r"\b[1-4]Q\d{2} (?:financial results|earnings)|"
-    r"reports? (?:its )?(?:first|second|third|fourth) quarter|"
-    r"reports? q[1-4]\b|"
+    r"\b[1-4]Q\d{2}\s+(?:financial\s+results|earnings)|"
+    r"reports?\s+(?:its\s+)?(?:first|second|third|fourth)\s+quarter|"
+    r"reports?\s+q[1-4]\b|"
     # A quarter's statements: "Summary U.S. GAAP Consolidated Statements of
     # Operations ... Three months ended" (ASML's EX-99.3).
-    r"consolidated (?:statements? of (?:operations|income|profit or loss)|"
-    r"income statement)\b.{0,80}three months ended",
+    r"consolidated\s+(?:statements?\s+of\s+(?:operations|income|profit\s+or\s+loss)|"
+    r"income\s+statement)\b.{0,80}three\s+months\s+ended",
     re.I,
 )
 #: The cover of a 6-K ends at its signature block.
@@ -79,7 +81,7 @@ _COVER_QUESTION = re.compile(r"12g3-2\(b\)(?:[^)\n]{0,60}\))?", re.I)
 _SIGNATURE_WORDS = 60
 #: Bump when ``reads_like_results`` changes what it keeps: 6-Ks it rejected
 #: are remembered per version, so a new rule reads them again.
-RESULTS_TEXT_VERSION = 2
+RESULTS_TEXT_VERSION = 3
 
 
 @dataclass(frozen=True)

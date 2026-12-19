@@ -531,6 +531,11 @@ def test_a_6k_body_described_only_as_its_form_is_read_for_results():
     assert (
         edgar.reads_like_results(cover + "TSMC Reports December 2018 Revenue") is None
     )
+    # A title broken over two lines (TSMC's third-quarter 2012 release).
+    assert (
+        edgar.reads_like_results(cover + "TSMC Reports Third\nQuarter EPS of NT$1.90")
+        == "release"
+    )
     statements = "ASML - Summary U.S. GAAP Consolidated Statements of Operations 1,2 "
     assert edgar.reads_like_results(statements + "Three months ended,") == "supplement"
     assert edgar.reads_like_results("ASML reports Q2 as guided") == "release"
