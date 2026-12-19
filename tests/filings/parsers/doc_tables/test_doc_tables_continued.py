@@ -97,3 +97,34 @@ def test_a_table_continues_only_the_table_right_before_it():
         "<table><tr><td>• Tesla delivered a record number of packs.</td></tr></table>"
     )
     assert all(c.period_end is None for c in _free_cash_flow(NAMED + text + PAGE_TWO))
+
+
+def test_a_table_naming_itself_in_its_first_row_is_no_continuation():
+    page = PAGE_TWO.replace(
+        "<table>\n",
+        "<table>\n<tr><td>CONDENSED CONSOLIDATED BALANCE SHEETS</td><td></td><td></td></tr>\n",
+    )
+    fcf = _free_cash_flow(NAMED + page)
+    assert all(c.period_end is None for c in fcf)
+    assert fcf[0].table_title == "CONDENSED CONSOLIDATED BALANCE SHEETS"
+
+
+def test_a_footnote_between_the_tables_starts_a_table_of_its_own():
+    note = "<p>(1) Includes share-based compensation (SBC)</p>"
+    page = PAGE_TWO.replace("<p>10</p>", note)
+    assert all(c.period_end is None for c in _free_cash_flow(NAMED + page))
+
+
+def test_a_year_between_the_tables_starts_a_table_of_its_own():
+    page = PAGE_TWO.replace("<p>10</p>", "<p>2013</p>")
+    assert all(c.period_end is None for c in _free_cash_flow(NAMED + page))
+
+
+def test_a_line_caption_in_the_first_row_still_continues():
+    # NVIDIA's releases break the reconciliation before "Diluted net income
+    # per share", a caption with no figures over its GAAP and non-GAAP rows.
+    page = PAGE_TWO.replace(
+        "<table>\n",
+        "<table>\n<tr><td>Diluted net income per share</td><td></td><td></td></tr>\n",
+    )
+    assert all(c.period_end is not None for c in _free_cash_flow(NAMED + page))

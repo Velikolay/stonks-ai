@@ -184,6 +184,13 @@ _NO_COLUMN = _Column("", "other", Period(), None, None, False)
 _BLOCK_HEADING = re.compile(r"^[A-Za-z][A-Za-z&/'’ ()-]*$")
 
 
+#: A row naming the basis of the sections under it.
+_QUALIFIER = re.compile(
+    r"^(?:excluding|including)\b|\b(?:constant|neutral) currency\b|\bcurrency[- ]neutral\b",
+    re.I,
+)
+
+
 def _is_block_heading(label: str) -> bool:
     """A short name that can head a block: no sentence, number or note."""
     return (
@@ -369,8 +376,23 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                     sections.pop()
             if sections and sections[-1][1] < row.level:
                 sections[-1][2] = True
+            level = row.level
+            if (
+                sections
+                and sections[-1][1] < row.level
+                and _QUALIFIER.match(row.label)
+                and i + 1 < len(rows)
+                and rows[i + 1].kind == "section"
+                and rows[i + 1].level == row.level
+            ):
+                # A basis printed as its own row under a heading qualifies the
+                # sections after it at its indent: Amazon's 2010-2011 10-Qs
+                # print "Year-over-year percentage growth:" over "Excluding the
+                # effect of exchange rates" over "International" and
+                # "Consolidated", whose growth had read as reported.
+                level = row.level - 0.5
             # label, indent, has indented children, row index, heads the table
-            sections.append([row.label, row.level, False, i, False])
+            sections.append([row.label, level, False, i, False])
             # A new section's change row qualifies its own lines only.
             previous_line = ""
             continue
@@ -425,7 +447,61 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             sections.pop()
     if title != grid.title:
         out = [replace(c, table_title=title) for c in out]
-    return _common_size(out)
+    return _percent_blocks(_common_size(out))
+
+
+#: A currency sign in a row label.
+_MONEY_SIGN = re.compile(r"[$€£¥]|\bUS\$|\bNT\$")
+#: A cell that prints a bare figure: no currency sign, no unit word.
+_BARE_FIGURE = re.compile(r"^\(?-?[\d,]+(?:\.\d+)?\)?$")
+
+
+def _percent_blocks(cells: list[TableCell]) -> list[TableCell]:
+    """Bare figures under a section's first percentage are percentages.
+
+    A block of rates prints "%" on its first row only: Amazon's "Segment
+    Highlights" read "Y/Y net sales growth" over "North America 11%",
+    "International 14", "AWS 20" and "Consolidated 13", and "Net sales mix"
+    the same way, and the bare rows took the table's dollars. A cell is
+    carried only under the first cell of its section (its row path), in the
+    same column and header block, where it prints a bare number of at most
+    1,000; a figure with a currency sign or a unit of its own is left as it
+    is, and so is a section whose first figure is no percentage.
+    """
+    blocks: dict[tuple[int, str, str], list[TableCell]] = {}
+    for cell in cells:
+        if cell.value is not None and cell.row_path:
+            key = (cell.column_index, cell.column_header, cell.row_path)
+            blocks.setdefault(key, []).append(cell)
+    carried: set[int] = set()
+    for block in blocks.values():
+        if len(block) < 2:
+            continue
+        block.sort(key=lambda c: c.row_index)
+        if block[0].unit != "percent" or not block[0].raw_text.strip().endswith("%"):
+            continue
+        for cell in block[1:]:
+            if (
+                cell.unit in ("currency", "unknown")
+                and _BARE_FIGURE.match(cell.raw_text.strip())
+                and abs(cell.value) <= 1000
+                # A row that states its own money or scale is no rate:
+                # ASML's "Cash commitments - Charity (x €1,000)" under a
+                # pay-ratio row.
+                and not _MONEY_SIGN.search(cell.row_label)
+                and scale_in(cell.row_label) is None
+            ):
+                carried.add(id(cell))
+    if not carried:
+        return cells
+    return [
+        (
+            replace(c, unit="percent", scale=Decimal(1), currency=None)
+            if id(c) in carried
+            else c
+        )
+        for c in cells
+    ]
 
 
 #: The line a common-size statement's shares are of: revenue or sales.

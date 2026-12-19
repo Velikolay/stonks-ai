@@ -2783,6 +2783,13 @@ SALES = llm.KpiSpec(
     "rate",
     pattern=r"comparable sales",
 )
+AI_REVENUE = llm.KpiSpec(
+    "ai_revenue",
+    "AI Semiconductor Revenue",
+    "usd",
+    "flow",
+    pattern=r"\bAI\b[^.;]{0,40}revenue|revenue (from|of) (our )?AI",
+)
 PRODUCTION = llm.KpiSpec(
     "vehicle_production",
     "Vehicle Production",
@@ -2807,6 +2814,14 @@ def test_a_heading_naming_a_segment_beside_the_kpi_is_still_a_part():
     assert why and "a part of the KPI" in why
 
 
+def test_a_mention_reaching_past_the_kpis_words_keeps_its_part():
+    """Broadcom's AI revenue pattern matches "AI networking revenue" whole."""
+    fact = _fact("Revenue grew 40% to $3.2 billion.", "3.2", scale="billion")
+    where = clauses.Setting(heading="AI networking revenue")
+    why = clauses.part_of_kpi(fact, AI_REVENUE, "Broadcom Inc.", where)
+    assert why and "networking" in why
+
+
 def test_a_letters_heading_names_no_part():
     quote = "In Q1, we produced a record 7,535 Model S vehicles for global delivery."
     fact = _fact(quote, "7535", scale="units")
@@ -2821,3 +2836,13 @@ def test_cars_are_the_vehicles_a_vehicle_kpi_counts():
     )
     fact = _fact(quote, "6587", scale="units")
     assert clauses.counts_something_else(fact, PRODUCTION) is None
+
+
+def test_a_count_of_something_else_is_quoted_as_printed():
+    quote = "We delivered 6,587 cars and trucks in the quarter."
+    fact = _fact(quote, "6587", scale="units")
+    spec = replace(PRODUCTION, label="Battery Packs", pattern=r"battery packs")
+    assert (
+        clauses.counts_something_else(fact, spec)
+        == 'counts "cars and trucks in the quarter."'
+    )
