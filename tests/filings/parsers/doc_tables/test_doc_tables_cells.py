@@ -999,3 +999,42 @@ def test_a_change_after_two_unrelated_fiscal_labels_stays_a_change():
     <tr><td>Revenue</td><td>$141.7</td><td>$135.0</td><td>5.0%</td></tr>
     </table>"""
     assert {c.column_kind for c in _cells(html) if c.unit == "percent"} == {"change"}
+
+
+def test_a_common_size_column_holds_percentages_between_its_marked_rows():
+    """NVIDIA's 10-Q "Results of Operations" prints "%" on revenue and net
+    income only; the rows between are percentages of revenue too. A column
+    whose first figure is no "100%" stays as it is."""
+    from filings.parsers.doc_tables import document_cells
+
+    def unit_of(first):
+        html = f"""<table>
+        <tr><td></td><td>Three Months Ended</td></tr>
+        <tr><td></td><td>October 26, 2008</td></tr>
+        <tr><td>Revenue</td><td>{first}</td></tr>
+        <tr><td>Total operating expenses</td><td>34.7</td></tr>
+        <tr><td>Net income (loss)</td><td>6.9%</td></tr>
+        </table>"""
+        return {
+            c.row_label: (c.unit, c.scale)
+            for c in document_cells(html.encode(), "html")
+        }["Total operating expenses"]
+
+    assert unit_of("100.0%") == ("percent", 1)
+    assert unit_of("41.0%")[0] == "unknown"
+
+
+def test_a_rate_of_100_percent_above_amounts_is_no_common_size_line():
+    """Only revenue at 100% makes the column a share of it: a growth rate
+    of 100% over amounts in thousands leaves them amounts."""
+    from filings.parsers.doc_tables import document_cells
+
+    html = """<table>
+    <tr><td>(in thousands)</td><td>Three Months Ended March 31, 2026</td></tr>
+    <tr><td>Revenue growth</td><td>100%</td></tr>
+    <tr><td>Revenue</td><td>9,000</td></tr>
+    <tr><td>Operating income</td><td>1,200</td></tr>
+    </table>"""
+    cells = {c.row_label: c for c in document_cells(html.encode(), "html")}
+    assert cells["Revenue"].unit != "percent"
+    assert cells["Revenue"].scale == THOUSAND

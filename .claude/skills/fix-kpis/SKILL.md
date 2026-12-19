@@ -85,10 +85,17 @@ Work `17`'s sections in this order, since each one's fix changes the next
    at the wrong scale, and every KPI from that table is suspect. Fix the
    placement or the mapping's `scale` before mapping more from it.
 3. **Unmapped row labels by frequency**: map the ones that are KPIs; see
-   below.
+   below. A label some mapping reads is not listed; one only conditional
+   `ignore` rows match is listed with the documents none of them takes
+   (`ignored_elsewhere`), so an `ignore` row of `.*` on one table's path
+   hides that table only.
 4. **Mapped rows whose columns were never placed in a period**: the
    column's period or kind wasn't read. Look at the column header and the
-   section path in `document_cells`.
+   section path in `document_cells`. Each cell is listed under the mapping
+   the refresh gives it, so a cell an `ignore` row outranks, or a bounded
+   mapping matches only outside its bounds, is not here. A bound is tested
+   on the column's date, else the period end its fiscal label names
+   ("2Q06"), as the refresh tests it.
 5. **Missing quarters, halves or years inside a series**, and **Flow KPIs
    whose four quarters do not sum to the year**: a missing document, a label
    printed differently that quarter (widen `row_pattern`), or a figure only
@@ -136,10 +143,10 @@ judging the series list, since their fixes fill most of it:
 | Section | Means | Usual fix |
 | --- | --- | --- |
 | Table rows naming a KPI in periods it lacks | A table prints a row the KPI's own words name, and nothing reads it | A mapping: Walmart's MD&A "Gross profit margin as a percentage of net sales" (`gross_margin`), TSMC's release "Gross profit" (`gross_profit`, columns headed "4Q25"). A row that only shares the words gets an `ignore` mapping: Walmart's ROI numerator "Adjusted operating income", which adds back depreciation and rent |
-| Cells under a series label left unread in periods it lacks | The exact label a series reads is printed in another table, column or document type, unread | Widen `path_pattern` or `column_pattern`, or add a mapping with the segment's `axis` and `member`: tables named only in their corner cell, segment rows beside the consolidated ones, a reconciliation's segment columns |
+| Cells under a series label left unread in periods it lacks | The exact label a series reads is printed in another table, column or document type, unread. A label that does not name the KPI (a segment's name, "Y/Y % Growth") counts only in a table whose title or path names the KPI, or under a path the series reads it under | Widen `path_pattern` or `column_pattern`, or add a mapping with the segment's `axis` and `member`: tables named only in their corner cell, segment rows beside the consolidated ones, a reconciliation's segment columns |
 | Segment rows in tables naming a KPI in periods it lacks | A table whose title or section names the KPI prints a row for a segment, and nothing reads it | A mapping on the table's `path_pattern` with the segment's `axis` and `member`, one row per segment or a `row_pattern` of their names: Uber's "Revenue" and "Segment Operating Income" tables by Mobility, Delivery and Freight |
 | Rejected facts in slots the KPI lacks | Prose says something about the slot, and review rejected it as not this series' figure; `lacking` names the series checked | `part`: each segment current then whose series lacks the slot is listed; the figure belongs on one of them, by a measured extractor fix (`improve-kpi-extraction`), else a manual fact. `other basis`: the twin key (`non_gaap_`, `organic_revenue_growth`) is checked and should hold it. `another kpi`: the catalog may lack the KPI |
-| KPI series short of the company span | The series' shortfall in numbers: missing inside, after its last quarter, before its first, and where the company or a sibling segment has a value | Open the document of the first missing quarter (and of the last one present) and look for the figure; where no document of that quarter is stored, the source is the gap (`17`'s quarters with no release, `ir-sources.csv`) |
+| KPI series short of their span | The series' shortfall in numbers: missing inside, after its last quarter, before its first, and where the company or a sibling segment has a value, within its span: the company series' quarters for a company series, the quarters any KPI holds for the member for a segment | Open the document of the first missing quarter (and of the last one present) and look for the figure; where no document of that quarter is stored, the source is the gap (`17`'s quarters with no release, `ir-sources.csv`) |
 | Segments a split KPI lacks | A KPI split by some of the company's segments and not all | The segment's table rows or prose |
 | Years missing beside four quarters | A rate's or average's year is never derived, so it must be printed somewhere | The Q4 release's full-year column, a "Percent Change" column, the annual report's MD&A |
 | Guidance that stopped | The company stopped guiding the KPI, or moved it to a basis or unit | A key that already holds the new unit explains it: TSMC's NT$ revenue guidance ends in April 2017 where its US$ revenue guidance (`revenue_usd`) begins. A unit no key holds is a new key, the owner's decision (Walmart's capex as a share of net sales) |
@@ -154,7 +161,10 @@ names a company or a KPI. Each reads:
   table that says adjusted or non-GAAP, which is its twin's;
 - the company's segments as its KPI tables carry them, the members any
   KPI holds, so a segment reached by one KPI is looked for in every
-  table and split;
+  table and split; a segment's series is measured against the quarters
+  any KPI holds for that member, a company series against the company
+  series' quarters, so a later presentation's segment is not short of an
+  earlier one's years;
 - the fiscal calendar the KPI refresh uses: a column's date (declared
   period ends, else whole quarters before a year end, back twelve years
   before the first annual report) or its fiscal label ("Q3 2025", "FY

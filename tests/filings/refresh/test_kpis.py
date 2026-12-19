@@ -691,6 +691,53 @@ def test_a_year_as_filed_is_not_summed_onto_a_reprinted_fourth_quarter():
     assert yearly.select("value", "source").rows() == [(Decimal(100), "statement")]
 
 
+def test_a_year_as_filed_does_not_sum_a_quarter_derived_from_a_reprint():
+    # Visa's fiscal 2017: prose prints Q1, Q2 and Q4 rounded, and the
+    # third quarter is the nine months its fiscal 2018 10-Q reprinted less
+    # the half year. The quarters as filed hold no year; the reprinted year
+    # stands, not 6,870 summed from them.
+    data = _data(
+        [
+            _flow(1, 10, "Q1", 18, "Q1 2025", 3),
+            _flow(2, 10, "6M", 35, "Q2 2025", 6),
+            _flow(4, 11, "Q4", 17, "Q4 2025", 3),
+        ]
+    )
+    rows = normalized.run(data)
+    q1 = rows.filter(pl.col("period_months") == 3).row(0, named=True)
+    nine = {
+        **_reprinted(q1, 3, 52),
+        "id": q1["id"] + 30,
+        "period_months": 9,
+        "source": "company_facts",
+        "source_quote": (
+            "us-gaap:PaymentsForRepurchaseOfCommonStock | 9 months | 52, as "
+            "reprinted in the 10-Q filed 2026-08-01"
+        ),
+    }
+    year = {
+        **_reprinted(q1, 4, 69),
+        "id": q1["id"] + 40,
+        "period_months": 12,
+        "source": "company_facts",
+        "source_quote": (
+            "us-gaap:PaymentsForRepurchaseOfCommonStock | 12 months | 69, as "
+            "reprinted in the 10-K filed 2026-11-01"
+        ),
+    }
+    data.put(
+        "kpi_facts_normalized",
+        pl.concat([rows, pl.DataFrame([nine, year], schema=rows.schema)]),
+    )
+    quarterly = periods.run_quarterly(data)
+    q3 = quarterly.filter(pl.col("fiscal_quarter") == 3).row(0, named=True)
+    assert q3["value"] == Decimal(17)
+    assert "as reprinted in the 10-Q filed 2026-08-01" in q3["source_quote"]
+    data.put("quarterly_kpis", quarterly)
+    yearly = periods.run_yearly(data)
+    assert yearly.select("value", "source").rows() == [(Decimal(69), "company_facts")]
+
+
 def test_an_unstated_scale_is_read_from_the_anchor_that_matches_xbrl():
     out = _anchored(
         [
@@ -1856,6 +1903,81 @@ def test_a_basis_point_cell_feeds_a_percent_kpi_through_a_scaled_mapping():
     assert run(mapping).is_empty()
 
 
+def test_a_tagged_comparative_ranks_after_the_period_s_own_print():
+    # Walmart's FY2010 second-quarter 10-Q tags FY2009's half year at
+    # 10,164 million, where FY2009's own release printed 9,983: the tag of a
+    # period its filing did not report on is a reprint. A tag of the
+    # filing's own period still ranks before the tables.
+    def tagged(doc, published, year, quarter):
+        return {
+            "id": doc,
+            "document_type": "xbrl",
+            "published_date": published,
+            "url": f"https://sec.gov/{doc}-index.html",
+            "source": "xbrl",
+            "content_type": "json",
+            "sha256": str(doc),
+            "size": 1,
+            "is_image_only": False,
+            "fiscal_year": year,
+            "fiscal_quarter": quarter,
+        }
+
+    def run(document, filings=None):
+        data = _data(
+            [
+                _cell(
+                    1,
+                    10,
+                    "Free cash flow",
+                    "Three Months Ended | Sep 30, 2025",
+                    120,
+                    end="2025-09-30",
+                    months=3,
+                ),
+                _cell(
+                    2,
+                    document["id"],
+                    "Free cash flow",
+                    "3 months",
+                    125,
+                    end="2025-09-30",
+                    months=3,
+                ),
+            ]
+        )
+        data.put("source_documents", frame("source_documents", [*DOCUMENTS, document]))
+        if filings:
+            data.put("filings", frame("filings", [*CALENDAR_FILINGS, *filings]))
+        out = normalized.run(data)
+        return (
+            out.filter(~pl.col("is_duplicate")).select("value", "source").row(0),
+            out.filter(pl.col("source") == "company_facts")["source_quote"][0],
+        )
+
+    kept, quote = run({**tagged(12, "2026-10-30", 2026, 3), "form_type": "10-Q"})
+    assert kept == (Decimal(120), "table")
+    # Quoted as a reprint, which is how the period stage knows it.
+    assert quote.endswith(", as reprinted in the 10-Q filed 2026-10-30")
+    kept, quote = run(tagged(12, "2025-11-01", 2025, 3))
+    assert kept == (Decimal(125), "company_facts")
+    assert "reprinted" not in quote
+    # A document stored before its filing's cover was corrected keeps the
+    # old period; the filing's current one decides.
+    stale = {**tagged(12, "2025-11-01", 2024, 3), "accession": "0001-25-000003"}
+    filing = {
+        "id": 9,
+        "number": "0001-25-000003",
+        "form_type": "10-Q",
+        "fiscal_period_end": "2025-09-30",
+        "fiscal_year": 2025,
+        "fiscal_quarter": 3,
+    }
+    kept, quote = run(stale, [filing])
+    assert kept == (Decimal(125), "company_facts")
+    assert "reprinted" not in quote
+
+
 MEMBERS = [
     *DEFINITIONS,
     {
@@ -2521,3 +2643,50 @@ def test_a_segment_name_of_the_companys_own_words_does_not_move_its_facts():
     )
     out = accepted_facts(data)
     assert list(zip(out["axis"], out["member"])) == [("Business Segment", "Ratings")]
+
+
+def _split_row(year, quarter, member, value, quote=None, source="table"):
+    return {
+        "company_id": 1,
+        "kpi": "free_cash_flow",
+        "label": "Free Cash Flow",
+        "category": "non_gaap",
+        "unit": "usd",
+        "axis": "Product" if member else "",
+        "member": member,
+        "fiscal_year": year,
+        "fiscal_quarter": quarter,
+        "value": Decimal(value),
+        "source": source,
+        "source_type": "reported",
+        "document_id": 1,
+        "source_url": f"https://ir.example.com/{year}q{quarter}.htm",
+        "source_quote": quote or f"{member or 'Total'} | Q{quarter} | {value}",
+        "period_end": None,
+    }
+
+
+def test_a_total_from_a_split_with_a_reprinted_member_is_a_reprint():
+    # Four quarters print the total beside A and B; 2023 Q1 prints A alone,
+    # and B only as a later 10-Q's comparative.
+    rows = []
+    for q in (1, 2, 3, 4):
+        rows += [
+            _split_row(2024, q, "A", 10 + q),
+            _split_row(2024, q, "B", 5),
+            _split_row(2024, q, "", 15 + q),
+        ]
+    rows += [
+        _split_row(2023, 1, "A", 9),
+        _split_row(
+            2023,
+            1,
+            "B",
+            4,
+            quote="B | 3 months | 4, as reprinted in the 10-Q filed 2024-05-01",
+            source="company_facts",
+        ),
+    ]
+    (total,) = periods.totals_from_splits(rows, {"free_cash_flow": "flow"})
+    assert total["value"] == Decimal(13)
+    assert total["source_quote"].endswith(", as reprinted in the 10-Q filed 2024-05-01")

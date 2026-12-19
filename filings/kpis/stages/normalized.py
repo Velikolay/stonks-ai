@@ -23,7 +23,9 @@ statement figure of a KPI the catalog binds to a statement line
    the statements at (``with_unstated_scale``).
 7. Dedup per KPI, cut and period, by ``source``: the statement figure, a
    tagged fact, a table cell, then an extracted fact (a calculated statement
-   quarter every print contradicts after the tables); then the earliest
+   quarter every print contradicts after the tables; a tagged fact of a
+   period its filing did not report on, a comparative, after every print as
+   a statement reprint does); then the earliest
    document (the period's own release), then the release before letters,
    commentary, supplements and decks, then the finer scale, then position
    in the document. Later prints are kept as duplicates, so ``17`` can
@@ -51,7 +53,12 @@ from filings.core.schemas import KPI_FACTS_NORMALIZED
 from filings.kpis.stages.calendar import resolve
 from filings.kpis.stages.facts import accepted_facts
 from filings.kpis.stages.members import on_statement_names, statement_names
-from filings.kpis.stages.statements import AGREES, SOURCE_RANK, statement_rows
+from filings.kpis.stages.statements import (
+    AGREES,
+    REPRINTED,
+    SOURCE_RANK,
+    statement_rows,
+)
 
 #: Document types in the order a tie on date is broken.
 DOCUMENT_RANK = {
@@ -201,11 +208,32 @@ def table_rows(
     instead: a mapping that reads a row's results reads its forecast too,
     and only a period still to end when the document came out is kept.
     """
-    docs = data.table("source_documents").select(
-        pl.col("id").alias("document_id"),
-        "document_type",
-        "published_date",
-        pl.col("url").alias("source_url"),
+    # A filing's tagged facts are its own where they are for the filing's
+    # fiscal period as ``filings`` holds it now: a document keeps the period
+    # it was stored with, which a later correction of the cover (NVIDIA's
+    # fiscal 2021 10-Qs) leaves behind.
+    filed = (
+        data.table("filings")
+        .select(
+            pl.col("number").alias("_accession"),
+            pl.col("fiscal_year").alias("_filed_year"),
+            pl.col("fiscal_quarter").alias("_filed_quarter"),
+        )
+        .unique("_accession", keep="first")
+    )
+    docs = (
+        data.table("source_documents")
+        .with_columns(pl.col("accession").alias("_accession"))
+        .join(filed, on="_accession", how="left")
+        .select(
+            pl.col("id").alias("document_id"),
+            "document_type",
+            "published_date",
+            pl.col("url").alias("source_url"),
+            pl.coalesce("_filed_year", "fiscal_year").alias("_doc_year"),
+            pl.coalesce("_filed_quarter", "fiscal_quarter").alias("_doc_quarter"),
+            pl.col("form_type").alias("_doc_form"),
+        )
     )
     kinds = ["forecast"] if forecast else ["period", "yoy"]
     cells = (
@@ -351,6 +379,14 @@ def table_rows(
     # A period that had not ended when the document came out is a forecast or
     # an empty workbook column, never a result; a forecast of an ended period
     # is a result mislabelled.
+    # A tagged fact of a period its filing did not report on is the filing's
+    # comparative: a reprint, as a statement figure printed only by a later
+    # filing is (Walmart's FY2010 second-quarter 10-Q tags FY2009's half
+    # year at 10,164 million, where FY2009's own release printed 9,983).
+    comparative = (pl.col("document_type") == "xbrl") & (
+        (pl.col("fiscal_year") != pl.col("_doc_year"))
+        | (pl.col("fiscal_quarter") != pl.col("_doc_quarter"))
+    ).fill_null(False)
     ended = pl.col("period_end").is_null() | (
         pl.col("period_end") <= pl.col("published_date")
     )
@@ -380,6 +416,7 @@ def table_rows(
             .then(pl.lit("company_facts"))
             .otherwise(pl.lit("table"))
             .alias("source"),
+            comparative.alias("_comparative"),
             pl.lit("reported").alias("source_type"),
             pl.col("value").alias("_printed"),
             pl.col("id").alias("document_cell_id"),
@@ -387,6 +424,22 @@ def table_rows(
             pl.concat_str(
                 [pl.col("row_label"), pl.col("column_header"), pl.col("raw_text")],
                 separator=" | ",
+            )
+            # Quoted as a statement reprint is, which is how the period
+            # stage knows it (.statements.is_reprint).
+            .add(
+                pl.when(comparative)
+                .then(
+                    pl.concat_str(
+                        [
+                            pl.lit(REPRINTED),
+                            pl.col("_doc_form").fill_null("filing"),
+                            pl.lit(" filed "),
+                            pl.col("published_date").cast(pl.String),
+                        ]
+                    )
+                )
+                .otherwise(pl.lit(""))
             ).alias("source_quote"),
             pl.col("document_type")
             .replace_strict(DOCUMENT_RANK, default=9, return_dtype=pl.Int32)
@@ -877,8 +930,11 @@ def run(data: CompanyData) -> pl.DataFrame:
         parts.append(
             with_unstated_scale(defs, tables, statements).select(
                 *_COMMON,
-                pl.col("source")
-                .replace_strict(SOURCE_RANK, return_dtype=pl.Int32)
+                pl.when(pl.col("_comparative"))
+                .then(pl.lit(SOURCE_RANK["reprint"], dtype=pl.Int32))
+                .otherwise(
+                    pl.col("source").replace_strict(SOURCE_RANK, return_dtype=pl.Int32)
+                )
                 .alias("_source_rank"),
                 pl.lit(False).alias("_calculated"),
                 _from_statement().alias("_statement"),
