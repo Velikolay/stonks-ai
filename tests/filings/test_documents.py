@@ -601,6 +601,8 @@ def test_link_periods_read_every_label_shape():
     assert ir.link_period("english/2002/Q1/02Q1 Conf Call-Transcript.pdf") == (2002, 1)
     assert ir.link_period("english/2000/Q4/4Q00EarningsRelease.pdf")[1] == 4
     assert ir.link_period("3Q26 ManagementReport.pdf") == (2026, 3)
+    assert ir.link_period("AMD_Q4_&_FY'20_Financial_Results_Slides.pdf") == (2020, 4)
+    assert ir.link_period("FY'21 Q1 Earnings Slides") == (2021, 1)
     assert ir.link_period("Earnings Infographic") == (None, None)
 
 
@@ -825,6 +827,15 @@ def test_a_cache_busting_folder_is_not_part_of_an_ir_documents_url():
     new = old.replace("ad811fbebaa93c5abb0a97787add62e4", "0f0e7d1c182b0216433ae2d92f")
     assert ir.stored_url(old) == ir.stored_url(new)
     assert ir.stored_url(old).startswith("https://stock.walmart.com/_assets/walmart/")
+    cdn = (
+        "https://d1io3yog0oux5.cloudfront.net/_260b459d4dc4564c03c1cd7f8653b1d6/"
+        "amd/db/841/8885/presentation/AMD_Q4_%26_FY%2720_Financial_Results_Slides.pdf"
+    )
+    moved = cdn.replace(
+        "260b459d4dc4564c03c1cd7f8653b1d6", "242e3bd476385fb3abbaf740fcb19111"
+    )
+    assert ir.stored_url(cdn) == ir.stored_url(moved)
+    assert ir.stored_url(cdn).startswith("https://d1io3yog0oux5.cloudfront.net/amd/db/")
     plain = "https://investors.example.com/files/q3-2026-letter.pdf"
     assert ir.stored_url(plain) == plain
 
