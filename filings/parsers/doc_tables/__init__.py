@@ -25,7 +25,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 30
+PARSER_VERSION = 33
 
 
 @dataclass(frozen=True)
@@ -174,6 +174,17 @@ def continued(
     ]
 
 
+def grid_cells_after(grid: Grid, previous: list[TableCell]) -> list[TableCell]:
+    """The cells of ``grid``, continuing ``previous``, the last table's cells
+    that held any, where the grid continues it."""
+    # A table follows only the one right before it, not one further up past
+    # a table of text.
+    follows = (
+        grid.follows and bool(previous) and previous[0].table_index == grid.index - 1
+    )
+    return continued(grid_cells(grid), previous, follows)
+
+
 def document_grids(data: bytes, content_type: str) -> list[Grid]:
     """Every table of a document: ``html``, ``xlsx`` or ``text``.
 
@@ -192,14 +203,7 @@ def document_cells(data: bytes, content_type: str) -> list[TableCell]:
     out: list[TableCell] = []
     previous: list[TableCell] = []
     for grid in document_grids(data, content_type):
-        # A table follows only the one right before it, not one further up
-        # past a table of text.
-        follows = (
-            grid.follows
-            and bool(previous)
-            and previous[0].table_index == grid.index - 1
-        )
-        cells = continued(grid_cells(grid), previous, follows)
+        cells = grid_cells_after(grid, previous)
         if cells:
             previous = cells
         out.extend(cells)

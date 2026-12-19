@@ -131,7 +131,8 @@ def html_grids(html: str | bytes) -> list[Grid]:
                 title = _box_title(run) or title
             context = " ".join(since[-2:])
         box_title = ""
-        title = _inner_title(rows) or title
+        inner = _inner_title(rows)
+        title = inner or title
         own = " ".join([context, title] + [" ".join(r) for r in rows[:6]])
         if scale_in(own) is None and last_scale:
             # Releases state the scale once over a run of tables ("Non-GAAP
@@ -148,7 +149,13 @@ def html_grids(html: str | bytes) -> list[Grid]:
                 title=title,
                 context=context,
                 indents=indents,
-                follows=previous is not None and all(map(_is_furniture, since)),
+                # A table that names a statement in its own first rows is
+                # that statement, not the page before it continued; a line's
+                # caption over its rows ("Diluted net income per share") is
+                # no such name.
+                follows=previous is not None
+                and not _names_statement(inner)
+                and all(map(_is_furniture, since)),
             )
         )
         since = []
@@ -193,14 +200,25 @@ _COMPARISON = re.compile(r"\bcompared (?:with|to)\b", re.I)
 _CONTENTS = re.compile(r"^table of contents$", re.I)
 
 
+#: Words a page repeats over its tables, bare or in parentheses.
+_FURNITURE_WORDS = re.compile(
+    r"^\(?(?:unaudited|subject to reclassification|continued|page \d{1,3})\)?$",
+    re.I,
+)
+
+
 def _is_furniture(block: str) -> bool:
     """A line a page repeats, which names no table: a page number, a scale or
-    "(Unaudited)" line, "Table of Contents"."""
+    "(Unaudited)" line, "Table of Contents".
+
+    A footnote in parentheses ("(1) Includes share-based compensation") and
+    a bare year ("2013") are not: the table after them is another one.
+    """
     core = _TRAILING_MARK.sub("", block).strip()
     return (
         not core
-        or _PAREN_LINE.match(core) is not None
-        or _NOT_TITLE.match(core) is not None
+        or (_PAREN_LINE.match(core) is not None and scale_in(core) is not None)
+        or _FURNITURE_WORDS.match(core) is not None
         or _CONTENTS.match(core) is not None
         or re.fullmatch(r"[-–—\s]*\d{1,3}[-–—\s]*", core) is not None
     )
@@ -544,6 +562,26 @@ def _inner_title(rows: list[list[str]]) -> str:
         ):
             found = text
     return found
+
+
+_STATEMENT_WORDS = re.compile(
+    r"\b(?:statements?|balance sheets?|reconciliations?|outlook|summary|highlights)\b",
+    re.I,
+)
+
+
+def _names_statement(text: str) -> bool:
+    """Whether a first-row title names a statement or table, not a line.
+
+    A name in capitals ("CONDENSED CONSOLIDATED BALANCE SHEETS", "NVIDIA
+    CORPORATION") or one with a statement's words ("Reconciliation of GAAP
+    to Non-GAAP"); a line caption in sentence case over its rows ("Diluted
+    net income per share") names none.
+    """
+    if not text:
+        return False
+    letters = re.sub(r"[^A-Za-z]", "", text)
+    return letters.isupper() or bool(_STATEMENT_WORDS.search(text))
 
 
 @dataclass

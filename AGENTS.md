@@ -1818,8 +1818,29 @@ such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
 whose URL is the filing's index; a cell's row label is the concept
 (`us-gaap:RevenueRemainingPerformanceObligation`), which a mapping with
-`document_type` `xbrl` matches exactly. Revenue backlog comes from there for
-every filer that tags it.
+`document_type` `xbrl` matches exactly. It also stores each filing's
+dimensioned facts from its own XBRL instance (EDGAR's `_htm.xml` extract of
+an inline filing, else the filing's `.xml` instance;
+[xbrl_instance.py](filings/documents/xbrl_instance.py)), one more document
+per filing whose URL is the instance's, titled "Tagged facts by
+dimension". Such a fact's row label is the concept with its cut after it,
+axes in order (`us-gaap:RevenueRemainingPerformanceObligation
+[srt:MajorCustomersAxis=amzn:OpenAIGroupPBCMember]`), so a mapping that
+names the concept reads the undimensioned line only, one that names a
+member reads that member, and the quote names it. A typed timing axis
+whose date is the day after the fact's own (`...ExpectedTimingOf
+SatisfactionStartDateAxis=2026-10-01` on a September 30 balance), on an
+amount, is the whole amount and is dropped (a share due within a window,
+`...RemainingPerformanceObligationPercentage`, is tagged on the same date
+and keeps it), unless the instance tags that total itself,
+where the axis marks a part (Uber's obligations due within twelve months,
+52 million of 126 at March 31, 2019): Amazon's 10-Qs from the third
+quarter of 2020 tag their remaining performance obligations only that way,
+which the company facts leave out. The stored document holds every numeric
+fact of the instance as filed, and those rules apply when it is extracted
+(`dimensioned`), so a change to them needs `make documents-extract`, not a
+new download. Revenue backlog comes from there for every filer that tags
+it. `17`'s unmapped labels leave the dimensioned ones out.
 
 **Sources on IR sites.** `ir` reads the rows of
 `ir-sources.csv` (in each company's folder) by kind
@@ -1908,8 +1929,19 @@ Without Fuel | Fuel Impact" over the quarter's block and again over the
 year's, whose groups were lost. A table
 with no header row takes its period
 from a lead-in that ends in a colon ("... to the three months ended March
-31, 2023:"). A percentage printed as "—%" is zero, and so is a change
+31, 2023:"), and a lead-in that names two years a year apart ("changes in
+paid clicks and cost-per-click ... from 2021 to 2022:", Alphabet's 10-Ks
+from fiscal 2022) dates it the later fiscal year (`_LEAD_YEARS` in
+[cells.py](filings/parsers/doc_tables/cells.py)). A percentage printed as "—%" is zero, and so is a change
 printed "flat" (Walmart U.S.'s average ticket in Q1 FY2025).
+A block of rows under one heading that prints "%" on its first figure
+only is percentages throughout: a bare figure below it in the same column,
+of at most 1,000, is a percentage too where its row names no currency or
+scale (`_percent_blocks` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 32). Amazon's
+releases print "Y/Y net sales growth" and "Net sales mix" by segment with "%" on
+North America's row alone, and AWS's and International's growth had read
+as dollars; ASML's "(x €1,000)" rows keep their amounts.
 A header row's first cell, over the row labels, names the table where it
 is a short name and no period, scale, lead-in or caption ("Unaudited",
 "ADVANCED MICRO DEVICES, INC.", any corner of several words in capitals),
@@ -1978,7 +2010,37 @@ repeated page header ("Commitments and contingencies" over "Stockholders'
 equity") stays apart. Cells extracted before parser 24 read the old paths:
 after pulling the change, run `make documents-extract` before the refresh,
 or Microsoft's fiscal 2005 second-quarter segments, which mappings now
-read from those paths, are gone.
+read from those paths, are gone. A row with no figures that names a basis ("Excluding the
+effect of exchange rates", "Including ...", constant currency), set under
+a heading beside the sections it qualifies, stays in the path over them
+until the heading closes (`_QUALIFIER` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 33): Amazon's
+2010-2011 10-Qs print "Year-over-year percentage growth:" over that row
+over "International" and "Consolidated", and their growth excluding FX
+had read as reported.
+
+A statement that runs over a page break is two tables, and the second has
+no header rows. It takes the first one's column headers and periods where
+it uses only that table's columns and has its title, or where nothing but
+page furniture sits between the two (a page number of up to three digits,
+a scale line, "(Unaudited)", "Continued"), it uses every one of those
+columns and names no statement in its own first rows; it then takes the
+first one's title too (`continued` in
+[doc_tables/\_\_init\_\_.py](filings/parsers/doc_tables/__init__.py),
+`_is_furniture` in [html.py](filings/parsers/doc_tables/html.py)). Meta's
+2012-2017 releases name their reconciliation in its first row, and its
+second page, with free cash flow and the non-GAAP tax rate, took the
+heading over the section above and had no period. A heading, a footnote
+("(1) Includes share-based compensation"), a bare year or a table of text
+between them, or a first row naming another statement ("CONDENSED
+CONSOLIDATED BALANCE SHEETS", a name in capitals or one that says
+statement, balance sheet, reconciliation, outlook, summary or highlights;
+`_names_statement`), makes it a table of its own. A line's caption with no
+figures in the first row is no such name: NVIDIA's releases break the
+reconciliation before "Diluted net income per share", and its free cash
+flow continues the page before. Cells extracted before parser 33 read
+neither this nor the two-year lead-in: run `make documents-extract` before
+the refresh.
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
@@ -2379,7 +2441,7 @@ model-only, 63 in production, 0 and 2 wrong; company wrong facts fell
 
 Every proposal then passes the checks in
 [proposals.py](filings/kpis/proposals.py), all deterministic: the number is
-printed in the sentence (the value kept is the sentence's own number and
+printed in the sentence ("0%" counts, a bare 0 does not; the value kept is the sentence's own number and
 scale, "97 billion", since the model is unreliable about scale), the
 sentence matches the KPI's `quote_pattern`, a result's period had ended at
 publication and guidance's had not, and an anchor's result (revenue,
@@ -2395,7 +2457,14 @@ shares a word with the KPI's label is the KPI's own (Microsoft's search
 and news advertising ex-TAC growth), and so are words the KPI's own
 pattern matches right before its mention: "Walmart Connect advertising
 sales grew 26%" is one mention of advertising, not a "Connect" part
-(`_joined` in [clauses.py](filings/kpis/clauses.py)). A figure its own clause calls the
+(`_joined` in [clauses.py](filings/kpis/clauses.py)). A heading or
+paragraph label over the sentence is read without the KPI's own mentions,
+where a mention is made of the label's or the company's words or of words
+the pattern matches alone: Meta's 10-Qs label the paragraph "ARPP" over
+its worldwide ARPP, which is no part, while "Walmart U.S. comparable
+sales" still names Walmart U.S. and "AI networking revenue", which
+Broadcom's AI revenue pattern matches whole, still names networking
+(`_without_mentions`). A figure its own clause calls the
 prior guidance, outlook or range ("higher than the prior guidance range of
 $17.50 to $17.75") is an earlier issue, recorded with the document that
 issued it, and is dropped. So is a six-month rate, result or guidance,

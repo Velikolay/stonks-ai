@@ -132,6 +132,10 @@ printed AS (
     WHERE f.column_kind = 'period'
       AND f.value IS NOT NULL
       AND length(f.row_label) BETWEEN 3 AND 120
+      -- A tagged fact on a dimension (``concept [axis=member]``) is a note's
+      -- detail, read by a mapping that names its member: hundreds a filing,
+      -- which would push the tables' labels off this list.
+      AND f.row_label !~ '^[A-Za-z][A-Za-z0-9-]*:[^ \[]+ \['
       AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
     GROUP BY f.company_id, f.row_label, f.document_id
 ),

@@ -999,10 +999,10 @@ def part_of_kpi(
     # Meta's 10-Qs label the paragraph "ARPP" over "worldwide ARPP was
     # $8.36", and a heading "Walmart U.S. comparable sales" still names
     # Walmart U.S.
-    word = _heading_part(_without_mentions(where.heading, spec), words)
+    word = _heading_part(_without_mentions(where.heading, spec, words), words)
     if word:
         return f'a part of the KPI: under the heading "{where.heading}"'
-    if _names_segment(_without_mentions(where.label, spec), words):
+    if _names_segment(_without_mentions(where.label, spec, words), words):
         return f'a part of the KPI: in the paragraph labelled "{where.label}"'
     segment = _SEGMENT_BULLET.match(where.carry) if where.parent else None
     if segment and _heading_part(segment.group(1), words):
@@ -1010,12 +1010,24 @@ def part_of_kpi(
     return None
 
 
-def _without_mentions(text: str, spec: llm.KpiSpec) -> str:
-    """``text`` with the KPI's own mentions taken out, by its pattern."""
+def _without_mentions(text: str, spec: llm.KpiSpec, allowed: frozenset[str]) -> str:
+    """``text`` with the KPI's own mentions taken out, by its pattern.
+
+    Only a mention made of the KPI's own words goes: each word is one of the
+    label's or the company's, or one the pattern matches alone ("ARPP"). A
+    pattern with a gap reaches past them, and the words in the gap name the
+    part: Broadcom's ``\bAI\b[^.;]{0,40}revenue`` matches the heading "AI
+    networking revenue", which is still networking's.
+    """
     if not text or not spec.pattern:
         return text
     for start, end in reversed(spec.spans(text)):
-        text = f"{text[:start]} {text[end:]}"
+        if all(
+            not bare or bare in allowed or bare in NEUTRAL or spec.matches(word)
+            for word in text[start:end].split()
+            for bare in [_bare(word.strip("()[]“”\"'"))]
+        ):
+            text = f"{text[:start]} {text[end:]}"
     return " ".join(text.split())
 
 
@@ -2238,6 +2250,8 @@ def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional
     words = proposal.quote[start:end].split()
     if not words or words[0].lower().strip(".,") in _LINKING:
         return None
+    printed = " ".join(words[:6])
+    # Matched as the label's noun, quoted as printed.
     noun = " ".join(_SAME_NOUN.get(w.lower().strip(".,;:"), w) for w in words[:6])
     first = re.sub(r"[^a-z]", "", noun.split()[0].lower())
     if (
@@ -2249,7 +2263,7 @@ def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional
         # "650 million monthly active users" for Gemini App Monthly Active
         # Users: the label's own noun.
         return None
-    return f'counts "{noun}"'
+    return f'counts "{printed}"'
 
 
 def stems(text: str) -> set[str]:

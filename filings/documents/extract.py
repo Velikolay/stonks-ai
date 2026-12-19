@@ -14,10 +14,10 @@ from typing import Any, Optional
 from filings.core.ids import positive_hash
 from filings.parsers.doc_tables import TableCell, document_cells
 
-from . import xbrl_facts
+from . import xbrl_instance
 
 #: Content types whose tables the parser reads; ``json`` is a filing's
-#: tagged facts (xbrl_facts.py).
+#: tagged facts (xbrl_facts.py, xbrl_instance.py).
 TABULAR = ("html", "xlsx", "text", "json")
 
 #: The largest value ``numeric`` holds as the refresh reads it (Decimal(38, 10)).
@@ -39,7 +39,7 @@ def cell_rows(
     if content_type not in TABULAR:
         return []
     if content_type == "json":
-        found = xbrl_facts.cells(data)
+        found = xbrl_instance.cells(data)
     else:
         found = document_cells(data, content_type)
     rows = []

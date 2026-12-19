@@ -33,7 +33,7 @@ from dotenv import load_dotenv
 
 from filings.core import db
 from filings.core.schemas import DOCUMENT_CELLS
-from filings.documents import edgar, ir, mdna, split_mentions, xbrl_facts
+from filings.documents import edgar, ir, mdna, split_mentions, xbrl_facts, xbrl_instance
 from filings.documents.extract import TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
@@ -402,7 +402,18 @@ async def ingest_xbrl(
 ) -> int:
     """Each 10-Q and 10-K's tagged facts, from EDGAR's company facts."""
     own = await _periodic_filings(conn, company_id)
-    known = await _stored_accessions(conn, company_id, "xbrl")
+    # The company facts' own documents: a filing's instance (below) is
+    # another document of the same accession.
+    known = {
+        r["accession"]
+        for r in await conn.fetch(
+            "SELECT accession FROM docs.source_documents WHERE company_id = $1 "
+            "AND document_type = 'xbrl' AND accession IS NOT NULL "
+            "AND title IS DISTINCT FROM $2",
+            company_id,
+            xbrl_instance.TITLE,
+        )
+    }
     ciks = await _company_ciks(conn, company_id)
     listed = await asyncio.to_thread(lambda: list(xbrl_facts.discover(ciks, known)))
     stored = 0
@@ -425,6 +436,56 @@ async def ingest_xbrl(
             title="Tagged facts",
             fiscal_year=filing["fiscal_year"],
             fiscal_quarter=filing["fiscal_quarter"],
+        )
+    return stored
+
+
+async def ingest_xbrl_instances(
+    conn: asyncpg.Connection, company_id: int, store: BlobStore
+) -> int:
+    """Each 10-Q and 10-K's dimensioned facts, from its own XBRL instance."""
+    filings = await conn.fetch(
+        "SELECT f.number, f.form_type, f.filing_date, f.fiscal_year, f.fiscal_quarter, "
+        "e.number AS cik FROM core.filings f "
+        "JOIN core.filing_entities e ON e.id = f.filing_entity_id "
+        "WHERE f.company_id = $1 AND f.registry = 'SEC' AND NOT f.is_shell "
+        "AND f.number NOT IN (SELECT accession FROM docs.source_documents "
+        "  WHERE company_id = $1 AND document_type = 'xbrl' AND title = $2 "
+        "  AND accession IS NOT NULL) "
+        "ORDER BY f.filing_date",
+        company_id,
+        xbrl_instance.TITLE,
+    )
+    stored = 0
+    for f in filings:
+        try:
+            found = await asyncio.to_thread(
+                xbrl_instance.read,
+                int(f["cik"]),
+                f["number"],
+                f["form_type"],
+                f["filing_date"],
+            )
+        except Exception:  # noqa: BLE001 - one filing failing must not stop the run
+            logger.warning("XBRL instance of %s failed", f["number"], exc_info=True)
+            continue
+        if found is None:
+            continue
+        stored += await _insert_document(
+            conn,
+            store,
+            found.to_bytes(),
+            company_id=company_id,
+            source="edgar",
+            url=found.url,
+            document_type="xbrl",
+            content_type="json",
+            published_date=f["filing_date"],
+            accession=f["number"],
+            form_type=f["form_type"],
+            title=xbrl_instance.TITLE,
+            fiscal_year=f["fiscal_year"],
+            fiscal_quarter=f["fiscal_quarter"],
         )
     return stored
 
@@ -639,6 +700,7 @@ async def _ingest_company(
         summary["mdna"] = await ingest_mdna(conn, company_id, store)
     if "xbrl" in sources:
         summary["xbrl"] = await ingest_xbrl(conn, company_id, store)
+        summary["xbrl_instances"] = await ingest_xbrl_instances(conn, company_id, store)
     if fetcher is not None:
         summary["ir"] = await ingest_ir(conn, company_id, store, fetcher, ir_sources)
     return summary

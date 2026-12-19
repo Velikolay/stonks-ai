@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 COMPANY_FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 FORMS = ("10-Q", "10-K", "10-Q/A", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A")
 #: The API's units, as the table parser names them.
-_UNITS = {
+UNITS = {
     "USD": "currency",
     "USD/shares": "per_share",
     "shares": "count",
@@ -76,7 +76,7 @@ def by_filing(cik: int, payload: dict[str, Any]) -> list[FilingFacts]:
         for name, concept in concepts.items():
             label = concept.get("label") or name
             for unit, facts in (concept.get("units") or {}).items():
-                if unit not in _UNITS:
+                if unit not in UNITS:
                     continue
                 for f in facts:
                     form = str(f.get("form") or "")
@@ -142,13 +142,32 @@ def _header(fact: dict[str, Any]) -> str:
     return f"{_months(fact['start'], fact['end'])} months ended {end}"
 
 
+def row_label(fact: dict[str, Any]) -> str:
+    """The concept, and a dimensioned fact's axes and members after it in
+    order: ``us-gaap:RevenueRemainingPerformanceObligation
+    [srt:MajorCustomersAxis=amzn:AnthropicMember]``."""
+    dims = fact.get("dims")
+    if not dims:
+        return str(fact["concept"])
+    cut = ", ".join(f"{axis}={member}" for axis, member in sorted(dims.items()))
+    return f"{fact['concept']} [{cut}]"
+
+
 def cells(data: bytes) -> list[TableCell]:
-    """A stored filing's facts as table cells: one row per concept and unit.
+    """A stored filing's facts as table cells: one row per concept, cut and
+    unit.
 
     The row label is the concept's name (``us-gaap:...``), which a mapping
-    matches exactly; the table title is its taxonomy label.
+    matches exactly, and a dimensioned fact's cut after it (``row_label``);
+    the table title is its taxonomy label, where the company facts give one.
+    A filing's dimensioned facts (xbrl_instance.py) are stored in the same
+    format.
     """
-    payload = json.loads(data)
+    return cells_of(json.loads(data))
+
+
+def cells_of(payload: dict[str, Any]) -> list[TableCell]:
+    """``cells`` of a parsed payload."""
     rows: dict[tuple[str, str], int] = {}
     # A filing can list a fact twice (the same span and value under two
     # frames), or two values for spans that read alike; each distinct fact
@@ -156,7 +175,8 @@ def cells(data: bytes) -> list[TableCell]:
     seen: dict[tuple[str, str], list[tuple]] = {}
     out = []
     for fact in payload["facts"]:
-        key = (fact["concept"], fact["unit"])
+        label = row_label(fact)
+        key = (label, fact["unit"])
         row = rows.setdefault(key, len(rows))
         facts = seen.setdefault(key, [])
         identity = (fact.get("start"), fact["end"], fact["val"])
@@ -169,9 +189,9 @@ def cells(data: bytes) -> list[TableCell]:
         out.append(
             TableCell(
                 table_index=0,
-                table_title=fact["label"],
+                table_title=fact.get("label") or fact["concept"],
                 row_index=row,
-                row_label=fact["concept"],
+                row_label=label,
                 row_path="",
                 column_index=column,
                 column_header=header,
@@ -183,7 +203,7 @@ def cells(data: bytes) -> list[TableCell]:
                 fiscal_label=None,
                 raw_text=f"{value:,}",
                 value=value,
-                unit=_UNITS[fact["unit"]],
+                unit=UNITS[fact["unit"]],
                 currency="usd" if fact["unit"].startswith("USD") else None,
                 scale=Decimal(1),
                 footnote=None,

@@ -1103,3 +1103,91 @@ def test_a_span_line_in_the_label_cell_that_names_its_years_dates_each_column():
         (date(2011, 3, 31), 3),
     ]
     assert revenue[1].column_header == "Three Months Ended March 31 | 2011"
+
+
+SEGMENT_HIGHLIGHTS = """
+<p><b>Segment Information</b></p>
+<p>(in millions)</p>
+<table>
+<tr><td></td><td>Three Months Ended September 30,</td><td>Three Months Ended September 30,</td></tr>
+<tr><td></td><td>2025</td><td>2026</td></tr>
+<tr><td><b>AWS</b></td><td></td><td></td></tr>
+<tr><td>Net sales</td><td>$33,006</td><td>$45,984</td></tr>
+<tr><td>Operating income</td><td>11,434</td><td>16,500</td></tr>
+<tr><td><b>Segment Highlights:</b></td><td></td><td></td></tr>
+<tr><td>Y/Y net sales growth:</td><td></td><td></td></tr>
+<tr><td>North America</td><td>11%</td><td>9%</td></tr>
+<tr><td>International</td><td>14</td><td>12</td></tr>
+<tr><td>AWS</td><td>20</td><td>39</td></tr>
+<tr><td>Net sales mix:</td><td></td><td></td></tr>
+<tr><td>North America</td><td>59%</td><td>57%</td></tr>
+<tr><td>AWS</td><td>18</td><td>21</td></tr>
+</table>
+"""
+
+
+def test_bare_figures_under_a_blocks_first_percentage_are_percentages():
+    """Amazon prints "%" on the first row of its segment growth and mix."""
+    cells = _cells(SEGMENT_HIGHLIGHTS)
+    growth = [c for c in cells if "growth" in c.row_path.lower()]
+    assert {c.row_label for c in growth} == {"North America", "International", "AWS"}
+    assert all(c.unit == "percent" for c in growth)
+    mix = [c for c in cells if "mix" in c.row_path.lower()]
+    assert all(c.unit == "percent" for c in mix)
+    # The amounts above keep their dollars.
+    amounts = [c for c in cells if c.row_label in ("Net sales", "Operating income")]
+    assert amounts and all(c.unit == "currency" for c in amounts)
+
+
+def test_a_block_whose_first_figure_is_an_amount_keeps_its_units():
+    html = SEGMENT_HIGHLIGHTS.replace(
+        "<td>11%</td><td>9%</td>", "<td>$11</td><td>$9</td>"
+    )
+    growth = [c for c in _cells(html) if "growth" in c.row_path.lower()]
+    assert all(c.unit == "currency" for c in growth)
+
+
+def test_a_row_stating_its_own_money_is_no_rate_under_a_percentage():
+    html = SEGMENT_HIGHLIGHTS.replace(
+        "<td>AWS</td><td>20</td>", "<td>Charity (x €1,000)</td><td>620</td>"
+    )
+    rows = [c for c in _cells(html) if c.row_label.startswith("Charity")]
+    assert rows and all(c.unit != "percent" for c in rows)
+
+
+GROWTH_EXCLUDING_FX = """
+<table>
+<tr><td></td><td>Three Months Ended March 31,</td><td>Three Months Ended March 31,</td></tr>
+<tr><td></td><td>2011</td><td>2010</td></tr>
+<tr><td>Year-over-year percentage growth:</td><td></td><td></td></tr>
+<tr><td style="padding-left:9pt">Consolidated</td><td></td><td></td></tr>
+<tr><td style="padding-left:27pt">Total consolidated</td><td>38%</td><td>46%</td></tr>
+<tr><td>Year-over-year percentage growth:</td><td></td><td></td></tr>
+<tr><td style="padding-left:9pt">Excluding the effect of exchange rates</td><td></td><td></td></tr>
+<tr><td style="padding-left:9pt">International</td><td></td><td></td></tr>
+<tr><td style="padding-left:27pt">Total International</td><td>27%</td><td>37%</td></tr>
+<tr><td style="padding-left:9pt">Consolidated</td><td></td><td></td></tr>
+<tr><td style="padding-left:27pt">Total consolidated</td><td>36%</td><td>42%</td></tr>
+<tr><td>Consolidated net sales mix:</td><td></td><td></td></tr>
+<tr><td style="padding-left:27pt">Total consolidated</td><td>100%</td><td>100%</td></tr>
+</table>
+"""
+
+
+def test_a_basis_row_qualifies_the_sections_after_it():
+    """Amazon's 2010-2011 10-Qs print the basis as a row of its own beside
+    the sections it qualifies."""
+    paths = {
+        (c.row_label, c.value): c.row_path
+        for c in _cells(GROWTH_EXCLUDING_FX)
+        if c.column_index == 1
+    }
+    assert paths[("Total consolidated", 38)] == (
+        "Year-over-year percentage growth > Consolidated"
+    )
+    excluding = (
+        "Year-over-year percentage growth > Excluding the effect of exchange rates"
+    )
+    assert paths[("Total International", 27)] == f"{excluding} > International"
+    assert paths[("Total consolidated", 36)] == f"{excluding} > Consolidated"
+    assert paths[("Total consolidated", 100)] == "Consolidated net sales mix"

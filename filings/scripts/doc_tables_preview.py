@@ -21,9 +21,8 @@ from typing import Optional, cast
 from filings.parsers.doc_tables import (
     Grid,
     TableCell,
-    continued,
     document_grids,
-    grid_cells,
+    grid_cells_after,
 )
 
 
@@ -90,7 +89,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     for grid in document_grids(data, _content_type(args.source, data)):
         cells = None
         if not args.grids:
-            cells = continued(grid_cells(grid), previous)
+            cells = grid_cells_after(grid, previous)
             previous = cells or previous
         if args.table is None or grid.index == args.table:
             _print_grid(grid, cells)
