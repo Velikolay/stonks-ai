@@ -118,13 +118,30 @@ def _compile(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern, re.I)
 
 
+#: A row of trailing twelve months: "Free cash flow -- TTM", "Net income
+#: attributable to common stockholders – TTM (GAAP)".
+_TRAILING = re.compile(
+    r"\b(?:ttm|ltm)\b|trailing[\s-]+twelve|last\s+twelve\s+months", re.I
+)
+
+
 def matching_mappings(
     mappings: list[dict], row_label: str, path: str, document_type: str
 ) -> list[dict]:
-    """Every mapping a cell's row matches, in precedence order."""
+    """Every mapping a cell's row matches, in precedence order.
+
+    A row of trailing twelve months is read only by a mapping whose own
+    pattern names them (Amazon's free cash flow "-- TTM"): under a quarter's
+    column it is no quarter's figure, and Tesla's "Net income attributable
+    to common stockholders – TTM (GAAP)" had read as its quarterly net
+    income. An ``ignore`` row still takes it.
+    """
+    trailing = bool(_TRAILING.search(row_label))
     found = []
     for m in mappings:
         if not _compile(m["row_pattern"]).fullmatch(row_label.strip()):
+            continue
+        if trailing and m["kpi"] != IGNORE and not _TRAILING.search(m["row_pattern"]):
             continue
         if m["path_pattern"] and not _compile(m["path_pattern"]).search(path):
             continue

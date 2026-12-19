@@ -1700,7 +1700,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `16_chart_breaks.sql` | One period that looks wrong beside its neighbours: members covering a different share of the line than the periods around it, a member negative between positive periods, two members carrying the same values under two names, distinct members of one filing merged into one label |
 | `17_kpis.sql` | KPI quarters with no release, documents not extracted, unmapped row labels, mapped rows never placed in a period, gaps in quarterly, half-yearly and yearly KPI series, prints that disagree, anchors that do not tie to XBRL, flows whose quarters miss the year, one quarter off its neighbours, facts awaiting review, guidance with no result |
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
-| `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
+| `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -1875,7 +1875,13 @@ Alphabet, TSMC and ASML are commented out until the owner decides to use it.
 ("Three Months Ended September 30, 2026") or its fiscal label ("Q3'26",
 "FY2026"), against the company's fiscal calendar from `filings`. A stock KPI
 (memberships, backlog) is a balance at the period end whatever its column's
-span. A flow's missing quarter is its year to date less the quarters before;
+span. A row of trailing twelve months ("Free cash flow -- TTM", "Net income
+attributable to common stockholders – TTM (GAAP)") under a quarter's
+column is no quarter's figure: only a mapping whose own `row_pattern`
+names TTM reads it (`matching_mappings` in
+[normalized.py](filings/kpis/stages/normalized.py)), as Amazon's `_ttm`
+keys do, and Tesla's TTM rows no longer print as its quarterly net
+income. A flow's missing quarter is its year to date less the quarters before;
 a rate or average is never derived. A year-over-year change column ("Change
 from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
 `yoy`; only a mapping with `column_kind` `yoy` reads it, so a growth KPI
@@ -1932,7 +1938,35 @@ from a lead-in that ends in a colon ("... to the three months ended March
 31, 2023:"), and a lead-in that names two years a year apart ("changes in
 paid clicks and cost-per-click ... from 2021 to 2022:", Alphabet's 10-Ks
 from fiscal 2022) dates it the later fiscal year (`_LEAD_YEARS` in
-[cells.py](filings/parsers/doc_tables/cells.py)). A percentage printed as "—%" is zero, and so is a change
+[cells.py](filings/parsers/doc_tables/cells.py)). A table whose columns
+name no period, the measure in the column and the line in the row, takes
+the one period printed outside them: alone in its first cell ("Q4 2020",
+and "2020" over the year's table), alone on the line right above it ("Q4
+2025"), else in a title that names one quarter, one year, and no span or
+forecast ("Tesla Q3 2019 Vehicle Production & Deliveries", "... for First
+Quarter 2022"; `_table_period` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 34). A table with
+a range's end or a forecast among its columns is left alone, and so is
+one whose header prints a figure (Broadcom's fiscal 2009 "GAAP | Up 7% to
+10%", the next quarter's outlook) or names two columns alike (two "GAAP"
+columns are the figure and its change, where both print a row's
+figure); a change column takes no period.
+Tesla's production and deliveries releases print
+"Production | Deliveries" over its models' rows that way every quarter
+from Q2 2019, and none of their 302 cells had a period, so its production
+and deliveries by model stopped at the 2019 key metrics tables. A label
+cell that spans the header rows repeats on a spacer row between them,
+which does not end the header (parser 36): Visa's fiscal 2021 summaries
+print "(in millions ...)" beside "Three Months Ended June 30, 2021 | YoY
+Change" and, a spacer below, beside "GAAP | Non-GAAP", whose columns had
+read as "GAAP" alone. A row of headers in the body, with no label, that
+shares a heading with the header's last row renames that row for the rows
+below it (`_renames`): Palantir's financial summaries span "Third
+Quarter | Amount" over two columns and print "Amount | Margin" above
+operating income, whose margins had read as amounts. A title that names a quarter dates a table of
+another company's figures as well: S&P Global's 8-K of February 2022
+reprints IHS Markit's quarterly reconciliations, which S&P Global's
+mapping 1300379 ignores. A percentage printed as "—%" is zero, and so is a change
 printed "flat" (Walmart U.S.'s average ticket in Q1 FY2025).
 A block of rows under one heading that prints "%" on its first figure
 only is percentages throughout: a bare figure below it in the same column,
@@ -2041,6 +2075,39 @@ reconciliation before "Diluted net income per share", and its free cash
 flow continues the page before. Cells extracted before parser 33 read
 neither this nor the two-year lead-in: run `make documents-extract` before
 the refresh.
+
+**Slides.** EDGAR's copy of some decks and letters is one image per slide,
+each followed by the slide's text in 1pt white type, so the HTML holds no
+table: Tesla's quarterly updates from Q3 2019, ASML's, TSMC's and
+Walmart's decks. That text prints each table as one run of words, the
+headers and then every row's label and figures ("Q3-2023 Q4-2023 Q1-2024
+Q2-2024 Q3-2024 YoY Model 3/Y production 416,800 476,777 ..."), and
+[slides.py](filings/parsers/doc_tables/slides.py) reads it back into
+tables where nothing else can say which figure is whose: a header of three
+or more distinct periods in order, the change columns it names ("QoQ",
+"YoY"), and rows of one figure per period and at most one per change
+column. A row that prints more or fewer figures ends the table, since a
+blank cell, a guidance column or an "Amount | %" pair cannot be told apart
+in the text: TSMC's "3Q26 3Q26 2Q26 3Q25" and ASML's "2025 2026 2025 2026"
+repeat a period and are left to the model, as are charts, whose figures
+come before their periods. A heading in capitals run into the next row's
+label ("REVENUES Automotive sales") heads the rows under it, and a label
+that holds only a change figure ("Total GAAP gross margin 160 bp", where
+Tesla's Q3 2026 letter left the quarters out) is dropped. A footnote mark
+after a label ("(GAAP) (1) 2,128 409 ...") reads as a negative figure, so
+it is one where the row prints one figure more than its columns; Tesla's
+reconciliations had given each quarter the figure before it. A lone short
+figure after a row is the slide's page number only after a figure that
+cannot be its start: ASML's 2009 text sets "555" apart as "55 5", and that
+row is not read. The hidden text is
+read only where the document's own tables give no figures (TSMC's releases
+repeat theirs in it), and a block printed twice once (parser 36). Tesla's 19
+letters with such text give 11,274 cells, its operational summary among
+them (production, deliveries, storage, Supercharger and location counts,
+the lease fleet); its letters of 2021 to April 2023 print those figures in
+the image alone. TSMC's decks give its free cash flow for 26 quarters from
+2014, ASML's for 2014 to 2017. Cells extracted before parser 36 have none of these
+tables: run `make documents-extract` before the refresh.
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is

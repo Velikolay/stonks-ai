@@ -175,6 +175,11 @@ matched AS MATERIALIZED (
         FROM labels l
         WHERE (l.company_id = m.company_id OR m.company_id = 0)
           AND btrim(l.row_label) ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
+          -- A row of trailing twelve months is read only by a mapping whose
+          -- pattern names them, or an ignore row (matching_mappings in
+          -- filings/kpis/stages/normalized.py).
+          AND (m.kpi = 'ignore' OR l.row_label !~* '(\yttm\y|\yltm\y|trailing[[:space:]-]+twelve|last[[:space:]]+twelve[[:space:]]+months)'
+               OR m.id IN (SELECT id FROM config.kpi_mappings WHERE row_pattern ~* '(\yttm\y|\yltm\y|trailing[[:space:]-]+twelve|last[[:space:]]+twelve[[:space:]]+months)'))
         OFFSET 0
     ) l
 ),
@@ -324,6 +329,8 @@ matched AS MATERIALIZED (
         WHERE (l.company_id = m.company_id OR m.company_id = 0)
           AND l.column_kind = m.column_kind
           AND l.label ~* ('^(' || regexp_replace(m.row_pattern, '\\b', '\\y', 'g') || ')$')
+          AND (m.kpi = 'ignore' OR l.label !~* '(\yttm\y|\yltm\y|trailing[[:space:]-]+twelve|last[[:space:]]+twelve[[:space:]]+months)'
+               OR m.id IN (SELECT id FROM config.kpi_mappings WHERE row_pattern ~* '(\yttm\y|\yltm\y|trailing[[:space:]-]+twelve|last[[:space:]]+twelve[[:space:]]+months)'))
         OFFSET 0
     ) l
 ),

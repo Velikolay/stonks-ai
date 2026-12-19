@@ -25,7 +25,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 33
+PARSER_VERSION = 36
 
 
 @dataclass(frozen=True)
@@ -48,6 +48,9 @@ class Grid:
     #: Nothing but page furniture printed between this table and the one
     #: before it: a page number, a repeated scale or "(Unaudited)" line.
     follows: bool = False
+    #: The line right above the table when it is nothing but a period ("Q4
+    #: 2025", "2025"): the period of a table whose columns name none.
+    period_line: str = ""
 
 
 @dataclass(frozen=True)
@@ -120,6 +123,13 @@ def text_grids(data: str | bytes) -> list[Grid]:
     return _impl(data)
 
 
+def slide_grids(html: str | bytes, start: int = 0) -> list[Grid]:
+    """Every table of a slide deck's hidden text layer as a grid."""
+    from .slides import slide_grids as _impl
+
+    return _impl(html, start)
+
+
 def grid_cells(grid: Grid) -> list[TableCell]:
     """The numeric cells of one grid."""
     from .cells import grid_cells as _impl
@@ -186,7 +196,8 @@ def grid_cells_after(grid: Grid, previous: list[TableCell]) -> list[TableCell]:
 
 
 def document_grids(data: bytes, content_type: str) -> list[Grid]:
-    """Every table of a document: ``html``, ``xlsx`` or ``text``.
+    """Every table of a document: ``html``, ``xlsx`` or ``text``; in HTML
+    whose own tables give no figures, the tables of its slides' hidden text.
 
     A ``text`` exhibit with ``<table>`` markup is read as HTML; one without
     is read as a plain-text exhibit whose tables are aligned with spaces.
@@ -195,7 +206,13 @@ def document_grids(data: bytes, content_type: str) -> list[Grid]:
         return xlsx_grids(data)
     if content_type == "text" and b"<table" not in data.lower():
         return text_grids(data)
-    return html_grids(data)
+    grids = html_grids(data)
+    # A deck's slides, where its own tables give no figures: TSMC's releases
+    # print their tables and repeat them in a hidden layer.
+    slides = slide_grids(data, start=len(grids))
+    if not slides or any(grid_cells(g) for g in grids):
+        return grids
+    return grids + slides
 
 
 def document_cells(data: bytes, content_type: str) -> list[TableCell]:

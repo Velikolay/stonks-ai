@@ -21,7 +21,7 @@ import re
 from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
-from typing import Optional, cast
+from typing import Optional, Sequence, cast
 
 from . import Grid, TableCell
 from .headers import (
@@ -258,6 +258,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     title = _with_corner(grid.title, rows)
     day = ended_on(f"{grid.title} {grid.context}")
     quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
+    own_period = _table_period(grid, rows)
 
     out: list[TableCell] = []
     block: list[_Row] = []
@@ -289,7 +290,12 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     for i, row in enumerate(rows):
         if row.kind == "header":
             if not in_header:
-                block = []
+                renamed = (
+                    block[:-1]
+                    if block and _renames(row, set(block[-1].texts.values()))
+                    else []
+                )
+                block = renamed
             block.append(row)
             in_header = True
             columns = _columns(
@@ -297,6 +303,22 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             )
             if quarterly:
                 columns = _quarters(columns)
+            columns = _on_own_period(columns, own_period, _block_rows(rows, i))
+            continue
+        if (
+            in_header
+            and row.kind == "title"
+            and not row.texts
+            and row.label
+            and row.label == block[-1].label
+            and i + 1 < len(rows)
+            and rows[i + 1].kind == "header"
+        ):
+            # A label cell spanning the header rows repeats on the spacer
+            # between them, which does not end the header: Visa's fiscal 2021
+            # summaries print "(in millions ...)" beside "Three Months Ended
+            # June 30, 2021 | YoY Change", on a spacer, and beside "GAAP |
+            # Non-GAAP".
             continue
         if in_header:
             span_line = ""
@@ -678,6 +700,15 @@ def _with_corner(title: str, rows: list[_Row]) -> str:
     return f"{title} > {corner}" if title else corner
 
 
+def _renames(row: _Row, lead_texts: set[str]) -> bool:
+    """A row of headers in the body, with no label, that renames the last
+    row of the table's header: Palantir's financial summaries head
+    "Third Quarter | Amount" over revenue and "Amount | Margin" further
+    down, over operating income and its margin."""
+    texts = set(row.texts.values())
+    return not row.label and len(texts) >= 2 and bool(texts & lead_texts)
+
+
 def _classify(rows: list[_Row]) -> None:
     body_start = next(
         (k for k, r in enumerate(rows) if r.texts and not _is_header_like(r)),
@@ -693,6 +724,7 @@ def _classify(rows: list[_Row]) -> None:
     # reconciliation laid out across).
     in_header = False
     after_span = False
+    lead_texts = set(rows[last_header].texts.values()) if last_header >= 0 else set()
     for k, row in enumerate(rows):
         if not row.label and not row.texts:
             row.kind = "empty"
@@ -713,7 +745,11 @@ def _classify(rows: list[_Row]) -> None:
             continue
         elif _is_header_like(row):
             names_period = any(has_period_words(t) for t in row.texts.values())
-            row.kind = "header" if names_period or in_header or after_span else "empty"
+            row.kind = (
+                "header"
+                if names_period or in_header or after_span or _renames(row, lead_texts)
+                else "empty"
+            )
             in_header = row.kind == "header"
         else:
             row.kind = "body"
@@ -771,6 +807,116 @@ def ended_on(text: str) -> Optional[str]:
     date heading one column is left to that column."""
     match = _ENDED_ON.search(text)
     return match.group(1) if match else None
+
+
+#: Nothing but a fiscal period: "Q4 2025", "2025", "Third Quarter 2024".
+_PERIOD_ALONE = re.compile(
+    r"(?:Q[1-4]|[1-4]Q)\s*'?(?:19|20)?\d\d|(?:FY\s*)?(?:19|20)\d\d"
+    r"|(?:first|second|third|fourth)\s+quarter\s+(?:of\s+)?(?:fiscal\s+)?(?:19|20)\d\d",
+    re.I,
+)
+#: A title naming a span, a year's whole or a forecast: not one quarter's
+#: results.
+_NOT_ONE_QUARTER = re.compile(
+    r"\b(?:months|weeks|year[\s-]+to[\s-]+date|ytd|half|full[\s-]+year|annual"
+    r"|outlook|guidance|forecasts?|projected|projections?|estimated?|targets?)\b",
+    re.I,
+)
+#: A column header that is a range's end or a forecast: a table with one is
+#: never dated by its title.
+_FIGURE_IN_HEADER = re.compile(r"\d\s*%|[$€£¥]\s*\d")
+_RANGE_OR_FORECAST = re.compile(
+    r"\b(?:low|high|range|midpoint|outlook|guidance|forecast|projected|estimated?)\b",
+    re.I,
+)
+
+
+def is_period_alone(text: str) -> bool:
+    """Whether a line is nothing but a fiscal period ("Q4 2025", "2025")."""
+    return bool(_PERIOD_ALONE.fullmatch(text.strip()))
+
+
+def _table_period(grid: Grid, rows: list["_Row"]) -> Optional[Period]:
+    """The one period a table reports on, for columns that name none.
+
+    Tesla's production and deliveries releases head the columns
+    "Production | Deliveries | Subject to operating lease accounting" over
+    its models' rows and print the period only outside the columns: alone
+    in the table's first cell ("Q4 2020", "2020" over the year's table),
+    alone on the line above it ("Q4 2025"), or in the release's title
+    ("Tesla Q3 2019 Vehicle Production & Deliveries", "... for First
+    Quarter 2022"). A title is read only where it names one quarter, one
+    year, and no span or forecast.
+    """
+    head = next((r for r in rows if r.kind != "empty"), None)
+    if (
+        head is not None
+        and not any(t.strip() for t in head.texts.values())
+        and is_period_alone(head.label)
+    ):
+        return read_period(head.label)
+    if grid.period_line:
+        return read_period(grid.period_line)
+    title = grid.title or ""
+    period = read_period(title)
+    if (
+        (period.fiscal_label or "").startswith("Q")
+        and len(_YEAR_IN.findall(title)) == 1
+        and not _NOT_ONE_QUARTER.search(title)
+    ):
+        return period
+    return None
+
+
+def _block_rows(rows: list["_Row"], at: int) -> list["_Row"]:
+    """The rows of figures under the header row ``at``, to the next header."""
+    out: list["_Row"] = []
+    for row in rows[at + 1 :]:
+        if row.kind == "header":
+            if out:
+                break
+            continue
+        if row.kind == "body":
+            out.append(row)
+    return out
+
+
+def _on_own_period(
+    columns: dict[int, "_Column"],
+    period: Optional[Period],
+    rows: Sequence["_Row"] = (),
+) -> dict[int, "_Column"]:
+    """Columns that name no period, put on the table's own (``_table_period``).
+
+    Only where no column names a period and none is a range's end or a
+    forecast; a change column keeps no period.
+    """
+    if period is None or not columns:
+        return columns
+    if any(c.period.found for c in columns.values()):
+        return columns
+    if any(_RANGE_OR_FORECAST.search(c.header) for c in columns.values()):
+        return columns
+    if any(_FIGURE_IN_HEADER.search(c.header) for c in columns.values()):
+        # A header that prints a figure compares or forecasts: Broadcom's
+        # fiscal 2009 "GAAP | Up 7% to 10%" beside the quarter's results.
+        return columns
+    by_header: dict[str, list[int]] = {}
+    for j, column in columns.items():
+        by_header.setdefault(column.header, []).append(j)
+    twins = [js for js in by_header.values() if len(js) > 1]
+    if any(sum(j in row.texts for j in js) > 1 for js in twins for row in rows):
+        # Two columns under one name that both print a row's figure are not
+        # both the period's: one is a change or a margin the header rows
+        # did not name (Visa's "GAAP" twice, the amount and its change).
+        return columns
+    out = {}
+    for j, column in columns.items():
+        kind = column_kind(column.header, period)
+        out[j] = (
+            replace(column, kind=kind, period=period) if kind == "period" else column
+        )
+    return out
 
 
 def _dated(header: str, day: Optional[str]) -> str:

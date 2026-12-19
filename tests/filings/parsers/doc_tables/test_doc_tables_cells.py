@@ -1191,3 +1191,170 @@ def test_a_basis_row_qualifies_the_sections_after_it():
     assert paths[("Total International", 27)] == f"{excluding} > International"
     assert paths[("Total consolidated", 36)] == f"{excluding} > Consolidated"
     assert paths[("Total consolidated", 100)] == "Consolidated net sales mix"
+
+
+# A table whose columns name no period takes the one it reports on ----------
+
+DELIVERIES_TITLED = """
+<p style="font-weight:bold">Tesla Q3 2019 Vehicle Production &amp; Deliveries</p>
+<p>In the third quarter, we achieved record production of 96,155 vehicles.</p>
+<table>
+<tr><td></td><td>Production</td><td>Deliveries</td><td>Subject to lease accounting</td></tr>
+<tr><td>Model S/X</td><td>16,318</td><td>17,400</td><td>15%</td></tr>
+<tr><td>Model 3</td><td>79,837</td><td>79,600</td><td>8%</td></tr>
+<tr><td>Total</td><td>96,155</td><td>97,000</td><td></td></tr>
+</table>
+"""
+
+DELIVERIES_CORNERS = """
+<p style="font-weight:bold">Tesla Q4 2020 Vehicle Production &amp; Deliveries</p>
+<table>
+<tr><td>Q4 2020</td><td></td><td></td></tr>
+<tr><td></td><td>Production</td><td>Deliveries</td></tr>
+<tr><td>Total</td><td>179,757</td><td>180,570</td></tr>
+</table>
+<table>
+<tr><td>2020</td><td></td><td></td></tr>
+<tr><td></td><td>Production</td><td>Deliveries</td></tr>
+<tr><td>Total</td><td>509,737</td><td>499,550</td></tr>
+</table>
+"""
+
+DELIVERIES_LINES = """
+<p style="font-weight:bold">Tesla Fourth Quarter 2025 Production, Deliveries &amp; Deployments</p>
+<p>Q4 2025</p>
+<table>
+<tr><td></td><td>Production</td><td>Deliveries</td></tr>
+<tr><td>Total</td><td>434,358</td><td>418,227</td></tr>
+</table>
+<p>2025</p>
+<table>
+<tr><td></td><td>Production</td><td>Deliveries</td></tr>
+<tr><td>Total</td><td>1,654,667</td><td>1,636,129</td></tr>
+</table>
+"""
+
+
+def test_a_title_naming_one_quarter_dates_columns_that_name_none():
+    """Tesla's production and deliveries releases to 2024 name the quarter
+    in the title only."""
+    cells = _cells(DELIVERIES_TITLED)
+    total = _cell(cells, "Total", header="Deliveries")
+    assert (total.fiscal_label, total.period_months, total.column_kind) == (
+        "Q3 2019",
+        3,
+        "period",
+    )
+    assert _cell(cells, "Model 3", header="Production").fiscal_label == "Q3 2019"
+
+
+def test_a_period_alone_in_the_first_cell_or_the_line_above_dates_the_table():
+    """A fourth quarter's release prints the quarter's table and the year's
+    under one title, each headed by its own period."""
+    for html in (DELIVERIES_CORNERS, DELIVERIES_LINES):
+        cells = _cells(html)
+        quarter, year = [c for c in cells if c.column_header == "Production"]
+        assert quarter.fiscal_label.startswith("Q4 20")
+        assert year.fiscal_label.startswith("FY 20")
+        assert year.value > quarter.value
+
+
+def test_a_table_is_not_dated_by_a_forecast_title_or_two_years():
+    """An outlook's columns, a range's ends and a title over two years are
+    left unplaced, and a column that names its own period keeps it."""
+    outlook = """
+    <p style="font-weight:bold">Fourth Quarter 2024 Outlook</p>
+    <table>
+    <tr><td></td><td>Production</td><td>Deliveries</td></tr>
+    <tr><td>Total</td><td>500,000</td><td>510,000</td></tr>
+    </table>"""
+    ranged = """
+    <p style="font-weight:bold">Q4 2024 Results</p>
+    <table>
+    <tr><td></td><td>Low</td><td>High</td></tr>
+    <tr><td>Deliveries</td><td>500,000</td><td>510,000</td></tr>
+    </table>"""
+    two_years = """
+    <p style="font-weight:bold">Q4 2024 compared with Q4 2023</p>
+    <table>
+    <tr><td></td><td>Production</td><td>Deliveries</td></tr>
+    <tr><td>Total</td><td>500,000</td><td>510,000</td></tr>
+    </table>"""
+    for html in (outlook, ranged, two_years):
+        assert all(c.fiscal_label is None for c in _cells(html)), html
+    dated = """
+    <p style="font-weight:bold">Tesla Q3 2019 Vehicle Production &amp; Deliveries</p>
+    <table>
+    <tr><td></td><td>Q3 2019</td><td>Q3 2018</td></tr>
+    <tr><td>Deliveries</td><td>97,000</td><td>83,500</td></tr>
+    </table>"""
+    assert [c.fiscal_label for c in _cells(dated)] == ["Q3 2019", "Q3 2018"]
+
+
+def test_a_table_is_not_dated_by_its_title_where_a_header_prints_a_figure_or_repeats():
+    """A column headed by a figure forecasts or compares (Broadcom's "Up 7%
+    to 10%"), and two columns under one name are not both the quarter's."""
+    figure = """
+    <p style="font-weight:bold">Third Quarter Fiscal 2009 Non-GAAP Results</p>
+    <table>
+    <tr><td></td><td>GAAP</td><td>Non-GAAP</td></tr>
+    <tr><td></td><td>Up 7% to 10%</td><td>Up 7% to 10%</td></tr>
+    <tr><td>Operating Expenses</td><td>170</td><td>100</td></tr>
+    </table>"""
+    repeated = """
+    <p style="font-weight:bold">Q3 FISCAL 2021 SUMMARY</p>
+    <table>
+    <tr><td></td><td>GAAP</td><td>Non-GAAP</td><td>GAAP</td><td>Non-GAAP</td></tr>
+    <tr><td>Net revenues</td><td>$6,130</td><td>$6,130</td><td>27%</td><td>27%</td></tr>
+    </table>"""
+    for html in (figure, repeated):
+        assert all(c.fiscal_label is None for c in _cells(html)), html
+
+
+VISA_SUMMARY = """
+<table>
+<tr><td colspan="5">Q3 FISCAL 2021 INCOME STATEMENT SUMMARY</td></tr>
+<tr><td rowspan="3">(in millions, except percentages and per share data)</td>
+<td colspan="2">Three Months Ended June 30, 2021</td><td colspan="2">YoY Change</td></tr>
+<tr><td colspan="4"></td></tr>
+<tr><td>GAAP</td><td>Non-GAAP</td><td>GAAP</td><td>Non-GAAP</td></tr>
+<tr><td>Net revenues</td><td>$6,130</td><td>$6,130</td><td>27%</td><td>27%</td></tr>
+</table>
+"""
+
+
+def test_a_label_spanning_the_header_rows_does_not_split_the_header():
+    """Visa's fiscal 2021 summaries span the scale line over both header
+    rows and a spacer between them; the spacer repeats it and the header
+    goes on."""
+    cells = _cells(VISA_SUMMARY)
+    assert [(c.column_header, c.column_kind, c.value) for c in cells] == [
+        ("Three Months Ended June 30, 2021 | GAAP", "period", 6130),
+        ("Three Months Ended June 30, 2021 | Non-GAAP", "period", 6130),
+        ("YoY Change | GAAP", "change", 27),
+        ("YoY Change | Non-GAAP", "change", 27),
+    ]
+
+
+PALANTIR_SUMMARY = """
+<p style="font-weight:bold">Q3 2024 Financial Summary</p>
+<table>
+<tr><td>(Amounts in thousands)</td><td colspan="2">Third Quarter</td></tr>
+<tr><td>(Amounts in thousands)</td><td colspan="2">Amount</td></tr>
+<tr><td>Revenue</td><td>$725,516</td><td></td></tr>
+<tr><td></td><td>Amount</td><td>Margin</td></tr>
+<tr><td>Income from Operations</td><td>$113,140</td><td>16%</td></tr>
+</table>
+"""
+
+
+def test_a_header_row_in_the_body_renames_the_last_header_row():
+    """Palantir's summaries span "Amount" over two columns and head the
+    second "Margin" further down; the title dates both, and the amount and
+    its margin are told apart."""
+    cells = _cells(PALANTIR_SUMMARY)
+    assert [(c.row_label, c.column_header, c.fiscal_label, c.value) for c in cells] == [
+        ("Revenue", "Third Quarter | Amount", "Q3 2024", 725516),
+        ("Income from Operations", "Third Quarter | Amount", "Q3 2024", 113140),
+        ("Income from Operations", "Third Quarter | Margin", "Q3 2024", 16),
+    ]
