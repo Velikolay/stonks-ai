@@ -189,6 +189,87 @@ def _continues(before: str, line: str) -> bool:
 #: pass lost its spaces in the plain one.
 GLUED_WORDS = 1.05
 
+#: The characters of the Adobe Glyph List names a font may give a figure,
+#: a letter or a punctuation mark.
+_GLYPH_CHARACTERS = {
+    **{c: c for c in "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz"},
+    "zero": "0",
+    "one": "1",
+    "two": "2",
+    "three": "3",
+    "four": "4",
+    "five": "5",
+    "six": "6",
+    "seven": "7",
+    "eight": "8",
+    "nine": "9",
+    "percent": "%",
+    "dollar": "$",
+    "period": ".",
+    "comma": ",",
+    "colon": ":",
+    "semicolon": ";",
+    "hyphen": "-",
+    "endash": "\u2013",
+    "emdash": "\u2014",
+    "parenleft": "(",
+    "parenright": ")",
+    "bracketleft": "[",
+    "bracketright": "]",
+    "slash": "/",
+    "plus": "+",
+    "minus": "\u2212",
+    "equal": "=",
+    "ampersand": "&",
+    "numbersign": "#",
+    "asterisk": "*",
+    "exclam": "!",
+    "question": "?",
+    "quoteright": "\u2019",
+    "quoteleft": "\u2018",
+    "quotedblleft": "\u201c",
+    "quotedblright": "\u201d",
+    "quotesingle": "'",
+    "quotedbl": '"',
+    "bullet": "\u2022",
+    "space": " ",
+}
+_GLYPH_NAME = "(?:" + "|".join(sorted(_GLYPH_CHARACTERS, key=len, reverse=True)) + ")"
+#: A variant a font appends to a glyph's name: tabular, lining or old-style
+#: figures, small capitals, case forms, stylistic sets, numbered alternates.
+_GLYPH_VARIANT = (
+    r"\.(?:tf|tosf|lf|osf|tnum|pnum|lnum|onum|sc|smcp|c2sc|case|sups|subs|"
+    r"sinf|dnom|numr|ss\d\d|cv\d\d|alt\d?|\d{3})"
+)
+#: A glyph pypdf found no character for, printed as its name after a slash:
+#: a name with a variant ("2/zero.tf23", "/A.ss04djusted"), a ligature of
+#: names ("Palan/t_ir", "so/f_tware") or a code point ("/uni2197").
+_UNMAPPED_GLYPH = re.compile(
+    rf"/(?:(?P<name>{_GLYPH_NAME})(?P<variant>(?:{_GLYPH_VARIANT})+)"
+    rf"|(?P<ligature>[A-Za-z](?:_[A-Za-z])+)(?:{_GLYPH_VARIANT})*"
+    r"|uni(?P<code>[0-9A-F]{4}))"
+)
+
+
+def _glyph(match: re.Match[str]) -> str:
+    if match.group("code"):
+        return chr(int(match.group("code"), 16))
+    if match.group("ligature"):
+        return "".join(_GLYPH_CHARACTERS[n] for n in match.group("ligature").split("_"))
+    return _GLYPH_CHARACTERS[match.group("name")]
+
+
+def with_glyph_characters(text: str) -> str:
+    """``text`` with the glyphs pypdf printed by name read as characters.
+
+    A font that maps a glyph to no character leaves pypdf its name, so a
+    deck's figures came out as "$25/zero.tf" and "2/one.tf deals" ($250
+    million and 21 deals). A slash before
+    a plain word ("and/or", "N/A") is no glyph: only a name with a variant,
+    a ligature of names or a code point is read.
+    """
+    return _UNMAPPED_GLYPH.sub(_glyph, text)
+
 
 def _page_text(page: Any) -> str:
     """A PDF page's text, its words apart.
@@ -200,11 +281,13 @@ def _page_text(page: Any) -> str:
     but splits words of its own ("execu tive"), so it is used only for a
     page where it finds clearly more words than the plain pass.
     """
-    plain = collapse(page.extract_text() or "")
+    plain = collapse(with_glyph_characters(page.extract_text() or ""))
     if not plain:
         return plain
     try:
-        layout = collapse(page.extract_text(extraction_mode="layout") or "")
+        layout = collapse(
+            with_glyph_characters(page.extract_text(extraction_mode="layout") or "")
+        )
     except Exception:  # noqa: BLE001
         # The layout pass is newer and fails on pages the plain one reads.
         return plain

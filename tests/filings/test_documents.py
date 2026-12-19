@@ -513,6 +513,17 @@ def test_a_pdf_page_that_lost_its_spaces_is_read_by_layout():
     assert _page_text(_Page(plain, split)) == plain.strip()
 
 
+def test_a_glyph_pypdf_printed_by_name_is_read_as_its_character():
+    text = (
+        "Q3 2/zero.tf23: $25/zero.tf million, 2/one.tf deals, /A.ss04djusted "
+        "margin of 29/percent.tf at Palan/t_ir; growth /uni2197 and/or N/A"
+    )
+    assert _page_text(_Page(text, text)) == (
+        "Q3 2023: $250 million, 21 deals, Adjusted margin of 29% at Palantir; "
+        "growth \u2197 and/or N/A"
+    )
+
+
 def test_a_6k_body_described_only_as_its_form_is_read_for_results():
     filing = _filing("t", "2019-01-18", "", form="6-K")
     body = [IndexDocument("1", "6-K", "FORM 6-K", "d629087d6k.htm", 19000)]
