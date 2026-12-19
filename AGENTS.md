@@ -1799,8 +1799,29 @@ such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
 whose URL is the filing's index; a cell's row label is the concept
 (`us-gaap:RevenueRemainingPerformanceObligation`), which a mapping with
-`document_type` `xbrl` matches exactly. Revenue backlog comes from there for
-every filer that tags it.
+`document_type` `xbrl` matches exactly. It also stores each filing's
+dimensioned facts from its own XBRL instance (EDGAR's `_htm.xml` extract of
+an inline filing, else the filing's `.xml` instance;
+[xbrl_instance.py](filings/documents/xbrl_instance.py)), one more document
+per filing whose URL is the instance's, titled "Tagged facts by
+dimension". Such a fact's row label is the concept with its cut after it,
+axes in order (`us-gaap:RevenueRemainingPerformanceObligation
+[srt:MajorCustomersAxis=amzn:OpenAIGroupPBCMember]`), so a mapping that
+names the concept reads the undimensioned line only, one that names a
+member reads that member, and the quote names it. A typed timing axis
+whose date is the day after the fact's own (`...ExpectedTimingOf
+SatisfactionStartDateAxis=2026-10-01` on a September 30 balance), on an
+amount, is the whole amount and is dropped (a share due within a window,
+`...RemainingPerformanceObligationPercentage`, is tagged on the same date
+and keeps it), unless the instance tags that total itself,
+where the axis marks a part (Uber's obligations due within twelve months,
+52 million of 126 at March 31, 2019): Amazon's 10-Qs from the third
+quarter of 2020 tag their remaining performance obligations only that way,
+which the company facts leave out. The stored document holds every numeric
+fact of the instance as filed, and those rules apply when it is extracted
+(`dimensioned`), so a change to them needs `make documents-extract`, not a
+new download. Revenue backlog comes from there for every filer that tags
+it. `17`'s unmapped labels leave the dimensioned ones out.
 
 **Sources on IR sites.** `ir` reads the rows of
 `ir-sources.csv` (in each company's folder) by kind

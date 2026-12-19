@@ -94,3 +94,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 200195,2,revenue,united kingdom revenues( \(gaap\))?,,,Geographical,United Kingdom,,,,,,,
 200196,2,revenue,rest of the world revenues( \(gaap\))?,,,Geographical,Rest of the world,,,,,,,
 200197,2,ignore,(united states|united kingdom|rest of the world) revenues,> foreign exchange impact on revenues$,,,,,,,,,"The 2014-2015 MD&A FX table prints regional revenues at the prior year's rates (Rest of the world 8,195 for Q1 2015, 7,862 reported), not as reported",
+200198,2,cloud_backlog,us-gaap:RevenueRemainingPerformanceObligation \[us-gaap:StatementBusinessSegmentsAxis=goog:GoogleCloudMember\],,xbrl,,,,,,,,"Google Cloud's remaining performance obligations as the 10-Q revenue note tags them on the Cloud segment, from Q1 2026 (the filing's own instance)",
