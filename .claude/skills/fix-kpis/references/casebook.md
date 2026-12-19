@@ -61,6 +61,7 @@ until fixed.
 | Dollar KPIs of a few dozen | A "(As a percentage of net revenue)" column whose cells print no "%" read as dollars (Broadcom) | Fixed in the parser: the header marks the column percent |
 | A point-in-time ratio or a trailing-twelve-month figure has only year-end values | A `rate` needs a span; a reading at a date (SoFi's CET1 ratio) or a TTM figure at each quarter end (Walmart's ROI and ROA) has none | Define it `stock`: a reading at the period end, whose year is its fourth quarter. The prompt prints aggregation, so this re-asks that company's requests |
 | Moody's Q4 2018 operating margin 28.4% where the statements give 35.5% | Bureau van Dijk's stand-alone performance table after the 2017 acquisition, and the MIS and MA tables, read as the company by global mapping 38 | An ignore row for the stand-alone table (1600379), and the segment tables read onto their segments (1600371-1600378); a table titled for a segment or an acquired business is not the company |
+| Alphabet's Q3 2013 non-GAAP operating margin 27.3% (open) | Global mapping 87 reads every column of a table titled non-GAAP, and the 'Google \| GAAP' column won over 'Consolidated \| Non-GAAP' (29.2%) | Not fixed: a `column_pattern` on 87 that leaves out columns ending in GAAP or Segment, which only Alphabet's table reaches |
 
 ## Sources not stored
 
