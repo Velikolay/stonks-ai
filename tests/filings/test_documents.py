@@ -535,6 +535,28 @@ def test_a_6k_body_described_only_as_its_form_is_read_for_results():
     assert edgar.reads_like_results(statements + "Three months ended,") == "supplement"
     assert edgar.reads_like_results("ASML reports Q2 as guided") == "release"
     assert edgar.reads_like_results("AGENDA for the Annual General Meeting") is None
+    # A fourth quarter's title names the year beside it (ASML's 6-Ks of
+    # January 2004, 2008, 2011, 2013 and 2015), and a half year's too.
+    for title in (
+        "ASML announces 2012 Fourth Quarter and Full Year Results in line",
+        "today announces 2007 fourth quarter and 2007 full year results",
+        "today publishes its 2014 fourth-quarter and full-year results.",
+        "ASML Announces 2003 Fourth Quarter and Annual Results",
+        "ASML ANNOUNCES SECOND-HALF AND ANNUAL RESULTS FOR 2002",
+        '"2003 Q4 and Annual Results" Slide 1',
+    ):
+        assert edgar.reads_like_results(title) == "release", title
+    # A text exhibit prints the statement's heading and columns on two lines.
+    assert (
+        edgar.reads_like_results(
+            "ASML - Summary Consolidated Statements of Operations(1)\n"
+            "                 Three months ended December 31,"
+        )
+        == "supplement"
+    )
+    footnoted = "ASML — Summary U.S. GAAP Consolidated Statements of Operations1 "
+    assert edgar.reads_like_results(footnoted + "Three months ended,") == "supplement"
+    assert edgar.reads_like_results("ASML Discloses Results of its AGM") is None
     # The cover's own words do not count.
     assert edgar.reads_like_results("third quarter results " + cover + "AGM") is None
     # A described exhibit is classified from its description, as before.
