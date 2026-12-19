@@ -76,3 +76,10 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 1600431,16,non_gaap_operating_margin,adjusted operating margin( \(non-gaap\))?( \(\d\))?,,release,Business Segment,Moody's Analytics,,,,,,,\|\s*(ma|moody.s analytics)\s*(\||$)
 1600432,16,ignore,.*,,release,,,,,,,,The segment table's Eliminations column,\|\s*eliminations\s*(\||$)
 1600433,16,ignore,.*,,release,,,,,,,,"Every other line of the segment table's MIS and MA columns (expenses, depreciation, restructuring): a segment's, never the company's",\|\s*(mis|ma|moody.s investors service|moody.s analytics)\s*(\||$)
+1600434,16,operating_margin,operating margin guidance,,release,,,,,,,,"The releases' outlook tables (2016 on) print each guidance as a row named for it under 'Projected for the Year Ended December 31, 2026', a forecast column: GAAP and adjusted operating margin, operating cash flow, capital expenditures, free cash flow, GAAP and adjusted diluted EPS",
+1600435,16,non_gaap_operating_margin,adjusted operating margin guidance,,release,,,,,,,,,
+1600436,16,operating_cash_flow,(operating cash flow|net cash flows (provided by|from) operating activities) guidance,,release,,,,,,,,,
+1600437,16,capital_expenditures,less: capital expenditures( \(\d\))?|capital expenditures( guidance)?,outlook|guidance|free cash flow,release,,,,,,,,"Capital expenditures in the outlook's free cash flow reconciliation ('Less: Capital expenditures | Approximately $450 million'); the cash flow statement's results line is 'Capital additions'",
+1600438,16,free_cash_flow,free cash flow guidance,,release,,,,,,,,,
+1600439,16,eps_diluted,diluted eps guidance( - gaap)?|diluted eps attributable to moody.s common shareholders - gaap guidance,,release,,,,,,,,,
+1600440,16,non_gaap_eps_diluted,adjusted diluted eps guidance|diluted eps guidance - non-gaap|diluted eps attributable to moody.s common shareholders - non-gaap guidance,,release,,,,,,,,,
