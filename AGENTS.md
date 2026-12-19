@@ -1666,10 +1666,14 @@ timeline and `/kpis/guidance`). For each KPI, axis and timeline it lists
 the members with results that the card leaves out, two drawn members on
 one color in one period, and a member whose color differs between the
 quarterly and yearly timelines. A card draws at most eight members at
-once (`MAX_SERIES`, the palette): a member left out where more report at
-once is a cut wider than the palette (Alphabet's 2019-2020 revenue lines,
-SoFi's products), and a finding; one left out with colors to spare, a
-shared color or a moved color is a page bug and fails the run. The page
+once (`MAX_SERIES`, the palette), counted as the page counts them: a
+member's results and guidance on both timelines, since one color holds
+on both, a half on the quarter it closes. A member left out where every
+color holds a drawn member with a figure in one of its periods is a cut
+wider than the palette (Alphabet's 2019-2020 revenue lines, SoFi's
+products), and a finding; one left out with a color to spare, a shared
+color or a moved color is a page bug and fails the run, as does a KPI
+request that failed. The page
 had kept the first eight members by name across all history, so
 Microsoft's revenue by segment drew two quarters of its current segments
 and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
