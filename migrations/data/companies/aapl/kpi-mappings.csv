@@ -23,3 +23,7 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 100398,1,revenue,retail,,supplement,Geographical,Retail,1000000,,,,,"The data sheet's Retail segment revenue, in millions; fills FY2003 to FY2008 before the statements' segments",\brev
 100399,1,revenue,other segments,,supplement,Geographical,Other Segments,1000000,,,,,"The data sheet's revenue of Other Segments (Asia Pacific and FileMaker), in millions, FY2003 to Q4 FY2009",\brev
 100400,1,revenue,greater china,,supplement,Geographical,Greater China,1000000,,,,,"The data sheet's Greater China revenue, in millions, from FY2013",\brev
+100401,1,operating_expenses,total operating expenses,^operating expenses >,release,,,,,,,,"The releases' income statements of FY2003 to FY2008 put the total under the Operating expenses section, which the global row's top-level path leaves out",
+100402,1,operating_margin,operating margin percentage,,release,,,,,,,,"The FY2005-FY2006 releases' non-GAAP reconciliation prints the operating margin as reported, then the adjustments and the non-GAAP margin",as reported
+100403,1,non_gaap_operating_margin,operating margin percentage,,release,,,,,,,,"The FY2005-FY2006 releases' non-GAAP reconciliation: the margin under ""(a) Non-GAAP""",non-gaap$
+100404,1,employees,headcount,,mdna,,,1,,,,,"The FY2013-FY2014 10-Q and 10-K MD&A print headcount at the period end and a year before, in a table in millions",
