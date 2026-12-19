@@ -303,8 +303,13 @@ def _hits(
 
     sign = -1 if value < 0 else 1
     for start, end, number, printed_scale in number_spans(quote):
-        if number == 0 or _DECADE.match(quote, end):
+        if _DECADE.match(quote, end):
             # "Annual operating margin: Mid-60s": a decade, not 60.
+            continue
+        if number == 0 and not (percent and printed_scale is _PERCENT):
+            # A bare 0 is no figure; "0%" is one: Alphabet's effective tax
+            # rate "was 11% and 0% ... for the quarters ended December 31,
+            # 2018 and 2019".
             continue
         if in_period_name(quote, start, end):
             # "Q1 gross margin ... will decrease roughly 1 point": the 1 of

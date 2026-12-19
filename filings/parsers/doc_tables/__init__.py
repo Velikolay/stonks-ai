@@ -25,7 +25,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 28
+PARSER_VERSION = 30
 
 
 @dataclass(frozen=True)
@@ -45,6 +45,9 @@ class Grid:
     numbers: Optional[list[list[Optional[Decimal]]]] = None
     #: Indent level of each row's label cell, where the source shows it.
     indents: list[int] = field(default_factory=list)
+    #: Nothing but page furniture printed between this table and the one
+    #: before it: a page number, a repeated scale or "(Unaudited)" line.
+    follows: bool = False
 
 
 @dataclass(frozen=True)
@@ -124,7 +127,9 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     return _impl(grid)
 
 
-def continued(cells: list[TableCell], previous: list[TableCell]) -> list[TableCell]:
+def continued(
+    cells: list[TableCell], previous: list[TableCell], follows: bool = False
+) -> list[TableCell]:
     """``cells`` with the column headers of the table they continue.
 
     A statement that runs over a page break is filed as two tables, and the
@@ -132,19 +137,33 @@ def continued(cells: list[TableCell], previous: list[TableCell]) -> list[TableCe
     cash flow sits on its second page). A table with no header at all, under
     the same title as the table before it and using only that table's
     columns, takes each column's header, kind and period from it.
+
+    So does one that ``follows`` the table before it, with nothing but a page
+    number and the page's repeated scale line between them, whatever title
+    it was given: Meta's 2012-2017 releases name their reconciliation in its
+    own first row, and its second page took the heading over the section
+    above, so its free cash flow and non-GAAP tax rate had no period. Such a
+    table uses every column of the one it continues, which has headers to
+    give, and takes its title too: an outlook printed right after the
+    reconciliation (NVIDIA's "Q2 FY2021 Outlook", two columns under five)
+    is a table of its own.
     """
     if not cells or not previous or any(c.column_header for c in cells):
-        return cells
-    if cells[0].table_title != previous[0].table_title:
         return cells
     heads: dict[int, TableCell] = {}
     for cell in previous:
         heads.setdefault(cell.column_index, cell)
-    if not {c.column_index for c in cells} <= set(heads):
+    columns = {c.column_index for c in cells}
+    if cells[0].table_title != previous[0].table_title and not (
+        follows and columns == set(heads) and any(c.column_header for c in previous)
+    ):
+        return cells
+    if not columns <= set(heads):
         return cells
     return [
         replace(
             cell,
+            table_title=previous[0].table_title,
             column_header=heads[cell.column_index].column_header,
             column_kind=heads[cell.column_index].column_kind,
             period_end=heads[cell.column_index].period_end,
@@ -173,7 +192,14 @@ def document_cells(data: bytes, content_type: str) -> list[TableCell]:
     out: list[TableCell] = []
     previous: list[TableCell] = []
     for grid in document_grids(data, content_type):
-        cells = continued(grid_cells(grid), previous)
+        # A table follows only the one right before it, not one further up
+        # past a table of text.
+        follows = (
+            grid.follows
+            and bool(previous)
+            and previous[0].table_index == grid.index - 1
+        )
+        cells = continued(grid_cells(grid), previous, follows)
         if cells:
             previous = cells
         out.extend(cells)

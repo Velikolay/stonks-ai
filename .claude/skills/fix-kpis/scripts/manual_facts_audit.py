@@ -38,6 +38,7 @@ from filings.kpis import llm
 from filings.kpis.proposals import candidates, covered_kpis, in_years, reported_period
 from filings.kpis.segments import company_segments
 from filings.scripts.kpi_propose import (
+    PROSE_TYPES,
     calendar_of,
     names_of,
     series_of,
@@ -236,6 +237,12 @@ async def main() -> None:
                     )
             if outcome is None:
                 outcome = "shown"
+            if doc["document_type"] not in PROSE_TYPES:
+                # A default kpi-propose run never reads this document: only
+                # one with TYPES= naming its type finds the fact.
+                detail = "; ".join(
+                    filter(None, [detail, f"TYPES={doc['document_type']} only"])
+                )
             results.append(
                 dict(
                     company_id=cid,

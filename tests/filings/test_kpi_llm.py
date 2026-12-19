@@ -2561,3 +2561,12 @@ def test_a_segment_named_for_markets_keeps_its_heading():
     assert llm.segment_heading(text, "• Revenue grew 7%", segments) == (
         "Market Intelligence: Business highlights"
     )
+
+
+def test_a_zero_percent_is_a_figure_and_a_bare_zero_is_not():
+    quote = (
+        "Our effective tax rate ... was 11% and 0% (reflective of discrete items) "
+        "for the quarters ended December 31, 2018 and 2019, respectively."
+    )
+    assert value_in_units(Decimal(0), "units", quote, percent=True) == Decimal(0)
+    assert value_in_units(Decimal(0), "units", "We had 0 stores in 2019.") is None

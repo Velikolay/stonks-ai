@@ -479,7 +479,7 @@ HEADING_WORDS = frozenset(
     company consolidated quarterly annual statements statement data platform
     capital return returns allocation cash flow flows balance sheet liquidity
     dividend dividends share shares repurchase repurchases buyback buybacks
-    shareholder shareholders stockholder stockholders
+    shareholder shareholders stockholder stockholders letter letters
     """.split()
 )
 
@@ -995,15 +995,28 @@ def part_of_kpi(
     why = _part_in_sentence(proposal, spec, words, lines)
     if why:
         return why
-    word = _heading_part(where.heading, words)
+    # A heading or label is judged without its mention of the KPI itself:
+    # Meta's 10-Qs label the paragraph "ARPP" over "worldwide ARPP was
+    # $8.36", and a heading "Walmart U.S. comparable sales" still names
+    # Walmart U.S.
+    word = _heading_part(_without_mentions(where.heading, spec), words)
     if word:
         return f'a part of the KPI: under the heading "{where.heading}"'
-    if _names_segment(where.label, words):
+    if _names_segment(_without_mentions(where.label, spec), words):
         return f'a part of the KPI: in the paragraph labelled "{where.label}"'
     segment = _SEGMENT_BULLET.match(where.carry) if where.parent else None
     if segment and _heading_part(segment.group(1), words):
         return f'a part of the KPI: in the "{segment.group(0)}" bullet'
     return None
+
+
+def _without_mentions(text: str, spec: llm.KpiSpec) -> str:
+    """``text`` with the KPI's own mentions taken out, by its pattern."""
+    if not text or not spec.pattern:
+        return text
+    for start, end in reversed(spec.spans(text)):
+        text = f"{text[:start]} {text[end:]}"
+    return " ".join(text.split())
 
 
 def _part_in_sentence(
@@ -2202,6 +2215,11 @@ _LINKING = frozenset(
 )
 
 
+#: A noun prose uses for the thing a KPI's label counts: Tesla's 2013-2015
+#: letters say "6,587 cars" of its Vehicle Production.
+_SAME_NOUN = {"car": "vehicle", "cars": "vehicles"}
+
+
 def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     """Why a count counts something other than the KPI, or None.
 
@@ -2220,8 +2238,8 @@ def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional
     words = proposal.quote[start:end].split()
     if not words or words[0].lower().strip(".,") in _LINKING:
         return None
-    noun = " ".join(words[:6])
-    first = re.sub(r"[^a-z]", "", words[0].lower())
+    noun = " ".join(_SAME_NOUN.get(w.lower().strip(".,;:"), w) for w in words[:6])
+    first = re.sub(r"[^a-z]", "", noun.split()[0].lower())
     if (
         spec.matches(noun)
         or stems(noun) & stems(spec.label)

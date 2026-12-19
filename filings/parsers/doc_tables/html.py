@@ -148,6 +148,7 @@ def html_grids(html: str | bytes) -> list[Grid]:
                 title=title,
                 context=context,
                 indents=indents,
+                follows=previous is not None and all(map(_is_furniture, since)),
             )
         )
         since = []
@@ -190,6 +191,21 @@ def _box_lines(table: _Element, rows: list[list[str]]) -> list[str]:
 #: title, not a statement's period line under its name.
 _COMPARISON = re.compile(r"\bcompared (?:with|to)\b", re.I)
 _CONTENTS = re.compile(r"^table of contents$", re.I)
+
+
+def _is_furniture(block: str) -> bool:
+    """A line a page repeats, which names no table: a page number, a scale or
+    "(Unaudited)" line, "Table of Contents"."""
+    core = _TRAILING_MARK.sub("", block).strip()
+    return (
+        not core
+        or _PAREN_LINE.match(core) is not None
+        or _NOT_TITLE.match(core) is not None
+        or _CONTENTS.match(core) is not None
+        or re.fullmatch(r"[-–—\s]*\d{1,3}[-–—\s]*", core) is not None
+    )
+
+
 _PERIOD_LINE = re.compile(
     r"^(?:(?:for|as of|as at)\b|(?:three|six|nine|twelve)\s+months\b)", re.I
 )
