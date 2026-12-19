@@ -1124,6 +1124,29 @@ _PLAIN_CHANGE = re.compile(
 )
 
 
+#: A change column that names the year it is from: "% Change in NT$ from
+#: 2023".
+_FROM_YEAR = re.compile(r"\bfrom\s+(?:FY\s?)?((?:19|20)\d\d)\s*$", re.I)
+
+
+def _year_before(columns: dict[int, _Column], j: int, year: int) -> Optional[Period]:
+    """The year ``year`` as the nearest period column before column ``j``
+    prints it, or None where that column is another period."""
+    for k in sorted((k for k in columns if k < j), reverse=True):
+        c = columns[k]
+        if c.kind in ("change", "yoy"):
+            continue
+        if c.kind != "period":
+            return None
+        p = c.period
+        if p.months not in (None, 12):
+            return None
+        if p.period_end is not None:
+            return p if p.period_end.year == year else None
+        return p if p.fiscal_label == f"FY {year}" else None
+    return None
+
+
 def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
     """A plain change column beside the two years it compares is ``yoy``.
 
@@ -1138,6 +1161,22 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
     out = dict(columns)
     for j, column in columns.items():
         if column.kind != "change":
+            continue
+        base = next(
+            (
+                m
+                for s in column.header.split("|")
+                if (m := _FROM_YEAR.search(s.strip()))
+            ),
+            None,
+        )
+        if base:
+            # A change that names the year it is from ("% Change in NT$ from
+            # 2023", TSMC's 20-F) is the change to the year after it, where
+            # the nearest period column before it is that year.
+            late = _year_before(columns, j, int(base.group(1)) + 1)
+            if late is not None:
+                out[j] = replace(column, kind="yoy", period=late)
             continue
         *group, own = [s.strip() for s in column.header.split("|")]
         # A basis in parentheses after it is the change's own: "% Change

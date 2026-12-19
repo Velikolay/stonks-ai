@@ -1358,3 +1358,38 @@ def test_a_header_row_in_the_body_renames_the_last_header_row():
         ("Income from Operations", "Third Quarter | Amount", "Q3 2024", 113140),
         ("Income from Operations", "Third Quarter | Margin", "Q3 2024", 16),
     ]
+
+
+def test_a_change_from_a_named_year_is_the_change_to_the_year_after_it():
+    # TSMC's 20-F: "% Change in NT$ from 2023" after the 2024 columns (NT$
+    # and the US$ translation) is 2024's growth over 2023.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="10">For the year ended December 31,</td></tr>
+        <tr><td></td><td>2023</td><td></td><td>% Change in NT$ from 2022</td>
+            <td></td><td colspan="3">2024</td><td></td>
+            <td>% Change in NT$ from 2023</td></tr>
+        <tr><td>Net revenue</td><td>2,161,736</td><td></td><td>(4.5)%</td>
+            <td></td><td>2,894,308</td><td></td><td>88,268</td><td></td>
+            <td>33.9%</td></tr>
+        </table>"""
+    )
+    late = _cell(cells, "Net revenue", header="from 2023")
+    assert late.column_kind == "yoy"
+    assert (late.period_end, late.period_months, late.fiscal_label) == (
+        date(2024, 12, 31),
+        12,
+        None,
+    )
+    assert late.value == Decimal("33.9")
+    early = _cell(cells, "Net revenue", header="from 2022")
+    assert (early.column_kind, early.period_end) == ("yoy", date(2023, 12, 31))
+    # A change from a year whose next year no column before it prints stays
+    # a change.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2022</td><td>% Change from 2020</td></tr>
+        <tr><td>Net revenue</td><td>2,263,891</td><td>70.0%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Net revenue", column=2).column_kind == "change"
