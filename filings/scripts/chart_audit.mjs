@@ -47,6 +47,20 @@
 // Last it lists the axes that do not add up: every key line and charted axis
 // whose periods with members do not all draw exactly, the work list of a
 // company review.
+//
+// It also runs the KPI page's own groupTimelines (kpi-model.ts) on the
+// responses that page fetches (/kpis/ quarterly, half_yearly and yearly,
+// /kpis/guidance) and lists, per KPI, axis and timeline:
+//
+//   left out          a member with results that the card does not draw;
+//                     with no more than MAX_SERIES members reporting at
+//                     once it is a page bug, beyond that the cut is wider
+//                     than the palette
+//   shared color      two drawn members on one color slot in one period
+//   moved color       a member on another color on the other timeline
+//
+// A page bug (the first with colors to spare, the other two) fails the run.
+// KPI rows are kept in the JSONL with "kind": "kpi".
 
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -96,6 +110,26 @@ if (unresolved) {
 writeFileSync(join(work, "types.ts"), "export {};\n");
 writeFileSync(join(work, "dimension-stack.ts"), stackSource);
 const { resolveDimensionStack } = await import(join(work, "dimension-stack.ts"));
+
+// The KPI page's model: its one runtime import is the fiscal-period helpers,
+// copied beside it; its service imports are types only.
+const kpiSource = readFileSync(join(uiDir, "src/components/kpis/kpi-model.ts"), "utf8")
+  .replace(/from "@\/lib\/fiscal-period";/, 'from "./fiscal-period.ts";')
+  .replace(/^import type (\{[^}]*\}|\w+) from "@\/lib\/services\/[^"]*";/gm, 'import type $1 from "./types.ts";');
+const fiscalSource = readFileSync(join(uiDir, "src/lib/fiscal-period.ts"), "utf8");
+for (const [file, source] of [["components/kpis/kpi-model.ts", kpiSource], ["lib/fiscal-period.ts", fiscalSource]]) {
+  const left = source.match(/^import [^;]*from "@\/[^"]*";/m);
+  if (left) {
+    console.error(
+      `chart-audit: ${uiDir}/src/${file} has an import this script does not rewrite: ` +
+        `${left[0]}\nUpdate the rewrite above it.`
+    );
+    process.exit(2);
+  }
+}
+writeFileSync(join(work, "fiscal-period.ts"), fiscalSource);
+writeFileSync(join(work, "kpi-model.ts"), kpiSource);
+const { groupTimelines, MAX_SERIES } = await import(join(work, "kpi-model.ts"));
 
 // A 404 for one axis of a line means it has no members there; for a
 // company's labels (missingOk false) it means the ticker is unknown.
@@ -237,6 +271,89 @@ function breaks(periods, label) {
   return found;
 }
 
+// KPI page: what each card's cut draws, from the page's own groupTimelines
+// on the responses the page fetches. One row per KPI, axis and timeline,
+// with the members that report results there and those the cut leaves out
+// (more than MAX_SERIES at once, or any other reason the model drops one),
+// two drawn members on one color slot in one period, and a member whose
+// slot differs between the timelines.
+async function auditKpis(id, ticker) {
+  const fetchKpis = granularity => get("/kpis/", { ticker, granularity });
+  const [quarterly, halfYearly, yearly, guidance] = await Promise.all([
+    fetchKpis("quarterly"),
+    fetchKpis("half_yearly").catch(() => []),
+    fetchKpis("yearly"),
+    get("/kpis/guidance", { ticker }).catch(() => []),
+  ]);
+  // The page draws halves on the quarterly timeline (loadQuarterly).
+  const key = s => `${s.kpi}|${s.axis}|${s.member}`;
+  const halves = new Map(halfYearly.map(s => [key(s), s]));
+  const merged = quarterly.map(s => {
+    const h = halves.get(key(s));
+    if (!h) return s;
+    halves.delete(key(s));
+    return { ...s, values: [...s.values, ...h.values] };
+  });
+  const all = { quarterly: [...merged, ...halves.values()], yearly };
+  const groups = groupTimelines(all, { guidance });
+  const out = [];
+  const slotOf = new Map();
+  for (const granularity of ["quarterly", "yearly"]) {
+    for (const group of groups[granularity]) {
+      for (const view of group.views) {
+        if (view.id === "total") continue;
+        // Members with results in the API, and the periods each reports.
+        const reported = new Map();
+        for (const s of all[granularity]) {
+          if (s.kpi !== group.kpi || s.axis !== view.id || !s.member || !s.values.length) continue;
+          const periods = reported.get(s.member) ?? new Set();
+          for (const v of s.values) periods.add(`${v.fiscal_year}:${v.fiscal_quarter ?? ""}:${v.fiscal_half ?? ""}`);
+          reported.set(s.member, periods);
+        }
+        const drawn = new Set(view.series.map(s => s.name));
+        const at = new Map();
+        for (const periods of reported.values()) for (const p of periods) at.set(p, (at.get(p) ?? 0) + 1);
+        const leftOut = [...reported]
+          .filter(([member]) => !drawn.has(member))
+          .map(([member, periods]) => {
+            const years = [...periods].map(p => Number(p.split(":")[0]));
+            return { member, periods: periods.size, from: Math.min(...years), to: Math.max(...years) };
+          });
+        const clashes = [];
+        for (let i = 0; i < view.series.length; i++)
+          for (let j = i + 1; j < view.series.length; j++) {
+            const [a, b] = [view.series[i], view.series[j]];
+            if (a.slot !== b.slot) continue;
+            const shared = [...a.values.keys()].filter(o => b.values.has(o));
+            if (shared.length) clashes.push({ members: [a.name, b.name], slot: a.slot, periods: shared.length });
+          }
+        for (const s of view.series) {
+          const k = `${group.kpi}|${view.id}|${s.name}`;
+          slotOf.set(k, { ...(slotOf.get(k) ?? {}), [granularity]: s.slot });
+        }
+        out.push({
+          kind: "kpi",
+          company_id: id,
+          ticker,
+          granularity,
+          kpi: group.kpi,
+          axis: view.id,
+          members: reported.size,
+          drawn: drawn.size,
+          at_once: Math.max(0, ...at.values()),
+          left_out: leftOut,
+          clashes,
+        });
+      }
+    }
+  }
+  const moved = [...slotOf]
+    .filter(([, s]) => s.quarterly !== undefined && s.yearly !== undefined && s.quarterly !== s.yearly)
+    .map(([k, s]) => ({ kpi: k.split("|")[0], axis: k.split("|")[1], member: k.split("|").slice(2).join("|"), ...s }));
+  for (const row of out) row.slot_moves = moved.filter(m => m.kpi === row.kpi && m.axis === row.axis);
+  return out;
+}
+
 const tickers = [];
 const seen = new Set();
 const pinned = new Set();
@@ -284,6 +401,15 @@ const jobs = args.report ? [] : tickers.flatMap(([id, ticker]) =>
     }
   })
 );
+if (!args.report)
+  for (const [id, ticker] of tickers)
+    jobs.push(async () => {
+      try {
+        rows.push(...(await auditKpis(id, ticker)));
+      } catch (error) {
+        rows.push({ kind: "kpi", company_id: id, ticker, error: String(error) });
+      }
+    });
 let next = 0;
 await Promise.all(Array.from({ length: 6 }, async () => { while (next < jobs.length) await jobs[next++](); }));
 if (!args.report) writeFileSync(out, rows.map(r => JSON.stringify(r)).join("\n") + "\n");
@@ -374,12 +500,43 @@ for (const { r, withMembers, bad } of gaps) {
   );
 }
 
+// KPI page: cuts that leave a member with results out, members of one cut
+// on one color in the same period, and members whose color changes between
+// the timelines. Each is a page bug or a cut wider than the palette.
+const kpiCuts = rows.filter(r => r.kind === "kpi" && !r.error);
+const leaving = kpiCuts.filter(r => r.left_out.length);
+const order = (a, b) => a.company_id - b.company_id || a.kpi.localeCompare(b.kpi) || a.axis.localeCompare(b.axis) || a.granularity.localeCompare(b.granularity);
+console.log(`\nKPI cuts that leave members out: ${leaving.length} of ${kpiCuts.length} kpi/axis/granularity cuts (drawn / members, most at once)`);
+for (const r of leaving.sort(order)) {
+  const names = r.left_out.map(m => `${m.member} ${m.from}${m.to !== m.from ? "-" + m.to : ""} (${m.periods})`);
+  console.log(
+    `${String(r.company_id).padStart(2)} ${r.ticker.padEnd(6)} ${r.granularity.padEnd(9)} ${r.kpi} | ${r.axis} | ` +
+      `${r.drawn}/${r.members}, ${r.at_once} at once${r.at_once <= MAX_SERIES ? " (page bug: colors to spare)" : ""} | ${names.slice(0, 4).join("; ")}${names.length > 4 ? ` (+${names.length - 4})` : ""}`
+  );
+}
+const clashing = kpiCuts.filter(r => r.clashes.length).sort(order);
+console.log(`\nKPI cuts with two members on one color in a period: ${clashing.length}`);
+for (const r of clashing)
+  for (const c of r.clashes)
+    console.log(`${String(r.company_id).padStart(2)} ${r.ticker.padEnd(6)} ${r.granularity.padEnd(9)} ${r.kpi} | ${r.axis} | slot ${c.slot}: ${c.members.join(" and ")} (${c.periods} periods)`);
+const moves = kpiCuts.filter(r => r.granularity === "quarterly").flatMap(r => r.slot_moves.map(m => ({ ...m, ticker: r.ticker, company_id: r.company_id })));
+console.log(`\nKPI members whose color differs between the timelines: ${moves.length}`);
+for (const m of moves)
+  console.log(`${String(m.company_id).padStart(2)} ${m.ticker.padEnd(6)} ${m.kpi} | ${m.axis} | ${m.member}: quarterly ${m.quarterly}, yearly ${m.yearly}`);
+// The page's own bugs fail the run; a cut wider than the palette is a
+// finding about the data, listed above and not a failure.
+const pageBugs = leaving.filter(r => r.at_once <= MAX_SERIES).length + clashing.length + moves.length;
+if (pageBugs) {
+  console.error(`\nchart-audit: ${pageBugs} KPI page bugs (left out with colors to spare, shared colors, colors that move)`);
+  process.exitCode = 1;
+}
+
 // Errors fail the run: a company whose labels or one of whose axes could
 // not be read would otherwise read as clean.
 const errors = rows.filter(r => r.error);
 if (errors.length) {
   console.error(`\n${errors.length} errors:`);
   for (const r of errors.slice(0, 20))
-    console.error(`${r.ticker} ${r.granularity} ${r.label ?? ""} ${r.axis ?? ""}: ${r.error}`);
+    console.error(`${r.ticker} ${r.kind === "kpi" ? "KPIs" : r.granularity} ${r.label ?? ""} ${r.axis ?? ""}: ${r.error}`);
   process.exitCode = 1;
 }
