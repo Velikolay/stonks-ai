@@ -132,3 +132,82 @@ def test_a_hidden_cell_prints_nothing_and_keeps_its_column():
     </table>"""
     revenue = [c for c in _cells(html) if c.row_label == "Revenue"]
     assert [c.column_header for c in revenue] == ["2025", "2024"]
+
+
+_SEGMENTS = """<p>Q4 2006 Unaudited Summary Data</p>
+<table>
+<tr><td></td><td>Q3'06 Actual</td><td>Q4'06 Actual</td><td>Year/Year Change</td></tr>
+<tr><td>Operating Segments</td><td>CPU Units K</td><td>CPU Units K</td>
+    <td>CPU Units</td></tr>
+<tr><td>Americas</td><td>642</td><td>781</td><td>23%</td></tr>
+</table>
+<p>Q4 2006 Unaudited Summary Data</p>
+"""
+
+
+def test_a_table_repeating_the_headers_before_without_periods_takes_them():
+    """Apple's fiscal 2004-2008 data sheets print the products as a table
+    of their own under the same title, headed "Units K" without the
+    quarters the segments' table prints over the same columns."""
+    html = (
+        _SEGMENTS
+        + """<table>
+    <tr><td></td><td></td><td></td><td>Year/Year Change</td></tr>
+    <tr><td></td><td>Units K</td><td>Units K</td><td>Units</td></tr>
+    <tr><td>iPod</td><td>8,111</td><td>8,729</td><td>35%</td></tr>
+    </table>"""
+    )
+    ipod = [c for c in _cells(html) if c.row_label == "iPod"]
+    assert [(c.column_header, c.column_kind, c.fiscal_label) for c in ipod] == [
+        ("Q3'06 Actual | Units K", "period", "Q3 2006"),
+        ("Q4'06 Actual | Units K", "period", "Q4 2006"),
+        ("Year/Year Change | Units", ipod[2].column_kind, None),
+    ]
+
+
+def test_a_table_with_other_headers_keeps_its_own():
+    """A header word the table before does not print over that column
+    ("Margin") makes the table another one."""
+    html = (
+        _SEGMENTS
+        + """<table>
+    <tr><td></td><td></td><td></td><td>Year/Year Change</td></tr>
+    <tr><td></td><td>Margin K</td><td>Units K</td><td>Units</td></tr>
+    <tr><td>iPod</td><td>8,111</td><td>8,729</td><td>35%</td></tr>
+    </table>"""
+    )
+    ipod = [c for c in _cells(html) if c.row_label == "iPod"]
+    assert [c.fiscal_label for c in ipod] == [None, None, None]
+
+
+def test_a_table_of_one_period_or_of_dates_keeps_its_own_headers():
+    """A single column under the scale line, whose rows name their own
+    years, and columns headed by a date without its year, take nothing
+    from the table before."""
+    before = """<p>Dividends and Share Repurchase</p>
+    <table>
+    <tr><td></td><td>Year Ended December 31, 2024</td><td>Year Ended December 31, 2023</td></tr>
+    <tr><td></td><td>(in millions)</td><td>(in millions)</td></tr>
+    <tr><td>Dividends paid</td><td>2,448</td><td>2,158</td></tr>
+    </table>
+    <p>Dividends and Share Repurchase</p>
+    """
+    one = (
+        before
+        + """<table>
+    <tr><td></td><td>(in millions)</td></tr>
+    <tr><td>Remaining authorization at December 31, 2023</td><td>15,188</td></tr>
+    </table>"""
+    )
+    assert [
+        c.fiscal_label for c in _cells(one) if c.row_label.startswith("Remaining")
+    ] == [None]
+    dates = (
+        before
+        + """<table>
+    <tr><td></td><td>December 31,</td><td>December 31,</td></tr>
+    <tr><td>Backlog</td><td>7,314</td><td>7,959</td></tr>
+    </table>"""
+    )
+    backlog = [c for c in _cells(dates) if c.row_label == "Backlog"]
+    assert [c.period_end for c in backlog] == [None, None]
