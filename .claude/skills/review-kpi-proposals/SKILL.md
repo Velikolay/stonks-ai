@@ -131,7 +131,10 @@ quoted in a result. One decision by hand goes through `POST
 /admin/kpi-review/decide?ticker=<T>` with `{"ids": [...], "status":
 "rejected", "reason": "part"}`; the reasons are the error names `kpi-eval`
 prints (`part`, `other basis`, `period`, `second value`, `another kpi`,
-`kind`, `sign`, `not a fact`), so counted they say what to fix next.
+`kind`, `sign`, `not a fact`), so counted they say what to fix next, and
+`member` for the right figure on the wrong member of its axis (a segment
+name a later presentation reuses), which `19` counts as met where another
+member of the axis holds the slot.
 
 A figure is a floor, not a value, when the sentence says "over", "more
 than" or "crossed" (Netflix's "crossed the 325M paid memberships
@@ -169,7 +172,9 @@ prompt; the agent reads the file.
 >
 > Reject, with the reason in brackets, when the figure is:
 > a segment's, region's or product's figure filed as the company's, or a
-> part inside a segment filed as the segment's [part]; on another basis than
+> part inside a segment filed as the segment's [part]; another segment's
+> figure filed on a segment of the same name, from another presentation
+> [member]; on another basis than
 > the key (adjusted under a GAAP key, constant currency under a reported
 > growth key, or the reverse) [other basis]; another KPI's figure [another
 > kpi]; for another period, including a prior-year comparative given the
