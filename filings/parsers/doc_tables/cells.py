@@ -785,6 +785,15 @@ def is_span_line(label: str) -> bool:
     )
 
 
+_YEARS_NAMED = re.compile(r",?\s*(?:and\s+|&\s*)?\b(?:19|20)\d\d\b")
+
+
+def _without_years(label: str) -> str:
+    """A span line without the years it names: "Three Months Ended March 31,
+    2012 and 2011" is "Three Months Ended March 31"."""
+    return _YEARS_NAMED.sub("", label).strip(" ,")
+
+
 def _spans_from_labels(
     block: list[_Row], texts: list[dict[int, str]], first: int
 ) -> list[dict[int, str]]:
@@ -798,7 +807,25 @@ def _spans_from_labels(
     for row, row_texts in zip(block, out):
         match = _SPAN.search(row.label or "")
         filled = [k for k in row_texts if k >= first]
-        if not match or not filled or first in row_texts:
+        if not match or not filled:
+            continue
+        if is_span_line(row.label) and all(
+            is_year(row_texts[k])
+            or _PLAIN_CHANGE.fullmatch(split_footnote(row_texts[k])[0])
+            for k in filled
+        ):
+            # A whole span line in the label cell beside bare years heads
+            # them: Microsoft's fiscal 2004 10-Qs print "Three Months Ended
+            # Sept. 30 | 2002 | 2003" under "Revenue" and "Operating
+            # Income/(Loss)", whose years had no span and were never placed.
+            # A label that names its years too ("Three Months Ended March
+            # 31, 2012 and 2011") gives the span and day alone, as a span
+            # line above the table does: each column keeps its own year.
+            span = _without_years(row.label)
+            for k in filled:
+                row_texts[k] = f"{span} | {row_texts[k]}"
+            continue
+        if first in row_texts:
             continue
         for j in range(first, min(filled)):
             row_texts[j] = match.group(0)

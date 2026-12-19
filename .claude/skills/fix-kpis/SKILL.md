@@ -163,10 +163,17 @@ names a company or a KPI. Each reads:
   with `_growth` after it, and `organic_` before it on the
   constant-currency basis, so a change column ("% Change") on the line
   (the line's KPI's words, else the key's) is the growth KPI's print, its
-  basis read from the column header; the words must name the whole label
-  but for "Total" and the like, so "Cost of revenue" is no revenue
-  growth, and a table named for a segment is that segment's. Name a new
-  growth KPI that way and its change columns are looked for;
+  basis read from the column header (constant currency is the
+  `organic_` key's, adjusted or non-GAAP the `non_gaap_` twin's); the
+  words must name the whole label but for "Total" and the like, so "Cost
+  of revenue" is no revenue growth; a company's change must agree with
+  the growth its line's own figures give, where the line holds both
+  years, so a segment's or another basis' column is no company growth; a
+  table named for a member is that member's, and a growth KPI is split
+  only by reporting segments (members another statement line's KPI
+  carries, as segments carry operating income, or the growth KPI already
+  holds). Name a new growth KPI that way and its change columns are
+  looked for;
 - the company's segments as its KPI tables carry them, the members any
   KPI holds, so a segment reached by one KPI is looked for in every
   table and split; a segment's series is measured against the quarters

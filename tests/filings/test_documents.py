@@ -734,17 +734,17 @@ def test_a_rejected_6k_is_remembered_per_rule_version(tmp_path, monkeypatch):
     from filings.scripts import documents
 
     store = BlobStore(tmp_path)
-    assert documents._rejected_6ks(store, 19) == set()
-    documents._remember_rejected_6k(store, 19, "0001193125-19-018950")
-    documents._remember_rejected_6k(store, 19, "0001193125-19-019669")
-    assert documents._rejected_6ks(store, 19) == {
+    assert documents._rejected(store, 19, "6k") == set()
+    documents._remember_rejected(store, 19, "6k", "0001193125-19-018950")
+    documents._remember_rejected(store, 19, "6k", "0001193125-19-019669")
+    assert documents._rejected(store, 19, "6k") == {
         "0001193125-19-018950",
         "0001193125-19-019669",
     }
-    assert documents._rejected_6ks(store, 20) == set()
+    assert documents._rejected(store, 20, "6k") == set()
     # A new results rule reads them all again.
     monkeypatch.setattr(edgar, "RESULTS_TEXT_VERSION", edgar.RESULTS_TEXT_VERSION + 1)
-    assert documents._rejected_6ks(store, 19) == set()
+    assert documents._rejected(store, 19, "6k") == set()
 
 
 def test_discover_reads_each_kind_of_source():
@@ -827,3 +827,188 @@ def test_a_cache_busting_folder_is_not_part_of_an_ir_documents_url():
     assert ir.stored_url(old).startswith("https://stock.walmart.com/_assets/walmart/")
     plain = "https://investors.example.com/files/q3-2026-letter.pdf"
     assert ir.stored_url(plain) == plain
+
+
+def test_a_10q_older_than_the_first_xbrl_filing_is_placed_by_its_calendar():
+    # Microsoft's fiscal year ends June 30 and is named by the year it ends
+    # in; its first XBRL filing is the 10-Q of October 2009.
+    from filings.fiscal_periods import FiscalCalendar
+    from filings.scripts.documents import _before_xbrl
+
+    calendar = FiscalCalendar(
+        tuple(date(year, 6, 30) for year in range(2004, 2011)), offset=0
+    )
+    first = date(2009, 10, 23)
+
+    def doc(form: str, filed: date, report: date | None) -> mdna.FilingDocument:
+        return mdna.FilingDocument(1, "a", form, filed, "q.htm", report)
+
+    assert _before_xbrl(
+        doc("10-Q", date(2005, 10, 27), date(2005, 9, 30)), first, calendar
+    ) == (2006, 1)
+    assert _before_xbrl(
+        doc("10-Q", date(2006, 4, 27), date(2006, 3, 31)), first, calendar
+    ) == (2006, 3)
+    assert _before_xbrl(
+        doc("10-K", date(2006, 8, 25), date(2006, 6, 30)), first, calendar
+    ) == (2006, 4)
+    # A filing after the first XBRL one is another entity's or a shell's.
+    assert (
+        _before_xbrl(
+            doc("10-Q", date(2010, 1, 28), date(2009, 12, 31)), first, calendar
+        )
+        is None
+    )
+    # No period to place it by, a 10-Q on a year end, an amendment.
+    assert _before_xbrl(doc("10-Q", date(2005, 10, 27), None), first, calendar) is None
+    assert (
+        _before_xbrl(doc("10-Q", date(2006, 8, 25), date(2006, 6, 30)), first, calendar)
+        is None
+    )
+    assert (
+        _before_xbrl(
+            doc("10-Q/A", date(2005, 11, 1), date(2005, 9, 30)), first, calendar
+        )
+        is None
+    )
+    assert (
+        _before_xbrl(doc("10-Q", date(2005, 10, 27), date(2005, 9, 30)), None, calendar)
+        is None
+    )
+
+
+def test_a_10q_before_a_moved_year_end_is_not_placed():
+    # A December calendar shifted back from the first XBRL year end, for a
+    # filer whose year ended in September until 2005: its June 2005 10-Q is
+    # its third quarter, not the second the calendar gives it.
+    from filings.fiscal_periods import FiscalCalendar
+    from filings.scripts.documents import _before_xbrl
+
+    calendar = FiscalCalendar(
+        tuple(date(year, 12, 31) for year in range(2006, 2011)), offset=0
+    )
+    first = date(2009, 4, 30)
+    june = mdna.FilingDocument(
+        1, "a", "10-Q", date(2005, 8, 9), "q.htm", date(2005, 6, 30)
+    )
+    annual_ends = [date(2004, 9, 30), date(2005, 9, 30), date(2006, 12, 31)]
+    assert _before_xbrl(june, first, calendar, annual_ends) is None
+    # The 10-Qs after the change close on the December 10-K and are placed.
+    march = mdna.FilingDocument(
+        1, "b", "10-Q", date(2006, 5, 9), "q.htm", date(2006, 3, 31)
+    )
+    assert _before_xbrl(march, first, calendar, annual_ends) == (2006, 1)
+    # With no later annual report listed, the calendar alone places it.
+    assert _before_xbrl(march, first, calendar, []) == (2006, 1)
+
+
+class _Filings:
+    """A fake connection answering ``ingest_mdna``'s first-filing query from
+    ``core.filings`` rows as ``(filing_date, is_shell)``."""
+
+    def __init__(self, rows: list[tuple[date, bool]]):
+        self.rows = rows
+
+    async def fetchval(self, sql: str, *args):
+        rows = [d for d, shell in self.rows if not shell or "NOT is_shell" not in sql]
+        return min(rows) if rows else None
+
+
+def _fake_mdna_run(monkeypatch, tmp_path, rows, listed, section):
+    import asyncio
+
+    from filings.documents.store import BlobStore
+    from filings.fiscal_periods import FiscalCalendar
+    from filings.scripts import documents
+
+    downloads: list[str] = []
+    stored: list[tuple[str, int, int]] = []
+
+    async def none(*args, **kwargs):
+        return {}
+
+    async def nothing(*args, **kwargs):
+        return set()
+
+    async def ciks(*args):
+        return [1]
+
+    async def calendar(*args):
+        return FiscalCalendar(
+            tuple(date(year, 12, 31) for year in range(2019, 2026)), offset=0
+        )
+
+    async def insert(conn, store, data, **kwargs):
+        stored.append(
+            (kwargs["accession"], kwargs["fiscal_year"], kwargs["fiscal_quarter"])
+        )
+        return True
+
+    monkeypatch.setattr(documents, "_periodic_filings", none)
+    monkeypatch.setattr(documents, "_stored_accessions", nothing)
+    monkeypatch.setattr(documents, "_stored_references", none)
+    monkeypatch.setattr(documents, "_company_ciks", ciks)
+    monkeypatch.setattr(documents, "_calendar", calendar)
+    monkeypatch.setattr(documents, "_insert_document", insert)
+    monkeypatch.setattr(mdna, "discover", lambda ciks, known: iter(listed))
+    monkeypatch.setattr(edgar, "download", lambda url: downloads.append(url) or b"x")
+    monkeypatch.setattr(mdna, "section_html", lambda data, form: section)
+    store = BlobStore(tmp_path)
+
+    def run():
+        downloads.clear()
+        stored.clear()
+        asyncio.run(documents.ingest_mdna(_Filings(rows), 21, store))  # type: ignore[arg-type]
+        return list(downloads), list(stored)
+
+    return run
+
+
+def test_a_shells_filings_are_not_stored_as_the_companys_mdna(monkeypatch, tmp_path):
+    # SoFi's CIK carries the SPAC's 10-Qs and 10-K as shell filings before
+    # its own first 10-Q of August 2021: the trust account, not SoFi.
+    rows = [
+        (date(2020, 11, 23), True),
+        (date(2021, 3, 17), True),
+        (date(2021, 5, 24), True),
+        (date(2021, 8, 16), False),
+    ]
+    listed = [
+        mdna.FilingDocument(
+            1, "shell-q3", "10-Q", date(2020, 11, 23), "q.htm", date(2020, 9, 30)
+        ),
+        mdna.FilingDocument(
+            1, "shell-k", "10-K", date(2021, 3, 17), "k.htm", date(2020, 12, 31)
+        ),
+    ]
+    run = _fake_mdna_run(monkeypatch, tmp_path, rows, listed, b"<html></html>")
+    assert run() == ([], [])
+
+
+def test_a_filing_before_xbrl_with_no_mdna_is_not_downloaded_again(
+    monkeypatch, tmp_path
+):
+    rows = [(date(2021, 8, 16), False)]
+    listed = [
+        mdna.FilingDocument(
+            1, "old-q", "10-Q", date(2020, 11, 9), "q.htm", date(2020, 9, 30)
+        )
+    ]
+    run = _fake_mdna_run(monkeypatch, tmp_path, rows, listed, None)
+    downloads, stored = run()
+    assert len(downloads) == 1 and stored == []
+    assert run() == ([], [])
+    # A new section rule reads it again.
+    monkeypatch.setattr(mdna, "SECTION_VERSION", mdna.SECTION_VERSION + 1)
+    assert len(run()[0]) == 1
+
+
+def test_a_filing_before_xbrl_is_stored_in_its_quarter(monkeypatch, tmp_path):
+    rows = [(date(2021, 8, 16), False)]
+    listed = [
+        mdna.FilingDocument(
+            1, "old-q", "10-Q", date(2020, 11, 9), "q.htm", date(2020, 9, 30)
+        )
+    ]
+    run = _fake_mdna_run(monkeypatch, tmp_path, rows, listed, b"<html></html>")
+    assert run()[1] == [("old-q", 2020, 3)]

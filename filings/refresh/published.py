@@ -134,6 +134,10 @@ SEGMENT_MEMBERS = pl.Schema(
         "last_revenue_year": pl.Int64,
         # Operating income is reported on a member of this name, on any axis.
         "has_operating_income": pl.Boolean,
+        # A segment note's own measure is reported on the member, on this
+        # axis: with operating income, what makes it a reporting segment in
+        # ``segment_lines``.
+        "reports_segment_measure": pl.Boolean,
     }
 )
 #: One row per axis and label as filed that names a member under another
@@ -381,8 +385,13 @@ def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame
     its axis: Walmart's Walmart U.S., International and Sam's Club, every
     quarter from 2009, and their revenue where the revenue line carries
     them (from fiscal 2025; before, the statements split net sales only).
-    A member of revenue alone (a product line) is a split, not a segment,
-    and is left out; so is one that only splits revenue on another axis.
+    A member a segment note's own measure is reported on counts too: an
+    Income Statement line with members and no undimensioned row, which the
+    parser stores for the ASU 2023-07 segment expenses and a filer's own
+    profit measure (Uber's Segment Adjusted EBITDA on Mobility, Delivery and
+    Freight, whose operating income is not reported by segment). A member
+    of revenue alone (a product line) is a split, not a segment, and is
+    left out; so is one that only splits revenue on another axis.
     Bookkeeping members (corporate, eliminations) are the reader's to
     leave out.
     """
@@ -397,7 +406,12 @@ def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame
         )
         for key in SEGMENT_LINE_KEYS
     }
-    reporting = on_line["operating_income"].select(by).unique()
+    reporting = pl.concat(
+        [
+            on_line["operating_income"].select(by),
+            _segment_measure_members(quarterly, yearly),
+        ]
+    ).unique()
     parts = [
         _one_per_period(rows.join(reporting, on=by, how="semi"), by=by).with_columns(
             pl.lit(key).alias("line")
@@ -410,12 +424,80 @@ def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame
     ).cast(dtypes_of(SEGMENT_LINES))
 
 
-def segment_members(yearly: pl.DataFrame) -> pl.DataFrame:
+#: A line whose name says revenue or sales is a split or an adjustment of
+#: revenue, not a segment's measure: Meta's "Revenue subject to change in
+#: sales arrangements", Broadcom's "Revenue reclassed amount".
+_REVENUE_WORDS = r"(?i)\b(revenues?|sales)\b"
+
+
+def _segment_measure_members(
+    quarterly: pl.DataFrame, yearly: pl.DataFrame
+) -> pl.DataFrame:
+    """The axis and members a segment note's measure is reported on.
+
+    The measure is an Income Statement line with members and no
+    undimensioned row in any period, which names no revenue, and which in
+    some fiscal year is reported on exactly the members, two at least, that
+    revenue is split by on that axis that year: a measure the note reports
+    for every segment.
+    """
+    columns = ["statement", "normalized_label", "axis", "member", "fiscal_year"]
+    # Rows as every other frame reads them: no section header, and only a
+    # figure printed on either basis (a member a restatement dropped keeps a
+    # row with no ``value``, and its original only where it was filed).
+    printed = ~pl.col("is_abstract") & (
+        pl.col("value").is_not_null() | pl.col("original_value").is_not_null()
+    )
+    frames = [
+        f.filter(printed).select(columns)
+        for f in (quarterly, yearly)
+        if not f.is_empty()
+    ]
+    empty = pl.DataFrame(schema={"axis": pl.String, "member": pl.String})
+    if not frames:
+        return empty
+    rows = pl.concat(frames, how="vertical_relaxed").filter(
+        pl.col("statement") == "Income Statement"
+    )
+    totals = rows.filter(pl.col("axis") == "").select("normalized_label").unique()
+    cut = rows.filter((pl.col("axis") != "") & (pl.col("member") != ""))
+    revenue = (
+        cut.filter(pl.col("normalized_label") == LINES["revenue"].label)
+        .group_by("axis", "fiscal_year")
+        .agg(pl.col("member").unique().sort().alias("members"))
+    )
+    measures = (
+        cut.filter(pl.col("normalized_label") != LINES["revenue"].label)
+        .join(totals, on="normalized_label", how="anti")
+        .filter(~pl.col("normalized_label").str.contains(_REVENUE_WORDS))
+        .group_by("normalized_label", "axis", "fiscal_year")
+        .agg(pl.col("member").unique().sort().alias("members"))
+        .filter(pl.col("members").list.len() >= 2)
+    )
+    matched = measures.join(revenue, on=["axis", "fiscal_year", "members"])
+    if matched.is_empty():
+        return empty
+    return (
+        matched.explode("members")
+        .select("axis", pl.col("members").alias("member"))
+        .unique()
+    )
+
+
+def segment_members(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame:
     """The members ``yearly_financials`` splits any line by
-    (:data:`SEGMENT_MEMBERS`), in axis and member order."""
+    (:data:`SEGMENT_MEMBERS`), in axis and member order.
+
+    Whether a member is a reporting segment is decided as
+    :func:`segment_lines` decides it, from the quarters and the years:
+    operating income on it, or a segment note's measure.
+    """
     cut = yearly.filter((pl.col("axis") != "") & (pl.col("member") != ""))
     if cut.is_empty():
         return pl.DataFrame(schema=SEGMENT_MEMBERS)
+    measured = _segment_measure_members(quarterly, yearly).with_columns(
+        pl.lit(True).alias("reports_segment_measure")
+    )
     revenue = pl.col("normalized_label") == LINES["revenue"].label
     earning = (
         cut.filter(pl.col("normalized_label") == LINES["operating_income"].label)[
@@ -431,6 +513,8 @@ def segment_members(yearly: pl.DataFrame) -> pl.DataFrame:
             pl.col("fiscal_year").filter(revenue).max().alias("last_revenue_year"),
         )
         .with_columns(pl.col("member").is_in(earning).alias("has_operating_income"))
+        .join(measured, on=["axis", "member"], how="left")
+        .with_columns(pl.col("reports_segment_measure").fill_null(False))
         .sort("axis", "member")
         .select(SEGMENT_MEMBERS.names())
         .cast(dtypes_of(SEGMENT_MEMBERS))
@@ -482,7 +566,10 @@ VIEWS: dict[str, View] = {
             SEGMENT_LINES,
         ),
         View(
-            "segment_members", ("yearly_financials",), segment_members, SEGMENT_MEMBERS
+            "segment_members",
+            ("quarterly_financials", "yearly_financials"),
+            segment_members,
+            SEGMENT_MEMBERS,
         ),
         View(
             "member_renames",
