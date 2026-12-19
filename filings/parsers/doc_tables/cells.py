@@ -1004,28 +1004,45 @@ _LEAD = re.compile(
 )
 
 
+_LEAD_YEARS = re.compile(
+    r"\bfrom\s+(?:fiscal\s+(?:year\s+)?)?(?P<early>(?:19|20)\d\d)"
+    r"\s+to\s+(?:fiscal\s+(?:year\s+)?)?(?P<late>(?:19|20)\d\d)"
+    r"\s*:\s*(?:\([^)]*\)\s*)?$",
+    re.I,
+)
+
+
 def _lead_columns(context: str, first: int, width: int) -> dict[int, _Column]:
     """The one value column of a table with no header row, from its lead-in.
 
     Some tables print no header at all and say their period in the sentence
     that introduces them: "The following table presents changes in paid
     clicks ... to the three months ended March 31, 2023:" (Alphabet's
-    first-quarter 10-Qs). Only a sentence ending the context with a colon,
-    and only a table with a single value column, is read this way.
+    first-quarter 10-Qs), or name the two years it compares ("... from 2021
+    to 2022:", its 10-Ks), which is the later fiscal year's. Only a sentence
+    ending the context with a colon, and only a table with a single value
+    column, is read this way.
     """
     if width - first != 1:
         return {}
     match = _LEAD.search(context.strip())
-    if not match:
+    years = _LEAD_YEARS.search(context.strip())
+    if match:
+        span = match.group("span").lower()
+        header = (
+            f"{span.title()} Ended {match.group('date')}"
+            if "month" in span
+            else f"Year Ended {match.group('date')}"
+        )
+    elif years and int(years.group("late")) - int(years.group("early")) == 1:
+        # "changes in paid clicks and cost-per-click (expressed as a
+        # percentage) from 2021 to 2022:" (Alphabet's 10-Ks from fiscal
+        # 2022) is the later fiscal year's.
+        header = f"Fiscal Year {years.group('late')}"
+    else:
         return {}
-    span = match.group("span").lower()
-    header = (
-        f"{span.title()} Ended {match.group('date')}"
-        if "month" in span
-        else f"Year Ended {match.group('date')}"
-    )
     period = read_period(header)
-    if period.period_end is None:
+    if period.period_end is None and period.fiscal_label is None:
         return {}
     return {
         first: _Column(

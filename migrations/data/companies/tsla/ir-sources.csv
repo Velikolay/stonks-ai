@@ -1,0 +1,2 @@
+company_id,kind,url,document_type,pattern,from_year,note
+5,page,https://www.sec.gov/Archives/edgar/data/1318605/000119312511292996/d249698dex991.htm,letter,,,"Third quarter 2011 shareholder letter: its 8-K (0001193125-11-292996, 2011-11-02) declares Items 2.01 and 9.01, not 2.02, so the EDGAR source skips it"

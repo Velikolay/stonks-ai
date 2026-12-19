@@ -2767,3 +2767,57 @@ def test_a_pdf_page_can_close_with_its_slide_title():
     # Two figures is a table row, not a page number.
     row = text.replace("Zentra Overseas - quarterly", "Zentra Overseas 12 14 quarterly")
     assert clauses.closing_title(row, row.find("• eCommerce")) == ""
+
+
+ARPP = llm.KpiSpec(
+    "average_revenue_per_person",
+    "Average Revenue per Person",
+    "usd",
+    "flow",
+    pattern=r"\bARPP\b|average revenue per person",
+)
+SALES = llm.KpiSpec(
+    "comparable_sales_growth",
+    "Comparable Sales Growth",
+    "percent",
+    "rate",
+    pattern=r"comparable sales",
+)
+PRODUCTION = llm.KpiSpec(
+    "vehicle_production",
+    "Vehicle Production",
+    "count",
+    "flow",
+    pattern=r"\bproduc(?:ed|tion)\b",
+)
+
+
+def test_a_label_or_heading_that_is_the_kpi_names_no_part():
+    """Meta's 10-Qs label the paragraph "ARPP" over its worldwide ARPP."""
+    quote = "During the third quarter of 2026, worldwide ARPP was $17.72."
+    fact = _fact(quote, "17.72", scale="units")
+    for where in (clauses.Setting(label="ARPP"), clauses.Setting(heading="ARPP")):
+        assert problem(fact, ARPP, "Meta Platforms, Inc.", where=where) is None
+
+
+def test_a_heading_naming_a_segment_beside_the_kpi_is_still_a_part():
+    fact = _fact("Comparable sales grew 4.5% in the quarter.", "4.5", scale="units")
+    where = clauses.Setting(heading="Walmart U.S. comparable sales")
+    why = problem(fact, SALES, "Walmart Inc.", where=where)
+    assert why and "a part of the KPI" in why
+
+
+def test_a_letters_heading_names_no_part():
+    quote = "In Q1, we produced a record 7,535 Model S vehicles for global delivery."
+    fact = _fact(quote, "7535", scale="units")
+    where = clauses.Setting(heading="Shareholder Letter")
+    assert clauses.part_of_kpi(fact, PRODUCTION, "Tesla, Inc.", where) is None
+
+
+def test_cars_are_the_vehicles_a_vehicle_kpi_counts():
+    quote = (
+        "First quarter production is expected to be about 7,400 vehicles, which is "
+        "significantly higher than the prior quarter production of 6,587 cars."
+    )
+    fact = _fact(quote, "6587", scale="units")
+    assert clauses.counts_something_else(fact, PRODUCTION) is None

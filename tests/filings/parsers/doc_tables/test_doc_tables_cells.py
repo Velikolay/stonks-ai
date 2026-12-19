@@ -665,6 +665,28 @@ def test_a_lead_in_may_leave_out_the_article():
     assert clicks.row_path == "Google Search & other"
 
 
+def test_a_lead_in_naming_two_years_dates_the_later_fiscal_year():
+    """Alphabet's 10-Ks from fiscal 2022: "... from 2021 to 2022:"."""
+    html = """<p>The following table presents changes in paid clicks and
+    cost-per-click (expressed as a percentage) from 2021 to 2022:</p>
+    <p>(in millions)</p>
+    <table><tr><td>Paid clicks change</td><td>10%</td></tr>
+    <tr><td>Cost-per-click change</td><td>(1)%</td></tr></table>"""
+    clicks = _cell(_cells(html), "Paid clicks change")
+    assert (clicks.column_kind, clicks.fiscal_label, clicks.period_months) == (
+        "period",
+        "FY 2022",
+        12,
+    )
+
+
+def test_a_lead_in_naming_years_apart_dates_nothing():
+    html = """<p>The following table presents changes from 2019 to 2022:</p>
+    <table><tr><td>Paid clicks change</td><td>10%</td></tr></table>"""
+    clicks = _cell(_cells(html), "Paid clicks change")
+    assert clicks.fiscal_label is None and clicks.column_kind == "other"
+
+
 def test_a_title_naming_two_years_dates_columns_headed_by_a_year():
     """S&P Global's releases to 2007 head columns "Three Months | 2007" under
     the title "Periods ended March 31, 2007 and 2006"."""
