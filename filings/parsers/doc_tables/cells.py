@@ -1392,6 +1392,44 @@ def _row_currency(row: _Row) -> Optional[str]:
     return None
 
 
+#: A row naming an amount and its per-share figure on either side of a
+#: slash ("Non-GAAP net income / earnings per share", "GAAP net loss / EPS").
+_AMOUNT_PER_SHARE = re.compile(
+    r"^(?P<amount>[^/]*\w[^/]*?)\s*/\s*(?P<per_share>[^/]*\w[^/]*)$"
+)
+
+
+def _amount_columns(
+    label: str, row: _Row, columns: dict[int, _Column]
+) -> tuple[str, set[int]]:
+    """The amount's own label and the grid columns that print it, for a row
+    that prints an amount and its per-share figure under each header.
+
+    AMD's reconciliations print "Non-GAAP net income / earnings per share"
+    with two figures under every period ("$1,504 | $0.92"), and both read as
+    per share. Where the label's first half names no per-share figure and
+    its second does, and every header over the row's figures holds exactly
+    two of them, the first of each pair is the amount, under the first half
+    of the label; the second keeps the row's label. Else nothing changes.
+    """
+    match = _AMOUNT_PER_SHARE.match(label)
+    if not match or _PER_SHARE.search(match["amount"]):
+        return label, set()
+    if not _PER_SHARE.search(match["per_share"]):
+        return label, set()
+    under: dict[_Column, list[int]] = {}
+    for j in sorted(row.parsed):
+        if row.parsed[j].value is None:
+            continue
+        column = columns.get(j)
+        if column is None or not column.header:
+            return label, set()
+        under.setdefault(column, []).append(j)
+    if not under or any(len(js) != 2 for js in under.values()):
+        return label, set()
+    return match["amount"].strip(), {js[0] for js in under.values()}
+
+
 def _row_cells(
     grid: Grid,
     row: _Row,
@@ -1447,6 +1485,7 @@ def _row_cells(
             if re.search(rf"\b{re.escape(word)}", lowered):
                 row_scale = scale
                 break
+    amount_label, amount_columns = _amount_columns(label, row, columns)
     row_period = _row_period(label)
     if row_period is not None and row_period.months is None:
         months = next(
@@ -1458,8 +1497,11 @@ def _row_cells(
         if (row.index, j) in skip:
             continue
         column = columns.get(j) or _NO_COLUMN
+        is_amount = j in amount_columns
         if p.unit:
             unit = p.unit
+        elif is_amount:
+            unit = "currency"
         elif row_unit == "per_unit":
             unit = "currency"
         elif row_unit:
@@ -1475,7 +1517,9 @@ def _row_cells(
         currency = None
         if unit in {"currency", "per_share"}:
             currency = p.currency or row_currency or column.currency or table_currency
-        if unit in {"per_share", "percent", "bps", "ratio"} or row_unit == "per_unit":
+        if is_amount and unit == "currency":
+            scale = p.scale or row_scale or column.scale or table_scale or Decimal(1)
+        elif unit in {"per_share", "percent", "bps", "ratio"} or row_unit == "per_unit":
             scale = Decimal(1)
         else:
             scale = p.scale or row_scale or column.scale or table_scale or Decimal(1)
@@ -1488,7 +1532,7 @@ def _row_cells(
                 table_index=grid.index,
                 table_title=grid.title,
                 row_index=row.index,
-                row_label=label,
+                row_label=amount_label if is_amount else label,
                 row_path=" > ".join(path),
                 column_index=j,
                 column_header=column.header,

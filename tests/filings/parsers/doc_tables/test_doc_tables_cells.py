@@ -1358,3 +1358,66 @@ def test_a_header_row_in_the_body_renames_the_last_header_row():
         ("Income from Operations", "Third Quarter | Amount", "Q3 2024", 113140),
         ("Income from Operations", "Third Quarter | Margin", "Q3 2024", 16),
     ]
+
+
+AMD_SELECTED_DATA = """
+<p style="font-weight:bold">Selected Corporate Data</p>
+<table>
+<tr><td></td><td></td><td colspan="7">Quarter Ended</td></tr>
+<tr><td>Segment Information</td><td></td><td colspan="3">Sept. 25, 2005</td><td></td>
+    <td colspan="3">Jun. 26, 2005</td></tr>
+<tr><td>Memory Products</td></tr>
+<tr><td>Revenue</td><td></td><td>$</td><td>516</td><td>M</td><td></td>
+    <td>$</td><td>462</td><td>M</td></tr>
+<tr><td>Operating Income (Loss)</td><td></td><td></td><td>(50</td><td>)M</td><td></td>
+    <td></td><td>15</td><td>M</td></tr>
+</table>
+"""
+
+
+def test_a_scale_letter_in_its_own_cell_is_its_figures():
+    """AMD's 2003-2006 Selected Corporate Data print "$ | 516 | M" and "(50 |
+    )M": the letter is the figure's, not the next column's, so the first
+    column is in millions too and a loss reads as one."""
+    cells = _cells(AMD_SELECTED_DATA)
+    assert [(c.row_label, c.column_header, c.value, c.scale) for c in cells] == [
+        ("Revenue", "Quarter Ended | Sept. 25, 2005", 516, MILLION),
+        ("Revenue", "Quarter Ended | Jun. 26, 2005", 462, MILLION),
+        ("Operating Income (Loss)", "Quarter Ended | Sept. 25, 2005", -50, MILLION),
+        ("Operating Income (Loss)", "Quarter Ended | Jun. 26, 2005", 15, MILLION),
+    ]
+
+
+AMD_PAIRS = """
+<p style="font-weight:bold">Reconciliation of GAAP to Non-GAAP Net Income / Earnings Per Share</p>
+<p>(Millions, except per share amounts)</p>
+<table>
+<tr><td></td><td></td><td colspan="5">Three Months Ended</td></tr>
+<tr><td></td><td></td><td colspan="2">September 28, 2024</td><td></td>
+    <td colspan="2">June 29, 2024</td></tr>
+<tr><td>Non-GAAP net income / earnings per share</td><td></td><td>$1,504</td>
+    <td>$0.92</td><td></td><td>$1,126</td><td>$0.69</td></tr>
+<tr><td>Shares used / per share</td><td></td><td>1,640</td><td></td><td></td>
+    <td>1,636</td><td></td></tr>
+</table>
+"""
+
+
+def test_an_amount_and_its_per_share_figure_under_one_header_are_read_apart():
+    """Two figures under each header of a row that names an amount and its
+    per-share figure: the first is the amount, in millions under the first
+    half of the label, the second the per-share figure."""
+    cells = _cells(AMD_PAIRS)
+    got = [
+        (c.row_label, c.fiscal_label or str(c.period_end), c.value, c.unit, c.scale)
+        for c in cells
+    ]
+    pair = "Non-GAAP net income / earnings per share"
+    assert got[:4] == [
+        ("Non-GAAP net income", "2024-09-28", 1504, "currency", MILLION),
+        (pair, "2024-09-28", Decimal("0.92"), "per_share", 1),
+        ("Non-GAAP net income", "2024-06-29", 1126, "currency", MILLION),
+        (pair, "2024-06-29", Decimal("0.69"), "per_share", 1),
+    ]
+    # One figure under each header is not a pair: the row keeps its label.
+    assert {c.row_label for c in cells[4:]} == {"Shares used / per share"}
