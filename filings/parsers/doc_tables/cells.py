@@ -339,6 +339,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 span_line,
                 months,
                 span_day,
+                None if months or led is not None else grid.document_months,
             )
             if quarterly:
                 columns = _quarters(columns)
@@ -912,6 +913,42 @@ def document_day(grids: Sequence[Grid]) -> str:
     return next(iter(days.values())) if len(days) == 1 else ""
 
 
+def document_months(grids: Sequence[Grid]) -> Optional[int]:
+    """The one span a document's dated titles and lead-ins name, where
+    every one names the same: S&P Global's first-quarter releases date the
+    income statement, the cash flows and the revenue table "Three months
+    ended March 31, 2026 and 2025", and head the reconciliations after them
+    with bare years under titles that name no period. A title that names
+    two spans ("Three and six months ended") or none ("Periods ended")
+    gives none."""
+    spans = set()
+    for grid in grids:
+        text = f"{grid.title} {grid.context}"
+        if ended_on(text):
+            spans.add(title_span(text))
+        else:
+            lead = lead_in(grid.context)
+            if lead:
+                spans.add(lead[1])
+    return next(iter(spans)) if len(spans) == 1 else None
+
+
+def _year_pair(values: Sequence[str]) -> bool:
+    """Header texts that are two years a year apart, each once, beside
+    nothing but plain change columns: a quarter and its comparative."""
+    years = [
+        int(split_footnote(t)[0].strip())
+        for t in values
+        if is_year(split_footnote(t)[0])
+    ]
+    others = [t for t in values if not is_year(split_footnote(t)[0])]
+    return (
+        len(years) == 2
+        and abs(years[0] - years[1]) == 1
+        and all(_PLAIN_CHANGE.fullmatch(split_footnote(t)[0].strip()) for t in others)
+    )
+
+
 #: Nothing but a fiscal period: "Q4 2025", "2025", "Third Quarter 2024".
 _PERIOD_ALONE = re.compile(
     r"(?:Q[1-4]|[1-4]Q)\s*'?(?:19|20)?\d\d|(?:FY\s*)?(?:19|20)\d\d"
@@ -1193,6 +1230,7 @@ def _columns(
     span_line: str = "",
     months: Optional[int] = None,
     document_day: str = "",
+    document_months: Optional[int] = None,
 ) -> dict[int, _Column]:
     texts = _filled(block, width, first) if fill else [row.texts for row in block]
     texts = _spans_from_labels(block, texts, first)
@@ -1217,6 +1255,17 @@ def _columns(
             # a plain change column beside them ("2025 | 2024 | Percent
             # Change").
             texts = [{j: span_line for j in range(first, width)}, *texts]
+    # Bare years a year apart under a title that names no period, in a
+    # document whose dated titles all name one span short of a year: that
+    # span to the document's day (S&P Global's first-quarter
+    # reconciliations, "2026 | 2025 | % Change" under "Adjusted Operating
+    # Profit").
+    quarter_years = (
+        not day
+        and bool(document_day)
+        and document_months in (3, 6, 9)
+        and _year_pair(values)
+    )
     out = {}
     for j in range(first, width):
         segments: list[str] = []
@@ -1230,6 +1279,8 @@ def _columns(
             # "Three Months | 2025" under a title that names no day: the
             # day the document's other tables are dated by.
             dated = _dated(header, document_day)
+        elif dated == header and quarter_years and is_year(split_footnote(header)[0]):
+            dated = _dated(header, document_day, document_months)
         period = yoy_period(dated) or read_period(dated)
         if (
             day

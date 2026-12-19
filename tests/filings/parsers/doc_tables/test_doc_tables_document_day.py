@@ -163,3 +163,53 @@ def test_a_title_that_names_a_span_and_no_day_is_dated_by_the_document():
         (date(2026, 9, 30), 3, None, "period"),
         (date(2025, 9, 30), 3, None, "period"),
     ]
+
+
+Q1_STATEMENT = """<p>Condensed Consolidated Statements of Income</p>
+<p>Three months ended March 31, 2026 and 2025 (dollars in millions)</p>
+<table><tr><td>(unaudited)</td><td>2026</td><td>2025</td><td>% Change</td></tr>
+<tr><td>Revenue</td><td>$4,171</td><td>$3,777</td><td>10%</td></tr>
+</table>
+<p>Condensed Consolidated Balance Sheets</p>
+<p>March 31, 2026 and December 31, 2025 (dollars in millions)</p>
+<table><tr><td>(unaudited)</td><td>March 31,</td><td>December 31,</td></tr>
+<tr><td></td><td>2026</td><td>2025</td></tr>
+<tr><td>Total assets</td><td>$60,000</td><td>$59,000</td></tr>
+</table>"""
+
+RECONCILIATION = """<p>Adjusted Operating Profit (dollars in millions)</p>
+<table><tr><td>(unaudited)</td><td>2026</td><td>2025</td><td>% Change</td></tr>
+<tr><td>Adjusted operating profit</td><td>$2,159</td><td>$1,920</td><td>12%</td></tr>
+</table>"""
+
+
+def test_bare_years_take_the_one_span_every_dated_title_names():
+    """A first quarter's release dates each statement "Three months ended
+    March 31": a reconciliation's bare years under a title that names no
+    period are the quarter and its comparative, not fiscal years."""
+    assert _periods(Q1_STATEMENT + RECONCILIATION, "Adjusted operating profit") == [
+        (date(2026, 3, 31), 3, None, "period"),
+        (date(2025, 3, 31), 3, None, "period"),
+        (date(2026, 3, 31), 3, None, "yoy"),
+    ]
+
+
+def test_a_document_of_two_spans_leaves_bare_years_as_years():
+    """Under "Three and nine months ended", a table's bare years could be
+    either span: they keep the fiscal years they name."""
+    assert _periods(STATEMENT + RECONCILIATION, "Adjusted operating profit")[:2] == [
+        (None, None, "FY 2026", "period"),
+        (None, None, "FY 2025", "period"),
+    ]
+
+
+def test_more_than_two_years_stay_fiscal_years():
+    """A history of several years in a first quarter's filing is years."""
+    history = """<p>Selected Data</p>
+    <table><tr><td></td><td>2025</td><td>2024</td><td>2023</td></tr>
+    <tr><td>Revenue</td><td>1</td><td>2</td><td>3</td></tr></table>"""
+    assert [p[2] for p in _periods(Q1_STATEMENT + history, "Revenue")][-3:] == [
+        "FY 2025",
+        "FY 2024",
+        "FY 2023",
+    ]
