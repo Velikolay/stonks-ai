@@ -41,8 +41,13 @@ EARLY_JANUARY_DAYS = 7
 EXTRAPOLATED_YEARS = 2
 
 #: How far before a company's first annual report its fiscal calendar is
-#: extended for untagged documents (EDGAR carries releases from about 2001).
+#: extended for untagged documents, at least: EDGAR carries releases from
+#: about 2001, so the calendar also reaches back to the year ending in
+#: ``HISTORY_FROM``, whose figures they print as comparatives. A foreign
+#: filer's first XBRL annual report can be a decade after its first release
+#: (TSMC's 20-F for 2015, its 6-Ks from January 2003).
 HISTORY_YEARS = 12
+HISTORY_FROM = 2000
 
 #: Fiscal year and quarter.
 Period = tuple[int, int]
@@ -171,9 +176,8 @@ class FiscalCalendar:
             return None
         # Releases reach back years before the first XBRL filing; the year
         # ends before it are the earliest one shifted by whole years.
-        earlier = {
-            _shift_years(year_ends[0], -years) for years in range(1, HISTORY_YEARS + 1)
-        }
+        back = max(HISTORY_YEARS, year_ends[0].year - HISTORY_FROM)
+        earlier = {_shift_years(year_ends[0], -years) for years in range(1, back + 1)}
         candidates = sorted(earlier | set(candidates))
         known: dict[Period, date] = {}
         for f in sorted(filings, key=lambda f: (f.period_end, f.id)):

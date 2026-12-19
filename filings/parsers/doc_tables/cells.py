@@ -53,9 +53,12 @@ _CUR = r"(?:us\$|nt\$|hk\$|\$|€|£|¥|usd|eur|twd|ntd|rmb|dollars)"
 def _scale_pattern(word: str, short: str, bare: str) -> str:
     """A scale word or abbreviation. A bare abbreviation in parentheses
     counts only in capitals ("(B)", "(MM)"): "(b)" is a footnote mark, and
-    "30,000 (b)" in a 2006 Google reconciliation read as billions."""
+    "30,000 (b)" in a 2006 Google reconciliation read as billions. The
+    singular counts before a currency ("Expressed in Million New Taiwan
+    Dollars", TSMC's 2005-2006 statements)."""
     return (
         rf"\bin\s+{word}s\b"
+        rf"|\bin\s+{word}\s+(?:of\s+)?(?:new\s+taiwan\s+|u\.?\s?s\.?\s+)?{_CUR}"
         rf"|\(\s*{_CUR}?\s*(?:in\s+)?{word}s?\b"
         rf"|{_CUR}\s*(?:in\s+)?{word}s?\b"
         rf"|\b{word}s\s+of\s+{_CUR}"
@@ -920,16 +923,22 @@ def _footnote_cells(rows: list[_Row]) -> set[tuple[int, int]]:
 
 def scale_in(text: str) -> Optional[Decimal]:
     """The scale a piece of text states first ("in millions" = 1e6)."""
+    found = scale_match(text)
+    return found[1] if found else None
+
+
+def scale_match(text: str) -> Optional[tuple[re.Match[str], Decimal]]:
+    """Where a piece of text first states a scale, and the scale."""
     # Every pattern needs a scale word, a parenthesis or "000": most labels
     # have none, and the patterns are slow to rule out.
     if not _MAY_SCALE.search(text):
         return None
-    best: Optional[tuple[int, Decimal]] = None
+    best: Optional[tuple[re.Match[str], Decimal]] = None
     for pattern, scale in _SCALES:
         match = pattern.search(text)
-        if match and (best is None or match.start() < best[0]):
-            best = (match.start(), scale)
-    return best[1] if best else None
+        if match and (best is None or match.start() < best[0].start()):
+            best = (match, scale)
+    return best
 
 
 def _except_scales(text: str) -> dict[str, Decimal]:

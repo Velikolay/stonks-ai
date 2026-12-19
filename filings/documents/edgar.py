@@ -55,7 +55,7 @@ _RESULTS = re.compile(
 _RESULTS_TEXT = re.compile(
     r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th)) quarter "
     r"(?:\d{4} )?(?:earnings|results|eps|financial results)|"
-    r"quarter(?:ly)? earnings conference|management report|"
+    r"quarter(?:ly)?\s+earnings\s+conference|management\s+report|"
     r"\b[1-4]Q\d{2} (?:financial results|earnings)|"
     r"reports? (?:its )?(?:first|second|third|fourth) quarter|"
     r"reports? q[1-4]\b|"
@@ -67,9 +67,19 @@ _RESULTS_TEXT = re.compile(
 )
 #: The cover of a 6-K ends at its signature block.
 _COVER_END = re.compile(r"duly authorized", re.I)
+#: A monthly sales report's title.
+_MONTHLY_REPORT = re.compile(r"monthly\s+(?:sales|revenue)\s+report", re.I)
+#: The cover's last question, on Rule 12g3-2(b), and its answer: where a
+#: 6-K that signs at its end starts its own text. The question's closing
+#: parenthesis is on its line ("12g3-2(b): 82: ___.)"); a cover that prints
+#: none must not reach into the document for one ("Hsinchu (TSE: 2330)").
+_COVER_QUESTION = re.compile(r"12g3-2\(b\)(?:[^)\n]{0,60}\))?", re.I)
+#: Words after the signature block below which nothing follows it: the
+#: signer's name, title and date.
+_SIGNATURE_WORDS = 60
 #: Bump when ``reads_like_results`` changes what it keeps: 6-Ks it rejected
 #: are remembered per version, so a new rule reads them again.
-RESULTS_TEXT_VERSION = 1
+RESULTS_TEXT_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -195,21 +205,44 @@ def exhibits_of(
 def reads_like_results(text: str, within: int = 3000) -> Optional[str]:
     """The document type of a 6-K body that reads like results, else None.
 
-    Only the text after the cover's signature block is read, where the
-    document's own title is: "2018 Fourth Quarter Earnings Conference" is a
-    deck, "Management Report" a supplement, anything else a release.
+    Only the document's own text is read, where its title is: "2018 Fourth
+    Quarter Earnings Conference" is a deck, and so is an "Investor
+    Conference", "Management Report" a supplement, anything else a release;
+    a monthly sales report is none.
     """
-    cover = _COVER_END.search(text)
-    head = text[cover.end() if cover else 0 :][:within]
+    head = _own_text(text)[:within]
+    if _MONTHLY_REPORT.search(head[:200]):
+        # "TSMC Monthly Sales Report - March 2005" names the quarter's
+        # results conference, and is no results.
+        return None
     found = _RESULTS_TEXT.search(head)
     if found is None:
         return None
     title = head[: found.end() + 40].lower()
-    if "earnings conference" in title:
+    if re.search(r"(?:earnings|investor)\s+conference", title):
         return "deck"
-    if "management report" in title or "consolidated" in found.group(0).lower():
+    if re.search(r"management\s+report", title) or "consolidated" in (
+        found.group(0).lower()
+    ):
         return "supplement"
     return "release"
+
+
+def _own_text(text: str) -> str:
+    """A 6-K body without its cover: what follows the signature block, or,
+    where the signature closes the document, what lies between the cover's
+    questions and it. TSMC's 6-Ks to 2010 put the release or the management
+    report first and sign at the end."""
+    cover = _COVER_END.search(text)
+    if cover is None:
+        return text
+    after = text[cover.end() :]
+    if len(after.split()) > _SIGNATURE_WORDS:
+        return after
+    questions = list(_COVER_QUESTION.finditer(text, 0, cover.start()))
+    if not questions:
+        return after
+    return text[questions[-1].end() : cover.start()]
 
 
 def list_filings(cik: int) -> list[FilingRef]:
