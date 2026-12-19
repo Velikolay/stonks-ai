@@ -739,11 +739,13 @@ applies and the bars stay at the filed values; the cap keeps any missing
 member larger than 0.1% from passing. A view missing one of its own members
 in a period draws that period on an earlier presentation that adds up, even
 when other series would fill the view's gap: Microsoft's fiscal 2027 segments
-shared the Devices and Consumer name with its fiscal 2013-2015 segment, and
+shared the Devices and Consumer name with the segment its fiscal 2014 and
+2015 filings reported, and
 filling December 2014 with Commercial and Corporate and Other kept Commercial
 from opening into its split. Both segments are tagged
 `msft:DevicesAndConsumerMember`, so fact overrides 400142-400149 move the
-fiscal 2013-2015 facts (on `ConsolidationItemsAxis` and
+facts those two years' filings tag on it, for fiscal 2012 to 2015 (on
+`ConsolidationItemsAxis` and
 `msft:AggregatedSegmentsAxis`, which the fiscal 2027 filings do not use) onto
 a member of their own, "Devices and Consumer (FY2013-FY2015)": as one member
 the KPI series joined two businesses across a 43-quarter hole. Drill down through a
@@ -1788,9 +1790,9 @@ nothing was read from it. A 10-Q or 10-K filed before the company's first
 XBRL filing has no `filings` row, and is stored too, placed in the fiscal
 quarter its report date falls in by the company's fiscal calendar, a 10-K
 only on a year end and a 10-Q only off one (`_before_xbrl` in
-[documents.py](filings/scripts/documents.py)): Microsoft's fiscal 2002 to
-2009 10-Qs print its segments' revenue and operating income every quarter,
-where five quarters' releases print no table. Alphabet's paid clicks, impressions and TAC are only
+[documents.py](filings/scripts/documents.py)): Microsoft's 10-Qs of
+fiscal 2003 to 2008 print its segments' operating income, and from fiscal
+2005 their revenue, where five quarters' releases print no table. Alphabet's paid clicks, impressions and TAC are only
 there after its releases stopped printing them in 2020. `xbrl` stores each
 such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing

@@ -127,7 +127,7 @@ async def ingest_edgar(
         )
     }
     ciks = await _company_ciks(conn, company_id)
-    rejected = _rejected_6ks(store, company_id)
+    rejected = _rejected(store, company_id, "6k")
     stored = 0
     refs = await asyncio.to_thread(lambda: list(edgar.discover(ciks, known | rejected)))
     for accession, group in itertools.groupby(refs, key=lambda r: r.filing.accession):
@@ -150,7 +150,7 @@ async def ingest_edgar(
         ):
             # No document of this 6-K reads like results: remembered, so a
             # re-run does not download it again.
-            _remember_rejected_6k(store, company_id, accession)
+            _remember_rejected(store, company_id, "6k", accession)
             continue
         for ref, data, document_type in downloaded:
             stored += await _insert_document(
@@ -173,24 +173,33 @@ async def ingest_edgar(
     return stored
 
 
-def _rejected_path(store: BlobStore, company_id: int) -> Path:
-    return (
-        store.root
-        / "rejected"
-        / f"edgar-6k-v{edgar.RESULTS_TEXT_VERSION}-company-{company_id}.txt"
-    )
+#: What a remembered rejection was read by: the 6-K results check, and the
+#: MD&A section rule on a filing older than the first XBRL one. Each list is
+#: per version of its rule, so a rule that could read more reads them again.
+_REJECTION_RULES = {
+    "6k": lambda: edgar.RESULTS_TEXT_VERSION,
+    "mdna": lambda: mdna.SECTION_VERSION,
+}
 
 
-def _rejected_6ks(store: BlobStore, company_id: int) -> set[str]:
-    """Accessions of 6-Ks whose text was read and is no results document."""
-    path = _rejected_path(store, company_id)
+def _rejected_path(store: BlobStore, company_id: int, kind: str) -> Path:
+    version = _REJECTION_RULES[kind]()
+    return store.root / "rejected" / f"edgar-{kind}-v{version}-company-{company_id}.txt"
+
+
+def _rejected(store: BlobStore, company_id: int, kind: str) -> set[str]:
+    """Accessions read and rejected by ``kind``'s rule: 6-Ks whose text is no
+    results document, filings before XBRL with no MD&A section found."""
+    path = _rejected_path(store, company_id, kind)
     if not path.exists():
         return set()
     return {line.strip() for line in path.read_text().splitlines() if line.strip()}
 
 
-def _remember_rejected_6k(store: BlobStore, company_id: int, accession: str) -> None:
-    path = _rejected_path(store, company_id)
+def _remember_rejected(
+    store: BlobStore, company_id: int, kind: str, accession: str
+) -> None:
+    path = _rejected_path(store, company_id, kind)
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a") as handle:
         handle.write(accession + "\n")
@@ -255,22 +264,31 @@ async def ingest_mdna(
     known = await _stored_accessions(conn, company_id, "mdna")
     references = await _stored_references(conn, company_id, store)
     ciks = await _company_ciks(conn, company_id)
+    # Shell filings count: a de-SPAC's operating history starts after the
+    # shell's 10-Qs and 10-K, which are the trust account's, never its own.
     first_filed = await conn.fetchval(
         "SELECT min(filing_date) FROM core.filings "
-        "WHERE company_id = $1 AND registry = 'SEC' AND NOT is_shell",
+        "WHERE company_id = $1 AND registry = 'SEC'",
         company_id,
     )
     calendar = await _calendar(conn, company_id)
-    listed = await asyncio.to_thread(
-        lambda: list(mdna.discover(ciks, known - set(references)))
+    skip = (known - set(references)) | _rejected(store, company_id, "mdna")
+    # The whole listing, stored filings included: a 10-Q before XBRL is
+    # checked against the next annual report it lists.
+    everything = await asyncio.to_thread(lambda: list(mdna.discover(ciks, set())))
+    annual_ends = sorted(
+        d.report_date
+        for d in everything
+        if d.form.startswith("10-K") and not d.form.endswith("/A") and d.report_date
     )
+    listed = [d for d in everything if d.accession not in skip]
     stored = 0
     for doc in listed:
         filing = own.get(doc.accession)
         period = (
             (filing["fiscal_year"], filing["fiscal_quarter"])
             if filing is not None
-            else _before_xbrl(doc, first_filed, calendar)
+            else _before_xbrl(doc, first_filed, calendar, annual_ends)
         )
         if period is None:
             continue
@@ -303,6 +321,10 @@ async def ingest_mdna(
                 section, url = annual, cast(str, exhibit)
         if section is None:
             logger.warning("No MD&A section found in %s", url)
+            if filing is None:
+                # A filing before XBRL is never re-read by another run: it
+                # is downloaded again only once the section rule changes.
+                _remember_rejected(store, company_id, "mdna", doc.accession)
             continue
         if doc.accession in references:
             # The reference stored before goes: the exhibit's MD&A is the
@@ -334,16 +356,27 @@ def _before_xbrl(
     doc: mdna.FilingDocument,
     first_filed: Optional[date],
     calendar: Optional[FiscalCalendar],
+    annual_ends: Sequence[date] = (),
 ) -> Optional[tuple[int, int]]:
     """The fiscal period of a 10-Q or 10-K filed before the company's first
     XBRL filing, which ``core.filings`` does not hold.
 
     Placed by the period it reports on, in the company's fiscal calendar,
-    as the release of that quarter is: Microsoft's fiscal 2005 to 2009
-    10-Qs print its segments' revenue and operating income, which the
-    releases of some quarters leave out. A filing after the first XBRL one
-    that ``core.filings`` lacks is another entity's or a shell's, and stays
-    out.
+    as the release of that quarter is: Microsoft's 10-Qs of fiscal 2003 to
+    2008 print its segments' operating income, and from fiscal 2005 their
+    revenue, which the releases of some quarters leave out.
+
+    ``first_filed`` is the company's first filing in ``core.filings``, a
+    shell's included, so a de-SPAC's shell 10-Qs and 10-K (SoFi's 2020 and
+    first 2021 filings, the trust account's) and anything filed after the
+    first XBRL filing that ``core.filings`` lacks stay out.
+
+    Before XBRL the calendar is the first XBRL year end shifted by whole
+    years, which is wrong where the company moved its year end. So a 10-K
+    is placed only on a year end, and a 10-Q only where the next annual
+    report it lists (``annual_ends``, the report dates of every 10-K) closes
+    a year in the calendar too: a 10-Q of June 2005 before a September 2005
+    10-K, under a December calendar, stays out.
     """
     if first_filed is None or calendar is None or doc.report_date is None:
         return None
@@ -355,6 +388,12 @@ def _before_xbrl(
     year, quarter = period
     if (doc.form == "10-K") != (quarter == 4):
         return None
+    if doc.form == "10-Q":
+        after = [end for end in annual_ends if end > doc.report_date]
+        if after:
+            closing = calendar.period_of(after[0])
+            if closing is None or closing[1] != 4:
+                return None
     return year, quarter
 
 

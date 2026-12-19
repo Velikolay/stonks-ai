@@ -100,6 +100,13 @@ _HEADING_CHARS = 250
 _BARE_ITEM = re.compile(r"item\s*\d+[a-z]?\s*[.:]?", re.I)
 
 
+#: The version of the section rule (``section_html``): a filing older than
+#: the company's first XBRL filing in which it found no MD&A is remembered
+#: per version, so a re-run does not download it again, and a change to the
+#: rule that could find more raises it.
+SECTION_VERSION = 1
+
+
 @dataclass(frozen=True)
 class FilingDocument:
     """A 10-Q or 10-K's primary document."""
