@@ -76,7 +76,7 @@ _TOTAL = re.compile(
     rf"(?P<unit>{_UNIT_WORD}(?:\s+{_UNIT_WORD}){{0,3}}?)"
     r"(?P<filler>(?:\s+in\s+operation|\s+worldwide|\s+globally|"
     r"\s+in\s+\d+\s+countries(?:\s+and\s+territories)?)?)"
-    r"(?P<intro>\s*,?\s*(?:including|with)\s+|\s*:\s*|\s*\(\s*)",
+    r"(?P<intro>\s*,?\s*(?:including|with)\s+|\s*[:–—]\s*|\s*\(\s*)",
     re.I,
 )
 #: One item of the list: "307 in the United States", "five in Korea", "one

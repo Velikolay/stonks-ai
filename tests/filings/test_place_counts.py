@@ -129,6 +129,16 @@ def test_a_count_repeating_its_unit_and_a_list_after_a_colon():
     assert found.period_end == date(2004, 2, 15)
 
 
+def test_a_list_after_a_dash():
+    # A Costco release on its United Kingdom subsidiary.
+    (found,) = read_sentence(
+        "Costco Wholesale UK Limited currently operates 15 Costco warehouse "
+        "locations \u2013 12 in England and three in Scotland."
+    )
+    assert (found.unit, found.total) == ("Costco warehouse locations", 15)
+    assert [p for p, _, _ in found.parts] == ["England", "Scotland"]
+
+
 def test_cells_are_dated_by_the_period_the_document_reports_on():
     tables = [
         _table_cell(date(2003, 5, 11), 3),
