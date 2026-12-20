@@ -904,7 +904,7 @@ def document_day(grids: Sequence[Grid]) -> str:
     the reconciliations after them "Three Months | 2025" under a title that
     names no day. Two days (a filing that reprints other quarters) give
     none."""
-    days = {}
+    days: dict[str, str] = {}
     for grid in grids:
         lead = lead_in(grid.context)
         day = ended_on(f"{grid.title} {grid.context}") or (lead[0] if lead else None)
