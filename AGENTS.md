@@ -1789,7 +1789,12 @@ earnings presentation and management report that way until 2023
 to 2010 put the release or the report right after the cover's questions
 and sign at the end, so where nothing but the signer follows the
 signature block, the text between the cover's Rule 12g3-2(b) question and
-the signature is read instead (`_own_text`). A 6-K read
+the signature is read instead (`_own_text`). A fourth quarter's title
+names the year beside it, hyphenated or not ("2012 Fourth Quarter and Full
+Year Results", "fourth-quarter and full-year results", "2003 Q4 and
+Annual Results"), and a half year's too ("Second-Half and Annual Results
+for 2002"): ASML's Q4 releases of 2002, 2003, 2007, 2010, 2012 and 2014
+had been rejected (`RESULTS_TEXT_VERSION` 3). A 6-K read
 and rejected that way is remembered in the document store, per version of
 that rule (`RESULTS_TEXT_VERSION`), so a re-run does not download it again.
 `mdna` stores
@@ -1927,7 +1932,17 @@ those years (`_spans_from_labels` in
 [cells.py](filings/parsers/doc_tables/cells.py), parser 28): Microsoft's
 fiscal 2004 10-Qs head the MD&A segment table "Three Months Ended Sept. 30
 | 2002 | 2003" under "Revenue" and "Operating Income/(Loss)", whose years
-had no span and were never placed.
+had no span and were never placed. A span's words alone in the label
+cell ("Three months ended,") over header rows that print each column's day
+and year head those columns, and name no table, so the heading above it
+does (`_under_span_words` in [cells.py](filings/parsers/doc_tables/cells.py),
+`is_span_alone`, parser 37): ASML's quarterly summaries, five quarters a
+table from 2004 to 2025, were titled "Three months ended," and none of
+their 19,400 cells was placed. A column of bare decimal fractions (".1",
+".8)") after a column of whole numbers holds the second half of each
+figure, where every figure of the column is such a fraction
+(`_with_decimals_joined` in [html.py](filings/parsers/doc_tables/html.py),
+parser 38): ASML's 2004-2005 summaries set "329" and ".1" apart.
 Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
 that block's group: Walmart's comparable sales tables print "With Fuel |

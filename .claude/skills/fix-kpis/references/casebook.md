@@ -76,6 +76,17 @@ until fixed.
 | An IR site that refuses an identified client (Alphabet, Tesla, Broadcom, TSMC, ASML) | Cloudflare or Akamai | Nothing that poses as a browser. Check the feed path and the files' CDN host alone first: Costco's pages are walled and its feed is not. The `wayback` kind reads the Internet Archive's copies; its rows are commented out pending the owner's decision |
 | Segment figures for quarters whose release prints no table, before the first XBRL filing (Microsoft's fiscal 2005 Q3, 2006 Q1-Q3, 2007 Q1) | The 10-Qs' MD&A, which `mdna` skipped when the filing had no XBRL row | `make documents-ingest SOURCES=mdna` stores a 10-Q or 10-K filed before the first XBRL filing, placed by the fiscal calendar; then mappings for its tables (Microsoft's fiscal 2004 table puts the measure in the column: `column_pattern`, 400577-400590) |
 
+## A foreign filer's two bases and half years (ASML, 2026-12)
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| Quarters of one KPI at two values in the same supplement (ASML's Q1 2015 net income 402.7 and 470.0) | The filer printed IFRS statements beside US GAAP ones until 2018, and the IFRS tables won where they were the first print | A company `ignore` row on `path_pattern` `\bifrs\b` (2000159); the KPIs read the basis of the releases and the 20-F. A continuation page titled "Cash Flows" or "Financial Position" carries no basis in its title and still reads |
+| A year's figure at a half year's value in July documents | The statutory interim reports head their columns "Unaudited \| 2012" for the six months, which places as the fiscal year | A company `ignore` row with `column_pattern` `^unaudited\b` (2000180) |
+| A tax rate negative for some years only | The FY2016-FY2019 20-Fs tag `EffectiveIncomeTaxRateContinuingOperations` negative for an expense; the 20-Fs before and after tag it positive, and company facts rank before the tables | A company row on the concept with `document_type` `xbrl`, `weight` -1, bounded by period (2000181) |
+| EUV systems "recognized" missing where the deck prints shipped and recognized in one bullet | The model reads the first count, which is shipped (rejected as other basis) | Manual facts from the same bullet (2000001-2000003) |
+| Units inside net bookings or backlog ("including 23 EUV systems") filed as systems sold | The model reads any EUV unit count as the sold KPI | Reject as another kpi (issue 358) |
+| Bookings and backlog missing 2011 Q2 to 2013 Q3 | The releases print them "excluding EUV", which the definitions exclude | Open owner question (issue 72): a twin key, or leave the gap |
+
 ## Wrong proposals found in review
 
 From the December 2026 review of Netflix, Visa, Uber and Walmart (about
