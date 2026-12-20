@@ -348,6 +348,13 @@ def read_period(header: str) -> Period:
 
 _YEAR_OVER_YEAR = re.compile(r"\byoy\b|\by/y\b|\byear[\s-]+over[\s-]+year\b", re.I)
 _FROM_TO = re.compile(r"\bfrom\s+(?P<a>.+?)\s+to\s+(?P<b>.+?)\s*(?:\(|\||$)", re.I)
+#: A dated span compared with the same span a year before: "3 Months Ended
+#: September 30, 2014 vs. 2013", "Twelve Months Ended June 30, 2022 vs 2021".
+_SPAN_VS_YEAR = re.compile(
+    r"(?:^|\|)(?P<a>[^|]*\b(?P<end>(?:19|20)\d\d))\s+(?:vs\.?|versus)\s+"
+    r"(?P<prior>(?:19|20)\d\d)(?!\d)",
+    re.I,
+)
 
 
 def yoy_period(header: str) -> Optional[Period]:
@@ -355,8 +362,16 @@ def yoy_period(header: str) -> Optional[Period]:
 
     "Change from Q4 2014 to Q4 2015 (YoY)" is the change over the year to Q4
     2015. The two ends must be the same quarter a year apart, or dates a
-    year apart, so a sequential change never passes for one.
+    year apart, so a sequential change never passes for one. A span and its
+    date set against the year before ("3 Months Ended September 30, 2014 vs.
+    2013") is the change over the year to that span; a bare year against
+    another ("2014 vs. 2013") names no span and is left alone.
     """
+    vs = _SPAN_VS_YEAR.search(header)
+    if vs and int(vs.group("end")) - int(vs.group("prior")) == 1:
+        period = read_period(vs.group("a"))
+        if period.period_end is not None and period.months is not None:
+            return period
     if not _YEAR_OVER_YEAR.search(header):
         return None
     match = _FROM_TO.search(header)
