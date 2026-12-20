@@ -42,3 +42,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 100417,1,revenue_growth,retail,,supplement,Geographical,Retail,,,,,yoy,"The data sheets' Year/Year Change of the segment's revenue",\brev
 100418,1,revenue_growth,greater china,,supplement,Geographical,Greater China,,,,,yoy,"The data sheets' Year/Year Change of the segment's revenue",\brev
 100419,1,revenue_growth,other segments,,supplement,Geographical,Other Segments,,,,,yoy,"The data sheets' Year/Year Change of Other Segments' revenue, to Q4 FY2009",\brev
+100420,1,ignore,.*,> revised quarterly income statement information$,,,,,,,,,"The January 2010 exhibit restating FY2007-FY2009 for the new revenue rules prints each quarter as reported, the adjustment and as revised under the same quarter's header, so its adjustments (operating income of 3 in Q1 FY2007) read as figures; the statements and the 10-K/A give the revised years",
