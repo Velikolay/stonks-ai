@@ -19,6 +19,18 @@ from . import xbrl_instance
 #: Content types whose tables the parser reads; ``json`` is a filing's
 #: tagged facts (xbrl_facts.py, xbrl_instance.py).
 TABULAR = ("html", "xlsx", "text", "json")
+#: Document types whose PDFs are read for tables too: a data supplement an
+#: IR site posts has no HTML twin on EDGAR (Visa's operational performance
+#: data from fiscal 2018). Other PDFs are read as prose only.
+TABLE_PDFS = ("supplement",)
+
+
+def is_tabular(content_type: str, document_type: str) -> bool:
+    """Whether the parser reads a document's tables."""
+    return content_type in TABULAR or (
+        content_type == "pdf" and document_type in TABLE_PDFS
+    )
+
 
 #: The largest value ``numeric`` holds as the refresh reads it (Decimal(38, 10)).
 _MAX_VALUE = Decimal(10) ** 27
@@ -33,10 +45,15 @@ def cell_id(url: str, cell: TableCell) -> int:
 
 
 def cell_rows(
-    document_id: int, company_id: int, url: str, data: bytes, content_type: str
+    document_id: int,
+    company_id: int,
+    url: str,
+    data: bytes,
+    content_type: str,
+    document_type: str = "",
 ) -> list[dict[str, Any]]:
     """Every numeric cell of a document's tables, one row each."""
-    if content_type not in TABULAR:
+    if not is_tabular(content_type, document_type):
         return []
     if content_type == "json":
         found = xbrl_instance.cells(data)

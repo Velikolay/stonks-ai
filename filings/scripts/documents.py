@@ -34,7 +34,7 @@ from dotenv import load_dotenv
 from filings.core import db
 from filings.core.schemas import DOCUMENT_CELLS
 from filings.documents import edgar, ir, mdna, split_mentions, xbrl_facts, xbrl_instance
-from filings.documents.extract import TABULAR, cell_rows
+from filings.documents.extract import TABLE_PDFS, TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
 from filings.fiscal_periods import FiscalCalendar, calendar_from_db
@@ -637,14 +637,17 @@ async def extract(
 ) -> tuple[int, int]:
     """Re-extract a company's documents; returns (documents, cells) written."""
     documents = await conn.fetch(
-        "SELECT id, url, sha256, content_type FROM docs.source_documents "
-        "WHERE company_id = $1 AND content_type = ANY($4::text[]) "
+        "SELECT id, url, sha256, content_type, document_type "
+        "FROM docs.source_documents "
+        "WHERE company_id = $1 AND (content_type = ANY($4::text[]) "
+        "OR (content_type = 'pdf' AND document_type = ANY($5::text[]))) "
         "AND NOT is_image_only "
         "AND ($2 OR extracted_version IS DISTINCT FROM $3) ORDER BY id",
         company_id,
         force,
         PARSER_VERSION,
         list(TABULAR),
+        list(TABLE_PDFS),
     )
     written = cells = 0
     for doc in documents:
@@ -660,6 +663,7 @@ async def extract(
                 doc["url"],
                 data,
                 doc["content_type"],
+                doc["document_type"],
             )
         except Exception:  # noqa: BLE001 - one bad document must not stop the run
             logger.exception("Extracting %s failed", doc["url"])

@@ -18,6 +18,8 @@ psycopg2-binary==2.9.11
 edgartools==6.6.0
 # KPI pipeline: text of IR PDFs (transcripts, decks) for the model tier
 pypdf==6.6.0
+# KPI pipeline: tables of IR PDF supplements (glyph positions)
+pdfminer.six==20260107
 requests==2.31.0
 
 # Development dependencies

@@ -12,7 +12,7 @@ parser is a pure function of the document's bytes, so its output can be
 rebuilt from the blob store at any time.
 
 Front ends build a :class:`Grid` (a table as rows of cell strings, spans
-expanded) from HTML, a workbook or a plain-text exhibit; :func:`grid_cells`
+expanded) from HTML, a workbook, a plain-text exhibit or a PDF; :func:`grid_cells`
 reads one grid.
 """
 
@@ -25,7 +25,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 36
+PARSER_VERSION = 38
 
 
 @dataclass(frozen=True)
@@ -123,6 +123,13 @@ def text_grids(data: str | bytes) -> list[Grid]:
     return _impl(data)
 
 
+def pdf_grids(data: bytes) -> list[Grid]:
+    """Every table of a PDF's pages as a grid."""
+    from .pdf import pdf_grids as _impl
+
+    return _impl(data)
+
+
 def slide_grids(html: str | bytes, start: int = 0) -> list[Grid]:
     """Every table of a slide deck's hidden text layer as a grid."""
     from .slides import slide_grids as _impl
@@ -196,7 +203,7 @@ def grid_cells_after(grid: Grid, previous: list[TableCell]) -> list[TableCell]:
 
 
 def document_grids(data: bytes, content_type: str) -> list[Grid]:
-    """Every table of a document: ``html``, ``xlsx`` or ``text``; in HTML
+    """Every table of a document: ``html``, ``xlsx``, ``text`` or ``pdf``; in HTML
     whose own tables give no figures, the tables of its slides' hidden text.
 
     A ``text`` exhibit with ``<table>`` markup is read as HTML; one without
@@ -204,6 +211,8 @@ def document_grids(data: bytes, content_type: str) -> list[Grid]:
     """
     if content_type == "xlsx":
         return xlsx_grids(data)
+    if content_type == "pdf":
+        return pdf_grids(data)
     if content_type == "text" and b"<table" not in data.lower():
         return text_grids(data)
     grids = html_grids(data)
