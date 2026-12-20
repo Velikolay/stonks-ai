@@ -667,6 +667,13 @@ def _headers_over_values(
     of every row label and ends past the start of the values heads the
     column it reaches. A lone line ("(Unit: NT$ million, except for EPS)")
     stays where it is.
+
+    So does a header row in the middle of the table, over a block whose
+    values start further left than the block above (parser 37): a data
+    sheet prints the segments' revenue from the fifth column and, under a
+    second header, the products' units from the third, and the second
+    header's quarter and "Units" over the quarter's units had read as row
+    labels.
     """
     body = [
         k
@@ -684,8 +691,11 @@ def _headers_over_values(
         ),
         default=0,
     )
+    in_body = set(body)
     out: set[int] = set()
-    for row in placed[: body[0]]:
+    for k, row in enumerate(placed):
+        if k in in_body:
+            continue
         texts = [c for c in row if c.text]
         if len(texts) < 2 or any(c.start < label_stop for c in texts):
             continue
@@ -763,6 +773,11 @@ def _place(table: _Element) -> list[list[_Placed]]:
     A rowspan covers the rows below it whatever they print: a cell whose
     colspan runs over the covered slot (a malformed table) does not carry
     the rowspan into a later row.
+
+    A row or cell the filer hid (``visibility:hidden``, ``display:none``)
+    prints nothing, and keeps its columns (parser 37): Apple's fiscal 2010
+    to 2012 releases set a hidden "September 30," over every column, so
+    the quarters' headers read two dates and none was placed.
     """
     out: list[list[_Placed]] = []
     pending: dict[int, tuple[int, _Placed]] = {}  # column -> (rows left, cell)
@@ -778,6 +793,7 @@ def _place(table: _Element) -> list[list[_Placed]]:
     for tr in table.iter("tr"):
         if tr.getparent() is not None and _owning_table(tr) is not table:
             continue
+        hidden_row = _is_hidden(tr)
         row: list[_Placed] = []
         col = 0
         due = set(pending)
@@ -796,7 +812,8 @@ def _place(table: _Element) -> list[list[_Placed]]:
             take_pending()
             span = _int(td.get("colspan"), 1)
             rowspan = _int(td.get("rowspan"), 1)
-            cell = _Placed(col, span, _cell_text(td), td)
+            text = "" if hidden_row or _is_hidden(td) else _cell_text(td)
+            cell = _Placed(col, span, text, td)
             row.append(cell)
             if rowspan > 1:
                 pending[col] = (rowspan - 1, cell)
@@ -812,6 +829,12 @@ def _place(table: _Element) -> list[list[_Placed]]:
                 count_down(start)
         out.append(row)
     return out
+
+
+def _is_hidden(element: _Element) -> bool:
+    """A row or cell whose own style keeps it off the page."""
+    style = _style(element)
+    return style.get("visibility") == "hidden" or style.get("display") == "none"
 
 
 def _owning_table(element: _Element) -> Optional[_Element]:

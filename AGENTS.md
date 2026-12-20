@@ -2001,7 +2001,29 @@ cell that spans the header rows repeats on a spacer row between them,
 which does not end the header (parser 36): Visa's fiscal 2021 summaries
 print "(in millions ...)" beside "Three Months Ended June 30, 2021 | YoY
 Change" and, a spacer below, beside "GAAP | Non-GAAP", whose columns had
-read as "GAAP" alone. A row of headers in the body, with no label, that
+read as "GAAP" alone. A header block repeated in the body that names
+no period keeps the periods of the header above it, column by column
+(`_with_periods_above` in [cells.py](filings/parsers/doc_tables/cells.py),
+parser 37), and a header row in the middle of a table heads the values it
+reaches as the first header does (`_headers_over_values`): Apple's data
+sheets print "Q3'06 Actual | Q4'05 Actual | Q4'06 Actual" once over the
+segments' units and revenue and repeat only "Units K | Rev $M" over the
+products', whose figures had no period. A row or cell styled
+`visibility:hidden` or `display:none` is left out (`_is_hidden` in
+[html.py](filings/parsers/doc_tables/html.py)). Where the repeated
+header starts a table of its own under the same title, with no period,
+only columns of the table before and no word its header lacks, no date,
+and two periods or more above it, its columns take the table before's
+periods, a dated change's period too (`with_periods_of` in
+[doc_tables/\_\_init\_\_.py](filings/parsers/doc_tables/__init__.py),
+parsers 38 and 40). A change column whose header spells out year over
+year ("Year/Year Change", "Year-over-Year") is the change to the later
+period of the table's one pair of periods a year apart
+(`_named_year_over_year`, parser 39): Apple's data sheets set it beside a
+quarter, its quarter before and its quarter a year before. "Y/Y" and
+"YoY" stay a plain change, since tables print them where the dating was
+not measured. Cells extracted before parser 40 read none of these: run
+`make documents-extract` before the refresh. A row of headers in the body, with no label, that
 shares a heading with the header's last row renames that row for the rows
 below it (`_renames`): Palantir's financial summaries span "Third
 Quarter | Amount" over two columns and print "Amount | Margin" above

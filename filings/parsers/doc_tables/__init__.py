@@ -18,6 +18,7 @@ reads one grid.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
@@ -25,7 +26,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 38
+PARSER_VERSION = 40
 
 
 @dataclass(frozen=True)
@@ -192,7 +193,103 @@ def grid_cells_after(grid: Grid, previous: list[TableCell]) -> list[TableCell]:
     follows = (
         grid.follows and bool(previous) and previous[0].table_index == grid.index - 1
     )
-    return continued(grid_cells(grid), previous, follows)
+    return with_periods_of(continued(grid_cells(grid), previous, follows), previous)
+
+
+def _words(header: str) -> set[str]:
+    return {w for w in re.split(r"[\s|]+", header.lower()) if w}
+
+
+#: A word of a date or a period: a month, a year, a quarter.
+_DATED_WORD = re.compile(
+    r"\b(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?"
+    r"|aug(?:ust)?|sept?(?:ember)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"
+    r"|(?:19|20)\d\d|q[1-4]|[1-4]q)\b",
+    re.I,
+)
+
+
+def with_periods_of(
+    cells: list[TableCell], previous: list[TableCell]
+) -> list[TableCell]:
+    """``cells`` with the periods of the table before, whose headers they
+    repeat without them (parser 38).
+
+    A data sheet prints its segments under "Q4'06 Actual | CPU Units K |
+    Rev M$" and, as a table of its own under the same title, its products
+    under "Units K | Rev M$" alone, in the same columns. Where a table names
+    no period, every one of its columns is one of the table before's, and
+    each column's header holds no word the header above it lacks (a period
+    column read as ``other``, a change column as the same change), each
+    period column takes the period and the period's words of the header
+    above it. Only where the table repeats two periods' columns or more,
+    and its own headers name no date ("September 30," over a balance)
+    and no period: a single column under a scale line ("(in millions)")
+    whose rows name their own years is no such table.
+    """
+    from .headers import read_period
+
+    if not cells or not previous or cells[0].table_title != previous[0].table_title:
+        return cells
+    if any(c.period_end or c.period_months or c.fiscal_label for c in cells):
+        return cells
+    heads: dict[int, TableCell] = {}
+    for cell in previous:
+        heads.setdefault(cell.column_index, cell)
+    columns = {c.column_index: c for c in cells}
+    if not set(columns) <= set(heads) or not any(
+        heads[j].column_kind == "period" for j in columns
+    ):
+        return cells
+    for j, cell in columns.items():
+        head = heads[j]
+        if not cell.column_header or not _words(cell.column_header) <= _words(
+            head.column_header
+        ):
+            return cells
+        # A period column's twin reads as no period, a dated change's as a
+        # plain change: the dates are what the table leaves out.
+        wanted = {"period": "other", "yoy": "change"}.get(
+            head.column_kind, head.column_kind
+        )
+        if cell.column_kind != wanted or _DATED_WORD.search(cell.column_header):
+            return cells
+    periods = {
+        (heads[j].period_end, heads[j].period_months, heads[j].fiscal_label)
+        for j in columns
+        if heads[j].column_kind == "period"
+    }
+    if len(periods) < 2:
+        return cells
+    out = []
+    for cell in cells:
+        head = heads[cell.column_index]
+        if head.column_kind == "yoy":
+            out.append(
+                replace(
+                    cell,
+                    column_kind="yoy",
+                    period_end=head.period_end,
+                    period_months=head.period_months,
+                    fiscal_label=head.fiscal_label,
+                )
+            )
+            continue
+        if head.column_kind != "period":
+            out.append(cell)
+            continue
+        dated = [p for p in head.column_header.split(" | ") if read_period(p).found]
+        out.append(
+            replace(
+                cell,
+                column_header=" | ".join([*dated, cell.column_header]),
+                column_kind=head.column_kind,
+                period_end=head.period_end,
+                period_months=head.period_months,
+                fiscal_label=head.fiscal_label,
+            )
+        )
+    return out
 
 
 def document_grids(data: bytes, content_type: str) -> list[Grid]:
