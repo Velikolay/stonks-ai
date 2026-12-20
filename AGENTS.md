@@ -1968,6 +1968,21 @@ their 19,400 cells was placed. A column of bare decimal fractions (".1",
 figure, where every figure of the column is such a fraction
 (`_with_decimals_joined` in [html.py](filings/parsers/doc_tables/html.py),
 parser 38): ASML's 2004-2005 summaries set "329" and ".1" apart.
+A table whose title or line right above its header is a span alone
+("Three Months Ended", "Year Ended", over columns headed "April 30, |
+May 1," and "| 2005") gives that span to its dated columns that print
+none (`_title_months`, `_lead_span_months`, parser 39): NVIDIA's 10-Q
+MD&A tables of margins, and ASML's quarterly summaries headed "Three
+months ended,", whose dates had been placed nowhere. A "Y/Y" column
+after fiscal-labelled columns ("Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q |
+Y/Y") that hold exactly one pair of the same quarter a year apart is the
+change to the later one (`_labelled_year_pair`), and "Q/Q" stays a
+change. A corner cell that names the table before a scale ("Non-GAAP
+($ in millions)") names it without the scale, and a single title row
+over the header ("GAAP", "Non-GAAP" over NVIDIA's CFO commentary
+summaries, whose corner holds only the scale) names the table where the
+corner does not (`_corner_name`, parser 38), so a mapping's
+`path_pattern` reads `summary > non-gaap$`.
 Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
 that block's group: Walmart's comparable sales tables print "With Fuel |

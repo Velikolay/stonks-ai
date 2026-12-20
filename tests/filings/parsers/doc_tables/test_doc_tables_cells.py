@@ -168,7 +168,7 @@ def test_change_and_other_columns_beside_periods():
     assert kinds == [
         ("period", "currency"),
         ("period", "currency"),
-        ("change", "percent"),
+        ("yoy", "percent"),
         ("other", "percent"),
         ("other", "currency"),
     ]
@@ -885,6 +885,106 @@ def test_a_corner_that_states_the_scale_or_the_period_is_not_a_name():
         <table><tr><td>{corner}</td><td>2026</td><td>2025</td></tr>
         <tr><td>Cloud</td><td>50</td><td>40</td></tr></table>"""
         assert {c.table_title for c in _cells(html)} == {"Revenue"}, corner
+
+
+def test_a_corner_name_before_the_scale_in_parentheses_names_the_table():
+    """A summary printed twice under one heading, its GAAP and its
+    non-GAAP figures, told apart only by the corner's name before the
+    scale; the scale still reads."""
+    html = """
+    <p style="font-weight:bold">Q3 Fiscal 2027 Summary</p>
+    <table><tr><td>GAAP ($ in billions, except earnings per share)</td>
+    <td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$65.3</td><td>$59.7</td></tr></table>
+    <table><tr><td>Non-GAAP ($ in billions, except earnings per share)</td>
+    <td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$64.9</td><td>$59.1</td></tr></table>"""
+    cells = [c for c in _cells(html) if c.column_header == "Q3 FY27"]
+    assert {(c.table_title, c.value, c.scale) for c in cells} == {
+        ("Q3 Fiscal 2027 Summary > GAAP", Decimal("65.3"), 10**9),
+        ("Q3 Fiscal 2027 Summary > Non-GAAP", Decimal("64.9"), 10**9),
+    }
+
+
+def test_a_title_that_is_only_a_span_gives_its_dated_columns_that_span():
+    """An MD&A table headed "Year Ended" over columns of dates alone; a
+    column that prints its own span keeps it."""
+    html = """
+    <p style="font-weight:bold">Year Ended</p>
+    <table><tr><td></td><td>January 28, 2007</td><td>January 29, 2006</td>
+    <td>Three Months Ended January 28, 2007</td></tr>
+    <tr><td>Gross profit</td><td>42.4%</td><td>38.3%</td><td>43.0%</td></tr>
+    </table>"""
+    found = {(c.period_end, c.period_months) for c in _cells(html)}
+    assert found == {
+        (date(2007, 1, 28), 12),
+        (date(2006, 1, 29), 12),
+        (date(2007, 1, 28), 3),
+    }
+
+
+def test_a_span_alone_over_the_header_gives_its_dated_columns_that_span():
+    """ "Three Months Ended" in the label cell above the dates, under a
+    heading that titles the table: the dated columns are quarters, as under
+    a title of that span alone, whichever of the two names the table."""
+    html = """
+    <p style="font-weight:bold">Results of Operations</p>
+    <table><tr><td>Three Months Ended</td><td></td><td></td><td></td></tr>
+    <tr><td></td><td>April 30,</td><td>May 1,</td><td></td></tr>
+    <tr><td></td><td>2006</td><td>2005</td><td>Change</td></tr>
+    <tr><td>Revenue</td><td>$1,000</td><td>$800</td><td>25%</td></tr>
+    </table>"""
+    found = {
+        (c.period_end, c.period_months)
+        for c in _cells(html)
+        if c.column_kind == "period"
+    }
+    assert found == {(date(2006, 4, 30), 3), (date(2005, 5, 1), 3)}
+
+
+def test_a_year_over_year_column_compares_the_quarter_a_year_back():
+    """ "Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q | Y/Y": the Y/Y change is the
+    third quarter's over a year; the sequential change keeps no period."""
+    html = """
+    <table><tr><td>($ in millions)</td><td>Q3 FY27</td><td>Q2 FY27</td>
+    <td>Q3 FY26</td><td>Q/Q*</td><td>Y/Y*</td></tr>
+    <tr><td>Revenue</td><td>$115,800</td><td>$96,200</td><td>$57,000</td>
+    <td>20%</td><td>103%</td></tr></table>"""
+    cells = {c.column_header: c for c in _cells(html)}
+    yoy = cells["Y/Y*"]
+    assert (yoy.column_kind, yoy.fiscal_label, yoy.value) == (
+        "yoy",
+        "Q3 2027",
+        Decimal("103"),
+    )
+    assert cells["Q/Q*"].column_kind == "change"
+    assert cells["Q/Q*"].period_end is None and cells["Q/Q*"].fiscal_label is None
+
+
+def test_a_year_over_year_column_without_one_pair_a_year_apart_stays_a_change():
+    html = """
+    <table><tr><td></td><td>Q3 FY27</td><td>Q2 FY27</td><td>Y/Y</td></tr>
+    <tr><td>Revenue</td><td>115.8</td><td>96.2</td><td>103%</td></tr></table>"""
+    cells = {c.column_header: c for c in _cells(html)}
+    assert cells["Y/Y"].column_kind == "change"
+
+
+def test_a_basis_row_over_the_header_names_the_table():
+    """The summary printed twice, its basis in a row spanning the table
+    above the header and the scale in the corner."""
+    html = """
+    <p style="font-weight:bold">Q3 Fiscal 2027 Summary</p>
+    <table><tr><td colspan="3">GAAP</td></tr>
+    <tr><td>($ in billions)</td><td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$65.3</td><td>$59.7</td></tr></table>
+    <table><tr><td colspan="3">Non-GAAP</td></tr>
+    <tr><td>($ in billions)</td><td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$64.9</td><td>$59.1</td></tr></table>"""
+    cells = [c for c in _cells(html) if c.column_header == "Q3 FY27"]
+    assert {(c.table_title, c.value) for c in cells} == {
+        ("Q3 Fiscal 2027 Summary > GAAP", Decimal("65.3")),
+        ("Q3 Fiscal 2027 Summary > Non-GAAP", Decimal("64.9")),
+    }
 
 
 def test_a_header_set_a_cell_too_far_right_moves_back_over_its_figures():
