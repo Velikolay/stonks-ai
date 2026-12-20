@@ -383,8 +383,11 @@ named AS MATERIALIZED (
     CROSS JOIN LATERAL (
         SELECT l.*
         FROM labels l
-        WHERE l.company_id = d.company_id AND l.column_kind = d.column_kind
-          AND l.row_label ~* d.words
+        -- The CASE makes the company and kind match first: as two ANDed
+        -- conditions the planner tested the pattern first, every KPI's
+        -- against every company's labels (15 million matches, 107 s).
+        WHERE CASE WHEN l.company_id = d.company_id AND l.column_kind = d.column_kind
+                   THEN l.row_label ~* d.words ELSE false END
         OFFSET 0
     ) l
     -- An adjusted or non-GAAP row is the twin's, as an Adjusted or
@@ -420,6 +423,20 @@ levels AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, 'year', fiscal_year * 4 + 3, value
     FROM derived.yearly_kpis, scope
     WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
+-- The line's own growth where it has the year before, a year back being
+-- four on the index: a window, not a self-join per cell.
+growth AS MATERIALIZED (
+    SELECT company_id, kpi, slot, n, (value / last_year - 1) * 100 AS rate
+    FROM (
+        SELECT company_id, kpi, slot, n, value,
+               first_value(value) OVER (
+                   PARTITION BY company_id, kpi, slot ORDER BY n
+                   RANGE BETWEEN 4 PRECEDING AND 4 PRECEDING) AS last_year
+        FROM levels
+        WHERE axis = '' AND member = ''
+    ) l
+    WHERE last_year <> 0
 ),
 -- What the KPI tables read, and the labels each table series reads.
 read AS MATERIALIZED (
@@ -506,6 +523,14 @@ ignored AS MATERIALIZED (
       AND (m.from_period IS NULL OR c.period_end >= m.from_period)
       AND (m.to_period IS NULL OR c.period_end <= m.to_period)
 ),
+-- A change column off its line's growth, by more than a point or 3%.
+contradicted AS MATERIALIZED (
+    SELECT c.id, g.kpi
+    FROM cells c
+    JOIN growth g ON g.company_id = c.company_id AND g.slot = c.slot AND g.n = c.n
+    WHERE c.column_kind = 'yoy'
+      AND abs(g.rate - c.value) > greatest(1, 0.03 * abs(g.rate))
+),
 -- The quarters and years each company series holds, once; a year sits on
 -- its fourth quarter's index.
 held AS MATERIALIZED (
@@ -551,24 +576,7 @@ WHERE (n.company_id, n.kpi, c.slot, c.n) NOT IN (SELECT company_id, kpi, slot, n
   -- And it agrees with the line's own growth where the line has both
   -- years; a constant-currency rate need not.
   AND (c.column_kind <> 'yoy' OR n.organic
-       OR (NOT EXISTS (
-                SELECT 1 FROM levels a
-                 JOIN levels b ON b.company_id = a.company_id AND b.kpi = a.kpi
-                  AND b.axis = a.axis AND b.member = a.member
-                  AND b.slot = a.slot AND b.n = a.n - 4 AND b.value <> 0
-                 WHERE a.company_id = c.company_id AND a.kpi = n.line
-                   AND a.axis = '' AND a.member = ''
-                   AND a.slot = c.slot AND a.n = c.n)
-            OR EXISTS (
-                SELECT 1 FROM levels a
-                 JOIN levels b ON b.company_id = a.company_id AND b.kpi = a.kpi
-                  AND b.axis = a.axis AND b.member = a.member
-                  AND b.slot = a.slot AND b.n = a.n - 4 AND b.value <> 0
-                 WHERE a.company_id = c.company_id AND a.kpi = n.line
-                   AND a.axis = '' AND a.member = ''
-                   AND a.slot = c.slot AND a.n = c.n
-                   AND abs((a.value / b.value - 1) * 100 - c.value)
-                       <= greatest(1, 0.03 * abs((a.value / b.value - 1) * 100)))))
+       OR (c.id, n.line) NOT IN (SELECT id, kpi FROM contradicted))
   -- A dated column with no span is a balance, which only a stock KPI
   -- reads, as in the KPI refresh: unearned revenue is no revenue.
   AND (n.aggregation = 'stock' OR NOT c.balance)
@@ -805,8 +813,6 @@ unread AS MATERIALIZED (
       AND p.n IS NOT NULL AND p.slot IS NOT NULL
       AND (f.period_end IS NULL OR f.period_end <= d.published_date)
       AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
-      AND (f.company_id, btrim(f.row_label)) IN (SELECT company_id, row_label FROM own)
-      AND f.id NOT IN (SELECT document_cell_id FROM read)
 ),
 ignored AS MATERIALIZED (
     SELECT DISTINCT u.id
@@ -832,6 +838,37 @@ held AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, value, 'year', fiscal_year * 4 + 3
     FROM derived.yearly_kpis, scope
     WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+),
+-- The line's own growth where it has the year before, a year back being
+-- four on the index: a window, not a self-join per cell.
+growth AS MATERIALIZED (
+    SELECT company_id, kpi, axis, member, slot, n, (value / last_year - 1) * 100 AS rate
+    FROM (
+        SELECT company_id, kpi, axis, member, slot, n, value,
+               first_value(value) OVER (
+                   PARTITION BY company_id, kpi, axis, member, slot ORDER BY n
+                   RANGE BETWEEN 4 PRECEDING AND 4 PRECEDING) AS last_year
+        FROM levels
+    ) l
+    WHERE last_year <> 0
+),
+-- A change column off its line's growth, by more than a point or 3%, per
+-- series of the line.
+contradicted AS MATERIALIZED (
+    SELECT u.id, g.kpi, g.axis, g.member
+    FROM unread u
+    JOIN growth g ON g.company_id = u.company_id AND g.slot = u.slot AND g.n = u.n
+    WHERE u.column_kind = 'yoy'
+      AND abs(g.rate - u.value) > greatest(1, 0.03 * abs(g.rate))
+),
+-- A cell whose value, within 0.5%, a series of some KPI holds in its slot,
+-- on any member.
+near AS MATERIALIZED (
+    SELECT DISTINCT u.id, k.kpi
+    FROM unread u
+    JOIN held k ON k.company_id = u.company_id AND k.slot = u.slot AND k.n = u.n
+    WHERE abs(k.value - u.scaled) <= 0.005 * abs(k.value)
+       OR abs(k.value - u.value) <= 0.005 * abs(k.value)
 ),
 explained AS (
     SELECT company_id, metric, axis, member
@@ -871,24 +908,8 @@ WHERE u.id NOT IN (SELECT id FROM ignored)
                     AND (u.company_id, u.title_tail) NOT IN (SELECT company_id, member FROM members)
                     AND (u.company_id, u.path_tail) NOT IN (SELECT company_id, member FROM members)))
            AND (o.kpi ~ '^organic_'
-                OR (NOT EXISTS (
-                SELECT 1 FROM levels a
-                 JOIN levels b ON b.company_id = a.company_id AND b.kpi = a.kpi
-                  AND b.axis = a.axis AND b.member = a.member
-                  AND b.slot = a.slot AND b.n = a.n - 4 AND b.value <> 0
-                 WHERE a.company_id = u.company_id AND a.kpi = o.line
-                   AND a.axis = o.axis AND a.member = o.member
-                   AND a.slot = u.slot AND a.n = u.n)
-            OR EXISTS (
-                SELECT 1 FROM levels a
-                 JOIN levels b ON b.company_id = a.company_id AND b.kpi = a.kpi
-                  AND b.axis = a.axis AND b.member = a.member
-                  AND b.slot = a.slot AND b.n = a.n - 4 AND b.value <> 0
-                 WHERE a.company_id = u.company_id AND a.kpi = o.line
-                   AND a.axis = o.axis AND a.member = o.member
-                   AND a.slot = u.slot AND a.n = u.n
-                   AND abs((a.value / b.value - 1) * 100 - u.value)
-                       <= greatest(1, 0.03 * abs((a.value / b.value - 1) * 100)))))))
+                OR (u.id, o.line, o.axis, o.member) NOT IN (
+                    SELECT id, kpi, axis, member FROM contradicted))))
   AND (o.aggregation = 'stock' OR NOT u.balance)
   AND u.n / 4 BETWEEN coalesce(o.from_year, 0) AND coalesce(o.to_year, 9999)
   AND (o.label_names_kpi
@@ -899,18 +920,13 @@ WHERE u.id NOT IN (SELECT id FROM ignored)
               AND t.member = o.member AND t.row_label = o.row_label
               AND t.column_kind = u.column_kind AND t.path = u.path
        ))
-  AND NOT EXISTS (
-        SELECT 1 FROM held k
-        WHERE k.company_id = o.company_id AND k.kpi = o.kpi AND k.axis = o.axis
-          AND k.member = o.member AND k.slot = u.slot AND k.n = u.n
-    )
-  AND NOT EXISTS (
-        SELECT 1 FROM held k
-        WHERE k.company_id = o.company_id AND k.kpi = o.kpi
-          AND k.slot = u.slot AND k.n = u.n
-          AND (abs(k.value - u.scaled) <= 0.005 * abs(k.value)
-               OR abs(k.value - u.value) <= 0.005 * abs(k.value))
-    )
+  -- NOT IN on a materialized set is one hashed lookup per row. The planner
+  -- reckons a handful of rows here where there are tens of thousands, and
+  -- ran NOT EXISTS on held as a nested loop: a billion comparisons, from
+  -- two minutes to half an hour a run.
+  AND (o.company_id, o.kpi, o.axis, o.member, u.slot, u.n) NOT IN (
+        SELECT company_id, kpi, axis, member, slot, n FROM held)
+  AND (u.id, o.kpi) NOT IN (SELECT id, kpi FROM near)
   AND NOT EXISTS (
         SELECT 1 FROM explained x
         WHERE x.company_id = o.company_id AND x.metric = o.kpi

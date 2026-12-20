@@ -1358,3 +1358,69 @@ def test_a_header_row_in_the_body_renames_the_last_header_row():
         ("Income from Operations", "Third Quarter | Amount", "Q3 2024", 113140),
         ("Income from Operations", "Third Quarter | Margin", "Q3 2024", 16),
     ]
+
+
+TESLA_SUPPLEMENTAL = """
+<table>
+<tr><td></td><td colspan="2">Three Months Ended</td></tr>
+<tr><td></td><td>June 30, 2010</td><td>March 31, 2010</td></tr>
+<tr><td>Revenues</td><td>28,405</td><td>20,812</td></tr>
+<tr><td></td><td>June 30, 2010</td><td>March 31, 2010</td></tr>
+<tr><td>Cash and cash equivalents</td><td>105,000</td><td>99,000</td></tr>
+</table>
+"""
+
+
+def test_a_body_header_that_names_a_period_opens_a_block_of_its_own():
+    """Tesla's 2010 supplemental tables print the quarter's flows under
+    "Three Months Ended" and the balances under the bare dates: a header
+    that names a period renames nothing, so the balances are no quarter."""
+    cells = _cells(TESLA_SUPPLEMENTAL)
+    cash = [c for c in cells if c.row_label == "Cash and cash equivalents"]
+    assert [(c.column_header, c.period_months) for c in cash] == [
+        ("June 30, 2010", None),
+        ("March 31, 2010", None),
+    ]
+    revenues = [c for c in cells if c.row_label == "Revenues"]
+    assert [c.period_months for c in revenues] == [3, 3]
+
+
+APPLE_SUMMARY = """
+<table>
+<tr><td></td><td>Q2 2008</td><td>Q2 2008</td><td>Sequential Change</td><td>Year/Year Change</td></tr>
+<tr><td></td><td>CPU Units K</td><td>Rev $M</td><td>Revenue</td><td>Revenue</td></tr>
+<tr><td>Americas</td><td>884</td><td>$3,268</td><td>- 24%</td><td>32%</td></tr>
+<tr><td></td><td></td><td></td><td>Sequential Change</td><td>Year/Year Change</td></tr>
+<tr><td></td><td>Units K</td><td>Rev $M</td><td>Revenue</td><td>Revenue</td></tr>
+<tr><td>iPod</td><td>10,644</td><td>1,818</td><td>- 55%</td><td>8%</td></tr>
+</table>
+"""
+
+
+def test_a_renaming_row_does_not_open_a_block_with_the_row_above_it():
+    """Apple's summary data rename "CPU Units K" to "Units K" over the
+    product rows, under a row repeating the change columns' names: the
+    renamed columns keep the quarter."""
+    cells = _cells(APPLE_SUMMARY)
+    ipod = [c for c in cells if c.row_label == "iPod" and c.column_kind == "period"]
+    assert [(c.column_header, c.fiscal_label) for c in ipod] == [
+        ("Q2 2008 | Units K", "Q2 2008"),
+        ("Q2 2008 | Rev $M", "Q2 2008"),
+    ]
+
+
+YEAR_TO_DATE_UNDER_A_QUARTER = """
+<p style="font-weight:bold">Q3 2024 Results</p>
+<table>
+<tr><td></td><td>Quarter</td><td>Year-to-Date</td></tr>
+<tr><td>Deliveries</td><td>462,890</td><td>1,293,656</td></tr>
+</table>
+"""
+
+
+def test_a_title_does_not_date_a_column_of_another_span():
+    cells = _cells(YEAR_TO_DATE_UNDER_A_QUARTER)
+    assert [(c.column_header, c.fiscal_label) for c in cells] == [
+        ("Quarter", "Q3 2024"),
+        ("Year-to-Date", None),
+    ]

@@ -34,7 +34,8 @@ from .headers import Period, read_period
 
 #: The style of a slide's text layer: type of a point or less, or white.
 _HIDDEN = re.compile(
-    r"font-size:\s*(?:0|1)(?:\.\d+)?pt|color:\s*(?:white|#fff(?:fff)?)\b", re.I
+    r"font-size:\s*(?:0|1)(?:\.\d+)?pt|(?<![-\w])color:\s*(?:white|#fff(?:fff)?)\b",
+    re.I,
 )
 #: One period in a header, in one token or two: "Q3-2023", "Q3 2023", "3Q26",
 #: "1Q 16", "Q3 FY26", "FY2023", "2023".
@@ -44,10 +45,16 @@ _PERIOD = re.compile(
 )
 #: A change column a header names after its periods.
 _CHANGE_HEADER = re.compile(r"(?:YoY|QoQ|Y/Y|Q/Q|Seq\.?)", re.I)
+#: A word after one that makes it a row's label instead ("Y/Y Change",
+#: "YoY growth").
+_CHANGE_WORD = re.compile(
+    r"(?:change|growth|chg\.?|increase|decrease|%|variance|var\.?)", re.I
+)
 #: A figure as the text layer prints it: "416,800", "(2,460)", "16.1%",
 #: "$0.66", "-17%", "323bp", or a dash for none.
 _FIGURE = re.compile(
-    r"[(+\-–]?[$€£¥]?\d[\d,]*(?:\.\d+)?[$€£¥]?(?:%|bps?|ppts?|pts?)?\)?%?|[—–-]|n/?a|NM",
+    r"[(+\-–]?[$€£¥]?\(?\d[\d,]*(?:\.\d+)?[$€£¥]?(?:%|bps?|ppts?|pts?)?\)?"
+    r"(?:%|bps?|ppts?|pts?)?|[—–-]|(?-i:n/a|N/A|NA|NM)",
     re.I,
 )
 #: A unit printed as a token of its own after a figure: "323 bp", "39.9 %".
@@ -61,7 +68,7 @@ _SPACED_RUN = re.compile(r"(?:\b[A-Z] ){3,}[A-Z]\b(?:\s{2,}(?:[A-Z] )+[A-Z]\b)*"
 #: A change figure: "160bp", "-2%", "+17.6%", "(5.5)ppts". One inside a
 #: label is the change of a row whose figures the text left out.
 _CHANGE_FIGURE = re.compile(
-    r"[(+\-–]?\d[\d,]*(?:\.\d+)?(?:%|bps?|ppts?|pts?)\)?%?", re.I
+    r"[(+\-–]?\d[\d,]*(?:\.\d+)?\)?(?:%|bps?|ppts?|pts?)\)?", re.I
 )
 #: A page number or footnote mark after a table's last row.
 _PAGE = re.compile(r"\d{1,3}")
@@ -172,7 +179,11 @@ def _header_at(tokens: list[str], i: int) -> Optional[tuple[list[str], list[str]
     if keys != sorted(keys) and keys != sorted(keys, reverse=True):
         return None
     changes: list[str] = []
-    while j < len(tokens) and _CHANGE_HEADER.fullmatch(tokens[j]):
+    while (
+        j < len(tokens)
+        and _CHANGE_HEADER.fullmatch(tokens[j])
+        and not (j + 1 < len(tokens) and _CHANGE_WORD.fullmatch(tokens[j + 1]))
+    ):
         changes.append(tokens[j])
         j += 1
     return texts, changes, j
@@ -187,7 +198,7 @@ def _tables(text: str, titles: list[str]) -> Iterator[tuple[str, str, list[list[
     while i < len(tokens):
         header = _header_at(tokens, i)
         if header is None:
-            i += 1
+            i = _past_repeated_run(tokens, i)
             continue
         texts, changes, j = header
         rows, end = _rows(tokens, j, len(texts), len(changes))
@@ -200,6 +211,19 @@ def _tables(text: str, titles: list[str]) -> Iterator[tuple[str, str, list[list[
             i = end
         else:
             i = j
+
+
+def _past_repeated_run(tokens: list[str], i: int) -> int:
+    """Where to look for a header after token ``i``: past the whole run of
+    periods starting there when the run repeats one, since its tail is no
+    header either (TSMC's "3Q26 3Q26 2Q26 3Q25": "3Q26 2Q26 3Q25" would put
+    the figures of the first three columns under the last three)."""
+    labels: list[str] = []
+    j = i
+    while (found := _period_at(tokens, j)) is not None:
+        labels.append(found[1].fiscal_label or "")
+        j += found[2]
+    return j if len(set(labels)) < len(labels) else i + 1
 
 
 def _rows(
@@ -233,6 +257,11 @@ def _rows(
                 return rows, i
         if j >= len(tokens) or not label or not re.search(r"[A-Za-z]", " ".join(label)):
             return rows, i
+        if _header_at(tokens, j) is not None:
+            # The header again, under a label of its own: the next table's
+            # (ASML's "Year ended December 31 (€, in millions) 2018 2019
+            # 2020" read as a row of three figures).
+            return rows, i
         while (
             _FOOTNOTE.fullmatch(tokens[j])
             and _figures_from(tokens, j) > periods + changes
@@ -251,6 +280,9 @@ def _rows(
         heading, name = _heading_of(" ".join(label))
         if heading:
             rows.append([heading] + [""] * (periods + changes))
+        basic = _BASIC.match(rows[-1][0]) if rows else None
+        if basic and name.casefold() == "diluted":
+            name = basic.group(1) + name
         row = [name] + values + extra + [""] * (changes - len(extra))
         if j < len(tokens) and _is_figure(tokens[j]):
             if (
@@ -281,10 +313,27 @@ _CAPS_HEAD = re.compile(r"^((?:[A-Z][A-Z&,.'’()–-]+\s+)+)(?=[A-Z][a-z])")
 _COLON_HEAD = re.compile(r"^(.{8,}?):\s+(?=[A-Z])")
 
 
+#: Capitals that are part of a line's name, not a heading over it: "EBITDA
+#: Margin", "GAAP Net income", AMD's "TTM GAAP Net Income".
+_ACRONYM = re.compile(
+    r"(?:NON-)?GAAP|EBITDA?|EPS|TTM|LTM|FCF|ROIC?|ROE|ARR|ARPU|IFRS|R&D|SG&A|FX|"
+    r"OPEX|CAPEX|U\.?S\.?|[A-Z]{1,3}"
+)
+#: A label that ends in the basic figure of a per-share or share-count line,
+#: whose words name the diluted row after it too ("Net income per share of
+#: common stock attributable to common stockholders Basic 0.08 ... Diluted
+#: 0.07"): a heading row would head every row after them.
+_BASIC = re.compile(r"^(.{8,}?\s)Basic$", re.I)
+
+
 def _heading_of(label: str) -> tuple[str, str]:
     """The section heading a row's label starts with, if any, and the rest."""
     caps = _CAPS_HEAD.match(label)
-    if caps and re.search(r"[A-Z]{2}", caps.group(1)):
+    if (
+        caps
+        and re.search(r"[A-Z]{2}", caps.group(1))
+        and not all(_ACRONYM.fullmatch(w.strip(",.")) for w in caps.group(1).split())
+    ):
         return caps.group(1).strip(), label[caps.end() :]
     colon = _COLON_HEAD.match(label)
     if colon:

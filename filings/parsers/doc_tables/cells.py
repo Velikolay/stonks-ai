@@ -165,6 +165,8 @@ class _Row:
     texts: dict[int, str]
     parsed: dict[int, Parsed]
     kind: str = "body"  # body, header, section, empty, title
+    # A header only because it renames the header's last row (``_renames``).
+    renames: bool = False
 
 
 @dataclass(frozen=True)
@@ -292,7 +294,10 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             if not in_header:
                 renamed = (
                     block[:-1]
-                    if block and _renames(row, set(block[-1].texts.values()))
+                    if block
+                    and row.renames
+                    and not span_line
+                    and _renames(row, set(block[-1].texts.values()))
                     else []
                 )
                 block = renamed
@@ -704,9 +709,16 @@ def _renames(row: _Row, lead_texts: set[str]) -> bool:
     """A row of headers in the body, with no label, that renames the last
     row of the table's header: Palantir's financial summaries head
     "Third Quarter | Amount" over revenue and "Amount | Margin" further
-    down, over operating income and its margin."""
+    down, over operating income and its margin. A row that names a period
+    or a year opens a block of its own: S&P Global's "2009 | 2008" over its
+    operating profit, Tesla's balances under "Three Months Ended"."""
     texts = set(row.texts.values())
-    return not row.label and len(texts) >= 2 and bool(texts & lead_texts)
+    return (
+        not row.label
+        and len(texts) >= 2
+        and bool(texts & lead_texts)
+        and not any(has_period_words(t) or is_year(split_footnote(t)[0]) for t in texts)
+    )
 
 
 def _classify(rows: list[_Row]) -> None:
@@ -745,9 +757,12 @@ def _classify(rows: list[_Row]) -> None:
             continue
         elif _is_header_like(row):
             names_period = any(has_period_words(t) for t in row.texts.values())
+            row.renames = not (names_period or in_header or after_span) and _renames(
+                row, lead_texts
+            )
             row.kind = (
                 "header"
-                if names_period or in_header or after_span or _renames(row, lead_texts)
+                if names_period or in_header or after_span or row.renames
                 else "empty"
             )
             in_header = row.kind == "header"
@@ -766,6 +781,9 @@ def _classify(rows: list[_Row]) -> None:
             and len(row.texts) >= 2
             and _is_header_like(row)
             and rows[k + 1].kind == "header"
+            # A renaming row heads no block of its own (Apple's summary
+            # data: "Units K | Rev $M" under "Q4 2007 | ...").
+            and not rows[k + 1].renames
         ):
             row.kind = "header"
 
@@ -828,6 +846,14 @@ _FIGURE_IN_HEADER = re.compile(r"\d\s*%|[$€£¥]\s*\d")
 _RANGE_OR_FORECAST = re.compile(
     r"\b(?:low|high|range|midpoint|outlook|guidance|forecast|projected|estimated?)\b",
     re.I,
+)
+
+
+#: A column header that names another span or an earlier period than the
+#: table's own: a quarter's title does not date it ("Year-to-Date", "Prior
+#: Year Quarter", "Last Year", "Six Months").
+_NOT_OWN_PERIOD = re.compile(
+    r"\b(?:year[- ]to[- ]date|ytd|prior|previous|last|months?|weeks?)\b", re.I
 )
 
 
@@ -912,6 +938,9 @@ def _on_own_period(
         return columns
     out = {}
     for j, column in columns.items():
+        if _NOT_OWN_PERIOD.search(column.header):
+            out[j] = column
+            continue
         kind = column_kind(column.header, period)
         out[j] = (
             replace(column, kind=kind, period=period) if kind == "period" else column
