@@ -1826,7 +1826,32 @@ only on a year end and a 10-Q only off one (`_before_xbrl` in
 [documents.py](filings/scripts/documents.py)): Microsoft's 10-Qs of
 fiscal 2003 to 2008 print its segments' operating income, and from fiscal
 2005 their revenue, where five quarters' releases print no table. Alphabet's paid clicks, impressions and TAC are only
-there after its releases stopped printing them in 2020. `xbrl` stores each
+there after its releases stopped printing them in 2020. The same pass
+stores each 10-K's and 20-F's headcount section as a document of type
+`employees` ([employees.py](filings/documents/employees.py)): in Item 1
+(Business, up to Item 1A, 1B or 2) or a 20-F's Item 6 (up to Item 7), the
+heading that names the workforce ("Employees", "Human Capital", "Our
+People", "6.D Employees") up to the next heading set the same way, by
+weight, slant, underline, capitals, size and centring. A heading is a line
+of its own or the emphasised words that open a paragraph ("Employees."
+run into Walmart's 2008 text), and a run-in section also ends at an
+emphasised line of its own. A line repeated three times or more (a running
+title), a link (the table of contents) and a table row (a bold header
+row) end nothing, unless the heading itself is in a table (TSMC's 20-F),
+and a heading followed at once by another is a contents entry. An item
+that has no such heading keeps the lines of it that state a headcount
+("approximately 17,000 employees"). Its URL is the filing's with
+`#employees`, since a document is unique on its company and URL and the
+filing's MD&A has the plain one; `source_link` puts its text directive
+after that fragment. A 20-F filed before the company's first XBRL filing
+is placed as a 10-K is. A report with no section is remembered per
+`SECTION_VERSION` and not downloaded again. `kpi-propose` reads the type
+by default for the `employees` KPI alone (`TYPE_KPIS` in
+[kpi_propose.py](filings/scripts/kpi_propose.py)), so its prompts ask
+nothing else of it. Before, Apple's and Visa's headcounts were manual
+facts and twelve companies had no series; every company but TSMC, whose
+20-Fs print the count in a table no mapping reads, now has one for most
+years from 2002. `xbrl` stores each
 such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
 whose URL is the filing's index; a cell's row label is the concept
