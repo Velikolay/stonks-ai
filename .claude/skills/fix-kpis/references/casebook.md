@@ -225,3 +225,14 @@ Not every row is a defect. Walmart stated company eCommerce growth not at
 all in FY2018-FY2023, only its segments'. It guides the full-year tax rate
 only from FY2023, and has guided adjusted EPS only since FY2020. Each of
 these is a dismissed `gap` issue, so the next run does not search again.
+
+## NVIDIA (2026-12-20)
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| GAAP and non-GAAP Summary tables of the CFO commentary read as one, so a non-GAAP figure fills the GAAP KPI | "GAAP" or "Non-GAAP" is a full-width title row over the header, and the corner holds only "($ in millions ...)" | Parser 38: the one title row names the table; mappings 800043-800050 read `summary > (non-)?gaap$`, and 800047 ignores the non-GAAP table's other rows so global 82's gross margin keeps its cells |
+| MD&A margin tables before XBRL have dates and no span | The table's title, or the line above its header, is "Three Months Ended" alone | Parser 37 and 39 (`_title_months`, `_lead_span_months`); mappings 800041-800042 read the gross and operating margin rows by path `^ > (results of operations\|(three\|six\|nine) months ended\|year ended)$`, which holds whether the span or the heading above it titles the table |
+| Pre-XBRL EPS and gross profit read from the non-GAAP statement of income | FY2007 releases print "NON-GAAP CONSOLIDATED STATEMENTS OF INCOME" with Reported, Entries and Non-GAAP columns | Anchor the GAAP paths (`^ > (condensed )?consolidated statements of ...$`); 800064-800066 read the Non-GAAP column by `column_pattern`, 800067 ignores the rest |
+| Dividends per share read twice a quarter | Releases print both "Cash dividends declared" and "paid" | One mapping per span of years by `from_period`/`to_period` (800034, 800063); a lower-id mapping takes a cell before an ignore row does |
+| Capex guidance "during the remainder of fiscal year N" proposed as the year's | 10-Q MD&A, fiscal 2004-2014 | Reject (period); issue 381 |
+| MD&A prose never read | `kpi-propose`'s default types leave out `mdna` | `--types mdna` (266 requests, $0.08): 413 facts, 373 accepted, mostly fiscal 2002-2014 tax rates, segment growth and capex |
