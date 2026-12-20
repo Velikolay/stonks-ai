@@ -2874,3 +2874,73 @@ def test_a_pdf_table_is_read_only_by_a_mapping_that_names_its_document_type():
     assert [m["id"] for m in found] == [2]
     found = normalized.matching_mappings(rows, "Visa Inc.", "", "supplement")
     assert [m["id"] for m in found] == [1, 2]
+
+
+DIVIDENDS = [
+    *DEFINITIONS,
+    {
+        "company_id": 0,
+        "kpi": "dividends_per_share",
+        "label": "Dividends Declared per Share",
+        "category": "operating",
+        "unit": "usd_per_share",
+        "aggregation": "flow",
+    },
+]
+DIVIDEND_MAPPINGS = [
+    *MAPPINGS,
+    {
+        "id": 4,
+        "company_id": 0,
+        "kpi": "dividends_per_share",
+        "row_pattern": "cash dividends declared per share",
+        "weight": 1,
+    },
+]
+
+
+def _dividends(year_value):
+    """Apple's fiscal 2020 on a calendar year: three quarters and the nine
+    months filed before its 4-for-1 split, and the year as the 10-K filed
+    after it tagged it."""
+
+    def cell(id, doc, header, value, fiscal, months):
+        label = "Cash dividends declared per share"
+        return _cell(
+            id, doc, label, header, Decimal(value), fiscal=fiscal, months=months
+        )
+
+    data = _data(
+        [
+            cell(1, 10, "Q1", "0.77", "Q1 2025", 3),
+            cell(2, 10, "Q2", "0.77", "Q2 2025", 3),
+            cell(3, 10, "Q3", "0.82", "Q3 2025", 3),
+            cell(4, 10, "9M", "2.36", "Q3 2025", 9),
+            cell(5, 11, "FY", year_value, "FY 2025", 12),
+        ]
+    )
+    data.put("kpi_definitions", frame("kpi_definitions", DIVIDENDS))
+    data.put("kpi_mappings", frame("kpi_mappings", DIVIDEND_MAPPINGS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarterly = periods.run_quarterly(data)
+    data.put("quarterly_kpis", quarterly)
+    return quarterly, periods.run_yearly(data)
+
+
+def test_a_dividend_per_share_derives_its_fourth_quarter_from_the_year():
+    quarterly, yearly = _dividends("3.18")
+    assert dict(quarterly.select("fiscal_quarter", "value").rows())[4] == Decimal(
+        "0.82"
+    )
+    assert yearly["value"].to_list() == [Decimal("3.18")]
+
+
+def test_a_per_share_quarter_is_never_derived_below_zero():
+    # 0.795 less 2.36: the year on the new share count, the nine months on
+    # the old. The year stays as filed and the quarter is left out.
+    quarterly, yearly = _dividends("0.795")
+    assert quarterly["fiscal_quarter"].to_list() == [1, 2, 3]
+    assert (yearly["value"].to_list(), yearly["source_type"].to_list()) == (
+        [Decimal("0.795")],
+        ["reported"],
+    )

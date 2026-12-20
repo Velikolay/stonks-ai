@@ -113,7 +113,8 @@ until fixed.
 | Units inside net bookings or backlog ("including 23 EUV systems") filed as systems sold | The model reads any EUV unit count as the sold KPI | Reject as another kpi (issue 358) |
 | Bookings and backlog missing 2011 Q2 to 2013 Q3 | The releases print them "excluding EUV", which the definitions exclude | Open owner question (issue 72): a twin key, or leave the gap |
 
-| Dividends per share where a filer tags only year-to-date contexts (Visa fiscal 2010-2017, 2021) | The MD&A's "On <date>, our board of directors declared a ... dividend ... of $X per share" | Manual facts by pattern, each placed in the quarter of its declaration date (Visa 1100001-1100037); check every one against the tagged quarters it overlaps |
+| Dividends per share where a filer tags only year-to-date contexts (Visa fiscal 2010-2017, 2021) | The MD&A's "On <date>, our board of directors declared a ... dividend ... of $X per share" | Manual facts by pattern, each placed in the quarter of its declaration date (Visa 1100001-1100037); check every one against the tagged quarters it overlaps. `dividends_per_share` is a flow (2026-12-20), but Visa's year-to-date and annual tags are the quarter's rate, so 1100381 still ignores them, the manual facts stay, and the years are the sum of the quarters |
+| A dividend quarter of 0, or a year that misses the 10-K's tag (`17`, flows whose quarters miss the year) | The filer tagged the quarter's rate in one year-to-date context (Costco's six months of fiscal 2011, its six and nine months of 2019), a special dividend in the year only (Costco's fiscal 2013 declared tags, 2021, 2024), or a wrong nine months (S&P Global's 2021 10-Q: 2.01 for 2.31) | A company `ignore` row with `column_pattern` on that column; a negative remainder is already dropped (a split between the two prints) |
 | Headcount at the fiscal year end | A 10-K's Item 1, which the stored MD&A leaves out | Manual facts from the 10-K (Visa 1100038-1100053); a call's floor ("more than 31,000") is then rejected as `not a fact` |
 
 ## Wrong proposals found in review
@@ -284,8 +285,8 @@ these is a dismissed `gap` issue, so the next run does not search again.
 Not printed, dismissed as `gap` issues: non-GAAP figures in quarters before
 2017 without special items (only the Actual column), adjusted operating
 income after 2016, adjusted net revenue outside 2021-2023, transaction
-counts after Q3 2018, quarterly dividends while only the year to date was
-tagged.
+counts after Q3 2018. The quarterly dividends only the years to date
+tagged are derived since dividends per share became a flow (2026-12-20).
 
 ## Data sheets and MD&A (Apple, 2026-12)
 
@@ -304,7 +305,8 @@ mapped or the parser misread. The first `19` showed units ending at fiscal
 | MD&A tax rates, segment growth, Retail operating income, capex and gross margin guidance never proposed | The default `kpi-propose` types leave out `mdna` | A run with `--types mdna` ($0.04). Reject restated comparatives (10-K/A of January 2010) where the as-filed print exists, accrual capex ("capital expenditures were ..., consisting of"), and the 10-Q's repeat of the release's guidance |
 
 Not defects: quarter-end employees, Q4 tax rates and Q4 dividends are never
-printed; non-GAAP exists only in FY2005-FY2006 and Q4 FY2008-Q4 FY2009;
+printed (the Q4 dividends are derived since 2026-12-20, the year less nine
+months); non-GAAP exists only in FY2005-FY2006 and Q4 FY2008-Q4 FY2009;
 Apple stopped EPS guidance after October 2012 and unit reporting after
 FY2018. Each is a dismissed `gap` issue (386-402).
 

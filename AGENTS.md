@@ -1910,7 +1910,20 @@ names TTM reads it (`matching_mappings` in
 [normalized.py](filings/kpis/stages/normalized.py)), as Amazon's `_ttm`
 keys do, and Tesla's TTM rows no longer print as its quarterly net
 income. A flow's missing quarter is its year to date less the quarters before;
-a rate or average is never derived. A year-over-year change column ("Change
+a rate or average is never derived. Dividends declared per share are a flow
+(`dividends_per_share`, global): Apple's fourth quarters from fiscal 2019
+are the 10-K's year less the third 10-Q's nine months, Mastercard's
+2010-2018 quarters its years to date less the quarters before, Walmart's
+fourth quarter the zero left after the year's dividend it declares in the
+first, and a year no filing tags is the sum of its quarters (Visa's). A
+per-share quarter that comes out below zero is not derived (`PER_SHARE` in
+[periods.py](filings/kpis/stages/periods.py)): the year to date was filed
+after a stock split, on the new share count, and what it subtracts before
+it, on the old (Apple's fiscal 2020, 0.795 less 2.36; Mastercard's 2013,
+Walmart's fiscal 2024). A filer that tags the quarter's rate in its
+year-to-date and annual contexts ignores those with a mapping (Visa's
+1100381). A year summed across a split mixes the two counts, and the
+quarters a special dividend is left out of miss the year. A year-over-year change column ("Change
 from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
 `yoy`; only a mapping with `column_kind` `yoy` reads it, so a growth KPI
 (Alphabet's paid clicks growth) takes it and a margin beside it never does.

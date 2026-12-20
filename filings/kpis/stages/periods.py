@@ -7,8 +7,8 @@ period may be derived from depends on the KPI's aggregation:
            quarter                                  year
 =========  ======================================  ===========================
 flow       printed; else year-to-date less the     printed; else its printed
-           quarters before it (Q4 = year - 9M)     split's total; else the
-                                                   sum of four quarters
+           quarters before it (Q4 = year - 9M),    split's total; else the
+           never below zero per share              sum of four quarters
 stock      the balance printed at the quarter end  the balance at year end
 rate       printed only                            printed only
 average    printed only                            printed only
@@ -61,6 +61,15 @@ from filings.kpis.stages.statements import REPRINT_SOURCES, REPRINTED, is_reprin
 SERIES = ("kpi", "axis", "member")
 
 _SPAN_NAME = {3: "Q", 6: "6M", 9: "9M", 12: "FY"}
+
+#: The unit of an amount per share. A per-share flow (dividends declared
+#: per share) derives a quarter like any flow, but none below zero, which
+#: a dividend never is: the year to date was filed after a stock split, on
+#: the new share count, and what it subtracts before it, on the old one
+#: (Apple's fiscal 2020, 0.795 for the year less 2.36 for the nine months
+#: filed before its 4-for-1 split; Mastercard's 2013, Walmart's fiscal
+#: 2024).
+PER_SHARE = "usd_per_share"
 
 
 #: The words a reprint's quote names its filing with, to its next separator.
@@ -240,6 +249,8 @@ def quarterly_rows(rows: pl.DataFrame) -> list[dict[str, Any]]:
                 else:
                     continue
                 value = ytd["value"] - sum((p["value"] for p in parts), Decimal(0))
+                if value < 0 and base["unit"] == PER_SHARE:
+                    continue
                 quote = f"= {_describe(ytd)} - " + " - ".join(
                     _describe(p) for p in parts
                 )
