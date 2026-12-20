@@ -1220,6 +1220,23 @@ def test_a_heading_run_into_the_sentence_names_no_part():
     )
 
 
+def test_a_sentence_after_run_in_column_headers_is_the_whole():
+    retention = llm.KpiSpec(
+        "net_revenue_retention",
+        "Net Revenue Retention",
+        "percent",
+        "rate",
+        pattern=r"net (dollar |revenue )?retention",
+    )
+    quote = (
+        "Additional Metrics and Notes ($ MILLIONS) Long-Term RPO Total RPO "
+        "Net dollar retention was 108% in Q4 2023."
+    )
+    assert _why(retention, quote, "108") is None
+    # A capitalized name before a mention in lower case is still a part.
+    assert _why(retention, "Government net dollar retention of 146%", "146")
+
+
 def test_ending_names_the_balance_not_a_part():
     subscribers = llm.KpiSpec(
         "subscribers", "Subscribers", "count", "stock", pattern=r"subscribers"

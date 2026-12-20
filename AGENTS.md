@@ -1762,7 +1762,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 | Piece | Where | What it does |
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
-| `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
+| `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read. A glyph whose font maps it to no character comes out of pypdf as its name ("$25/zero.tf", "2/one.tf deals", "Palan/t_ir"), and a name with a variant suffix, a ligature of names or a `uniXXXX` code point is read as its character (`with_glyph_characters` in [text.py](filings/documents/text.py)): Palantir's 2020-2022 decks |
 | `kpi-definitions.csv` | `migrations/data/{global,companies/<ticker>}/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there), the statement line the value is read from (`statement`, `statement_label`), whether a document's print is checked against it (`check_prints`) and its place among the KPI page's GAAP results (`display_order`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/{global,companies/<ticker>}/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own. A run where a request failed or a document was missing from the store writes what it found and skips `REPLACE`. A failed request exits non-zero, and re-running asks only what failed, the rest is cached; a missing document is a warning, fixed by `make documents-ingest` |
@@ -1853,7 +1853,13 @@ identifying User-Agent, and nothing follows links beyond the listed page:
 companies; Costco's pages sit behind Cloudflare, its feed does not);
 `links` is one page that links every quarter's files, each dated by the
 period its URL or link text prints ("FY27 Q3", "2Q26") or by a sibling
-file in its folder (Walmart's and AMD's quarterly results pages); `template`
+file in its folder (Walmart's and AMD's quarterly results pages), and a
+file that names a fiscal year alone ("FY 2021 Business Update") as that
+year's fourth quarter, which it comes out with (`link_period` in
+[ir.py](filings/documents/ir.py)): Palantir's site, a script-built page,
+lists each year's decks on a static `reports-YYYY.html`, one `links` row
+a year, and its Q4 feed only 2020. A linked file name's spaces are stored
+encoded; `template`
 is a URL per fiscal quarter (Microsoft's investor metrics and call
 transcript pages, from FY2023 and FY2022); `page` is one fixed document.
 A report is dated by the first EDGAR earnings release within 100 days
@@ -2550,8 +2556,13 @@ shares a word with the KPI's label is the KPI's own (Microsoft's search
 and news advertising ex-TAC growth), and so are words the KPI's own
 pattern matches right before its mention: "Walmart Connect advertising
 sales grew 26%" is one mention of advertising, not a "Connect" part
-(`_joined` in [clauses.py](filings/kpis/clauses.py)). A heading or
-paragraph label over the sentence is read without the KPI's own mentions,
+(`_joined` in [clauses.py](filings/kpis/clauses.py)). A mention of two
+words or more in sentence case ("Net dollar retention was 108%") opens its
+sentence, so the capitalized word before it is no qualifier: a deck's
+slide text runs its column headers into the sentence ("Long-Term RPO
+Total RPO Net dollar retention", `_SENTENCE_CASE`), and Palantir's
+appendix figures for Q3 2023 to Q2 2026 had been dropped as a part. A
+heading or paragraph label over the sentence is read without the KPI's own mentions,
 where a mention is made of the label's or the company's words or of words
 the pattern matches alone: Meta's 10-Qs label the paragraph "ARPP" over
 its worldwide ARPP, which is no part, while "Walmart U.S. comparable

@@ -513,6 +513,17 @@ def test_a_pdf_page_that_lost_its_spaces_is_read_by_layout():
     assert _page_text(_Page(plain, split)) == plain.strip()
 
 
+def test_a_glyph_pypdf_printed_by_name_is_read_as_its_character():
+    text = (
+        "Q3 2/zero.tf23: $25/zero.tf million, 2/one.tf deals, /A.ss04djusted "
+        "margin of 29/percent.tf at Palan/t_ir; growth /uni2197 and/or N/A"
+    )
+    assert _page_text(_Page(text, text)) == (
+        "Q3 2023: $250 million, 21 deals, Adjusted margin of 29% at Palantir; "
+        "growth \u2197 and/or N/A"
+    )
+
+
 def test_a_6k_body_described_only_as_its_form_is_read_for_results():
     filing = _filing("t", "2019-01-18", "", form="6-K")
     body = [IndexDocument("1", "6-K", "FORM 6-K", "d629087d6k.htm", 19000)]
@@ -609,6 +620,14 @@ def test_link_periods_read_every_label_shape():
     assert ir.link_period("Earnings Infographic") == (None, None)
 
 
+def test_a_link_naming_a_fiscal_year_alone_is_its_fourth_quarter():
+    # Palantir's results page lists the Q4 deck as "FY 2021 Business Update".
+    assert ir.link_period("/files/Palantir FY 2021 Business Update.pdf") == (2021, 4)
+    assert ir.link_period("AMD_Q4_&_FY'20_Financial_Results_Slides.pdf") == (2020, 4)
+    assert ir.link_period("Earnings_Release_(FY27_Q3).pdf") == (2027, 3)
+    assert ir.link_period("2021 Financial Results.pdf") == (None, None)
+
+
 def test_a_links_page_dates_an_unlabelled_file_by_its_folder():
     page = """
     <a href="/_assets/w/db/938/10001/earnings_release/Earnings_Release_(FY27_Q3).pdf">Release</a>
@@ -626,6 +645,38 @@ def test_a_links_page_dates_an_unlabelled_file_by_its_folder():
         ("supplement", 2027, 3),
     ]
     assert docs[0].url.startswith("https://stock.walmart.com/_assets/")
+
+
+def test_a_linked_file_name_with_spaces_is_stored_encoded():
+    page = """
+    <a href="/files/Palantir FY 2022 Business Update.pdf">Presentation</a>
+    <a href="/files/Palantir - Q1 2025 Investor Presentation.pdf">Presentation</a>
+    <a href="/files/2022 Q1 Quarterly Report on Form 10-Q.pdf">Quarterly Report</a>
+    """
+    source = ir.IrSource(
+        18,
+        "links",
+        "https://investors.palantir.com/reports-2025.html",
+        "",
+        r"business.{1,3}update|investor.{1,3}presentation",
+    )
+    docs = ir.page_links(source, page)
+    assert [
+        (d.url, d.document_type, d.fiscal_year, d.fiscal_quarter) for d in docs
+    ] == [
+        (
+            "https://investors.palantir.com/files/Palantir%20FY%202022%20Business%20Update.pdf",
+            "deck",
+            2022,
+            4,
+        ),
+        (
+            "https://investors.palantir.com/files/Palantir%20-%20Q1%202025%20Investor%20Presentation.pdf",
+            "deck",
+            2025,
+            1,
+        ),
+    ]
 
 
 def test_a_template_source_lists_each_quarter_from_its_first_year():

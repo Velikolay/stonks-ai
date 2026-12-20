@@ -306,6 +306,9 @@ _PERIOD = (
     (re.compile(r"\b((?:19|20)\d{2})\W{1,3}Q([1-4])\b", re.I), 1, 2),
     (re.compile(r"(?<![A-Za-z0-9])(\d{2})Q([1-4])(?![A-Za-z0-9])", re.I), 1, 2),
 )
+#: A fiscal year named alone, with no quarter: "FY 2021 Business Update",
+#: "Q4 & FY'20 ..." aside. A year's report comes out with its fourth quarter.
+_FISCAL_YEAR = re.compile(r"\bFY\W{0,3}((?:19|20)\d{2}|\d{2})\b", re.I)
 
 
 def _year(text: str) -> int:
@@ -319,6 +322,9 @@ def link_period(text: str) -> tuple[Optional[int], Optional[int]]:
         m = pattern.search(words)
         if m:
             return _year(m.group(year)), int(m.group(quarter))
+    m = _FISCAL_YEAR.search(words)
+    if m:
+        return _year(m.group(1)), 4
     return None, None
 
 
@@ -341,7 +347,9 @@ def page_links(source: IrSource, page: str) -> list[IrDocument]:
     found: list[tuple[str, str, Optional[int], Optional[int]]] = []
     seen = set()
     for href, inner in _HREF.findall(page):
-        url = urljoin(source.base_url, href.strip())
+        # A file name with spaces ("/files/Palantir Q3 2023 Business Update.pdf")
+        # is stored as the URL a browser requests.
+        url = urljoin(source.base_url, href.strip()).replace(" ", "%20")
         if url in seen or (pattern and not pattern.search(url)):
             continue
         if content_type(url) not in ("pdf", "xlsx", "html"):

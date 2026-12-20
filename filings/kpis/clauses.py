@@ -1031,6 +1031,14 @@ def _without_mentions(text: str, spec: llm.KpiSpec, allowed: frozenset[str]) -> 
     return " ".join(text.split())
 
 
+#: A mention of two words or more in sentence case, its first word
+#: capitalized and the rest not ("Net dollar retention", not "Net Revenue
+#: Retention"), opens a sentence: what precedes it is a slide's column
+#: headers or a heading run into the text ("Long-Term RPO Total RPO Net
+#: dollar retention was 107%"), not a qualifier.
+_SENTENCE_CASE = re.compile(r"[A-Z][a-z]+(?:[\s-]+[a-z]+)+")
+
+
 def _part_in_sentence(
     proposal: llm.Proposal,
     spec: llm.KpiSpec,
@@ -1067,7 +1075,11 @@ def _part_in_sentence(
             noun = _GROWTH_NOUN.match(quote, nearest[0])
             if noun:
                 nearest = (nearest[0], noun.end())
-        word = _qualifier(quote, nearest[0], words)
+        word = (
+            None
+            if _SENTENCE_CASE.fullmatch(quote[nearest[0] : nearest[1]])
+            else _qualifier(quote, nearest[0], words)
+        )
         if word:
             return f'a part of the KPI: "{word} {quote[nearest[0]:nearest[1]]}"'
         word = _opening_part(quote[: nearest[0]], words)
