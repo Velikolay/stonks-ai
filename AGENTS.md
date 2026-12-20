@@ -1897,7 +1897,10 @@ group is one group (S&P Global's first quarters: "2026", "2025", "%
 Change"); a header the filer misaligned ("2009 | Three Months | 2008")
 stays a change, and so does a 10-K's change between three years, after
 them too. "% Increase (Decrease)" is a plain change; its parenthetical is
-no basis. Where
+no basis, and so are "Growth" and "% Change Favorable (Unfavorable)", also
+where the sign's parenthetical sits on a header row of its own (parsers 37
+and 38): Moody's MD&A segment tables and its releases' revenue tables, whose
+segment and line growth had read as changes with no period. Where
 the columns name fiscal periods instead of dates, a change is read against
 the two columns just before it, when both name the same quarter or fiscal
 year a year apart ("Q4 FY20 | Q4 FY19 | Change | Change | FY20 | FY19 |
@@ -1996,7 +1999,12 @@ reaches: in a header row of several headers, a cell that starts right of
 every row label and runs past the start of the values heads that column
 (`_headers_over_values`). TSMC's 2005-2006 releases span "2Q06" and
 "Amount*" over a spacer and the quarter's figures, which had no period
-and left each quarter to the management report filed a day later. A
+and left each quarter to the management report filed a day later. Such a
+header that prints a year is placed too, where it read as a figure left
+of the values and was dropped (parser 39): Moody's MD&A staffing tables
+span "2010" over a spacer and the current year's figures, which had no
+year. A percent sign over a change column right of the years ("2022 |
+2021 | %") is no percentage of the year before it (parser 40). A
 bold table of one column of heading lines and no figure (TSMC's statements
 print their name, period and scale in a box above the table) reads as
 those lines printed above the next table (`_box_lines`); a box of plain
