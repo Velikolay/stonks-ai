@@ -175,6 +175,13 @@ def _placed_texts(root: _Element) -> Iterator[tuple[str, list[str]]]:
         placed = _PLACED.search(element.get("style") or "")
         if not placed or _is_hidden(element):
             continue
+        if any(
+            _is_hidden(a) or _PLACED.search(a.get("style") or "")
+            for a in element.iterancestors()
+        ):
+            # Read with its hidden ancestor's text, or as part of the placed
+            # element it sits in: once, in one order.
+            continue
         raw = "".join(str(t) for t in element.itertext()).replace("\xa0", " ")
         text = re.sub(r"\s+", " ", raw).strip()
         if not text:
@@ -401,13 +408,15 @@ def _rows(
             j + 1 < len(tokens)
             and _MARK.fullmatch(tokens[j])
             and not _is_figure(tokens[j + 1])
-            and sum(t.endswith(tokens[j]) for t in tokens) > 1
+            and _mark_explained(tokens, j, periods)
         ):
-            # A footnote mark before the next row's label, or the note's
-            # own, which the slide prints after a label too (TSMC's "Ending Balance 541.25
-            # 463.97 562.69 (1) Free Cash Flow 72.68 22.63 60.15 (1) Free
-            # cash flow = ..."). A negative figure of a column more than
-            # the header names is no mark.
+            # A footnote mark before the next row's label, which the slide
+            # prints again after a label or before the note's own text
+            # (TSMC's "Ending Balance 541.25 463.97 562.69 (1) Free Cash Flow
+            # 72.68 22.63 60.15 (1) Free cash flow = ..."). A negative
+            # figure of a column more than the header names is no mark, nor
+            # is one the slide prints again only as a figure ("Other (1) 2
+            # 3").
             rows.append(row)
             i = j + 1
             continue
@@ -828,6 +837,39 @@ def _heading_of(label: str) -> tuple[str, str]:
 
 _FOOTNOTE = re.compile(r"\(\d{1,2}\)")
 _MARK = re.compile(r"\(\d\)")
+
+
+def _mark_explained(tokens: list[str], j: int, periods: int) -> bool:
+    """Whether the mark at token ``j`` is one: it, or the same mark printed
+    elsewhere, heads the footnote's own text, words that no row of figures
+    follows as a label's would ("(1) Free cash flow = Cash from operating
+    activities - Capital expenditures © 2017 TSMC"); or the slide prints it
+    run into a label ("deliveries(1)"), or after a label with a full row of
+    figures after it ("Free Cash Flow (1) 72.68 22.63 60.15")."""
+    mark = tokens[j]
+    for k, token in enumerate(tokens):
+        if not token.endswith(mark):
+            continue
+        if token != mark:
+            if re.search(r"[A-Za-z]", token[: -len(mark)]):
+                return True
+            continue
+        if (
+            k != j
+            and k > 0
+            and not _is_figure(tokens[k - 1])
+            and re.search(r"[A-Za-z]", tokens[k - 1])
+            and _figures_from(tokens, k + 1) >= periods
+        ):
+            return True
+        words = 0
+        while k + 1 + words < len(tokens) and not _is_figure(tokens[k + 1 + words]):
+            words += 1
+        if words and (
+            words > _LABEL_TOKENS or _figures_from(tokens, k + 1 + words) < periods
+        ):
+            return True
+    return False
 
 
 def _figures_from(tokens: list[str], j: int) -> int:

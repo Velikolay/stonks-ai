@@ -460,3 +460,40 @@ def test_text_placed_on_the_page_is_read_line_by_line():
         ("Q3 2011", Decimal("17.16")),
     ]
     assert len({c.table_index for c in cells}) == 2
+
+
+def test_a_figure_past_the_columns_is_no_mark_where_the_slide_explains_none():
+    """A row with one figure more than its columns keeps the table only where
+    the slide prints that mark again as a mark or before a footnote's text.
+    Here the other "(1)" is a figure of the Other row, so the table is not
+    read, as before parser 44."""
+    text = "Q1-2023 Q2-2023 Q3-2023 Revenue 10 20 30 (1) Cost 4 5 6 Other (1) 2 3"
+    assert _cells(text) == []
+    explained = (
+        "Q1-2023 Q2-2023 Q3-2023 Revenue 10 20 30 (1) Cost 4 5 6 "
+        "Other 1 2 3 (1) Revenue excludes credits sold to other manufacturers"
+    )
+    rows = {c.row_label for c in _cells(explained)}
+    assert {"Revenue", "Cost", "Other"} <= rows
+
+
+def test_a_placed_piece_inside_another_or_under_hidden_text_is_read_once():
+    """A placed piece inside a placed element is part of that element's
+    text, and one under a hidden element is read with the hidden text: each
+    is read once, in one order."""
+    from lxml import html as lxml_html
+
+    from filings.parsers.doc_tables import slides
+
+    at = "position:absolute;left:{}px;top:{}px"
+    doc = (
+        "<html><body><div>"
+        f'<div style="{at.format(100, 10)}">'
+        f'<span style="{at.format(200, 10)}">2Q12</span> '
+        f'<span style="{at.format(100, 10)}">3Q12</span></div></div>'
+        '<div style="font-size:1pt;color:white">'
+        f'<div style="{at.format(50, 50)}">hidden 9 9</div></div>'
+        "</body></html>"
+    )
+    root = lxml_html.document_fromstring(doc)
+    assert list(slides._placed_texts(root)) == [("2Q12 3Q12", [])]
