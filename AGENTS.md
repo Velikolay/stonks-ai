@@ -2447,7 +2447,10 @@ same header, print "%" or no unit at all (a growth or ownership rate of
 "Results of Operations" as a share of revenue: "Revenue 100.0%", "Total
 operating expenses 34.7", "Net income 6.9%"; `_common_size` in
 [cells.py](filings/parsers/doc_tables/cells.py), parser 27), whose 34.7
-had read as an amount, a bare date under a title that
+had read as an amount; the column may open on revenue's parts instead,
+"%" on the first, where they add up to revenue at 100 below them
+(Netflix's 2002-2005 10-Qs: "Subscription 97.9%", "Sales 2.1", "Total
+revenues 100.0", then operating income's "(6.2)", parser 44), a bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
 or "(in billions)" scale a table. A capital M, B or K in a cell of its
