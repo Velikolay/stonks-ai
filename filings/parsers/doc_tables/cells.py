@@ -1759,7 +1759,7 @@ def _with_periods_above(
     years. A header block in the body that names no period and repeats a
     heading of the header above it takes each column's period from the
     rows of that header that name one, but for rows it repeats whole,
-    where they date the column (parser 37). The kept columns are dated as
+    where they date the column (parser 41). The kept columns are dated as
     the block's own are, by the title's span and the document's day and
     span. Returns the columns and the rows they were read from, so the next
     block repeated keeps them too.
@@ -1929,7 +1929,7 @@ def _named_year_over_year(
     columns: dict[int, _Column], column: _Column
 ) -> Optional[Period]:
     """The period a change column that says it is over the year ends on,
-    where the table's periods hold one such pair (parser 39).
+    where the table's periods hold one such pair (parser 41).
 
     Apple's data sheets head their columns "Q3'06 Actual | Q4'05 Actual |
     Q4'06 Actual | Sequential Change | Year/Year Change": the year's change

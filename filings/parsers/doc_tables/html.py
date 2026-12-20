@@ -681,7 +681,7 @@ def _headers_over_values(
     stays where it is.
 
     So does a header row in the middle of the table, over a block whose
-    values start further left than the block above (parser 37): a data
+    values start further left than the block above (parser 41): a data
     sheet prints the segments' revenue from the fifth column and, under a
     second header, the products' units from the third, and the second
     header's quarter and "Units" over the quarter's units had read as row
@@ -791,7 +791,7 @@ def _place(table: _Element) -> list[list[_Placed]]:
     the rowspan into a later row.
 
     A row or cell the filer hid (``visibility:hidden``, ``display:none``)
-    prints nothing, and keeps its columns (parser 37): Apple's fiscal 2010
+    prints nothing, and keeps its columns (parser 41): Apple's fiscal 2010
     to 2012 releases set a hidden "September 30," over every column, so
     the quarters' headers read two dates and none was placed.
     """

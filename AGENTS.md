@@ -1916,7 +1916,7 @@ from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
 (Alphabet's paid clicks growth) takes it and a margin beside it never does.
 So is a dated span set against the year before ("3 Months Ended September 30,
 2014 vs. 2013", `yoy_period` in [headers.py](filings/parsers/doc_tables/headers.py),
-parser 39): Visa's MD&A volume growth tables by region and product. A bare
+parser 41): Visa's MD&A volume growth tables by region and product. A bare
 year against another ("2014 vs. 2013") stays a change.
 So is a plain "Percent Change" or "% Chg" column under the same header group
 as exactly two dated columns of one span a year apart, on the later date
@@ -1930,12 +1930,12 @@ Change"); a header the filer misaligned ("2009 | Three Months | 2008")
 stays a change, and so does a 10-K's change between three years, after
 them too. "% Increase (Decrease)" is a plain change; its parenthetical is
 no basis, and so are "Growth" and "% Change Favorable (Unfavorable)", also
-where the sign's parenthetical sits on a header row of its own (parsers 37
-and 38): Moody's MD&A segment tables and its releases' revenue tables, whose
+where the sign's parenthetical sits on a header row of its own (parser
+41): Moody's MD&A segment tables and its releases' revenue tables, whose
 segment and line growth had read as changes with no period. A change that
 names the year it is from ("% Change in NT$ from 2023", TSMC's 20-F MD&A
 from 2015) is the change to the year after it, where the nearest period
-column before it is that year (`_year_before`, parser 37): TSMC's yearly
+column before it is that year (`_year_before`, parser 41): TSMC's yearly
 revenue growth 2014-2025 had no period. Where
 the columns name fiscal periods instead of dates, a change is read against
 the two columns just before it, when both name the same quarter or fiscal
@@ -1955,7 +1955,7 @@ measure, under the same dated header group ("Three Months Ended September
 measure's change over the year: kind `yoy`, named after the measure ("... |
 GDV (Bil.) | Growth (Local)"), and a column that names its measure
 ("Purchase Trans. Growth") keeps its name (`_growth_of_measures` in
-[cells.py](filings/parsers/doc_tables/cells.py), parser 37): Mastercard's
+[cells.py](filings/parsers/doc_tables/cells.py), parser 41): Mastercard's
 and Visa's operating performance tables, whose three "Growth (Local)"
 columns had read alike as changes. A header row in the body that repeats an
 earlier header's label, not a scale ("(Thousands)"), starts the table again
@@ -1984,17 +1984,17 @@ had no span and were never placed. A span's words alone in the label
 cell ("Three months ended,") over header rows that print each column's day
 and year head those columns, and name no table, so the heading above it
 does (`_under_span_words` in [cells.py](filings/parsers/doc_tables/cells.py),
-`is_span_alone`, parser 37): ASML's quarterly summaries, five quarters a
+`is_dated_span`, parser 41): ASML's quarterly summaries, five quarters a
 table from 2004 to 2025, were titled "Three months ended," and none of
 their 19,400 cells was placed. A column of bare decimal fractions (".1",
 ".8)") after a column of whole numbers holds the second half of each
 figure, where every figure of the column is such a fraction
 (`_with_decimals_joined` in [html.py](filings/parsers/doc_tables/html.py),
-parser 38): ASML's 2004-2005 summaries set "329" and ".1" apart.
+parser 41): ASML's 2004-2005 summaries set "329" and ".1" apart.
 A table whose title or line right above its header is a span alone
 ("Three Months Ended", "Year Ended", over columns headed "April 30, |
 May 1," and "| 2005") gives that span to its dated columns that print
-none (`_title_months`, `_lead_span_months`, parser 39): NVIDIA's 10-Q
+none (`_title_months`, `_lead_span_months`, parser 41): NVIDIA's 10-Q
 MD&A tables of margins, and ASML's quarterly summaries headed "Three
 months ended,", whose dates had been placed nowhere. A "Y/Y" column
 after fiscal-labelled columns ("Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q |
@@ -2004,12 +2004,12 @@ change. A corner cell that names the table before a scale ("Non-GAAP
 ($ in millions)") names it without the scale, and a single title row
 over the header ("GAAP", "Non-GAAP" over NVIDIA's CFO commentary
 summaries, whose corner holds only the scale) names the table where the
-corner does not (`_corner_name`, parser 38), so a mapping's
+corner does not (`_corner_name`, parser 41), so a mapping's
 `path_pattern` reads `summary > non-gaap$`.
 A header of a span and a year with no day ("Three Months | 2025") under a
 title that names none takes the one day the document's dated titles end
 on (`document_day` in [cells.py](filings/parsers/doc_tables/cells.py),
-parser 37): S&P Global's releases date the statements "Three and nine
+parser 41): S&P Global's releases date the statements "Three and nine
 months ended September 30, 2026 and 2025" and print every reconciliation
 after them that way. A lead-in that ends on the day ("for the periods
 ended June 30:") dates the span headers below it, and one that names a
@@ -2021,11 +2021,11 @@ it, and a scale in a header segment ("2012 | (in millions)") no longer
 hides its year. Where every dated title of a document names one span
 short of a year (a first quarter's release), two bare years a year apart
 under a title that names no period are that span to the document's day,
-not fiscal years (`document_months`, parser 38): S&P Global's
+not fiscal years (`document_months`, parser 41): S&P Global's
 first-quarter reconciliations had read as fiscal years. A header that
 names a measure or member between the span and the year ("2026 | Diluted
 EPS | Three Months", "Subscription | 2016") stays undated, since a member
-column must not read as the line. Cells extracted before parser 38 lack
+column must not read as the line. Cells extracted before parser 41 lack
 all of this: run `make documents-extract` before the refresh.
 Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
@@ -2038,7 +2038,7 @@ is the document's latest date and the table prints no date, year or
 fiscal label in its headers or row labels and one column per span on each
 basis (`dated_spans` in
 [doc_tables/\_\_init\_\_.py](filings/parsers/doc_tables/__init__.py),
-parser 37): a table that lost its years or prints them in its rows has
+parser 41): a table that lost its years or prints them in its rows has
 two periods under one span, and a retail month's "4 Weeks" stays
 undated. A lone span in the label cell of a one-column table heads the
 column and is no title. A table of rates under a lead-in that ends in a
@@ -2085,7 +2085,7 @@ Change" and, a spacer below, beside "GAAP | Non-GAAP", whose columns had
 read as "GAAP" alone. A header block repeated in the body that names
 no period keeps the periods of the header above it, column by column
 (`_with_periods_above` in [cells.py](filings/parsers/doc_tables/cells.py),
-parser 37), and a header row in the middle of a table heads the values it
+parser 41), and a header row in the middle of a table heads the values it
 reaches as the first header does (`_headers_over_values`): Apple's data
 sheets print "Q3'06 Actual | Q4'05 Actual | Q4'06 Actual" once over the
 segments' units and revenue and repeat only "Units K | Rev $M" over the
@@ -2097,13 +2097,13 @@ only columns of the table before and no word its header lacks, no date,
 and two periods or more above it, its columns take the table before's
 periods, a dated change's period too (`with_periods_of` in
 [doc_tables/\_\_init\_\_.py](filings/parsers/doc_tables/__init__.py),
-parsers 38 and 40). A change column whose header spells out year over
+parser 41). A change column whose header spells out year over
 year ("Year/Year Change", "Year-over-Year") is the change to the later
 period of the table's one pair of periods a year apart
-(`_named_year_over_year`, parser 39): Apple's data sheets set it beside a
+(`_named_year_over_year`, parser 41): Apple's data sheets set it beside a
 quarter, its quarter before and its quarter a year before. "Y/Y" and
 "YoY" stay a plain change, since tables print them where the dating was
-not measured. Cells extracted before parser 40 read none of these: run
+not measured. Cells extracted before parser 41 read none of these: run
 `make documents-extract` before the refresh. A row of headers in the body, with no label, that
 shares a heading with the header's last row renames that row for the rows
 below it (`_renames`): Palantir's financial summaries span "Third
@@ -2149,10 +2149,10 @@ every row label and runs past the start of the values heads that column
 "Amount*" over a spacer and the quarter's figures, which had no period
 and left each quarter to the management report filed a day later. Such a
 header that prints a year is placed too, where it read as a figure left
-of the values and was dropped (parser 39): Moody's MD&A staffing tables
+of the values and was dropped (parser 41): Moody's MD&A staffing tables
 span "2010" over a spacer and the current year's figures, which had no
 year. A percent sign over a change column right of the years ("2022 |
-2021 | %") is no percentage of the year before it (parser 40). A
+2021 | %") is no percentage of the year before it (parser 41). A
 bold table of one column of heading lines and no figure (TSMC's statements
 print their name, period and scale in a box above the table) reads as
 those lines printed above the next table (`_box_lines`); a box of plain
@@ -2215,7 +2215,7 @@ its "Total noninterest income", an indented "Total net revenue",
 Platform" and the same lines. There a "Total" row, or a line back at the
 indent after the indented subtotal, is the block's own line and does not
 close its heading (`_labels_repeated_under_siblings` in
-[cells.py](filings/parsers/doc_tables/cells.py), parser 38). Sections at
+[cells.py](filings/parsers/doc_tables/cells.py), parser 41). Sections at
 one indent are blocks where they print three or more of the same lines,
 subtotals included, compared without case or a trailing parenthetical
 ("Total noninterest income (loss)"), and only the lines another block
@@ -2225,7 +2225,7 @@ of 2019-2021 had read as the company's, 887 prints at odds with the
 statements; Netflix's 2014-2018 letter summaries now give each region's
 net additions, and Microsoft's and Uber's segment blocks keep their
 heading over every segment's operating income and bookings. Cells
-extracted before parser 38 read the old paths: run `make documents-extract`
+extracted before parser 41 read the old paths: run `make documents-extract`
 before the refresh.
 
 A statement that runs over a page break is two tables, and the second has
@@ -2330,7 +2330,7 @@ had read as an amount, a bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
 or "(in billions)" scale a table. A capital M, B or K in a cell of its
-own right after a figure is that figure's scale (parser 37, `_SCALE_LETTER`
+own right after a figure is that figure's scale (parser 41, `_SCALE_LETTER`
 in [html.py](filings/parsers/doc_tables/html.py)): AMD's 2009-2014
 summaries print "$ | 969 | M" and "(50 | )M", which had read as 969
 dollars; a small letter stays a footnote (Mastercard's "48 | b"), and a

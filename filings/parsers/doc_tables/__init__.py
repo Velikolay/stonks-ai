@@ -229,7 +229,7 @@ def with_periods_of(
     cells: list[TableCell], previous: list[TableCell]
 ) -> list[TableCell]:
     """``cells`` with the periods of the table before, whose headers they
-    repeat without them (parser 38).
+    repeat without them (parser 41).
 
     A data sheet prints its segments under "Q4'06 Actual | CPU Units K |
     Rev M$" and, as a table of its own under the same title, its products

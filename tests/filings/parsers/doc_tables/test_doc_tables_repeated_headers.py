@@ -1,4 +1,4 @@
-"""Headers a table prints again in its body, and rows it hides (parser 37):
+"""Headers a table prints again in its body, and rows it hides (parser 41):
 a second header that starts left of the block above it, a second header
 that leaves out the periods, and a hidden row of dates (Apple's data
 sheets and releases, S&P Global's segment results)."""
