@@ -22,10 +22,11 @@ table, so its cells take a negative ``table_index``, and its text is the
 ``table_title``: the KPI refresh quotes the sentence for such a cell, not
 "row label | header | value". The period is the sentence's own where it
 names one ("At February 15, 2004", "ended its 2017 fiscal year"), else the
-period the document reports on: the latest end of a quarter, half, nine
-months or year its own tables print. A count stated "currently" in a
-release is placed in the quarter that release reports on, as a balance at
-that quarter's end.
+period the document reports on: the latest period end its own tables print,
+a retail month's aside. A count stated "currently" in a results release is
+placed in the quarter that release reports on, as a balance at that
+quarter's end; a document whose tables print no date gives no cell for an
+undated sentence.
 """
 
 from __future__ import annotations
@@ -113,11 +114,6 @@ _MONTHLY = frozenset({1, 2})
 #: from.
 _STOPPED = re.compile(r"[.!?][\"”’)]*$")
 _MAX_JOINS = 2
-#: The end of the period a release's opening names: "its operating results
-#: for the first quarter (12 weeks) of fiscal 2005, ended November 21, 2004".
-_ENDED = re.compile(
-    r"\bended\s+(" + "|".join(_MONTHS) + r")\s+(\d{1,2}),?\s+(\d{4})\b", re.I
-)
 #: Longer sentences are not read: ``table_title`` keeps 500 characters.
 _MAX_SENTENCE = 500
 
@@ -271,10 +267,15 @@ def read_sentence(sentence: str) -> list[PlaceCount]:
     return out
 
 
-def reported_period(text: str, cells: Iterable[TableCell]) -> Optional[date]:
+def reported_period(cells: Iterable[TableCell]) -> Optional[date]:
     """The end of the period a document reports on: the latest period end
-    its own tables print, a retail month's aside; else the latest day its
-    text says a period "ended" on."""
+    its own tables print, a retail month's aside.
+
+    A document whose tables print no date reports on no period this can
+    tell: a retailer's monthly sales release heads its tables "4 Weeks" and
+    "52 Weeks", and the day its text says they ended is a month's end, not
+    the quarter's.
+    """
     ends = [
         c.period_end
         for c in cells
@@ -282,13 +283,7 @@ def reported_period(text: str, cells: Iterable[TableCell]) -> Optional[date]:
         and c.column_kind == "period"
         and c.period_months not in _MONTHLY
     ]
-    if ends:
-        return max(ends)
-    days = [
-        date(int(m.group(3)), _MONTHS.index(m.group(1).lower()) + 1, int(m.group(2)))
-        for m in _ENDED.finditer(text)
-    ]
-    return max(days) if days else None
+    return max(ends) if ends else None
 
 
 def place_count_cells(text: str, tables: list[TableCell]) -> list[TableCell]:
@@ -305,7 +300,7 @@ def place_count_cells(text: str, tables: list[TableCell]) -> list[TableCell]:
             end, label = found.period_end, found.fiscal_label
             if end is None and label is None:
                 if not dated:
-                    reported, dated = reported_period(text, tables), True
+                    reported, dated = reported_period(tables), True
                 end = reported
             if end is None and label is None:
                 continue

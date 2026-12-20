@@ -150,19 +150,16 @@ def test_cells_are_dated_by_the_period_the_document_reports_on():
     assert cells[4].raw_text == "five"
 
 
-def test_a_list_broken_over_lines_is_joined_and_text_dates_it():
+def test_a_list_broken_over_lines_is_joined():
     # Costco's first-quarter fiscal 2014 release breaks the sentence inside
-    # "the United Kingdom"; a release with no dated table is dated by the
-    # day its opening says the quarter ended.
+    # "the United Kingdom".
     text = (
-        "announced today its operating results for the first quarter (12 weeks) "
-        "of fiscal 2014, ended November 24, 2013.\n"
         "Costco currently operates 648 warehouses, including 461 in the United "
         "States and Puerto Rico, 87 in Canada, 33 in Mexico, 25 in the United\n"
         "Kingdom, 18 in Japan, 10 in Taiwan, nine in Korea and five in "
         "Australia. Costco also operates electronic commerce web sites."
     )
-    cells = place_count_cells(text, [])
+    cells = place_count_cells(text, [_table_cell(date(2013, 11, 24), 3)])
     assert [c.value for c in cells][0] == Decimal(648)
     assert "warehouses in the United Kingdom" in [c.row_label for c in cells]
     assert cells[0].table_title.endswith("five in Australia.")
@@ -170,7 +167,10 @@ def test_a_list_broken_over_lines_is_joined_and_text_dates_it():
 
 
 def test_an_undated_document_gives_no_cells():
-    assert place_count_cells(COSTCO_2003, []) == []
+    # A monthly sales release heads its tables "4 Weeks" and "52 Weeks" with
+    # no date, and its "four weeks ended August 27, 2006" is a month's end.
+    month = "Net sales of $5.55 billion for the four weeks ended August 27, 2006.\n"
+    assert place_count_cells(month + COSTCO_2003, []) == []
 
 
 def test_a_release_s_cells_carry_its_sentence_beside_its_tables():
