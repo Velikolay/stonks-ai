@@ -314,6 +314,7 @@ SUMMARY = (
     "Net Revenue 546.73 480.84 613.14 +13.7% -10.8% "
     "Gross Margin 54.3% 51.5%-53.5% 54.1% 60.4% +0.2 ppt -6.1 ppts "
     "Operating Expenses (68.70) (58.19) (60.19) +18.1% +14.2% "
+    "Operating Margin 41.7% 38%-40% 42.0% 50.6% -0.3 ppt -8.9 ppts "
     "Non-Operating Items 13.87 12.72 6.37 +9.1% +117.9% "
     'Shipment (Kpcs, 12"-equiv. Wafer) 2,902 2,916 3,974 -0.5% -27.0% '
     "* Diluted weighted average outstanding shares were 25,929mn units in 3Q23 "
@@ -362,6 +363,10 @@ def test_results_whose_changes_do_not_follow_are_not_read():
     misprinted = SUMMARY.replace("+0.2 ppt -6.1 ppts", "-40ppts. -27ppts.")
     labels = {c.row_label for c in _cells(misprinted)}
     assert "Gross Margin" not in labels and "Operating Expenses" in labels
+    # TSMC's July 2019 deck breaks a row's figures ("43.0% 43. 0% -45.0%"):
+    # the rows after it are read.
+    broken = SUMMARY.replace("54.3% 51.5%-53.5%", "54.3% 51. 5% -53.5%")
+    assert "Operating Expenses" in {c.row_label for c in _cells(broken)}
     swapped = SUMMARY.replace("3Q23 2Q23 3Q22 3Q23 Over", "3Q23 3Q22 2Q23 3Q23 Over")
     twice = SUMMARY.replace("Guidance", "Guidance Guidance (revised)")
     assert _cells(swapped) == [] and _cells(twice) == []

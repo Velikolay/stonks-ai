@@ -586,8 +586,8 @@ def _guidance_tables(
             or len(label) > _LABEL_TOKENS
             or not re.search(r"[A-Za-z]", " ".join(label))
         ):
-            if n == 0:
-                return
+            # A row the text broke ("Gross Margin 43.0% 43. 0% -45.0%"),
+            # whose figures the run counted: it is not read.
             continue
         guidance = figures[1] if len(figures) == width + 1 else ""
         values = [figures[0]] + figures[
