@@ -1459,3 +1459,97 @@ def test_a_change_from_a_named_year_is_the_change_to_the_year_after_it():
         </table>"""
     )
     assert _cell(cells, "Net revenue", column=2).column_kind == "change"
+
+
+OPERATING_PERFORMANCE = """
+<table>
+<tr><td></td><td colspan="7">Three Months Ended September 30, 2026</td></tr>
+<tr><td></td><td>GDV (Bil.)</td><td>Growth (USD)</td><td>Growth (Local)</td>
+    <td>Purchase Volume (Bil.)</td><td>Growth (Local)</td>
+    <td>Purchase Trans. (Mil.)</td><td>Purchase Trans. Growth</td></tr>
+<tr><td>Worldwide</td><td>$2,952</td><td>7.2%</td><td>7.5%</td><td>$2,483</td>
+    <td>8.9%</td><td>59,480</td><td>9.3%</td></tr>
+</table>
+"""
+
+
+def test_a_growth_column_grows_the_measure_before_it():
+    """Mastercard's and Visa's operating performance tables: each "Growth"
+    column after a measure, inside one dated block, is that measure's change
+    over the year, and the measure names it."""
+    cells = {c.column_index: c for c in _cells(OPERATING_PERFORMANCE)}
+    head = "Three Months Ended September 30, 2026"
+    assert [(cells[j].column_header, cells[j].column_kind) for j in range(1, 8)] == [
+        (f"{head} | GDV (Bil.)", "period"),
+        (f"{head} | GDV (Bil.) | Growth (USD)", "yoy"),
+        (f"{head} | GDV (Bil.) | Growth (Local)", "yoy"),
+        (f"{head} | Purchase Volume (Bil.)", "period"),
+        (f"{head} | Purchase Volume (Bil.) | Growth (Local)", "yoy"),
+        (f"{head} | Purchase Trans. (Mil.)", "period"),
+        (f"{head} | Purchase Trans. Growth", "yoy"),
+    ]
+    assert (cells[3].period_end, cells[3].period_months) == (date(2026, 9, 30), 3)
+    assert cells[3].value == Decimal("7.5")
+
+
+def test_a_growth_column_with_no_dated_measure_before_it_stays_a_change():
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2026</td><td>2025</td><td>Growth (Local)</td></tr>
+        <tr><td>Revenue</td><td>100</td><td>90</td><td>11%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Revenue", column=3).column_kind == "change"
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="2">Three Months Ended June 30, 2026</td></tr>
+        <tr><td></td><td>Revenue</td><td>Center for Inclusive Growth</td></tr>
+        <tr><td>Total</td><td>100</td><td>11%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Total", column=2).column_kind != "yoy"
+
+
+def test_a_later_header_naming_its_rows_starts_their_paths_afresh():
+    """Mastercard's 2007 operating performance table names the programs in
+    the header row's label cell of each year's block: the second block's
+    rows are under none of the first block's sections."""
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>For the 3 Months ended March 31, 2007</td></tr>
+        <tr><td>All MasterCard Credit, Charge and Debit Programs</td>
+            <td>GDV (Bil.)</td></tr>
+        <tr><td>Worldwide</td><td>509</td></tr>
+        <tr><td>MasterCard Debit Programs</td></tr>
+        <tr><td>Worldwide</td><td>142</td></tr>
+        <tr><td></td><td>For the 3 Months ended March 31, 2006</td></tr>
+        <tr><td>All MasterCard Credit, Charge and Debit Programs</td>
+            <td>GDV (Bil.)</td></tr>
+        <tr><td>Worldwide</td><td>427</td></tr>
+        <tr><td>MasterCard Debit Programs</td></tr>
+        <tr><td>Worldwide</td><td>105</td></tr>
+        </table>"""
+    )
+    assert [(c.period_end.year, c.row_path, c.value) for c in cells] == [
+        (2007, "", 509),
+        (2007, "MasterCard Debit Programs", 142),
+        (2006, "", 427),
+        (2006, "MasterCard Debit Programs", 105),
+    ]
+
+
+def test_a_repeated_scale_label_keeps_the_section_above_it():
+    """AMD's 2002 contractual obligations repeat "(Thousands)" over the
+    guarantees under the "Guarantees:" heading: a scale names no rows."""
+    cells = _cells(
+        """<table>
+        <tr><td>(Thousands)</td><td>Total</td><td>2002</td></tr>
+        <tr><td>Operating leases</td><td>452</td><td>15</td></tr>
+        <tr><td>Guarantees:</td><td></td><td></td></tr>
+        <tr><td>(Thousands)</td><td>Total amounts guaranteed</td><td>2002</td></tr>
+        <tr><td>BAC guarantee</td><td>24</td><td>0</td></tr>
+        </table>"""
+    )
+    assert {c.row_path for c in cells if c.row_label == "BAC guarantee"} == {
+        "Guarantees"
+    }

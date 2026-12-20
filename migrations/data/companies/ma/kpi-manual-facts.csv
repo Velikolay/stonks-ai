@@ -1,0 +1,8 @@
+id,company_id,kpi,axis,member,kind,fiscal_year,fiscal_quarter,period_months,value,low,high,issued_date,source_url,quote,method
+1200001,12,cross_border_volume_growth,,,actual,2019,,,16,,,2020-02-14,https://www.sec.gov/Archives/edgar/data/1141391/000114139120000032/ma12312019-10xk.htm,"Cross-border volume | For the Years Ended December 31, | 2019 | Growth (Local) | 16%",manual
+1200002,12,cross_border_volume_growth,,,actual,2020,,,-29,,,2021-02-12,https://www.sec.gov/Archives/edgar/data/1141391/000114139121000018/ma-20201231.htm,Cross-border volume (local currency basis) | Year ended December 31 | Increase/(Decrease) | (29)%,manual
+1200003,12,switched_transactions_growth,,,actual,2019,,,19,,,2020-02-14,https://www.sec.gov/Archives/edgar/data/1141391/000114139120000032/ma12312019-10xk.htm,"Switched transactions | For the Years Ended December 31, | 2019 | 19%",manual
+1200004,12,revenue_growth,,,actual,2013,,,13,,,2014-02-14,https://www.sec.gov/Archives/edgar/data/1141391/000114139114000003/ma12312013-10xk.htm,Net revenue | Percent Increase (Decrease) | 2013 | 13%,manual
+1200005,12,revenue_growth,,,actual,2014,,,14,,,2015-02-13,https://www.sec.gov/Archives/edgar/data/1141391/000114139115000011/ma12312014-10xk.htm,Net revenue | Percent Increase (Decrease) | 2014 | 14%,manual
+1200006,12,switched_transactions_growth,,,actual,2009,,,6.9,,,2010-02-18,https://www.sec.gov/Archives/edgar/data/1141391/000119312510034065/d10k.htm,Processed transactions | Percent Increase (Decrease) | 2009 | 6.9%,manual
+1200007,12,switched_transactions_growth,,,actual,2010,,,2.9,,,2011-02-24,https://www.sec.gov/Archives/edgar/data/1141391/000119312511044721/d10k.htm,Processed transactions | Percent Increase (Decrease) | 2010 | 2.9%,manual

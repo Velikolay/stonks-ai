@@ -1921,7 +1921,21 @@ change columns between, is the change to the later one, its basis in
 parentheses its own (`_dated_pair_before`): Uber's segment revenue tables
 print "% Change" and "% Change (Constant Currency)" after "Three Months
 Ended September 30, | 2025 | 2026", and S&P Global's releases to 2007
-"% Change" after "Three Months | 2007 | 2006". A line that names a span and its day ("Three
+"% Change" after "Three Months | 2007 | 2006". A growth column after a
+measure, under the same dated header group ("Three Months Ended September
+30, 2026 | GDV (Bil.) | Growth (USD) | Growth (Local) | Purchase Volume
+(Bil.) | Growth (Local)"), with only other growth columns between, is the
+measure's change over the year: kind `yoy`, named after the measure ("... |
+GDV (Bil.) | Growth (Local)"), and a column that names its measure
+("Purchase Trans. Growth") keeps its name (`_growth_of_measures` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 37): Mastercard's
+and Visa's operating performance tables, whose three "Growth (Local)"
+columns had read alike as changes. A header row in the body that repeats an
+earlier header's label, not a scale ("(Thousands)"), starts the table again
+and its rows' paths afresh: Mastercard's 2007 operating performance table
+prints "All MasterCard Credit, Charge and Debit Programs" over each year's
+block, and the second year's regions had read under the first block's last
+section, "MasterCard Debit Programs". A line that names a span and its day ("Three
 Months Ended October 31,") over a block whose header prints bare years
 dates that block, so a table that stacks the quarter over the nine months
 places both (`is_span_line`), and a name printed between the span line
