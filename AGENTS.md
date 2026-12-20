@@ -1945,7 +1945,13 @@ per-share quarter that comes out below zero is not derived (`PER_SHARE` in
 [periods.py](filings/kpis/stages/periods.py)): the year to date was filed
 after a stock split, on the new share count, and what it subtracts before
 it, on the old (Apple's fiscal 2020, 0.795 less 2.36; Mastercard's 2013,
-Walmart's fiscal 2024). A filer that tags the quarter's rate in its
+Walmart's fiscal 2024). Nor is one that comes out at exactly zero between
+two quarters printed at other figures, which a 2-for-1 split gives (0.10
+for the half year on the new count less 0.10 for the first quarter on the
+old); Walmart's zeros sit between derived quarters and stay. The KPI
+stages read no split, since `stock_splits` runs after them and
+`filing_splits` is a statement table, so a split that leaves a positive
+remainder is still derived. A filer that tags the quarter's rate in its
 year-to-date and annual contexts ignores those with a mapping (Visa's
 1100381). A year summed across a split mixes the two counts, and the
 quarters a special dividend is left out of miss the year. A year-over-year change column ("Change

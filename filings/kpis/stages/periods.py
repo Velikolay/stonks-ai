@@ -72,6 +72,21 @@ _SPAN_NAME = {3: "Q", 6: "6M", 9: "9M", 12: "FY"}
 PER_SHARE = "usd_per_share"
 
 
+def _between_prints(
+    printed: dict[tuple[int, int, int], dict], year: int, quarter: int
+) -> bool:
+    """Whether the quarters on either side of this one are printed, neither
+    at zero. A per-share quarter derived at exactly zero between them is a
+    year to date filed after a stock split less quarters filed before it
+    (a 2-for-1 split: 0.10 for the half year on the new count less 0.10 for
+    the first quarter on the old), not a quarter with no dividend. The KPI
+    stages read no stock split, which runs after them."""
+    before = (year, quarter - 1) if quarter > 1 else (year - 1, 4)
+    after = (year, quarter + 1) if quarter < 4 else (year + 1, 1)
+    rows = [printed.get((*period, 3)) for period in (before, after)]
+    return all(r is not None and r["value"] != 0 for r in rows)
+
+
 #: The words a reprint's quote names its filing with, to its next separator.
 _REPRINTED_IN = re.compile(re.escape(REPRINTED) + r"[^|]*?filed \d{4}-\d{2}-\d{2}")
 
@@ -249,7 +264,9 @@ def quarterly_rows(rows: pl.DataFrame) -> list[dict[str, Any]]:
                 else:
                     continue
                 value = ytd["value"] - sum((p["value"] for p in parts), Decimal(0))
-                if value < 0 and base["unit"] == PER_SHARE:
+                if base["unit"] == PER_SHARE and (
+                    value < 0 or (value == 0 and _between_prints(printed, year, q))
+                ):
                     continue
                 quote = f"= {_describe(ytd)} - " + " - ".join(
                     _describe(p) for p in parts

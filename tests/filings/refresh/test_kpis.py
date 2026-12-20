@@ -2996,3 +2996,26 @@ def test_a_per_share_quarter_is_never_derived_below_zero():
         [Decimal("0.795")],
         ["reported"],
     )
+
+
+def test_a_per_share_quarter_derived_at_zero_between_two_prints_is_left_out():
+    # A 2-for-1 split between the first quarter's filing and the half
+    # year's: 0.10 for the half year on the new count less 0.10 on the old.
+    def cell(id, doc, header, value, fiscal, months):
+        label = "Cash dividends declared per share"
+        return _cell(
+            id, doc, label, header, Decimal(value), fiscal=fiscal, months=months
+        )
+
+    data = _data(
+        [
+            cell(1, 10, "Q1", "0.10", "Q1 2025", 3),
+            cell(2, 11, "6M", "0.10", "Q2 2025", 6),
+            cell(3, 10, "Q3", "0.05", "Q3 2025", 3),
+        ]
+    )
+    data.put("kpi_definitions", frame("kpi_definitions", DIVIDENDS))
+    data.put("kpi_mappings", frame("kpi_mappings", DIVIDEND_MAPPINGS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarterly = periods.run_quarterly(data)
+    assert quarterly["fiscal_quarter"].to_list() == [1, 3]
