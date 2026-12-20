@@ -225,3 +225,21 @@ Not every row is a defect. Walmart stated company eCommerce growth not at
 all in FY2018-FY2023, only its segments'. It guides the full-year tax rate
 only from FY2023, and has guided adjusted EPS only since FY2020. Each of
 these is a dismissed `gap` issue, so the next run does not search again.
+
+## A filer's operating data table and reconciliation columns (Mastercard, 2026-12)
+
+| Symptom | Cause | Fix | Diagnostic |
+| --- | --- | --- | --- |
+| GDV and purchase volume from prose only, rounded; no regions or programs; no cash volume, transactions, cards or accounts | The release's operating performance table (region in the row, measure in the column) was never mapped | One mapping per measure and row, `column_pattern` on the measure's header, scale by the header (Bil., Mil.); table-only KPIs with no `quote_pattern` keep the prompts unchanged | `19` series short; issue 63 |
+| Its growth columns all read "Growth (Local)" as changes | The header names the measure once, before its growth columns | Parser 37 names a growth column after the measure before it, kind `yoy`; then `column_kind` `yoy` mappings | `17` never placed |
+| A later year's block of regions read under the earlier block's last program | The block's repeated header row did not close the sections above it | Parser 37: a repeated header label restarts the paths | `16`-like values a program too large (Q1 2006 debit at all programs' GDV) |
+| GAAP lines with many disagreeing prints, non-GAAP quarters missing | Reconciliations print Actual, Special Item(s) and Non-GAAP side by side, and the global mappings read all three as the GAAP line | Mappings on the Non-GAAP column for the `non_gaap_` twins; an ignore on Special Item(s) columns (mind a footnote mark: `(?![a-z])`, not `\b`) | `17` prints that disagree (same day) |
+| Year-to-date tables' bare years ("2026 \| 2025") read as fiscal years | The title says year to date, the columns name only the year | An ignore on `^\d{4}$` columns under that title | `17` never placed, prints that disagree |
+| Pre-XBRL quarters missing for revenue, EPS, cash flow, capex | The global mappings read XBRL and statements; the releases' own statement captions ("Revenues, net") were unmapped | Company mappings by statement title; capex `weight` -1, printed in parentheses | `19` table rows naming a KPI |
+| Full-year growth rates missing in some years | Printed only in the 10-K MD&A's "Percent Increase (Decrease) \| 2013" change columns, which no mapping reads | Manual facts quoting the cell | `17` missing years |
+
+Not printed, dismissed as `gap` issues: non-GAAP figures in quarters before
+2017 without special items (only the Actual column), adjusted operating
+income after 2016, adjusted net revenue outside 2021-2023, transaction
+counts after Q3 2018, quarterly dividends while only the year to date was
+tagged.
