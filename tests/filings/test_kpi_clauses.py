@@ -1053,6 +1053,44 @@ def test_a_sequential_change_is_no_growth():
     assert _why(GROWTH, both, "2", scale="units") is None
 
 
+def test_a_change_from_the_same_quarter_a_year_back_is_the_years():
+    # The fact is a third quarter's: the third quarter of the year before is
+    # a year back, the second quarter of this year the quarter before.
+    quote = (
+        "Third quarter sales increased by 73 percent from the third quarter of "
+        "2025 and increased by three percent from the second quarter of 2026."
+    )
+    assert _why(GROWTH, quote, "73", scale="units") is None
+    assert "previous quarter" in _why(GROWTH, quote, "3", scale="units")
+    # Named without a year, the quarter is the one before.
+    quote = "Sales increased 5 percent from the second quarter."
+    assert "previous quarter" in _why(GROWTH, quote, "5", scale="units")
+    for quote, value in [
+        (
+            "Net revenue of $1,098 million in the third quarter of 2026 increased "
+            "20 percent compared to net revenue of $918 million in the second "
+            "quarter of 2026.",
+            "20",
+        ),
+        (
+            "Net sales of $503 million increased 24 percent in the third quarter "
+            "of 2026 compared to the second quarter of 2026.",
+            "24",
+        ),
+    ]:
+        assert "previous quarter" in _why(GROWTH, quote, value, scale="units"), quote
+    for quote, value in [
+        (
+            "Net revenue of $1,226 million in the third quarter of 2026 increased "
+            "13% compared to net revenue of $1,082 million in the third quarter "
+            "of 2025.",
+            "13",
+        ),
+        ("Revenue rose 10 percent compared to the third quarter of last year.", "10"),
+    ]:
+        assert _why(GROWTH, quote, value, scale="units") is None, quote
+
+
 def test_currency_wordings_are_organic_and_a_month_is_no_quarter():
     organic = replace(
         GROWTH, kpi="organic_revenue_growth", label="Organic Revenue Growth"

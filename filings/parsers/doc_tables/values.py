@@ -84,6 +84,7 @@ _NUMBER = re.compile(
     (?P<mult>billion|million|thousand|bn|mm|mn|[BMK])?\s*
     (?P<suffix>%|pts?\.?|ppts?\.?|pp|bps|bp|basis\s+points?|x)?\s*
     (?P<close>\))?\s*
+    (?P<mult2>billion|million|thousand|(?-i:[BMK]))?\s*
     (?P<suffix2>%|pts?\.?|ppts?|pp|bps|bp|x)?
     $""",
     re.X | re.I,
@@ -268,7 +269,7 @@ def _parse_single(raw: str) -> Optional[Parsed]:
     elif suffix == "x":
         unit = "ratio"
     cur = (match.group("cur0") or match.group("cur") or "").lower()
-    mult = (match.group("mult") or "").lower()
+    mult = (match.group("mult") or match.group("mult2") or "").lower()
     return Parsed(
         value=value,
         unit=unit,

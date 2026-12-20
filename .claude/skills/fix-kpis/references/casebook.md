@@ -342,3 +342,24 @@ segment paragraphs headed "Ratings: 4th Quarter, 2020:" as the company's
 growth as Q4 (issue 422), and one ASR as the quarter's repurchases (issue
 423). Read every company-level adjusted margin against the segment the
 paragraph label names before accepting it.
+
+## A filer with several presentations and two bases (AMD, 2026-12)
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| GAAP revenue, operating income and net income of the 2010-2018 summaries disagree with the statements in some quarters | The summary table prints a non-GAAP block under the GAAP one, its heading set apart above the quarters again, so both blocks share one empty path and the non-GAAP rows read as GAAP (Q4 2015 operating income -39 against -49) | A company `ignore` row on the GAAP rows of that path (1000126); the statements and the reconciliations carry both lines |
+| 2009 KPIs on two values per quarter | Each line printed for AMD and for the "AMD Product Company" (without Foundry, GLOBALFOUNDRIES consolidated) | Owner question; ignore row 1000127 keeps the consolidated basis |
+| Segment revenue and operating income before XBRL missing | The release segment tables were not mapped, and AMD's segments changed five times (Computation and Memory Products, Computing Solutions, Graphics and Chipsets, Consumer Electronics, Foundry) | One mapping per segment by `path_pattern` on the segment heading, bounded to the last release before XBRL (1000107-1000124) |
+| Non-GAAP net income read as per share, figures of 969 dollars | "Non-GAAP net income / EPS" rows printing an amount and a per-share figure under each header; a scale letter "M" in its own cell | Parser 37 (`_amount_columns`, `_SCALE_LETTER`) |
+| Annual effective tax rate 1,000% and 6,800% | The FY2023 10-K tags its rates as unsigned whole numbers (10, 68) | Ignore row 1000128 for those two years; issue filed |
+| Company revenue growth missing 2003-2010 | "increased by 73 percent from the first quarter of 2003 and three percent from the fourth quarter" read as sequential | Extractor: a quarter named with its year that is the figure's own is a year back (`_is_sequential`) |
+| Free cash flow 2010 missing | The 2010 and early 2011 releases call it "adjusted free cash flow"; the Q2 2010 release prints the quarter's figure under its six-month column | Company row 1000129, `column_pattern` leaving out "Six months ended" |
+| Gross profit and the Q3 2002 operating income missing before XBRL | The income statements caption gross profit "Gross margin" (an amount; a percent KPI drops it by unit) and the Q3 2002 line "Operating loss" | Rows 1000135-1000136 on the statement's path; the unit filter keeps the percent cells for `gross_margin` only if the row is scoped to the statement, since the first mapping takes the cell |
+| Segment operating income missing in the first year of a new presentation | The statements tag the recast revenue of 2021 (Data Center, Client, Gaming, Embedded) and 2024 (Client and Gaming) but not operating income; the next year's MD&A prints it as comparatives | Rows 1000130-1000134 on the MD&A path `^operating income \(loss\)( >\|$)` (a mapping's path is the row path, then " > " and the title), bounded to that year |
+| Operating cash flow Q3 and Q4 of 2001-2006 missing | The MD&A states years to date; the prose tier drops nine-month figures | Open gap issue 496 (shared-code proposal) |
+| Segment growth 2010-2021 missing | The model filed "Computing and Graphics segment revenue decreased ... 54 percent from Q2 2014" on the company, and the part check dropped it | Extractor: such a figure moves to the one segment the sentence names (`on_named_segment`) |
+
+Not defects: AMD guides gross margin and operating expenses on the non-GAAP
+basis only from 2013, so the GAAP guidance series stop; the Q4 effective
+tax rate is printed only for the year; from 2025 Client and Gaming report
+operating income as one segment. Each is a dismissed `gap` issue (484-495).

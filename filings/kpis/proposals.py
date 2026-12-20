@@ -64,6 +64,8 @@ Series = dict[str, list[tuple[int, Decimal]]]
 
 #: Why a result a table already prints is dropped.
 TABLE_PRINTS = "a table prints this result"
+#: How :func:`filings.kpis.clauses.part_of_kpi` opens its reasons.
+PART = "a part of the KPI"
 
 
 def printed_by_table(
@@ -624,6 +626,61 @@ def with_member_names(
     return out
 
 
+def _slot_of(p: llm.Proposal) -> tuple:
+    return (p.kpi, p.kind, p.fiscal_year, p.fiscal_quarter, p.member, p.value)
+
+
+def on_named_segment(
+    proposal: llm.Proposal,
+    why: Optional[str],
+    segments: Sequence[llm.Segment],
+    segment_names: Mapping[tuple[str, str], Sequence[str]],
+    company: str,
+) -> Optional[llm.Proposal]:
+    """The company's figure that a check found a listed segment's part, on
+    that segment, or None.
+
+    The model files a segment's figure on the company now and then: AMD's
+    releases print "Computing and Graphics segment revenue decreased 29
+    percent sequentially and 54 percent from Q2 2014", which the part check
+    drops as the company's revenue growth. Where the sentence and the part
+    name one listed segment, by its name or another name, the figure is
+    that segment's, and is checked again there: the segment checks then
+    hold that it is the segment's own line. A sentence naming several
+    segments stays dropped; a name inside a longer listed name ("Client" of
+    "Client and Gaming") is the longer one's.
+    """
+    if proposal.member or not why or not why.startswith(PART):
+        return None
+    # The part the check names ("segment revenue", under the heading
+    # "Gaming") and the sentence that holds it.
+    fragment = f"{why[len(PART) :]} {proposal.quote}"
+    named = []
+    for axis, member in segments:
+        names = (
+            member,
+            *naming.segment_names(segment_names.get((axis, member), ()), company),
+        )
+        found = [n for n in names if naming.names_in(fragment, n)]
+        if found:
+            named.append(((axis, member), max(found, key=len)))
+    # A name another named segment's longer name holds is that one's.
+    named = [
+        (segment, name)
+        for segment, name in named
+        if not any(
+            other != segment
+            and len(longer) > len(name)
+            and naming.names_in(longer, name)
+            for other, longer in named
+        )
+    ]
+    if len({segment for segment, _ in named}) != 1:
+        return None
+    (axis, member), _ = named[0]
+    return replace(proposal, axis=axis, member=member)
+
+
 def on_own_segment(
     proposals: Sequence[llm.Proposal], by_kpi: Mapping[str, llm.KpiSpec]
 ) -> list[llm.Proposal]:
@@ -786,6 +843,9 @@ def candidates(
     )
     own_names = segments_named(specs, segments, segment_names or {})
     text_sentences: Optional[list[str]] = None
+    # What the model filed on a segment itself: a company figure moved there
+    # would repeat it.
+    on_segments = {_slot_of(p) for p in proposals if p.member}
     out = []
     for p in proposals:
         spec = by_kpi[p.kpi]
@@ -795,6 +855,18 @@ def candidates(
         candidate = check(
             p, spec, full_text, published, calendar, series, named, specs, lines
         )
+        moved = on_named_segment(
+            p, candidate.dropped, segments, segment_names or {}, names
+        )
+        if moved is not None and _slot_of(moved) not in on_segments:
+            (moved,) = with_member_names(
+                [moved], segment_names or {}, names, [m for _, m in segments]
+            )
+            again = check(
+                moved, spec, full_text, published, calendar, series, named, specs, lines
+            )
+            if again.dropped is None:
+                p, candidate = moved, again
         # Where it ends up: a KPI named after its segment is the company's.
         own = own_segment_of(p, by_kpi)
         if (

@@ -593,13 +593,19 @@ async def ingest_ir(
                 if doc.dated_by_text or undated or stored_date == published:
                     continue
                 # The date rule changed or the feed did: a stored document
-                # keeps its bytes and takes the corrected date.
+                # keeps its bytes and takes the corrected date, and the
+                # fiscal period the listing now reads where it had none
+                # (AMD's "Q4 & FY'20" files).
                 await conn.execute(
                     "UPDATE docs.source_documents SET published_date = $1, "
+                    "fiscal_year = COALESCE(fiscal_year, $4), "
+                    "fiscal_quarter = COALESCE(fiscal_quarter, $5), "
                     "updated_at = CURRENT_TIMESTAMP WHERE company_id = $2 AND url = $3",
                     published,
                     company_id,
                     url,
+                    year,
+                    quarter,
                 )
                 logger.info("%s redated %s -> %s", url, stored_date, published)
             continue

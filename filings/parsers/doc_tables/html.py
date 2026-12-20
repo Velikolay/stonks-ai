@@ -71,6 +71,13 @@ _LEFT_SYMBOL = re.compile(r"^(?:\$|US\$|NT\$|€|£|¥|\(|\(\$|R\$|C\$|A\$)$")
 _RIGHT_SYMBOL = re.compile(
     r"^(?:%|\)|\)%|%\)|pts?\.?|bps|bp|pp|ppts?|x|\*+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾]+)$", re.I
 )
+#: A capital scale letter in a cell of its own right after a figure ("$ |
+#: 969 | M", "(50 | )M", AMD's 2003-2006 Selected Corporate Data) is the
+#: figure's: as a text cell it went to the next column, and each column read
+#: its left neighbour's scale. A small letter there is a footnote
+#: (Mastercard's "48 | b"), and a letter that follows no figure (TSMC's bond
+#: tranche "B") stays text.
+_SCALE_LETTER = re.compile(r"^\)?\s?[MBK]$")
 #: Footnote marks listed in one superscript: "1,2", "(1, 3)", "a,b".
 _MARK_LIST = re.compile(r"\(?(?:\d{1,2}|[A-Za-z])(?:\s*,\s*(?:\d{1,2}|[A-Za-z]))+\)?")
 _LENGTH = re.compile(r"(-?(?:\d+\.?\d*|\.\d+))\s*(pt|px|em|in|%)?")
@@ -955,7 +962,7 @@ def _value_intervals(row: list[_Placed]) -> list[_Interval]:
             text, start = left.text + text, left.start
             left = None
         if (
-            _RIGHT_SYMBOL.match(cell.text)
+            (_RIGHT_SYMBOL.match(cell.text) or _SCALE_LETTER.match(cell.text))
             and merged
             and re.search(r"\d|[—–-]$", merged[-1][2])
             and merged[-1][1] <= cell.start
