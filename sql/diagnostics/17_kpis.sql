@@ -361,6 +361,9 @@ winners AS MATERIALIZED (
            OR (f.row_path || ' > ' || coalesce(f.table_title, ''))
               ~* regexp_replace(m.path_pattern, '\\b', '\\y', 'g'))
       AND (m.document_type IS NULL OR m.document_type = d.document_type)
+      -- A PDF's cells are read only by a mapping that names its document
+      -- type (matching_mappings in filings/kpis/stages/normalized.py).
+      AND (m.document_type IS NOT NULL OR d.content_type IS DISTINCT FROM 'pdf')
       AND (m.column_pattern IS NULL
            OR coalesce(f.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
       AND ((m.from_period IS NULL AND m.to_period IS NULL)
