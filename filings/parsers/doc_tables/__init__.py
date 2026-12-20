@@ -312,6 +312,71 @@ def document_grids(data: bytes, content_type: str) -> list[Grid]:
     return grids + slides
 
 
+def dated_spans(cells: list[TableCell]) -> list[TableCell]:
+    """``cells`` with a table that prints a span and no date dated by the
+    document's own headers of that span.
+
+    A release heads its comparable sales table "16 Weeks" and "52 Weeks"
+    under a lead-in that names the quarter and the year, and its income
+    statement "16 Weeks Ended | August 30, 2026" (Costco's releases from
+    2003): the span ended on the latest day the document prints for it,
+    where that is the latest day the document prints at all. Only a table
+    with no date, fiscal label or year anywhere in its headers or row
+    labels is dated, and only where each span heads one column of it on
+    each basis: a table that lost its years, or prints them in its rows, has two
+    periods under one span (Microsoft's "Three Months Ended December 31,"
+    over a 2011 and a 2012 row). A span the document dates nowhere else
+    stays undated, so a retail month's "4 Weeks", or a 26-week period
+    beside the 24-week half year, is never placed in a quarter. A change
+    column is not dated.
+    """
+    from .headers import names_year, span_key
+
+    ends: dict[str, date] = {}
+    latest: Optional[date] = None
+    for cell in cells:
+        if cell.period_end is None:
+            continue
+        latest = max(latest or cell.period_end, cell.period_end)
+        key = span_key(cell.column_header) if cell.period_months else None
+        if key and (key not in ends or cell.period_end > ends[key]):
+            ends[key] = cell.period_end
+    ends = {key: end for key, end in ends.items() if end == latest}
+    if not ends:
+        return cells
+    tables: dict[int, list[TableCell]] = {}
+    for cell in cells:
+        tables.setdefault(cell.table_index, []).append(cell)
+    undated = set()
+    for index, table in tables.items():
+        if any(
+            c.period_end
+            or c.fiscal_label
+            or names_year(c.column_header)
+            or names_year(c.row_label)
+            for c in table
+        ):
+            continue
+        columns: dict[tuple[str, str], set[int]] = {}
+        for c in table:
+            key = span_key(c.column_header) if c.period_months else None
+            if key and c.column_kind in ("period", "other"):
+                columns.setdefault((key, c.column_kind), set()).add(c.column_index)
+        if columns and all(len(v) == 1 for v in columns.values()):
+            undated.add(index)
+    out = []
+    for cell in cells:
+        key = span_key(cell.column_header) if cell.period_months else None
+        if (
+            cell.table_index in undated
+            and key in ends
+            and cell.column_kind in ("period", "other")
+        ):
+            cell = replace(cell, period_end=ends[key])
+        out.append(cell)
+    return out
+
+
 def document_cells(data: bytes, content_type: str) -> list[TableCell]:
     """Every numeric cell of a document: ``html``, ``xlsx`` or ``text``."""
     out: list[TableCell] = []
@@ -321,4 +386,4 @@ def document_cells(data: bytes, content_type: str) -> list[TableCell]:
         if cells:
             previous = cells
         out.extend(cells)
-    return out
+    return dated_spans(out)

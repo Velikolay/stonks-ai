@@ -22,6 +22,7 @@ from decimal import Decimal
 from typing import Any, Iterable, Iterator
 
 from filings.parsers.doc_tables import TableCell
+from filings.parsers.doc_tables.headers import months_of_weeks
 
 from .edgar import SEC_ARCHIVES
 
@@ -130,7 +131,16 @@ def discover(ciks: Iterable[int], known_accessions: set[str]) -> Iterator[Filing
 
 
 def _months(start: str, end: str) -> int:
+    """The months a context spans. Both dates are inside it, so a span of
+    whole weeks is counted in weeks: Costco's half year is 24 weeks, 168
+    days, which as days over a month's average read as five months, and its
+    36 weeks as eight."""
     days = (date.fromisoformat(end) - date.fromisoformat(start)).days
+    weeks, rest = divmod(days + 1, 7)
+    if rest == 0:
+        months = months_of_weeks(weeks)
+        if months is not None:
+            return months
     return max(0, round(days / 30.44))
 
 

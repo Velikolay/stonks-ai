@@ -636,8 +636,13 @@ def parse_kpi_mapping_rows(
         column_pattern = _pattern(row, "column_pattern", row_num)
         weight = _parse_decimal(row.get("weight"), row_num, "weight")
         column_kind = _optional(row.get("column_kind")) or "period"
-        if column_kind not in ("period", "yoy"):
-            raise SeedError(f"{row_num}: column_kind must be period or yoy")
+        if column_kind not in ("period", "yoy", "other"):
+            raise SeedError(f"{row_num}: column_kind must be period, yoy or other")
+        if column_kind == "other" and not column_pattern:
+            # An ``other`` column is a basis or an adjustment the header
+            # names ("Adjusted*", "excluding these effects"): the mapping
+            # says which.
+            raise SeedError(f"{row_num}: column_kind other needs a column_pattern")
         _append(
             parsed,
             row_num,

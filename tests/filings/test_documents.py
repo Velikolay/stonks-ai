@@ -71,6 +71,36 @@ def test_a_legacy_filing_needs_an_exhibit_that_reads_like_results():
     assert len(exhibits_of(filing, "legacy", other)) == 1
 
 
+def test_an_old_8k_of_exhibits_or_other_events_is_read_by_its_text():
+    filings = [
+        _filing("a", "2009-10-09", "8.01,9.01"),
+        _filing("b", "2004-10-07", "9.01"),
+        _filing("c", "2003-05-28", "7"),
+        _filing("d", "2009-11-16", "1.01,9.01"),  # an agreement
+        _filing("e", "2015-10-09", "8.01,9.01"),  # items reliable since 2011
+    ]
+    picked = {f.accession: why for f, why in candidate_filings(filings)}
+    assert picked == {"a": "exhibits", "b": "exhibits", "c": "exhibits"}
+    docs = [IndexDocument("2", "EX-99", "", "firstqtrearn2005.txt", 1)]
+    refs = exhibits_of(filings[0], "exhibits", docs)
+    assert [r.check_text for r in refs] == [True]
+    assert (
+        edgar.reads_like_results(
+            "COSTCO WHOLESALE CORPORATION REPORTS FOURTH QUARTER AND FISCAL "
+            "YEAR 2009 OPERATING RESULTS"
+        )
+        == "release"
+    )
+    assert (
+        edgar.reads_like_results(
+            "COSTCO WHOLESALE CORPORATION RELEASES FOURTH QUARTER AND FISCAL YEAR "
+            "2004 RESULTS OF OPERATIONS"
+        )
+        == "release"
+    )
+    assert edgar.reads_like_results("Costco announces quarterly dividend") is None
+
+
 def test_letters_and_decks_in_exhibit_99_1_keep_their_type():
     assert classify.exhibit_type("EX-99.1", "Shareholder letter", "x.htm") == "letter"
     assert classify.exhibit_type("EX-99.1", "EX-99.1", "tsla-update.htm") == "release"
@@ -262,6 +292,21 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
         "currency",
         "3 months ended March 31, 2026",
     )
+
+
+def test_a_tagged_span_of_whole_weeks_is_counted_in_weeks():
+    """Costco's 24-week half year and 36 weeks, 168 and 252 days, are six
+    and nine months, not the five and eight a month's average gives."""
+    from filings.documents.xbrl_facts import _months
+
+    assert _months("2020-08-31", "2021-02-14") == 6
+    assert _months("2020-08-31", "2021-05-09") == 9
+    assert _months("2020-08-31", "2020-11-22") == 3
+    assert _months("2021-05-10", "2021-08-29") == 4
+    assert _months("2020-08-31", "2021-08-29") == 12
+    # Calendar months, and a span of weeks no calendar uses, as before.
+    assert _months("2026-01-01", "2026-06-30") == 6
+    assert _months("2026-01-01", "2026-03-11") == 2
 
 
 def test_html_text_keeps_headings_and_paragraphs_apart():

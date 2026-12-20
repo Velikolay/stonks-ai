@@ -28,6 +28,7 @@ from .headers import (
     Period,
     column_kind,
     has_period_words,
+    is_span_alone,
     months_of,
     read_period,
     yoy_period,
@@ -293,6 +294,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         for i in range(len(texts))
     ]
     first = _first_value_column(texts, parsed)
+    _span_over_values(texts, parsed, first, width)
     indents = (
         list(grid.indents) if len(grid.indents) == len(texts) else [0] * len(texts)
     )
@@ -601,7 +603,90 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             sections.pop()
     if title != grid.title:
         out = [replace(c, table_title=title) for c in out]
-    return _percent_blocks(_common_size(out))
+    return _on_lead_basis(_percent_blocks(_common_size(out)), grid.context)
+
+
+def _span_over_values(
+    texts: list[list[str]],
+    parsed: list[list[Optional[Parsed]]],
+    first: int,
+    width: int,
+) -> None:
+    """A span printed alone in the label cell of a one-column table's first
+    row heads that column.
+
+    Costco's first-quarter releases of fiscal 2014 to 2016 print "12 Weeks"
+    left of an empty cell over "U.S. | 3%", and the span read as the table's
+    title and its rows' section, so the figures had no period.
+    """
+    if width - first != 1:
+        return
+    for i, row in enumerate(texts):
+        if not any(row):
+            continue
+        if row[0] and not any(row[first:]) and is_span_alone(row[0]):
+            row[first], row[0] = row[0], ""
+            parsed[i][first] = None
+        return
+
+
+#: A row or header that names its own basis.
+_OWN_BASIS = re.compile(r"\bexclud|\bgaap\b|\badjusted\b|\breported\b", re.I)
+#: Words a lead-in's basis runs to: "..., excluding these effects, comparable
+#: sales were as follows:".
+_BASIS_END = re.compile(r"\s+(?:were|are|was|is)\b.*$", re.I)
+
+
+def lead_basis(context: str) -> str:
+    """The basis a table's lead-in names, "" for none.
+
+    The lead-in is the sentence right above the table that ends in a colon;
+    its basis is what it says the figures exclude: "Excluding these effects,
+    comparable sales were as follows:" (Costco's releases from 2009 to 2017
+    print the comparable sales excluding gasoline prices and foreign
+    exchange as a second table, its header and rows the same as the first's).
+    """
+    text = context.strip()
+    if not text.endswith(":"):
+        return ""
+    sentence = re.split(r"(?<=[.!?])\s+", text)[-1]
+    match = re.search(r"\bexcluding\b[^,:;()]*", sentence, re.I)
+    if not match:
+        return ""
+    return _BASIS_END.sub("", match.group(0)).strip()
+
+
+def _on_lead_basis(cells: list[TableCell], context: str) -> list[TableCell]:
+    """Period columns with the basis their lead-in names in their header, so
+    they read on that basis (``other``): a second table "excluding these
+    effects" is no figure as reported.
+
+    Only a table of rates whose rows and headers name no basis of their
+    own: a reconciliation prints its basis in its rows ("Gross profit,
+    excluding stock-based compensation") or its columns ("Total -
+    Non-GAAP"), and a lead-in over amounts ("principal repayments ...
+    excluding interest expense") says what the amounts leave out.
+    """
+    basis = lead_basis(context)
+    if not basis or not cells:
+        return cells
+    if any(
+        c.unit != "percent"
+        or _OWN_BASIS.search(c.row_label)
+        or _OWN_BASIS.search(c.column_header)
+        for c in cells
+    ):
+        return cells
+    out = []
+    for cell in cells:
+        if cell.column_kind == "period":
+            header = f"{cell.column_header} | {basis}" if cell.column_header else basis
+            period = Period(cell.period_end, cell.period_months, cell.fiscal_label)
+            cell = replace(
+                cell, column_header=header, column_kind=column_kind(header, period)
+            )
+        out.append(cell)
+    return out
 
 
 #: A currency sign in a row label.
@@ -1232,7 +1317,7 @@ _SPAN = re.compile(
 )
 
 
-def is_span_alone(label: str) -> bool:
+def is_dated_span(label: str) -> bool:
     """A line that names a span and nothing but its day and years: "Three
     months ended,", "Three Months Ended March 31, 2026 and 2025"."""
     if not label or len(label) > 80 or not _SPAN.search(label):

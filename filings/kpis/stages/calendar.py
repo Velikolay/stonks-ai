@@ -10,6 +10,8 @@ from filings.fiscal_periods import FiscalCalendar
 
 _QUARTER_LABEL = re.compile(r"^Q([1-4]) (\d{4})$")
 _YEAR_LABEL = re.compile(r"^FY (\d{4})$")
+#: The months a 16- or 17-week span is read as.
+_LONG_QUARTER = 4
 
 
 #: (fiscal year, fiscal quarter, months, period end)
@@ -29,7 +31,8 @@ def resolve(
     "FY 2025" names the fiscal period directly (issuers label their own
     fiscal quarters). A stock KPI is a balance at the period end whatever
     span its column prints, so its months are 0. A flow, rate or average
-    needs a span: a date with no span is not placed.
+    needs a span: a date with no span is not placed. Four months closing a
+    fiscal year are its fourth quarter.
     """
     if calendar is None:
         return None
@@ -42,6 +45,10 @@ def resolve(
             return year, quarter, 0, period_end
         if months is None or months == 0:
             return None
+        if months == _LONG_QUARTER and quarter == 4:
+            # A 12-12-12-16 calendar's fourth quarter runs 16 or 17 weeks
+            # (Costco's): the column is that quarter.
+            months = 3
         return year, quarter, months, period_end
     if not fiscal_label:
         return None

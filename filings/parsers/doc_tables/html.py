@@ -31,8 +31,9 @@ from lxml import html as lxml_html
 from lxml.etree import _Element
 
 from . import Grid
-from .cells import is_period_alone, is_span_alone, scale_in, scale_match
+from .cells import is_dated_span, is_period_alone, scale_in, scale_match
 from .encoding import decode
+from .headers import is_span_alone
 from .values import is_year, parse_value, split_footnote
 
 _BLOCKS = {
@@ -566,7 +567,11 @@ def _inner_title(rows: list[list[str]]) -> str:
             and not _PAREN_LINE.match(text)
             and not text.endswith(":")
             and re.search(r"[A-Za-z]", text)
+            # A span alone heads the value column, not the table
+            # (cells._span_over_values), and so does a span with its day
+            # (cells._under_span_words).
             and not is_span_alone(text)
+            and not is_dated_span(text)
         ):
             found = text
     return found
