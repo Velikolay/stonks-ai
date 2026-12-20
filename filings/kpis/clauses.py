@@ -1332,32 +1332,49 @@ _SEQUENTIAL = re.compile(
     r"(?:prior|previous|preceding|last) quarter\b|"
     # Guidance for the next quarter: "down 3 to 5 percent from the first
     # quarter".
-    r"from the (?P<ordinal>first|second|third|fourth) quarter\b"
+    r"(?:from|compared (?:to|with)|versus|vs\.?) the "
+    r"(?P<ordinal>first|second|third|fourth) quarter\b"
     # The quarter's year, when it names one: "73 percent from the first
     # quarter of 2003" is the same quarter a year back.
-    r"(?P<year>(?:\s+of)?(?:\s+fiscal)?(?:\s+year)?\s+(?:19|20)\d\d\b)?",
+    r"(?P<year>(?:\s+of)?(?:\s+fiscal)?(?:\s+year)?\s+(?:19|20)\d\d\b|"
+    r"\s+(?:of\s+)?(?:last|the prior|the previous|the preceding) year\b|"
+    r"\s+a year (?:ago|earlier)\b)?",
     re.I,
 )
 _ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+#: After a rate, the figure it is measured from and the quarter it is
+#: printed for: "increased 20 percent compared to net revenue of $918
+#: million in the first quarter of 2007".
+_THEN_QUARTER = re.compile(
+    r"\s*(?:from|versus|vs\.?|compared (?:to|with)|over)\s+"
+    r"(?:(?:net |total )?(?:revenues?|sales)\s+of\s+)?[$€£]?[\d.,]*\d"
+    r"(?:\s+(?:million|billion|thousand))?\s+(?:in|for)\s+the\s+"
+    r"(?P<ordinal>first|second|third|fourth) quarter\b"
+    r"(?P<year>(?:\s+of)?(?:\s+fiscal)?(?:\s+year)?\s+(?:19|20)\d\d\b)?",
+    re.I,
+)
+
+
+def _of_another_quarter(match: Optional[re.Match[str]], quarter: Optional[int]) -> bool:
+    """Whether ``match`` names a quarter other than the figure's own; a
+    match that names none ("sequentially") always does."""
+    if match is None:
+        return False
+    ordinal = match.group("ordinal") if "ordinal" in match.re.groupindex else None
+    return not ordinal or _ORDINALS[ordinal.lower()] != quarter
 
 
 def _is_sequential(words: str, quarter: Optional[int]) -> bool:
     """Whether ``words`` measure a change from the previous quarter.
 
-    A change from a quarter named with its year is the previous quarter's
-    only when that quarter is another one than the figure's own: AMD's
-    2004 releases print "First quarter sales increased by 73 percent from
-    the first quarter of 2003 and increased by three percent from the
-    fourth quarter of 2003".
+    A change from a named quarter is the previous quarter's only when that
+    quarter is another one than the figure's own: AMD's 2004 releases print
+    "First quarter sales increased by 73 percent from the first quarter of
+    2003 and increased by three percent from the fourth quarter of 2003",
+    and its MD&A "increased 24 percent in the third quarter of 2003
+    compared to the second quarter of 2003".
     """
-    return any(
-        not (
-            m.group("ordinal")
-            and m.group("year")
-            and _ORDINALS[m.group("ordinal").lower()] == quarter
-        )
-        for m in _SEQUENTIAL.finditer(words)
-    )
+    return any(_of_another_quarter(m, quarter) for m in _SEQUENTIAL.finditer(words))
 
 
 #: After a rate, the figure it is measured from or its tolerance, then the
@@ -1543,7 +1560,11 @@ def _growth_basis_at(
     # in "grew 13% QoQ but declined 16% YoY" the QoQ is the 13's.
     lead = re.split(r"\b(?:but|and|while|whereas)\b|[,;]", quote[start:at])[-1]
     trail = re.split(r"\b(?:but|and|while|whereas)\b", quote[at:end])[0]
-    if _is_sequential(lead + trail, quarter) or _THEN_SEQUENTIAL.match(quote, here):
+    if (
+        _is_sequential(lead + trail, quarter)
+        or _THEN_SEQUENTIAL.match(quote, here)
+        or _of_another_quarter(_THEN_QUARTER.match(quote, here), quarter)
+    ):
         return "sequential"
     opening = re.match(r"[^,;]*,", quote)
     if opening and opening.end() > at:
