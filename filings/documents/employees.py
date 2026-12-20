@@ -39,7 +39,7 @@ FORMS = ("10-K", "20-F")
 
 #: The version of the section rule: a filing in which it found no section
 #: is remembered per version, so a re-run does not download it again.
-SECTION_VERSION = 1
+SECTION_VERSION = 2
 
 _DASH = r"[.:\-–—]?"
 _ITEMS = {
@@ -74,8 +74,9 @@ _CORE = re.compile(
     re.I,
 )
 _HEADING = re.compile(
-    # "D. Employees", "6.D Employees", "Item 6.D. Employees".
-    r"^(?:item\s*)?(?:6\s*\.?\s*)?(?:[a-e]\s*[.)]\s*)?"
+    # "D. Employees", "6.D Employees", "Item 6.D. Employees": the stop
+    # after the sub-item's capital letter may be left out before a space.
+    r"^(?:item\s*)?(?:6\s*\.?\s*)?(?:[a-e]\s*[.)]\s*|(?-i:[A-E])\s+)?"
     rf"(?:(?:{_WORDS})[\s,/()]*)+[.:\-–—]?$",
     re.I,
 )

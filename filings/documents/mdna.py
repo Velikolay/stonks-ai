@@ -205,10 +205,14 @@ def cut(root: Any, ranges: list[tuple[Any, Any]]) -> bytes:
     def inside(i: int) -> bool:
         return any(s <= i < e for s, e in spans)
 
-    for start, _ in ranges[:1]:
+    for k, (start, _) in enumerate(ranges):
+        if any(s <= order[start] < e for s, e in spans[:k]):
+            continue
         for ancestor in start.iterancestors():
-            # Text before the section's branch belongs to what precedes it.
-            ancestor.text = None
+            # Text before the section's branch belongs to what precedes it,
+            # for every range, unless an earlier range holds it.
+            if not any(s <= order[ancestor] < e for s, e in spans[:k]):
+                ancestor.text = None
     drop = []
     for el in root.iter():
         if el in keep:

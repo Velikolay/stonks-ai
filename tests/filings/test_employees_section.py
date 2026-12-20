@@ -233,3 +233,27 @@ def test_a_headcount_section_is_asked_about_the_headcount_only():
     assert [s.kpi for s in own_specs(specs, "employees")] == ["employees"]
     assert own_specs(specs, "release") == specs
     assert "employees" in PROSE_TYPES and "mdna" not in PROSE_TYPES
+
+
+def test_text_before_a_later_range_is_cut_with_what_precedes_it():
+    """``mdna.cut`` keeps each range from its first element to its end: the
+    text set before a later range's branch is no part of it, as it is not
+    for the first range."""
+    from lxml import html as lxml_html
+
+    root = lxml_html.document_fromstring(
+        '<html><body><div>Intro<p id="a">A1</p><p id="b">B1</p></div>'
+        '<div>Leaked heading text<p id="c">C1</p><p id="d">D1</p></div></body></html>'
+    )
+    at = root.get_element_by_id
+    out = mdna.cut(root, [(at("a"), at("b")), (at("c"), at("d"))]).decode()
+    assert "A1" in out and "C1" in out
+    assert "Intro" not in out and "Leaked heading text" not in out
+
+
+def test_a_sub_item_letter_heads_the_section_with_or_without_its_stop():
+    """A 20-F's Item 6.D is printed "6.D. Employees", "D. Employees" and
+    "6.D Employees", the stop after the letter left out before a space."""
+    for heading in ("6.D Employees", "6.D. Employees", "D Employees", "D. Employees"):
+        assert employees.is_heading(heading), heading
+    assert not employees.is_heading("a workforce of 5,000")
