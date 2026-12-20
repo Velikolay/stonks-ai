@@ -9,7 +9,8 @@ Contents: [Tables that cannot be mapped](#tables-that-cannot-be-mapped) ·
 [Sources not stored](#sources-not-stored) ·
 [Wrong proposals found in review](#wrong-proposals-found-in-review) ·
 [Prints the statement figure outvotes](#prints-the-statement-figure-outvotes) ·
-[Series short of the company span](#series-short-of-the-company-span-walmart-2026-12)
+[Series short of the company span](#series-short-of-the-company-span-walmart-2026-12) ·
+[Columns dated only by the document (S&P Global, 2026-12)](#columns-dated-only-by-the-document-sp-global-2026-12)
 
 ## Tables that cannot be mapped
 
@@ -305,3 +306,27 @@ FY2018. Each is a dismissed `gap` issue (386-402).
 | Dividends per share read twice a quarter | Releases print both "Cash dividends declared" and "paid" | One mapping per span of years by `from_period`/`to_period` (800034, 800063); a lower-id mapping takes a cell before an ignore row does |
 | Capex guidance "during the remainder of fiscal year N" proposed as the year's | 10-Q MD&A, fiscal 2004-2014 | Reject (period); issue 381 |
 | MD&A prose never read | `kpi-propose`'s default types leave out `mdna` | `--types mdna` (266 requests, $0.08): 413 facts, 373 accepted, mostly fiscal 2002-2014 tax rates, segment growth and capex |
+
+## Columns dated only by the document (S&P Global, 2026-12)
+
+| What the page showed | Cause | Fix | `17`/`19` section that shows it |
+| --- | --- | --- | --- |
+| No non-GAAP operating income, segment adjusted operating profit, organic constant-currency growth or capex from tables, though every release prints them | The reconciliations head "Three Months \| 2025" and their titles name no day; only the statements' titles do | Parser 37 (`document_day`, lead-ins, title spans); mappings 1300380-1300406 | Mapped rows never placed (524 to 295) |
+| Every first quarter missing from the adjusted operating profit series | A first quarter's reconciliations print bare years ("2026 \| 2025"), read as fiscal years | Parser 38 (`document_months`) | Missing quarters inside a series |
+| Thousands of new disagreeing revenue and operating income prints once the 10-Q columns were dated | The MD&A prints each segment in a table titled by its name alone, which the global top-level mappings read as the company's | Company `ignore` 1300407 on those titles; the same tables' % change is segment revenue growth (1300409-1300422) | Prints that disagree |
+| Pro forma 2021 figures under 2022-2023 row names ("Adjusted operating profit/Non-GAAP pro forma adjusted operating profit") | One row carries the year's figure and the prior year's pro forma one | `ignore` to March 2022 (owner decision: 2022 pro forma is another basis) | Prints that disagree |
+| Adjusted free cash flow Q2 2015 at 515 million | The 2016 filings reprint 2015 on a new set of excluded items (half year 298 against 621) | `ignore` 1300408 on the 2016 label, to 2015 | One quarter off beside its neighbours |
+| No Q4 2016 release table | EDGAR lists that 8-K under Items 2.01, 7.01 and 9.01 | An `ir-sources.csv` `page` row naming the EX-99.1; `17` still lists the quarter, since its query reads `edgar` documents only | Quarters with no stored release |
+
+Still open: tables whose columns name a measure between the span and the
+year (adjusted EPS, segment results, 2008-2016 "Reported vs.
+Performance"; issue 342), and the 10-K's "% Change \| '25 vs '24"
+columns, which carry no period (issue 343). Billed issuance and ETD volume
+in the monthly metrics workbook are months, which no KPI table holds.
+
+The re-propose after these fixes (377 facts, mdna included) still filed
+segment paragraphs headed "Ratings: 4th Quarter, 2020:" as the company's
+(49 rejected `part`, issue 421), an annual report's full-year segment
+growth as Q4 (issue 422), and one ASR as the quarter's repurchases (issue
+423). Read every company-level adjusted margin against the segment the
+paragraph label names before accepting it.

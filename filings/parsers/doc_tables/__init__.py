@@ -52,6 +52,15 @@ class Grid:
     #: The line right above the table when it is nothing but a period ("Q4
     #: 2025", "2025"): the period of a table whose columns name none.
     period_line: str = ""
+    #: The day the document's tables are dated by, where their titles name
+    #: one (``cells.document_day``): a header of a span and a year ("Three
+    #: Months | 2025") under a title that names no day ends on it.
+    document_day: str = ""
+    #: The one span every dated title of the document names, where they
+    #: name one (``cells.document_months``): a first quarter's release dates
+    #: every table "Three months ended March 31, 2026 and 2025", and its
+    #: reconciliations head bare years under titles that name no period.
+    document_months: Optional[int] = None
 
 
 @dataclass(frozen=True)
@@ -379,9 +388,16 @@ def dated_spans(cells: list[TableCell]) -> list[TableCell]:
 
 def document_cells(data: bytes, content_type: str) -> list[TableCell]:
     """Every numeric cell of a document: ``html``, ``xlsx`` or ``text``."""
+    from .cells import document_day, document_months
+
     out: list[TableCell] = []
     previous: list[TableCell] = []
-    for grid in document_grids(data, content_type):
+    grids = document_grids(data, content_type)
+    day = document_day(grids)
+    months = document_months(grids) if day else None
+    for grid in grids:
+        if day:
+            grid = replace(grid, document_day=day, document_months=months)
         cells = grid_cells_after(grid, previous)
         if cells:
             previous = cells

@@ -1,2 +1,3 @@
 company_id,kind,url,document_type,pattern,from_year,note
 13,q4,https://investor.spglobal.com,,,,Slides; prepared remarks 2011-2017; monthly metrics workbook
+13,page,https://www.sec.gov/Archives/edgar/data/64040/000006404017000009/spgi4q2016earningsreleaset.htm,release,,,"Q4 2016 earnings release (EX-99.1 of the 8-K filed 2017-02-07): EDGAR lists that 8-K under Items 2.01, 7.01 and 9.01, not 2.02, so the edgar source never reads it"

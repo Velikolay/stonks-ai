@@ -1994,6 +1994,27 @@ over the header ("GAAP", "Non-GAAP" over NVIDIA's CFO commentary
 summaries, whose corner holds only the scale) names the table where the
 corner does not (`_corner_name`, parser 38), so a mapping's
 `path_pattern` reads `summary > non-gaap$`.
+A header of a span and a year with no day ("Three Months | 2025") under a
+title that names none takes the one day the document's dated titles end
+on (`document_day` in [cells.py](filings/parsers/doc_tables/cells.py),
+parser 37): S&P Global's releases date the statements "Three and nine
+months ended September 30, 2026 and 2025" and print every reconciliation
+after them that way. A lead-in that ends on the day ("for the periods
+ended June 30:") dates the span headers below it, and one that names a
+span short of a year ("for the six months ended June 30:") its bare
+years too; a lead-in of years leaves bare years the fiscal years they
+name. A title of one span and no day ("(unaudited) Nine Months") takes
+the document's day, a span on a line of its own heads the years under
+it, and a scale in a header segment ("2012 | (in millions)") no longer
+hides its year. Where every dated title of a document names one span
+short of a year (a first quarter's release), two bare years a year apart
+under a title that names no period are that span to the document's day,
+not fiscal years (`document_months`, parser 38): S&P Global's
+first-quarter reconciliations had read as fiscal years. A header that
+names a measure or member between the span and the year ("2026 | Diluted
+EPS | Three Months", "Subscription | 2016") stays undated, since a member
+column must not read as the line. Cells extracted before parser 38 lack
+all of this: run `make documents-extract` before the refresh.
 Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
 that block's group: Walmart's comparable sales tables print "With Fuel |

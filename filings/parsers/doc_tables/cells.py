@@ -333,6 +333,32 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     skip = _footnote_cells(rows)
     title = _with_corner(grid.title, rows)
     day = ended_on(f"{grid.title} {grid.context}")
+    months = title_span(f"{grid.title} {grid.context}") if day else None
+    # The day a header that names its span ends on, where nothing else
+    # dates it: the document's.
+    span_day = grid.document_day
+    led = None if day else lead_in(grid.context)
+    if led is not None:
+        if led[1] in (3, 6, 9):
+            # Bare years under "for the six months ended June 30:" are the
+            # six months (S&P Global's 10-Q cash flow tables).
+            day, months = led
+        else:
+            # "for the periods ended June 30:" over "Three Months | 2024";
+            # bare years under "for the years ended December 31:" keep the
+            # fiscal year they name.
+            span_day = led[0]
+    if (
+        not day
+        and grid.document_day
+        and len(_SPAN.findall(grid.title or "")) == 1
+        and not _MONTH.search(grid.title or "")
+    ):
+        # A title that names a span and no day, "(unaudited) Three Months"
+        # (S&P Global's revenue by type, 2026): the day the document's
+        # other tables end on.
+        day = grid.document_day
+        months = months_of(grid.title)
     quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
     title_months = _title_months(grid.title)
     # A span line above the header heads no column where another column
@@ -389,6 +415,12 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 if heading:
                     above = heading
                 block = renamed
+                if span_words and not span_line and not block and _distinct_years(row):
+                    # A span on a line of its own over bare years, its day
+                    # left to the title or the document: "(unaudited) Nine
+                    # Months" over "2026 | 2025" (S&P Global's free cash
+                    # flow, 2026).
+                    span_line = span_words
             if (
                 figures_seen
                 and _words(row.label) in header_labels
@@ -412,10 +444,26 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 grid.numbers is not None,
                 day,
                 span_line,
-                span_words,
+                span_words=span_words,
+                months=months,
+                document_day=span_day,
+                document_months=(
+                    None if months or led is not None else grid.document_months
+                ),
             )
             columns, heading = _with_periods_above(
-                columns, block, above, width, first, grid.numbers is not None, day
+                columns,
+                block,
+                above,
+                width,
+                first,
+                grid.numbers is not None,
+                day,
+                months=months,
+                document_day=span_day,
+                document_months=(
+                    None if months or led is not None else grid.document_months
+                ),
             )
             if quarterly:
                 columns = _quarters(columns)
@@ -1059,11 +1107,32 @@ def _filled(block: list[_Row], width: int, first: int) -> list[dict[int, str]]:
 
 
 _YEAR_IN = re.compile(r"\b(?:19|20)\d\d\b")
+_DAY = (
+    r"(?:January|February|March|April|May|June|July|August|September"
+    r"|October|November|December)\s+\d{1,2}"
+)
+#: A title that dates a table's columns: "Periods ended March 31, 2007 and
+#: 2006". The words before "ended" name its span, where they name one.
 _ENDED_ON = re.compile(
-    r"\bended\s+((?:January|February|March|April|May|June|July|August|September"
-    r"|October|November|December)\s+\d{1,2})\s*,?\s*(?:19|20)\d\d\s+and\s+(?:19|20)\d\d\b",
+    rf"((?:[\w'’-]+\s+){{0,4}})\bended\s+({_DAY})\s*,?\s*(?:19|20)\d\d\s+and\s+"
+    r"(?:19|20)\d\d\b",
     re.I,
 )
+#: A lead-in that ends on the day and leaves the years to the columns:
+#: "... for the periods ended June 30:", "... for the six months ended June
+#: 30:" (S&P Global's 10-Q MD&A).
+_ENDED_LEAD = re.compile(
+    rf"((?:[\w'’-]+\s+){{0,4}})\bended\s+({_DAY})\b[^.:;\d]{{0,30}}:\s*$", re.I
+)
+#: Two spans in one phrase: "Three and six months ended".
+_TWO_SPANS = re.compile(r"\band\b|&|,|/", re.I)
+#: The words that name a span the title gives bare years.
+_SPAN_NAMES = {
+    3: "Three Months",
+    6: "Six Months",
+    9: "Nine Months",
+    12: "Twelve Months",
+}
 _MONTH = re.compile(
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d", re.I
 )
@@ -1078,9 +1147,88 @@ _HEADER_YEAR = re.compile(r"(?:^|(?<=\| ))((?:19|20)\d\d)(?= \||$)")
 def ended_on(text: str) -> Optional[str]:
     """The day a title dates its columns by: "Periods ended March 31, 2007
     and 2006" gives "March 31". Only a title naming two years, so a single
-    date heading one column is left to that column."""
+    date heading one column is left to that column, or a lead-in that ends
+    on the day ("for the periods ended June 30:")."""
     match = _ENDED_ON.search(text)
-    return match.group(1) if match else None
+    return match.group(2) if match else None
+
+
+def _span_named(words: str) -> Optional[int]:
+    """The months the words before "ended" name: "Three months" is 3,
+    "Years" 12, "Periods" or "Three and six months" none."""
+    return None if _TWO_SPANS.search(words) else months_of(f"{words}ended")
+
+
+def title_span(text: str) -> Optional[int]:
+    """The months a title's dated phrases name, where they name one span:
+    "Three months ended March 31, 2011 and 2010" is 3. None for "Periods
+    ended", for "Three and six months ended", and where two phrases name
+    two spans."""
+    spans = {_span_named(m.group(1)) for m in _ENDED_ON.finditer(text)}
+    return next(iter(spans)) if len(spans) == 1 else None
+
+
+def lead_in(context: str) -> Optional[tuple[str, Optional[int]]]:
+    """The day and span of a lead-in that ends on the day, right above its
+    table: "for the six months ended June 30:" is ("June 30", 6)."""
+    match = _ENDED_LEAD.search(context)
+    return (match.group(2), _span_named(match.group(1))) if match else None
+
+
+def _same_day(day: str) -> str:
+    return " ".join(day.split()).casefold()
+
+
+def document_day(grids: Sequence[Grid]) -> str:
+    """The day a document's tables are dated by, where their titles name
+    one: S&P Global's releases date the income statement and the segment
+    results "Three and six months ended June 30, 2025 and 2024", and head
+    the reconciliations after them "Three Months | 2025" under a title that
+    names no day. Two days (a filing that reprints other quarters) give
+    none."""
+    days: dict[str, str] = {}
+    for grid in grids:
+        lead = lead_in(grid.context)
+        day = ended_on(f"{grid.title} {grid.context}") or (lead[0] if lead else None)
+        if day:
+            days.setdefault(_same_day(day), day)
+    return next(iter(days.values())) if len(days) == 1 else ""
+
+
+def document_months(grids: Sequence[Grid]) -> Optional[int]:
+    """The one span a document's dated titles and lead-ins name, where
+    every one names the same: S&P Global's first-quarter releases date the
+    income statement, the cash flows and the revenue table "Three months
+    ended March 31, 2026 and 2025", and head the reconciliations after them
+    with bare years under titles that name no period. A title that names
+    two spans ("Three and six months ended") or none ("Periods ended")
+    gives none."""
+    spans = set()
+    for grid in grids:
+        text = f"{grid.title} {grid.context}"
+        if ended_on(text):
+            spans.add(title_span(text))
+        else:
+            lead = lead_in(grid.context)
+            if lead:
+                spans.add(lead[1])
+    return next(iter(spans)) if len(spans) == 1 else None
+
+
+def _year_pair(values: Sequence[str]) -> bool:
+    """Header texts that are two years a year apart, each once, beside
+    nothing but plain change columns: a quarter and its comparative."""
+    years = [
+        int(split_footnote(t)[0].strip())
+        for t in values
+        if is_year(split_footnote(t)[0])
+    ]
+    others = [t for t in values if not is_year(split_footnote(t)[0])]
+    return (
+        len(years) == 2
+        and abs(years[0] - years[1]) == 1
+        and all(_PLAIN_CHANGE.fullmatch(split_footnote(t)[0].strip()) for t in others)
+    )
 
 
 #: Nothing but a fiscal period: "Q4 2025", "2025", "Third Quarter 2024".
@@ -1150,6 +1298,14 @@ def _table_period(grid: Grid, rows: list["_Row"]) -> Optional[Period]:
     return None
 
 
+def _distinct_years(row: "_Row") -> bool:
+    """A header row of years only, each once: one span heads them all."""
+    texts = [split_footnote(t)[0] for t in row.texts.values()]
+    return (
+        bool(texts) and all(is_year(t) for t in texts) and len(set(texts)) == len(texts)
+    )
+
+
 def _block_rows(rows: list["_Row"], at: int) -> list["_Row"]:
     """The rows of figures under the header row ``at``, to the next header."""
     out: list["_Row"] = []
@@ -1204,17 +1360,35 @@ def _on_own_period(
     return out
 
 
-def _dated(header: str, day: Optional[str]) -> str:
+def _dated(header: str, day: Optional[str], months: Optional[int] = None) -> str:
     """A header of a span and a year, given the title's day: "Three Months |
     2007" becomes "Three Months | March 31, 2007". A header that names
     anything else ("Subscription | 2016 | Three Months", a member of a
-    revenue split) is left as printed."""
+    revenue split) is left as printed. A bare year takes the span the title
+    names (``months``): under "Three months ended March 31, 2011 and 2010",
+    "2011" is the quarter."""
     if not day or _MONTH.search(header):
         return header
     parts = header.split(" | ")
-    if not all(is_year(p) or has_period_words(p) for p in parts):
+    if not all(is_year(p) or has_period_words(p) or _is_scale_part(p) for p in parts):
         return header
-    return _HEADER_YEAR.sub(lambda m: f"{day}, {m.group(1)}", header, count=1)
+    dated = _HEADER_YEAR.sub(lambda m: f"{day}, {m.group(1)}", header, count=1)
+    if dated != header and months in _SPAN_NAMES and months_of(header) is None:
+        dated = f"{_SPAN_NAMES[months]} Ended {dated}"
+    return dated
+
+
+#: A header segment that only states the scale: "(in thousands, except per
+#: share data)", "(in millions)".
+_SCALE_PART = re.compile(
+    r"\(?\s*(?:(?:amounts|dollars|figures)\s+)?in\s+(?:thousands|millions|billions)\b"
+    r"[^()]*\)?",
+    re.I,
+)
+
+
+def _is_scale_part(part: str) -> bool:
+    return bool(_SCALE_PART.fullmatch(part.strip()))
 
 
 #: A row that states only a change of the line above it: "Y/Y % Growth",
@@ -1416,6 +1590,9 @@ def _columns(
     day: Optional[str] = None,
     span_line: str = "",
     span_words: str = "",
+    months: Optional[int] = None,
+    document_day: str = "",
+    document_months: Optional[int] = None,
 ) -> dict[int, _Column]:
     texts = _filled(block, width, first) if fill else [row.texts for row in block]
     texts = _spans_from_labels(block, texts, first)
@@ -1432,13 +1609,27 @@ def _columns(
         if _YEAR_IN.search(span_line):
             # A span line that names its years ("Three months ended March
             # 31, 2012 and 2011", S&P Global's 2012 releases) gives the day
-            # alone; each column keeps its own year.
-            day = day or ended_on(span_line)
+            # alone; each column keeps its own year, and the span the line
+            # names.
+            if not day:
+                day = ended_on(span_line)
+                months = title_span(span_line) if day else None
         else:
             # The span line heads every column of bare years below it, and
             # a plain change column beside them ("2025 | 2024 | Percent
             # Change").
             texts = [{j: span_line for j in range(first, width)}, *texts]
+    # Bare years a year apart under a title that names no period, in a
+    # document whose dated titles all name one span short of a year: that
+    # span to the document's day (S&P Global's first-quarter
+    # reconciliations, "2026 | 2025 | % Change" under "Adjusted Operating
+    # Profit").
+    quarter_years = (
+        not day
+        and bool(document_day)
+        and document_months in (3, 6, 9)
+        and _year_pair(values)
+    )
     out = {}
     for j in range(first, width):
         segments: list[str] = []
@@ -1447,7 +1638,13 @@ def _columns(
             if text and (not segments or segments[-1] != text):
                 segments.append(text)
         header = " | ".join(segments)
-        dated = _dated(header, day)
+        dated = _dated(header, day, months)
+        if dated == header and not day and document_day and months_of(header):
+            # "Three Months | 2025" under a title that names no day: the
+            # day the document's other tables are dated by.
+            dated = _dated(header, document_day)
+        elif dated == header and quarter_years and is_year(split_footnote(header)[0]):
+            dated = _dated(header, document_day, document_months)
         period = yoy_period(dated) or read_period(dated)
         if (
             day
@@ -1548,6 +1745,9 @@ def _with_periods_above(
     first: int,
     fill: bool,
     day: Optional[str],
+    months: Optional[int] = None,
+    document_day: str = "",
+    document_months: Optional[int] = None,
 ) -> tuple[dict[int, _Column], list[_Row]]:
     """A header repeated in the body keeps the periods it leaves out.
 
@@ -1559,8 +1759,10 @@ def _with_periods_above(
     years. A header block in the body that names no period and repeats a
     heading of the header above it takes each column's period from the
     rows of that header that name one, but for rows it repeats whole,
-    where they date the column (parser 37). Returns the columns and the
-    rows they were read from, so the next block repeated keeps them too.
+    where they date the column (parser 37). The kept columns are dated as
+    the block's own are, by the title's span and the document's day and
+    span. Returns the columns and the rows they were read from, so the next
+    block repeated keeps them too.
     """
     if not above or any(r is a for r in block for a in above):
         return columns, block
@@ -1577,7 +1779,16 @@ def _with_periods_above(
     ]
     if not dated:
         return columns, block
-    kept = _columns(dated + block, width, first, fill, day)
+    kept = _columns(
+        dated + block,
+        width,
+        first,
+        fill,
+        day,
+        months=months,
+        document_day=document_day,
+        document_months=document_months,
+    )
     return {
         j: kept[j] if kept[j].period.found else column for j, column in columns.items()
     }, dated + block
