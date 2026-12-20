@@ -9,3 +9,5 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 1800138,18,ignore,"net (income|loss)( \(loss\))? attributable to common stockholders, (basic|diluted)",,,,,,,,,,"The EPS numerators of the 2020-2021 reconciliations ('Net loss attributable to common stockholders, diluted'), which global mapping 3 read as net income",
 1800139,18,non_gaap_gross_margin,"gross margin, excluding stock-based compensation",,,,,,,,,,"10-Q and 10-K MD&A reconciliation 'Gross Profit and Gross Margin, Excluding Stock-Based Compensation', Q2 2020-Q3 2026: the adjusted gross margin the decks print",
 1800140,18,free_cash_flow_margin,adjusted free cash flow margin,,,,,,,,,,"Release reconciliation 'Adjusted Free Cash Flow and Adjusted Free Cash Flow Margin', Q1 2020-Q3 2026",
+1800141,18,revenue_growth,government,^revenue( >|$),mdna,Product,Government,,,,,yoy,"10-Q and 10-K MD&A revenue table, change column, government segment",
+1800142,18,revenue_growth,commercial,^revenue( >|$),mdna,Product,Commercial,,,,,yoy,"10-Q and 10-K MD&A revenue table, change column, commercial segment",
