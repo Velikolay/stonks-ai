@@ -1143,7 +1143,16 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
     for j, column in columns.items():
         if column.kind != "change":
             continue
-        *group, own = [s.strip() for s in column.header.split("|")]
+        parts = [s.strip() for s in column.header.split("|")]
+        # A header broken over two rows is one segment: "% Change Favorable"
+        # over "(Unfavorable)" names no basis in its parenthetical.
+        if (
+            len(parts) >= 2
+            and parts[-1].startswith("(")
+            and _PLAIN_CHANGE.fullmatch(f"{parts[-2]} {parts[-1]}")
+        ):
+            parts = [*parts[:-2], f"{parts[-2]} {parts[-1]}"]
+        *group, own = parts
         # A basis in parentheses after it is the change's own: "% Change
         # (Constant Currency)" beside "% Change" (Uber's segment revenue).
         # "% Increase (Decrease)" is plain as it stands, before a

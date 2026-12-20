@@ -183,6 +183,24 @@ def test_a_change_that_names_its_favorable_sign_is_a_plain_change():
     )
 
 
+def test_a_favorable_sign_broken_over_two_header_rows_is_a_plain_change():
+    """Moody's 2010-2011 10-Qs set "% Change Favorable" over
+    "(Unfavorable)" in the header's two rows: one heading, no basis."""
+    html = """<table>
+    <tr><td></td><td colspan=2>Three Months Ended September 30,</td>
+        <td>% Change Favorable</td></tr>
+    <tr><td></td><td>2011</td><td>2010</td><td>(Unfavorable)</td></tr>
+    <tr><td>Total external revenue</td><td>$351.4</td><td>$359.0</td>
+        <td>(2)%</td></tr>
+    </table>"""
+    (change,) = [c for c in _cells(html) if c.column_kind == "yoy"]
+    assert (change.period_end, change.period_months, change.value) == (
+        date(2011, 9, 30),
+        3,
+        -2,
+    )
+
+
 def test_a_growth_column_with_its_own_basis_stays_a_change():
     """A change that names another basis in its own words ("Constant
     currency growth") is no plain change."""
