@@ -294,6 +294,21 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
     )
 
 
+def test_a_tagged_span_of_whole_weeks_is_counted_in_weeks():
+    """Costco's 24-week half year and 36 weeks, 168 and 252 days, are six
+    and nine months, not the five and eight a month's average gives."""
+    from filings.documents.xbrl_facts import _months
+
+    assert _months("2020-08-31", "2021-02-14") == 6
+    assert _months("2020-08-31", "2021-05-09") == 9
+    assert _months("2020-08-31", "2020-11-22") == 3
+    assert _months("2021-05-10", "2021-08-29") == 4
+    assert _months("2020-08-31", "2021-08-29") == 12
+    # Calendar months, and a span of weeks no calendar uses, as before.
+    assert _months("2026-01-01", "2026-06-30") == 6
+    assert _months("2026-01-01", "2026-03-11") == 2
+
+
 def test_html_text_keeps_headings_and_paragraphs_apart():
     from filings.documents.text import html_text
 

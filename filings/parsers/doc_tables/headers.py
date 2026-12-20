@@ -117,6 +117,14 @@ _WEEKS = {
     52: 12,
     53: 12,
 }
+
+
+def months_of_weeks(weeks: int) -> Optional[int]:
+    """The months a span of whole weeks stands for (24 weeks are a half
+    year), or None for a count no calendar uses."""
+    return _WEEKS.get(weeks)
+
+
 _YEAR_SPAN = re.compile(
     r"\b(?:fiscal\s+)?years?\s+(?:ended|ending)\b|\bfull[\s-]+year\b|\bfiscal\s+year\b"
     r"|\btrailing\s+twelve\b|\bttm\b|\bltm\b|\bannual\b",
