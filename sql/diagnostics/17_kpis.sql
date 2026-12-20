@@ -361,6 +361,9 @@ winners AS MATERIALIZED (
            OR (f.row_path || ' > ' || coalesce(f.table_title, ''))
               ~* regexp_replace(m.path_pattern, '\\b', '\\y', 'g'))
       AND (m.document_type IS NULL OR m.document_type = d.document_type)
+      -- A PDF's cells are read only by a mapping that names its document
+      -- type (matching_mappings in filings/kpis/stages/normalized.py).
+      AND (m.document_type IS NOT NULL OR d.content_type IS DISTINCT FROM 'pdf')
       AND (m.column_pattern IS NULL
            OR coalesce(f.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
       AND ((m.from_period IS NULL AND m.to_period IS NULL)
@@ -485,7 +488,12 @@ LIMIT 200;
 \echo '--- KPI prints that disagree ---'
 -- A later print of a period at another value, beyond 0.5 percent: a
 -- restatement, a redefinition, or a mapping or column misread. The kept row
--- is the first print.
+-- is the first print. One print that is the other rounded to its own last
+-- digit, within half a unit of it, is no disagreement: Costco's MD&A prints
+-- the release's 4.5% comparable sales as 4%, and prose "$1.5 billion" for
+-- 1,460 million. The rounded print keeps two significant digits, so 40%
+-- is no rounding of 44% and $0 none of $0.08 a share; a percentage may round
+-- to a whole one, 0% included.
 SELECT
     d.company_id,
     d.kpi,
@@ -513,6 +521,23 @@ JOIN derived.kpi_facts_normalized k
  AND NOT k.is_duplicate
 WHERE d.is_duplicate
   AND abs(d.value - k.value) > 0.005 * greatest(abs(k.value), 1)
+  AND NOT EXISTS (
+      SELECT 1
+      FROM (VALUES (d.value, k.value), (k.value, d.value)) AS p (rounded, exact)
+      CROSS JOIN generate_series(-12, 2) AS n
+      WHERE p.rounded = round(p.rounded, n)
+        AND (
+            abs(p.rounded) >= 10 ^ (1 - n)
+            OR (n >= 0 AND (
+                SELECT u.unit
+                FROM config.kpi_definitions u
+                WHERE u.kpi = d.kpi AND u.company_id IN (0, d.company_id)
+                ORDER BY u.company_id DESC
+                LIMIT 1
+            ) = 'percent')
+        )
+        AND abs(p.rounded - p.exact) <= 0.5 * 10 ^ (-n)
+  )
 ORDER BY d.company_id, d.kpi, d.fiscal_year, d.fiscal_quarter, d.published_date
 LIMIT 200;
 

@@ -39,6 +39,10 @@ def test_the_vocabulary_drops_bookkeeping_and_lists_the_latest_first():
         ("Business Segment", "Sam's Club"),
         ("Business Segment", "Walmart International"),
     ]
+    # "Other" that names a region is a segment.
+    assert segments.vocabulary([("Geographical", "Other International", 2026, 1)]) == [
+        ("Geographical", "Other International")
+    ]
     # "Other" opens a word only: "Otherworld" is a name.
     assert segments.vocabulary([("Product", "Otherworld", 2026, 1)]) == [
         ("Product", "Otherworld")

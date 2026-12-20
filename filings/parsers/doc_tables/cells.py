@@ -28,6 +28,7 @@ from .headers import (
     Period,
     column_kind,
     has_period_words,
+    is_span_alone,
     months_of,
     read_period,
     yoy_period,
@@ -210,6 +211,78 @@ def _totals(label: str, heading: str) -> bool:
     return words[:1] == ["total"] and words[1 : 1 + len(named)] == named
 
 
+#: Lines two sections must both print to be blocks of one table.
+_BLOCK_LINES = 3
+
+_TRAILING_PAREN = re.compile(r"(\s*\([^()]*\))+$")
+
+
+def _line_key(label: str) -> str:
+    """A line's label as blocks compare it: without case or a trailing
+    parenthetical, since one block's "Total noninterest income (loss)" is
+    another's "Total noninterest income"."""
+    return _TRAILING_PAREN.sub("", label).casefold()
+
+
+def _labels_repeated_under_siblings(rows: list[_Row]) -> set[tuple[int, str]]:
+    """The (section row, label) pairs where another section at the same
+    indent prints the label too.
+
+    A "Total ..." row at its section's indent usually totals the section
+    ("Total revenue" under "Revenue") and closes it. A table of blocks, one
+    per segment, prints the same lines under each heading at the heading's
+    own indent ("Lending", then "Total interest income", "Total net
+    revenue", "Contribution profit"; then "Financial Services" and the same
+    rows): there a total is the block's own line, and its heading stays
+    over the rows after it. A section is such a block where another at its
+    indent prints at least ``_BLOCK_LINES`` of its lines, indented
+    subtotals included, and its lines at its indent that any other block
+    prints there count, so a statement's "Total"
+    under "Revenue" and again under "Expenses" still closes each, and so
+    does a "Total revenue" printed once more under a geographic split.
+    Labels compare by ``_line_key``.
+    """
+    heading: dict[int, int] = {}  # indent -> row index of its section
+    labels: dict[int, set[str]] = {}  # lines at the section's own indent
+    lines: dict[int, set[str]] = {}  # every line under it, subtotals too
+    for i, row in enumerate(rows):
+        if row.kind == "section":
+            for level in [lv for lv in heading if lv >= row.level]:
+                del heading[level]
+            heading[row.level] = i
+            labels[i] = set()
+            lines[i] = set()
+        elif row.kind == "body" and row.label:
+            for level in [lv for lv in heading if lv > row.level]:
+                del heading[level]
+            if row.level in heading:
+                labels[heading[row.level]].add(_line_key(row.label))
+            if heading:
+                lines[heading[max(heading)]].add(_line_key(row.label))
+
+    def siblings(i: int) -> list[int]:
+        name = rows[i].label.casefold()
+        return [
+            j
+            for j in labels
+            if j != i
+            and rows[j].level == rows[i].level
+            and rows[j].label.casefold() != name
+        ]
+
+    blocks = {
+        i
+        for i in labels
+        if any(len(lines[i] & lines[j]) >= _BLOCK_LINES for j in siblings(i))
+    }
+    out: set[tuple[int, str]] = set()
+    for i in blocks:
+        for j in siblings(i):
+            if j in blocks:
+                out.update((i, label) for label in labels[i] & labels[j])
+    return out
+
+
 def grid_cells(grid: Grid) -> list[TableCell]:
     """The numeric cells of one grid, in row then column order."""
     width = max((len(r) for r in grid.rows), default=0)
@@ -221,6 +294,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         for i in range(len(texts))
     ]
     first = _first_value_column(texts, parsed)
+    _span_over_values(texts, parsed, first, width)
     indents = (
         list(grid.indents) if len(grid.indents) == len(texts) else [0] * len(texts)
     )
@@ -259,7 +333,42 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     skip = _footnote_cells(rows)
     title = _with_corner(grid.title, rows)
     day = ended_on(f"{grid.title} {grid.context}")
+    months = title_span(f"{grid.title} {grid.context}") if day else None
+    # The day a header that names its span ends on, where nothing else
+    # dates it: the document's.
+    span_day = grid.document_day
+    led = None if day else lead_in(grid.context)
+    if led is not None:
+        if led[1] in (3, 6, 9):
+            # Bare years under "for the six months ended June 30:" are the
+            # six months (S&P Global's 10-Q cash flow tables).
+            day, months = led
+        else:
+            # "for the periods ended June 30:" over "Three Months | 2024";
+            # bare years under "for the years ended December 31:" keep the
+            # fiscal year they name.
+            span_day = led[0]
+    span_title = grid.title or ""
+    if not _SPAN.search(span_title):
+        # A span alone in the table's first rows names no table
+        # (``html._inner_title``) and stands for its title here.
+        span_title = _leading_span(texts)
+    if (
+        not day
+        and grid.document_day
+        and len(_SPAN.findall(span_title)) == 1
+        and not _MONTH.search(span_title)
+    ):
+        # A title that names a span and no day, "(unaudited) Three Months"
+        # (S&P Global's revenue by type, 2026): the day the document's
+        # other tables end on.
+        day = grid.document_day
+        months = months_of(span_title)
     quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
+    title_months = _title_months(grid.title)
+    # A span line above the header heads no column where another column
+    # names a span of its own (ASML's ``_under_span_words`` reads it so).
+    lead_months = None if title_months is not None else _lead_span_months(rows)
     own_period = _table_period(grid, rows)
 
     out: list[TableCell] = []
@@ -268,9 +377,12 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     in_header = False
     # [label, level, saw_deeper_child, row index, heads_the_table]
     sections: list[list] = []
+    repeated = _labels_repeated_under_siblings(rows)
     # Whether a row of figures came before: only the table's first row can
     # head it (``_is_block_heading``).
     figures_seen = False
+    # The labels the header rows so far print in the label column.
+    header_labels: set[str] = set()
     # The last line a change-only row ("Y/Y % Growth") qualifies.
     previous_line = ""
     # A label-only line naming a span and its day ("Nine Months Ended
@@ -289,6 +401,11 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             ahead = False
         header_ahead[i] = ahead
     span_words = ""
+    # The rows the columns were read from, periods kept from a header above
+    # included, and those of the header before the current one, whose
+    # periods a header repeated in the body may leave out.
+    heading: list[_Row] = []
+    above: list[_Row] = []
     for i, row in enumerate(rows):
         if row.kind == "header":
             if not in_header:
@@ -300,14 +417,67 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                     and _renames(row, set(block[-1].texts.values()))
                     else []
                 )
+                if heading:
+                    above = heading
                 block = renamed
+                if span_words and not span_line and not block and _distinct_years(row):
+                    # A span on a line of its own over bare years, its day
+                    # left to the title or the document: "(unaudited) Nine
+                    # Months" over "2026 | 2025" (S&P Global's free cash
+                    # flow, 2026).
+                    span_line = span_words
+            if (
+                figures_seen
+                and _words(row.label) in header_labels
+                and _names_rows(row.label)
+            ):
+                # A header that repeats an earlier header's label starts the
+                # table again, and its rows' paths afresh: Mastercard's 2007
+                # operating performance table prints "All MasterCard Credit,
+                # Charge and Debit Programs" beside the measures over each
+                # year's block, and the second year's regions read under the
+                # first block's last section, "MasterCard Debit Programs".
+                sections = []
+            if _words(row.label):
+                header_labels.add(_words(row.label))
             block.append(row)
             in_header = True
             columns = _columns(
-                block, width, first, grid.numbers is not None, day, span_line
+                block,
+                width,
+                first,
+                grid.numbers is not None,
+                day,
+                span_line,
+                span_words=span_words,
+                months=months,
+                document_day=span_day,
+                document_months=(
+                    None if months or led is not None else grid.document_months
+                ),
+            )
+            columns, heading = _with_periods_above(
+                columns,
+                block,
+                above,
+                width,
+                first,
+                grid.numbers is not None,
+                day,
+                months=months,
+                document_day=span_day,
+                document_months=(
+                    None if months or led is not None else grid.document_months
+                ),
             )
             if quarterly:
                 columns = _quarters(columns)
+            elif title_months is not None:
+                columns = _quarters(columns, title_months)
+            elif lead_months is not None and not any(
+                _SPAN_WORDS.search(c.header) for c in columns.values()
+            ):
+                columns = _quarters(columns, lead_months)
             columns = _on_own_period(columns, own_period, _block_rows(rows, i))
             continue
         if (
@@ -436,7 +606,14 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             # A row back at the section's own indent after deeper children
             # closes the section ("Total revenue" under "Revenue:"); the
             # table's heading stays over it ("Corporate", "Total revenue").
-            sections.pop()
+            # A line another heading's block prints too is this block's
+            # own, after an indented subtotal of its lines ("Total net
+            # revenue" under "Lending", then "Adjusted net revenue"): the
+            # section stays, and its rows at its indent are its lines again.
+            if (sections[-1][3], _line_key(row.label)) in repeated:
+                sections[-1][2] = False
+            else:
+                sections.pop()
         if sections and sections[-1][1] < row.level:
             sections[-1][2] = True
         figures_seen = True
@@ -470,11 +647,99 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 skip,
             )
         )
-        if _TOTAL.match(row.label) and sections and sections[-1][1] == row.level:
+        if (
+            _TOTAL.match(row.label)
+            and sections
+            and sections[-1][1] == row.level
+            and (sections[-1][3], _line_key(row.label)) not in repeated
+        ):
             sections.pop()
     if title != grid.title:
         out = [replace(c, table_title=title) for c in out]
-    return _percent_blocks(_common_size(out))
+    return _on_lead_basis(_percent_blocks(_common_size(out)), grid.context)
+
+
+def _span_over_values(
+    texts: list[list[str]],
+    parsed: list[list[Optional[Parsed]]],
+    first: int,
+    width: int,
+) -> None:
+    """A span printed alone in the label cell of a one-column table's first
+    row heads that column.
+
+    Costco's first-quarter releases of fiscal 2014 to 2016 print "12 Weeks"
+    left of an empty cell over "U.S. | 3%", and the span read as the table's
+    title and its rows' section, so the figures had no period.
+    """
+    if width - first != 1:
+        return
+    for i, row in enumerate(texts):
+        if not any(row):
+            continue
+        if row[0] and not any(row[first:]) and is_span_alone(row[0]):
+            row[first], row[0] = row[0], ""
+            parsed[i][first] = None
+        return
+
+
+#: A row or header that names its own basis.
+_OWN_BASIS = re.compile(r"\bexclud|\bgaap\b|\badjusted\b|\breported\b", re.I)
+#: Words a lead-in's basis runs to: "..., excluding these effects, comparable
+#: sales were as follows:".
+_BASIS_END = re.compile(r"\s+(?:were|are|was|is)\b.*$", re.I)
+
+
+def lead_basis(context: str) -> str:
+    """The basis a table's lead-in names, "" for none.
+
+    The lead-in is the sentence right above the table that ends in a colon;
+    its basis is what it says the figures exclude: "Excluding these effects,
+    comparable sales were as follows:" (Costco's releases from 2009 to 2017
+    print the comparable sales excluding gasoline prices and foreign
+    exchange as a second table, its header and rows the same as the first's).
+    """
+    text = context.strip()
+    if not text.endswith(":"):
+        return ""
+    sentence = re.split(r"(?<=[.!?])\s+", text)[-1]
+    match = re.search(r"\bexcluding\b[^,:;()]*", sentence, re.I)
+    if not match:
+        return ""
+    return _BASIS_END.sub("", match.group(0)).strip()
+
+
+def _on_lead_basis(cells: list[TableCell], context: str) -> list[TableCell]:
+    """Period columns with the basis their lead-in names in their header, so
+    they read on that basis (``other``): a second table "excluding these
+    effects" is no figure as reported.
+
+    Only a table of rates whose rows and headers name no basis of their
+    own: a reconciliation prints its basis in its rows ("Gross profit,
+    excluding stock-based compensation") or its columns ("Total -
+    Non-GAAP"), and a lead-in over amounts ("principal repayments ...
+    excluding interest expense") says what the amounts leave out.
+    """
+    basis = lead_basis(context)
+    if not basis or not cells:
+        return cells
+    if any(
+        c.unit != "percent"
+        or _OWN_BASIS.search(c.row_label)
+        or _OWN_BASIS.search(c.column_header)
+        for c in cells
+    ):
+        return cells
+    out = []
+    for cell in cells:
+        if cell.column_kind == "period":
+            header = f"{cell.column_header} | {basis}" if cell.column_header else basis
+            period = Period(cell.period_end, cell.period_months, cell.fiscal_label)
+            cell = replace(
+                cell, column_header=header, column_kind=column_kind(header, period)
+            )
+        out.append(cell)
+    return out
 
 
 #: A currency sign in a row label.
@@ -678,6 +943,45 @@ def _is_caption(corner: str) -> bool:
     return len(letters) > 1 and corner.upper() == corner and len("".join(letters)) > 4
 
 
+def _names_rows(label: str) -> bool:
+    """A header row's label that names the rows under it, not their scale
+    ("(Thousands)"), period or basis."""
+    return (
+        bool(re.search(r"[A-Za-z]", label))
+        and not _NOT_CORNER.search(label)
+        and scale_in(label) is None
+        and not has_period_words(label)
+    )
+
+
+#: A corner's name followed by the table's scale in parentheses: "GAAP ($ in
+#: billions, except earnings per share)".
+_NAMED_SCALE = re.compile(r"^(?P<name>[^()]+?)\s*\((?P<scale>[^()]+)\)$")
+
+
+def _corner_name(corner: str) -> str:
+    """The corner without a trailing parenthetical that states the scale,
+    which the scale rules read; the words before it name the table."""
+    found = _NAMED_SCALE.match(corner)
+    if found and scale_in(found["scale"]) is not None:
+        return found["name"]
+    return corner
+
+
+def _names_table(name: str, title: str) -> bool:
+    """A short name, not a scale, period, caption or the title again."""
+    return not (
+        not name
+        or len(name.split()) > 5
+        or not re.search(r"[A-Za-z]", name)
+        or _NOT_CORNER.search(name)
+        or _is_caption(name)
+        or scale_in(name) is not None
+        or has_period_words(name)
+        or name.casefold() in title.casefold()
+    )
+
+
 def _with_corner(title: str, rows: list[_Row]) -> str:
     """The table's title, with the name its corner cell prints.
 
@@ -688,20 +992,21 @@ def _with_corner(title: str, rows: list[_Row]) -> str:
     Initiatives") is the same for every segment. A corner that states the
     scale ("(in millions)") or a period ("Three Months Ended") is read
     elsewhere and adds nothing; one of more than five words is a caption.
+    A name followed by the scale in parentheses keeps the name ("Contractual
+    obligations (in thousands)"). Where the corner names nothing, the one
+    title row the table prints above its header names it instead: a results
+    summary printed twice on two bases spans "GAAP" and "Non-GAAP" over the
+    header, which only that row tells apart.
     """
-    head = next((r for r in rows if r.kind == "header"), None)
-    corner = head.label.strip() if head is not None else ""
-    if (
-        not corner
-        or len(corner.split()) > 5
-        or not re.search(r"[A-Za-z]", corner)
-        or _NOT_CORNER.search(corner)
-        or _is_caption(corner)
-        or scale_in(corner) is not None
-        or has_period_words(corner)
-        or corner.casefold() in title.casefold()
-    ):
+    at = next((k for k, r in enumerate(rows) if r.kind == "header"), None)
+    if at is None:
         return title
+    corner = _corner_name(rows[at].label.strip())
+    if not _names_table(corner, title):
+        lines = [r.label.strip() for r in rows[:at] if r.kind == "title" and r.label]
+        corner = lines[0] if len(lines) == 1 else ""
+        if not _names_table(corner, title):
+            return title
     return f"{title} > {corner}" if title else corner
 
 
@@ -807,13 +1112,38 @@ def _filled(block: list[_Row], width: int, first: int) -> list[dict[int, str]]:
 
 
 _YEAR_IN = re.compile(r"\b(?:19|20)\d\d\b")
+_DAY = (
+    r"(?:January|February|March|April|May|June|July|August|September"
+    r"|October|November|December)\s+\d{1,2}"
+)
+#: A title that dates a table's columns: "Periods ended March 31, 2007 and
+#: 2006". The words before "ended" name its span, where they name one.
 _ENDED_ON = re.compile(
-    r"\bended\s+((?:January|February|March|April|May|June|July|August|September"
-    r"|October|November|December)\s+\d{1,2})\s*,?\s*(?:19|20)\d\d\s+and\s+(?:19|20)\d\d\b",
+    rf"((?:[\w'’-]+\s+){{0,4}})\bended\s+({_DAY})\s*,?\s*(?:19|20)\d\d\s+and\s+"
+    r"(?:19|20)\d\d\b",
     re.I,
 )
+#: A lead-in that ends on the day and leaves the years to the columns:
+#: "... for the periods ended June 30:", "... for the six months ended June
+#: 30:" (S&P Global's 10-Q MD&A).
+_ENDED_LEAD = re.compile(
+    rf"((?:[\w'’-]+\s+){{0,4}})\bended\s+({_DAY})\b[^.:;\d]{{0,30}}:\s*$", re.I
+)
+#: Two spans in one phrase: "Three and six months ended".
+_TWO_SPANS = re.compile(r"\band\b|&|,|/", re.I)
+#: The words that name a span the title gives bare years.
+_SPAN_NAMES = {
+    3: "Three Months",
+    6: "Six Months",
+    9: "Nine Months",
+    12: "Twelve Months",
+}
 _MONTH = re.compile(
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d", re.I
+)
+_MONTH_DAY = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}\b",
+    re.I,
 )
 _SAYS_YEAR = re.compile(r"\b(?:FY|fiscal|full[\s-]+year|year|twelve months)\b", re.I)
 _HEADER_YEAR = re.compile(r"(?:^|(?<=\| ))((?:19|20)\d\d)(?= \||$)")
@@ -822,9 +1152,115 @@ _HEADER_YEAR = re.compile(r"(?:^|(?<=\| ))((?:19|20)\d\d)(?= \||$)")
 def ended_on(text: str) -> Optional[str]:
     """The day a title dates its columns by: "Periods ended March 31, 2007
     and 2006" gives "March 31". Only a title naming two years, so a single
-    date heading one column is left to that column."""
+    date heading one column is left to that column, or a lead-in that ends
+    on the day ("for the periods ended June 30:")."""
     match = _ENDED_ON.search(text)
-    return match.group(1) if match else None
+    return match.group(2) if match else None
+
+
+def _span_named(words: str) -> Optional[int]:
+    """The months the words before "ended" name: "Three months" is 3,
+    "Years" 12, "Periods" or "Three and six months" none."""
+    return None if _TWO_SPANS.search(words) else months_of(f"{words}ended")
+
+
+def title_span(text: str) -> Optional[int]:
+    """The months a title's dated phrases name, where they name one span:
+    "Three months ended March 31, 2011 and 2010" is 3. None for "Periods
+    ended", for "Three and six months ended", and where two phrases name
+    two spans."""
+    spans = {_span_named(m.group(1)) for m in _ENDED_ON.finditer(text)}
+    return next(iter(spans)) if len(spans) == 1 else None
+
+
+def lead_in(context: str) -> Optional[tuple[str, Optional[int]]]:
+    """The day and span of a lead-in that ends on the day, right above its
+    table: "for the six months ended June 30:" is ("June 30", 6)."""
+    match = _ENDED_LEAD.search(context)
+    return (match.group(2), _span_named(match.group(1))) if match else None
+
+
+def _same_day(day: str) -> str:
+    return " ".join(day.split()).casefold()
+
+
+def _leading_span(texts: list[list[str]]) -> str:
+    """A span alone in a label cell of the table's first rows, before any
+    text over the value columns: "Three Months" over S&P Global's revenue by
+    type, whose heading above names the table."""
+    for row in texts:
+        if any(row[1:]):
+            return ""
+        if row and is_span_alone(row[0]):
+            return row[0]
+    return ""
+
+
+def _dating_text(grid: Grid) -> str:
+    """The text that dates a table for the whole document: its title, the
+    lines above it and a span with its day in its own first rows, which
+    names no table (``is_dated_span``): S&P Global's first-quarter 2012
+    release prints "Three months ended March 31, 2012 and 2011" under the
+    cash flow statement's name, and that line dates its reconciliations."""
+    own = []
+    for row in grid.rows:
+        if not row or any(row[1:]):
+            break
+        if is_dated_span(row[0]):
+            own.append(row[0])
+    return " ".join([grid.title, grid.context, *own])
+
+
+def document_day(grids: Sequence[Grid]) -> str:
+    """The day a document's tables are dated by, where their titles name
+    one: S&P Global's releases date the income statement and the segment
+    results "Three and six months ended June 30, 2025 and 2024", and head
+    the reconciliations after them "Three Months | 2025" under a title that
+    names no day. Two days (a filing that reprints other quarters) give
+    none."""
+    days: dict[str, str] = {}
+    for grid in grids:
+        lead = lead_in(grid.context)
+        day = ended_on(_dating_text(grid)) or (lead[0] if lead else None)
+        if day:
+            days.setdefault(_same_day(day), day)
+    return next(iter(days.values())) if len(days) == 1 else ""
+
+
+def document_months(grids: Sequence[Grid]) -> Optional[int]:
+    """The one span a document's dated titles and lead-ins name, where
+    every one names the same: S&P Global's first-quarter releases date the
+    income statement, the cash flows and the revenue table "Three months
+    ended March 31, 2026 and 2025", and head the reconciliations after them
+    with bare years under titles that name no period. A title that names
+    two spans ("Three and six months ended") or none ("Periods ended")
+    gives none."""
+    spans = set()
+    for grid in grids:
+        text = _dating_text(grid)
+        if ended_on(text):
+            spans.add(title_span(text))
+        else:
+            lead = lead_in(grid.context)
+            if lead:
+                spans.add(lead[1])
+    return next(iter(spans)) if len(spans) == 1 else None
+
+
+def _year_pair(values: Sequence[str]) -> bool:
+    """Header texts that are two years a year apart, each once, beside
+    nothing but plain change columns: a quarter and its comparative."""
+    years = [
+        int(split_footnote(t)[0].strip())
+        for t in values
+        if is_year(split_footnote(t)[0])
+    ]
+    others = [t for t in values if not is_year(split_footnote(t)[0])]
+    return (
+        len(years) == 2
+        and abs(years[0] - years[1]) == 1
+        and all(_PLAIN_CHANGE.fullmatch(split_footnote(t)[0].strip()) for t in others)
+    )
 
 
 #: Nothing but a fiscal period: "Q4 2025", "2025", "Third Quarter 2024".
@@ -894,6 +1330,14 @@ def _table_period(grid: Grid, rows: list["_Row"]) -> Optional[Period]:
     return None
 
 
+def _distinct_years(row: "_Row") -> bool:
+    """A header row of years only, each once: one span heads them all."""
+    texts = [split_footnote(t)[0] for t in row.texts.values()]
+    return (
+        bool(texts) and all(is_year(t) for t in texts) and len(set(texts)) == len(texts)
+    )
+
+
 def _block_rows(rows: list["_Row"], at: int) -> list["_Row"]:
     """The rows of figures under the header row ``at``, to the next header."""
     out: list["_Row"] = []
@@ -948,17 +1392,35 @@ def _on_own_period(
     return out
 
 
-def _dated(header: str, day: Optional[str]) -> str:
+def _dated(header: str, day: Optional[str], months: Optional[int] = None) -> str:
     """A header of a span and a year, given the title's day: "Three Months |
     2007" becomes "Three Months | March 31, 2007". A header that names
     anything else ("Subscription | 2016 | Three Months", a member of a
-    revenue split) is left as printed."""
+    revenue split) is left as printed. A bare year takes the span the title
+    names (``months``): under "Three months ended March 31, 2011 and 2010",
+    "2011" is the quarter."""
     if not day or _MONTH.search(header):
         return header
     parts = header.split(" | ")
-    if not all(is_year(p) or has_period_words(p) for p in parts):
+    if not all(is_year(p) or has_period_words(p) or _is_scale_part(p) for p in parts):
         return header
-    return _HEADER_YEAR.sub(lambda m: f"{day}, {m.group(1)}", header, count=1)
+    dated = _HEADER_YEAR.sub(lambda m: f"{day}, {m.group(1)}", header, count=1)
+    if dated != header and months in _SPAN_NAMES and months_of(header) is None:
+        dated = f"{_SPAN_NAMES[months]} Ended {dated}"
+    return dated
+
+
+#: A header segment that only states the scale: "(in thousands, except per
+#: share data)", "(in millions)".
+_SCALE_PART = re.compile(
+    r"\(?\s*(?:(?:amounts|dollars|figures)\s+)?in\s+(?:thousands|millions|billions)\b"
+    r"[^()]*\)?",
+    re.I,
+)
+
+
+def _is_scale_part(part: str) -> bool:
+    return bool(_SCALE_PART.fullmatch(part.strip()))
 
 
 #: A row that states only a change of the line above it: "Y/Y % Growth",
@@ -1005,9 +1467,44 @@ _SPAN_WORDS = re.compile(
 )
 
 
-def _quarters(columns: dict[int, "_Column"]) -> dict[int, "_Column"]:
+#: A title that is a span and nothing else: "Three Months Ended", "Year
+#: Ended", printed over columns headed by their dates alone.
+_SPAN_TITLE = re.compile(
+    r"(?:(?:three|six|nine|twelve)\s+months|(?:fiscal\s+)?years?|quarters?)"
+    r"\s+ended:?",
+    re.I,
+)
+
+
+def _title_months(title: str) -> Optional[int]:
+    """The span a title that names only a span gives its columns."""
+    if not _SPAN_TITLE.fullmatch((title or "").strip()):
+        return None
+    return months_of(title)
+
+
+def _lead_span_months(rows: list["_Row"]) -> Optional[int]:
+    """The span a line printing a span alone right above the first header
+    gives its columns, as a title of that span alone does: "Three Months
+    Ended" in the label cell over "April 30, | May 1," and "| 2005", where
+    the table's title is the heading above it (NVIDIA's 10-Q MD&A)."""
+    line = ""
+    for row in rows:
+        if row.kind == "header":
+            return _title_months(line)
+        if row.kind == "empty":
+            continue
+        if row.kind not in {"title", "section"} or row.texts:
+            return None
+        line = row.label
+    return None
+
+
+def _quarters(columns: dict[int, "_Column"], months: int = 3) -> dict[int, "_Column"]:
     """Under a quarterly title, a column of a bare date is the quarter
-    ending that day; a header that prints its own span keeps it."""
+    ending that day; a header that prints its own span keeps it. Under a
+    title that is a span alone ("Year Ended" over "January 28, 2007"), a
+    bare date ends that span."""
     out = {}
     for j, column in columns.items():
         period = column.period
@@ -1016,7 +1513,7 @@ def _quarters(columns: dict[int, "_Column"]) -> dict[int, "_Column"]:
             and period.months is None
             and not _SPAN_WORDS.search(column.header)
         ):
-            column = replace(column, period=replace(period, months=3))
+            column = replace(column, period=replace(period, months=months))
         out[j] = column
     return out
 
@@ -1024,6 +1521,18 @@ def _quarters(columns: dict[int, "_Column"]) -> dict[int, "_Column"]:
 _SPAN = re.compile(
     r"\b(?:three|six|nine|twelve)\s+months(?:\s+ended)?|\bquarters?\s+ended", re.I
 )
+
+
+def is_dated_span(label: str) -> bool:
+    """A line that names a span and nothing but its day and years: "Three
+    months ended,", "Three Months Ended March 31, 2026 and 2025"."""
+    if not label or len(label) > 80 or not _SPAN.search(label):
+        return False
+    rest = _SPAN.sub(" ", label)
+    rest = _MONTH_DAY.sub(" ", rest)
+    rest = _YEAR_IN.sub(" ", rest)
+    rest = re.sub(r"\b(?:for|the|and)\b", " ", rest, flags=re.I)
+    return not re.search(r"[A-Za-z0-9]", rest)
 
 
 def is_span_line(label: str) -> bool:
@@ -1084,6 +1593,27 @@ def _spans_from_labels(
     return out
 
 
+def _under_span_words(
+    texts: list[dict[int, str]], first: int, width: int, span_words: str
+) -> list[dict[int, str]]:
+    """A span's words alone above a header that prints each column's day
+    and year head those columns.
+
+    "Three months ended," alone in the label cell over "Jun 29, | Sep 28,
+    | ..." and "2014 | 2014 | ..." (ASML's quarterly summaries): the
+    columns had a date and no span, and none was placed. Only where every
+    column with a header names a day and a year and no span of its own.
+    """
+    joined = {j: " ".join(t[j] for t in texts if t.get(j)) for j in range(first, width)}
+    filled = {j: h for j, h in joined.items() if h}
+    if not filled or not all(
+        _MONTH.search(h) and _YEAR_IN.search(h) and not _SPAN.search(h)
+        for h in filled.values()
+    ):
+        return texts
+    return [{j: span_words for j in filled}, *texts]
+
+
 def _columns(
     block: list[_Row],
     width: int,
@@ -1091,9 +1621,15 @@ def _columns(
     fill: bool,
     day: Optional[str] = None,
     span_line: str = "",
+    span_words: str = "",
+    months: Optional[int] = None,
+    document_day: str = "",
+    document_months: Optional[int] = None,
 ) -> dict[int, _Column]:
     texts = _filled(block, width, first) if fill else [row.texts for row in block]
     texts = _spans_from_labels(block, texts, first)
+    if span_words and not span_line:
+        texts = _under_span_words(texts, first, width, span_words)
     values = [t for row_texts in texts for j, t in row_texts.items() if j >= first]
     if (
         span_line
@@ -1105,13 +1641,27 @@ def _columns(
         if _YEAR_IN.search(span_line):
             # A span line that names its years ("Three months ended March
             # 31, 2012 and 2011", S&P Global's 2012 releases) gives the day
-            # alone; each column keeps its own year.
-            day = day or ended_on(span_line)
+            # alone; each column keeps its own year, and the span the line
+            # names.
+            if not day:
+                day = ended_on(span_line)
+                months = title_span(span_line) if day else None
         else:
             # The span line heads every column of bare years below it, and
             # a plain change column beside them ("2025 | 2024 | Percent
             # Change").
             texts = [{j: span_line for j in range(first, width)}, *texts]
+    # Bare years a year apart under a title that names no period, in a
+    # document whose dated titles all name one span short of a year: that
+    # span to the document's day (S&P Global's first-quarter
+    # reconciliations, "2026 | 2025 | % Change" under "Adjusted Operating
+    # Profit").
+    quarter_years = (
+        not day
+        and bool(document_day)
+        and document_months in (3, 6, 9)
+        and _year_pair(values)
+    )
     out = {}
     for j in range(first, width):
         segments: list[str] = []
@@ -1120,7 +1670,13 @@ def _columns(
             if text and (not segments or segments[-1] != text):
                 segments.append(text)
         header = " | ".join(segments)
-        dated = _dated(header, day)
+        dated = _dated(header, day, months)
+        if dated == header and not day and document_day and months_of(header):
+            # "Three Months | 2025" under a title that names no day: the
+            # day the document's other tables are dated by.
+            dated = _dated(header, document_day)
+        elif dated == header and quarter_years and is_year(split_footnote(header)[0]):
+            dated = _dated(header, document_day, document_months)
         period = yoy_period(dated) or read_period(dated)
         if (
             day
@@ -1141,16 +1697,169 @@ def _columns(
             currency=currency_in(header),
             percent="%" in header,
         )
-    return _year_over_year(out)
+    return _year_over_year(_growth_of_measures(out))
+
+
+#: A change column's own header that says only "growth", with a basis
+#: ("Growth (Local)", "Growth (Nominal USD)"), or names its measure first
+#: ("Purchase Trans. Growth").
+_GROWTH = re.compile(r"(?:(?P<measure>.*\S)\s+)?growth(?:\s*\([^()]*\))?", re.I)
+
+
+def _words(text: str) -> str:
+    """The words and figures of a text, without case or punctuation."""
+    return " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
+
+
+def _growth_of_measures(columns: dict[int, _Column]) -> dict[int, _Column]:
+    """A growth column inside a dated group of measures is the measure's
+    change over the year, and is named after it.
+
+    Mastercard's and Visa's operating performance tables head one period's
+    block "Three Months Ended September 30, 2026", then "GDV (Bil.) |
+    Growth (USD) | Growth (Local) | Purchase Volume (Bil.) | Growth (Local)
+    | ... | Cash Volume (Bil.) | Growth (Local)": each growth column grows
+    the measure column before it, over the same period a year earlier, and
+    three of them read "Growth (Local)" alone. Such a column takes the
+    measure's header before its own ("... | GDV (Bil.) | Growth (Local)")
+    and the kind ``yoy``, on the group's period. A growth column that names
+    its measure ("Purchase Trans. Growth") keeps its header where the column
+    before it is that measure's. Only a column whose period has a date and a
+    span, under the same header group as a measure column of that period
+    before it, with nothing but other growth columns between.
+    """
+    out = dict(columns)
+    for j, column in columns.items():
+        if column.kind != "change" or column.period.period_end is None:
+            continue
+        if column.period.months is None:
+            continue
+        segments = [s.strip() for s in column.header.split("|")]
+        measure: Optional[_Column] = None
+        for k in sorted((k for k in columns if k < j), reverse=True):
+            before = columns[k]
+            if before.kind == "change" and before.period == column.period:
+                continue
+            if before.kind == "period" and before.period == column.period:
+                measure = before
+            break
+        if measure is None:
+            continue
+        theirs = [s.strip() for s in measure.header.split("|")]
+        shared = 0
+        while (
+            shared < min(len(segments), len(theirs)) - 1
+            and segments[shared] == theirs[shared]
+        ):
+            shared += 1
+        if shared == 0:
+            continue
+        own = " ".join(split_footnote(s)[0] for s in segments[shared:])
+        named = " ".join(theirs[shared:])
+        found = _GROWTH.fullmatch(own)
+        if not found or not re.search(r"[A-Za-z]", named) or has_period_words(named):
+            continue
+        if found["measure"]:
+            if not _words(named).startswith(_words(found["measure"])):
+                continue
+            header = column.header
+        else:
+            header = " | ".join([*segments[:shared], named, own])
+        out[j] = replace(column, header=header, kind="yoy")
+    return out
+
+
+def _with_periods_above(
+    columns: dict[int, _Column],
+    block: list[_Row],
+    above: list[_Row],
+    width: int,
+    first: int,
+    fill: bool,
+    day: Optional[str],
+    months: Optional[int] = None,
+    document_day: str = "",
+    document_months: Optional[int] = None,
+) -> tuple[dict[int, _Column], list[_Row]]:
+    """A header repeated in the body keeps the periods it leaves out.
+
+    A data sheet prints its quarters once, over the segments' units and
+    revenue, and over the products' rows repeats only "Units K | Rev $M"
+    and the change columns, so the products' figures had no period; a
+    segment table prints "Three Months" and "Twelve Months" once, over its
+    revenue, and over its expenses and operating profit repeats only the
+    years. A header block in the body that names no period and repeats a
+    heading of the header above it takes each column's period from the
+    rows of that header that name one, but for rows it repeats whole,
+    where they date the column (parser 41). The kept columns are dated as
+    the block's own are, by the title's span and the document's day and
+    span. Returns the columns and the rows they were read from, so the next
+    block repeated keeps them too.
+    """
+    if not above or any(r is a for r in block for a in above):
+        return columns, block
+    if any(c.period.found for c in columns.values()):
+        return columns, block
+    own = {t for r in block for t in r.texts.values()}
+    if not own & {t for r in above for t in r.texts.values()}:
+        return columns, block
+    dated = [
+        r
+        for r in above
+        if any(read_period(t).found for t in r.texts.values())
+        and not set(r.texts.values()) <= own
+    ]
+    if not dated:
+        return columns, block
+    kept = _columns(
+        dated + block,
+        width,
+        first,
+        fill,
+        day,
+        months=months,
+        document_day=document_day,
+        document_months=document_months,
+    )
+    return {
+        j: kept[j] if kept[j].period.found else column for j, column in columns.items()
+    }, dated + block
 
 
 #: A change column's own segment when it says nothing but "change":
-#: "Percent Change", "% Chg", "% Increase (Decrease)".
+#: "Percent Change", "% Chg", "% Increase (Decrease)", "Growth", and a
+#: change that says which sign is favorable ("% Change Favorable
+#: (Unfavorable)"), which names no basis.
 _CHANGE_BASIS = re.compile(r"\s*\([A-Za-z][A-Za-z .-]*\)$")
 _PLAIN_CHANGE = re.compile(
-    r"(?:%|percent(?:age)?)?\s*(?:change|chg\.?|increase\s*(?:/\s*)?\(?decrease\)?)",
+    r"(?:%|percent(?:age)?)?\s*"
+    r"(?:change|chg\.?|growth|increase\s*(?:/\s*)?\(?decrease\)?)"
+    r"(?:\s+favou?rable\s*/?\s*\(\s*unfavou?rable\s*\))?",
     re.I,
 )
+
+
+#: A change column that names the year it is from: "% Change in NT$ from
+#: 2023".
+_FROM_YEAR = re.compile(r"\bfrom\s+(?:FY\s?)?((?:19|20)\d\d)\s*$", re.I)
+
+
+def _year_before(columns: dict[int, _Column], j: int, year: int) -> Optional[Period]:
+    """The year ``year`` as the nearest period column before column ``j``
+    prints it, or None where that column is another period."""
+    for k in sorted((k for k in columns if k < j), reverse=True):
+        c = columns[k]
+        if c.kind in ("change", "yoy"):
+            continue
+        if c.kind != "period":
+            return None
+        p = c.period
+        if p.months not in (None, 12):
+            return None
+        if p.period_end is not None:
+            return p if p.period_end.year == year else None
+        return p if p.fiscal_label == f"FY {year}" else None
+    return None
 
 
 def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
@@ -1168,12 +1877,46 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
     for j, column in columns.items():
         if column.kind != "change":
             continue
-        *group, own = [s.strip() for s in column.header.split("|")]
+        base = next(
+            (
+                m
+                for s in column.header.split("|")
+                if (m := _FROM_YEAR.search(s.strip()))
+            ),
+            None,
+        )
+        if base:
+            # A change that names the year it is from ("% Change in NT$ from
+            # 2023", TSMC's 20-F) is the change to the year after it, where
+            # the nearest period column before it is that year.
+            late = _year_before(columns, j, int(base.group(1)) + 1)
+            if late is not None:
+                out[j] = replace(column, kind="yoy", period=late)
+            continue
+        named = _named_year_over_year(columns, column)
+        if named is not None:
+            out[j] = replace(column, kind="yoy", period=named)
+            continue
+        parts = [s.strip() for s in column.header.split("|")]
+        # A header broken over two rows is one segment: "% Change Favorable"
+        # over "(Unfavorable)" names no basis in its parenthetical.
+        if (
+            len(parts) >= 2
+            and parts[-1].startswith("(")
+            and _PLAIN_CHANGE.fullmatch(f"{parts[-2]} {parts[-1]}")
+        ):
+            parts = [*parts[:-2], f"{parts[-2]} {parts[-1]}"]
+        *group, own = parts
         # A basis in parentheses after it is the change's own: "% Change
         # (Constant Currency)" beside "% Change" (Uber's segment revenue).
         # "% Increase (Decrease)" is plain as it stands, before a
         # parenthetical is read as a basis.
         own_text = split_footnote(own)[0]
+        if _YEAR_ON_YEAR.fullmatch(own_text.rstrip("*† ")):
+            late = _labelled_year_pair(columns, j)
+            if late is not None and column.period.months in (None, late.months):
+                out[j] = replace(column, kind="yoy", period=late)
+            continue
         if not (
             _PLAIN_CHANGE.fullmatch(own_text)
             or _PLAIN_CHANGE.fullmatch(_CHANGE_BASIS.sub("", own_text))
@@ -1203,6 +1946,50 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             continue
         out[j] = replace(column, kind="yoy", period=late)
     return out
+
+
+#: A header that spells out that its change is over the year: "Year/Year
+#: Change", "Year-over-Year". The short forms ("Y/Y", "YoY") stay a change
+#: here: tables print them beside a quarter, its quarter before and a
+#: year before far more often, and their dating is not measured.
+_SAYS_YEAR_OVER_YEAR = re.compile(
+    r"\byear\s*/\s*year\b|\byear[\s-]+over[\s-]+year\b", re.I
+)
+
+
+def _named_year_over_year(
+    columns: dict[int, _Column], column: _Column
+) -> Optional[Period]:
+    """The period a change column that says it is over the year ends on,
+    where the table's periods hold one such pair (parser 41).
+
+    Apple's data sheets head their columns "Q3'06 Actual | Q4'05 Actual |
+    Q4'06 Actual | Sequential Change | Year/Year Change": the year's change
+    is to the one quarter whose quarter a year before is in the table too.
+    Only fiscal periods count (a quarter or a fiscal year the headers name,
+    or a date), every column of the table, each period once; two such pairs
+    or none leave the column a change.
+    """
+    if not _SAYS_YEAR_OVER_YEAR.search(column.header) or column.period.found:
+        return None
+    periods: list[Period] = []
+    for c in columns.values():
+        if c.kind == "period" and c.period not in periods:
+            periods.append(c.period)
+    pairs = []
+    for late in periods:
+        for early in periods:
+            if late.months != early.months or late.months is None:
+                continue
+            if late.fiscal_label and early.fiscal_label:
+                a = _FISCAL.fullmatch(late.fiscal_label)
+                b = _FISCAL.fullmatch(early.fiscal_label)
+                if a and b and a["q"] == b["q"] and int(a["y"]) - int(b["y"]) == 1:
+                    pairs.append(late)
+            elif late.period_end and early.period_end:
+                if 360 <= (late.period_end - early.period_end).days <= 371:
+                    pairs.append(late)
+    return pairs[0] if len(pairs) == 1 else None
 
 
 _FISCAL = re.compile(r"(?P<q>Q[1-4]|FY) (?P<y>\d{4})")
@@ -1243,6 +2030,51 @@ def _labelled_pair_before(columns: dict[int, _Column], j: int) -> Optional[Perio
     if not a or not b or a["q"] != b["q"] or abs(int(a["y"]) - int(b["y"])) != 1:
         return None
     return pair[0] if int(a["y"]) > int(b["y"]) else pair[1]
+
+
+#: A change column whose header names the comparison as over the year:
+#: "Y/Y", "YoY", "Y-o-Y", "Year over year", with a "%" or "change".
+_YEAR_ON_YEAR = re.compile(
+    r"(?:%\s*)?(?:y\s*/\s*y|yoy|y-o-y|year[- ]over[- ]year)(?:\s*(?:%|change))?",
+    re.I,
+)
+
+
+def _labelled_year_pair(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The later of the one pair of fiscal periods a year apart among the
+    labelled columns a year-over-year change column follows.
+
+    A summary heads "Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q | Y/Y": the change
+    that says it is over the year compares the quarter with the same
+    quarter a year back, whatever columns stand between. The run of
+    columns naming a quarter or a fiscal year right before it, with only
+    change columns between, must hold exactly one such pair.
+    """
+    run: list[Period] = []
+    for k in sorted((k for k in columns if k < j), reverse=True):
+        c = columns[k]
+        if c.kind in {"change", "yoy"} and not run:
+            continue
+        own = c.header.split("|")[-1]
+        if (
+            c.kind != "period"
+            or c.period.period_end is not None
+            or not _NAMES_FISCAL.search(own)
+        ):
+            break
+        run.append(c.period)
+    labelled = [
+        (p, found)
+        for p in run
+        if (found := _FISCAL.fullmatch(p.fiscal_label or "")) is not None
+    ]
+    pairs = [
+        (later, earlier)
+        for later, a in labelled
+        for earlier, b in labelled
+        if a["q"] == b["q"] and int(a["y"]) - int(b["y"]) == 1
+    ]
+    return pairs[0][0] if len(pairs) == 1 else None
 
 
 def _dated_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
@@ -1421,6 +2253,44 @@ def _row_currency(row: _Row) -> Optional[str]:
     return None
 
 
+#: A row naming an amount and its per-share figure on either side of a
+#: slash ("Non-GAAP net income / earnings per share", "GAAP net loss / EPS").
+_AMOUNT_PER_SHARE = re.compile(
+    r"^(?P<amount>[^/]*\w[^/]*?)\s*/\s*(?P<per_share>[^/]*\w[^/]*)$"
+)
+
+
+def _amount_columns(
+    label: str, row: _Row, columns: dict[int, _Column]
+) -> tuple[str, set[int]]:
+    """The amount's own label and the grid columns that print it, for a row
+    that prints an amount and its per-share figure under each header.
+
+    AMD's reconciliations print "Non-GAAP net income / earnings per share"
+    with two figures under every period ("$1,504 | $0.92"), and both read as
+    per share. Where the label's first half names no per-share figure and
+    its second does, and every header over the row's figures holds exactly
+    two of them, the first of each pair is the amount, under the first half
+    of the label; the second keeps the row's label. Else nothing changes.
+    """
+    match = _AMOUNT_PER_SHARE.match(label)
+    if not match or _PER_SHARE.search(match["amount"]):
+        return label, set()
+    if not _PER_SHARE.search(match["per_share"]):
+        return label, set()
+    under: dict[_Column, list[int]] = {}
+    for j in sorted(row.parsed):
+        if row.parsed[j].value is None:
+            continue
+        column = columns.get(j)
+        if column is None or not column.header:
+            return label, set()
+        under.setdefault(column, []).append(j)
+    if not under or any(len(js) != 2 for js in under.values()):
+        return label, set()
+    return match["amount"].strip(), {js[0] for js in under.values()}
+
+
 def _row_cells(
     grid: Grid,
     row: _Row,
@@ -1476,6 +2346,7 @@ def _row_cells(
             if re.search(rf"\b{re.escape(word)}", lowered):
                 row_scale = scale
                 break
+    amount_label, amount_columns = _amount_columns(label, row, columns)
     row_period = _row_period(label)
     if row_period is not None and row_period.months is None:
         months = next(
@@ -1487,8 +2358,11 @@ def _row_cells(
         if (row.index, j) in skip:
             continue
         column = columns.get(j) or _NO_COLUMN
+        is_amount = j in amount_columns
         if p.unit:
             unit = p.unit
+        elif is_amount:
+            unit = "currency"
         elif row_unit == "per_unit":
             unit = "currency"
         elif row_unit:
@@ -1504,7 +2378,9 @@ def _row_cells(
         currency = None
         if unit in {"currency", "per_share"}:
             currency = p.currency or row_currency or column.currency or table_currency
-        if unit in {"per_share", "percent", "bps", "ratio"} or row_unit == "per_unit":
+        if is_amount and unit == "currency":
+            scale = p.scale or row_scale or column.scale or table_scale or Decimal(1)
+        elif unit in {"per_share", "percent", "bps", "ratio"} or row_unit == "per_unit":
             scale = Decimal(1)
         else:
             scale = p.scale or row_scale or column.scale or table_scale or Decimal(1)
@@ -1517,7 +2393,7 @@ def _row_cells(
                 table_index=grid.index,
                 table_title=grid.title,
                 row_index=row.index,
-                row_label=label,
+                row_label=amount_label if is_amount else label,
                 row_path=" > ".join(path),
                 column_index=j,
                 column_header=column.header,

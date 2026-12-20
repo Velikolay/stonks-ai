@@ -31,8 +31,9 @@ from lxml import html as lxml_html
 from lxml.etree import _Element
 
 from . import Grid
-from .cells import is_period_alone, scale_in, scale_match
+from .cells import is_dated_span, is_period_alone, scale_in, scale_match
 from .encoding import decode
+from .headers import is_span_alone
 from .values import is_year, parse_value, split_footnote
 
 _BLOCKS = {
@@ -70,6 +71,13 @@ _LEFT_SYMBOL = re.compile(r"^(?:\$|US\$|NT\$|€|£|¥|\(|\(\$|R\$|C\$|A\$)$")
 _RIGHT_SYMBOL = re.compile(
     r"^(?:%|\)|\)%|%\)|pts?\.?|bps|bp|pp|ppts?|x|\*+|[⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾]+)$", re.I
 )
+#: A capital scale letter in a cell of its own right after a figure ("$ |
+#: 969 | M", "(50 | )M", AMD's 2003-2006 Selected Corporate Data) is the
+#: figure's: as a text cell it went to the next column, and each column read
+#: its left neighbour's scale. A small letter there is a footnote
+#: (Mastercard's "48 | b"), and a letter that follows no figure (TSMC's bond
+#: tranche "B") stays text.
+_SCALE_LETTER = re.compile(r"^\)?\s?[MBK]$")
 #: Footnote marks listed in one superscript: "1,2", "(1, 3)", "a,b".
 _MARK_LIST = re.compile(r"\(?(?:\d{1,2}|[A-Za-z])(?:\s*,\s*(?:\d{1,2}|[A-Za-z]))+\)?")
 _LENGTH = re.compile(r"(-?(?:\d+\.?\d*|\.\d+))\s*(pt|px|em|in|%)?")
@@ -104,6 +112,7 @@ def html_grids(html: str | bytes) -> list[Grid]:
             continue
         table = cast(_Element, payload)  # a table's is its element
         rows, indents = _table_rows(table)
+        rows = _with_decimals_joined(rows)
         # Only a bold box is a heading: a box of plain text (highlights, a
         # footnote) is left as a table the next one may continue.
         box = _box_lines(table, rows) if _all_bold(table) else []
@@ -550,7 +559,9 @@ def _inner_title(rows: list[list[str]]) -> str:
     Rows before the first one with text over the value columns, holding a
     label only: "NVIDIA CORPORATION", "CONDENSED CONSOLIDATED BALANCE
     SHEETS", "(In millions)". The last that is not parenthetical and has two
-    words or more wins; a lone "GAAP" over a summary is not a title.
+    words or more wins; a lone "GAAP" over a summary is not a title, nor a
+    span with its day ("Three months ended,", ASML's quarterly summaries,
+    whose statement's name is printed above the table).
     """
     found = ""
     for row in rows:
@@ -563,6 +574,11 @@ def _inner_title(rows: list[list[str]]) -> str:
             and not _PAREN_LINE.match(text)
             and not text.endswith(":")
             and re.search(r"[A-Za-z]", text)
+            # A span alone heads the value column, not the table
+            # (cells._span_over_values), and so does a span with its day
+            # (cells._under_span_words).
+            and not is_span_alone(text)
+            and not is_dated_span(text)
         ):
             found = text
     return found
@@ -663,6 +679,13 @@ def _headers_over_values(
     of every row label and ends past the start of the values heads the
     column it reaches. A lone line ("(Unit: NT$ million, except for EPS)")
     stays where it is.
+
+    So does a header row in the middle of the table, over a block whose
+    values start further left than the block above (parser 41): a data
+    sheet prints the segments' revenue from the fifth column and, under a
+    second header, the products' units from the third, and the second
+    header's quarter and "Units" over the quarter's units had read as row
+    labels.
     """
     body = [
         k
@@ -680,8 +703,11 @@ def _headers_over_values(
         ),
         default=0,
     )
+    in_body = set(body)
     out: set[int] = set()
-    for row in placed[: body[0]]:
+    for k, row in enumerate(placed):
+        if k in in_body:
+            continue
         texts = [c for c in row if c.text]
         if len(texts) < 2 or any(c.start < label_stop for c in texts):
             continue
@@ -730,7 +756,11 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
                 continue
             if _LEFT_SYMBOL.match(cell.text) or _RIGHT_SYMBOL.match(cell.text):
                 continue
-            if any(v[0] <= cell.start < v[1] for v in row_intervals):
+            # A year that heads the values from left of them is placed here,
+            # since the values' loop skips what starts left of the values.
+            if id(cell) not in heads and any(
+                v[0] <= cell.start < v[1] for v in row_intervals
+            ):
                 continue
             hit = [
                 k
@@ -759,6 +789,11 @@ def _place(table: _Element) -> list[list[_Placed]]:
     A rowspan covers the rows below it whatever they print: a cell whose
     colspan runs over the covered slot (a malformed table) does not carry
     the rowspan into a later row.
+
+    A row or cell the filer hid (``visibility:hidden``, ``display:none``)
+    prints nothing, and keeps its columns (parser 41): Apple's fiscal 2010
+    to 2012 releases set a hidden "September 30," over every column, so
+    the quarters' headers read two dates and none was placed.
     """
     out: list[list[_Placed]] = []
     pending: dict[int, tuple[int, _Placed]] = {}  # column -> (rows left, cell)
@@ -774,6 +809,7 @@ def _place(table: _Element) -> list[list[_Placed]]:
     for tr in table.iter("tr"):
         if tr.getparent() is not None and _owning_table(tr) is not table:
             continue
+        hidden_row = _is_hidden(tr)
         row: list[_Placed] = []
         col = 0
         due = set(pending)
@@ -792,7 +828,8 @@ def _place(table: _Element) -> list[list[_Placed]]:
             take_pending()
             span = _int(td.get("colspan"), 1)
             rowspan = _int(td.get("rowspan"), 1)
-            cell = _Placed(col, span, _cell_text(td), td)
+            text = "" if hidden_row or _is_hidden(td) else _cell_text(td)
+            cell = _Placed(col, span, text, td)
             row.append(cell)
             if rowspan > 1:
                 pending[col] = (rowspan - 1, cell)
@@ -808,6 +845,12 @@ def _place(table: _Element) -> list[list[_Placed]]:
                 count_down(start)
         out.append(row)
     return out
+
+
+def _is_hidden(element: _Element) -> bool:
+    """A row or cell whose own style keeps it off the page."""
+    style = _style(element)
+    return style.get("visibility") == "hidden" or style.get("display") == "none"
 
 
 def _owning_table(element: _Element) -> Optional[_Element]:
@@ -919,10 +962,13 @@ def _value_intervals(row: list[_Placed]) -> list[_Interval]:
             text, start = left.text + text, left.start
             left = None
         if (
-            _RIGHT_SYMBOL.match(cell.text)
+            (_RIGHT_SYMBOL.match(cell.text) or _SCALE_LETTER.match(cell.text))
             and merged
             and re.search(r"\d|[—–-]$", merged[-1][2])
             and merged[-1][1] <= cell.start
+            # A "%" right of a year in a header row is the change column's
+            # unit ("2022 | 2021 | %"), not a percentage of 2021.
+            and not ("%" in cell.text and is_year(merged[-1][2]))
         ):
             merged[-1][1] = cell.start + cell.span
             merged[-1][2] = merged[-1][2] + text
@@ -933,6 +979,42 @@ def _value_intervals(row: list[_Placed]) -> list[_Interval]:
         end = left.start + left.span
         merged.append([left.start, end, left.text, left.start, end])
     return [tuple(m) for m in merged if _is_value_text(m[2])]
+
+
+_FRACTION = re.compile(r"\.\d+\)?%?[\u00b9\u00b2\u00b3\u2070-\u2079]*")
+_WHOLE = re.compile(r"\(?-?\d{1,3}(?:,\d{3})*")
+_DASHES = {"-", "--", "\u2014", "\u2013"}
+
+
+def _with_decimals_joined(rows: list[list[str]]) -> list[list[str]]:
+    """A column of bare decimal fractions after a column of whole numbers
+    holds the second half of each figure.
+
+    ASML's 2004-2005 quarterly summaries set "329" and ".1" in two cells
+    under one date, so 329.1 read as 329 and 0.1. Only where every figure
+    of the column is such a fraction, two at least, each beside a whole
+    number.
+    """
+    width = max((len(r) for r in rows), default=0)
+    out = [list(r) for r in rows]
+    for j in range(2, width):
+        cells = [(i, r[j]) for i, r in enumerate(out) if j < len(r) and r[j]]
+        figures = [
+            (i, t)
+            for i, t in cells
+            if (_is_value_text(t) and not is_year(t)) or _FRACTION.fullmatch(t)
+        ]
+        fractions = [i for i, t in figures if _FRACTION.fullmatch(t)]
+        if (
+            len(fractions) < 2
+            or len(fractions) != len([t for _, t in figures if t not in _DASHES])
+            or not all(_WHOLE.fullmatch(out[i][j - 1]) for i in fractions)
+        ):
+            continue
+        for i in fractions:
+            out[i][j - 1] += out[i][j]
+            out[i][j] = ""
+    return out
 
 
 def _is_value_text(text: str) -> bool:

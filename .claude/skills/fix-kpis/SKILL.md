@@ -103,7 +103,9 @@ Work `17`'s sections in this order, since each one's fix changes the next
    ask the user first).
 6. **KPI prints that disagree** and **One KPI quarter off beside its
    neighbours**: a restatement (explain it, naming both documents) or a
-   wrong placement or scale. Where the statement figure outvotes every
+   wrong placement or scale. A print that is the other rounded to its own
+   last digit (an MD&A's 4% beside the release's 4.5%, prose "$1.5
+   billion" beside 1,460 million) is not listed. Where the statement figure outvotes every
    print, the casebook's [Prints the statement figure
    outvotes](references/casebook.md#prints-the-statement-figure-outvotes)
    lists the causes that are not defects (rounded prints, reprints, rules).

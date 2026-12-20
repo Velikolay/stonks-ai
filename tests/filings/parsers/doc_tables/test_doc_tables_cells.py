@@ -168,7 +168,7 @@ def test_change_and_other_columns_beside_periods():
     assert kinds == [
         ("period", "currency"),
         ("period", "currency"),
-        ("change", "percent"),
+        ("yoy", "percent"),
         ("other", "percent"),
         ("other", "currency"),
     ]
@@ -887,6 +887,106 @@ def test_a_corner_that_states_the_scale_or_the_period_is_not_a_name():
         assert {c.table_title for c in _cells(html)} == {"Revenue"}, corner
 
 
+def test_a_corner_name_before_the_scale_in_parentheses_names_the_table():
+    """A summary printed twice under one heading, its GAAP and its
+    non-GAAP figures, told apart only by the corner's name before the
+    scale; the scale still reads."""
+    html = """
+    <p style="font-weight:bold">Q3 Fiscal 2027 Summary</p>
+    <table><tr><td>GAAP ($ in billions, except earnings per share)</td>
+    <td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$65.3</td><td>$59.7</td></tr></table>
+    <table><tr><td>Non-GAAP ($ in billions, except earnings per share)</td>
+    <td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$64.9</td><td>$59.1</td></tr></table>"""
+    cells = [c for c in _cells(html) if c.column_header == "Q3 FY27"]
+    assert {(c.table_title, c.value, c.scale) for c in cells} == {
+        ("Q3 Fiscal 2027 Summary > GAAP", Decimal("65.3"), 10**9),
+        ("Q3 Fiscal 2027 Summary > Non-GAAP", Decimal("64.9"), 10**9),
+    }
+
+
+def test_a_title_that_is_only_a_span_gives_its_dated_columns_that_span():
+    """An MD&A table headed "Year Ended" over columns of dates alone; a
+    column that prints its own span keeps it."""
+    html = """
+    <p style="font-weight:bold">Year Ended</p>
+    <table><tr><td></td><td>January 28, 2007</td><td>January 29, 2006</td>
+    <td>Three Months Ended January 28, 2007</td></tr>
+    <tr><td>Gross profit</td><td>42.4%</td><td>38.3%</td><td>43.0%</td></tr>
+    </table>"""
+    found = {(c.period_end, c.period_months) for c in _cells(html)}
+    assert found == {
+        (date(2007, 1, 28), 12),
+        (date(2006, 1, 29), 12),
+        (date(2007, 1, 28), 3),
+    }
+
+
+def test_a_span_alone_over_the_header_gives_its_dated_columns_that_span():
+    """ "Three Months Ended" in the label cell above the dates, under a
+    heading that titles the table: the dated columns are quarters, as under
+    a title of that span alone, whichever of the two names the table."""
+    html = """
+    <p style="font-weight:bold">Results of Operations</p>
+    <table><tr><td>Three Months Ended</td><td></td><td></td><td></td></tr>
+    <tr><td></td><td>April 30,</td><td>May 1,</td><td></td></tr>
+    <tr><td></td><td>2006</td><td>2005</td><td>Change</td></tr>
+    <tr><td>Revenue</td><td>$1,000</td><td>$800</td><td>25%</td></tr>
+    </table>"""
+    found = {
+        (c.period_end, c.period_months)
+        for c in _cells(html)
+        if c.column_kind == "period"
+    }
+    assert found == {(date(2006, 4, 30), 3), (date(2005, 5, 1), 3)}
+
+
+def test_a_year_over_year_column_compares_the_quarter_a_year_back():
+    """ "Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q | Y/Y": the Y/Y change is the
+    third quarter's over a year; the sequential change keeps no period."""
+    html = """
+    <table><tr><td>($ in millions)</td><td>Q3 FY27</td><td>Q2 FY27</td>
+    <td>Q3 FY26</td><td>Q/Q*</td><td>Y/Y*</td></tr>
+    <tr><td>Revenue</td><td>$115,800</td><td>$96,200</td><td>$57,000</td>
+    <td>20%</td><td>103%</td></tr></table>"""
+    cells = {c.column_header: c for c in _cells(html)}
+    yoy = cells["Y/Y*"]
+    assert (yoy.column_kind, yoy.fiscal_label, yoy.value) == (
+        "yoy",
+        "Q3 2027",
+        Decimal("103"),
+    )
+    assert cells["Q/Q*"].column_kind == "change"
+    assert cells["Q/Q*"].period_end is None and cells["Q/Q*"].fiscal_label is None
+
+
+def test_a_year_over_year_column_without_one_pair_a_year_apart_stays_a_change():
+    html = """
+    <table><tr><td></td><td>Q3 FY27</td><td>Q2 FY27</td><td>Y/Y</td></tr>
+    <tr><td>Revenue</td><td>115.8</td><td>96.2</td><td>103%</td></tr></table>"""
+    cells = {c.column_header: c for c in _cells(html)}
+    assert cells["Y/Y"].column_kind == "change"
+
+
+def test_a_basis_row_over_the_header_names_the_table():
+    """The summary printed twice, its basis in a row spanning the table
+    above the header and the scale in the corner."""
+    html = """
+    <p style="font-weight:bold">Q3 Fiscal 2027 Summary</p>
+    <table><tr><td colspan="3">GAAP</td></tr>
+    <tr><td>($ in billions)</td><td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$65.3</td><td>$59.7</td></tr></table>
+    <table><tr><td colspan="3">Non-GAAP</td></tr>
+    <tr><td>($ in billions)</td><td>Q3 FY27</td><td>Q2 FY27</td></tr>
+    <tr><td>Net income</td><td>$64.9</td><td>$59.1</td></tr></table>"""
+    cells = [c for c in _cells(html) if c.column_header == "Q3 FY27"]
+    assert {(c.table_title, c.value) for c in cells} == {
+        ("Q3 Fiscal 2027 Summary > GAAP", Decimal("65.3")),
+        ("Q3 Fiscal 2027 Summary > Non-GAAP", Decimal("64.9")),
+    }
+
+
 def test_a_header_set_a_cell_too_far_right_moves_back_over_its_figures():
     """Walmart's Q3 FY23 U.S. table: an empty cell after the name pushes
     every header right, so the quarter's header stood over last year."""
@@ -1424,3 +1524,195 @@ def test_a_title_does_not_date_a_column_of_another_span():
         ("Quarter", "Q3 2024"),
         ("Year-to-Date", None),
     ]
+
+
+def test_a_change_from_a_named_year_is_the_change_to_the_year_after_it():
+    # TSMC's 20-F: "% Change in NT$ from 2023" after the 2024 columns (NT$
+    # and the US$ translation) is 2024's growth over 2023.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="10">For the year ended December 31,</td></tr>
+        <tr><td></td><td>2023</td><td></td><td>% Change in NT$ from 2022</td>
+            <td></td><td colspan="3">2024</td><td></td>
+            <td>% Change in NT$ from 2023</td></tr>
+        <tr><td>Net revenue</td><td>2,161,736</td><td></td><td>(4.5)%</td>
+            <td></td><td>2,894,308</td><td></td><td>88,268</td><td></td>
+            <td>33.9%</td></tr>
+        </table>"""
+    )
+    late = _cell(cells, "Net revenue", header="from 2023")
+    assert late.column_kind == "yoy"
+    assert (late.period_end, late.period_months, late.fiscal_label) == (
+        date(2024, 12, 31),
+        12,
+        None,
+    )
+    assert late.value == Decimal("33.9")
+    early = _cell(cells, "Net revenue", header="from 2022")
+    assert (early.column_kind, early.period_end) == ("yoy", date(2023, 12, 31))
+    # A change from a year whose next year no column before it prints stays
+    # a change.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2022</td><td>% Change from 2020</td></tr>
+        <tr><td>Net revenue</td><td>2,263,891</td><td>70.0%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Net revenue", column=2).column_kind == "change"
+
+
+OPERATING_PERFORMANCE = """
+<table>
+<tr><td></td><td colspan="7">Three Months Ended September 30, 2026</td></tr>
+<tr><td></td><td>GDV (Bil.)</td><td>Growth (USD)</td><td>Growth (Local)</td>
+    <td>Purchase Volume (Bil.)</td><td>Growth (Local)</td>
+    <td>Purchase Trans. (Mil.)</td><td>Purchase Trans. Growth</td></tr>
+<tr><td>Worldwide</td><td>$2,952</td><td>7.2%</td><td>7.5%</td><td>$2,483</td>
+    <td>8.9%</td><td>59,480</td><td>9.3%</td></tr>
+</table>
+"""
+
+
+def test_a_growth_column_grows_the_measure_before_it():
+    """Mastercard's and Visa's operating performance tables: each "Growth"
+    column after a measure, inside one dated block, is that measure's change
+    over the year, and the measure names it."""
+    cells = {c.column_index: c for c in _cells(OPERATING_PERFORMANCE)}
+    head = "Three Months Ended September 30, 2026"
+    assert [(cells[j].column_header, cells[j].column_kind) for j in range(1, 8)] == [
+        (f"{head} | GDV (Bil.)", "period"),
+        (f"{head} | GDV (Bil.) | Growth (USD)", "yoy"),
+        (f"{head} | GDV (Bil.) | Growth (Local)", "yoy"),
+        (f"{head} | Purchase Volume (Bil.)", "period"),
+        (f"{head} | Purchase Volume (Bil.) | Growth (Local)", "yoy"),
+        (f"{head} | Purchase Trans. (Mil.)", "period"),
+        (f"{head} | Purchase Trans. Growth", "yoy"),
+    ]
+    assert (cells[3].period_end, cells[3].period_months) == (date(2026, 9, 30), 3)
+    assert cells[3].value == Decimal("7.5")
+
+
+def test_a_growth_column_with_no_dated_measure_before_it_stays_a_change():
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2026</td><td>2025</td><td>Growth (Local)</td></tr>
+        <tr><td>Revenue</td><td>100</td><td>90</td><td>11%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Revenue", column=3).column_kind == "change"
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="2">Three Months Ended June 30, 2026</td></tr>
+        <tr><td></td><td>Revenue</td><td>Center for Inclusive Growth</td></tr>
+        <tr><td>Total</td><td>100</td><td>11%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Total", column=2).column_kind != "yoy"
+
+
+def test_a_later_header_naming_its_rows_starts_their_paths_afresh():
+    """Mastercard's 2007 operating performance table names the programs in
+    the header row's label cell of each year's block: the second block's
+    rows are under none of the first block's sections."""
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>For the 3 Months ended March 31, 2007</td></tr>
+        <tr><td>All MasterCard Credit, Charge and Debit Programs</td>
+            <td>GDV (Bil.)</td></tr>
+        <tr><td>Worldwide</td><td>509</td></tr>
+        <tr><td>MasterCard Debit Programs</td></tr>
+        <tr><td>Worldwide</td><td>142</td></tr>
+        <tr><td></td><td>For the 3 Months ended March 31, 2006</td></tr>
+        <tr><td>All MasterCard Credit, Charge and Debit Programs</td>
+            <td>GDV (Bil.)</td></tr>
+        <tr><td>Worldwide</td><td>427</td></tr>
+        <tr><td>MasterCard Debit Programs</td></tr>
+        <tr><td>Worldwide</td><td>105</td></tr>
+        </table>"""
+    )
+    assert [(c.period_end.year, c.row_path, c.value) for c in cells] == [
+        (2007, "", 509),
+        (2007, "MasterCard Debit Programs", 142),
+        (2006, "", 427),
+        (2006, "MasterCard Debit Programs", 105),
+    ]
+
+
+def test_a_repeated_scale_label_keeps_the_section_above_it():
+    """AMD's 2002 contractual obligations repeat "(Thousands)" over the
+    guarantees under the "Guarantees:" heading: a scale names no rows."""
+    cells = _cells(
+        """<table>
+        <tr><td>(Thousands)</td><td>Total</td><td>2002</td></tr>
+        <tr><td>Operating leases</td><td>452</td><td>15</td></tr>
+        <tr><td>Guarantees:</td><td></td><td></td></tr>
+        <tr><td>(Thousands)</td><td>Total amounts guaranteed</td><td>2002</td></tr>
+        <tr><td>BAC guarantee</td><td>24</td><td>0</td></tr>
+        </table>"""
+    )
+    assert {c.row_path for c in cells if c.row_label == "BAC guarantee"} == {
+        "Guarantees"
+    }
+
+
+AMD_SELECTED_DATA = """
+<p style="font-weight:bold">Selected Corporate Data</p>
+<table>
+<tr><td></td><td></td><td colspan="7">Quarter Ended</td></tr>
+<tr><td>Segment Information</td><td></td><td colspan="3">Sept. 25, 2005</td><td></td>
+    <td colspan="3">Jun. 26, 2005</td></tr>
+<tr><td>Memory Products</td></tr>
+<tr><td>Revenue</td><td></td><td>$</td><td>516</td><td>M</td><td></td>
+    <td>$</td><td>462</td><td>M</td></tr>
+<tr><td>Operating Income (Loss)</td><td></td><td></td><td>(50</td><td>)M</td><td></td>
+    <td></td><td>15</td><td>M</td></tr>
+</table>
+"""
+
+
+def test_a_scale_letter_in_its_own_cell_is_its_figures():
+    """AMD's 2003-2006 Selected Corporate Data print "$ | 516 | M" and "(50 |
+    )M": the letter is the figure's, not the next column's, so the first
+    column is in millions too and a loss reads as one."""
+    cells = _cells(AMD_SELECTED_DATA)
+    assert [(c.row_label, c.column_header, c.value, c.scale) for c in cells] == [
+        ("Revenue", "Quarter Ended | Sept. 25, 2005", 516, MILLION),
+        ("Revenue", "Quarter Ended | Jun. 26, 2005", 462, MILLION),
+        ("Operating Income (Loss)", "Quarter Ended | Sept. 25, 2005", -50, MILLION),
+        ("Operating Income (Loss)", "Quarter Ended | Jun. 26, 2005", 15, MILLION),
+    ]
+
+
+AMD_PAIRS = """
+<p style="font-weight:bold">Reconciliation of GAAP to Non-GAAP Net Income / Earnings Per Share</p>
+<p>(Millions, except per share amounts)</p>
+<table>
+<tr><td></td><td></td><td colspan="5">Three Months Ended</td></tr>
+<tr><td></td><td></td><td colspan="2">September 28, 2024</td><td></td>
+    <td colspan="2">June 29, 2024</td></tr>
+<tr><td>Non-GAAP net income / earnings per share</td><td></td><td>$1,504</td>
+    <td>$0.92</td><td></td><td>$1,126</td><td>$0.69</td></tr>
+<tr><td>Shares used / per share</td><td></td><td>1,640</td><td></td><td></td>
+    <td>1,636</td><td></td></tr>
+</table>
+"""
+
+
+def test_an_amount_and_its_per_share_figure_under_one_header_are_read_apart():
+    """Two figures under each header of a row that names an amount and its
+    per-share figure: the first is the amount, in millions under the first
+    half of the label, the second the per-share figure."""
+    cells = _cells(AMD_PAIRS)
+    got = [
+        (c.row_label, c.fiscal_label or str(c.period_end), c.value, c.unit, c.scale)
+        for c in cells
+    ]
+    pair = "Non-GAAP net income / earnings per share"
+    assert got[:4] == [
+        ("Non-GAAP net income", "2024-09-28", 1504, "currency", MILLION),
+        (pair, "2024-09-28", Decimal("0.92"), "per_share", 1),
+        ("Non-GAAP net income", "2024-06-29", 1126, "currency", MILLION),
+        (pair, "2024-06-29", Decimal("0.69"), "per_share", 1),
+    ]
+    # One figure under each header is not a pair: the row keeps its label.
+    assert {c.row_label for c in cells[4:]} == {"Shares used / per share"}

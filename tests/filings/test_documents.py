@@ -71,6 +71,36 @@ def test_a_legacy_filing_needs_an_exhibit_that_reads_like_results():
     assert len(exhibits_of(filing, "legacy", other)) == 1
 
 
+def test_an_old_8k_of_exhibits_or_other_events_is_read_by_its_text():
+    filings = [
+        _filing("a", "2009-10-09", "8.01,9.01"),
+        _filing("b", "2004-10-07", "9.01"),
+        _filing("c", "2003-05-28", "7"),
+        _filing("d", "2009-11-16", "1.01,9.01"),  # an agreement
+        _filing("e", "2015-10-09", "8.01,9.01"),  # items reliable since 2011
+    ]
+    picked = {f.accession: why for f, why in candidate_filings(filings)}
+    assert picked == {"a": "exhibits", "b": "exhibits", "c": "exhibits"}
+    docs = [IndexDocument("2", "EX-99", "", "firstqtrearn2005.txt", 1)]
+    refs = exhibits_of(filings[0], "exhibits", docs)
+    assert [r.check_text for r in refs] == [True]
+    assert (
+        edgar.reads_like_results(
+            "COSTCO WHOLESALE CORPORATION REPORTS FOURTH QUARTER AND FISCAL "
+            "YEAR 2009 OPERATING RESULTS"
+        )
+        == "release"
+    )
+    assert (
+        edgar.reads_like_results(
+            "COSTCO WHOLESALE CORPORATION RELEASES FOURTH QUARTER AND FISCAL YEAR "
+            "2004 RESULTS OF OPERATIONS"
+        )
+        == "release"
+    )
+    assert edgar.reads_like_results("Costco announces quarterly dividend") is None
+
+
 def test_letters_and_decks_in_exhibit_99_1_keep_their_type():
     assert classify.exhibit_type("EX-99.1", "Shareholder letter", "x.htm") == "letter"
     assert classify.exhibit_type("EX-99.1", "EX-99.1", "tsla-update.htm") == "release"
@@ -262,6 +292,21 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
         "currency",
         "3 months ended March 31, 2026",
     )
+
+
+def test_a_tagged_span_of_whole_weeks_is_counted_in_weeks():
+    """Costco's 24-week half year and 36 weeks, 168 and 252 days, are six
+    and nine months, not the five and eight a month's average gives."""
+    from filings.documents.xbrl_facts import _months
+
+    assert _months("2020-08-31", "2021-02-14") == 6
+    assert _months("2020-08-31", "2021-05-09") == 9
+    assert _months("2020-08-31", "2020-11-22") == 3
+    assert _months("2021-05-10", "2021-08-29") == 4
+    assert _months("2020-08-31", "2021-08-29") == 12
+    # Calendar months, and a span of weeks no calendar uses, as before.
+    assert _months("2026-01-01", "2026-06-30") == 6
+    assert _months("2026-01-01", "2026-03-11") == 2
 
 
 def test_html_text_keeps_headings_and_paragraphs_apart():
@@ -513,6 +558,17 @@ def test_a_pdf_page_that_lost_its_spaces_is_read_by_layout():
     assert _page_text(_Page(plain, split)) == plain.strip()
 
 
+def test_a_glyph_pypdf_printed_by_name_is_read_as_its_character():
+    text = (
+        "Q3 2/zero.tf23: $25/zero.tf million, 2/one.tf deals, /A.ss04djusted "
+        "margin of 29/percent.tf at Palan/t_ir; growth /uni2197 and/or N/A"
+    )
+    assert _page_text(_Page(text, text)) == (
+        "Q3 2023: $250 million, 21 deals, Adjusted margin of 29% at Palantir; "
+        "growth \u2197 and/or N/A"
+    )
+
+
 def test_a_6k_body_described_only_as_its_form_is_read_for_results():
     filing = _filing("t", "2019-01-18", "", form="6-K")
     body = [IndexDocument("1", "6-K", "FORM 6-K", "d629087d6k.htm", 19000)]
@@ -531,10 +587,37 @@ def test_a_6k_body_described_only_as_its_form_is_read_for_results():
     assert (
         edgar.reads_like_results(cover + "TSMC Reports December 2018 Revenue") is None
     )
+    # A title broken over two lines (TSMC's third-quarter 2012 release).
+    assert (
+        edgar.reads_like_results(cover + "TSMC Reports Third\nQuarter EPS of NT$1.90")
+        == "release"
+    )
     statements = "ASML - Summary U.S. GAAP Consolidated Statements of Operations 1,2 "
     assert edgar.reads_like_results(statements + "Three months ended,") == "supplement"
     assert edgar.reads_like_results("ASML reports Q2 as guided") == "release"
     assert edgar.reads_like_results("AGENDA for the Annual General Meeting") is None
+    # A fourth quarter's title names the year beside it (ASML's 6-Ks of
+    # January 2004, 2008, 2011, 2013 and 2015), and a half year's too.
+    for title in (
+        "ASML announces 2012 Fourth Quarter and Full Year Results in line",
+        "today announces 2007 fourth quarter and 2007 full year results",
+        "today publishes its 2014 fourth-quarter and full-year results.",
+        "ASML Announces 2003 Fourth Quarter and Annual Results",
+        "ASML ANNOUNCES SECOND-HALF AND ANNUAL RESULTS FOR 2002",
+        '"2003 Q4 and Annual Results" Slide 1',
+    ):
+        assert edgar.reads_like_results(title) == "release", title
+    # A text exhibit prints the statement's heading and columns on two lines.
+    assert (
+        edgar.reads_like_results(
+            "ASML - Summary Consolidated Statements of Operations(1)\n"
+            "                 Three months ended December 31,"
+        )
+        == "supplement"
+    )
+    footnoted = "ASML — Summary U.S. GAAP Consolidated Statements of Operations1 "
+    assert edgar.reads_like_results(footnoted + "Three months ended,") == "supplement"
+    assert edgar.reads_like_results("ASML Discloses Results of its AGM") is None
     # The cover's own words do not count.
     assert edgar.reads_like_results("third quarter results " + cover + "AGM") is None
     # A described exhibit is classified from its description, as before.
@@ -601,7 +684,17 @@ def test_link_periods_read_every_label_shape():
     assert ir.link_period("english/2002/Q1/02Q1 Conf Call-Transcript.pdf") == (2002, 1)
     assert ir.link_period("english/2000/Q4/4Q00EarningsRelease.pdf")[1] == 4
     assert ir.link_period("3Q26 ManagementReport.pdf") == (2026, 3)
+    assert ir.link_period("AMD_Q4_&_FY'20_Financial_Results_Slides.pdf") == (2020, 4)
+    assert ir.link_period("FY'21 Q1 Earnings Slides") == (2021, 1)
     assert ir.link_period("Earnings Infographic") == (None, None)
+
+
+def test_a_link_naming_a_fiscal_year_alone_is_its_fourth_quarter():
+    # Palantir's results page lists the Q4 deck as "FY 2021 Business Update".
+    assert ir.link_period("/files/Palantir FY 2021 Business Update.pdf") == (2021, 4)
+    assert ir.link_period("AMD_Q4_&_FY'20_Financial_Results_Slides.pdf") == (2020, 4)
+    assert ir.link_period("Earnings_Release_(FY27_Q3).pdf") == (2027, 3)
+    assert ir.link_period("2021 Financial Results.pdf") == (None, None)
 
 
 def test_a_links_page_dates_an_unlabelled_file_by_its_folder():
@@ -621,6 +714,38 @@ def test_a_links_page_dates_an_unlabelled_file_by_its_folder():
         ("supplement", 2027, 3),
     ]
     assert docs[0].url.startswith("https://stock.walmart.com/_assets/")
+
+
+def test_a_linked_file_name_with_spaces_is_stored_encoded():
+    page = """
+    <a href="/files/Palantir FY 2022 Business Update.pdf">Presentation</a>
+    <a href="/files/Palantir - Q1 2025 Investor Presentation.pdf">Presentation</a>
+    <a href="/files/2022 Q1 Quarterly Report on Form 10-Q.pdf">Quarterly Report</a>
+    """
+    source = ir.IrSource(
+        18,
+        "links",
+        "https://investors.palantir.com/reports-2025.html",
+        "",
+        r"business.{1,3}update|investor.{1,3}presentation",
+    )
+    docs = ir.page_links(source, page)
+    assert [
+        (d.url, d.document_type, d.fiscal_year, d.fiscal_quarter) for d in docs
+    ] == [
+        (
+            "https://investors.palantir.com/files/Palantir%20FY%202022%20Business%20Update.pdf",
+            "deck",
+            2022,
+            4,
+        ),
+        (
+            "https://investors.palantir.com/files/Palantir%20-%20Q1%202025%20Investor%20Presentation.pdf",
+            "deck",
+            2025,
+            1,
+        ),
+    ]
 
 
 def test_a_template_source_lists_each_quarter_from_its_first_year():
@@ -825,6 +950,15 @@ def test_a_cache_busting_folder_is_not_part_of_an_ir_documents_url():
     new = old.replace("ad811fbebaa93c5abb0a97787add62e4", "0f0e7d1c182b0216433ae2d92f")
     assert ir.stored_url(old) == ir.stored_url(new)
     assert ir.stored_url(old).startswith("https://stock.walmart.com/_assets/walmart/")
+    cdn = (
+        "https://d1io3yog0oux5.cloudfront.net/_260b459d4dc4564c03c1cd7f8653b1d6/"
+        "amd/db/841/8885/presentation/AMD_Q4_%26_FY%2720_Financial_Results_Slides.pdf"
+    )
+    moved = cdn.replace(
+        "260b459d4dc4564c03c1cd7f8653b1d6", "242e3bd476385fb3abbaf740fcb19111"
+    )
+    assert ir.stored_url(cdn) == ir.stored_url(moved)
+    assert ir.stored_url(cdn).startswith("https://d1io3yog0oux5.cloudfront.net/amd/db/")
     plain = "https://investors.example.com/files/q3-2026-letter.pdf"
     assert ir.stored_url(plain) == plain
 

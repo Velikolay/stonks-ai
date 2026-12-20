@@ -114,16 +114,21 @@ def test_nvidia_income_statement_quarter():
 
 def test_nvidia_summary_fiscal_labels_and_change_columns():
     cells = _cells("nvda_q3fy27_summary.htm")
-    revenue = _one(cells, "Revenue", fiscal_label="Q3 2027")
+    revenue = _one(cells, "Revenue", fiscal_label="Q3 2027", column_kind="period")
     assert (revenue.value, revenue.scale) == (Decimal("115.8"), Decimal(1_000_000_000))
+    # Q/Q is a change of no period; Y/Y is over the quarter a year back.
     changes = [
-        c for c in cells if c.row_label == "Gross margin" and c.column_kind == "change"
+        (c.column_kind, c.fiscal_label, c.value, c.unit)
+        for c in cells
+        if c.row_label == "Gross margin" and c.column_kind in {"change", "yoy"}
     ]
-    assert [(c.value, c.unit) for c in changes] == [
-        (Decimal("-0.2"), "percent"),
-        (Decimal("1.4"), "percent"),
+    assert changes == [
+        ("change", None, Decimal("-0.2"), "percent"),
+        ("yoy", "Q3 2027", Decimal("1.4"), "percent"),
     ]
-    margin = _one(cells, "Gross margin", fiscal_label="Q3 2027")
+    growth = _one(cells, "Revenue", column_kind="yoy")
+    assert (growth.fiscal_label, growth.value) == ("Q3 2027", Decimal("103"))
+    margin = _one(cells, "Gross margin", fiscal_label="Q3 2027", column_kind="period")
     assert (margin.value, margin.unit) == (Decimal("74.8"), "percent")
 
 

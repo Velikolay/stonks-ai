@@ -1502,6 +1502,63 @@ def test_a_yoy_mapping_reads_change_columns_and_no_other_mapping_does():
     assert out.select("kpi", "value").rows() == [("paid_clicks_growth", Decimal(31))]
 
 
+def test_an_other_mapping_reads_the_basis_column_its_pattern_names():
+    # Costco's comparable sales: "16 Weeks" as reported beside "16 Weeks |
+    # Adjusted*", excluding gasoline prices and foreign exchange.
+    reported = _cell(1, 10, "Total Company", "Q3 2025", 9, fiscal="Q3 2025")
+    adjusted = _cell(2, 10, "Total Company", "Q3 2025 | Adjusted*", 7, fiscal="Q3 2025")
+    adjusted["column_kind"] = "other"
+    for c in (reported, adjusted):
+        c["unit"] = "percent"
+    defs = [
+        *DEFINITIONS,
+        *(
+            {
+                "company_id": 1,
+                "kpi": kpi,
+                "label": kpi,
+                "category": "operating",
+                "unit": "percent",
+                "aggregation": "rate",
+            }
+            for kpi in ("comp", "adjusted_comp")
+        ),
+    ]
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_cells=[reported, adjusted],
+        kpi_definitions=defs,
+        kpi_mappings=[
+            *MAPPINGS,
+            {
+                "id": 4,
+                "company_id": 1,
+                "kpi": "comp",
+                "row_pattern": "total company",
+                "weight": 1,
+            },
+            {
+                "id": 5,
+                "company_id": 1,
+                "kpi": "adjusted_comp",
+                "row_pattern": "total company",
+                "column_kind": "other",
+                "column_pattern": "adjusted",
+                "weight": 1,
+            },
+        ],
+        kpi_prose_facts=[],
+    )
+    out = normalized.run(data).sort("kpi")
+    # The period mapping never reads the other column, nor the other mapping
+    # the period one.
+    assert out.select("kpi", "value").rows() == [
+        ("adjusted_comp", Decimal(7)),
+        ("comp", Decimal(9)),
+    ]
+
+
 def test_a_column_pattern_reads_the_measure_a_column_header_names():
     # Visa's operating data: the region in the row, the measure in the column.
     header = "For the 3 Months Ended September 30, 2025 | {}"
@@ -2773,3 +2830,47 @@ def test_a_trailing_twelve_months_row_is_read_only_by_a_mapping_that_names_them(
         rows, "Net income attributable to common stockholders (GAAP)", "", "release"
     )
     assert [m["id"] for m in found] == [3, 9]
+
+
+def test_a_sixteen_week_fourth_quarter_is_the_quarter():
+    """Four months (16 or 17 weeks) closing the year are its fourth quarter;
+    four months closing another quarter are no quarter."""
+    cal = _calendar(NVIDIA_FILINGS)
+    assert resolve(cal, date(2026, 1, 25), 4, None, stock=False) == (
+        2026,
+        4,
+        3,
+        date(2026, 1, 25),
+    )
+    assert resolve(cal, date(2025, 10, 26), 4, None, stock=False) == (
+        2026,
+        3,
+        4,
+        date(2025, 10, 26),
+    )
+
+
+def test_a_pdf_table_is_read_only_by_a_mapping_that_names_its_document_type():
+    """A supplement's PDF tables mostly repeat an exhibit EDGAR holds as
+    HTML; a company opts in where the PDF is the only copy (Visa's
+    operational performance data from fiscal 2018)."""
+    rows = [
+        {
+            "id": 1,
+            "kpi": "cards",
+            "row_pattern": "visa inc\\.?",
+            "path_pattern": None,
+            "document_type": None,
+        },
+        {
+            "id": 2,
+            "kpi": "cards",
+            "row_pattern": "visa inc\\.?",
+            "path_pattern": None,
+            "document_type": "supplement",
+        },
+    ]
+    found = normalized.matching_mappings(rows, "Visa Inc.", "", "supplement", True)
+    assert [m["id"] for m in found] == [2]
+    found = normalized.matching_mappings(rows, "Visa Inc.", "", "supplement")
+    assert [m["id"] for m in found] == [1, 2]

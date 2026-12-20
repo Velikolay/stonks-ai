@@ -9,7 +9,8 @@ Contents: [Tables that cannot be mapped](#tables-that-cannot-be-mapped) ·
 [Sources not stored](#sources-not-stored) ·
 [Wrong proposals found in review](#wrong-proposals-found-in-review) ·
 [Prints the statement figure outvotes](#prints-the-statement-figure-outvotes) ·
-[Series short of the company span](#series-short-of-the-company-span-walmart-2026-12)
+[Series short of the company span](#series-short-of-the-company-span-walmart-2026-12) ·
+[Columns dated only by the document (S&P Global, 2026-12)](#columns-dated-only-by-the-document-sp-global-2026-12)
 
 ## Tables that cannot be mapped
 
@@ -19,9 +20,10 @@ until fixed.
 
 | What shows | Cause | Fix |
 | --- | --- | --- |
+| Costco's MD&A gross margin, SG&A and interest dollars read in thousands from fiscal 2009, or unscaled (issue 432) | The Item 2 heading states "(amounts in millions ...)" once, above the tables' context; the scale carried to later tables is the membership table's body row "Total paid members as of quarter end (000s)" | Keeping body rows out of the carried scale (html.py `last_scale`) moved 200 to 11,000 cells at nine other companies, some to scale 1, and left Costco unscaled: needs the section heading's scale carried instead. `gross_profit` stays prose-only before fiscal 2009 |
 | A table puts the segment or region in the row and the measure in the column header (GDV, transactions, cards; units beside revenue) | Mappings match `row_label` and path only, never the column header (Visa operating data 2008-2020, Mastercard operating performance, Apple supplement units, Moody's rated issuance beside revenue change) | A mapping with `column_pattern` (mappings 334-360 for Visa's volume, payments volume and cards with credit/debit and regions; global 361-366 for reconciliations laid out across). Mastercard operating performance, Apple units and Moody's issuance are still to map |
 | A table's second block (the year under the quarters) reads the first column group as the company, or loses its measure names | The parser kept only the row naming a period in a header that starts mid-table, and dropped the rows under it (Moody's "MIS / MA / Eliminations / Consolidated" under "Year Ended", Visa's reconciliation measures under the twelve months) | Fixed in `cells._classify` (parser v14): header-like rows right under a mid-table period header are that header's too |
-| Every cell of a release table has no period | The period is only in the table title or lead-in: Tesla production and deliveries releases ("Q4 2020"), Costco's "16 Weeks" comparable sales, Microsoft's constant-currency reconciliation ("Percentage Change Y/Y" columns parsed as `change`), S&P Global's 10-Q billed issuance ("Three Months | 2026"; only its 10-K years are placed) | Parser: take the period from the title, the lead-in, or the release's own period |
+| Every cell of a release table has no period | The period is only in the table title or lead-in: Tesla production and deliveries releases ("Q4 2020"), Costco's "16 Weeks" comparable sales (fixed in parser 41: `dated_spans` dates a span-only table by the document's own statement headers; 4- and 26-week retail periods stay undated), Microsoft's constant-currency reconciliation ("Percentage Change Y/Y" columns parsed as `change`), S&P Global's 10-Q billed issuance ("Three Months | 2026"; only its 10-K years are placed) | Parser: take the period from the title, the lead-in, or the release's own period |
 | A deck yields no `document_cells` | Laid-out text, not `<table>` (Tesla's update decks from Q3 2019) | Parser: a deck reader, or ingest the deck's PDF tables |
 | Year-to-date cells stored as quarters | "Two quarters ended", "Three Fiscal Quarters Ended" read as 3 months (Broadcom, about 8,000 cells; its mapped adjusted EBITDA loses Q3 FY2026) | Parser: read those headers as 6 and 9 months |
 | Half-year columns beside quarters | ASML's six-month IFRS report columns have no span read (`period_months` null) | Parser: read the span |
@@ -45,14 +47,27 @@ until fixed.
 | A KPI period reads a share of revenue as an amount (NVIDIA's FY2009 third-quarter operating expenses 34.7) | A common-size statement prints "%" on its first and last rows only, and the bare figures between had no unit, which a currency KPI accepts | Parser 27 reads such a column as percentages (`_common_size`); re-extract. A tagged comparative that outranked the table hid it until reprints ranked last |
 | A quarter derived from a later filing's comparative, not the period's own print (Walmart's FY2009 second-quarter operating cash flow 6,459 against 6,278) | A tagged fact of a period its filing did not report on ranked as `company_facts`, before the period's own table | Such a fact ranks as a reprint ([normalized.py](../../../../filings/kpis/stages/normalized.py)); `17`'s prints that disagree keep the later figure beside the first |
 | PDF tables | PDFs are read as prose only (TSMC's Management Report: platform shares, wafer shipments) | Parser, or the HTML twin when one exists |
+| A deck's income statement figures (operating expenses, wafer shipments) and its pie charts' shares never reach a series though the deck text prints them | TSMC's decks print "Selected Items from Statements of Comprehensive Income" in the text layer beside a guidance column, and a header that repeats the quarter ("3Q26 3Q26 2Q26 3Q25") or omits the other periods (2Q18, 1Q23), which the slide parser leaves alone; the platform pie prints "HPC 35% ... IoT 9%" as chart labels, not prose, so the model never sees it | Manual facts by one pattern (method `pattern`), each quoting its row, checked against the 20-F's yearly totals (TSMC 2026-12-19: 203 rows, 2012-2026); a guidance-column slide rule needs a header that names every period |
+| A 20-F's year-to-year table loses its first year and prints a second column under the same year | TSMC's 20-F sets the first year header over the spacer before the values (its own text is a figure, so `_headers_over_values` skips it), and a row of "NT$ \| NT$ \| US$" currency marks under the years is dropped, so the US$ translation reads as a second print of the year (17's prints that disagree for opex and operating cash flow, 2015-2025) | Open: parser (keep a header row of currency marks that names two currencies; place a year header over the values). The NT$ column comes first and wins, so the figures stand |
+
+| A segment table's later columns placed a year early (Moody's Q1-Q3 2026 "Financial Information by Segment": the 2026 Consolidated and Eliminations columns read as 2025, the 2025 MIS, Eliminations and Consolidated columns get no period) | The filer's year cells span two of each year's four segment columns, so the HTML itself puts the later columns under the next year | Open (parser): a sub-header sequence that repeats once per year above it. The first print of each 2025 figure is the 2025 release's, so the KPI values hold; `17` lists the 2026 copies as prints that disagree and `19` as unread segment margins |
+| A segment's GAAP operating income and margin stop at Q3 2021 while the company goes on | Moody's tables and MD&A print only Adjusted Operating Income by segment from 2022 | Not printed: dismissed gap issue |
+
+| A PDF supplement's tables yield no cells, or a mapping reads them for another company | PDFs were prose only; a PDF's cells now reach only mappings that name the document type | Parser: [pdf.py](../../../../filings/parsers/doc_tables/pdf.py) reads `supplement` PDFs (Visa's operational performance data, fiscal 2006-2026, mappings 1100383-1100410). Write the mapping with `document_type` `supplement`; measure the cells against the same day's EDGAR tables (Visa 98.6% equal by label and period) before trusting a new filer's layout |
+| Growth columns headed "3 Months Ended September 30, 2014 vs. 2013 \| Constant" read as `change`, so no mapping reads them | A span against the year before named no `yoy` period before parser 41 | Fixed in `yoy_period` (headers.py): Visa's MD&A constant-dollar growth by International and product, mappings 1100411-1100415 (three-month columns only: the six-, nine- and twelve-month columns end a quarter before Visa's fiscal periods) |
 
 ## Mappings that read the wrong row
 
 | What shows | Cause | Fix |
 | --- | --- | --- |
+| A retailer's comparable sales series has three quarters a year and no fourth (Costco, 2026-12) | The fourth quarter is 16 or 17 weeks, read as four months, and a rate is only a quarter at three | Fixed in `calendar.resolve`: four months closing the year are the fourth quarter |
+| The adjusted (ex gas and FX) comps print as reported, or the reported table's figures twice | The second table's basis is only in its lead-in ("Excluding these effects, comparable sales were as follows:") or in an "Adjusted*" or "w/o gas inflation & FX" column | Parser 41 puts a lead-in's "excluding" basis in the header (kind `other`); a mapping with `column_kind` `other` and `column_pattern` `adjusted|w/o|exclud` reads it (Costco 329-333), the reported mapping excludes nothing more |
+| An MD&A restatement table's adjustment columns read as the period's revenue, operating or net income | Columns named for each adjustment ("Sales return reserve", "Deferred membership", "Total") under a span (Costco's FY2007-FY2009 10-Qs and 10-Ks) | An `ignore` row with a `column_pattern` naming the adjustments (Costco 348) |
 | Walmart's adjusted operating income only for the company, its segments' quarters missing | The non-GAAP reconciliation prints each segment in its own column (Walmart US, Walmart International, Sam's Club U.S.), and ignore row 331 dropped every row but the Consolidated column | Mappings 393-395 by `column_pattern` (`\bended\b.*\bwalmart u\.?s\b` and the like), which outrank the ignore row. A segment's column is printed only in quarters Walmart adjusted it, so where its adjusted figure equals GAAP there is none |
 | A company KPI dips for some quarters to a segment's value | The row label repeats in a segment table, and `^ >` paths let it through (SoFi `total_products` 2021, mapping 41) | Narrow `path_pattern` to the company table (`^ > company metrics$`) |
-| Company revenue before XBRL equals a segment's | Segment blocks name the segment only on their first row; the plain "Total net revenue" rows pass the global `^ >` path (SoFi 2019-2020) | Open: a company `ignore` row for segment tables, or a parser change keeping the section |
+| Company revenue before XBRL equals a segment's | A table of segment blocks ("Lending", then its "Total net revenue", "Contribution profit"; then "Financial Services" and the same lines) lost the heading at the first "Total" row or the line after an indented subtotal, so each block's rows passed the global `^ >` path (SoFi 2019-2021, 887 disagreeing prints) | Parser 41 keeps a block's heading over the lines another block prints (`_labels_repeated_under_siblings`); then map each segment by `^<segment> >` and the company by `^consolidated >`, and `ignore` the rows of blocks no mapping names (SoFi 2100208-2100215) |
+| Segment results tables read as the company's | An MD&A or release segment table ("Lending Segment Results of Operations") prints plain "Total net revenue", "Adjusted net revenue" at the top level, and the company's mapping reads it | A company mapping on the segment by title (`> lending( –)? segment results`) ranked before an `ignore` of the plain row in any segment title, and the company's own mapping kept off those titles (SoFi 2100203) |
+| A quarter's tables titled by their span line | A first-quarter release prints "Three Months Ended March 31," under the table's name, and the parser takes the span line as the title, so segment tables cannot be told apart | Map rows whose label names the segment ("Total net revenue – Lending"); the other prints fill the quarter. A parser rule that skipped span lines as titles changed 4,990 Microsoft and 245 Meta cells and broke Meta's mappings 900021/900023/900045, so it was not kept (2026-12-19) |
 | A subsidiary's or acquisition's table read as the company's | An 8-K exhibit about another entity (Uber Eats India, 2020-01-20) | A company `ignore` mapping bounded to that table |
 | An anchor misses XBRL after an MD&A ingest | A later 10-Q's MD&A reprints a prior-year quarter restated, and no earlier print of that quarter is mapped (Microsoft's Q3 FY2017 net income, 5,486 against 4,801 filed: the FY2018 10-Qs recast FY2017 for ASC 606) | Explained as a restatement, naming the 10-Q |
 | Counts 1,000 or 1,000,000 times too large | Printed in full inside a table whose scale line is for dollars (SoFi members, Amazon and AMD headcount, ASML payroll FTEs) | `scale` 1 on the mapping |
@@ -62,8 +77,13 @@ until fixed.
 | A point-in-time ratio or a trailing-twelve-month figure has only year-end values | A `rate` needs a span; a reading at a date (SoFi's CET1 ratio) or a TTM figure at each quarter end (Walmart's ROI and ROA) has none | Define it `stock`: a reading at the period end, whose year is its fourth quarter. The prompt prints aggregation, so this re-asks that company's requests |
 | Moody's Q4 2018 operating margin 28.4% where the statements give 35.5% | Bureau van Dijk's stand-alone performance table after the 2017 acquisition, and the MIS and MA tables, read as the company by global mapping 38 | An ignore row for the stand-alone table (1600379), and the segment tables read onto their segments (1600371-1600378); a table titled for a segment or an acquired business is not the company |
 | Alphabet's Q3 2013 non-GAAP operating margin 27.3% (open) | Global mapping 87 reads every column of a table titled non-GAAP, and the 'Google \| GAAP' column won over 'Consolidated \| Non-GAAP' (29.2%) | Not fixed: a `column_pattern` on 87 that leaves out columns ending in GAAP or Segment, which only Alphabet's table reaches |
+| A segment's revenue 2-5% off the statements, or a segment growth rate a point or two off the release | Moody's tables print the segment twice: "Total MIS" or "Total MIS revenue" without the intersegment royalty, the ratings "Sub-total MIS" with it; the statements' segment revenue included it until 2022, and "Total external revenue" is the basis after | Read the line on the statements' basis in each era (mappings 1600415-1600417, 1600445-1600447), and the growth rows on external revenue (1600401-1600402) |
+| Employees halved for three quarters (Moody's 2024 Q1-Q3: 7,905 where the company had 15,439) | From 2021 the MD&A staffing table prints a Total per segment (MA, MIS, MSS) before the company's, and from Q3 2022 under no heading, so a mapping on "Total" read the first segment's | Bound the plain mapping to the single-total years (1600442, to 2020) and read the company's total by its heading (1600443, `^total mco( >\|$)`: a path pattern is searched against "path > title", so `$` alone never matches a path) |
 
 ## Sources not stored
+
+- Pre-2011 earnings 8-Ks filed under Items 5, 7, 9, 8.01 or 9.01 alone were never candidates (Costco's Q3 FY2003, Q4 FY2004, Q1 FY2005): now read where their text reads like results. Costco's Q4 FY2009 results have no 8-K (only a dividend one), so that quarter's comps come from the 10-K only.
+- Costco's monthly sales releases are on its Q4 Inc press release feed only (550 releases from 2013): they print retail months, which no KPI period holds, so they are not ingested.
 
 | KPI family | Where it lives | Fix |
 | --- | --- | --- |
@@ -74,7 +94,27 @@ until fixed.
 | A 20-F filer's MD&A | Item 5, Operating and Financial Review | Read since December 2026 (`mdna.py`); ASML's integrated reports from about 2020 have no Item 5 heading and stay out |
 | Transcripts and data files on an IR site not on Q4's feed | A results page that links every quarter's files, or one URL per quarter | An `ir-sources.csv` row of kind `links` (pattern on the file URLs; Walmart, AMD) or `template` (`{year}`, `{quarter}`; Microsoft). Dry-run `ir.page_links` on the saved page first and check every file's type and period |
 | An IR site that refuses an identified client (Alphabet, Tesla, Broadcom, TSMC, ASML) | Cloudflare or Akamai | Nothing that poses as a browser. Check the feed path and the files' CDN host alone first: Costco's pages are walled and its feed is not. The `wayback` kind reads the Internet Archive's copies; its rows are commented out pending the owner's decision |
+| MD&A key metrics never proposed though the documents are stored (Palantir's customer count, average revenue of the top twenty customers, remaining deal value: no series at all) | `kpi_propose`'s default types leave out `mdna` and `supplement` | Propose with `--types` naming them (`...,release,deck,report,mdna,supplement`), and dry-run first: it asks every 10-Q and 10-K |
+| An IR site built by script, whose Q4 feed lists one year (Palantir: 2020 only) | The page loads each year's list from a static page (`investors.palantir.com/reports-YYYY.html`); find it in the site's bundle | One `links` row per year page; a file that names a fiscal year alone ("FY 2021 Business Update") is that year's fourth quarter (`link_period`) |
+| A deck's figures garbled in prose ("$25/zero.tf million", "2/one.tf deals") | The PDF font maps those glyphs to no character, and pypdf prints their names | Fixed: `with_glyph_characters` in `filings/documents/text.py` reads a glyph name with a variant, a ligature or a `uniXXXX` as its character; none of the other 20 companies' 2,249 PDFs prints one |
+| A deck's figure dropped as "a part of the KPI: \"RPO Net dollar retention\"" | The slide's column headers run into the sentence, and the qualifier walk read the capitalized header word | Fixed: a mention in sentence case opens its sentence (`_SENTENCE_CASE` in `clauses.py`) |
+| A deck's counts in its appendix never proposed ("During Q4 2022, we closed of at least $1 million. 55 deals", "11 of which were at least $5 million") | The slide text prints each count after its words, and figures on charts come with axis ticks | Manual facts with the slide text as the quote (Palantir 1800001-1800037); a chart's label only where a stated growth rate confirms it |
 | Segment figures for quarters whose release prints no table, before the first XBRL filing (Microsoft's fiscal 2005 Q3, 2006 Q1-Q3, 2007 Q1) | The 10-Qs' MD&A, which `mdna` skipped when the filing had no XBRL row | `make documents-ingest SOURCES=mdna` stores a 10-Q or 10-K filed before the first XBRL filing, placed by the fiscal calendar; then mappings for its tables (Microsoft's fiscal 2004 table puts the measure in the column: `column_pattern`, 400577-400590) |
+| Operating KPIs, adjusted margins and guidance a company states only in its MD&A prose (Moody's MA recurring revenue share 2008-2019, adjusted operating margin 2010-2011, non-GAAP net income 2009-2011, guidance 2009-2015) | `mdna` prose, which `kpi-propose` does not read by default (`PROSE_TYPES`), and the MD&As before the first XBRL filing, which `SOURCES=mdna` stores only when asked | `make documents-ingest COMPANY_IDS=<id> SOURCES=mdna`, then `make kpi-propose COMPANY_IDS=<id> TYPES=mdna` after a dry run: Moody's 31 MD&As of 2001-2009 and 394 facts, $0.08 |
+
+## A foreign filer's two bases and half years (ASML, 2026-12)
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| Quarters of one KPI at two values in the same supplement (ASML's Q1 2015 net income 402.7 and 470.0) | The filer printed IFRS statements beside US GAAP ones until 2018, and the IFRS tables won where they were the first print | A company `ignore` row on `path_pattern` `\bifrs\b` (2000159); the KPIs read the basis of the releases and the 20-F. A continuation page titled "Cash Flows" or "Financial Position" carries no basis in its title and still reads |
+| A year's figure at a half year's value in July documents | The statutory interim reports head their columns "Unaudited \| 2012" for the six months, which places as the fiscal year | A company `ignore` row with `column_pattern` `^unaudited\b` (2000180) |
+| A tax rate negative for some years only | The FY2016-FY2019 20-Fs tag `EffectiveIncomeTaxRateContinuingOperations` negative for an expense; the 20-Fs before and after tag it positive, and company facts rank before the tables | A company row on the concept with `document_type` `xbrl`, `weight` -1, bounded by period (2000181) |
+| EUV systems "recognized" missing where the deck prints shipped and recognized in one bullet | The model reads the first count, which is shipped (rejected as other basis) | Manual facts from the same bullet (2000001-2000003) |
+| Units inside net bookings or backlog ("including 23 EUV systems") filed as systems sold | The model reads any EUV unit count as the sold KPI | Reject as another kpi (issue 358) |
+| Bookings and backlog missing 2011 Q2 to 2013 Q3 | The releases print them "excluding EUV", which the definitions exclude | Open owner question (issue 72): a twin key, or leave the gap |
+
+| Dividends per share where a filer tags only year-to-date contexts (Visa fiscal 2010-2017, 2021) | The MD&A's "On <date>, our board of directors declared a ... dividend ... of $X per share" | Manual facts by pattern, each placed in the quarter of its declaration date (Visa 1100001-1100037); check every one against the tagged quarters it overlaps |
+| Headcount at the fiscal year end | A 10-K's Item 1, which the stored MD&A leaves out | Manual facts from the 10-K (Visa 1100038-1100053); a call's floor ("more than 31,000") is then rejected as `not a fact` |
 
 ## Wrong proposals found in review
 
@@ -84,6 +124,9 @@ reason.
 
 | Symptom | Cause | Fix |
 | --- | --- | --- |
+| Costco's MD&A figures stated in thousands ("totaled $1,507,208 in fiscal 2003") proposed at unit scale (issue 408, 12 facts) | The sentence prints no scale; the section heading does, and the model keeps the sentence's own | Rejected; the extractor would need the section's scale for a bare figure |
+| "Excluding discrete net tax benefits, the tax rate was 26.2%." after a sentence naming the first thirty-six weeks, placed as the quarter (issue 409) | The span is in the sentence before | Rejected (period) |
+| Plans to open new warehouses proposed as `warehouse_count` guidance, and accepted by `kpi-accept` as ranges (issue 410, 17 facts) | Openings are not the count in operation | Rejected (another kpi); an openings KPI is an owner question |
 | A company's old measure filed under its successor's key (Netflix's 2003-2010 "subscribers" as `paid_memberships`, `paid_net_additions`, `total_memberships`; paid net adds after 2018 as `total_net_additions`) | The key's era was only in its description, which the model ignores | `from_year`/`to_year` on the definition: a document is asked only about keys whose years include the year it reports on (or the year after the last), and a fact outside them is dropped (`in_years`, `KpiSpec.holds`) |
 | An unmarked growth rate in a call or prepared remarks is the constant-currency one (Uber's "Revenue was $3.2 billion, down 15%"; reported was 16%) | A preface states the basis once: "All comparisons are year over year and on a constant currency basis, unless otherwise noted" (Uber 2020-2026, Microsoft's CFO) | Fixed: `llm.preface_basis`; such a rate names the `organic_*` KPI and is not the reported one, unless its own sentence notes a basis |
 | Constant-currency guidance accepted as reported growth (Walmart FY2025-FY2027 sales guidance) | The basis closes the sentence after a comma and covers both figures: "net sales to increase 3.5% to 4.5% and operating income to grow 3.0% to 4.5%, in constant currency" | Fixed: a comma-set-off closing basis is every figure's (`_CLOSING`). A basis stated only in the next sentence ("..., all in constant currency") is still missed |
@@ -225,3 +268,98 @@ Not every row is a defect. Walmart stated company eCommerce growth not at
 all in FY2018-FY2023, only its segments'. It guides the full-year tax rate
 only from FY2023, and has guided adjusted EPS only since FY2020. Each of
 these is a dismissed `gap` issue, so the next run does not search again.
+
+## A filer's operating data table and reconciliation columns (Mastercard, 2026-12)
+
+| Symptom | Cause | Fix | Diagnostic |
+| --- | --- | --- | --- |
+| GDV and purchase volume from prose only, rounded; no regions or programs; no cash volume, transactions, cards or accounts | The release's operating performance table (region in the row, measure in the column) was never mapped | One mapping per measure and row, `column_pattern` on the measure's header, scale by the header (Bil., Mil.); table-only KPIs with no `quote_pattern` keep the prompts unchanged | `19` series short; issue 63 |
+| Its growth columns all read "Growth (Local)" as changes | The header names the measure once, before its growth columns | Parser 41 names a growth column after the measure before it, kind `yoy`; then `column_kind` `yoy` mappings | `17` never placed |
+| A later year's block of regions read under the earlier block's last program | The block's repeated header row did not close the sections above it | Parser 41: a repeated header label restarts the paths | `16`-like values a program too large (Q1 2006 debit at all programs' GDV) |
+| GAAP lines with many disagreeing prints, non-GAAP quarters missing | Reconciliations print Actual, Special Item(s) and Non-GAAP side by side, and the global mappings read all three as the GAAP line | Mappings on the Non-GAAP column for the `non_gaap_` twins; an ignore on Special Item(s) columns (mind a footnote mark: `(?![a-z])`, not `\b`) | `17` prints that disagree (same day) |
+| Year-to-date tables' bare years ("2026 \| 2025") read as fiscal years | The title says year to date, the columns name only the year | An ignore on `^\d{4}$` columns under that title | `17` never placed, prints that disagree |
+| Pre-XBRL quarters missing for revenue, EPS, cash flow, capex | The global mappings read XBRL and statements; the releases' own statement captions ("Revenues, net") were unmapped | Company mappings by statement title; capex `weight` -1, printed in parentheses | `19` table rows naming a KPI |
+| Full-year growth rates missing in some years | Printed only in the 10-K MD&A's "Percent Increase (Decrease) \| 2013" change columns, which no mapping reads | Manual facts quoting the cell | `17` missing years |
+
+Not printed, dismissed as `gap` issues: non-GAAP figures in quarters before
+2017 without special items (only the Actual column), adjusted operating
+income after 2016, adjusted net revenue outside 2021-2023, transaction
+counts after Q3 2018, quarterly dividends while only the year to date was
+tagged.
+
+## Data sheets and MD&A (Apple, 2026-12)
+
+Apple's unit and segment series lived in documents the earlier runs never
+mapped or the parser misread. The first `19` showed units ending at fiscal
+2013-2014 and growth with holes; most of it was here.
+
+| What `19` showed | Cause | Fix |
+| --- | --- | --- |
+| iPhone, iPad, iPod and Mac units with no table series (issue 46) | The quarterly data sheets (document type `supplement`) print units in thousands under `Units K`, and were not mapped | Mappings by row with `column_pattern` `\bunits\b`, scale 1000 |
+| Product units under the data sheet's second header with no period | The sheet prints its quarters once, over the segments, and repeats only "Units K \| Rev $M" over the products, sometimes as a table of its own | Parser 41: a repeated header keeps the periods above it |
+| Data sheet growth with no period | "Year/Year Change" beside a quarter, its quarter before and its quarter a year before | Parser 41: a spelled-out year-over-year change is dated by the table's one pair a year apart |
+| Capital expenditures from fiscal 2013 only | The tagged facts carry purchases of property and equipment only from then; the releases' cash flow statements print it from fiscal 2007 | Mapping on the release row |
+| Operating cash flow from fiscal 2009 only | No table mapping for a statement-bound KPI before the first XBRL filing | Mapping on the release row, `to_period` the first XBRL quarter |
+| Employees as floors only | The 10-K's Item 1 prints the year-end count in prose the model did not read as a fact | Manual facts, one per 10-K |
+| MD&A tax rates, segment growth, Retail operating income, capex and gross margin guidance never proposed | The default `kpi-propose` types leave out `mdna` | A run with `--types mdna` ($0.04). Reject restated comparatives (10-K/A of January 2010) where the as-filed print exists, accrual capex ("capital expenditures were ..., consisting of"), and the 10-Q's repeat of the release's guidance |
+
+Not defects: quarter-end employees, Q4 tax rates and Q4 dividends are never
+printed; non-GAAP exists only in FY2005-FY2006 and Q4 FY2008-Q4 FY2009;
+Apple stopped EPS guidance after October 2012 and unit reporting after
+FY2018. Each is a dismissed `gap` issue (386-402).
+
+## NVIDIA (2026-12-20)
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| GAAP and non-GAAP Summary tables of the CFO commentary read as one, so a non-GAAP figure fills the GAAP KPI | "GAAP" or "Non-GAAP" is a full-width title row over the header, and the corner holds only "($ in millions ...)" | Parser 41: the one title row names the table; mappings 800043-800050 read `summary > (non-)?gaap$`, and 800047 ignores the non-GAAP table's other rows so global 82's gross margin keeps its cells |
+| MD&A margin tables before XBRL have dates and no span | The table's title, or the line above its header, is "Three Months Ended" alone | Parser 41 (`_title_months`, `_lead_span_months`); mappings 800041-800042 read the gross and operating margin rows by path `^ > (results of operations\|(three\|six\|nine) months ended\|year ended)$`, which holds whether the span or the heading above it titles the table |
+| Pre-XBRL EPS and gross profit read from the non-GAAP statement of income | FY2007 releases print "NON-GAAP CONSOLIDATED STATEMENTS OF INCOME" with Reported, Entries and Non-GAAP columns | Anchor the GAAP paths (`^ > (condensed )?consolidated statements of ...$`); 800064-800066 read the Non-GAAP column by `column_pattern`, 800067 ignores the rest |
+| Dividends per share read twice a quarter | Releases print both "Cash dividends declared" and "paid" | One mapping per span of years by `from_period`/`to_period` (800034, 800063); a lower-id mapping takes a cell before an ignore row does |
+| Capex guidance "during the remainder of fiscal year N" proposed as the year's | 10-Q MD&A, fiscal 2004-2014 | Reject (period); issue 381 |
+| MD&A prose never read | `kpi-propose`'s default types leave out `mdna` | `--types mdna` (266 requests, $0.08): 413 facts, 373 accepted, mostly fiscal 2002-2014 tax rates, segment growth and capex |
+
+## Columns dated only by the document (S&P Global, 2026-12)
+
+| What the page showed | Cause | Fix | `17`/`19` section that shows it |
+| --- | --- | --- | --- |
+| No non-GAAP operating income, segment adjusted operating profit, organic constant-currency growth or capex from tables, though every release prints them | The reconciliations head "Three Months \| 2025" and their titles name no day; only the statements' titles do | Parser 41 (`document_day`, lead-ins, title spans); mappings 1300380-1300406 | Mapped rows never placed (524 to 295) |
+| Every first quarter missing from the adjusted operating profit series | A first quarter's reconciliations print bare years ("2026 \| 2025"), read as fiscal years | Parser 41 (`document_months`) | Missing quarters inside a series |
+| Thousands of new disagreeing revenue and operating income prints once the 10-Q columns were dated | The MD&A prints each segment in a table titled by its name alone, which the global top-level mappings read as the company's | Company `ignore` 1300407 on those titles; the same tables' % change is segment revenue growth (1300409-1300422) | Prints that disagree |
+| Pro forma 2021 figures under 2022-2023 row names ("Adjusted operating profit/Non-GAAP pro forma adjusted operating profit") | One row carries the year's figure and the prior year's pro forma one | `ignore` to March 2022 (owner decision: 2022 pro forma is another basis) | Prints that disagree |
+| Adjusted free cash flow Q2 2015 at 515 million | The 2016 filings reprint 2015 on a new set of excluded items (half year 298 against 621) | `ignore` 1300408 on the 2016 label, to 2015 | One quarter off beside its neighbours |
+| No Q4 2016 release table | EDGAR lists that 8-K under Items 2.01, 7.01 and 9.01 | An `ir-sources.csv` `page` row naming the EX-99.1; `17` still lists the quarter, since its query reads `edgar` documents only | Quarters with no stored release |
+
+Still open: tables whose columns name a measure between the span and the
+year (adjusted EPS, segment results, 2008-2016 "Reported vs.
+Performance"; issue 342), and the 10-K's "% Change \| '25 vs '24"
+columns, which carry no period (issue 343). Billed issuance and ETD volume
+in the monthly metrics workbook are months, which no KPI table holds.
+
+The re-propose after these fixes (377 facts, mdna included) still filed
+segment paragraphs headed "Ratings: 4th Quarter, 2020:" as the company's
+(49 rejected `part`, issue 421), an annual report's full-year segment
+growth as Q4 (issue 422), and one ASR as the quarter's repurchases (issue
+423). Read every company-level adjusted margin against the segment the
+paragraph label names before accepting it.
+
+## A filer with several presentations and two bases (AMD, 2026-12)
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| GAAP revenue, operating income and net income of the 2010-2018 summaries disagree with the statements in some quarters | The summary table prints a non-GAAP block under the GAAP one, its heading set apart above the quarters again, so both blocks share one empty path and the non-GAAP rows read as GAAP (Q4 2015 operating income -39 against -49) | A company `ignore` row on the GAAP rows of that path (1000126); the statements and the reconciliations carry both lines |
+| 2009 KPIs on two values per quarter | Each line printed for AMD and for the "AMD Product Company" (without Foundry, GLOBALFOUNDRIES consolidated) | Owner question; ignore row 1000127 keeps the consolidated basis |
+| Segment revenue and operating income before XBRL missing | The release segment tables were not mapped, and AMD's segments changed five times (Computation and Memory Products, Computing Solutions, Graphics and Chipsets, Consumer Electronics, Foundry) | One mapping per segment by `path_pattern` on the segment heading, bounded to the last release before XBRL (1000107-1000124) |
+| Non-GAAP net income read as per share, figures of 969 dollars | "Non-GAAP net income / EPS" rows printing an amount and a per-share figure under each header; a scale letter "M" in its own cell | Parser 41 (`_amount_columns`, `_SCALE_LETTER`) |
+| Annual effective tax rate 1,000% and 6,800% | The FY2023 10-K tags its rates as unsigned whole numbers (10, 68) | Ignore row 1000128 for those two years; issue filed |
+| Company revenue growth missing 2003-2010 | "increased by 73 percent from the first quarter of 2003 and three percent from the fourth quarter" read as sequential | Extractor: a quarter named with its year that is the figure's own is a year back (`_is_sequential`) |
+| Free cash flow 2010 missing | The 2010 and early 2011 releases call it "adjusted free cash flow"; the Q2 2010 release prints the quarter's figure under its six-month column | Company row 1000129, `column_pattern` leaving out "Six months ended" |
+| Gross profit and the Q3 2002 operating income missing before XBRL | The income statements caption gross profit "Gross margin" (an amount; a percent KPI drops it by unit) and the Q3 2002 line "Operating loss" | Rows 1000135-1000136 on the statement's path; the unit filter keeps the percent cells for `gross_margin` only if the row is scoped to the statement, since the first mapping takes the cell |
+| Segment operating income missing in the first year of a new presentation | The statements tag the recast revenue of 2021 (Data Center, Client, Gaming, Embedded) and 2024 (Client and Gaming) but not operating income; the next year's MD&A prints it as comparatives | Rows 1000130-1000134 on the MD&A path `^operating income \(loss\)( >\|$)` (a mapping's path is the row path, then " > " and the title), bounded to that year |
+| Operating cash flow Q3 and Q4 of 2001-2006 missing | The MD&A states years to date; the prose tier drops nine-month figures | Open gap issue 496 (shared-code proposal) |
+| Segment growth 2010-2021 missing | The model filed "Computing and Graphics segment revenue decreased ... 54 percent from Q2 2014" on the company, and the part check dropped it | Extractor: such a figure moves to the one segment the sentence names (`on_named_segment`) |
+
+Not defects: AMD guides gross margin and operating expenses on the non-GAAP
+basis only from 2013, so the GAAP guidance series stop; the Q4 effective
+tax rate is printed only for the year; from 2025 Client and Gaming report
+operating income as one segment. Each is a dismissed `gap` issue (484-495).

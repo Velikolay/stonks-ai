@@ -11,6 +11,11 @@ carry them:
 - before 2011, an 8-K whose items metadata is empty (EDGAR's item list is
   unreliable for old filings) when one of its Exhibit 99 descriptions reads
   like results;
+- before 2011, an 8-K that lists only other events and exhibits (Items 5,
+  7 and 9 before August 2004, 8.01 and 9.01 after) when the text of one of
+  its Exhibit 99 documents reads like results: Costco furnished four
+  quarters' releases that way, its fourth quarter of fiscal 2009 under
+  Item 8.01 (``reads_like_results``, checked once downloaded);
 - for a foreign filer, every 6-K with an exhibit whose description or file
   name reads like results (ASML's releases, TSMC's presentations), and a
   6-K whose documents are described by nothing but their type, when the
@@ -41,6 +46,9 @@ SEC_ARCHIVES = "https://www.sec.gov/Archives/edgar/data"
 LEGACY_ITEMS_UNTIL = date(2004, 8, 23)
 #: EDGAR's items metadata is unreliable before this date.
 ITEMS_RELIABLE_FROM = date(2011, 1, 1)
+#: The items of an 8-K that furnishes only an exhibit or an other event:
+#: before 2011 some filers furnished a quarter's release under them.
+_EXHIBIT_ITEMS = {"5", "7", "9", "8.01", "9.01"}
 #: A Regulation FD 8-K this close to an earnings 8-K belongs to it.
 NEAR_EARNINGS_DAYS = 3
 
@@ -51,18 +59,30 @@ _RESULTS = re.compile(
 )
 #: A results document's own words, read after a 6-K's cover page: the title
 #: of an earnings presentation, management report or release. A monthly
-#: revenue report or a board resolution prints none of them.
+#: revenue report or a board resolution prints none of them. A title broken
+#: over two lines is one title: TSMC's third-quarter 2012 release heads
+#: "TSMC Reports Third" over "Quarter EPS of NT$1.90". A fourth quarter's
+#: title names the year beside it, hyphenated or not ("2012 Fourth Quarter
+#: and Full Year Results", "fourth-quarter and full-year results", "2003 Q4
+#: and Annual Results"), and a half year's too ("SECOND-HALF AND ANNUAL
+#: RESULTS FOR 2002"): ASML's.
 _RESULTS_TEXT = re.compile(
-    r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th)) quarter "
-    r"(?:\d{4} )?(?:earnings|results|eps|financial results)|"
+    r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th))[\s-]+quarter\s+"
+    r"(?:\d{4}\s+)?(?:and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual)\s+)?"
+    r"(?:earnings|results|eps|financial\s+results)|"
+    r"(?:first|second)[\s-]+half\s+(?:\d{4}\s+)?"
+    r"(?:and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual)\s+)?results|"
+    r"\bQ[1-4]\s+and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual)\s+results|"
     r"quarter(?:ly)?\s+earnings\s+conference|management\s+report|"
-    r"\b[1-4]Q\d{2} (?:financial results|earnings)|"
-    r"reports? (?:its )?(?:first|second|third|fourth) quarter|"
-    r"reports? q[1-4]\b|"
+    r"\b[1-4]Q\d{2}\s+(?:financial\s+results|earnings)|"
+    r"(?:reports?|releases?)\s+(?:its\s+)?(?:first|second|third|fourth)\s+quarter|"
+    r"reports?\s+q[1-4]\b|"
     # A quarter's statements: "Summary U.S. GAAP Consolidated Statements of
-    # Operations ... Three months ended" (ASML's EX-99.3).
-    r"consolidated (?:statements? of (?:operations|income|profit or loss)|"
-    r"income statement)\b.{0,80}three months ended",
+    # Operations ... Three months ended" (ASML's EX-99.3), its footnote mark
+    # run into the name ("Operations1"), the heading and the columns on lines
+    # of their own in a text exhibit.
+    r"consolidated\s+(?:statements?\s+of\s+(?:operations|income|profit\s+or\s+loss)|"
+    r"income\s+statement)[\s\S]{0,80}three\s+months\s+ended",
     re.I,
 )
 #: The cover of a 6-K ends at its signature block.
@@ -78,8 +98,10 @@ _COVER_QUESTION = re.compile(r"12g3-2\(b\)(?:[^)\n]{0,60}\))?", re.I)
 #: signer's name, title and date.
 _SIGNATURE_WORDS = 60
 #: Bump when ``reads_like_results`` changes what it keeps: 6-Ks it rejected
-#: are remembered per version, so a new rule reads them again.
-RESULTS_TEXT_VERSION = 2
+#: are remembered per version, so a new rule reads them again. 4: TSMC's
+#: titles over two lines and ASML's full-year and half-year titles, each
+#: of which had remembered its own rejections as 3, read together.
+RESULTS_TEXT_VERSION = 4
 
 
 @dataclass(frozen=True)
@@ -135,8 +157,14 @@ def _is_earnings(filing: FilingRef) -> bool:
     return filing.filing_date < LEGACY_ITEMS_UNTIL and bool(re.search(r"\b12\b", items))
 
 
+def _exhibit_items_only(items: str) -> bool:
+    found = {i.strip() for i in (items or "").split(",") if i.strip()}
+    return bool(found) and found <= _EXHIBIT_ITEMS
+
+
 def candidate_filings(filings: Iterable[FilingRef]) -> list[tuple[FilingRef, str]]:
-    """The filings to read, each with why: earnings, near_earnings, legacy, 6-K."""
+    """The filings to read, each with why: earnings, near_earnings, legacy,
+    exhibits, 6-K."""
     filings = sorted(filings, key=lambda f: (f.filing_date, f.accession))
     earnings_dates = [f.filing_date for f in filings if _is_earnings(f)]
     picked = []
@@ -151,6 +179,8 @@ def candidate_filings(filings: Iterable[FilingRef]) -> list[tuple[FilingRef, str
             picked.append((f, "near_earnings"))
         elif not (f.items or "").strip() and f.filing_date < ITEMS_RELIABLE_FROM:
             picked.append((f, "legacy"))
+        elif f.filing_date < ITEMS_RELIABLE_FROM and _exhibit_items_only(f.items):
+            picked.append((f, "exhibits"))
     return picked
 
 
@@ -183,6 +213,10 @@ def exhibits_of(
         check_text = True
     elif reason == "legacy" and not described:
         return []
+    elif reason == "exhibits":
+        # Other events and exhibits are mostly no results (a dividend, a
+        # debt offering): the text decides, after download.
+        check_text = True
     refs = []
     for d in exhibits:
         kind = content_type(d.name)

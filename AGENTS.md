@@ -1762,7 +1762,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 | Piece | Where | What it does |
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
-| `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose only: every PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read |
+| `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose, except the operational data supplements (`document_type` `supplement`), whose tables are read from where their glyphs sit ([pdf.py](filings/parsers/doc_tables/pdf.py): lines by baseline, words by the gaps between glyphs, columns from the figures' right edges, section rows left of them, white text and page numbers left out); a supplement's cells are read only by mappings that name its `document_type` (`matching_mappings` in [normalized.py](filings/kpis/stages/normalized.py)), so a company's other mappings never see them. Visa's supplements are the only copy of its operating data from fiscal 2018. Every other PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read. A glyph whose font maps it to no character comes out of pypdf as its name ("$25/zero.tf", "2/one.tf deals", "Palan/t_ir"), and a name with a variant suffix, a ligature of names or a `uniXXXX` code point is read as its character (`with_glyph_characters` in [text.py](filings/documents/text.py)): Palantir's 2020-2022 decks |
 | `kpi-definitions.csv` | `migrations/data/{global,companies/<ticker>}/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there), the statement line the value is read from (`statement`, `statement_label`), whether a document's print is checked against it (`check_prints`) and its place among the KPI page's GAAP results (`display_order`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/{global,companies/<ticker>}/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own. A run where a request failed or a document was missing from the store writes what it found and skips `REPLACE`. A failed request exits non-zero, and re-running asks only what failed, the rest is cached; a missing document is a warning, fixed by `make documents-ingest` |
@@ -1781,7 +1781,13 @@ that scrolls to the row. Do not add a value that cannot name its document.
 **Mapping a KPI** and reviewing proposed rows: the
 [fix-kpis](.claude/skills/fix-kpis/SKILL.md) skill.
 
-**Sources on EDGAR.** `edgar` stores the earnings exhibits. A 6-K whose
+**Sources on EDGAR.** `edgar` stores the earnings exhibits. Before 2011
+an 8-K that lists only other events and exhibits (Items 5, 7 and 9 before
+August 2004, 8.01 and 9.01 after) is read too, and kept where its Exhibit
+99's text reads like results: Costco furnished its third quarter of fiscal
+2003, fourth of 2004 and first of 2005 that way, and two earnings outlooks
+and a sales release with one ("Releases fourth quarter ... results" reads
+like results; a dividend does not). A 6-K whose
 only document is its own body, described as nothing but "FORM 6-K", is
 kept when the text after its cover reads like results: TSMC furnished its
 earnings presentation and management report that way until 2023
@@ -1789,7 +1795,14 @@ earnings presentation and management report that way until 2023
 to 2010 put the release or the report right after the cover's questions
 and sign at the end, so where nothing but the signer follows the
 signature block, the text between the cover's Rule 12g3-2(b) question and
-the signature is read instead (`_own_text`). A 6-K read
+the signature is read instead (`_own_text`). A title broken over two
+lines is one title: TSMC's third-quarter 2012 release heads "TSMC Reports
+Third" over "Quarter EPS of NT$1.90". A fourth quarter's title names the
+year beside it, hyphenated or not ("2012 Fourth Quarter and Full Year
+Results", "fourth-quarter and full-year results", "2003 Q4 and Annual
+Results"), and a half year's too ("Second-Half and Annual Results for
+2002"): ASML's Q4 releases of 2002, 2003, 2007, 2010, 2012 and 2014 had
+been rejected. Both were rejected until `RESULTS_TEXT_VERSION` 4. A 6-K read
 and rejected that way is remembered in the document store, per version of
 that rule (`RESULTS_TEXT_VERSION`), so a re-run does not download it again.
 `mdna` stores
@@ -1818,7 +1831,12 @@ such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
 whose URL is the filing's index; a cell's row label is the concept
 (`us-gaap:RevenueRemainingPerformanceObligation`), which a mapping with
-`document_type` `xbrl` matches exactly. It also stores each filing's
+`document_type` `xbrl` matches exactly. A fact's span is its months, and a
+span of whole weeks takes the months its count of weeks stands for
+(`_months` in [xbrl_facts.py](filings/documents/xbrl_facts.py), parser
+38): Costco's 24-week half year had read as five months and its 36 weeks
+as eight, and no year to date it tagged from fiscal 2020 placed, so its
+capital expenditures and share repurchases kept one quarter a year. It also stores each filing's
 dimensioned facts from its own XBRL instance (EDGAR's `_htm.xml` extract of
 an inline filing, else the filing's `.xml` instance;
 [xbrl_instance.py](filings/documents/xbrl_instance.py)), one more document
@@ -1850,7 +1868,13 @@ identifying User-Agent, and nothing follows links beyond the listed page:
 companies; Costco's pages sit behind Cloudflare, its feed does not);
 `links` is one page that links every quarter's files, each dated by the
 period its URL or link text prints ("FY27 Q3", "2Q26") or by a sibling
-file in its folder (Walmart's and AMD's quarterly results pages); `template`
+file in its folder (Walmart's and AMD's quarterly results pages), and a
+file that names a fiscal year alone ("FY 2021 Business Update") as that
+year's fourth quarter, which it comes out with (`link_period` in
+[ir.py](filings/documents/ir.py)): Palantir's site, a script-built page,
+lists each year's decks on a static `reports-YYYY.html`, one `links` row
+a year, and its Q4 feed only 2020. A linked file name's spaces are stored
+encoded; `template`
 is a URL per fiscal quarter (Microsoft's investor metrics and call
 transcript pages, from FY2023 and FY2022); `page` is one fixed document.
 A report is dated by the first EDGAR earnings release within 100 days
@@ -1866,7 +1890,11 @@ Global's feed lists IHS Markit's own releases. A stored document is
 known by its URL without a cache-busting folder (`ir.stored_url`):
 Walmart's site moved every file under a new `/_assets/_<hash>/` in
 December 2026, and a re-run stored all 298 again until it was read so; the
-stored row keeps the URL its facts quote and takes the corrected date. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
+stored row keeps the URL its facts quote and takes the corrected date. A
+folder of an underscore and a hash is cache-busting anywhere in the path:
+AMD's files moved from `cloudfront.net/_260b459d.../amd/` to
+`.../_242e3bd4.../amd/`. A period cut with an apostrophe ("Q4 & FY'20")
+dates a link like the full year. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
 their results come from EDGAR only. `wayback` (reading a walled site's
 files from the Internet Archive) exists in code, and its rows for
 Alphabet, TSMC and ASML are commented out until the owner decides to use it.
@@ -1886,6 +1914,10 @@ a rate or average is never derived. A year-over-year change column ("Change
 from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
 `yoy`; only a mapping with `column_kind` `yoy` reads it, so a growth KPI
 (Alphabet's paid clicks growth) takes it and a margin beside it never does.
+So is a dated span set against the year before ("3 Months Ended September 30,
+2014 vs. 2013", `yoy_period` in [headers.py](filings/parsers/doc_tables/headers.py),
+parser 41): Visa's MD&A volume growth tables by region and product. A bare
+year against another ("2014 vs. 2013") stays a change.
 So is a plain "Percent Change" or "% Chg" column under the same header group
 as exactly two dated columns of one span a year apart, on the later date
 (`_year_over_year` in [cells.py](filings/parsers/doc_tables/cells.py)):
@@ -1897,7 +1929,14 @@ group is one group (S&P Global's first quarters: "2026", "2025", "%
 Change"); a header the filer misaligned ("2009 | Three Months | 2008")
 stays a change, and so does a 10-K's change between three years, after
 them too. "% Increase (Decrease)" is a plain change; its parenthetical is
-no basis. Where
+no basis, and so are "Growth" and "% Change Favorable (Unfavorable)", also
+where the sign's parenthetical sits on a header row of its own (parser
+41): Moody's MD&A segment tables and its releases' revenue tables, whose
+segment and line growth had read as changes with no period. A change that
+names the year it is from ("% Change in NT$ from 2023", TSMC's 20-F MD&A
+from 2015) is the change to the year after it, where the nearest period
+column before it is that year (`_year_before`, parser 41): TSMC's yearly
+revenue growth 2014-2025 had no period. Where
 the columns name fiscal periods instead of dates, a change is read against
 the two columns just before it, when both name the same quarter or fiscal
 year a year apart ("Q4 FY20 | Q4 FY19 | Change | Change | FY20 | FY19 |
@@ -1909,7 +1948,21 @@ change columns between, is the change to the later one, its basis in
 parentheses its own (`_dated_pair_before`): Uber's segment revenue tables
 print "% Change" and "% Change (Constant Currency)" after "Three Months
 Ended September 30, | 2025 | 2026", and S&P Global's releases to 2007
-"% Change" after "Three Months | 2007 | 2006". A line that names a span and its day ("Three
+"% Change" after "Three Months | 2007 | 2006". A growth column after a
+measure, under the same dated header group ("Three Months Ended September
+30, 2026 | GDV (Bil.) | Growth (USD) | Growth (Local) | Purchase Volume
+(Bil.) | Growth (Local)"), with only other growth columns between, is the
+measure's change over the year: kind `yoy`, named after the measure ("... |
+GDV (Bil.) | Growth (Local)"), and a column that names its measure
+("Purchase Trans. Growth") keeps its name (`_growth_of_measures` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 41): Mastercard's
+and Visa's operating performance tables, whose three "Growth (Local)"
+columns had read alike as changes. A header row in the body that repeats an
+earlier header's label, not a scale ("(Thousands)"), starts the table again
+and its rows' paths afresh: Mastercard's 2007 operating performance table
+prints "All MasterCard Credit, Charge and Debit Programs" over each year's
+block, and the second year's regions had read under the first block's last
+section, "MasterCard Debit Programs". A line that names a span and its day ("Three
 Months Ended October 31,") over a block whose header prints bare years
 dates that block, so a table that stacks the quarter over the nine months
 places both (`is_span_line`), and a name printed between the span line
@@ -1927,12 +1980,85 @@ those years (`_spans_from_labels` in
 [cells.py](filings/parsers/doc_tables/cells.py), parser 28): Microsoft's
 fiscal 2004 10-Qs head the MD&A segment table "Three Months Ended Sept. 30
 | 2002 | 2003" under "Revenue" and "Operating Income/(Loss)", whose years
-had no span and were never placed.
+had no span and were never placed. A span's words alone in the label
+cell ("Three months ended,") over header rows that print each column's day
+and year head those columns, and name no table, so the heading above it
+does (`_under_span_words` in [cells.py](filings/parsers/doc_tables/cells.py),
+`is_dated_span`, parser 41): ASML's quarterly summaries, five quarters a
+table from 2004 to 2025, were titled "Three months ended," and none of
+their 19,400 cells was placed. A column of bare decimal fractions (".1",
+".8)") after a column of whole numbers holds the second half of each
+figure, where every figure of the column is such a fraction
+(`_with_decimals_joined` in [html.py](filings/parsers/doc_tables/html.py),
+parser 41): ASML's 2004-2005 summaries set "329" and ".1" apart.
+A table whose title or line right above its header is a span alone
+("Three Months Ended", "Year Ended", over columns headed "April 30, |
+May 1," and "| 2005") gives that span to its dated columns that print
+none (`_title_months`, `_lead_span_months`, parser 41): NVIDIA's 10-Q
+MD&A tables of margins, and ASML's quarterly summaries headed "Three
+months ended,", whose dates had been placed nowhere. A "Y/Y" column
+after fiscal-labelled columns ("Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q |
+Y/Y") that hold exactly one pair of the same quarter a year apart is the
+change to the later one (`_labelled_year_pair`), and "Q/Q" stays a
+change. A corner cell that names the table before a scale ("Non-GAAP
+($ in millions)") names it without the scale, and a single title row
+over the header ("GAAP", "Non-GAAP" over NVIDIA's CFO commentary
+summaries, whose corner holds only the scale) names the table where the
+corner does not (`_corner_name`, parser 41), so a mapping's
+`path_pattern` reads `summary > non-gaap$`.
+A header of a span and a year with no day ("Three Months | 2025") under a
+title that names none takes the one day the document's dated titles end
+on (`document_day` in [cells.py](filings/parsers/doc_tables/cells.py),
+parser 41): S&P Global's releases date the statements "Three and nine
+months ended September 30, 2026 and 2025" and print every reconciliation
+after them that way. A lead-in that ends on the day ("for the periods
+ended June 30:") dates the span headers below it, and one that names a
+span short of a year ("for the six months ended June 30:") its bare
+years too; a lead-in of years leaves bare years the fiscal years they
+name. A title of one span and no day ("(unaudited) Nine Months") takes
+the document's day, a span on a line of its own heads the years under
+it, and a scale in a header segment ("2012 | (in millions)") no longer
+hides its year. Where every dated title of a document names one span
+short of a year (a first quarter's release), two bare years a year apart
+under a title that names no period are that span to the document's day,
+not fiscal years (`document_months`, parser 41): S&P Global's
+first-quarter reconciliations had read as fiscal years. A dated span or a
+span alone in a table's own first rows counts as its title for both,
+though it names no table (`_dating_text`, `_leading_span`): S&P Global's
+first-quarter 2012 cash flow statement prints "Three months ended March
+31, 2012 and 2011" under its bold name, and its 2022 revenue by type
+"Three Months" over the types. A header that
+names a measure or member between the span and the year ("2026 | Diluted
+EPS | Three Months", "Subscription | 2016") stays undated, since a member
+column must not read as the line. Cells extracted before parser 41 lack
+all of this: run `make documents-extract` before the refresh.
 Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
 that block's group: Walmart's comparable sales tables print "With Fuel |
 Without Fuel | Fuel Impact" over the quarter's block and again over the
-year's, whose groups were lost. A table
+year's, whose groups were lost. A table that heads its columns with a
+span alone ("12 Weeks", "24 Weeks", Costco's comparable sales tables since
+2003) takes the latest date the document prints for that span, where that
+is the document's latest date and the table prints no date, year or
+fiscal label in its headers or row labels and one column per span on each
+basis (`dated_spans` in
+[doc_tables/\_\_init\_\_.py](filings/parsers/doc_tables/__init__.py),
+parser 41): a table that lost its years or prints them in its rows has
+two periods under one span, and a retail month's "4 Weeks" stays
+undated. A lone span in the label cell of a one-column table heads the
+column and is no title. A table of rates under a lead-in that ends in a
+colon and says "excluding ..." ("Comparable sales ..., excluding the
+negative impacts from gasoline price deflation and foreign exchange, were
+as follows:") is on that basis: its period columns take the basis in
+their header and the kind `other` (`_on_lead_basis` in
+[cells.py](filings/parsers/doc_tables/cells.py)), unless a row or header
+names a basis of its own (a reconciliation's "Gross profit, excluding
+stock-based compensation", "Total - Non-GAAP"). A mapping reads such a
+column only with `column_kind` `other` and a `column_pattern`
+(`adjusted|w/o|exclud`). A 16- or 17-week column closing the year (a
+12-12-12-16 calendar's) is the fourth quarter, though the parser reads
+it as four months (`resolve` in
+[calendar.py](filings/kpis/stages/calendar.py)). A table
 with no header row takes its period
 from a lead-in that ends in a colon ("... to the three months ended March
 31, 2023:"), and a lead-in that names two years a year apart ("changes in
@@ -1961,7 +2087,29 @@ cell that spans the header rows repeats on a spacer row between them,
 which does not end the header (parser 36): Visa's fiscal 2021 summaries
 print "(in millions ...)" beside "Three Months Ended June 30, 2021 | YoY
 Change" and, a spacer below, beside "GAAP | Non-GAAP", whose columns had
-read as "GAAP" alone. A row of headers in the body, with no label, that
+read as "GAAP" alone. A header block repeated in the body that names
+no period keeps the periods of the header above it, column by column
+(`_with_periods_above` in [cells.py](filings/parsers/doc_tables/cells.py),
+parser 41), and a header row in the middle of a table heads the values it
+reaches as the first header does (`_headers_over_values`): Apple's data
+sheets print "Q3'06 Actual | Q4'05 Actual | Q4'06 Actual" once over the
+segments' units and revenue and repeat only "Units K | Rev $M" over the
+products', whose figures had no period. A row or cell styled
+`visibility:hidden` or `display:none` is left out (`_is_hidden` in
+[html.py](filings/parsers/doc_tables/html.py)). Where the repeated
+header starts a table of its own under the same title, with no period,
+only columns of the table before and no word its header lacks, no date,
+and two periods or more above it, its columns take the table before's
+periods, a dated change's period too (`with_periods_of` in
+[doc_tables/\_\_init\_\_.py](filings/parsers/doc_tables/__init__.py),
+parser 41). A change column whose header spells out year over
+year ("Year/Year Change", "Year-over-Year") is the change to the later
+period of the table's one pair of periods a year apart
+(`_named_year_over_year`, parser 41): Apple's data sheets set it beside a
+quarter, its quarter before and its quarter a year before. "Y/Y" and
+"YoY" stay a plain change, since tables print them where the dating was
+not measured. Cells extracted before parser 41 read none of these: run
+`make documents-extract` before the refresh. A row of headers in the body, with no label, that
 shares a heading with the header's last row renames that row for the rows
 below it (`_renames`): Palantir's financial summaries span "Third
 Quarter | Amount" over two columns and print "Amount | Margin" above
@@ -2004,7 +2152,12 @@ reaches: in a header row of several headers, a cell that starts right of
 every row label and runs past the start of the values heads that column
 (`_headers_over_values`). TSMC's 2005-2006 releases span "2Q06" and
 "Amount*" over a spacer and the quarter's figures, which had no period
-and left each quarter to the management report filed a day later. A
+and left each quarter to the management report filed a day later. Such a
+header that prints a year is placed too, where it read as a figure left
+of the values and was dropped (parser 41): Moody's MD&A staffing tables
+span "2010" over a spacer and the current year's figures, which had no
+year. A percent sign over a change column right of the years ("2022 |
+2021 | %") is no percentage of the year before it (parser 41). A
 bold table of one column of heading lines and no figure (TSMC's statements
 print their name, period and scale in a box above the table) reads as
 those lines printed above the next table (`_box_lines`); a box of plain
@@ -2060,6 +2213,25 @@ until the heading closes (`_QUALIFIER` in
 2010-2011 10-Qs print "Year-over-year percentage growth:" over that row
 over "International" and "Consolidated", and their growth excluding FX
 had read as reported.
+A table of blocks, one per segment, prints the same lines under each
+heading at its own indent: SoFi's "Segment Financials" print "Lending",
+its "Total noninterest income", an indented "Total net revenue",
+"Adjusted net revenue" and "Contribution profit", then "Technology
+Platform" and the same lines. There a "Total" row, or a line back at the
+indent after the indented subtotal, is the block's own line and does not
+close its heading (`_labels_repeated_under_siblings` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 41). Sections at
+one indent are blocks where they print three or more of the same lines,
+subtotals included, compared without case or a trailing parenthetical
+("Total noninterest income (loss)"), and only the lines another block
+prints stay under the heading. A "Total" under "Revenue" and again under
+"Expenses" still closes each (Moody's releases). SoFi's segment revenue
+of 2019-2021 had read as the company's, 887 prints at odds with the
+statements; Netflix's 2014-2018 letter summaries now give each region's
+net additions, and Microsoft's and Uber's segment blocks keep their
+heading over every segment's operating income and bookings. Cells
+extracted before parser 41 read the old paths: run `make documents-extract`
+before the refresh.
 
 A statement that runs over a page break is two tables, and the second has
 no header rows. It takes the first one's column headers and periods where
@@ -2162,7 +2334,19 @@ operating expenses 34.7", "Net income 6.9%"; `_common_size` in
 had read as an amount, a bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
-or "(in billions)" scale a table. Outlook tables whose title names no
+or "(in billions)" scale a table. A capital M, B or K in a cell of its
+own right after a figure is that figure's scale (parser 41, `_SCALE_LETTER`
+in [html.py](filings/parsers/doc_tables/html.py)): AMD's 2009-2014
+summaries print "$ | 969 | M" and "(50 | )M", which had read as 969
+dollars; a small letter stays a footnote (Mastercard's "48 | b"), and a
+letter after no figure stays text. A row whose label names an amount and
+then a per-share figure ("Non-GAAP net income / earnings per share", AMD's
+reconciliations) and that prints exactly two figures under every header
+("$1,504 | $0.92") reads the first of each pair as the amount, under the
+label's first half, and the second under the row's label, where both had
+read as per share (`_amount_columns` in
+[cells.py](filings/parsers/doc_tables/cells.py)).
+Outlook tables whose title names no
 period, or whose columns are the current and the last issue (Moody's
 "Current guidance"), stay with the model.
 
@@ -2209,6 +2393,16 @@ A growth rate's basis is read in the number's own words, from the figure
 before it to the clause that names a measure after it: "revenue growth of
 12% (or 11% F/X neutral)" is 12 reported and 11 organic, "14%, as reported
 and on a currency-neutral basis" is both, and "3% sequentially" is neither.
+A change "from the first quarter" is sequential, unless the quarter named
+with its year is the figure's own quarter: AMD's 2004-2009 releases print
+"First quarter sales increased by 73 percent from the first quarter of 2003
+and increased by three percent from the fourth quarter of 2003", whose 73
+was dropped as sequential (`_is_sequential` in
+[clauses.py](filings/kpis/clauses.py)). The same holds "compared to",
+"versus" or "a year ago" after the quarter, and a figure followed by
+"compared to net revenue of $918 million in the first quarter of 2007"
+is a change from that quarter: sequential where it is another quarter,
+the year's where it is the figure's own (`_THEN_QUARTER`).
 Adding a global KPI changes every prompt and asks every golden document
 again; label it in the golden documents first, from the documents alone.
 So does editing any KPI's label or description, which every prompt's
@@ -2244,7 +2438,8 @@ the nearest $0.1 billion from 2020 and nothing from 2025; Tesla's,
 Netflix's and Palantir's segments gain the same way. Bookkeeping members (corporate,
 eliminations, the whole of the segments as Alphabet's 2011-2013
 "Operating Segments", a reconciling line as S&P Global's "Equity in income
-of unconsolidated subsidiaries") are left out by the segment vocabulary's rule (`is_segment` in
+of unconsolidated subsidiaries", and "Other" or "All other", though
+"Other International" is a region) are left out by the segment vocabulary's rule (`is_segment` in
 [segments.py](filings/kpis/segments.py)), and a bound margin is the
 segment's line over its own revenue. A table's or the model's print of a
 segment ranks after it and fills only the periods the statements lack:
@@ -2474,6 +2669,16 @@ paragraph label or parent bullet (`segment_unnamed` in
 it, or the heading over the sentence must where the subject names no
 other and does not call itself global, total or consolidated, and the
 company-series checks (`off_anchor`, the table drops) do not apply to it.
+The model also files a segment's figure on the company: "Computing and
+Graphics segment revenue decreased 29 percent sequentially and 54 percent
+from Q2 2014", which the part check drops as the company's. Where the
+sentence and the part it names name one listed segment (a name inside a
+longer listed one, "Client" of "Client and Gaming", is the longer one's),
+the figure moves to that segment and is checked again there, unless the
+model filed it there too (`on_named_segment` in
+[proposals.py](filings/kpis/proposals.py)). A segment's own line may call
+it a segment ("... segment revenue"), which no longer makes it a part
+(`part_of_segment`).
 A call names a segment once and goes on without it ("This is the third
 consecutive year Sam's Club has been recognized. ... Membership income by
 itself grew 10.9 percent"), so a segment named in the 1,200 characters
@@ -2544,8 +2749,13 @@ shares a word with the KPI's label is the KPI's own (Microsoft's search
 and news advertising ex-TAC growth), and so are words the KPI's own
 pattern matches right before its mention: "Walmart Connect advertising
 sales grew 26%" is one mention of advertising, not a "Connect" part
-(`_joined` in [clauses.py](filings/kpis/clauses.py)). A heading or
-paragraph label over the sentence is read without the KPI's own mentions,
+(`_joined` in [clauses.py](filings/kpis/clauses.py)). A mention of two
+words or more in sentence case ("Net dollar retention was 108%") opens its
+sentence, so the capitalized word before it is no qualifier: a deck's
+slide text runs its column headers into the sentence ("Long-Term RPO
+Total RPO Net dollar retention", `_SENTENCE_CASE`), and Palantir's
+appendix figures for Q3 2023 to Q2 2026 had been dropped as a part. A
+heading or paragraph label over the sentence is read without the KPI's own mentions,
 where a mention is made of the label's or the company's words or of words
 the pattern matches alone: Meta's 10-Qs label the paragraph "ARPP" over
 its worldwide ARPP, which is no part, while "Walmart U.S. comparable

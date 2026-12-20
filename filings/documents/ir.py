@@ -208,15 +208,17 @@ _MONTH_DAY_YEAR = re.compile(
 _EDGAR_FILER = re.compile(r"sec\.gov/Archives/edgar/data/(\d+)/", re.I)
 
 
-_CACHE_FOLDER = re.compile(r"/_assets/_[0-9a-f]{16,}/", re.I)
+#: A path folder named by an underscore and a hash.
+_CACHE_FOLDER = re.compile(r"/_[0-9a-f]{16,}(?=/)", re.I)
 
 
 def stored_url(url: str) -> str:
     """The URL with a site's cache-busting folder left out: Walmart's IR
     site moved every file from ``/_assets/_ad811fbe.../`` to
-    ``/_assets/_...182b0216433ae2d92f/`` in December 2026, the same bytes
-    under a new folder, and each is one document still."""
-    return _CACHE_FOLDER.sub("/_assets/", url)
+    ``/_assets/_...182b0216433ae2d92f/`` in December 2026, and AMD's CDN
+    from ``cloudfront.net/_260b459d.../amd/`` to ``.../_242e3bd4.../amd/``,
+    the same bytes under a new folder, and each is one document still."""
+    return _CACHE_FOLDER.sub("", url)
 
 
 def edgar_filer(url: str) -> Optional[int]:
@@ -298,14 +300,17 @@ _HREF = re.compile(
 _TAG = re.compile(r"<[^>]+>")
 #: A fiscal period as a URL or link text prints it, with the groups that
 #: hold its year and quarter: "FY27 Q3", "Q3 FY2027", "Q3 2025", "2Q26",
-#: "2002/Q1", "02Q1".
+#: "2002/Q1", "02Q1", and a year cut with an apostrophe ("Q4 & FY'20").
 _PERIOD = (
-    (re.compile(r"\bFY\s?(\d{4}|\d{2})\W{0,3}Q([1-4])\b", re.I), 1, 2),
-    (re.compile(r"\bQ([1-4])\W{0,3}(?:FY\s?)?(\d{4}|\d{2})\b", re.I), 2, 1),
+    (re.compile(r"\bFY\s?'?(\d{4}|\d{2})\W{0,3}Q([1-4])\b", re.I), 1, 2),
+    (re.compile(r"\bQ([1-4])\W{0,3}(?:FY\s?'?)?(\d{4}|\d{2})\b", re.I), 2, 1),
     (re.compile(r"(?<!\d)([1-4])Q(\d{4}|\d{2})(?!\d)", re.I), 2, 1),
     (re.compile(r"\b((?:19|20)\d{2})\W{1,3}Q([1-4])\b", re.I), 1, 2),
     (re.compile(r"(?<![A-Za-z0-9])(\d{2})Q([1-4])(?![A-Za-z0-9])", re.I), 1, 2),
 )
+#: A fiscal year named alone, with no quarter: "FY 2021 Business Update",
+#: "Q4 & FY'20 ..." aside. A year's report comes out with its fourth quarter.
+_FISCAL_YEAR = re.compile(r"\bFY\W{0,3}((?:19|20)\d{2}|\d{2})\b", re.I)
 
 
 def _year(text: str) -> int:
@@ -319,6 +324,9 @@ def link_period(text: str) -> tuple[Optional[int], Optional[int]]:
         m = pattern.search(words)
         if m:
             return _year(m.group(year)), int(m.group(quarter))
+    m = _FISCAL_YEAR.search(words)
+    if m:
+        return _year(m.group(1)), 4
     return None, None
 
 
@@ -341,7 +349,9 @@ def page_links(source: IrSource, page: str) -> list[IrDocument]:
     found: list[tuple[str, str, Optional[int], Optional[int]]] = []
     seen = set()
     for href, inner in _HREF.findall(page):
-        url = urljoin(source.base_url, href.strip())
+        # A file name with spaces ("/files/Palantir Q3 2023 Business Update.pdf")
+        # is stored as the URL a browser requests.
+        url = urljoin(source.base_url, href.strip()).replace(" ", "%20")
         if url in seen or (pattern and not pattern.search(url)):
             continue
         if content_type(url) not in ("pdf", "xlsx", "html"):

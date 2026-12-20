@@ -117,6 +117,14 @@ _WEEKS = {
     52: 12,
     53: 12,
 }
+
+
+def months_of_weeks(weeks: int) -> Optional[int]:
+    """The months a span of whole weeks stands for (24 weeks are a half
+    year), or None for a count no calendar uses."""
+    return _WEEKS.get(weeks)
+
+
 _YEAR_SPAN = re.compile(
     r"\b(?:fiscal\s+)?years?\s+(?:ended|ending)\b|\bfull[\s-]+year\b|\bfiscal\s+year\b"
     r"|\btrailing\s+twelve\b|\bttm\b|\bltm\b|\bannual\b",
@@ -231,6 +239,42 @@ def months_of(header: str) -> Optional[int]:
         # "Two Fiscal Quarters Ended" (Broadcom's half year) is six months.
         return 3 * _QUARTER_COUNT.get((match.group("n") or "one").lower(), 1)
     return None
+
+
+def span_key(header: str) -> Optional[str]:
+    """The span a header prints, exactly: "16 weeks" for "16 Weeks Ended" or
+    "Sixteen Weeks", "3 months" for "Three Months Ended"; None for none.
+
+    Weeks are kept as counted, not as months: a 26-week retail period is not
+    the 24-week half year printed beside it."""
+    match = _MONTHS_SPAN.search(header)
+    if match:
+        n = match.group("n").lower()
+        return f"{_WORD_MONTHS.get(n) or int(n)} months"
+    match = _WEEKS_SPAN.search(header)
+    if match:
+        return f"{_week_count(match.group('n'))} weeks"
+    return None
+
+
+def names_year(header: str) -> bool:
+    """A header that prints a year, alone or in a date."""
+    return bool(_YEAR.search(header))
+
+
+#: A span printed alone, perhaps with "Ended": "12 Weeks", "Sixteen Weeks
+#: Ended", "Three Months Ended".
+_ENDED = re.compile(r"(?:\s+ended)?", re.I)
+
+
+def is_span_alone(text: str) -> bool:
+    """A label that is a span and nothing else ("12 Weeks", "52 Weeks")."""
+    text = text.strip()
+    for span in (_WEEKS_SPAN, _MONTHS_SPAN):
+        match = span.match(text)
+        if match and _ENDED.fullmatch(text, match.end()):
+            return True
+    return False
 
 
 def period_end_of(header: str) -> Optional[date]:
@@ -348,6 +392,13 @@ def read_period(header: str) -> Period:
 
 _YEAR_OVER_YEAR = re.compile(r"\byoy\b|\by/y\b|\byear[\s-]+over[\s-]+year\b", re.I)
 _FROM_TO = re.compile(r"\bfrom\s+(?P<a>.+?)\s+to\s+(?P<b>.+?)\s*(?:\(|\||$)", re.I)
+#: A dated span compared with the same span a year before: "3 Months Ended
+#: September 30, 2014 vs. 2013", "Twelve Months Ended June 30, 2022 vs 2021".
+_SPAN_VS_YEAR = re.compile(
+    r"(?:^|\|)(?P<a>[^|]*\b(?P<end>(?:19|20)\d\d))\s+(?:vs\.?|versus)\s+"
+    r"(?P<prior>(?:19|20)\d\d)(?!\d)",
+    re.I,
+)
 
 
 def yoy_period(header: str) -> Optional[Period]:
@@ -355,8 +406,16 @@ def yoy_period(header: str) -> Optional[Period]:
 
     "Change from Q4 2014 to Q4 2015 (YoY)" is the change over the year to Q4
     2015. The two ends must be the same quarter a year apart, or dates a
-    year apart, so a sequential change never passes for one.
+    year apart, so a sequential change never passes for one. A span and its
+    date set against the year before ("3 Months Ended September 30, 2014 vs.
+    2013") is the change over the year to that span; a bare year against
+    another ("2014 vs. 2013") names no span and is left alone.
     """
+    vs = _SPAN_VS_YEAR.search(header)
+    if vs and int(vs.group("end")) - int(vs.group("prior")) == 1:
+        period = read_period(vs.group("a"))
+        if period.period_end is not None and period.months is not None:
+            return period
     if not _YEAR_OVER_YEAR.search(header):
         return None
     match = _FROM_TO.search(header)
