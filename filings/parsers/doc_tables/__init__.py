@@ -12,7 +12,7 @@ parser is a pure function of the document's bytes, so its output can be
 rebuilt from the blob store at any time.
 
 Front ends build a :class:`Grid` (a table as rows of cell strings, spans
-expanded) from HTML, a workbook or a plain-text exhibit; :func:`grid_cells`
+expanded) from HTML, a workbook, a plain-text exhibit or a PDF; :func:`grid_cells`
 reads one grid.
 """
 
@@ -129,6 +129,13 @@ def xlsx_grids(data: bytes) -> list[Grid]:
 def text_grids(data: str | bytes) -> list[Grid]:
     """Every space-aligned table of a plain-text exhibit as a grid."""
     from .text import text_grids as _impl
+
+    return _impl(data)
+
+
+def pdf_grids(data: bytes) -> list[Grid]:
+    """Every table of a PDF's pages as a grid."""
+    from .pdf import pdf_grids as _impl
 
     return _impl(data)
 
@@ -302,7 +309,7 @@ def with_periods_of(
 
 
 def document_grids(data: bytes, content_type: str) -> list[Grid]:
-    """Every table of a document: ``html``, ``xlsx`` or ``text``; in HTML
+    """Every table of a document: ``html``, ``xlsx``, ``text`` or ``pdf``; in HTML
     whose own tables give no figures, the tables of its slides' hidden text.
 
     A ``text`` exhibit with ``<table>`` markup is read as HTML; one without
@@ -310,6 +317,8 @@ def document_grids(data: bytes, content_type: str) -> list[Grid]:
     """
     if content_type == "xlsx":
         return xlsx_grids(data)
+    if content_type == "pdf":
+        return pdf_grids(data)
     if content_type == "text" and b"<table" not in data.lower():
         return text_grids(data)
     grids = html_grids(data)

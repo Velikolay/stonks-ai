@@ -126,9 +126,19 @@ _TRAILING = re.compile(
 
 
 def matching_mappings(
-    mappings: list[dict], row_label: str, path: str, document_type: str
+    mappings: list[dict],
+    row_label: str,
+    path: str,
+    document_type: str,
+    pdf: bool = False,
 ) -> list[dict]:
     """Every mapping a cell's row matches, in precedence order.
+
+    A PDF's table (a data supplement an IR site posts) is read only by a
+    mapping that names its document type: its glyphs are placed by where
+    they sit, and most such tables repeat an exhibit EDGAR holds as HTML,
+    so a company opts in where the PDF is the only copy (Visa's
+    operational performance data from fiscal 2018).
 
     A row of trailing twelve months is read only by a mapping whose own
     pattern names them (Amazon's free cash flow "-- TTM"): under a quarter's
@@ -146,6 +156,8 @@ def matching_mappings(
         if m["path_pattern"] and not _compile(m["path_pattern"]).search(path):
             continue
         if m["document_type"] and m["document_type"] != document_type:
+            continue
+        if pdf and not m["document_type"]:
             continue
         found.append(m)
     return found
@@ -250,6 +262,7 @@ def table_rows(
             pl.coalesce("_filed_year", "fiscal_year").alias("_doc_year"),
             pl.coalesce("_filed_quarter", "fiscal_quarter").alias("_doc_quarter"),
             pl.col("form_type").alias("_doc_form"),
+            (pl.col("content_type") == "pdf").fill_null(False).alias("_pdf"),
         )
     )
     # An ``other`` column (a basis or adjustment its header names:
@@ -283,13 +296,15 @@ def table_rows(
         return pl.DataFrame()
     mappings = _mappings(data, set(defs["kpi"]))
     keys = facts.select(
-        "row_label", "row_path", "table_title", "document_type"
+        "row_label", "row_path", "table_title", "document_type", "_pdf"
     ).unique()
     matched = []
-    for label, path, title, doc_type in keys.iter_rows():
-        found = matching_mappings(mappings, label, f"{path} > {title}", doc_type)
+    for label, path, title, doc_type, pdf in keys.iter_rows():
+        found = matching_mappings(
+            mappings, label, f"{path} > {title}", doc_type, bool(pdf)
+        )
         for rank, m in enumerate(found):
-            matched.append((label, path, title, doc_type, m["id"], rank))
+            matched.append((label, path, title, doc_type, pdf, m["id"], rank))
     if not matched:
         return pl.DataFrame()
     key_map = pl.DataFrame(
@@ -299,6 +314,7 @@ def table_rows(
             "row_path": pl.String,
             "table_title": pl.String,
             "document_type": pl.String,
+            "_pdf": pl.Boolean,
             "mapping_id": pl.Int32,
             "_rank": pl.Int32,
         },
@@ -336,7 +352,7 @@ def table_rows(
     by_id = on_statement_names(by_id, statement_names(data))
     candidates = facts.join(
         key_map,
-        on=["row_label", "row_path", "table_title", "document_type"],
+        on=["row_label", "row_path", "table_title", "document_type", "_pdf"],
         how="inner",
         nulls_equal=True,
     ).join(by_id, on="mapping_id", how="inner")

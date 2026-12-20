@@ -41,6 +41,7 @@ dependencies = [
     "psycopg2-binary==2.9.11",
     "edgartools==6.6.0",
     "pypdf==6.6.0",
+    "pdfminer.six==20260107",
     "requests==2.31.0",
 ]
 

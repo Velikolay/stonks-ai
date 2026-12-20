@@ -2848,3 +2848,29 @@ def test_a_sixteen_week_fourth_quarter_is_the_quarter():
         4,
         date(2025, 10, 26),
     )
+
+
+def test_a_pdf_table_is_read_only_by_a_mapping_that_names_its_document_type():
+    """A supplement's PDF tables mostly repeat an exhibit EDGAR holds as
+    HTML; a company opts in where the PDF is the only copy (Visa's
+    operational performance data from fiscal 2018)."""
+    rows = [
+        {
+            "id": 1,
+            "kpi": "cards",
+            "row_pattern": "visa inc\\.?",
+            "path_pattern": None,
+            "document_type": None,
+        },
+        {
+            "id": 2,
+            "kpi": "cards",
+            "row_pattern": "visa inc\\.?",
+            "path_pattern": None,
+            "document_type": "supplement",
+        },
+    ]
+    found = normalized.matching_mappings(rows, "Visa Inc.", "", "supplement", True)
+    assert [m["id"] for m in found] == [2]
+    found = normalized.matching_mappings(rows, "Visa Inc.", "", "supplement")
+    assert [m["id"] for m in found] == [1, 2]

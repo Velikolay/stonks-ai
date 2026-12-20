@@ -49,6 +49,13 @@ _VALUE = re.compile(
     re.I,
 )
 _YEAR = re.compile(r"^(?:19|20)\d\d$")
+
+
+def is_printed_value(word: str) -> bool:
+    """One printed number: "$1,754.1", "(9.0)", "41.3%", "-", "n/a"."""
+    return bool(_VALUE.match(word))
+
+
 _SEPARATOR = re.compile(r"^[\s\-=_*]+$")
 #: A run of words with single spaces: a gap of two or more ends it.
 _PIECE = re.compile(r"\S+(?: \S+)*")

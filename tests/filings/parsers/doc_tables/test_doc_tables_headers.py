@@ -170,3 +170,38 @@ def test_year_over_year_columns(header, label, end):
 def test_other_changes_are_not_year_over_year(header):
     assert yoy_period(header) is None
     assert column_kind(header, read_period(header)) == "change"
+
+
+@pytest.mark.parametrize(
+    "header, end, months",
+    [
+        (
+            "International | 3 Months Ended September 30, 2014 vs. 2013 | Constant",
+            date(2014, 9, 30),
+            3,
+        ),
+        (
+            "Visa Inc. | Twelve Months Ended June 30, 2022 vs 2021(1),(2) | Nominal",
+            date(2022, 6, 30),
+            12,
+        ),
+    ],
+)
+def test_a_dated_span_against_the_year_before_is_year_over_year(header, end, months):
+    period = yoy_period(header)
+    assert period is not None
+    assert (period.period_end, period.months) == (end, months)
+    assert column_kind(header, period) == "yoy"
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "2014 vs. 2013",
+        "3 Months Ended September 30, 2014 vs. 2012",
+        "Q3'26 vs. Q3'25",
+    ],
+)
+def test_a_bare_year_or_a_span_two_years_apart_is_no_year_over_year(header):
+    assert yoy_period(header) is None
+    assert column_kind(header, read_period(header)) == "change"

@@ -53,6 +53,9 @@ until fixed.
 | A segment table's later columns placed a year early (Moody's Q1-Q3 2026 "Financial Information by Segment": the 2026 Consolidated and Eliminations columns read as 2025, the 2025 MIS, Eliminations and Consolidated columns get no period) | The filer's year cells span two of each year's four segment columns, so the HTML itself puts the later columns under the next year | Open (parser): a sub-header sequence that repeats once per year above it. The first print of each 2025 figure is the 2025 release's, so the KPI values hold; `17` lists the 2026 copies as prints that disagree and `19` as unread segment margins |
 | A segment's GAAP operating income and margin stop at Q3 2021 while the company goes on | Moody's tables and MD&A print only Adjusted Operating Income by segment from 2022 | Not printed: dismissed gap issue |
 
+| A PDF supplement's tables yield no cells, or a mapping reads them for another company | PDFs were prose only; a PDF's cells now reach only mappings that name the document type | Parser: [pdf.py](../../../../filings/parsers/doc_tables/pdf.py) reads `supplement` PDFs (Visa's operational performance data, fiscal 2006-2026, mappings 1100383-1100410). Write the mapping with `document_type` `supplement`; measure the cells against the same day's EDGAR tables (Visa 98.6% equal by label and period) before trusting a new filer's layout |
+| Growth columns headed "3 Months Ended September 30, 2014 vs. 2013 \| Constant" read as `change`, so no mapping reads them | A span against the year before named no `yoy` period before parser 39 | Fixed in `yoy_period` (headers.py): Visa's MD&A constant-dollar growth by International and product, mappings 1100411-1100415 (three-month columns only: the six-, nine- and twelve-month columns end a quarter before Visa's fiscal periods) |
+
 ## Mappings that read the wrong row
 
 | What shows | Cause | Fix |
@@ -109,6 +112,9 @@ until fixed.
 | EUV systems "recognized" missing where the deck prints shipped and recognized in one bullet | The model reads the first count, which is shipped (rejected as other basis) | Manual facts from the same bullet (2000001-2000003) |
 | Units inside net bookings or backlog ("including 23 EUV systems") filed as systems sold | The model reads any EUV unit count as the sold KPI | Reject as another kpi (issue 358) |
 | Bookings and backlog missing 2011 Q2 to 2013 Q3 | The releases print them "excluding EUV", which the definitions exclude | Open owner question (issue 72): a twin key, or leave the gap |
+
+| Dividends per share where a filer tags only year-to-date contexts (Visa fiscal 2010-2017, 2021) | The MD&A's "On <date>, our board of directors declared a ... dividend ... of $X per share" | Manual facts by pattern, each placed in the quarter of its declaration date (Visa 1100001-1100037); check every one against the tagged quarters it overlaps |
+| Headcount at the fiscal year end | A 10-K's Item 1, which the stored MD&A leaves out | Manual facts from the 10-K (Visa 1100038-1100053); a call's floor ("more than 31,000") is then rejected as `not a fact` |
 
 ## Wrong proposals found in review
 
