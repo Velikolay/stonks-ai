@@ -225,3 +225,24 @@ Not every row is a defect. Walmart stated company eCommerce growth not at
 all in FY2018-FY2023, only its segments'. It guides the full-year tax rate
 only from FY2023, and has guided adjusted EPS only since FY2020. Each of
 these is a dismissed `gap` issue, so the next run does not search again.
+
+## Data sheets and MD&A (Apple, 2026-12)
+
+Apple's unit and segment series lived in documents the earlier runs never
+mapped or the parser misread. The first `19` showed units ending at fiscal
+2013-2014 and growth with holes; most of it was here.
+
+| What `19` showed | Cause | Fix |
+| --- | --- | --- |
+| iPhone, iPad, iPod and Mac units with no table series (issue 46) | The quarterly data sheets (document type `supplement`) print units in thousands under `Units K`, and were not mapped | Mappings by row with `column_pattern` `\bunits\b`, scale 1000 |
+| Product units under the data sheet's second header with no period | The sheet prints its quarters once, over the segments, and repeats only "Units K \| Rev $M" over the products, sometimes as a table of its own | Parser 37, 38 and 40: a repeated header keeps the periods above it |
+| Data sheet growth with no period | "Year/Year Change" beside a quarter, its quarter before and its quarter a year before | Parser 39: a spelled-out year-over-year change is dated by the table's one pair a year apart |
+| Capital expenditures from fiscal 2013 only | The tagged facts carry purchases of property and equipment only from then; the releases' cash flow statements print it from fiscal 2007 | Mapping on the release row |
+| Operating cash flow from fiscal 2009 only | No table mapping for a statement-bound KPI before the first XBRL filing | Mapping on the release row, `to_period` the first XBRL quarter |
+| Employees as floors only | The 10-K's Item 1 prints the year-end count in prose the model did not read as a fact | Manual facts, one per 10-K |
+| MD&A tax rates, segment growth, Retail operating income, capex and gross margin guidance never proposed | The default `kpi-propose` types leave out `mdna` | A run with `--types mdna` ($0.04). Reject restated comparatives (10-K/A of January 2010) where the as-filed print exists, accrual capex ("capital expenditures were ..., consisting of"), and the 10-Q's repeat of the release's guidance |
+
+Not defects: quarter-end employees, Q4 tax rates and Q4 dividends are never
+printed; non-GAAP exists only in FY2005-FY2006 and Q4 FY2008-Q4 FY2009;
+Apple stopped EPS guidance after October 2012 and unit reporting after
+FY2018. Each is a dismissed `gap` issue (386-402).
