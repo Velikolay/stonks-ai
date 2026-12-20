@@ -284,6 +284,10 @@ def test_a_document_with_no_candidate_sentence_costs_nothing():
 def test_source_links_scroll_to_the_quoted_row():
     link = source_link("https://sec.gov/x.htm", "Free cash flow (1) | Q3'25 | 2,661")
     assert link == "https://sec.gov/x.htm#:~:text=Free%20cash%20flow%20%281%29"
+    # A section stored under its filing's URL with a fragment of its own.
+    assert source_link("https://sec.gov/k.htm#employees", "We had 5 employees.") == (
+        "https://sec.gov/k.htm#employees:~:text=We%20had%205%20employees."
+    )
     # A calculated value names its components' URLs; a tagged fact links to
     # its filing's index, which prints no such text.
     assert (

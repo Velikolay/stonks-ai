@@ -70,7 +70,19 @@ PROSE_TYPES = (
     "release",
     "deck",
     "report",
+    "employees",
 )
+
+#: Document types asked about some KPIs only: an annual report's headcount
+#: section (:mod:`filings.documents.employees`) states the headcount and
+#: little else a KPI could take.
+TYPE_KPIS = {"employees": frozenset({"employees"})}
+
+
+def own_specs(specs: list[llm.KpiSpec], document_type: str) -> list[llm.KpiSpec]:
+    """The KPIs a document of this type is asked about (``TYPE_KPIS``)."""
+    scope = TYPE_KPIS.get(document_type)
+    return specs if scope is None else [s for s in specs if s.kpi in scope]
 
 
 async def table_values(
@@ -356,6 +368,7 @@ async def run(args: argparse.Namespace) -> int:
                 args.since,
                 args.until,
             )
+            documents = [d for d in documents if own_specs(specs, d["document_type"])]
             gate = asyncio.Semaphore(jobs)
 
             async def propose_for(
@@ -378,7 +391,7 @@ async def run(args: argparse.Namespace) -> int:
                         candidates,
                         ask,
                         name,
-                        specs,
+                        own_specs(specs, doc["document_type"]),
                         doc["published_date"],
                         full_text,
                         calendar,

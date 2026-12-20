@@ -5,7 +5,7 @@ Usage:
     python -m filings.scripts.documents extract --companies 6,7,8 [--force]
 
 ``ingest`` stores each earnings exhibit (``edgar``), each 10-Q and 10-K's MD&A
-section (``mdna``), each filing's tagged facts outside the statements
+section and each 10-K and 20-F's headcount section (``mdna``), each filing's tagged facts outside the statements
 (``xbrl``) and each IR document (``ir``) once: bytes in the blob store, a row
 in ``source_documents``. A document already stored is
 skipped before anything is downloaded, so re-running is cheap and picks up
@@ -33,7 +33,15 @@ from dotenv import load_dotenv
 
 from filings.core import db
 from filings.core.schemas import DOCUMENT_CELLS
-from filings.documents import edgar, ir, mdna, split_mentions, xbrl_facts, xbrl_instance
+from filings.documents import (
+    edgar,
+    employees,
+    ir,
+    mdna,
+    split_mentions,
+    xbrl_facts,
+    xbrl_instance,
+)
 from filings.documents.extract import TABLE_PDFS, TABULAR, cell_rows
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text, is_image_only
@@ -173,12 +181,14 @@ async def ingest_edgar(
     return stored
 
 
-#: What a remembered rejection was read by: the 6-K results check, and the
-#: MD&A section rule on a filing older than the first XBRL one. Each list is
-#: per version of its rule, so a rule that could read more reads them again.
+#: What a remembered rejection was read by: the 6-K results check, the
+#: MD&A section rule on a filing older than the first XBRL one, and the
+#: headcount section rule on any 10-K or 20-F. Each list is per version of
+#: its rule, so a rule that could read more reads them again.
 _REJECTION_RULES = {
     "6k": lambda: edgar.RESULTS_TEXT_VERSION,
     "mdna": lambda: mdna.SECTION_VERSION,
+    "employees": lambda: employees.SECTION_VERSION,
 }
 
 
@@ -189,7 +199,8 @@ def _rejected_path(store: BlobStore, company_id: int, kind: str) -> Path:
 
 def _rejected(store: BlobStore, company_id: int, kind: str) -> set[str]:
     """Accessions read and rejected by ``kind``'s rule: 6-Ks whose text is no
-    results document, filings before XBRL with no MD&A section found."""
+    results document, filings before XBRL with no MD&A section found, annual
+    reports with no headcount section found."""
     path = _rejected_path(store, company_id, kind)
     if not path.exists():
         return set()
@@ -254,8 +265,10 @@ async def _stored_references(
 
 async def ingest_mdna(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
-) -> int:
-    """The MD&A section of each 10-Q, 10-K and 20-F not stored yet.
+) -> dict[str, int]:
+    """The MD&A section of each 10-Q, 10-K and 20-F not stored yet, and the
+    headcount section of each 10-K and 20-F (:mod:`filings.documents.employees`),
+    from the same download; the count stored of each.
 
     A 10-K whose Item 7 only refers to its Exhibit 13 has the exhibit's MD&A
     stored instead, and such a reference stored before is replaced by it.
@@ -273,6 +286,8 @@ async def ingest_mdna(
     )
     calendar = await _calendar(conn, company_id)
     skip = (known - set(references)) | _rejected(store, company_id, "mdna")
+    staffed = await _stored_accessions(conn, company_id, employees.DOCUMENT_TYPE)
+    staffed |= _rejected(store, company_id, "employees")
     # The whole listing, stored filings included: a 10-Q before XBRL is
     # checked against the next annual report it lists.
     everything = await asyncio.to_thread(lambda: list(mdna.discover(ciks, set())))
@@ -281,16 +296,29 @@ async def ingest_mdna(
         for d in everything
         if d.form.startswith("10-K") and not d.form.endswith("/A") and d.report_date
     )
-    listed = [d for d in everything if d.accession not in skip]
-    stored = 0
-    for doc in listed:
+    stored = {"mdna": 0, employees.DOCUMENT_TYPE: 0}
+    for doc in everything:
         filing = own.get(doc.accession)
-        period = (
-            (filing["fiscal_year"], filing["fiscal_quarter"])
-            if filing is not None
-            else _before_xbrl(doc, first_filed, calendar, annual_ends)
+        if filing is not None:
+            period: Optional[tuple[int, int]] = (
+                filing["fiscal_year"],
+                filing["fiscal_quarter"],
+            )
+            annual_period = period
+        else:
+            period = _before_xbrl(doc, first_filed, calendar, annual_ends)
+            # A 20-F before XBRL states its headcount too; its MD&A is
+            # left out, as before.
+            annual_period = _before_xbrl(
+                doc, first_filed, calendar, annual_ends, forms=employees.FORMS
+            )
+        wants_mdna = doc.accession not in skip and period is not None
+        wants_staff = (
+            doc.form.split("/")[0] in employees.FORMS
+            and doc.accession not in staffed
+            and annual_period is not None
         )
-        if period is None:
+        if not (wants_mdna or wants_staff):
             continue
         url = doc.url
         try:
@@ -298,6 +326,13 @@ async def ingest_mdna(
         except Exception:  # noqa: BLE001 - one document failing must not stop the run
             logger.warning("Download of %s failed", url, exc_info=True)
             continue
+        if wants_staff:
+            stored[employees.DOCUMENT_TYPE] += await _store_employees(
+                conn, store, company_id, doc, data, cast(tuple[int, int], annual_period)
+            )
+        if not wants_mdna:
+            continue
+        assert period is not None
         section = await asyncio.to_thread(mdna.section_html, data, doc.form)
         if section is not None and mdna.by_reference(section):
             exhibit = None
@@ -333,7 +368,7 @@ async def ingest_mdna(
                 "DELETE FROM docs.source_documents WHERE id = $1",
                 references[doc.accession],
             )
-        stored += await _insert_document(
+        stored["mdna"] += await _insert_document(
             conn,
             store,
             section,
@@ -352,11 +387,47 @@ async def ingest_mdna(
     return stored
 
 
+async def _store_employees(
+    conn: asyncpg.Connection,
+    store: BlobStore,
+    company_id: int,
+    doc: mdna.FilingDocument,
+    data: bytes,
+    period: tuple[int, int],
+) -> int:
+    """The headcount section of an annual report, stored under the filing's
+    URL with its own fragment; a report with none is remembered."""
+    section = await asyncio.to_thread(employees.section_html, data, doc.form)
+    if section is None:
+        logger.info("No headcount section found in %s", doc.url)
+        _remember_rejected(store, company_id, "employees", doc.accession)
+        return 0
+    return int(
+        await _insert_document(
+            conn,
+            store,
+            section,
+            company_id=company_id,
+            source="edgar",
+            url=f"{doc.url}#{employees.FRAGMENT}",
+            document_type=employees.DOCUMENT_TYPE,
+            content_type="html",
+            published_date=doc.filing_date,
+            accession=doc.accession,
+            form_type=doc.form,
+            title=employees.TITLE,
+            fiscal_year=period[0],
+            fiscal_quarter=period[1],
+        )
+    )
+
+
 def _before_xbrl(
     doc: mdna.FilingDocument,
     first_filed: Optional[date],
     calendar: Optional[FiscalCalendar],
     annual_ends: Sequence[date] = (),
+    forms: Sequence[str] = ("10-Q", "10-K"),
 ) -> Optional[tuple[int, int]]:
     """The fiscal period of a 10-Q or 10-K filed before the company's first
     XBRL filing, which ``core.filings`` does not hold.
@@ -380,13 +451,13 @@ def _before_xbrl(
     """
     if first_filed is None or calendar is None or doc.report_date is None:
         return None
-    if doc.filing_date >= first_filed or doc.form not in ("10-Q", "10-K"):
+    if doc.filing_date >= first_filed or doc.form not in forms:
         return None
     period = calendar.period_of(doc.report_date)
     if period is None:
         return None
     year, quarter = period
-    if (doc.form == "10-K") != (quarter == 4):
+    if (doc.form != "10-Q") != (quarter == 4):
         return None
     if doc.form == "10-Q":
         after = [end for end in annual_ends if end > doc.report_date]
@@ -707,7 +778,7 @@ async def _ingest_company(
     if "edgar" in sources:
         summary["edgar"] = await ingest_edgar(conn, company_id, store)
     if "mdna" in sources:
-        summary["mdna"] = await ingest_mdna(conn, company_id, store)
+        summary.update(await ingest_mdna(conn, company_id, store))
     if "xbrl" in sources:
         summary["xbrl"] = await ingest_xbrl(conn, company_id, store)
         summary["xbrl_instances"] = await ingest_xbrl_instances(conn, company_id, store)
