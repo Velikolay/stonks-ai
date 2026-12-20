@@ -363,3 +363,16 @@ Not defects: AMD guides gross margin and operating expenses on the non-GAAP
 basis only from 2013, so the GAAP guidance series stop; the Q4 effective
 tax rate is printed only for the year; from 2025 Client and Gaming report
 operating income as one segment. Each is a dismissed `gap` issue (484-495).
+
+## Slide text and pie charts (TSMC, ASML, 2026-12-20)
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| A deck or release with figures in its text has no cells, and its capex, operating cash flow, free cash flow or wafer shipments are manual rows | Its text layer is a `<font color="#FFFFFF">` per line (TSMC's decks before 2019, ASML's 2012-2015 releases), or pieces placed by `position:absolute` (ASML's 2011-2012 decks), not a 1pt or white style | Parser 42 (`_is_hidden`, `_placed_texts`): read like the hidden text, one slide per run. "Free Cash Flow(1)72.68" glued to its figure is split (`_GLUED`) |
+| The summary beside guidance (gross margin, operating margin, opex, shipments) read only from prose | The text prints its headers out of order ("3Q23 Guidance" above, "3Q23 2Q23 3Q22 3Q23 Over 2Q23 ..." after the rows) | Parser 42 (`_guidance_tables`): read where each row's changes follow from its figures; the guidance column is `forecast`. TSMC's 2016-2018 slides glue label and figure ("Margin49.1%") and its 1Q14 deck prints two guidance columns: still not read (manual row 1900159 kept) |
+| Platform shares are manual rows | The pie prints "2Q20 Revenue by Platform Smartphone 47% Automotive 4% ..." | Parser 42 (`_share_charts`): a period, a measure split by a line, three or more pairs adding up to 100; mappings 1900488-1900492 by `path_pattern` `revenue by platform`. Decks of 3Q20, 4Q20, 2Q22-4Q22, 3Q23 and from 3Q25 print the shares in the image alone. One label glued to the next ("DCESmartphone", FY2023) keeps manual row 1900151 |
+| A quarter's cash flow changes after the parser change | The quarter's own deck now gives a cell, which ranks before the next year's restated reprint (TSMC's Q3 and Q4 2012 operating cash flow, 76.63 and 85.41 billion where the 2013 decks reprint 75.40 and 84.80) | Not a defect: first print wins |
+
+Revenue by technology parses the same way, but its prose figures already
+fill every quarter, so it has no mapping. No other company's stored HTML
+prints a pie this way.
