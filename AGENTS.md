@@ -1866,7 +1866,11 @@ Global's feed lists IHS Markit's own releases. A stored document is
 known by its URL without a cache-busting folder (`ir.stored_url`):
 Walmart's site moved every file under a new `/_assets/_<hash>/` in
 December 2026, and a re-run stored all 298 again until it was read so; the
-stored row keeps the URL its facts quote and takes the corrected date. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
+stored row keeps the URL its facts quote and takes the corrected date. A
+folder of an underscore and a hash is cache-busting anywhere in the path:
+AMD's files moved from `cloudfront.net/_260b459d.../amd/` to
+`.../_242e3bd4.../amd/`. A period cut with an apostrophe ("Q4 & FY'20")
+dates a link like the full year. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
 their results come from EDGAR only. `wayback` (reading a walled site's
 files from the Internet Archive) exists in code, and its rows for
 Alphabet, TSMC and ASML are commented out until the owner decides to use it.
@@ -2142,7 +2146,19 @@ operating expenses 34.7", "Net income 6.9%"; `_common_size` in
 had read as an amount, a bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
-or "(in billions)" scale a table. Outlook tables whose title names no
+or "(in billions)" scale a table. A capital M, B or K in a cell of its
+own right after a figure is that figure's scale (parser 37, `_SCALE_LETTER`
+in [html.py](filings/parsers/doc_tables/html.py)): AMD's 2009-2014
+summaries print "$ | 969 | M" and "(50 | )M", which had read as 969
+dollars; a small letter stays a footnote (Mastercard's "48 | b"), and a
+letter after no figure stays text. A row whose label names an amount and
+then a per-share figure ("Non-GAAP net income / earnings per share", AMD's
+reconciliations) and that prints exactly two figures under every header
+("$1,504 | $0.92") reads the first of each pair as the amount, under the
+label's first half, and the second under the row's label, where both had
+read as per share (`_amount_columns` in
+[cells.py](filings/parsers/doc_tables/cells.py)).
+Outlook tables whose title names no
 period, or whose columns are the current and the last issue (Moody's
 "Current guidance"), stay with the model.
 
@@ -2189,6 +2205,16 @@ A growth rate's basis is read in the number's own words, from the figure
 before it to the clause that names a measure after it: "revenue growth of
 12% (or 11% F/X neutral)" is 12 reported and 11 organic, "14%, as reported
 and on a currency-neutral basis" is both, and "3% sequentially" is neither.
+A change "from the first quarter" is sequential, unless the quarter named
+with its year is the figure's own quarter: AMD's 2004-2009 releases print
+"First quarter sales increased by 73 percent from the first quarter of 2003
+and increased by three percent from the fourth quarter of 2003", whose 73
+was dropped as sequential (`_is_sequential` in
+[clauses.py](filings/kpis/clauses.py)). The same holds "compared to",
+"versus" or "a year ago" after the quarter, and a figure followed by
+"compared to net revenue of $918 million in the first quarter of 2007"
+is a change from that quarter: sequential where it is another quarter,
+the year's where it is the figure's own (`_THEN_QUARTER`).
 Adding a global KPI changes every prompt and asks every golden document
 again; label it in the golden documents first, from the documents alone.
 So does editing any KPI's label or description, which every prompt's
@@ -2454,6 +2480,16 @@ paragraph label or parent bullet (`segment_unnamed` in
 it, or the heading over the sentence must where the subject names no
 other and does not call itself global, total or consolidated, and the
 company-series checks (`off_anchor`, the table drops) do not apply to it.
+The model also files a segment's figure on the company: "Computing and
+Graphics segment revenue decreased 29 percent sequentially and 54 percent
+from Q2 2014", which the part check drops as the company's. Where the
+sentence and the part it names name one listed segment (a name inside a
+longer listed one, "Client" of "Client and Gaming", is the longer one's),
+the figure moves to that segment and is checked again there, unless the
+model filed it there too (`on_named_segment` in
+[proposals.py](filings/kpis/proposals.py)). A segment's own line may call
+it a segment ("... segment revenue"), which no longer makes it a part
+(`part_of_segment`).
 A call names a segment once and goes on without it ("This is the third
 consecutive year Sam's Club has been recognized. ... Membership income by
 itself grew 10.9 percent"), so a segment named in the 1,200 characters
