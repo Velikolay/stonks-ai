@@ -2363,14 +2363,14 @@ letters with such text give 11,274 cells, its operational summary among
 them (production, deliveries, storage, Supercharger and location counts,
 the lease fleet); its letters of 2021 to April 2023 print those figures in
 the image alone. TSMC's decks give its free cash flow for 26 quarters from
-2014, ASML's for 2014 to 2017. Parser 42 adds 2,101 cells in 51 of TSMC's
+2014, ASML's for 2014 to 2017. Parser 44 adds 2,101 cells in 51 of TSMC's
 documents (20 read for the first time: its 2010-2018 decks' cash flows,
 operating expenses and wafer shipments, the summaries beside guidance, the
 platform and technology pies from 2Q20), 1,455 in 17 of ASML's 2011-2015
 releases and decks (its free cash flow for 2013 and Q1 2014), and 55 in
 five Tesla letters. TSMC's pies print their figures in the image alone in
 3Q20, 4Q20, 2Q22-4Q22, 3Q23 and from 3Q25. Cells extracted before parser
-42 read these tables otherwise: run `make documents-extract` before the
+44 read these tables otherwise: run `make documents-extract` before the
 refresh.
 
 **Counts listed by place.** A release that states a count in prose, total
@@ -2378,7 +2378,7 @@ first and then each place ("Costco currently operates 416 warehouses,
 including 307 in the United States, 61 in Canada, 15 in the United Kingdom,
 five in Korea, three in Taiwan, four in Japan and 21 in Mexico"), is read
 without the model, beside its tables
-([place_counts.py](filings/documents/place_counts.py), parser 42): a total
+([place_counts.py](filings/documents/place_counts.py), parser 44): a total
 of a unit ("operates N <units>", "with N <units> in operation", "a total of
 N <units> worldwide", "employed N full-time employees"), then "including",
 "with", a colon, a dash or a bracket, and items "<count> in <Place>" in
@@ -2408,7 +2408,7 @@ document type `release`); of the other companies only Alphabet's 2012-2014
 releases (full-time employees in Google and Motorola) and Tesla's second
 quarter 2013 letter (41 retail locations by region) print the shape. A
 plain-text release whose tables the parser does not date (Costco's first
-quarter of fiscal 2005) is not read. Cells extracted before parser 42 lack
+quarter of fiscal 2005) is not read. Cells extracted before parser 44 lack
 these: run `make documents-extract` before the refresh.
 
 **Forecast columns.** A header that names a period and says forecast,
