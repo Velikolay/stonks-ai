@@ -83,3 +83,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 1600438,16,free_cash_flow,free cash flow guidance,,release,,,,,,,,,
 1600439,16,eps_diluted,diluted eps guidance( - gaap)?|diluted eps attributable to moody.s common shareholders - gaap guidance,,release,,,,,,,,,
 1600440,16,non_gaap_eps_diluted,adjusted diluted eps guidance|diluted eps guidance - non-gaap|diluted eps attributable to moody.s common shareholders - non-gaap guidance,,release,,,,,,,,,
+1600441,16,operating_expenses,us-gaap:CostsAndExpenses,,xbrl,,,,,,,,"Moody's has no cost of revenue: its CostsAndExpenses tag, from 2017, is the total expenses it tagged as OperatingExpenses to 2020 (2,831 million both for 2019), so the series runs past 2022",
