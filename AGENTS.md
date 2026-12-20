@@ -1802,7 +1802,7 @@ year beside it, hyphenated or not ("2012 Fourth Quarter and Full Year
 Results", "fourth-quarter and full-year results", "2003 Q4 and Annual
 Results"), and a half year's too ("Second-Half and Annual Results for
 2002"): ASML's Q4 releases of 2002, 2003, 2007, 2010, 2012 and 2014 had
-been rejected. Both were rejected until `RESULTS_TEXT_VERSION` 3. A 6-K read
+been rejected. Both were rejected until `RESULTS_TEXT_VERSION` 4. A 6-K read
 and rejected that way is remembered in the document store, per version of
 that rule (`RESULTS_TEXT_VERSION`), so a re-run does not download it again.
 `mdna` stores

@@ -98,8 +98,10 @@ _COVER_QUESTION = re.compile(r"12g3-2\(b\)(?:[^)\n]{0,60}\))?", re.I)
 #: signer's name, title and date.
 _SIGNATURE_WORDS = 60
 #: Bump when ``reads_like_results`` changes what it keeps: 6-Ks it rejected
-#: are remembered per version, so a new rule reads them again.
-RESULTS_TEXT_VERSION = 3
+#: are remembered per version, so a new rule reads them again. 4: TSMC's
+#: titles over two lines and ASML's full-year and half-year titles, each
+#: of which had remembered its own rejections as 3, read together.
+RESULTS_TEXT_VERSION = 4
 
 
 @dataclass(frozen=True)
