@@ -53,18 +53,28 @@ _RESULTS = re.compile(
 #: of an earnings presentation, management report or release. A monthly
 #: revenue report or a board resolution prints none of them. A title broken
 #: over two lines is one title: TSMC's third-quarter 2012 release heads
-#: "TSMC Reports Third" over "Quarter EPS of NT$1.90".
+#: "TSMC Reports Third" over "Quarter EPS of NT$1.90". A fourth quarter's
+#: title names the year beside it, hyphenated or not ("2012 Fourth Quarter
+#: and Full Year Results", "fourth-quarter and full-year results", "2003 Q4
+#: and Annual Results"), and a half year's too ("SECOND-HALF AND ANNUAL
+#: RESULTS FOR 2002"): ASML's.
 _RESULTS_TEXT = re.compile(
-    r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th))\s+quarter\s+"
-    r"(?:\d{4}\s+)?(?:earnings|results|eps|financial\s+results)|"
+    r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th))[\s-]+quarter\s+"
+    r"(?:\d{4}\s+)?(?:and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual)\s+)?"
+    r"(?:earnings|results|eps|financial\s+results)|"
+    r"(?:first|second)[\s-]+half\s+(?:\d{4}\s+)?"
+    r"(?:and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual)\s+)?results|"
+    r"\bQ[1-4]\s+and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual)\s+results|"
     r"quarter(?:ly)?\s+earnings\s+conference|management\s+report|"
     r"\b[1-4]Q\d{2}\s+(?:financial\s+results|earnings)|"
     r"reports?\s+(?:its\s+)?(?:first|second|third|fourth)\s+quarter|"
     r"reports?\s+q[1-4]\b|"
     # A quarter's statements: "Summary U.S. GAAP Consolidated Statements of
-    # Operations ... Three months ended" (ASML's EX-99.3).
+    # Operations ... Three months ended" (ASML's EX-99.3), its footnote mark
+    # run into the name ("Operations1"), the heading and the columns on lines
+    # of their own in a text exhibit.
     r"consolidated\s+(?:statements?\s+of\s+(?:operations|income|profit\s+or\s+loss)|"
-    r"income\s+statement)\b.{0,80}three\s+months\s+ended",
+    r"income\s+statement)[\s\S]{0,80}three\s+months\s+ended",
     re.I,
 )
 #: The cover of a 6-K ends at its signature block.

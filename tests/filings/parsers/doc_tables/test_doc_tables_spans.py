@@ -146,3 +146,36 @@ def test_an_underlined_link_names_no_table():
         '<a href="#toc"><u>', '<a href="#toc" style="text-' 'decoration: underline">'
     ).replace("</u></a>", "</a>")
     assert {c.table_title for c in _cells(linked)} == {"Results of Operations"}
+
+
+def test_a_span_alone_over_days_heads_them_and_names_no_table():
+    """ASML's quarterly summaries print "Three months ended," alone in the
+    label cell over each quarter's day and year, the statement's name above
+    the table."""
+    html = """<p><b>ASML - Quarterly Summary US GAAP Consolidated Statements of
+    Operations</b></p>
+    <table>
+    <tr><td>Three months ended,</td><td></td><td></td></tr>
+    <tr><td></td><td>Dec 31,</td><td>Mar 29,</td></tr>
+    <tr><td></td><td>2014</td><td>2015</td></tr>
+    <tr><td>(in millions EUR, except per share data)</td><td></td><td></td></tr>
+    <tr><td>Total net sales</td><td>1,494.0</td><td>1,649.9</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Total net sales"]
+    assert [(c.period_end, c.period_months) for c in cells] == [
+        (date(2014, 12, 31), 3),
+        (date(2015, 3, 29), 3),
+    ]
+    assert cells[0].table_title.startswith("ASML - Quarterly Summary")
+
+
+def test_span_words_head_no_column_that_names_its_own_span():
+    """Where a header column names a span of its own, the words above head
+    none of them."""
+    html = """<table>
+    <tr><td>Three months ended,</td><td></td><td></td></tr>
+    <tr><td></td><td>Dec 31, 2014</td><td>Twelve months ended Dec 31, 2014</td></tr>
+    <tr><td>Total net sales</td><td>1,494.0</td><td>5,856.3</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Total net sales"]
+    assert [c.period_months for c in cells] == [None, 12]

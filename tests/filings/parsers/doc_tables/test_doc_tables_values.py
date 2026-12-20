@@ -127,3 +127,38 @@ def test_two_percentages_a_slash_apart_read_as_the_first():
     assert parse_value("1/2") is None
     assert parse_value("12/31/2025") is None
     assert parse_value("$5 / 7%") is None
+
+
+def test_a_column_of_bare_decimals_joins_the_whole_numbers_before_it():
+    """ASML's 2004 quarterly summaries print "329" and ".1" in two cells
+    under one date."""
+    from filings.parsers.doc_tables import document_cells
+
+    html = """<table>
+    <tr><td></td><td>June 30,</td><td>June 30,</td><td>Sept. 28,</td><td>Sept. 28,</td></tr>
+    <tr><td></td><td>2003</td><td>2003</td><td>2003</td><td>2003</td></tr>
+    <tr><td>Net Sales</td><td>329</td><td>.1</td><td>370</td><td>.0</td></tr>
+    <tr><td>Restructuring expenses</td><td>(5</td><td>.8)</td><td>--</td><td></td></tr>
+    <tr><td>Net income</td><td>12</td><td>.4</td><td>40</td><td>.9</td></tr>
+    </table>"""
+    cells = document_cells(html.encode(), "html")
+    assert [(c.row_label, c.raw_text) for c in cells] == [
+        ("Net Sales", "329.1"),
+        ("Net Sales", "370.0"),
+        ("Restructuring expenses", "(5.8)"),
+        ("Restructuring expenses", "--"),
+        ("Net income", "12.4"),
+        ("Net income", "40.9"),
+    ]
+
+
+def test_a_lone_decimal_beside_a_whole_number_stays_apart():
+    from filings.parsers.doc_tables import document_cells
+
+    html = """<table>
+    <tr><td></td><td>2025</td><td>Change</td></tr>
+    <tr><td>Units</td><td>329</td><td>.1</td></tr>
+    <tr><td>Other</td><td>12</td><td>4.5</td></tr>
+    </table>"""
+    cells = document_cells(html.encode(), "html")
+    assert [c.raw_text for c in cells if c.row_label == "Units"] == ["329", ".1"]

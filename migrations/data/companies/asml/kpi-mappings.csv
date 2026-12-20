@@ -10,3 +10,28 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 2000156,20,average_selling_price_systems,average selling price of systems? sales \(eur millions\)|average selling price \(asp\) of net system sales|asp of system sales|asp all systems sold,,,,,,,,,,"Release and supplement tables, Q2 2010 to Q4 2016; EUR millions per system"
 2000157,20,gross_margin,gross margin \((%|percent)\),,,,,,,,,,Release summary table row 'Gross margin (%)' (2014-2025) and 'Gross margin (percent)' (2011-2012); the global row pattern does not allow the parenthesised unit
 2000158,20,employees,number of payroll employees in ftes|number of employees( total)?,,,,,1,,,,,"Supplement 'Ratios and other data'. The parser reads the table's 'in millions' onto these count rows (43,129 stored at scale 1,000,000), so scale 1. Payroll FTEs only; temporary FTEs ('Number of temporary employees in FTEs') are left out"
+2000159,20,ignore,.*,\bifrs\b,,,,,,,,,"ASML printed IFRS statements beside its US GAAP ones until 2018 (Q1 2015 net income 470.0 IFRS against 402.7 US GAAP). The KPIs read US GAAP, the basis of its releases and 20-F",
+2000160,20,gross_profit,gross profit( on sales)?,,,,,,,,,,"US GAAP statement of operations in the supplements and quarterly summaries, 2003-2025, and the deck's summary",
+2000161,20,operating_cash_flow,net cash (provided by|provided by \(used in\)|\(used in\) provided by|from) operating activities,,,,,,,,,,"Cash flow statement in the supplements and quarterly summaries; 20-F filer, so the quarters come from these tables",
+2000162,20,eps_diluted,diluted net income( \(loss\))? per ordinary share( €)?|earnings per share \(diluted\)( €)?,,,,,,,,,,"Statement of operations in the supplements and quarterly summaries, and the deck's summary",
+2000163,20,capital_expenditures,"purchases? of property,? plant and equipment|capital expenditures",cash flows from investing,,,,,-1,,,,"Cash flow statement, printed as an outflow. The deck's 'Purchases of property, plant and equipment and intangible assets' is another basis and is not read",
+2000164,20,share_repurchases,purchases? of (treasury )?shares( in conjunction with [^|]+)?,cash flows from financing,,,,,-1,,,,"Cash flow statement, printed as an outflow",
+2000165,20,effective_tax_rate,income taxes as a (%|percentage) of income before income taxes,,,,,,,,,,"Supplement 'Ratios and other data' and quarterly summaries",
+2000166,20,operating_margin,(income( \(loss\))? from operations|operating income) as a (%|percentage) of (total )?net sales,,,,,,,,,,"Supplement 'Ratios and other data', quarterly summaries and deck",
+2000167,20,gross_margin,gross profit( on sales)? as a (%|percentage) of (total )?net sales,,,,,,,,,,"Supplement 'Ratios and other data' and quarterly summaries",
+2000168,20,operating_income,operating income \(loss\)( from continuing operations)?,statements of operations,,,,,,,,,"Five-year overview (2001-2005) and the 2003-2004 statements, which caption the line with its sign or after the Thermal divestiture",
+2000169,20,euv_systems_sold,euv systems recognized \(in units\),,,,,,,,,,"Annual reports' key performance indicators, FY2014-FY2019: systems recognized in revenue, the KPI's basis",
+2000170,20,installed_base_management_sales,net service and field option sales( \(eur million\))?,,,,,,,,2010-12-31,,"Statement line, 2004-2010, before the release summary printed '... of which service and field option sales' (mapping 2000155); IFRS tables are ignored",
+2000171,20,average_selling_price_systems,asp (of|for) systems? sales \(eur million\)|asp for systems \(eur million\),,,,,,,,,,"Supplement ratios and the 20-F's results of operations, 2006-2009; booked and backlog ASPs are other measures",
+2000172,20,average_selling_price_systems,asp (of|for) new systems( sold)? \(eur million\),,,Product,New systems,,,,,,"20-F results of operations, 2005-2009",
+2000173,20,average_selling_price_systems,asp (of|for) used systems( sold)? \(eur million\),,,Product,Used systems,,,,,,"20-F results of operations, 2005-2009",
+2000174,20,systems_backlog_units,backlog systems( total)? \(in units\),,,,,,,,,,"Supplement ratios, 2007-2008",
+2000175,20,systems_backlog_units,backlog new systems \((in )?units\),,,Product,New systems,,,,,,"Supplement ratios, 2003-2008",
+2000176,20,systems_backlog_units,backlog used systems \((in )?units\),,,Product,Used systems,,,,,,"Supplement ratios, 2003-2008",
+2000177,20,net_bookings_units,net bookings new systems \((in )?units\),,,Product,New systems,,,,,,"Supplement ratios, 2004-2006",
+2000178,20,net_bookings_units,net bookings used systems \((in )?units\),,,Product,Used systems,,,,,,"Supplement ratios, 2004-2006",
+2000179,20,ignore,customer support( / sales)?,,,,,,,,,,"Employees by function (Customer Support FTEs), not customers",
+2000180,20,ignore,.*,,,,,,,,,,"The statutory interim reports (July, 2009-2019) head their columns 'Unaudited | 2012' for the six months, which reads as the year; the quarters come from the releases and supplements",^unaudited\b
+2000181,20,effective_tax_rate,us-gaap:EffectiveIncomeTaxRateContinuingOperations,,xbrl,,,,-1,2016-01-01,2019-12-31,,"The FY2016-FY2019 20-Fs tag a tax expense's rate negative (FY2016 -0.13, the release's 13.0%), where the 20-Fs before and after tag it positive",
+2000182,20,lithography_systems_sold,(total )?sales of new (lithography )?systems \((in )?units\),,supplement,Product,New systems,,,,,,"Supplement ratios, 2003-2007; from Q4 2007 to 2010 the tables print the total only",
+2000183,20,lithography_systems_sold,(total )?sales of used (lithography )?systems \((in )?units\),,supplement,Product,Used systems,,,,,,"Supplement ratios, 2003-2007",

@@ -320,7 +320,13 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             block.append(row)
             in_header = True
             columns = _columns(
-                block, width, first, grid.numbers is not None, day, span_line
+                block,
+                width,
+                first,
+                grid.numbers is not None,
+                day,
+                span_line,
+                span_words,
             )
             if quarterly:
                 columns = _quarters(columns)
@@ -842,6 +848,10 @@ _ENDED_ON = re.compile(
 _MONTH = re.compile(
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d", re.I
 )
+_MONTH_DAY = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}\b",
+    re.I,
+)
 _SAYS_YEAR = re.compile(r"\b(?:FY|fiscal|full[\s-]+year|year|twelve months)\b", re.I)
 _HEADER_YEAR = re.compile(r"(?:^|(?<=\| ))((?:19|20)\d\d)(?= \||$)")
 
@@ -1053,6 +1063,18 @@ _SPAN = re.compile(
 )
 
 
+def is_span_alone(label: str) -> bool:
+    """A line that names a span and nothing but its day and years: "Three
+    months ended,", "Three Months Ended March 31, 2026 and 2025"."""
+    if not label or len(label) > 80 or not _SPAN.search(label):
+        return False
+    rest = _SPAN.sub(" ", label)
+    rest = _MONTH_DAY.sub(" ", rest)
+    rest = _YEAR_IN.sub(" ", rest)
+    rest = re.sub(r"\b(?:for|the|and)\b", " ", rest, flags=re.I)
+    return not re.search(r"[A-Za-z0-9]", rest)
+
+
 def is_span_line(label: str) -> bool:
     """A label-only line that names a span and the day it ends: "Three
     Months Ended October 31,", "Nine Months Ended October 31,"."""
@@ -1111,6 +1133,27 @@ def _spans_from_labels(
     return out
 
 
+def _under_span_words(
+    texts: list[dict[int, str]], first: int, width: int, span_words: str
+) -> list[dict[int, str]]:
+    """A span's words alone above a header that prints each column's day
+    and year head those columns.
+
+    "Three months ended," alone in the label cell over "Jun 29, | Sep 28,
+    | ..." and "2014 | 2014 | ..." (ASML's quarterly summaries): the
+    columns had a date and no span, and none was placed. Only where every
+    column with a header names a day and a year and no span of its own.
+    """
+    joined = {j: " ".join(t[j] for t in texts if t.get(j)) for j in range(first, width)}
+    filled = {j: h for j, h in joined.items() if h}
+    if not filled or not all(
+        _MONTH.search(h) and _YEAR_IN.search(h) and not _SPAN.search(h)
+        for h in filled.values()
+    ):
+        return texts
+    return [{j: span_words for j in filled}, *texts]
+
+
 def _columns(
     block: list[_Row],
     width: int,
@@ -1118,9 +1161,12 @@ def _columns(
     fill: bool,
     day: Optional[str] = None,
     span_line: str = "",
+    span_words: str = "",
 ) -> dict[int, _Column]:
     texts = _filled(block, width, first) if fill else [row.texts for row in block]
     texts = _spans_from_labels(block, texts, first)
+    if span_words and not span_line:
+        texts = _under_span_words(texts, first, width, span_words)
     values = [t for row_texts in texts for j, t in row_texts.items() if j >= first]
     if (
         span_line
