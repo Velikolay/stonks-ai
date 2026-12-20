@@ -70,6 +70,8 @@ DOCUMENT_RANK = {
     "transcript": 5,
     "deck": 6,
     "mdna": 7,
+    # The same filing's headcount section (``filings.documents.employees``).
+    "employees": 7,
     "xbrl": 8,
 }
 
