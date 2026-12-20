@@ -116,6 +116,16 @@ def _mappings(data: CompanyData, kpis: set[str]) -> list[dict]:
     return rows
 
 
+def _names_sentences(path_pattern: Optional[str]) -> bool:
+    """Whether a path pattern finds a sentence's path and no table's: a
+    pattern that also finds a table at the top level only rules tables
+    out."""
+    if not path_pattern:
+        return False
+    pattern = _compile(path_pattern)
+    return bool(pattern.search(SENTENCE_PATH)) and not pattern.search(" > ")
+
+
 @lru_cache(maxsize=4096)
 def _compile(pattern: str) -> re.Pattern[str]:
     return re.compile(pattern, re.I)
@@ -141,7 +151,8 @@ def matching_mappings(
     A sentence read as cells (counts listed by place, a negative table
     index, ``row_path`` ``(sentence)``) is read only by a mapping whose
     ``path_pattern`` names that path (``^\\(sentence\\)``): a table mapping,
-    its path pattern a table's (``^ >``) or none, never reads one.
+    its path pattern a table's (``^ >``), one that only rules some tables
+    out (``^(?!.*segment)``) or none, never reads one.
 
     A PDF's table (a data supplement an IR site posts) is read only by a
     mapping that names its document type: its glyphs are placed by where
@@ -168,9 +179,7 @@ def matching_mappings(
             continue
         if pdf and not m["document_type"]:
             continue
-        if sentence and not (
-            m["path_pattern"] and _compile(m["path_pattern"]).search(SENTENCE_PATH)
-        ):
+        if sentence and not _names_sentences(m["path_pattern"]):
             continue
         found.append(m)
     return found

@@ -377,8 +377,22 @@ def test_a_sentence_read_as_cells_is_quoted_whole():
         "unit": "count",
     }
     # The table mapping of the same row (mapping 2, no path pattern) does
-    # not read a sentence: only a mapping that names its path does.
+    # not read a sentence, nor one whose path pattern only rules a table
+    # out (the global non-GAAP rows' ^(?!.*segment)): only a mapping that
+    # names its path does.
     assert normalized.run(_data([cell])).is_empty()
+    tables_only = {
+        "id": 3,
+        "company_id": 1,
+        "kpi": "paid_memberships",
+        "row_pattern": r"paid memberships at end of period",
+        "path_pattern": r"^(?!.*segment)",
+        "document_type": None,
+        "weight": 1,
+    }
+    assert not normalized.matching_mappings(
+        [tables_only], cell["row_label"], "(sentence) > x", "release", sentence=True
+    )
     sentences = {
         "id": 4,
         "company_id": 1,
