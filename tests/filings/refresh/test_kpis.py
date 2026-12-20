@@ -354,6 +354,72 @@ def test_cells_map_scale_place_and_keep_the_first_print():
     assert out.height == 3
 
 
+def test_a_sentence_read_as_cells_is_quoted_whole():
+    # A count listed by place (documents/place_counts.py): no table, so a
+    # negative table index, and the sentence is the table title.
+    sentence = (
+        "We currently operate 301,600 paid memberships, including 200,000 in "
+        "the United States and 101,600 in Canada."
+    )
+    cell = {
+        **_cell(
+            1,
+            11,
+            "paid memberships at end of period",
+            "",
+            301_600,
+            end="2025-12-31",
+            months=0,
+        ),
+        "table_index": -1,
+        "table_title": sentence,
+        "row_path": "(sentence)",
+        "unit": "count",
+    }
+    # The table mapping of the same row (mapping 2, no path pattern) does
+    # not read a sentence, nor one whose path pattern only rules a table
+    # out (the global non-GAAP rows' ^(?!.*segment)): only a mapping that
+    # names its path does.
+    assert normalized.run(_data([cell])).is_empty()
+    tables_only = {
+        "id": 3,
+        "company_id": 1,
+        "kpi": "paid_memberships",
+        "row_pattern": r"paid memberships at end of period",
+        "path_pattern": r"^(?!.*segment)",
+        "document_type": None,
+        "weight": 1,
+    }
+    assert not normalized.matching_mappings(
+        [tables_only], cell["row_label"], "(sentence) > x", "release", sentence=True
+    )
+    sentences = {
+        "id": 4,
+        "company_id": 1,
+        "kpi": "paid_memberships",
+        "row_pattern": r"paid memberships at end of period",
+        "path_pattern": r"^\(sentence\)",
+        "weight": 1,
+    }
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_cells=[cell],
+        kpi_definitions=DEFINITIONS,
+        kpi_mappings=MAPPINGS + [sentences],
+        kpi_prose_facts=[],
+    )
+    out = normalized.run(data)
+    row = out.filter(pl.col("kpi") == "paid_memberships").row(0, named=True)
+    assert row["mapping_id"] == 4
+    assert row["source_quote"] == sentence
+    assert (row["fiscal_year"], row["fiscal_quarter"], row["value"]) == (
+        2025,
+        4,
+        Decimal(301_600),
+    )
+
+
 def test_path_pattern_and_company_rows_take_precedence():
     data = _data(
         [
@@ -2874,3 +2940,96 @@ def test_a_pdf_table_is_read_only_by_a_mapping_that_names_its_document_type():
     assert [m["id"] for m in found] == [2]
     found = normalized.matching_mappings(rows, "Visa Inc.", "", "supplement")
     assert [m["id"] for m in found] == [1, 2]
+
+
+DIVIDENDS = [
+    *DEFINITIONS,
+    {
+        "company_id": 0,
+        "kpi": "dividends_per_share",
+        "label": "Dividends Declared per Share",
+        "category": "operating",
+        "unit": "usd_per_share",
+        "aggregation": "flow",
+    },
+]
+DIVIDEND_MAPPINGS = [
+    *MAPPINGS,
+    {
+        "id": 4,
+        "company_id": 0,
+        "kpi": "dividends_per_share",
+        "row_pattern": "cash dividends declared per share",
+        "weight": 1,
+    },
+]
+
+
+def _dividends(year_value):
+    """Apple's fiscal 2020 on a calendar year: three quarters and the nine
+    months filed before its 4-for-1 split, and the year as the 10-K filed
+    after it tagged it."""
+
+    def cell(id, doc, header, value, fiscal, months):
+        label = "Cash dividends declared per share"
+        return _cell(
+            id, doc, label, header, Decimal(value), fiscal=fiscal, months=months
+        )
+
+    data = _data(
+        [
+            cell(1, 10, "Q1", "0.77", "Q1 2025", 3),
+            cell(2, 10, "Q2", "0.77", "Q2 2025", 3),
+            cell(3, 10, "Q3", "0.82", "Q3 2025", 3),
+            cell(4, 10, "9M", "2.36", "Q3 2025", 9),
+            cell(5, 11, "FY", year_value, "FY 2025", 12),
+        ]
+    )
+    data.put("kpi_definitions", frame("kpi_definitions", DIVIDENDS))
+    data.put("kpi_mappings", frame("kpi_mappings", DIVIDEND_MAPPINGS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarterly = periods.run_quarterly(data)
+    data.put("quarterly_kpis", quarterly)
+    return quarterly, periods.run_yearly(data)
+
+
+def test_a_dividend_per_share_derives_its_fourth_quarter_from_the_year():
+    quarterly, yearly = _dividends("3.18")
+    assert dict(quarterly.select("fiscal_quarter", "value").rows())[4] == Decimal(
+        "0.82"
+    )
+    assert yearly["value"].to_list() == [Decimal("3.18")]
+
+
+def test_a_per_share_quarter_is_never_derived_below_zero():
+    # 0.795 less 2.36: the year on the new share count, the nine months on
+    # the old. The year stays as filed and the quarter is left out.
+    quarterly, yearly = _dividends("0.795")
+    assert quarterly["fiscal_quarter"].to_list() == [1, 2, 3]
+    assert (yearly["value"].to_list(), yearly["source_type"].to_list()) == (
+        [Decimal("0.795")],
+        ["reported"],
+    )
+
+
+def test_a_per_share_quarter_derived_at_zero_between_two_prints_is_left_out():
+    # A 2-for-1 split between the first quarter's filing and the half
+    # year's: 0.10 for the half year on the new count less 0.10 on the old.
+    def cell(id, doc, header, value, fiscal, months):
+        label = "Cash dividends declared per share"
+        return _cell(
+            id, doc, label, header, Decimal(value), fiscal=fiscal, months=months
+        )
+
+    data = _data(
+        [
+            cell(1, 10, "Q1", "0.10", "Q1 2025", 3),
+            cell(2, 11, "6M", "0.10", "Q2 2025", 6),
+            cell(3, 10, "Q3", "0.05", "Q3 2025", 3),
+        ]
+    )
+    data.put("kpi_definitions", frame("kpi_definitions", DIVIDENDS))
+    data.put("kpi_mappings", frame("kpi_mappings", DIVIDEND_MAPPINGS))
+    data.put("kpi_facts_normalized", normalized.run(data))
+    quarterly = periods.run_quarterly(data)
+    assert quarterly["fiscal_quarter"].to_list() == [1, 3]

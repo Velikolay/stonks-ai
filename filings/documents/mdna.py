@@ -95,7 +95,7 @@ _BY_REFERENCE_CHARS = 3000
 #: Elements that start a line; a heading is the text of one with no other
 #: such element inside. A table cell is not one, so a heading set in a table
 #: row ("Item 2." | "Management's Discussion ...") reads as that row.
-_BLOCKS = {"p", "div", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "li", "center"}
+BLOCKS = {"p", "div", "tr", "h1", "h2", "h3", "h4", "h5", "h6", "li", "center"}
 _HEADING_CHARS = 250
 _BARE_ITEM = re.compile(r"item\s*\d+[a-z]?\s*[.:]?", re.I)
 
@@ -132,10 +132,10 @@ def _headings(root: Any) -> list[tuple[int, Any, str]]:
     """(document order, element, text) of every short line of the document."""
     out = []
     for i, el in enumerate(root.iter()):
-        if not isinstance(el.tag, str) or el.tag.lower() not in _BLOCKS:
+        if not isinstance(el.tag, str) or el.tag.lower() not in BLOCKS:
             continue
         if any(
-            isinstance(d.tag, str) and d.tag.lower() in _BLOCKS
+            isinstance(d.tag, str) and d.tag.lower() in BLOCKS
             for d in el.iterdescendants()
         ):
             continue
@@ -148,7 +148,15 @@ def _headings(root: Any) -> list[tuple[int, Any, str]]:
 def _bounds(root: Any, form: str) -> Optional[tuple[Any, Any]]:
     """The section's first and end elements, or None when it is not found."""
     base = form.split("/")[0]
-    start_re, end_re = _STARTS[base], _ENDS[base]
+    return bounds(root, _STARTS[base], _ENDS[base])
+
+
+def bounds(
+    root: Any, start_re: re.Pattern[str], end_re: re.Pattern[str]
+) -> Optional[tuple[Any, Any]]:
+    """The first and end elements of the section from a line ``start_re``
+    matches to the next line ``end_re`` matches, the longest such stretch
+    (the table of contents names the same headings), or None."""
     lines = _headings(root)
     # "ITEM 2." is often its own line, its title the next one.
     texts = [
@@ -182,22 +190,37 @@ def section_html(data: bytes, form: str) -> Optional[bytes]:
     found = _bounds(root, form)
     if found is None:
         return None
-    start, end = found
+    return cut(root, [found])
+
+
+def cut(root: Any, ranges: list[tuple[Any, Any]]) -> bytes:
+    """The document with only the elements from each range's first element
+    up to its end element, as UTF-8 HTML. ``root`` is changed."""
     order = {el: i for i, el in enumerate(root.iter())}
-    s, e = order[start], order[end]
-    keep = set(start.iterancestors()) | set(end.iterancestors()) | {root}
-    for ancestor in start.iterancestors():
-        # Text before the section's branch belongs to what precedes it.
-        ancestor.text = None
+    spans = [(order[start], order[end]) for start, end in ranges]
+    keep = {root}
+    for start, end in ranges:
+        keep |= set(start.iterancestors()) | set(end.iterancestors())
+
+    def inside(i: int) -> bool:
+        return any(s <= i < e for s, e in spans)
+
+    for k, (start, _) in enumerate(ranges):
+        if any(s <= order[start] < e for s, e in spans[:k]):
+            continue
+        for ancestor in start.iterancestors():
+            # Text before the section's branch belongs to what precedes it,
+            # for every range, unless an earlier range holds it.
+            if not any(s <= order[ancestor] < e for s, e in spans[:k]):
+                ancestor.text = None
     drop = []
     for el in root.iter():
         if el in keep:
             continue
-        i = order[el]
-        if s <= i < e:
+        if inside(order[el]):
             continue
         parent = el.getparent()
-        if parent is not None and parent not in keep and not (s <= order[parent] < e):
+        if parent is not None and parent not in keep and not inside(order[parent]):
             continue  # goes with its parent
         drop.append(el)
     for el in drop:

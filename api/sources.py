@@ -18,9 +18,10 @@ def source_link(url: str, source_quote: str, kind: Optional[str] = None) -> str:
     tagged fact) links to its filing, which prints no such text, and a
     calculated one names its components' URLs in its quote, so both are the
     plain URL. Browsers without text-fragment support, and PDFs, ignore the
-    fragment.
+    fragment. A URL with a fragment of its own (a filing's headcount section,
+    ``...10k.htm#employees``) takes the text directive after it.
     """
-    if not source_quote or kind in ("xbrl", "calculated") or "#" in url:
+    if not source_quote or kind in ("xbrl", "calculated") or ":~:" in url:
         return url
     text = source_quote.split(" | ")[0].strip()
     words = re.findall(r"\S+", text)[:_FRAGMENT_WORDS]
@@ -29,4 +30,4 @@ def source_link(url: str, source_quote: str, kind: Optional[str] = None) -> str:
     # A text fragment must percent-encode "-", "," and "&" as well; ``quote``
     # leaves "-" alone.
     encoded = quote(" ".join(words), safe="").replace("-", "%2D")
-    return f"{url}#:~:text={encoded}"
+    return f"{url}{':~:' if '#' in url else '#:~:'}text={encoded}"

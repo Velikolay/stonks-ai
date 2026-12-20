@@ -1146,6 +1146,32 @@ def test_a_common_size_column_holds_percentages_between_its_marked_rows():
     assert unit_of("41.0%")[0] == "unknown"
 
 
+def test_a_common_size_column_may_open_on_the_parts_of_revenue():
+    """Netflix's 2002-2005 10-Qs open the column on revenue's parts, "%" on
+    the first only, then "Total revenues 100.0"; operating income's (6.2)
+    had read as an amount. Parts that miss 100 leave the column alone."""
+    from filings.parsers.doc_tables import document_cells
+
+    def unit_of(sales):
+        html = f"""<table>
+        <tr><td></td><td>Three Months Ended</td></tr>
+        <tr><td></td><td>June 30, 2002</td></tr>
+        <tr><td>Revenues</td><td></td></tr>
+        <tr><td>Subscription</td><td>97.9%</td></tr>
+        <tr><td>Sales</td><td>{sales}</td></tr>
+        <tr><td>Total revenues</td><td>100.0</td></tr>
+        <tr><td>Operating income (loss)</td><td>(6.2)</td></tr>
+        <tr><td>Net income (loss)</td><td>(36.1)%</td></tr>
+        </table>"""
+        return {
+            c.row_label: (c.unit, c.scale)
+            for c in document_cells(html.encode(), "html")
+        }["Operating income (loss)"]
+
+    assert unit_of("2.1") == ("percent", 1)
+    assert unit_of("12.1")[0] == "unknown"
+
+
 def test_a_rate_of_100_percent_above_amounts_is_no_common_size_line():
     """Only revenue at 100% makes the column a share of it: a growth rate
     of 100% over amounts in thousands leaves them amounts."""

@@ -101,6 +101,7 @@ until fixed.
 | A deck's counts in its appendix never proposed ("During Q4 2022, we closed of at least $1 million. 55 deals", "11 of which were at least $5 million") | The slide text prints each count after its words, and figures on charts come with axis ticks | Manual facts with the slide text as the quote (Palantir 1800001-1800037); a chart's label only where a stated growth rate confirms it |
 | Segment figures for quarters whose release prints no table, before the first XBRL filing (Microsoft's fiscal 2005 Q3, 2006 Q1-Q3, 2007 Q1) | The 10-Qs' MD&A, which `mdna` skipped when the filing had no XBRL row | `make documents-ingest SOURCES=mdna` stores a 10-Q or 10-K filed before the first XBRL filing, placed by the fiscal calendar; then mappings for its tables (Microsoft's fiscal 2004 table puts the measure in the column: `column_pattern`, 400577-400590) |
 | Operating KPIs, adjusted margins and guidance a company states only in its MD&A prose (Moody's MA recurring revenue share 2008-2019, adjusted operating margin 2010-2011, non-GAAP net income 2009-2011, guidance 2009-2015) | `mdna` prose, which `kpi-propose` does not read by default (`PROSE_TYPES`), and the MD&As before the first XBRL filing, which `SOURCES=mdna` stores only when asked | `make documents-ingest COMPANY_IDS=<id> SOURCES=mdna`, then `make kpi-propose COMPANY_IDS=<id> TYPES=mdna` after a dry run: Moody's 31 MD&As of 2001-2009 and 394 facts, $0.08 |
+| Employees for few years or none (Apple's and Visa's from manual rows, twelve companies with no series) | Item 1 of the 10-K (Employees, or Human Capital since 2020) and a 20-F's Item 6.D, outside the MD&A | `make documents-ingest COMPANY_IDS=<ids> SOURCES=mdna` stores the section as type `employees` (`filings/documents/employees.py`), which `kpi-propose` reads for `employees` alone; then `make kpi-propose COMPANY_IDS=<ids> KPIS=employees` ($0.04 for all 21, 298 facts). A year still missing: the 10-K prints no total (Visa FY2016-2017, Tesla FY2016's two companies apart: dismissed gap issues), the count is in a table (Costco from fiscal 2006, global mapping 367; TSMC needs one), or the filing is not placed (an EDGAR report date that is no year end) |
 
 ## A foreign filer's two bases and half years (ASML, 2026-12)
 
@@ -113,7 +114,8 @@ until fixed.
 | Units inside net bookings or backlog ("including 23 EUV systems") filed as systems sold | The model reads any EUV unit count as the sold KPI | Reject as another kpi (issue 358) |
 | Bookings and backlog missing 2011 Q2 to 2013 Q3 | The releases print them "excluding EUV", which the definitions exclude | Open owner question (issue 72): a twin key, or leave the gap |
 
-| Dividends per share where a filer tags only year-to-date contexts (Visa fiscal 2010-2017, 2021) | The MD&A's "On <date>, our board of directors declared a ... dividend ... of $X per share" | Manual facts by pattern, each placed in the quarter of its declaration date (Visa 1100001-1100037); check every one against the tagged quarters it overlaps |
+| Dividends per share where a filer tags only year-to-date contexts (Visa fiscal 2010-2017, 2021) | The MD&A's "On <date>, our board of directors declared a ... dividend ... of $X per share" | Manual facts by pattern, each placed in the quarter of its declaration date (Visa 1100001-1100037); check every one against the tagged quarters it overlaps. `dividends_per_share` is a flow (2026-12-20), but Visa's year-to-date and annual tags are the quarter's rate, so 1100381 still ignores them, the manual facts stay, and the years are the sum of the quarters |
+| A dividend quarter of 0, or a year that misses the 10-K's tag (`17`, flows whose quarters miss the year) | The filer tagged the quarter's rate in one year-to-date context (Costco's six months of fiscal 2011, its six and nine months of 2019), a special dividend in the year only (Costco's fiscal 2013 declared tags, 2021, 2024), or a wrong nine months (S&P Global's 2021 10-Q: 2.01 for 2.31) | A company `ignore` row with `column_pattern` on that column; a negative remainder is already dropped (a split between the two prints) |
 | Headcount at the fiscal year end | A 10-K's Item 1, which the stored MD&A leaves out | Manual facts from the 10-K (Visa 1100038-1100053); a call's floor ("more than 31,000") is then rejected as `not a fact` |
 
 ## Wrong proposals found in review
@@ -284,8 +286,8 @@ these is a dismissed `gap` issue, so the next run does not search again.
 Not printed, dismissed as `gap` issues: non-GAAP figures in quarters before
 2017 without special items (only the Actual column), adjusted operating
 income after 2016, adjusted net revenue outside 2021-2023, transaction
-counts after Q3 2018, quarterly dividends while only the year to date was
-tagged.
+counts after Q3 2018. The quarterly dividends only the years to date
+tagged are derived since dividends per share became a flow (2026-12-20).
 
 ## Data sheets and MD&A (Apple, 2026-12)
 
@@ -304,7 +306,8 @@ mapped or the parser misread. The first `19` showed units ending at fiscal
 | MD&A tax rates, segment growth, Retail operating income, capex and gross margin guidance never proposed | The default `kpi-propose` types leave out `mdna` | A run with `--types mdna` ($0.04). Reject restated comparatives (10-K/A of January 2010) where the as-filed print exists, accrual capex ("capital expenditures were ..., consisting of"), and the 10-Q's repeat of the release's guidance |
 
 Not defects: quarter-end employees, Q4 tax rates and Q4 dividends are never
-printed; non-GAAP exists only in FY2005-FY2006 and Q4 FY2008-Q4 FY2009;
+printed (the Q4 dividends are derived since 2026-12-20, the year less nine
+months); non-GAAP exists only in FY2005-FY2006 and Q4 FY2008-Q4 FY2009;
 Apple stopped EPS guidance after October 2012 and unit reporting after
 FY2018. Each is a dismissed `gap` issue (386-402).
 
@@ -363,3 +366,28 @@ Not defects: AMD guides gross margin and operating expenses on the non-GAAP
 basis only from 2013, so the GAAP guidance series stop; the Q4 effective
 tax rate is printed only for the year; from 2025 Client and Gaming report
 operating income as one segment. Each is a dismissed `gap` issue (484-495).
+
+## Slide text and pie charts (TSMC, ASML, 2026-12-20)
+
+| What shows | Cause | Fix |
+| --- | --- | --- |
+| A deck or release with figures in its text has no cells, and its capex, operating cash flow, free cash flow or wafer shipments are manual rows | Its text layer is a `<font color="#FFFFFF">` per line (TSMC's decks before 2019, ASML's 2012-2015 releases), or pieces placed by `position:absolute` (ASML's 2011-2012 decks), not a 1pt or white style | Parser 44 (`_is_hidden`, `_placed_texts`): read like the hidden text, one slide per run. "Free Cash Flow(1)72.68" glued to its figure is split (`_GLUED`) |
+| The summary beside guidance (gross margin, operating margin, opex, shipments) read only from prose | The text prints its headers out of order ("3Q23 Guidance" above, "3Q23 2Q23 3Q22 3Q23 Over 2Q23 ..." after the rows) | Parser 44 (`_guidance_tables`): read where each row's changes follow from its figures; the guidance column is `forecast`. TSMC's 2016-2018 slides glue label and figure ("Margin49.1%") and its 1Q14 deck prints two guidance columns: still not read (manual row 1900159 kept) |
+| Platform shares are manual rows | The pie prints "2Q20 Revenue by Platform Smartphone 47% Automotive 4% ..." | Parser 44 (`_share_charts`): a period, a measure split by a line, three or more pairs adding up to 100; mappings 1900488-1900492 by `path_pattern` `revenue by platform`. Decks of 3Q20, 4Q20, 2Q22-4Q22, 3Q23 and from 3Q25 print the shares in the image alone. One label glued to the next ("DCESmartphone", FY2023) keeps manual row 1900151 |
+| A quarter's cash flow changes after the parser change | The quarter's own deck now gives a cell, which ranks before the next year's restated reprint (TSMC's Q3 and Q4 2012 operating cash flow, 76.63 and 85.41 billion where the 2013 decks reprint 75.40 and 84.80) | Not a defect: first print wins |
+
+Revenue by technology parses the same way, but its prose figures already
+fill every quarter, so it has no mapping. No other company's stored HTML
+prints a pie this way.
+
+## Counts listed by place in prose (Costco, 2026-12-20)
+
+| What the page showed | Cause | Fix | `17`/`19` section that shows it |
+| --- | --- | --- | --- |
+| Warehouses by country only from manual rows (174), the model's own facts the company total only | "Costco currently operates 416 warehouses, including 307 in the United States, 61 in Canada, ..." is prose; the model's prompt lists reporting segments, not countries | Parser 44 (`documents/place_counts.py`): the sentence is read as cells where its places add up to the total; mappings 1700355-1700357 on `release`. 172 manual rows deleted | Unmapped row labels now list the other countries ("warehouses in Japan"), unread until a member is decided |
+| A quarter's count from a monthly sales release, not the results release | Dated by the day its text names, the release's "four weeks ended" is a month's end and the earlier print wins | An undated sentence takes its period from the document's dated tables only | KPI prints that disagree |
+
+Kept manual: Q1 FY2005 (1700010-1700011), a plain-text release whose tables
+the parser does not date. Map a new company's count the same way: the
+unit's row label alone for the total, "<unit> in <place>" for each place,
+on the document type whose count the series takes.

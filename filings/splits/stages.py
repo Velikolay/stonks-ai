@@ -33,9 +33,9 @@ from .rows import first_filed, overrides, split_frame
 from .text import Mention
 
 #: Documents that are a filing's own content: its tagged facts from EDGAR's
-#: company facts and its MD&A. Read as documents they would confirm the
-#: filings with the filings' own figures.
-FILING_DOCUMENTS = ("xbrl", "mdna")
+#: company facts, its MD&A and its headcount section. Read as documents they
+#: would confirm the filings with the filings' own figures.
+FILING_DOCUMENTS = ("xbrl", "mdna", "employees")
 
 #: Words of a cell that make it a weighted share count or EPS row.
 _EPS_OR_SHARES = r"(?i)(dilut|basic)"

@@ -805,6 +805,19 @@ _SHARE_BASE = re.compile(
 )
 
 
+def _opens_on_base(column: list[TableCell]) -> bool:
+    """Whether the column opens on revenue at 100, or on its parts and then
+    revenue at 100 where the parts add up to it (each rounded to a tenth)."""
+    for k, cell in enumerate(column):
+        if cell.value == 100 and _SHARE_BASE.match(cell.row_label.strip()):
+            parts = [c.value for c in column[:k] if c.value is not None]
+            return not parts or (
+                len(parts) > 1
+                and abs(sum(parts, Decimal(0)) - 100) <= Decimal("0.05") * len(parts)
+            )
+    return False
+
+
 def _common_size(cells: list[TableCell]) -> list[TableCell]:
     """A column whose first figure is revenue at "100%" and whose other
     figures are percentages or print no unit holds percentages of revenue.
@@ -815,7 +828,10 @@ def _common_size(cells: list[TableCell]) -> list[TableCell]:
     34.7 was read as an amount. The first row must be the line the others
     are shares of, so a growth or ownership rate of 100% above amounts
     leaves them as they are, and each header block of a column is judged on
-    its own.
+    its own. The line may follow its parts instead, where they open the
+    column with "%" and add up to it: Netflix's 2002-2005 10-Qs print
+    "Subscription 97.9%", "Sales 2.1", "Total revenues 100.0", then
+    "Operating income (loss) (6.2)", which was read as $6.20.
     """
     columns: dict[tuple[int, str], list[TableCell]] = {}
     for cell in cells:
@@ -828,8 +844,7 @@ def _common_size(cells: list[TableCell]) -> list[TableCell]:
         first = column[0]
         if (
             first.unit == "percent"
-            and first.value == 100
-            and _SHARE_BASE.match(first.row_label.strip())
+            and _opens_on_base(column)
             and any(c.unit == "unknown" for c in column)
             and all(c.unit in ("percent", "unknown") for c in column)
         ):

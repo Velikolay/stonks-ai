@@ -15,6 +15,8 @@ from filings.core.ids import positive_hash
 from filings.parsers.doc_tables import TableCell, document_cells
 
 from . import xbrl_instance
+from .place_counts import place_count_cells
+from .text import document_text
 
 #: Content types whose tables the parser reads; ``json`` is a filing's
 #: tagged facts (xbrl_facts.py, xbrl_instance.py).
@@ -23,6 +25,9 @@ TABULAR = ("html", "xlsx", "text", "json")
 #: IR site posts has no HTML twin on EDGAR (Visa's operational performance
 #: data from fiscal 2018). Other PDFs are read as prose only.
 TABLE_PDFS = ("supplement",)
+#: Content types whose prose is read for counts listed by place
+#: (place_counts.py): what the company wrote, beside its tables.
+PROSE = ("html", "text")
 
 
 def is_tabular(content_type: str, document_type: str) -> bool:
@@ -59,6 +64,8 @@ def cell_rows(
         found = xbrl_instance.cells(data)
     else:
         found = document_cells(data, content_type)
+        if content_type in PROSE:
+            found += place_count_cells(document_text(data, content_type), found)
     rows = []
     for cell in found:
         value: Optional[Decimal] = cell.value

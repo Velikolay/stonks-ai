@@ -1826,7 +1826,32 @@ only on a year end and a 10-Q only off one (`_before_xbrl` in
 [documents.py](filings/scripts/documents.py)): Microsoft's 10-Qs of
 fiscal 2003 to 2008 print its segments' operating income, and from fiscal
 2005 their revenue, where five quarters' releases print no table. Alphabet's paid clicks, impressions and TAC are only
-there after its releases stopped printing them in 2020. `xbrl` stores each
+there after its releases stopped printing them in 2020. The same pass
+stores each 10-K's and 20-F's headcount section as a document of type
+`employees` ([employees.py](filings/documents/employees.py)): in Item 1
+(Business, up to Item 1A, 1B or 2) or a 20-F's Item 6 (up to Item 7), the
+heading that names the workforce ("Employees", "Human Capital", "Our
+People", "6.D Employees") up to the next heading set the same way, by
+weight, slant, underline, capitals, size and centring. A heading is a line
+of its own or the emphasised words that open a paragraph ("Employees."
+run into Walmart's 2008 text), and a run-in section also ends at an
+emphasised line of its own. A line repeated three times or more (a running
+title), a link (the table of contents) and a table row (a bold header
+row) end nothing, unless the heading itself is in a table (TSMC's 20-F),
+and a heading followed at once by another is a contents entry. An item
+that has no such heading keeps the lines of it that state a headcount
+("approximately 17,000 employees"). Its URL is the filing's with
+`#employees`, since a document is unique on its company and URL and the
+filing's MD&A has the plain one; `source_link` puts its text directive
+after that fragment. A 20-F filed before the company's first XBRL filing
+is placed as a 10-K is. A report with no section is remembered per
+`SECTION_VERSION` and not downloaded again. `kpi-propose` reads the type
+by default for the `employees` KPI alone (`TYPE_KPIS` in
+[kpi_propose.py](filings/scripts/kpi_propose.py)), so its prompts ask
+nothing else of it. Before, Apple's and Visa's headcounts were manual
+facts and twelve companies had no series; every company but TSMC, whose
+20-Fs print the count in a table no mapping reads, now has one for most
+years from 2002. `xbrl` stores each
 such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
 whose URL is the filing's index; a cell's row label is the concept
@@ -1910,7 +1935,26 @@ names TTM reads it (`matching_mappings` in
 [normalized.py](filings/kpis/stages/normalized.py)), as Amazon's `_ttm`
 keys do, and Tesla's TTM rows no longer print as its quarterly net
 income. A flow's missing quarter is its year to date less the quarters before;
-a rate or average is never derived. A year-over-year change column ("Change
+a rate or average is never derived. Dividends declared per share are a flow
+(`dividends_per_share`, global): Apple's fourth quarters from fiscal 2019
+are the 10-K's year less the third 10-Q's nine months, Mastercard's
+2010-2018 quarters its years to date less the quarters before, Walmart's
+fourth quarter the zero left after the year's dividend it declares in the
+first, and a year no filing tags is the sum of its quarters (Visa's). A
+per-share quarter that comes out below zero is not derived (`PER_SHARE` in
+[periods.py](filings/kpis/stages/periods.py)): the year to date was filed
+after a stock split, on the new share count, and what it subtracts before
+it, on the old (Apple's fiscal 2020, 0.795 less 2.36; Mastercard's 2013,
+Walmart's fiscal 2024). Nor is one that comes out at exactly zero between
+two quarters printed at other figures, which a 2-for-1 split gives (0.10
+for the half year on the new count less 0.10 for the first quarter on the
+old); Walmart's zeros sit between derived quarters and stay. The KPI
+stages read no split, since `stock_splits` runs after them and
+`filing_splits` is a statement table, so a split that leaves a positive
+remainder is still derived. A filer that tags the quarter's rate in its
+year-to-date and annual contexts ignores those with a mapping (Visa's
+1100381). A year summed across a split mixes the two counts, and the
+quarters a special dividend is left out of miss the year. A year-over-year change column ("Change
 from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
 `yoy`; only a mapping with `column_kind` `yoy` reads it, so a growth KPI
 (Alphabet's paid clicks growth) takes it and a margin beside it never does.
@@ -2268,10 +2312,27 @@ or more distinct periods in order, the change columns it names ("QoQ",
 "YoY"), and rows of one figure per period and at most one per change
 column. A row that prints more or fewer figures ends the table, since a
 blank cell, a guidance column or an "Amount | %" pair cannot be told apart
-in the text: TSMC's "3Q26 3Q26 2Q26 3Q25" and ASML's "2025 2026 2025 2026"
-repeat a period and are left to the model, as are charts, whose figures
-come before their periods; so is the tail of such a run ("3Q26 2Q26
-3Q25"), which would put three figures under the wrong columns. A header
+in the text: ASML's "2025 2026 2025 2026" repeats a period and is left to
+the model, as are charts whose figures come before their periods; so is
+the tail of such a run ("3Q26 2Q26 3Q25"), which would put three figures
+under the wrong columns. TSMC's summary slide prints its headers out of
+order ("3Q23 Guidance" above the rows, "3Q23 2Q23 3Q22 3Q23 Over 2Q23 3Q23
+Over 3Q22" after them), and is read where the slide names its guidance
+once, prints three distinct periods or more, latest first, and a change
+word, and where each row's figures run the latest period, the guidance
+(optional, a range read as its low end), the earlier periods and one change
+per change header (`_guidance_tables`). A row whose changes do not follow
+from its figures, within their rounding, is left out, and the table needs
+two rows that follow, so a column set in the wrong place does not pass;
+the guidance column is the kind `forecast`. A slide with two guidance
+columns (TSMC's 1Q14 deck, revised beside original) is not read. A pie
+chart under a title that names one period and a measure ("2Q20 Revenue by
+Platform", "... Net sales by ...", "... mix") followed by three or more
+"label N%" pairs with distinct labels of at most four words, whose shares
+add up to 100 (within 2 for whole percents, 0.5 for tenths), is one table:
+each pair a row, the period its column, unit percent (`_share_charts`). A
+legend printed without its shares, or shares glued to the next label
+("2%90nm"), is not read. A header
 printed again where a row's figures would start is the next table's
 (ASML's annual report runs its tables' headers into one text), and a
 change word that opens the first row's label is no column ("Y/Y Change
@@ -2293,13 +2354,68 @@ row is not read. A decline in parentheses with its unit ("(4) bps",
 "(5.5)ppts", "$(0.07)") is a figure. The hidden text is
 read only where the document's own tables give no figures (TSMC's releases
 repeat theirs in it), and a block printed twice once (parser 36); white
-type is the text's own colour, not a white background (TSMC's 20-F). Tesla's 19
+type is the text's own colour, not a white background (TSMC's 20-F), or a
+`<font color="#FFFFFF">` per line (TSMC's decks before 2019, ASML's 2012-2015
+releases, whose HTML held no table and gave no cell); such lines one after
+another, with no image, rule or visible text between them, are one slide's
+text. Text placed on the page piece by piece (`position:absolute; left:
+...px; top: ...px`, ASML's 2011-2012 decks) is read the same way, a slide
+per parent element, its pieces in lines from the top and each line from the
+left (`_placed_texts`). A figure glued to the label before it
+("Flow(1)72.68", "Expenditures(112.54)") is split off where it cannot be a
+footnote mark, and a lone "(1)" between two rows is a mark only where the
+slide prints it again after a label. Tesla's 19
 letters with such text give 11,274 cells, its operational summary among
 them (production, deliveries, storage, Supercharger and location counts,
 the lease fleet); its letters of 2021 to April 2023 print those figures in
 the image alone. TSMC's decks give its free cash flow for 26 quarters from
-2014, ASML's for 2014 to 2017. Cells extracted before parser 37 read these
-tables otherwise: run `make documents-extract` before the refresh.
+2014, ASML's for 2014 to 2017. Parser 44 adds 2,101 cells in 51 of TSMC's
+documents (20 read for the first time: its 2010-2018 decks' cash flows,
+operating expenses and wafer shipments, the summaries beside guidance, the
+platform and technology pies from 2Q20), 1,455 in 17 of ASML's 2011-2015
+releases and decks (its free cash flow for 2013 and Q1 2014), and 55 in
+five Tesla letters. TSMC's pies print their figures in the image alone in
+3Q20, 4Q20, 2Q22-4Q22, 3Q23 and from 3Q25. Cells extracted before parser
+44 read these tables otherwise: run `make documents-extract` before the
+refresh.
+
+**Counts listed by place.** A release that states a count in prose, total
+first and then each place ("Costco currently operates 416 warehouses,
+including 307 in the United States, 61 in Canada, 15 in the United Kingdom,
+five in Korea, three in Taiwan, four in Japan and 21 in Mexico"), is read
+without the model, beside its tables
+([place_counts.py](filings/documents/place_counts.py), parser 44): a total
+of a unit ("operates N <units>", "with N <units> in operation", "a total of
+N <units> worldwide", "employed N full-time employees"), then "including",
+"with", a colon, a dash or a bracket, and items "<count> in <Place>" in
+digits or words ("five in Korea", "one each in Iceland, France, and
+China", "23 warehouses in Mexico"), with nothing but commas, semicolons
+and "and" between them. Only a list whose parts add up to the total
+exactly is read: "including 20 in Texas" is a selection, and Amazon's 2019
+letter ("840,000 workers worldwide, including over 590,000 in the U.S.,
+...") is not read. A line that breaks inside the list ("21 in the United" /
+"Kingdom, ...") is joined to the next. The sentence gives one cell for the
+total, row label the unit as printed ("warehouses"), and one per place
+("warehouses in the United States and Puerto Rico"), unit `count`, a
+balance (`period_months` 0); a sentence is no table, so its cells carry a
+negative `table_index` and the sentence as `table_title`, which is what the
+KPI refresh quotes for them, so `source_link` scrolls to it. The period is
+the sentence's own date ("At February 15, 2004", "as of December 31,
+2012") or the fiscal year it closes ("ended its 2017 fiscal year": FY),
+else the latest period end the document's own tables print, a retail
+month's aside: a count stated "currently" in a results release is that
+quarter's, as the owner decided. A document whose tables print no date
+gives such a sentence no cell, since a monthly sales release heads its
+tables "4 Weeks" and "52 Weeks" and the day its text names is a month's
+end (Costco's August 2006 and November 2012 sales releases had won their
+quarters as the earlier print). Costco's 94 results releases from 2003 give
+its warehouses, by United States and Canada (mappings 1700355-1700357,
+document type `release`); of the other companies only Alphabet's 2012-2014
+releases (full-time employees in Google and Motorola) and Tesla's second
+quarter 2013 letter (41 retail locations by region) print the shape. A
+plain-text release whose tables the parser does not date (Costco's first
+quarter of fiscal 2005) is not read. Cells extracted before parser 44 lack
+these: run `make documents-extract` before the refresh.
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
@@ -2331,7 +2447,10 @@ same header, print "%" or no unit at all (a growth or ownership rate of
 "Results of Operations" as a share of revenue: "Revenue 100.0%", "Total
 operating expenses 34.7", "Net income 6.9%"; `_common_size` in
 [cells.py](filings/parsers/doc_tables/cells.py), parser 27), whose 34.7
-had read as an amount, a bare date under a title that
+had read as an amount; the column may open on revenue's parts instead,
+"%" on the first, where they add up to revenue at 100 below them
+(Netflix's 2002-2005 10-Qs: "Subscription 97.9%", "Sales 2.1", "Total
+revenues 100.0", then operating income's "(6.2)", parser 44), a bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
 or "(in billions)" scale a table. A capital M, B or K in a cell of its
