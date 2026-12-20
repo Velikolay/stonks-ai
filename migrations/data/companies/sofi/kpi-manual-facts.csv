@@ -1,0 +1,2 @@
+id,company_id,kpi,axis,member,kind,fiscal_year,fiscal_quarter,period_months,value,low,high,issued_date,source_url,quote,method
+2100001,21,cet1_ratio,,,actual,2022,3,,24.2,,,2022-11-09,https://www.sec.gov/Archives/edgar/data/1818874/000181887422000241/sofi-20220930.htm,"The risk- and leverage-based capital ratios and amounts are presented below: September 30, 2022 Amount Ratio Required Minimum (1) Well-Capitalized Minimum (2) ... SoFi Technologies CET1 risk-based capital $ 3,157,539 24.2 %",manual

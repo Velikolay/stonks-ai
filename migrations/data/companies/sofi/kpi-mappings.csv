@@ -45,8 +45,41 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 2100200,21,contribution_margin,contribution margin\W+lending( \(gaap\))?,,,Business Segment,Lending,,,,,,
 2100201,21,contribution_margin,contribution margin\W+financial services,,,Business Segment,Financial Services,,,,,,
 2100202,21,contribution_margin,contribution margin\W+technology platform,,,Business Segment,Technology Platform,,,,,,
-2100203,21,non_gaap_revenue,adjusted net revenue( \(non-gaap\))?,^(?!.*segment financials),,,,,,,,,"Adjusted net revenue, SoFi's non-GAAP revenue (global key). Not in 'Segment Financials', whose 2021-2023 tables print Lending's adjusted net revenue under the same plain label"
+2100203,21,non_gaap_revenue,adjusted net revenue( \(non-gaap\))?,^(?!lending >)(?!.*(segment financials|segment results)),,,,,,,,,"Adjusted net revenue, SoFi's non-GAAP revenue (global key). Not in 'Segment Financials', the MD&A Executive Overview's Lending block or the 10-Q and 10-K segment results tables, which print Lending's adjusted net revenue under the same plain label (2100231-2100232 read those)"
 2100204,21,non_gaap_revenue,adjusted net revenue\W+lending( \(non-gaap\))?,,,Business Segment,Lending,,,,,,Lending adjusted net revenue; the only segment SoFi adjusts
 2100205,21,non_gaap_net_income,adjusted net income( \(loss\))?( \(non-gaap\))?,,,,,,,,,,
 2100206,21,non_gaap_eps_diluted,adjusted earnings per share\W+diluted( \(non-gaap\))?,,,,,,,,,,
 2100207,21,financial_services_revenue_per_product,financial services revenue per product,,,,,,,,,,The release table row from Q3 2026 (with its prior-year comparative)
+2100208,21,revenue,total net revenue\W+lending( \(gaap\))?,,,Business Segment,Lending,,,,,,"Lending's total net revenue, labelled with the segment (segment results tables, the adjusted net revenue reconciliations)"
+2100209,21,revenue,total net revenue,^lending >|> lending( –)? segment results,,Business Segment,Lending,,,,,,"Lending's total net revenue in its own block or table: Segment Financials, the 10-Q and 10-K segment tables, Business Highlights, Summary Results by Segment"
+2100210,21,revenue,total net revenue\W+financial services,,,Business Segment,Financial Services,,,,,,
+2100211,21,revenue,total net revenue,^financial services >|> financial services( –)? segment results,,Business Segment,Financial Services,,,,,,As 2100209
+2100212,21,revenue,total net revenue\W+technology platform,,,Business Segment,Technology Platform,,,,,,
+2100213,21,revenue,total net revenue,^technology platform >|> technology platform( –)? segment results,,Business Segment,Technology Platform,,,,,,As 2100209
+2100214,21,revenue,total net revenue,^consolidated( – gaap)? >,,,,,,,,,"The company's total net revenue in the Segment Financials consolidated block and the Consolidated Results Summary: the only print of 2019-2020's quarters"
+2100215,21,ignore,total net revenue( \((gaap|loss)\))?,^(corporate/other|reportable segments total|other) >|segment results|corporate/other,,,,,,,,,"A segment's or the segments' total net revenue under no segment name the mappings above read (Corporate/Other, the reportable segments' sum, a segment table's own plain row); global 1 had read them as the company's. Its id ranks it after 2100208-2100214"
+2100216,21,revenue_growth,total net revenue,^consolidated – gaap >,,,,,,,,yoy,The Consolidated Results Summary's change column beside the quarter and the year
+2100217,21,revenue_growth,total net revenue\W+lending( \(gaap\))?,,,Business Segment,Lending,,,,,yoy,Segment results tables' change column
+2100218,21,revenue_growth,total net revenue,> lending – segment results,,Business Segment,Lending,,,,,yoy,
+2100219,21,revenue_growth,total net revenue\W+financial services,,,Business Segment,Financial Services,,,,,yoy,
+2100220,21,revenue_growth,total net revenue,> financial services – segment results,,Business Segment,Financial Services,,,,,yoy,"The 2021-2022 releases' Financial Services table, which labels the row without the segment"
+2100221,21,revenue_growth,total net revenue\W+technology platform,,,Business Segment,Technology Platform,,,,,yoy,
+2100222,21,revenue_growth,total net revenue,> technology platform – segment results,,Business Segment,Technology Platform,,,,,yoy,As 2100220
+2100223,21,non_gaap_revenue_growth,adjusted net revenue( \(non-gaap\))?,^consolidated – non-gaap >,,,,,,,,yoy,The Consolidated Results Summary's change in adjusted net revenue
+2100224,21,non_gaap_revenue_growth,adjusted net revenue\W+lending( \(non-gaap\))?,,,Business Segment,Lending,,,,,yoy,The Lending segment results table's change in its adjusted net revenue
+2100225,21,net_interest_income,net interest income,^(interest expense|consolidated) >|^ > (consolidated results of operations|average balances and net interest earnings analysis( \(continued\))?|business highlights)$,,,,,,,,,"The income statements, the 10-Q and 10-K MD&A consolidated results and average balance tables, Segment Financials' consolidated block"
+2100226,21,net_interest_income,net interest income,^lending >|> lending( –)? segment results,,Business Segment,Lending,,,,,,
+2100227,21,net_interest_income,net interest income,^financial services >|> financial services( –)? segment results,,Business Segment,Financial Services,,,,,,
+2100228,21,net_interest_income,net interest income( \((expense|loss)\))?,^technology platform >|> technology platform( –)? segment results,,Business Segment,Technology Platform,,,,,,
+2100229,21,net_interest_margin,net interest margin,^ > (average balances and net interest earnings analysis( \(continued\))?|business highlights)$,,,,,,,,,"The average balance tables (releases from Q2 2023, MD&A from the FY2022 10-K) and the MD&A's Business Highlights"
+2100230,21,eps_diluted,(earnings|loss|earnings \(loss\)) per share( attributable to common stockholders)?\W+(diluted|basic and diluted)( \(gaap\))?,^(?!consolidated – non-gaap),,,,,,,,,"Diluted EPS as the releases print it (the statements, the Consolidated Results Summary, the adjusted EPS reconciliation): a fourth quarter's only print, since the statements' Q4 is calculated"
+2100231,21,non_gaap_revenue,adjusted net revenue( \(non-gaap\))?,^lending >|> lending( –)? segment results,,Business Segment,Lending,,,,,,"Lending's adjusted net revenue under its own heading: Segment Financials' Lending block, the 10-Q and 10-K Lending segment tables"
+2100232,21,non_gaap_revenue,adjusted net revenue( \(non-gaap\))?,^consolidated >,,,,,,,,,The company's adjusted net revenue in Segment Financials' consolidated block (2019-2020 quarters)
+2100233,21,ignore,net (income|loss)( \(loss\))? attributable to common stockholders.*,,,,,,,,,,"Net income less the preferred dividends, the EPS numerator: global 3 had read it as net income, which the statements give"
+2100234,21,contribution_profit,contribution (profit|loss)( \(loss\))?,^lending >,,Business Segment,Lending,,,,,,"Segment Financials' Lending block (2019-2026), the only print of 2019 Q2 to 2020 Q1"
+2100235,21,contribution_profit,contribution (profit|loss)( \(loss\))?,^technology platform >,,Business Segment,Technology Platform,,,,,,As 2100234
+2100236,21,contribution_profit,contribution (profit|loss)( \(loss\))?,^financial services >,,Business Segment,Financial Services,,,,,,As 2100234
+2100237,21,contribution_profit,contribution loss,^ > segment financials$,release,Business Segment,Financial Services,,,,,,"Segment Financials' Financial Services block to 2023, the only one that prints a contribution loss, which no other block's line names so it stays outside the heading"
+2100238,21,cet1_ratio,cet1 risk-based capital,^sofi technologies > capital management,mdna,,,,,,,,"The 10-Q MD&A's capital table, SoFi Technologies' Ratio column (Q3 2022 to Q3 2023, before the release tables 2100193 reads); the bank's rows sit under SoFi Bank",ratio
+2100239,21,net_income,net (income|loss)( \(loss\))?,^consolidated >,release,,,,,,,,"Segment Financials' consolidated block, the only print of 2019's quarters"
+2100240,21,revenue_growth,total net revenue,> year ended december 31\W+\d{4} compared to,mdna,,,,,,,yoy,The FY2021 10-K MD&A's year-over-year table

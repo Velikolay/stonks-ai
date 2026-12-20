@@ -2100,6 +2100,25 @@ until the heading closes (`_QUALIFIER` in
 2010-2011 10-Qs print "Year-over-year percentage growth:" over that row
 over "International" and "Consolidated", and their growth excluding FX
 had read as reported.
+A table of blocks, one per segment, prints the same lines under each
+heading at its own indent: SoFi's "Segment Financials" print "Lending",
+its "Total noninterest income", an indented "Total net revenue",
+"Adjusted net revenue" and "Contribution profit", then "Technology
+Platform" and the same lines. There a "Total" row, or a line back at the
+indent after the indented subtotal, is the block's own line and does not
+close its heading (`_labels_repeated_under_siblings` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 38). Sections at
+one indent are blocks where they print three or more of the same lines,
+subtotals included, compared without case or a trailing parenthetical
+("Total noninterest income (loss)"), and only the lines another block
+prints stay under the heading. A "Total" under "Revenue" and again under
+"Expenses" still closes each (Moody's releases). SoFi's segment revenue
+of 2019-2021 had read as the company's, 887 prints at odds with the
+statements; Netflix's 2014-2018 letter summaries now give each region's
+net additions, and Microsoft's and Uber's segment blocks keep their
+heading over every segment's operating income and bookings. Cells
+extracted before parser 38 read the old paths: run `make documents-extract`
+before the refresh.
 
 A statement that runs over a page break is two tables, and the second has
 no header rows. It takes the first one's column headers and periods where
