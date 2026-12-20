@@ -1321,15 +1321,16 @@ def _labelled_year_pair(columns: dict[int, _Column], j: int) -> Optional[Period]
         ):
             break
         run.append(c.period)
-    labels = [_FISCAL.fullmatch(p.fiscal_label or "") for p in run]
+    labelled = [
+        (p, found)
+        for p in run
+        if (found := _FISCAL.fullmatch(p.fiscal_label or "")) is not None
+    ]
     pairs = [
-        (run[a], run[b])
-        for a in range(len(run))
-        for b in range(len(run))
-        if labels[a]
-        and labels[b]
-        and labels[a]["q"] == labels[b]["q"]
-        and int(labels[a]["y"]) - int(labels[b]["y"]) == 1
+        (later, earlier)
+        for later, a in labelled
+        for earlier, b in labelled
+        if a["q"] == b["q"] and int(a["y"]) - int(b["y"]) == 1
     ]
     return pairs[0][0] if len(pairs) == 1 else None
 
