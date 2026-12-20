@@ -354,6 +354,37 @@ def test_cells_map_scale_place_and_keep_the_first_print():
     assert out.height == 3
 
 
+def test_a_sentence_read_as_cells_is_quoted_whole():
+    # A count listed by place (documents/place_counts.py): no table, so a
+    # negative table index, and the sentence is the table title.
+    sentence = (
+        "We currently operate 301,600 paid memberships, including 200,000 in "
+        "the United States and 101,600 in Canada."
+    )
+    cell = {
+        **_cell(
+            1,
+            11,
+            "paid memberships at end of period",
+            "",
+            301_600,
+            end="2025-12-31",
+            months=0,
+        ),
+        "table_index": -1,
+        "table_title": sentence,
+        "unit": "count",
+    }
+    out = normalized.run(_data([cell]))
+    row = out.filter(pl.col("kpi") == "paid_memberships").row(0, named=True)
+    assert row["source_quote"] == sentence
+    assert (row["fiscal_year"], row["fiscal_quarter"], row["value"]) == (
+        2025,
+        4,
+        Decimal(301_600),
+    )
+
+
 def test_path_pattern_and_company_rows_take_precedence():
     data = _data(
         [

@@ -65,7 +65,12 @@ class Grid:
 
 @dataclass(frozen=True)
 class TableCell:
-    """One numeric cell, with what its row and column say about it."""
+    """One numeric cell, with what its row and column say about it.
+
+    A sentence of prose read as cells (counts listed by place,
+    ``filings.documents.place_counts``) has a negative ``table_index``, and
+    its ``table_title`` is the sentence, which is what quotes it.
+    """
 
     table_index: int
     table_title: str
