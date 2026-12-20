@@ -1,0 +1,2 @@
+id,company_id,kpi,axis,member,kind,fiscal_year,fiscal_quarter,period_months,value,low,high,issued_date,source_url,quote,method
+1700001,17,warehouse_count,,,actual,2003,3,,416,,,2003-05-28,https://www.sec.gov/Archives/edgar/data/909832/000119312503006957/dex991.htm,"Costco currently operates 416 warehouses, including 307 in the United States, 61 in Canada, 15 in the United Kingdom, five in Korea, three in Taiwan, four in Japan and 21 in Mexico.",manual
