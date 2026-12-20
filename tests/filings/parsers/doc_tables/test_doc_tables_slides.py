@@ -2,6 +2,8 @@
 shaped like Tesla's quarterly updates on EDGAR: an image per slide and its
 text in 1pt white type."""
 
+from decimal import Decimal
+
 from filings.parsers.doc_tables import document_cells
 from filings.parsers.doc_tables.slides import slide_grids
 
@@ -241,3 +243,220 @@ def test_a_parenthesised_figure_with_a_unit_is_a_figure():
     )
     rate = [c for c in cells if c.row_label == "Gross profit rate"]
     assert [(c.value, c.unit) for c in rate] == [(-4, "bps"), (-19, "bps"), (12, "bps")]
+
+
+def _lines(*lines: str) -> bytes:
+    """A slide whose text is a white ``font`` per line, as TSMC's decks to
+    2019 print it, after the slide's image."""
+    body = "".join(
+        f'<p style="margin-top:0px"><font size="1" color="#FFFFFF">{line}</font></p>'
+        for line in lines
+    )
+    return f'<html><body><img src="slide.jpg">{body}<hr></body></html>'.encode()
+
+
+CASH_FLOWS = (
+    "Cash Flows TSMC",
+    "(In NT$ billions) 4Q16 3Q16 4Q15",
+    "Beginning Balance 463.97 622.36 515.73",
+    "Cash from operating activities 185.22 126.41 144.67 Capital expenditures "
+    "(112.54)&nbsp;(103.78)&nbsp;(84.52)",
+    "Ending Balance 541.25 463.97 562.69",
+    "(1)",
+    "Free Cash Flow 72.68 22.63 60.15",
+    "(1) Free cash flow = Cash from operating activities &#150; Capital expenditures",
+    "&copy; 2017 TSMC, Ltd",
+)
+
+
+def test_white_type_by_attribute_is_read_one_slide_at_a_time():
+    """TSMC's January 2017 deck sets each line of a slide in its own
+    ``<font color="#FFFFFF">``: the lines are one text, and the footnote mark
+    between two rows, which the slide explains below, ends no table."""
+    cells = document_cells(_lines(*CASH_FLOWS), "html")
+    by_row = {}
+    for c in cells:
+        by_row.setdefault(c.row_label, []).append((c.fiscal_label, c.value))
+    assert by_row["Capital expenditures"] == [
+        ("Q4 2016", Decimal("-112.54")),
+        ("Q3 2016", Decimal("-103.78")),
+        ("Q4 2015", Decimal("-84.52")),
+    ]
+    assert by_row["Free Cash Flow"][0] == ("Q4 2016", Decimal("72.68"))
+    assert {c.scale for c in cells} == {1_000_000_000}
+
+
+def test_an_image_parts_two_slides_texts():
+    first = _lines("(In NT$ billions) 4Q16 3Q16 4Q15", "Beginning Balance 1.00 2.00")
+    second = _lines("3.00 Ending Balance 4.00 5.00 6.00")
+    data = first.replace(b"</body></html>", b"") + second.replace(b"<html><body>", b"")
+    assert document_cells(data, "html") == []
+
+
+def test_a_negative_figure_past_the_columns_is_no_footnote_mark():
+    """ASML's 2019 deck prints its footnote mark bare ("Free cash flow 1 619
+    ..."): the row has a figure more than its columns, and "(41)" is no mark,
+    so the table ends there rather than shift the next row."""
+    text = (
+        "Q2 2018 Q3 2018 Q4 2018 Q1 2019 Q2 2019 "
+        "Net income 584 680 788 355 476 "
+        "Free cash flow 1 619 352 1,442 (714) (41) "
+        "Cash and cash equivalents and short-term investments "
+        "2,980 2,948 4,034 3,275 2,335"
+    )
+    assert {c.row_label for c in _cells(text)} == {"Net income"}
+
+
+SUMMARY = (
+    "Selected Items from Statements of Comprehensive Income 3Q23 (In NT$ "
+    "billions unless otherwise noted) Guidance "
+    "Net Revenue (US$ billions) 17.28 16.7-17.5 15.68 20.23 +10.2% -14.6% "
+    "Net Revenue 546.73 480.84 613.14 +13.7% -10.8% "
+    "Gross Margin 54.3% 51.5%-53.5% 54.1% 60.4% +0.2 ppt -6.1 ppts "
+    "Operating Expenses (68.70) (58.19) (60.19) +18.1% +14.2% "
+    "Operating Margin 41.7% 38%-40% 42.0% 50.6% -0.3 ppt -8.9 ppts "
+    "Non-Operating Items 13.87 12.72 6.37 +9.1% +117.9% "
+    'Shipment (Kpcs, 12"-equiv. Wafer) 2,902 2,916 3,974 -0.5% -27.0% '
+    "* Diluted weighted average outstanding shares were 25,929mn units in 3Q23 "
+    "3Q23 2Q23 3Q22 3Q23 Over 2Q23 3Q23 Over 3Q22"
+)
+
+
+def test_results_beside_their_guidance_are_read_by_their_changes():
+    """TSMC's summary slide prints the quarter, its guidance, the quarter
+    before and the year-ago quarter, then the changes to each; its text sets
+    the headers after the rows and the guidance's apart. Each row's changes
+    check where its figures go, and a range is the guidance's."""
+    cells = _cells(SUMMARY)
+    opex = [c for c in cells if c.row_label == "Operating Expenses"]
+    assert [(c.fiscal_label, c.column_kind, c.value) for c in opex] == [
+        ("Q3 2023", "period", Decimal("-68.70")),
+        ("Q2 2023", "period", Decimal("-58.19")),
+        ("Q3 2022", "period", Decimal("-60.19")),
+    ]
+    margin = [c for c in cells if c.row_label == "Gross Margin"]
+    assert [(c.column_header, c.column_kind, c.value) for c in margin] == [
+        ("3Q23", "period", Decimal("54.3")),
+        ("3Q23 Guidance", "forecast", Decimal("51.5")),
+        ("2Q23", "period", Decimal("54.1")),
+        ("3Q22", "period", Decimal("60.4")),
+    ]
+    shipments = [c.value for c in cells if c.row_label.startswith("Shipment")]
+    assert shipments == [2902, 2916, 3974]
+
+
+def test_results_whose_changes_do_not_follow_are_not_read():
+    """Where a slide printed its guidance after the periods, the second
+    figure is no guidance: no row's changes follow from the figures as read,
+    and nothing is. A row whose own change is misprinted ("-40ppts." for
+    -4.0) is left out alone, periods out of order are no header, and two
+    guidance columns cannot be told apart."""
+    late = (
+        "3Q23 (In NT$ billions) Guidance "
+        "Net Revenue 546.73 480.84 613.14 540-550 +13.7% -10.8% "
+        "Operating Expenses (68.70) (58.19) (60.19) +18.1% +14.2% "
+        "EPS (NT Dollar) 8.14 7.01 10.83 8.00-8.20 +16.1% -24.9% "
+        "Gross Margin 54.3% 54.1% 60.4% 51.5%-53.5% +0.2 ppt -6.1 ppts "
+        "3Q23 2Q23 3Q22 3Q23 Over 2Q23 3Q23 Over 3Q22"
+    )
+    assert _cells(late) == []
+    misprinted = SUMMARY.replace("+0.2 ppt -6.1 ppts", "-40ppts. -27ppts.")
+    labels = {c.row_label for c in _cells(misprinted)}
+    assert "Gross Margin" not in labels and "Operating Expenses" in labels
+    # TSMC's July 2019 deck breaks a row's figures ("43.0% 43. 0% -45.0%"):
+    # the rows after it are read.
+    broken = SUMMARY.replace("54.3% 51.5%-53.5%", "54.3% 51. 5% -53.5%")
+    assert "Operating Expenses" in {c.row_label for c in _cells(broken)}
+    swapped = SUMMARY.replace("3Q23 2Q23 3Q22 3Q23 Over", "3Q23 3Q22 2Q23 3Q23 Over")
+    twice = SUMMARY.replace("Guidance", "Guidance Guidance (revised)")
+    assert _cells(swapped) == [] and _cells(twice) == []
+
+
+def test_a_pie_charts_shares_are_read_under_its_period():
+    """TSMC's decks print "Revenue by Platform" as a pie: the period and
+    measure, then each label and its share, which add up to 100."""
+    text = (
+        "2Q20 Revenue by Platform Smartphone 47% Automotive 4% HPC 33% DCE 5% "
+        "Others 3% IoT 8% Smartphone Automotive"
+    )
+    cells = _cells(text)
+    assert [(c.row_label, c.fiscal_label, c.value, c.unit) for c in cells][:3] == [
+        ("Smartphone", "Q2 2020", 47, "percent"),
+        ("Automotive", "Q2 2020", 4, "percent"),
+        ("HPC", "Q2 2020", 33, "percent"),
+    ]
+    assert {c.table_title for c in cells} == {"2Q20 Revenue by Platform"}
+
+
+def test_a_pies_legend_and_another_charts_rates_are_no_labels():
+    text = (
+        "1Q24 Revenue by Platform +3% -16% +5% +0% +33% -8% Growth Rate by "
+        "Platform (QoQ) Automotive 6% DCE 2% Others 2% IoT 6% Smartphone "
+        "Automotive OthersHPC IoT DCE HPC 46% Smartphone 38%"
+    )
+    shares = {c.row_label: c.value for c in _cells(text)}
+    assert shares == {
+        "Automotive": 6,
+        "DCE": 2,
+        "Others": 2,
+        "IoT": 6,
+        "HPC": 46,
+        "Smartphone": 38,
+    }
+
+
+def test_shares_the_text_crossed_or_that_miss_100_are_not_read():
+    """TSMC's 2013 decks print a share before its label ("Computer 7% 16%
+    Communication 57%"); a share run into a label ("2%90nm") loses one; and
+    shares that add up to 80 are no pie."""
+    crossed = (
+        "2Q13 Revenue by Application Industrial/Standard Consumer 20% Computer "
+        "7% 16% Communication 57%"
+    )
+    glued = "2Q24 Revenue by Technology 0.11/0.13um 2%90nm 1% 3nm 15% 5nm 35% 7nm 47%"
+    short = "2Q20 Revenue by Platform Smartphone 47% HPC 33%"
+    assert _cells(crossed) == [] and _cells(glued) == [] and _cells(short) == []
+
+
+def _placed(*slides: list[tuple[int, int, str]]) -> bytes:
+    """Slides whose text is placed piece by piece on the page, as TSMC's
+    October 2012 deck prints them: one table cell per slide."""
+    cells = "".join(
+        "<tr><td>"
+        + "".join(
+            f"<div style='position:absolute;left:{x}px;top:{y}px;'>{text}</div>"
+            for x, y, text in pieces
+        )
+        + "</td></tr>"
+        for pieces in slides
+    )
+    return f"<html><body><table>{cells}</table></body></html>".encode()
+
+
+def test_text_placed_on_the_page_is_read_line_by_line():
+    """Pieces are read from the top, each line from the left, one slide at
+    a time; a piece a pixel or two lower is on the same line."""
+    cash_flows = [
+        (82, 100, "Cash Flows"),
+        (612, 143, "2Q12"),
+        (512, 143, "3Q12"),
+        (712, 143, "3Q11"),
+        (82, 163, "(In NT billions)"),
+        (140, 193, "Beginning Balance"),
+        (520, 194, "178.44"),
+        (620, 193, "170.82"),
+        (720, 192, "150.98"),
+        (140, 223, "Free Cash Flow"),
+        (520, 223, "(1.70)"),
+        (620, 223, "10.50"),
+        (720, 223, "17.16"),
+    ]
+    other = [(100, 143, "1Q12 2Q12 3Q12"), (100, 193, "Beginning Balance 1 2 3")]
+    cells = document_cells(_placed(cash_flows, other), "html")
+    fcf = [(c.fiscal_label, c.value) for c in cells if c.row_label == "Free Cash Flow"]
+    assert fcf == [
+        ("Q3 2012", Decimal("-1.70")),
+        ("Q2 2012", Decimal("10.50")),
+        ("Q3 2011", Decimal("17.16")),
+    ]
+    assert len({c.table_index for c in cells}) == 2

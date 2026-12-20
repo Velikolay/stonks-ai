@@ -2306,10 +2306,27 @@ or more distinct periods in order, the change columns it names ("QoQ",
 "YoY"), and rows of one figure per period and at most one per change
 column. A row that prints more or fewer figures ends the table, since a
 blank cell, a guidance column or an "Amount | %" pair cannot be told apart
-in the text: TSMC's "3Q26 3Q26 2Q26 3Q25" and ASML's "2025 2026 2025 2026"
-repeat a period and are left to the model, as are charts, whose figures
-come before their periods; so is the tail of such a run ("3Q26 2Q26
-3Q25"), which would put three figures under the wrong columns. A header
+in the text: ASML's "2025 2026 2025 2026" repeats a period and is left to
+the model, as are charts whose figures come before their periods; so is
+the tail of such a run ("3Q26 2Q26 3Q25"), which would put three figures
+under the wrong columns. TSMC's summary slide prints its headers out of
+order ("3Q23 Guidance" above the rows, "3Q23 2Q23 3Q22 3Q23 Over 2Q23 3Q23
+Over 3Q22" after them), and is read where the slide names its guidance
+once, prints three distinct periods or more, latest first, and a change
+word, and where each row's figures run the latest period, the guidance
+(optional, a range read as its low end), the earlier periods and one change
+per change header (`_guidance_tables`). A row whose changes do not follow
+from its figures, within their rounding, is left out, and the table needs
+two rows that follow, so a column set in the wrong place does not pass;
+the guidance column is the kind `forecast`. A slide with two guidance
+columns (TSMC's 1Q14 deck, revised beside original) is not read. A pie
+chart under a title that names one period and a measure ("2Q20 Revenue by
+Platform", "... Net sales by ...", "... mix") followed by three or more
+"label N%" pairs with distinct labels of at most four words, whose shares
+add up to 100 (within 2 for whole percents, 0.5 for tenths), is one table:
+each pair a row, the period its column, unit percent (`_share_charts`). A
+legend printed without its shares, or shares glued to the next label
+("2%90nm"), is not read. A header
 printed again where a row's figures would start is the next table's
 (ASML's annual report runs its tables' headers into one text), and a
 change word that opens the first row's label is no column ("Y/Y Change
@@ -2331,13 +2348,30 @@ row is not read. A decline in parentheses with its unit ("(4) bps",
 "(5.5)ppts", "$(0.07)") is a figure. The hidden text is
 read only where the document's own tables give no figures (TSMC's releases
 repeat theirs in it), and a block printed twice once (parser 36); white
-type is the text's own colour, not a white background (TSMC's 20-F). Tesla's 19
+type is the text's own colour, not a white background (TSMC's 20-F), or a
+`<font color="#FFFFFF">` per line (TSMC's decks before 2019, ASML's 2012-2015
+releases, whose HTML held no table and gave no cell); such lines one after
+another, with no image, rule or visible text between them, are one slide's
+text. Text placed on the page piece by piece (`position:absolute; left:
+...px; top: ...px`, ASML's 2011-2012 decks) is read the same way, a slide
+per parent element, its pieces in lines from the top and each line from the
+left (`_placed_texts`). A figure glued to the label before it
+("Flow(1)72.68", "Expenditures(112.54)") is split off where it cannot be a
+footnote mark, and a lone "(1)" between two rows is a mark only where the
+slide prints it again after a label. Tesla's 19
 letters with such text give 11,274 cells, its operational summary among
 them (production, deliveries, storage, Supercharger and location counts,
 the lease fleet); its letters of 2021 to April 2023 print those figures in
 the image alone. TSMC's decks give its free cash flow for 26 quarters from
-2014, ASML's for 2014 to 2017. Cells extracted before parser 37 read these
-tables otherwise: run `make documents-extract` before the refresh.
+2014, ASML's for 2014 to 2017. Parser 42 adds 2,101 cells in 51 of TSMC's
+documents (20 read for the first time: its 2010-2018 decks' cash flows,
+operating expenses and wafer shipments, the summaries beside guidance, the
+platform and technology pies from 2Q20), 1,455 in 17 of ASML's 2011-2015
+releases and decks (its free cash flow for 2013 and Q1 2014), and 55 in
+five Tesla letters. TSMC's pies print their figures in the image alone in
+3Q20, 4Q20, 2Q22-4Q22, 3Q23 and from 3Q25. Cells extracted before parser
+42 read these tables otherwise: run `make documents-extract` before the
+refresh.
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
