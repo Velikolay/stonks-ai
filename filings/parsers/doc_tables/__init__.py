@@ -26,7 +26,7 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 39
+PARSER_VERSION = 40
 
 
 @dataclass(frozen=True)
@@ -247,7 +247,11 @@ def with_periods_of(
             head.column_header
         ):
             return cells
-        wanted = "other" if head.column_kind == "period" else head.column_kind
+        # A period column's twin reads as no period, a dated change's as a
+        # plain change: the dates are what the table leaves out.
+        wanted = {"period": "other", "yoy": "change"}.get(
+            head.column_kind, head.column_kind
+        )
         if cell.column_kind != wanted or _DATED_WORD.search(cell.column_header):
             return cells
     periods = {
@@ -260,6 +264,17 @@ def with_periods_of(
     out = []
     for cell in cells:
         head = heads[cell.column_index]
+        if head.column_kind == "yoy":
+            out.append(
+                replace(
+                    cell,
+                    column_kind="yoy",
+                    period_end=head.period_end,
+                    period_months=head.period_months,
+                    fiscal_label=head.fiscal_label,
+                )
+            )
+            continue
         if head.column_kind != "period":
             out.append(cell)
             continue

@@ -242,3 +242,27 @@ def test_a_year_over_year_change_beside_two_such_pairs_stays_a_change():
     </table>"""
     (change,) = [c for c in _cells(html) if c.column_index == 5]
     assert change.column_kind == "change"
+
+
+def test_a_repeated_header_takes_the_dated_change_of_the_table_before():
+    """The products' table repeats "Year/Year Change" under the segments'
+    table, whose quarters date it; its own change takes the same quarter."""
+    html = """<p>Q4 2006 Unaudited Summary Data</p>
+    <table>
+    <tr><td></td><td>Q4'05 Actual</td><td>Q4'06 Actual</td><td>Year/Year Change</td></tr>
+    <tr><td>Operating Segments</td><td>CPU Units K</td><td>CPU Units K</td>
+        <td>CPU Units</td></tr>
+    <tr><td>Americas</td><td>636</td><td>781</td><td>23%</td></tr>
+    </table>
+    <p>Q4 2006 Unaudited Summary Data</p>
+    <table>
+    <tr><td></td><td></td><td></td><td>Year/Year Change</td></tr>
+    <tr><td></td><td>Units K</td><td>Units K</td><td>Units</td></tr>
+    <tr><td>iPod</td><td>6,451</td><td>8,729</td><td>35%</td></tr>
+    </table>"""
+    ipod = [c for c in _cells(html) if c.row_label == "iPod"]
+    assert [(c.column_kind, c.fiscal_label) for c in ipod] == [
+        ("period", "Q4 2005"),
+        ("period", "Q4 2006"),
+        ("yoy", "Q4 2006"),
+    ]
