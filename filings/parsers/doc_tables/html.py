@@ -927,6 +927,9 @@ def _value_intervals(row: list[_Placed]) -> list[_Interval]:
             and merged
             and re.search(r"\d|[—–-]$", merged[-1][2])
             and merged[-1][1] <= cell.start
+            # A "%" right of a year in a header row is the change column's
+            # unit ("2022 | 2021 | %"), not a percentage of 2021.
+            and not ("%" in cell.text and is_year(merged[-1][2]))
         ):
             merged[-1][1] = cell.start + cell.span
             merged[-1][2] = merged[-1][2] + text

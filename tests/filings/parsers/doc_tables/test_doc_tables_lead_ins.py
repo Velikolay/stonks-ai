@@ -197,3 +197,25 @@ def test_a_year_set_over_the_label_column_heads_the_values():
         ("September 30, | 2010", Decimal("4288")),
         ("September 30, | 2009", Decimal("3986")),
     ]
+
+
+def test_a_percent_sign_right_of_a_year_heads_the_change_column():
+    """A header row that prints the years and, over the change column, its
+    unit: the "%" joined the second year as a percentage, "2021%", and that
+    column lost its year."""
+    html = """
+    <table>
+    <tr><td></td><td></td><td colspan="5">March 31,</td><td></td>
+        <td colspan="2">Change</td></tr>
+    <tr><td></td><td></td><td>2022</td><td></td><td></td><td>2021</td>
+        <td></td><td></td><td colspan="2">%</td></tr>
+    <tr><td>Total</td><td></td><td>5,399</td><td></td><td></td><td>5,142</td>
+        <td></td><td></td><td>5</td><td>%</td></tr>
+    </table>
+    """
+    cells = document_cells(html.encode(), "html")
+    total = [c for c in cells if c.row_label == "Total"]
+    assert [(c.column_header, c.value) for c in total][:2] == [
+        ("March 31, | 2022", Decimal("5399")),
+        ("March 31, | 2021", Decimal("5142")),
+    ]
