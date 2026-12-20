@@ -458,9 +458,16 @@ def table_rows(
             pl.col("value").alias("_printed"),
             pl.col("id").alias("document_cell_id"),
             pl.lit(None, dtype=pl.Int32).alias("prose_fact_id"),
-            pl.concat_str(
-                [pl.col("row_label"), pl.col("column_header"), pl.col("raw_text")],
-                separator=" | ",
+            # A sentence of prose read as cells (a negative table index:
+            # counts listed by place) is quoted whole; a table cell as "row
+            # label | column header | printed value".
+            pl.when(pl.col("table_index") < 0)
+            .then(pl.col("table_title"))
+            .otherwise(
+                pl.concat_str(
+                    [pl.col("row_label"), pl.col("column_header"), pl.col("raw_text")],
+                    separator=" | ",
+                )
             )
             # Quoted as a statement reprint is, which is how the period
             # stage knows it (.statements.is_reprint).
