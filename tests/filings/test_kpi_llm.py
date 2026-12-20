@@ -2223,6 +2223,55 @@ def test_a_segments_figure_is_not_dropped_for_a_table_printing_the_companys():
     assert by_member[""] is not None
 
 
+def test_a_company_figure_the_part_check_finds_a_segments_is_that_segments():
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = (
+        "Computing and Graphics segment revenue was $3.5 billion in the third "
+        "quarter. Client and Gaming segment revenue was $2.0 billion. Mobile "
+        "segment revenue was $1.0 billion."
+    )
+
+    def ask(prompt, schema):
+        return {
+            "facts": [
+                _fact(
+                    n=n,
+                    kpi="revenue",
+                    kind="actual",
+                    year=2026,
+                    period="Q3",
+                    amount=[amount],
+                    segment="",
+                )
+                for n, amount in ((1, 3.5), (2, 2.0), (3, 1.0))
+            ]
+        }
+
+    found = candidates(
+        ask,
+        "Acme",
+        [REVENUE],
+        date(2026, 10, 28),
+        text,
+        calendar,
+        verify=False,
+        segments=[
+            ("Product", "Computing and Graphics"),
+            ("Product", "Client"),
+            ("Product", "Client and Gaming"),
+        ],
+    )
+    by_value = {c.proposal.value: c for c in found}
+    # Filed on the company, named the segment: the segment's.
+    assert by_value[Decimal("3.5")].dropped is None
+    assert by_value[Decimal("3.5")].proposal.member == "Computing and Graphics"
+    # "Client" is in the longer name only: Client and Gaming's.
+    assert by_value[Decimal("2.0")].proposal.member == "Client and Gaming"
+    # A part that names no listed segment stays dropped on the company.
+    assert by_value[Decimal("1.0")].dropped is not None
+    assert by_value[Decimal("1.0")].proposal.member == ""
+
+
 def test_a_segments_fact_is_scored_on_its_member():
     from filings.scripts.kpi_eval import _key, _same_slot, matches, scorable
 

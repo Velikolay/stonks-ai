@@ -1332,9 +1332,34 @@ _SEQUENTIAL = re.compile(
     r"(?:prior|previous|preceding|last) quarter\b|"
     # Guidance for the next quarter: "down 3 to 5 percent from the first
     # quarter".
-    r"from the (?:first|second|third|fourth) quarter\b",
+    r"from the (?P<ordinal>first|second|third|fourth) quarter\b"
+    # The quarter's year, when it names one: "73 percent from the first
+    # quarter of 2003" is the same quarter a year back.
+    r"(?P<year>(?:\s+of)?(?:\s+fiscal)?(?:\s+year)?\s+(?:19|20)\d\d\b)?",
     re.I,
 )
+_ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+
+
+def _is_sequential(words: str, quarter: Optional[int]) -> bool:
+    """Whether ``words`` measure a change from the previous quarter.
+
+    A change from a quarter named with its year is the previous quarter's
+    only when that quarter is another one than the figure's own: AMD's
+    2004 releases print "First quarter sales increased by 73 percent from
+    the first quarter of 2003 and increased by three percent from the
+    fourth quarter of 2003".
+    """
+    return any(
+        not (
+            m.group("ordinal")
+            and m.group("year")
+            and _ORDINALS[m.group("ordinal").lower()] == quarter
+        )
+        for m in _SEQUENTIAL.finditer(words)
+    )
+
+
 #: After a rate, the figure it is measured from or its tolerance, then the
 #: quarter before: "up 4.9 percent from $1.02 billion in the prior quarter",
 #: "increase 15 percent, plus or minus 3 percent, sequentially".
@@ -1410,7 +1435,7 @@ def growth_basis(
         # A tolerance repeats no rate: "increase 3% sequentially, +/- 3%".
         if n == printed and not re.search(r"(?:\+/-|±|plus or minus)\s*$", quote[:s])
     ] or [at]
-    found = [_growth_basis_at(quote, spans, p) for p in prints]
+    found = [_growth_basis_at(quote, spans, p, proposal.fiscal_quarter) for p in prints]
     if (
         where.currency == "organic"
         and not ORGANIC_BASIS.search(quote)
@@ -1472,7 +1497,9 @@ def _is_date(quote: str, start: int, end: int) -> bool:
     return bool(_MONTH_BEFORE.search(head) or _DAY_BEFORE.search(head))
 
 
-def _growth_basis_at(quote: str, spans: list, at: int) -> str:
+def _growth_basis_at(
+    quote: str, spans: list, at: int, quarter: Optional[int] = None
+) -> str:
     """``sequential``, ``organic``, ``both`` or ``reported``: the basis the
     words around the number at ``at`` give it."""
     # A date's day and year are no figure: "growth, on a constant dollar
@@ -1516,7 +1543,7 @@ def _growth_basis_at(quote: str, spans: list, at: int) -> str:
     # in "grew 13% QoQ but declined 16% YoY" the QoQ is the 13's.
     lead = re.split(r"\b(?:but|and|while|whereas)\b|[,;]", quote[start:at])[-1]
     trail = re.split(r"\b(?:but|and|while|whereas)\b", quote[at:end])[0]
-    if _SEQUENTIAL.search(lead + trail) or _THEN_SEQUENTIAL.match(quote, here):
+    if _is_sequential(lead + trail, quarter) or _THEN_SEQUENTIAL.match(quote, here):
         return "sequential"
     opening = re.match(r"[^,;]*,", quote)
     if opening and opening.end() > at:
@@ -2678,6 +2705,9 @@ def part_of_segment(
     # An initialism is spelled with stops or without: "Sam's Club US
     # membership income" is Sam's Club U.S.'s.
     member |= {t.replace(".", "") for t in member}
+    # The segment calls itself one: "Computing and Graphics segment revenue"
+    # is the segment's revenue.
+    member |= {"segment", "segments"}
     words = _allowed_words(company, spec) | frozenset(member)
     return _part_in_sentence(proposal, spec, words, lines)
 
