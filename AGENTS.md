@@ -1824,7 +1824,12 @@ such filing's undimensioned tagged facts from EDGAR's company-facts API
 ([xbrl_facts.py](filings/documents/xbrl_facts.py)), one document per filing
 whose URL is the filing's index; a cell's row label is the concept
 (`us-gaap:RevenueRemainingPerformanceObligation`), which a mapping with
-`document_type` `xbrl` matches exactly. It also stores each filing's
+`document_type` `xbrl` matches exactly. A fact's span is its months, and a
+span of whole weeks takes the months its count of weeks stands for
+(`_months` in [xbrl_facts.py](filings/documents/xbrl_facts.py), parser
+38): Costco's 24-week half year had read as five months and its 36 weeks
+as eight, and no year to date it tagged from fiscal 2020 placed, so its
+capital expenditures and share repurchases kept one quarter a year. It also stores each filing's
 dimensioned facts from its own XBRL instance (EDGAR's `_htm.xml` extract of
 an inline filing, else the filing's `.xml` instance;
 [xbrl_instance.py](filings/documents/xbrl_instance.py)), one more document
