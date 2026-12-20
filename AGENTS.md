@@ -2301,6 +2301,44 @@ the image alone. TSMC's decks give its free cash flow for 26 quarters from
 2014, ASML's for 2014 to 2017. Cells extracted before parser 37 read these
 tables otherwise: run `make documents-extract` before the refresh.
 
+**Counts listed by place.** A release that states a count in prose, total
+first and then each place ("Costco currently operates 416 warehouses,
+including 307 in the United States, 61 in Canada, 15 in the United Kingdom,
+five in Korea, three in Taiwan, four in Japan and 21 in Mexico"), is read
+without the model, beside its tables
+([place_counts.py](filings/documents/place_counts.py), parser 43): a total
+of a unit ("operates N <units>", "with N <units> in operation", "a total of
+N <units> worldwide", "employed N full-time employees"), then "including",
+"with", a colon, a dash or a bracket, and items "<count> in <Place>" in
+digits or words ("five in Korea", "one each in Iceland, France, and
+China", "23 warehouses in Mexico"), with nothing but commas, semicolons
+and "and" between them. Only a list whose parts add up to the total
+exactly is read: "including 20 in Texas" is a selection, and Amazon's 2019
+letter ("840,000 workers worldwide, including over 590,000 in the U.S.,
+...") is not read. A line that breaks inside the list ("21 in the United" /
+"Kingdom, ...") is joined to the next. The sentence gives one cell for the
+total, row label the unit as printed ("warehouses"), and one per place
+("warehouses in the United States and Puerto Rico"), unit `count`, a
+balance (`period_months` 0); a sentence is no table, so its cells carry a
+negative `table_index` and the sentence as `table_title`, which is what the
+KPI refresh quotes for them, so `source_link` scrolls to it. The period is
+the sentence's own date ("At February 15, 2004", "as of December 31,
+2012") or the fiscal year it closes ("ended its 2017 fiscal year": FY),
+else the latest period end the document's own tables print, a retail
+month's aside: a count stated "currently" in a results release is that
+quarter's, as the owner decided. A document whose tables print no date
+gives such a sentence no cell, since a monthly sales release heads its
+tables "4 Weeks" and "52 Weeks" and the day its text names is a month's
+end (Costco's August 2006 and November 2012 sales releases had won their
+quarters as the earlier print). Costco's 94 results releases from 2003 give
+its warehouses, by United States and Canada (mappings 1700355-1700357,
+document type `release`); of the other companies only Alphabet's 2012-2014
+releases (full-time employees in Google and Motorola) and Tesla's second
+quarter 2013 letter (41 retail locations by region) print the shape. A
+plain-text release whose tables the parser does not date (Costco's first
+quarter of fiscal 2005) is not read. Cells extracted before parser 43 lack
+these: run `make documents-extract` before the refresh.
+
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
 the kind `forecast`; a range's low or high column stays `other`. The

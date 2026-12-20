@@ -363,3 +363,15 @@ Not defects: AMD guides gross margin and operating expenses on the non-GAAP
 basis only from 2013, so the GAAP guidance series stop; the Q4 effective
 tax rate is printed only for the year; from 2025 Client and Gaming report
 operating income as one segment. Each is a dismissed `gap` issue (484-495).
+
+## Counts listed by place in prose (Costco, 2026-12-20)
+
+| What the page showed | Cause | Fix | `17`/`19` section that shows it |
+| --- | --- | --- | --- |
+| Warehouses by country only from manual rows (174), the model's own facts the company total only | "Costco currently operates 416 warehouses, including 307 in the United States, 61 in Canada, ..." is prose; the model's prompt lists reporting segments, not countries | Parser 43 (`documents/place_counts.py`): the sentence is read as cells where its places add up to the total; mappings 1700355-1700357 on `release`. 172 manual rows deleted | Unmapped row labels now list the other countries ("warehouses in Japan"), unread until a member is decided |
+| A quarter's count from a monthly sales release, not the results release | Dated by the day its text names, the release's "four weeks ended" is a month's end and the earlier print wins | An undated sentence takes its period from the document's dated tables only | KPI prints that disagree |
+
+Kept manual: Q1 FY2005 (1700010-1700011), a plain-text release whose tables
+the parser does not date. Map a new company's count the same way: the
+unit's row label alone for the total, "<unit> in <place>" for each place,
+on the document type whose count the series takes.
