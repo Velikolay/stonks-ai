@@ -179,3 +179,68 @@ def test_span_words_head_no_column_that_names_its_own_span():
     </table>"""
     cells = [c for c in _cells(html) if c.row_label == "Total net sales"]
     assert [c.period_months for c in cells] == [None, 12]
+
+
+def test_a_growth_column_beside_its_two_years_is_the_year_over_year():
+    """Moody's organic revenue tables print "2026 | 2025 | Change | Growth"
+    under the quarter: the change in dollars and the growth in percent are
+    both the change over the year."""
+    html = """<table>
+    <tr><td></td><td colspan=4>Three Months Ended September 30,</td></tr>
+    <tr><td>Amounts in millions</td><td>2026</td><td>2025</td><td>Change</td>
+        <td>Growth</td></tr>
+    <tr><td>Organic constant currency MCO revenue</td><td>$2,022</td>
+        <td>$1,965</td><td>$57</td><td>3%</td></tr>
+    </table>"""
+    changes = [c for c in _cells(html) if c.column_kind == "yoy"]
+    assert [(c.period_end, c.period_months, c.unit, c.value) for c in changes] == [
+        (date(2026, 9, 30), 3, "currency", 57),
+        (date(2026, 9, 30), 3, "percent", 3),
+    ]
+
+
+def test_a_change_that_names_its_favorable_sign_is_a_plain_change():
+    """Moody's MD&A heads its change columns "% Change Favorable
+    (Unfavorable)": the words say which sign is good, not a basis."""
+    html = """<table>
+    <tr><td></td><td colspan=3>Three Months Ended September 30,</td></tr>
+    <tr><td></td><td>2026</td><td>2025</td>
+        <td>% Change Favorable (Unfavorable)</td></tr>
+    <tr><td>Total MA revenue</td><td>$939</td><td>$912</td><td>3%</td></tr>
+    </table>"""
+    (change,) = [c for c in _cells(html) if c.column_kind == "yoy"]
+    assert (change.period_end, change.period_months, change.value) == (
+        date(2026, 9, 30),
+        3,
+        3,
+    )
+
+
+def test_a_favorable_sign_broken_over_two_header_rows_is_a_plain_change():
+    """Moody's 2010-2011 10-Qs set "% Change Favorable" over
+    "(Unfavorable)" in the header's two rows: one heading, no basis."""
+    html = """<table>
+    <tr><td></td><td colspan=2>Three Months Ended September 30,</td>
+        <td>% Change Favorable</td></tr>
+    <tr><td></td><td>2011</td><td>2010</td><td>(Unfavorable)</td></tr>
+    <tr><td>Total external revenue</td><td>$351.4</td><td>$359.0</td>
+        <td>(2)%</td></tr>
+    </table>"""
+    (change,) = [c for c in _cells(html) if c.column_kind == "yoy"]
+    assert (change.period_end, change.period_months, change.value) == (
+        date(2011, 9, 30),
+        3,
+        -2,
+    )
+
+
+def test_a_growth_column_with_its_own_basis_stays_a_change():
+    """A change that names another basis in its own words ("Constant
+    currency growth") is no plain change."""
+    html = """<table>
+    <tr><td></td><td colspan=3>Three Months Ended September 30,</td></tr>
+    <tr><td></td><td>2026</td><td>2025</td><td>Constant currency growth</td></tr>
+    <tr><td>Revenue</td><td>110</td><td>100</td><td>12%</td></tr>
+    </table>"""
+    kinds = [c.column_kind for c in _cells(html) if c.row_label == "Revenue"]
+    assert kinds[-1] != "yoy"

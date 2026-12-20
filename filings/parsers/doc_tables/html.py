@@ -749,7 +749,11 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
                 continue
             if _LEFT_SYMBOL.match(cell.text) or _RIGHT_SYMBOL.match(cell.text):
                 continue
-            if any(v[0] <= cell.start < v[1] for v in row_intervals):
+            # A year that heads the values from left of them is placed here,
+            # since the values' loop skips what starts left of the values.
+            if id(cell) not in heads and any(
+                v[0] <= cell.start < v[1] for v in row_intervals
+            ):
                 continue
             hit = [
                 k
@@ -955,6 +959,9 @@ def _value_intervals(row: list[_Placed]) -> list[_Interval]:
             and merged
             and re.search(r"\d|[—–-]$", merged[-1][2])
             and merged[-1][1] <= cell.start
+            # A "%" right of a year in a header row is the change column's
+            # unit ("2022 | 2021 | %"), not a percentage of 2021.
+            and not ("%" in cell.text and is_year(merged[-1][2]))
         ):
             merged[-1][1] = cell.start + cell.span
             merged[-1][2] = merged[-1][2] + text
