@@ -20,7 +20,8 @@ Each sentence gives one cell for the total, row label the unit as printed,
 and one per place, "<unit> in <place>", unit ``count``. A sentence is no
 table, so its cells take a negative ``table_index``, and its text is the
 ``table_title``: the KPI refresh quotes the sentence for such a cell, not
-"row label | header | value". The period is the sentence's own where it
+"row label | header | value". Its ``row_path`` is ``SENTENCE_PATH``, and
+only a mapping whose ``path_pattern`` names that path reads it. The period is the sentence's own where it
 names one ("At February 15, 2004", "ended its 2017 fiscal year"), else the
 period the document reports on: the latest period end its own tables print,
 a retail month's aside. A count stated "currently" in a results release is
@@ -38,6 +39,12 @@ from decimal import Decimal
 from typing import Iterable, Optional
 
 from filings.parsers.doc_tables import TableCell
+
+#: The ``row_path`` of a sentence's cells, which no table's path is: a
+#: mapping reads them only where its ``path_pattern`` names it
+#: (``kpis.stages.normalized.matching_mappings``), so a table mapping
+#: never reads a sentence.
+SENTENCE_PATH = "(sentence)"
 
 _ONES = "one two three four five six seven eight nine".split()
 _TEENS = (
@@ -84,7 +91,11 @@ _TOTAL = re.compile(
 _ITEM = re.compile(
     rf"(?<![\w,.])(?P<count>{_COUNT})(?P<each>\s+each)?(?:\s+(?P<unit>{_UNIT_WORD}))?"
     r"\s+in\s+(?P<place>(?:the\s+)?[A-Z][\w.&'’-]*"
-    r"(?:(?:\s+|\s*,\s*(?:and\s+)?)(?:and\s+|of\s+|&\s+)?[A-Z][\w.&'’-]*)*)",
+    # An initialism's stop before a capitalised word and a lower-case one
+    # ends the sentence, not the name: "60 in the U.S. Sales rose 5%", but
+    # "the U.S. Virgin Islands".
+    r"(?:(?!(?<=[A-Z]\.)\s+[A-Z][\w'’-]*\s+(?!(?:and|of)\b)[a-z])"
+    r"(?:\s+|\s*,\s*(?:and\s+)?)(?:and\s+|of\s+|&\s+)?[A-Z][\w.&'’-]*)*)",
 )
 #: What may stand between two items.
 _BETWEEN = re.compile(r"^\s*(?:[,;]\s*)?(?:and\s+)?$")
@@ -316,7 +327,7 @@ def place_count_cells(text: str, tables: list[TableCell]) -> list[TableCell]:
                         table_title=found.sentence,
                         row_index=row,
                         row_label=label_text,
-                        row_path="",
+                        row_path=SENTENCE_PATH,
                         column_index=0,
                         column_header=found.period_text,
                         column_kind="period",

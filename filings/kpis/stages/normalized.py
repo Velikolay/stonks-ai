@@ -50,6 +50,7 @@ from filings.core.ids import abs_hash_expr
 from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.schemas import KPI_FACTS_NORMALIZED
+from filings.documents.place_counts import SENTENCE_PATH
 from filings.kpis.stages.calendar import resolve
 from filings.kpis.stages.facts import accepted_facts
 from filings.kpis.stages.members import on_statement_names, statement_names
@@ -133,8 +134,14 @@ def matching_mappings(
     path: str,
     document_type: str,
     pdf: bool = False,
+    sentence: bool = False,
 ) -> list[dict]:
     """Every mapping a cell's row matches, in precedence order.
+
+    A sentence read as cells (counts listed by place, a negative table
+    index, ``row_path`` ``(sentence)``) is read only by a mapping whose
+    ``path_pattern`` names that path (``^\\(sentence\\)``): a table mapping,
+    its path pattern a table's (``^ >``) or none, never reads one.
 
     A PDF's table (a data supplement an IR site posts) is read only by a
     mapping that names its document type: its glyphs are placed by where
@@ -160,6 +167,10 @@ def matching_mappings(
         if m["document_type"] and m["document_type"] != document_type:
             continue
         if pdf and not m["document_type"]:
+            continue
+        if sentence and not (
+            m["path_pattern"] and _compile(m["path_pattern"]).search(SENTENCE_PATH)
+        ):
             continue
         found.append(m)
     return found
@@ -297,16 +308,17 @@ def table_rows(
     if facts.is_empty() or defs.is_empty():
         return pl.DataFrame()
     mappings = _mappings(data, set(defs["kpi"]))
+    facts = facts.with_columns((pl.col("table_index") < 0).alias("_sentence"))
     keys = facts.select(
-        "row_label", "row_path", "table_title", "document_type", "_pdf"
+        "row_label", "row_path", "table_title", "document_type", "_pdf", "_sentence"
     ).unique()
     matched = []
-    for label, path, title, doc_type, pdf in keys.iter_rows():
+    for label, path, title, doc_type, pdf, sentence in keys.iter_rows():
         found = matching_mappings(
-            mappings, label, f"{path} > {title}", doc_type, bool(pdf)
+            mappings, label, f"{path} > {title}", doc_type, bool(pdf), bool(sentence)
         )
         for rank, m in enumerate(found):
-            matched.append((label, path, title, doc_type, pdf, m["id"], rank))
+            matched.append((label, path, title, doc_type, pdf, sentence, m["id"], rank))
     if not matched:
         return pl.DataFrame()
     key_map = pl.DataFrame(
@@ -317,6 +329,7 @@ def table_rows(
             "table_title": pl.String,
             "document_type": pl.String,
             "_pdf": pl.Boolean,
+            "_sentence": pl.Boolean,
             "mapping_id": pl.Int32,
             "_rank": pl.Int32,
         },
@@ -354,7 +367,14 @@ def table_rows(
     by_id = on_statement_names(by_id, statement_names(data))
     candidates = facts.join(
         key_map,
-        on=["row_label", "row_path", "table_title", "document_type", "_pdf"],
+        on=[
+            "row_label",
+            "row_path",
+            "table_title",
+            "document_type",
+            "_pdf",
+            "_sentence",
+        ],
         how="inner",
         nulls_equal=True,
     ).join(by_id, on="mapping_id", how="inner")

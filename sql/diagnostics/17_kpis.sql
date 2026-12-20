@@ -136,6 +136,9 @@ printed AS (
       -- detail, read by a mapping that names its member: hundreds a filing,
       -- which would push the tables' labels off this list.
       AND f.row_label !~ '^[A-Za-z][A-Za-z0-9-]*:[^ \[]+ \['
+      -- A sentence read as cells (counts listed by place: a negative table
+      -- index) is no table row; only a mapping that names its path reads it.
+      AND f.table_index >= 0
       AND (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
     GROUP BY f.company_id, f.row_label, f.document_id
 ),

@@ -373,10 +373,31 @@ def test_a_sentence_read_as_cells_is_quoted_whole():
         ),
         "table_index": -1,
         "table_title": sentence,
+        "row_path": "(sentence)",
         "unit": "count",
     }
-    out = normalized.run(_data([cell]))
+    # The table mapping of the same row (mapping 2, no path pattern) does
+    # not read a sentence: only a mapping that names its path does.
+    assert normalized.run(_data([cell])).is_empty()
+    sentences = {
+        "id": 4,
+        "company_id": 1,
+        "kpi": "paid_memberships",
+        "row_pattern": r"paid memberships at end of period",
+        "path_pattern": r"^\(sentence\)",
+        "weight": 1,
+    }
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=DOCUMENTS,
+        document_cells=[cell],
+        kpi_definitions=DEFINITIONS,
+        kpi_mappings=MAPPINGS + [sentences],
+        kpi_prose_facts=[],
+    )
+    out = normalized.run(data)
     row = out.filter(pl.col("kpi") == "paid_memberships").row(0, named=True)
+    assert row["mapping_id"] == 4
     assert row["source_quote"] == sentence
     assert (row["fiscal_year"], row["fiscal_quarter"], row["value"]) == (
         2025,

@@ -155,6 +155,7 @@ def test_cells_are_dated_by_the_period_the_document_reports_on():
     assert {c.period_end for c in cells} == {date(2003, 5, 11)}
     assert {c.period_months for c in cells} == {0}
     assert {c.table_index for c in cells} == {-1}
+    assert {c.row_path for c in cells} == {"(sentence)"}
     assert {c.table_title for c in cells} == {COSTCO_2003}
     assert [c.value for c in cells[:2]] == [Decimal(416), Decimal(307)]
     assert cells[4].raw_text == "five"
@@ -198,3 +199,18 @@ def test_a_release_s_cells_carry_its_sentence_beside_its_tables():
     assert prose[0]["row_label"] == "warehouses"
     assert prose[0]["period_end"] == date(2003, 5, 11)
     assert len({r["id"] for r in rows}) == len(rows)
+
+
+def test_a_place_ends_at_an_initialism_s_stop_before_a_new_sentence():
+    """ "60 in the U.S. Sales rose 5%": the place is "the U.S."; a name that
+    goes on after the stop ("the U.S. Virgin Islands") is kept whole."""
+    (found,) = read_sentence(
+        "The company operates 100 stores, including 40 in Canada and 60 in the "
+        "U.S. Sales rose 5%."
+    )
+    assert [p for p, _, _ in found.parts] == ["Canada", "the U.S."]
+    (found,) = read_sentence(
+        "It operates 100 stores, including 40 in Canada and 60 in the U.S. "
+        "Virgin Islands."
+    )
+    assert [p for p, _, _ in found.parts] == ["Canada", "the U.S. Virgin Islands"]
