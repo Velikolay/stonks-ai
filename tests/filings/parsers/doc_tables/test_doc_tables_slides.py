@@ -3,6 +3,7 @@ shaped like Tesla's quarterly updates on EDGAR: an image per slide and its
 text in 1pt white type."""
 
 from filings.parsers.doc_tables import document_cells
+from filings.parsers.doc_tables.slides import slide_grids
 
 HIDDEN = '<font size="1" style="font-size:1pt;color:white">{}</font>'
 
@@ -72,6 +73,10 @@ def test_columns_that_cannot_be_told_apart_are_not_read():
         "3Q26 3Q26 2Q26 3Q25 Guidance "
         "Net Revenue 1,494.24 1,270.38 989.92 +17.6% +50.9%"
     )
+    # Its last three periods are no header either: three figures under them
+    # would be the first three columns'.
+    exact = "3Q26 3Q26 2Q26 3Q25 Net Revenue 1,600.00 1,494.24 1,270.38 next"
+    assert _cells(exact) == []
     pairs = (
         "3Q26 2Q26 3Q25 Amount % Amount % Amount % "
         "Accounts Receivable 483.56 4.8 % 440.92 4.7 % 307.81 4.2 %"
@@ -129,6 +134,7 @@ def test_a_footnote_mark_after_a_label_is_no_figure():
         "2,128 409 1,172 1,373 840 "
         "Adjusted EBITDA (1) (2) 4,333 2,814 3,401 4,227 4,154 "
         "Digital assets (gain) loss, net of tax (270) 97 (222) (62) 239 "
+        "Restructuring and other (12) 97 (22) (6) 39 "
         "Stock-based compensation expense 249 428 443 459 682"
     )
     cells = _cells(reconciliation)
@@ -143,6 +149,7 @@ def test_a_footnote_mark_after_a_label_is_no_figure():
         840,
     ]
     assert by_row["Adjusted EBITDA"] == [4333, 2814, 3401, 4227, 4154]
+    assert by_row["Restructuring and other"] == [-12, 97, -22, -6, 39]
     assert by_row["Digital assets (gain) loss, net of tax"] == [
         -270,
         97,
@@ -158,3 +165,79 @@ def test_a_figure_split_in_the_text_is_no_page_number():
     is not read rather than read short."""
     statement = "M€ Q1 09 Q2 09 Q3 09 Net Sales 184 277 55 5 " "Gross profit 12 34 191"
     assert not [c for c in _cells(statement) if c.row_label == "Net Sales"]
+
+
+def test_a_change_header_that_starts_a_label_is_the_label():
+    """Walmart's decks open their first row with "Y/Y Change": no change
+    column, and the row keeps its whole label."""
+    cells = _cells("Q1 FY25 Q2 FY25 Q3 FY25 Y/Y Change in net sales 4.8% 4.2% 5.5% 9")
+    assert {(c.row_label, c.column_kind) for c in cells} == {
+        ("Y/Y Change in net sales", "period")
+    }
+
+
+def test_capitals_that_name_a_line_are_no_heading_and_diluted_takes_the_basic_words():
+    """ "EBITDA Margin" and AMD's "TTM GAAP Net Income" are one label each,
+    and Tesla's "Diluted" row under "... per share ... Basic" is that
+    line's, per share."""
+    statement = (
+        "In millions of USD or shares as applicable, except per share data "
+        "Q1-2024 Q2-2024 Q3-2024 "
+        "Net income per share of common stock attributable to common "
+        "stockholders Basic 0.37 0.46 0.68 Diluted 0.34 0.42 0.62 "
+        "Adjusted EBITDA 3,384 3,674 4,224 "
+        "EBITDA Margin 16.0% 14.4% 16.8% "
+        "TTM GAAP Net Income 1,100 1,200 1,300 23"
+    )
+    cells = [c for c in _cells(statement) if c.fiscal_label == "Q3 2024"]
+    assert [(c.row_path, c.row_label, c.unit) for c in cells] == [
+        (
+            "",
+            "Net income per share of common stock attributable to common "
+            "stockholders Basic",
+            "per_share",
+        ),
+        (
+            "",
+            "Net income per share of common stock attributable to common "
+            "stockholders Diluted",
+            "per_share",
+        ),
+        ("", "Adjusted EBITDA", "currency"),
+        ("", "EBITDA Margin", "percent"),
+        ("", "TTM GAAP Net Income", "currency"),
+    ]
+
+
+def test_a_header_printed_again_ends_the_table():
+    """ASML's annual report runs its tables' headers into one text: the
+    header again is the next table's, not a row of three figures."""
+    text = (
+        "Average number of payroll employees in FTEs 2018 2019 2020 "
+        "Total 23,247 24,900 27,000 "
+        "Year ended December 31 (€, in millions) 2018 2019 2020 "
+        "Net sales 10,944 11,820 13,979 8"
+    )
+    grids = slide_grids(_deck(text))
+    assert [(g.context, [r[0] for r in g.rows]) for g in grids] == [
+        ("Average number of payroll employees in FTEs", ["", "Total"]),
+        ("Year ended December 31 (€, in millions)", ["", "Net sales"]),
+    ]
+
+
+def test_a_white_background_is_no_hidden_text():
+    """TSMC's 20-F sets its body on a white background: its text is no
+    slide's."""
+    body = OPERATIONAL.replace("&#160;", " ")
+    data = f'<html><body style="background-color:white"><p>{body}</p></body></html>'
+    assert document_cells(data.encode(), "html") == []
+
+
+def test_a_parenthesised_figure_with_a_unit_is_a_figure():
+    """Walmart's decks print a decline in basis points as "(4) bps"."""
+    cells = _cells(
+        "Q1 FY25 Q2 FY25 Q3 FY25 Gross profit rate (4) bps (19) bps 12 bps "
+        "Operating income 7,100 7,900 6,700 9"
+    )
+    rate = [c for c in cells if c.row_label == "Gross profit rate"]
+    assert [(c.value, c.unit) for c in rate] == [(-4, "bps"), (-19, "bps"), (12, "bps")]

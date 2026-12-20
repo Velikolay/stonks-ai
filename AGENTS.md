@@ -1950,7 +1950,9 @@ a range's end or a forecast among its columns is left alone, and so is
 one whose header prints a figure (Broadcom's fiscal 2009 "GAAP | Up 7% to
 10%", the next quarter's outlook) or names two columns alike (two "GAAP"
 columns are the figure and its change, where both print a row's
-figure); a change column takes no period.
+figure); a change column takes no period, and neither does a column
+headed for another span or an earlier period ("Year-to-Date", "Prior
+Year Quarter", "Six Months"; `_NOT_OWN_PERIOD`, parser 37).
 Tesla's production and deliveries releases print
 "Production | Deliveries" over its models' rows that way every quarter
 from Q2 2019, and none of their 302 cells had a period, so its production
@@ -1963,7 +1965,13 @@ read as "GAAP" alone. A row of headers in the body, with no label, that
 shares a heading with the header's last row renames that row for the rows
 below it (`_renames`): Palantir's financial summaries span "Third
 Quarter | Amount" over two columns and print "Amount | Margin" above
-operating income, whose margins had read as amounts. A title that names a quarter dates a table of
+operating income, whose margins had read as amounts. A row that names a
+period or a year is a block's own header, never a rename (S&P Global's
+"2009 | 2008" over each segment measure, Tesla's 2010 balances under
+"June 30, 2010" after a quarter's "Three Months Ended"), and a renaming
+row heads no block with the row above it (Apple's summary data, "Units K"
+under a row repeating "Sequential Change"): both had lost or misdated
+their columns' periods (parser 37). A title that names a quarter dates a table of
 another company's figures as well: S&P Global's 8-K of February 2022
 reprints IHS Markit's quarterly reconciliations, which S&P Global's
 mapping 1300379 ignores. A percentage printed as "—%" is zero, and so is a change
@@ -2090,8 +2098,18 @@ column. A row that prints more or fewer figures ends the table, since a
 blank cell, a guidance column or an "Amount | %" pair cannot be told apart
 in the text: TSMC's "3Q26 3Q26 2Q26 3Q25" and ASML's "2025 2026 2025 2026"
 repeat a period and are left to the model, as are charts, whose figures
-come before their periods. A heading in capitals run into the next row's
-label ("REVENUES Automotive sales") heads the rows under it, and a label
+come before their periods; so is the tail of such a run ("3Q26 2Q26
+3Q25"), which would put three figures under the wrong columns. A header
+printed again where a row's figures would start is the next table's
+(ASML's annual report runs its tables' headers into one text), and a
+change word that opens the first row's label is no column ("Y/Y Change
+in net sales", Walmart's decks). A heading in capitals run into the next row's
+label ("REVENUES Automotive sales") heads the rows under it, unless its
+capitals are part of the line's name ("EBITDA Margin", "GAAP Net income",
+AMD's "TTM GAAP Net Income"); a "Diluted" row after a label ending in
+"Basic" takes that label's words ("Net income per share ... Diluted"), so
+Tesla's diluted EPS reads per share and its diluted shares as a count,
+where they had read as millions of dollars. A label
 that holds only a change figure ("Total GAAP gross margin 160 bp", where
 Tesla's Q3 2026 letter left the quarters out) is dropped. A footnote mark
 after a label ("(GAAP) (1) 2,128 409 ...") reads as a negative figure, so
@@ -2099,15 +2117,17 @@ it is one where the row prints one figure more than its columns; Tesla's
 reconciliations had given each quarter the figure before it. A lone short
 figure after a row is the slide's page number only after a figure that
 cannot be its start: ASML's 2009 text sets "555" apart as "55 5", and that
-row is not read. The hidden text is
+row is not read. A decline in parentheses with its unit ("(4) bps",
+"(5.5)ppts", "$(0.07)") is a figure. The hidden text is
 read only where the document's own tables give no figures (TSMC's releases
-repeat theirs in it), and a block printed twice once (parser 36). Tesla's 19
+repeat theirs in it), and a block printed twice once (parser 36); white
+type is the text's own colour, not a white background (TSMC's 20-F). Tesla's 19
 letters with such text give 11,274 cells, its operational summary among
 them (production, deliveries, storage, Supercharger and location counts,
 the lease fleet); its letters of 2021 to April 2023 print those figures in
 the image alone. TSMC's decks give its free cash flow for 26 quarters from
-2014, ASML's for 2014 to 2017. Cells extracted before parser 36 have none of these
-tables: run `make documents-extract` before the refresh.
+2014, ASML's for 2014 to 2017. Cells extracted before parser 37 read these
+tables otherwise: run `make documents-extract` before the refresh.
 
 **Forecast columns.** A header that names a period and says forecast,
 outlook, guidance or projected ("Q4'21 Forecast", "Q1 FY2023 Outlook") is
