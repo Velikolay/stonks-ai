@@ -1781,7 +1781,13 @@ that scrolls to the row. Do not add a value that cannot name its document.
 **Mapping a KPI** and reviewing proposed rows: the
 [fix-kpis](.claude/skills/fix-kpis/SKILL.md) skill.
 
-**Sources on EDGAR.** `edgar` stores the earnings exhibits. A 6-K whose
+**Sources on EDGAR.** `edgar` stores the earnings exhibits. Before 2011
+an 8-K that lists only other events and exhibits (Items 5, 7 and 9 before
+August 2004, 8.01 and 9.01 after) is read too, and kept where its Exhibit
+99's text reads like results: Costco furnished its third quarter of fiscal
+2003, fourth of 2004 and first of 2005 that way, and two earnings outlooks
+and a sales release with one ("Releases fourth quarter ... results" reads
+like results; a dividend does not). A 6-K whose
 only document is its own body, described as nothing but "FORM 6-K", is
 kept when the text after its cover reads like results: TSMC furnished its
 earnings presentation and management report that way until 2023
@@ -1932,7 +1938,29 @@ Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
 that block's group: Walmart's comparable sales tables print "With Fuel |
 Without Fuel | Fuel Impact" over the quarter's block and again over the
-year's, whose groups were lost. A table
+year's, whose groups were lost. A table that heads its columns with a
+span alone ("12 Weeks", "24 Weeks", Costco's comparable sales tables since
+2003) takes the latest date the document prints for that span, where that
+is the document's latest date and the table prints no date, year or
+fiscal label in its headers or row labels and one column per span on each
+basis (`dated_spans` in
+[doc_tables/\_\_init\_\_.py](filings/parsers/doc_tables/__init__.py),
+parser 37): a table that lost its years or prints them in its rows has
+two periods under one span, and a retail month's "4 Weeks" stays
+undated. A lone span in the label cell of a one-column table heads the
+column and is no title. A table of rates under a lead-in that ends in a
+colon and says "excluding ..." ("Comparable sales ..., excluding the
+negative impacts from gasoline price deflation and foreign exchange, were
+as follows:") is on that basis: its period columns take the basis in
+their header and the kind `other` (`_on_lead_basis` in
+[cells.py](filings/parsers/doc_tables/cells.py)), unless a row or header
+names a basis of its own (a reconciliation's "Gross profit, excluding
+stock-based compensation", "Total - Non-GAAP"). A mapping reads such a
+column only with `column_kind` `other` and a `column_pattern`
+(`adjusted|w/o|exclud`). A 16- or 17-week column closing the year (a
+12-12-12-16 calendar's) is the fourth quarter, though the parser reads
+it as four months (`resolve` in
+[calendar.py](filings/kpis/stages/calendar.py)). A table
 with no header row takes its period
 from a lead-in that ends in a colon ("... to the three months ended March
 31, 2023:"), and a lead-in that names two years a year apart ("changes in
@@ -2224,7 +2252,8 @@ the nearest $0.1 billion from 2020 and nothing from 2025; Tesla's,
 Netflix's and Palantir's segments gain the same way. Bookkeeping members (corporate,
 eliminations, the whole of the segments as Alphabet's 2011-2013
 "Operating Segments", a reconciling line as S&P Global's "Equity in income
-of unconsolidated subsidiaries") are left out by the segment vocabulary's rule (`is_segment` in
+of unconsolidated subsidiaries", and "Other" or "All other", though
+"Other International" is a region) are left out by the segment vocabulary's rule (`is_segment` in
 [segments.py](filings/kpis/segments.py)), and a bound margin is the
 segment's line over its own revenue. A table's or the model's print of a
 segment ranks after it and fills only the periods the statements lack:
