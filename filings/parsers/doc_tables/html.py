@@ -730,7 +730,11 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
                 continue
             if _LEFT_SYMBOL.match(cell.text) or _RIGHT_SYMBOL.match(cell.text):
                 continue
-            if any(v[0] <= cell.start < v[1] for v in row_intervals):
+            # A year that heads the values from left of them is placed here,
+            # since the values' loop skips what starts left of the values.
+            if id(cell) not in heads and any(
+                v[0] <= cell.start < v[1] for v in row_intervals
+            ):
                 continue
             hit = [
                 k

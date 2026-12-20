@@ -175,3 +175,25 @@ def test_a_comparison_heading_stays_the_title():
         "Nine months ended September 30, 2013 compared with nine months ended"
         " September 30, 2012"
     }
+
+
+def test_a_year_set_over_the_label_column_heads_the_values():
+    """A year spanned over a spacer cell and the first value column, beside
+    a year over the second: the first was read as a figure left of the
+    values and dropped, so the current balance had no year."""
+    html = """
+    <table>
+    <tr><td></td><td></td><td colspan="6">September 30,</td><td></td>
+        <td></td><td colspan="2" rowspan="2">% Change</td></tr>
+    <tr><td></td><td></td><td colspan="2">2010</td><td></td><td></td>
+        <td colspan="2">2009</td></tr>
+    <tr><td>Total</td><td></td><td></td><td>4,288</td><td></td><td></td>
+        <td></td><td>3,986</td><td></td><td></td><td></td><td>8</td><td>%</td></tr>
+    </table>
+    """
+    cells = document_cells(html.encode(), "html")
+    total = [c for c in cells if c.row_label == "Total"]
+    assert [(c.column_header, c.value) for c in total][:2] == [
+        ("September 30, | 2010", Decimal("4288")),
+        ("September 30, | 2009", Decimal("3986")),
+    ]
