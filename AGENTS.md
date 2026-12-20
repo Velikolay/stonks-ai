@@ -2022,7 +2022,12 @@ hides its year. Where every dated title of a document names one span
 short of a year (a first quarter's release), two bare years a year apart
 under a title that names no period are that span to the document's day,
 not fiscal years (`document_months`, parser 41): S&P Global's
-first-quarter reconciliations had read as fiscal years. A header that
+first-quarter reconciliations had read as fiscal years. A dated span or a
+span alone in a table's own first rows counts as its title for both,
+though it names no table (`_dating_text`, `_leading_span`): S&P Global's
+first-quarter 2012 cash flow statement prints "Three months ended March
+31, 2012 and 2011" under its bold name, and its 2022 revenue by type
+"Three Months" over the types. A header that
 names a measure or member between the span and the year ("2026 | Diluted
 EPS | Three Months", "Subscription | 2016") stays undated, since a member
 column must not read as the line. Cells extracted before parser 41 lack

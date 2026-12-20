@@ -348,17 +348,22 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             # bare years under "for the years ended December 31:" keep the
             # fiscal year they name.
             span_day = led[0]
+    span_title = grid.title or ""
+    if not _SPAN.search(span_title):
+        # A span alone in the table's first rows names no table
+        # (``html._inner_title``) and stands for its title here.
+        span_title = _leading_span(texts)
     if (
         not day
         and grid.document_day
-        and len(_SPAN.findall(grid.title or "")) == 1
-        and not _MONTH.search(grid.title or "")
+        and len(_SPAN.findall(span_title)) == 1
+        and not _MONTH.search(span_title)
     ):
         # A title that names a span and no day, "(unaudited) Three Months"
         # (S&P Global's revenue by type, 2026): the day the document's
         # other tables end on.
         day = grid.document_day
-        months = months_of(grid.title)
+        months = months_of(span_title)
     quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
     title_months = _title_months(grid.title)
     # A span line above the header heads no column where another column
@@ -1179,6 +1184,33 @@ def _same_day(day: str) -> str:
     return " ".join(day.split()).casefold()
 
 
+def _leading_span(texts: list[list[str]]) -> str:
+    """A span alone in a label cell of the table's first rows, before any
+    text over the value columns: "Three Months" over S&P Global's revenue by
+    type, whose heading above names the table."""
+    for row in texts:
+        if any(row[1:]):
+            return ""
+        if row and is_span_alone(row[0]):
+            return row[0]
+    return ""
+
+
+def _dating_text(grid: Grid) -> str:
+    """The text that dates a table for the whole document: its title, the
+    lines above it and a span with its day in its own first rows, which
+    names no table (``is_dated_span``): S&P Global's first-quarter 2012
+    release prints "Three months ended March 31, 2012 and 2011" under the
+    cash flow statement's name, and that line dates its reconciliations."""
+    own = []
+    for row in grid.rows:
+        if not row or any(row[1:]):
+            break
+        if is_dated_span(row[0]):
+            own.append(row[0])
+    return " ".join([grid.title, grid.context, *own])
+
+
 def document_day(grids: Sequence[Grid]) -> str:
     """The day a document's tables are dated by, where their titles name
     one: S&P Global's releases date the income statement and the segment
@@ -1189,7 +1221,7 @@ def document_day(grids: Sequence[Grid]) -> str:
     days: dict[str, str] = {}
     for grid in grids:
         lead = lead_in(grid.context)
-        day = ended_on(f"{grid.title} {grid.context}") or (lead[0] if lead else None)
+        day = ended_on(_dating_text(grid)) or (lead[0] if lead else None)
         if day:
             days.setdefault(_same_day(day), day)
     return next(iter(days.values())) if len(days) == 1 else ""
@@ -1205,7 +1237,7 @@ def document_months(grids: Sequence[Grid]) -> Optional[int]:
     gives none."""
     spans = set()
     for grid in grids:
-        text = f"{grid.title} {grid.context}"
+        text = _dating_text(grid)
         if ended_on(text):
             spans.add(title_span(text))
         else:

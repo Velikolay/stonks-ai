@@ -213,3 +213,39 @@ def test_more_than_two_years_stay_fiscal_years():
         "FY 2024",
         "FY 2023",
     ]
+
+
+def test_a_span_in_a_table_s_own_first_rows_dates_the_document():
+    """S&P Global's first-quarter 2012 release prints "Three months ended
+    March 31, 2012 and 2011" in the cash flow statement's first row, under
+    the statement's bold name, which titles the table: that line still
+    dates the reconciliations' bare years."""
+    html = (
+        """<p><b>Condensed Consolidated Statements of Cash Flows</b></p>
+    <table><tr><td>Three months ended March 31, 2026 and 2025</td><td></td><td></td></tr>
+    <tr><td>(dollars in millions)</td><td>2026</td><td>2025</td></tr>
+    <tr><td>Cash provided by operating activities</td><td>$900</td><td>$800</td></tr>
+    </table>"""
+        + RECONCILIATION
+    )
+    assert _periods(html, "Adjusted operating profit") == [
+        (date(2026, 3, 31), 3, None, "period"),
+        (date(2025, 3, 31), 3, None, "period"),
+        (date(2026, 3, 31), 3, None, "yoy"),
+    ]
+
+
+def test_a_span_alone_over_a_table_under_a_bold_heading_is_dated_by_the_document():
+    """S&P Global's 2022 releases print "Three Months" alone in the first
+    row of the revenue by type table, under a bold heading that names it:
+    the span still stands for the title, so "Subscription (a) | 2022" stays
+    undated rather than fiscal 2022."""
+    html = (
+        STATEMENT
+        + """<p><b>Adjusted Revenue by Type</b></p>
+    <table><tr><td>Three Months</td><td></td><td></td></tr>
+    <tr><td>(unaudited)</td><td>Subscription (a)</td><td>Subscription (a)</td></tr>
+    <tr><td></td><td>2026</td><td>2025</td></tr>
+    <tr><td>Total revenue</td><td>$1,719</td><td>$1,624</td></tr></table>"""
+    )
+    assert {(p[0], p[2]) for p in _periods(html, "Total revenue")} == {(None, None)}
