@@ -923,6 +923,25 @@ def test_a_title_that_is_only_a_span_gives_its_dated_columns_that_span():
     }
 
 
+def test_a_span_alone_over_the_header_gives_its_dated_columns_that_span():
+    """ "Three Months Ended" in the label cell above the dates, under a
+    heading that titles the table: the dated columns are quarters, as under
+    a title of that span alone, whichever of the two names the table."""
+    html = """
+    <p style="font-weight:bold">Results of Operations</p>
+    <table><tr><td>Three Months Ended</td><td></td><td></td><td></td></tr>
+    <tr><td></td><td>April 30,</td><td>May 1,</td><td></td></tr>
+    <tr><td></td><td>2006</td><td>2005</td><td>Change</td></tr>
+    <tr><td>Revenue</td><td>$1,000</td><td>$800</td><td>25%</td></tr>
+    </table>"""
+    found = {
+        (c.period_end, c.period_months)
+        for c in _cells(html)
+        if c.column_kind == "period"
+    }
+    assert found == {(date(2006, 4, 30), 3), (date(2005, 5, 1), 3)}
+
+
 def test_a_year_over_year_column_compares_the_quarter_a_year_back():
     """ "Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q | Y/Y": the Y/Y change is the
     third quarter's over a year; the sequential change keeps no period."""

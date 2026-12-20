@@ -259,6 +259,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     day = ended_on(f"{grid.title} {grid.context}")
     quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
     title_months = _title_months(grid.title)
+    if title_months is None:
+        title_months = _lead_span_months(rows)
     own_period = _table_period(grid, rows)
 
     out: list[TableCell] = []
@@ -1022,6 +1024,23 @@ def _title_months(title: str) -> Optional[int]:
     if not _SPAN_TITLE.fullmatch((title or "").strip()):
         return None
     return months_of(title)
+
+
+def _lead_span_months(rows: list["_Row"]) -> Optional[int]:
+    """The span a line printing a span alone right above the first header
+    gives its columns, as a title of that span alone does: "Three Months
+    Ended" in the label cell over "April 30, | May 1," and "| 2005", where
+    the table's title is the heading above it (NVIDIA's 10-Q MD&A)."""
+    line = ""
+    for row in rows:
+        if row.kind == "header":
+            return _title_months(line)
+        if row.kind == "empty":
+            continue
+        if row.kind not in {"title", "section"} or row.texts:
+            return None
+        line = row.label
+    return None
 
 
 def _quarters(columns: dict[int, "_Column"], months: int = 3) -> dict[int, "_Column"]:
