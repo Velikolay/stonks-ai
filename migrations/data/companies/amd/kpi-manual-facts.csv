@@ -1,0 +1,5 @@
+id,company_id,kpi,axis,member,kind,fiscal_year,fiscal_quarter,period_months,value,low,high,issued_date,source_url,quote,method
+1000001,10,organic_revenue_growth,,,actual,2005,4,,78,,,2006-01-18,https://www.sec.gov/Archives/edgar/data/2488/000119312506008025/dex991.htm,"AMD, excluding the results of the Memory Products Group segment, had fourth quarter sales of $1.35 billion, an increase of 78 percent from the fourth quarter of 2004 and 34 percent from the third quarter of 2005.",manual
+1000002,10,organic_revenue_growth,,,actual,2006,1,,70.5,,,2006-04-12,https://www.sec.gov/Archives/edgar/data/2488/000119312506078788/dex991.htm,Net Sales (billions) | Change | Q1-06 vs Q1-05 | 70.5%,manual
+1000003,10,organic_revenue_growth,,,actual,2006,2,,52.6,,,2006-07-20,https://www.sec.gov/Archives/edgar/data/2488/000119312506150201/dex991.htm,Net Sales (billions) | Change | Q2-06 vs Q2-05 | 52.6%,manual
+1000004,10,organic_revenue_growth,,,actual,2006,3,,32,,,2006-10-18,https://www.sec.gov/Archives/edgar/data/2488/000119312506210168/dex991.htm,Net Sales (billions) | Change | Q3-06 vs Q3-05 | 32%,manual
