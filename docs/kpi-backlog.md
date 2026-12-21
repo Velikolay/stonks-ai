@@ -55,6 +55,7 @@ work on the same companies.
 | Costco `membership_fee_growth` over the MD&A (4.7, issue 564 resolved) | `--types mdna --kpis membership_fee_growth`: 98 requests, $0.02; 121 proposed, 105 accepted, 9 `other basis` (excluding the FY2007 deferred-fee adjustment, the FY2009 litigation charge or foreign currency), 7 `period` (the 10-K's year filed as Q4, issue 572). Manual 1700082-1700085 for FY2016, FY2018, Q1 FY2004 and Q2 FY2026 (issues 572, 573). Now Q1 FY2003 to Q1 FY2027, every first to third quarter (72), and FY2003-FY2026; fourth quarters are never printed (574, dismissed) |
 | Manual facts the pipeline now reproduces (4.6) | 71 manual rows deleted, each slot checked before and after a refresh (same value and source): no slot emptied or changed. Costco renewal rate, U.S. and Canada (`--types mdna --kpis renewal_rate`: 98 requests, $0.01; 72 proposed, 72 accepted, U.S. and Canada and worldwide): 46 of 1700014-1700072 deleted, 22 quarters and FY2009 added; 10 stay (issue 599). Walmart: a company `gross_margin` row, the global one with "gross profit rates?" added (`--types transcript --kpis gross_margin`: 33 requests, $0.00; 2 proposed and accepted, Q4 FY2013 and the new Q4 FY2014, 23.9); 1500156 deleted; issue 525 resolved. Uber: a third alternative, "adjusted ebitda" within 120 characters of "margin as a percentage of gross bookings" (`--kpis adjusted_ebitda_margin`: 113 requests, $0.00; 2 proposed and accepted, Q1 and Q2 2021); 600001 deleted; issue 533 resolved. `manual_facts_audit.py`, live, on 1, 3-6, 8-10, 12-15 and 17-21 (450 requests, $0.06): 19 found at slot and value, written from the cached whole-catalog answers and reviewed (18 accepted, Tesla's Q3 2021 storage rejected `period`), and deleted: Microsoft 400007, 400008, 400011-400014, 400017; Tesla 500005; Mastercard 1200008; Walmart 1500155; Costco 1700044, 1700058, 1700064, 1700082, 1700083; Palantir 1800032-1800033; TSMC 1900163. A table now prints, at the same value, TSMC 1900161 and 1900164-1900166, and Tesla's FY2021 storage (500016, 3.992 GWh, already the slot's value): deleted. Alphabet, read only (121 requests, $0.03): 53 paid clicks and CPC growth rows "found", all as the company figure where the rows sit on `Property` "Aggregate" (56 such rows), so none is reproduced on its member; nothing else found. Moody's holds no manual rows. Golden sets named wmt: 198 right, 22 wrong before; 198 and 24 after (issue 600); uber unchanged, 182 and 1 |
 | Moody's whole-company re-ask (4.7, after the 4.1 KMV member and lines of business) | 990 extraction requests, 812 of them new (the dry run's count; the rest cached), 1,814 model calls with the verifier, $0.22 (one request cut off at 4,000 tokens twice, an outlook table of 2017; asked again, it answered). 343 proposed, 5 guidance accepted by rule; of the 338 reviewed, 300 accepted and 38 rejected: 18 `member` (2002-2007 "financial institutions and sovereigns" growth filed on Financial Institutions), 11 `part` (corporate finance and organic MA or RD&A growth on MIS or the company; four Professional Services headcounts from deck overviews), 4 `period`, 2 `second value` (a 180 bp currency effect as organic growth), 2 `other basis`, 1 `not a fact`. Series: Moody's KMV revenue 22 to 24 quarters (2002-2007 whole) and KMV revenue growth new, Q3 2003-Q3 2006 (6); revenue growth by line 52 to 59 quarters for FIG, PPIF and Structured Finance (SF from Q1 2005), ERS 29 to 32, PS 32 to 35, RD&A 41 to 43; organic growth by line from Q3 2015 for SF, FIG, PPIF and PS (one to two quarters each) and from Q4 2015 for ERS; MA organic growth from Q3 2008. Line revenue was already whole from the 4.1 tables. Left: the prompt lists 15 segments, latest first, so FISR and Public Finance are cut and Corporate Finance is never listed (`_NOT_A_SEGMENT` matches "corporate"): FISR and Public Finance growth stay empty and Corporate Finance growth has no prose (issue 584, for 4.5 item 2). The 2006-2007 text releases' "Three Months Ended Year Ended" headers read the year as a quarter (585), and two IR files of 2012 and 2013 Q3 are swapped (586). Smaller patterns are in issue 587. The 11 `19` rows for MA-only measures on MIS lines are dismissed (588-598). MIS 2007 operating income was left alone (owner question) |
+| Alphabet call KPIs (4.7a) | Four company keys, `count` and `stock`, each figure the call or release states for the quarter it reports on, a floor ("over", "surpassed", "+") accepted where no exact print exists (the 2026-12-13 ruling): `waymo_paid_rides_per_week` Q2 2024 to Q1 2026 (6 quarters, 50,000 to 500,000), `youtube_shorts_daily_views` Q4 2020 to Q2 2025 (12, 3.5 to 200 billion), `youtube_shorts_monthly_users` Q2 2022 to Q4 2023 (5, 1.5 and 2 billion), `ai_overviews_monthly_users` Q1-Q2 2025 (2, 1.5 and 2 billion). Golden: `alphabet-calls` (13 transcripts and remarks, dev) and the new keys on `alphabet-milestones`; dev 100% precision, calls recall 74% (14 of 19), milestones 15 of 16 to 17 of 18, `alphabet-2004-2014` unchanged. `kpi-propose --kpis` the four, default types: 26 extraction requests, 68 with the verifier, under $0.01; 28 proposed, all accepted. Manual 200176-200179 for the four slots the extractor drops (issues 582, 583). Gaps not printed dismissed (578-581). Cloud deals over $1 billion and AI Mode users left out (4.7a) |
 | Left open | Issue 119 (Walmart's calls state the Q4 gross margin only for FY2011, FY2013 and FY2014, and the change in basis points otherwise); 120 (11 Q2 and Q3 tax rates, issue 524); 234 (the later stops, 4.6); Walmart's FY2010-FY2013 weekly customers (526) |
 
 ## 3. Decisions
@@ -385,8 +386,7 @@ first:
    - Alphabet's call documents: an Editor's Note read as a label and a
      backlog sentence that does not name Cloud (575), frees 200175;
      numbers in words (582), 200177 and 200179; a verbless fragment the
-     verifier calls a change (583), 200176 and 200178 (both pairs on
-     `kpi/googl-call-kpis`);
+     verifier calls a change (583), 200176 and 200178;
    - organic growth "excluding <a named business>" (Memory Products,
      VMware): frees AMD 1000001 and Broadcom 1400001-1400003;
    - the counted-noun check: "200 million times per week" (526), and Uber One
@@ -456,18 +456,33 @@ first:
 | Re-asks after new segments or lines: ~~MCO lines of business~~ (done 2026-12-21, section 2), AMD Graphics, Amazon's segments, Alphabet's Other Bets, Google employees members | After their 4.1 or 4.4 item; estimate and ask at $0.20 or more |
 | Re-asks the 4.1 work of 2026-12-21 unblocked | Done 2026-12-21 except Moody's and TSMC (section 2): Alphabet, Costco, Meta, Mastercard, Palantir, Tesla, ASML and Amazon, 451 extraction requests, $0.09. Moody's whole company done 2026-12-21 (812 new extraction requests, 1,814 calls with the verifier, $0.22; section 2). Still to run: TSMC whole company, 209 (about $0.03; after `wmt D13` A), likely frees manual 1900167 (FY2003 8-inch shipments, not confirmed; 1900164-1900166 went on 2026-12-21, the 2003 tables print them). Costco `membership_fee_growth` over the MD&A done 2026-12-21 (section 2) |
 
-### 4.7a KPI candidates from Alphabet's calls (owner's decision; not added)
+### 4.7a KPI candidates from Alphabet's calls
 
-Figures the stored transcripts and remarks state often that no KPI holds. A
-new key changes Alphabet's prompts and needs golden labels first, so none
-was added:
+Figures the stored transcripts and remarks state often that no KPI held.
+Added on 2026-12-21 at the owner's request (section 2), with golden labels
+(`alphabet-calls`, dev):
 
-- Waymo paid rides per week (7 of the 45 call documents);
-- Google Cloud deals over $1 billion, counted or compared with the year
-  before (4);
-- YouTube Shorts daily views and logged-in users (8);
-- AI Overviews monthly users (3), and AI Mode daily users, which the run
-  rejected as a `part` of `daily_active_users`.
+- ~~Waymo paid rides per week~~: `waymo_paid_rides_per_week`;
+- ~~YouTube Shorts daily views and logged-in users~~: two keys,
+  `youtube_shorts_daily_views` and `youtube_shorts_monthly_users`, since the
+  calls state them as two measures, often in one sentence;
+- ~~AI Overviews monthly users~~: `ai_overviews_monthly_users`.
+
+Left out, since the documents state no series:
+
+- Google Cloud deals over $1 billion: no call or release prints a count.
+  They say "several" (2020, 2024), "65% growth in the number of deals over a
+  billion dollars" (2021), "the same number ... that we did in all of 2024"
+  (H1 2025), "more ... through Q3 than in the previous two years combined"
+  (Q3 2025), "surpassed the previous three years combined" (2025) and
+  "multiple" (Q1 2026): comparisons, not quarter figures.
+- AI Mode users: one daily figure (Q3 2025 remarks, "over 75 million daily
+  active users", rejected as a `part` of `daily_active_users`) and two
+  monthly ones, "over 100 million monthly active users in the U.S. and
+  India" (Q2 2025) and "surpassed 1 billion monthly active users" (Q2 2026
+  remarks, after AI Mode and AI Overviews were made one experience). No
+  consistent measure; an `ai_mode_monthly_active_users` key would hold two
+  quarters a year apart, the owner's call.
 
 ### 4.8 Skills (`update-pipeline-skills`)
 
