@@ -24,10 +24,10 @@ table, so its cells take a negative ``table_index``, and its text is the
 only a mapping whose ``path_pattern`` names that path reads it. The period is the sentence's own where it
 names one ("At February 15, 2004", "ended its 2017 fiscal year"), else the
 period the document reports on: the latest period end its own tables print,
-a retail month's aside. A count stated "currently" in a results release is
-placed in the quarter that release reports on, as a balance at that
-quarter's end; a document whose tables print no date gives no cell for an
-undated sentence.
+a retail month's aside, else the period end its opening says its results
+are for. A count stated "currently" in a results release is placed in the
+quarter that release reports on, as a balance at that quarter's end; a
+document that says neither gives no cell for an undated sentence.
 """
 
 from __future__ import annotations
@@ -121,6 +121,39 @@ _YEAR_END = re.compile(
 _SENTENCE_END = re.compile(r"(?<=[.!?])(?<!\bU\.S\.)\s+(?=[A-Z(\"“•])")
 #: Spans no document reports on: a retail month of four or five weeks.
 _MONTHLY = frozenset({1, 2})
+#: The period a results release says it reports on, in its opening lines:
+#: "its operating results for the first quarter (12 weeks) of fiscal 2005,
+#: ended November 21, 2004".
+_RESULTS_ENDED = re.compile(
+    r"\bresults\s+for\s+(?:the|its)\s+[^.]{0,80}?\bended\s+("
+    + "|".join(_MONTHS)
+    + r")\s+(\d{1,2}),?\s+(\d{4})\b",
+    re.I,
+)
+#: A retail month's sales release: its count is the month's.
+_RETAIL_MONTH = re.compile(r"retail\s+month|\b(?:four|five|4|5)[- ]weeks?\b", re.I)
+#: How far into a document its own period is stated.
+_OPENING = 1500
+
+
+def stated_period(text: str) -> Optional[date]:
+    """The period end a results release's opening says it reports on, for
+    a document whose tables print no date: Costco's first-quarter fiscal
+    2005 release is plain text the parser reads no table of (parser 45). A
+    retail month's sales release and a mid-quarter outlook ("for its fiscal
+    fourth quarter ... ending August 31") state none."""
+    if _RETAIL_MONTH.search(text):
+        return None
+    found = _RESULTS_ENDED.search(text[:_OPENING])
+    if found is None:
+        return None
+    return date(
+        int(found.group(3)),
+        _MONTHS.index(found.group(1).lower()) + 1,
+        int(found.group(2)),
+    )
+
+
 #: A line that ends a sentence, and the most lines one sentence is joined
 #: from.
 _STOPPED = re.compile(r"[.!?][\"”’)]*$")
@@ -311,7 +344,12 @@ def place_count_cells(text: str, tables: list[TableCell]) -> list[TableCell]:
             end, label = found.period_end, found.fiscal_label
             if end is None and label is None:
                 if not dated:
-                    reported, dated = reported_period(tables), True
+                    reported = reported_period(tables)
+                    if reported is None and not any(
+                        c.period_months in _MONTHLY for c in tables
+                    ):
+                        reported = stated_period(text)
+                    dated = True
                 end = reported
             if end is None and label is None:
                 continue

@@ -1938,7 +1938,15 @@ filing takes its end from the company's year ends
 (`FiscalCalendar.period_end_of`), which reach back 12 years before the
 first annual report and at least to 2000 (`HISTORY_FROM`): TSMC's first
 XBRL 20-F is for 2015 and its 6-Ks reach 2002, whose columns had no
-period end and so no mapping bounded by period read them. A listed EDGAR document filed under a
+period end and so no mapping bounded by period read them. A filer on
+52- or 53-week years whose 10-Qs all end whole weeks after the year end
+before has its earlier quarters ended that many weeks after the year end,
+the count most of its 10-Qs give, and its third quarter that many weeks
+before the next (`quarter_weeks` in
+[fiscal_periods.py](filings/fiscal_periods.py)): Costco's quarters run
+12, 12, 12 and 16 weeks, and three months before its August 31 year end
+put the third quarter of fiscal 2003 on May 31, after its May 28 release,
+so its results read as not yet ended (issue 565); it ended on May 11. A listed EDGAR document filed under a
 CIK that is not one of the company's is skipped (`ir.edgar_filer`): S&P
 Global's feed lists IHS Markit's own releases. A stored document is
 known by its URL without a cache-busting folder (`ir.stored_url`):
@@ -2128,7 +2136,13 @@ years had read as fiscal years. A "Y/Y" column
 after fiscal-labelled columns ("Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q |
 Y/Y") that hold exactly one pair of the same quarter a year apart is the
 change to the later one (`_labelled_year_pair`), and "Q/Q" stays a
-change. A corner cell that names the table before a scale ("Non-GAAP
+change. So is a change that sets two fiscal labels of one quarter a year
+apart against each other ("Change | Q1-06 vs Q1-05", "Q3'24 vs. Q3'23"),
+on its percent cells (`_labels_compared`, parser 45), where "Q1-06 vs
+Q4-05" beside it stays a change and bare years ("2014 vs. 2013") too:
+AMD's 2005-2007 releases, whose net sales growth excluding the Memory
+Products Group had been manual facts (mappings 1000142-1000144), and
+Netflix's and Costco's MD&A tables. A corner cell that names the table before a scale ("Non-GAAP
 ($ in millions)") names it without the scale, and a single title row
 over the header ("GAAP", "Non-GAAP" over NVIDIA's CFO commentary
 summaries, whose corner holds only the scale) names the table where the
@@ -2546,8 +2560,12 @@ its warehouses, by United States and Canada (mappings 1700355-1700357,
 document type `release`); of the other companies only Alphabet's 2012-2014
 releases (full-time employees in Google and Motorola) and Tesla's second
 quarter 2013 letter (41 retail locations by region) print the shape. A
-plain-text release whose tables the parser does not date (Costco's first
-quarter of fiscal 2005) is not read. Cells extracted before parser 44 lack
+release whose tables the parser does not date and that prints no retail
+month's span is dated by its opening ("results for the first quarter (12
+weeks) of fiscal 2005, ended November 21, 2004"; `stated_period`, parser
+45): Costco's plain-text first quarter of fiscal 2005 gives its 449
+warehouses. A sales release or an outlook ("fourth quarter ... ending
+August 31") states no period so. Cells extracted before parser 44 lack
 these: run `make documents-extract` before the refresh.
 
 **Forecast columns.** A header that names a period and says forecast,

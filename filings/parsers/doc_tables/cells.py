@@ -2003,6 +2003,36 @@ def _unscaled_segments(header: str) -> list[str]:
     return kept or parts
 
 
+#: Two fiscal labels set against each other: "Q1-06 vs Q1-05", "Q3'26 vs.
+#: Q3'25".
+_LABELS_COMPARED = re.compile(
+    r"(?P<a>\S+(?:\s\d{2,4})?)\s+vs\.?\s+(?P<b>\S+(?:\s\d{2,4})?)", re.I
+)
+
+
+def _labels_compared(header: str) -> Optional[Period]:
+    """The later of two fiscal periods a change header sets against each
+    other, where they are the same quarter or fiscal year a year apart:
+    AMD's 2006-2008 releases head "Change | Q1-06 vs Q1-05" beside "Q1-06 vs
+    Q4-05" (parser 45), which stays a change. Only its percent cells are
+    dated."""
+    for part in header.split("|"):
+        found = _LABELS_COMPARED.fullmatch(part.strip())
+        if found is None:
+            continue
+        if any(is_year(found.group(g)) for g in ("a", "b")):
+            # "2014 vs. 2013": bare years stay a change.
+            return None
+        a, b = (read_period(found.group(g)).fiscal_label for g in ("a", "b"))
+        if not a or not b:
+            return None
+        (qa, ya), (qb, yb) = (label.rsplit(" ", 1) for label in (a, b))
+        if qa != qb or abs(int(ya) - int(yb)) != 1:
+            return None
+        return read_period(found.group("a") if int(ya) > int(yb) else found.group("b"))
+    return None
+
+
 def _year_over_year(
     columns: dict[int, _Column], title_year: Optional[int] = None
 ) -> dict[int, _Column]:
@@ -2039,6 +2069,10 @@ def _year_over_year(
         named = _named_year_over_year(columns, column)
         if named is not None:
             out[j] = replace(column, kind="yoy", period=named)
+            continue
+        compared = _labels_compared(column.header)
+        if compared is not None:
+            out[j] = replace(column, yoy_percent=compared)
             continue
         prior = _from_prior_period(columns, column)
         if prior is not None:

@@ -2117,3 +2117,20 @@ def test_a_header_row_with_its_own_label_heads_the_first_value_column():
         ("Q1 2015", "period"),
         ("Q1 2016", "yoy"),
     ]
+
+
+def test_a_change_between_one_quarter_and_the_same_a_year_back_is_yoy():
+    """AMD's 2006 releases head "Change | Q1-06 vs Q4-05" and "Change |
+    Q1-06 vs Q1-05": the second is the year's change to Q1 2006."""
+    html = """<table>
+    <tr><td></td><td>Q1-06</td><td>Q4-05</td><td>Q1-05</td>
+    <td colspan=2>Change</td></tr>
+    <tr><td></td><td></td><td></td><td></td><td>Q1-06 vs Q4-05</td>
+    <td>Q1-06 vs Q1-05</td></tr>
+    <tr><td>Net Sales (billions)</td><td>$1.33</td><td>$1.35</td><td>$0.78</td>
+    <td>(1.5)%</td><td>70.5%</td></tr></table>"""
+    cells = [c for c in _cells(html) if "vs" in c.column_header]
+    assert [(c.column_kind, c.fiscal_label) for c in cells] == [
+        ("change", None),
+        ("yoy", "Q1 2006"),
+    ]

@@ -116,3 +116,35 @@ def test_an_ambiguous_period_or_no_annual_report_changes_nothing() -> None:
         == {}
     )
     assert corrections(filing("10-Q", "2024-03-31", 2023, 1)) == {}
+
+
+def test_a_52_53_week_filers_quarters_before_its_first_10q_end_by_weeks():
+    """Costco's 12/12/12/16-week quarters: before its first 10-Q, months
+    before the year end put the third quarter of fiscal 2003 on May 31,
+    after the May 28 release, where it ended on May 11 (issue 565)."""
+    from datetime import timedelta
+
+    from filings.fiscal_periods import FiscalCalendar, quarter_weeks
+
+    ends = [date(2003, 8, 31), date(2004, 8, 29), date(2009, 8, 30), date(2010, 8, 29)]
+    known = {
+        (2010, 1): date(2009, 8, 30) + timedelta(weeks=12),
+        (2010, 2): date(2009, 8, 30) + timedelta(weeks=24),
+        (2010, 3): date(2009, 8, 30) + timedelta(weeks=36),
+        (2010, 4): date(2010, 8, 29),
+    }
+    assert quarter_weeks(ends, known) == ((1, 12), (2, 24), (3, 36))
+    calendar = FiscalCalendar(
+        tuple(ends), 0, tuple(sorted(known.items())), quarter_weeks(ends, known)
+    )
+    assert calendar.period_end_of(2004, 1) == date(2003, 11, 23)
+    assert calendar.period_end_of(2004, 3) == date(2004, 5, 9)
+    assert calendar.period_end_of(2010, 2) == known[(2010, 2)]
+    # A filer on calendar months keeps months.
+    months = {
+        (2010, 1): date(2009, 11, 30),
+        (2010, 2): date(2010, 2, 28),
+        (2010, 3): date(2010, 5, 31),
+        (2010, 4): date(2010, 8, 31),
+    }
+    assert quarter_weeks([date(2009, 8, 31), date(2010, 8, 31)], months) == ()
