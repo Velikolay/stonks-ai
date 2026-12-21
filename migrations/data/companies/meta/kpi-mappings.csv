@@ -39,3 +39,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 900046,9,revenue_growth,family of apps,^ > revenue$,mdna,Product,Family of Apps,,,,,yoy,"10-Q MD&A 'Revenue' table by segment, its '% change' column where the parser dates it",
 900047,9,revenue_growth,reality labs,^ > revenue$,mdna,Product,Reality Labs,,,,,yoy,As 900046,
 900048,9,share_repurchases,repurchases of class a common stock,,release,,,,-1,,,period,"The releases' cash flow statement, printed negative: the cash paid, which the 10-Qs tag, so the fourth quarter is on their basis and not the bullet's shares repurchased",
+900049,9,capital_expenditures_including_finance_leases,purchase of property and equipment and principal payments on finance leases,,mdna,,,,,,,,"The 10-K MD&A's Liquidity and Capital Resources, FY2018-FY2020: the headline capital expenditures (tsla A8 a)",
