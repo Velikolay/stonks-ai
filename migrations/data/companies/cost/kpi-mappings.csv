@@ -51,3 +51,7 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 1700372,17,warehouse_count,warehouses in sweden,^\(sentence\),release,Geographical,Sweden,,,,,,,
 1700373,17,warehouse_count,warehouses in new zealand,^\(sentence\),release,Geographical,New Zealand,,,,,,,
 1700374,17,net_sales_growth,net sales increase( \(decrease\))?,,mdna,,,,,,,,"The 10-K MD&A's highlights table, 'Net sales increase' or 'Net sales increase (decrease)' by fiscal year (fiscal 2004-2011: FY2009 -1.5%); the 'as adjusted' row beside it is another basis and is not read",
+1700375,17,warehouse_openings,"(total )?warehouse openings(, including relocations)?",^ >,mdna,,,1,,,,,"The MD&A's preopening table, fiscal 2006-2021: 'Warehouse openings' (gross, above 'Relocations' and 'Warehouse openings, net of relocations', to fiscal 2009), then 'Warehouse openings, including relocations' and its total; counts, so scale 1 against the table's thousands",
+1700376,17,warehouse_openings,united states,"^warehouse openings, including relocations >",mdna,Geographical,United States,1,,,,,"The same table's openings by segment, from fiscal 2013",
+1700377,17,warehouse_openings,canada,"^warehouse openings, including relocations >",mdna,Geographical,Canada,1,,,,,As 1700376,
+1700378,17,warehouse_openings,other international,"^warehouse openings, including relocations >",mdna,Geographical,Other International,1,,,,,As 1700376,
