@@ -313,3 +313,58 @@ def test_a_wide_empty_cell_at_a_headers_end_is_cut_to_the_tables_width():
         (date(2006, 4, 30), "Reported"),
         (date(2006, 4, 30), "Non-GAAP"),
     ]
+
+
+def test_a_span_row_short_of_its_years_moves_its_last_header_to_them():
+    """Amazon's Q1 releases from 2021 print two spacer cells fewer in the
+    span row of their cash flow statement, so "Twelve Months Ended March
+    31," sat over the first trailing year alone and the second read as
+    fiscal 2021."""
+    html = """<table>
+    <tr><td colspan="3"></td><td colspan="9">Three Months Ended March 31,</td>
+        <td colspan="3"></td><td colspan="3"></td><td colspan="3"></td>
+        <td colspan="9">Twelve Months Ended March 31,</td></tr>
+    <tr><td colspan="3"></td><td colspan="3">2020</td><td colspan="3"></td>
+        <td colspan="3">2021</td><td colspan="3"></td><td colspan="3"></td>
+        <td colspan="3"></td><td colspan="3"></td><td colspan="3"></td>
+        <td colspan="3">2020</td><td colspan="3"></td><td colspan="3">2021</td></tr>
+    <tr><td colspan="3">Net income</td><td colspan="2">2,535</td><td></td>
+        <td colspan="3"></td><td colspan="2">8,107</td><td></td>
+        <td colspan="3"></td><td colspan="3"></td><td colspan="3"></td>
+        <td colspan="3"></td><td colspan="3"></td><td colspan="2">10,563</td><td></td>
+        <td colspan="3"></td><td colspan="2">26,903</td><td></td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Net income"]
+    assert [(c.period_end, c.period_months) for c in cells] == [
+        (date(2020, 3, 31), 3),
+        (date(2021, 3, 31), 3),
+        (date(2020, 3, 31), 12),
+        (date(2021, 3, 31), 12),
+    ]
+
+
+def test_a_short_header_stays_where_moving_it_would_leave_a_column():
+    """Visa's 10-Q overview spans "Three Months Ended" over four of its six
+    measures: moved right it would cover five, but leave operating
+    expenses, so it stays."""
+    measures = {
+        9: "Operating Expenses",
+        21: "Non-operating Income",
+        33: "Tax",
+        39: "Rate",
+        45: "Net Income",
+        51: "Diluted EPS",
+    }
+    head, body = "", ""
+    for start in range(3, 54, 3):
+        name = measures.get(start, "")
+        head += f'<td colspan="3">{name}</td>'
+        body += "<td>$</td><td>1,000</td><td></td>" if name else '<td colspan="3"></td>'
+    html = f"""<table>
+    <tr><td colspan="3"></td><td colspan="3"></td><td colspan="3"></td>
+        <td colspan="33">Three Months Ended March 31, 2024</td></tr>
+    <tr><td colspan="3"></td>{head}</tr>
+    <tr><td colspan="3">As reported</td>{body}</tr>
+    </table>"""
+    first = [c for c in _cells(html) if c.row_label == "As reported"][0]
+    assert first.period_end == date(2024, 3, 31)

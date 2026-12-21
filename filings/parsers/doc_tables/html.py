@@ -870,9 +870,13 @@ def _within_width(placed: list[list[_Placed]]) -> None:
     row's usual cell, as many empty cells as it covers less one; the second is taken only where more of the row's headers then
     sit over a column of figures (S&P Global's 2011 segment tables print
     one empty cell too many at the end of the year row, and their years
-    span two columns each). A row of figures, a row that does not fit
-    either way, and a row not laid out from the first column by its own
-    cells are left as they are.
+    span two columns each). A row that ends short of the figures in a wide
+    header after an empty cell moves that header to the table's edge,
+    where it then sits over the columns of figures it did and more
+    (Amazon's Q1 releases
+    from 2021 print two spacer cells fewer in their span row). A row of
+    figures, a row that does not fit either way, and a row not laid out
+    from the first column by its own cells are left as they are.
     """
     ends = [max((c.start + c.span for c in row), default=0) for row in placed]
 
@@ -911,9 +915,12 @@ def _within_width(placed: list[list[_Placed]]) -> None:
             if c.text and any(c.start <= col < c.start + c.span for col in columns)
         )
 
+    def figures_under(c: _Placed) -> set[int]:
+        return {col for col in columns if c.start <= col < c.start + c.span}
+
     for r, row in enumerate(placed):
         excess = ends[r] - width
-        if excess <= 0 or not any(c.text for c in row):
+        if excess == 0 or not any(c.text for c in row):
             continue
         if any(figure(c) for c in row):
             continue
@@ -923,6 +930,30 @@ def _within_width(placed: list[list[_Placed]]) -> None:
                 break
             expected += c.span
         else:
+            if excess < 0:
+                last = row[-1]
+                if (
+                    len(row) >= 2
+                    and last.text
+                    and not row[-2].text
+                    and figures_under(last)
+                    and figures_under(
+                        _Placed(last.start - excess, last.span, "", last.td)
+                    )
+                    > figures_under(last)
+                ):
+                    # Moved, it heads every column of figures it headed and
+                    # more.
+                    # The row printed fewer spacer cells than the rows under
+                    # it, so its last header ends short of the figures it
+                    # heads: Amazon's Q1 releases from 2021 set "Twelve
+                    # Months Ended March 31," over the first trailing year
+                    # alone.
+                    placed[r] = [
+                        *row[:-1],
+                        _Placed(last.start - excess, last.span, last.text, last.td),
+                    ]
+                continue
             spans = [c.span for c in row]
             unit = max(set(spans), key=lambda s: (spans.count(s), -s))
             drop: set[int] = set()

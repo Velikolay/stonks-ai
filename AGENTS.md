@@ -2278,7 +2278,13 @@ highlights put "Non-GAAP" and its quarters one column right of their
 figures, Mastercard's and Visa's 2020 10-Qs their nine months and regions
 one block right, and S&P Global's 2020 tables lost the span over the
 half year and their title. About 4,800 cells at 14 companies moved, most
-gaining the span they lacked. A
+gaining the span they lacked. A header row that ends short of the
+figures, in a wide header after an empty cell, moves that header to the
+table's edge where it then heads every column of figures it headed and
+more: Amazon's Q1 releases from 2021 print two spacer cells fewer in the
+span row of their cash flow statement, so "Twelve Months Ended March 31,"
+sat over the first trailing year alone and the second read as fiscal
+2021 (with Uber's, Visa's and Walmart's tables, about 1,300 cells). A
 bold table of one column of heading lines and no figure (TSMC's statements
 print their name, period and scale in a box above the table) reads as
 those lines printed above the next table (`_box_lines`); a box of plain
