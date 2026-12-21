@@ -1,0 +1,2 @@
+id,company_id,kpi,axis,member,kind,fiscal_year,fiscal_quarter,period_months,value,low,high,issued_date,source_url,quote,method
+600001,6,adjusted_ebitda_margin,,,actual,2021,2,,-2.3,,,2021-08-04,https://www.sec.gov/Archives/edgar/data/1543151/000154315121000035/uberq221earningspressrelea.htm,"Adjusted EBITDA of $(509) million, down $150 million QoQ but up $328 million YoY, representing a (2.3)% margin as a percentage of Gross Bookings and a (13.0)% margin as a percentage of revenue.",manual

@@ -41,6 +41,10 @@ work on the same companies.
 | Issues 516-523 | Dismissed as explained: Amazon's two FCF-less TTM measures ended at Q4 2024 (`tsla A24 b`); Microsoft's Devices and Consumer yearly growth; and `17`'s quarters that miss the year for Microsoft's FY2003 segments and FY2004 Server and Tools, Uber's 2020 revenue and Netflix's 2007 and 2008 (`wmt 2.4`). The `17` ones carry their fiscal year, so `19` keeps checking the series |
 | Prose fact 191 | Rejected, `another kpi`: Microsoft's FY2004 Q3 operating expenses of $7.9 billion include cost of revenue |
 | Tesla "days of sales" (`tsla A4`) | Settled from the documents: the Q1 2020 letter, the first to say "days of supply", reprints 2019's quarters at the figures printed as "days of sales" (30, 18, 17, 11). It is one measure renamed |
+| Model runs `wmt` R2-R6, R8, R9 and `tsla A6` (4.7) | 9 runs, 334 requests, under $0.05 in all (each run printed $0.00). Only 10 facts came through the checks: 9 accepted, 1 rejected (`part`). Most of what the gaps lacked was dropped by the checks or never shown to the model, so the slots the documents do state went in as 11 manual facts, and each pattern is an issue for 4.5 (524-528, 533, 534, 538). R10 asked nothing: Uber printed no free cash flow before 2021 (issue 536, dismissed) |
+| Filled | Tesla energy storage 2021 from the 10-Q year-to-date sentences (500013-500016); Walmart FY2013 Q4 gross margin (1500156) and FY2020 Q3 weekly customers (1500157); Walmart Q1 effective tax rates FY2016-FY2018 (prose); TSMC revenue growth Q1-Q3 2005 (1900160-1900162) and Q2 2005 operating margin (1900163); Uber's Q2 2021 adjusted EBITDA margin (600001) |
+| Dismissed as not printed | Tesla's Supercharger stations and connectors, mobile service fleet and locations for Q1-Q3 2021 and Q1 2022, which only the slide images print (529-532, `tsla A6 b`); Uber's member counts in the quarters it gave none (535), free cash flow before 2021 (536), and the company margin for Q3 2021 and before Q4 2020 (537); TSMC's Q1 2005 operating margin (539) |
+| Left open | Issue 119 (Walmart's calls state the Q4 gross margin only for FY2011 and FY2013, and the change in basis points otherwise); 120 (11 Q2 and Q3 tax rates, issue 524); 234 (the later stops, 4.6); Walmart's FY2010-FY2013 weekly customers (526) |
 
 ## 3. Decisions
 
@@ -344,6 +348,20 @@ first:
    company's, another basis, a heading after its bullets, floors and
    cumulative totals, result against guidance, sequential growth, scale and
    ranges (including Microsoft's 223), another KPI. Also SPGI-2 (issue 424).
+   The 4.7 runs of 2026-12-21 add these, each an issue with its sentences:
+   - the three-month figure dropped beside "three and six months" (524, under
+     item 1);
+   - quote patterns too narrow: Walmart's "gross profit rate" (525), and
+     Uber's 80-character margin window (533);
+   - the counted-noun check: "200 million times per week" (526), and Uber One
+     "users" (534);
+   - a heading from the section above (527) and qualifiers "We've" and
+     "Membership" (534);
+   - GWh and MWh read as a scale, and year-to-date "through the second
+     quarter" (528);
+   - a decline given as a positive figure, "decreases ... to be 3.2%", left
+     unanswered, and a quarter's comparative in the next release ("from 30.4%
+     in second quarter") (538).
 4. **The `tsla C` items:**
    - C1: the verifier's "part";
    - C2: "0%" grounding;
@@ -358,8 +376,8 @@ first:
 
 ### 4.6 Data hygiene
 
-- **Issue 234's remainder:** the 2021-2023 holes go to `tsla A6`. Check the
-  later stops (locations from Q3 2020, solar from Q4 2023, mobile fleet from
+- **Issue 234's remainder:** the 2021-2022 holes are closed (`tsla A6`,
+  section 2). Check the later stops (locations from Q3 2020, solar from Q4 2023, mobile fleet from
   Q3 2025) against the decks.
 - **Gaps the agents found the documents do not fill** (`12co 3.3`): NVIDIA,
   Palantir, Mastercard, ASML and TSMC. Dismiss each as a series-level `gap`
@@ -376,8 +394,8 @@ first:
 
 | Run | Status |
 | --- | --- |
-| `wmt` R2-R6, R8-R10 | Approved 2026-12-21, about $0.35 |
-| `tsla A6`: Tesla's 2021-2023 operational counts from the MD&A | Approved if estimated under $0.20, else ask |
+| `wmt` R2-R6, R8-R10 | Done 2026-12-21 (section 2). R2, R3, R5 and R8 want a re-run once 4.5 fixes the checks they hit, and those re-runs cost nothing (the answers are cached): R3 after item 1 (issue 524); R5a after the counted-noun check (526); R2 after a Walmart `gross_margin` pattern for "gross profit rate" (525); R8 after a wider Uber margin pattern (533) |
+| `tsla A6`: Tesla's 2021-2023 operational counts from the MD&A | Done 2026-12-21: the MD&A states only storage and solar deployed. Storage is filled by manual facts (528), and the counts are dismissed (529-532) |
 | `wmt` R1: Uber, Netflix, Palantir and Tesla, whole company | After 4.5 items 1 and 2; ask then ($0.60-0.90) |
 | `wmt` R7: TSMC's full-year figures | After 4.5 item 5 |
 | `wmt` R11-R13: Microsoft | After 4.5 item 2 |
