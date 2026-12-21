@@ -1,8 +1,5 @@
 id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
-1000100,10,free_cash_flow_margin,free cash flow margin( %)?,,,,,,,,,,"Release 'SELECTED CORPORATE DATA' table and its free cash flow reconciliation, Q4 2021 onward"
 1000101,10,employees,headcount( \(excludes foundry segment\))?,,,,,1,,,,,"Release 'Selected Corporate Data', 2003 to Q3 2016; counts printed in full though the table reads in thousands or millions. 'Excludes Foundry segment' (2009-2010) is AMD's own staff while GLOBALFOUNDRIES was consolidated"
-1000102,10,non_gaap_gross_margin,non-gaap gross margin( %)?,,,,,,,,,,Reconciliation 'Non-GAAP Gross Margin %' (2007-2018); the global row has no '%',
-1000103,10,non_gaap_operating_income,non-gaap operating (income|loss)( \(loss\))?,,,,,,,,,,"'Non-GAAP operating income (loss)' and 'Non-GAAP operating loss', 2007-2017",
 1000104,10,non_gaap_net_income,non-gaap net (income|loss)( \(loss\))?( attributable to amd common stockholders)?,,,,,,,,,,"Reconciliation's non-GAAP net income, 2008-2026; from parser 37 the amount of 'Non-GAAP net income / earnings per share' reads under the first half of the label",
 1000105,10,non_gaap_eps_diluted,non-gaap net (income|loss)( \(loss\))? ?/ ?(diluted )?(earnings|income|loss)( \(loss\))? per share,,,,,,,,,,"The per-share figure of 'Non-GAAP net income / earnings per share', 2010-2026: diluted, as the release headlines it",
 1000106,10,eps_diluted,"gaap net (income|loss)( \(loss\))?( attributable to amd common stockholders)? ?/ ?((diluted )?(earnings?|income|loss)( \(loss\))? per share|eps)(, less)?",,,,,,,,,,The per-share figure of 'GAAP net income / earnings per share' in the reconciliation; fills the quarters before XBRL,
