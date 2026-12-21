@@ -844,7 +844,95 @@ def _place(table: _Element) -> list[list[_Placed]]:
             if start < col:
                 count_down(start)
         out.append(row)
+    _within_width(out)
     return out
+
+
+def _within_width(placed: list[list[_Placed]]) -> None:
+    """A header row whose spans run past the table's rows of figures loses
+    the empty cells its wide cells already cover (parser 45).
+
+    Some filings of 2019 and 2020 give a header cell the colspan of the
+    columns it heads and still print the cells it covers, empty, after it:
+    Amazon's Q2 2020 10-Q heads its net sales table "Three Months Ended June
+    30," over nine columns (three cells of three) and then prints the two it
+    covers, so "Six Months Ended June 30," sat over the second "2020" alone
+    and its "2019" read as fiscal 2019; Broadcom's fiscal 2020 highlights
+    put "Non-GAAP" and its quarters one column right of their figures, and
+    S&P Global's 2020 revenue by geographic area "International". The row
+    is cut at the width of the widest row of figures where only empty
+    cells run past it, or else first loses, after each cell wider than the
+    row's usual cell, as many empty cells as it covers less one; the second is taken only where more of the row's headers then
+    sit over a column of figures (S&P Global's 2011 segment tables print
+    one empty cell too many at the end of the year row, and their years
+    span two columns each). A row of figures, a row that does not fit
+    either way, and a row not laid out from the first column by its own
+    cells are left as they are.
+    """
+    ends = [max((c.start + c.span for c in row), default=0) for row in placed]
+
+    def figure(c: _Placed) -> bool:
+        return bool(c.text) and not is_year(c.text) and parse_value(c.text) is not None
+
+    rows_of_figures = [row for row in placed if any(figure(c) for c in row)]
+    if not rows_of_figures:
+        return
+    width = max(e for row, e in zip(placed, ends) if any(figure(c) for c in row))
+    columns = {
+        c.start + c.span - 1 for row in rows_of_figures for c in row if figure(c)
+    }
+
+    def fitted(row: list[_Placed], drop: set[int]) -> Optional[list[_Placed]]:
+        """The row without the cells dropped, cut at the table's width
+        where only empty cells run past it."""
+        out, start = [], 0
+        for k, c in enumerate(row):
+            if k in drop:
+                continue
+            if start + c.span > width:
+                if c.text:
+                    return None
+                if start < width:
+                    out.append(_Placed(start, width - start, c.text, c.td))
+            else:
+                out.append(_Placed(start, c.span, c.text, c.td))
+            start += c.span
+        return out
+
+    def over_figures(row: list[_Placed]) -> int:
+        return sum(
+            1
+            for c in row
+            if c.text and any(c.start <= col < c.start + c.span for col in columns)
+        )
+
+    for r, row in enumerate(placed):
+        excess = ends[r] - width
+        if excess <= 0 or not any(c.text for c in row):
+            continue
+        if any(figure(c) for c in row):
+            continue
+        expected = 0
+        for c in row:
+            if c.start != expected:
+                break
+            expected += c.span
+        else:
+            spans = [c.span for c in row]
+            unit = max(set(spans), key=lambda s: (spans.count(s), -s))
+            drop: set[int] = set()
+            for k, c in enumerate(row):
+                covered = c.span // unit - 1 if c.text and c.span > unit else 0
+                n = k + 1
+                while covered > 0 and n < len(row) and not row[n].text:
+                    if excess >= row[n].span:
+                        drop.add(n)
+                        excess -= row[n].span
+                    covered -= 1
+                    n += 1
+            options = [o for o in (fitted(row, set()), fitted(row, drop)) if o]
+            if options:
+                placed[r] = max(options, key=over_figures)
 
 
 def _is_hidden(element: _Element) -> bool:

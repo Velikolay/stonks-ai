@@ -244,3 +244,72 @@ def test_a_growth_column_with_its_own_basis_stays_a_change():
     </table>"""
     kinds = [c.column_kind for c in _cells(html) if c.row_label == "Revenue"]
     assert kinds[-1] != "yoy"
+
+
+def test_a_header_that_prints_the_cells_its_colspan_covers_loses_them():
+    """Amazon's Q2 2020 10-Q: "Three Months Ended June 30," spans the two
+    years' columns and the two empty cells it covers follow it, so "Six
+    Months Ended June 30," sat over the second "2020" alone."""
+    html = """<table>
+    <tr><td colspan="3"></td><td colspan="9">Three Months Ended June 30,</td>
+        <td colspan="3"></td><td colspan="3"></td><td colspan="3"></td>
+        <td colspan="9">Six Months Ended June 30,</td>
+        <td colspan="3"></td><td colspan="3"></td></tr>
+    <tr><td colspan="3"></td><td colspan="3">2019</td><td colspan="3"></td>
+        <td colspan="3">2020</td><td colspan="3"></td><td colspan="3">2019</td>
+        <td colspan="3"></td><td colspan="3">2020</td></tr>
+    <tr><td colspan="3">North America</td><td>$</td><td>38,653</td><td></td>
+        <td colspan="3"></td><td>$</td><td>55,436</td><td></td>
+        <td colspan="3"></td><td>$</td><td>74,465</td><td></td>
+        <td colspan="3"></td><td>$</td><td>101,563</td><td></td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "North America"]
+    assert [(c.period_end, c.period_months) for c in cells] == [
+        (date(2019, 6, 30), 3),
+        (date(2020, 6, 30), 3),
+        (date(2019, 6, 30), 6),
+        (date(2020, 6, 30), 6),
+    ]
+
+
+def test_a_header_one_empty_cell_too_wide_is_cut_at_its_end():
+    """S&P Global's 2011 segment tables print one empty cell too many at
+    the end of the year row, whose years span two columns: the row is cut
+    at its end, and the years stay over their figures."""
+    html = """<table>
+    <tr><td></td><td></td><td colspan="10">Three Months</td><td></td></tr>
+    <tr><td></td><td></td><td colspan="2">2011</td><td></td><td></td>
+        <td colspan="2">2010</td><td></td><td></td><td colspan="2">%Change</td>
+        <td></td><td></td></tr>
+    <tr><td>SEG</td><td></td><td>$</td><td>292.2</td><td></td><td></td>
+        <td>$</td><td>324.9</td><td></td><td></td><td></td><td>(10.1</td><td>%)</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "SEG"]
+    assert [c.column_header for c in cells] == [
+        "Three Months | 2011",
+        "Three Months | 2010",
+        "Three Months | %Change",
+    ]
+
+
+def test_a_wide_empty_cell_at_a_headers_end_is_cut_to_the_tables_width():
+    """NVIDIA's fiscal 2008 first-quarter release ends its date row in an
+    empty cell two columns wide, one past the figures: the cell is cut,
+    and "April 30, 2006" still heads all three of its columns."""
+    html = """<table>
+    <tr><td></td><td colspan="5">Three Months Ended</td><td></td>
+        <td colspan="5">Three Months Ended</td></tr>
+    <tr><td></td><td colspan="5">April 29, 2007</td><td></td>
+        <td colspan="3">April 30, 2006</td><td colspan="2"></td></tr>
+    <tr><td></td><td>Reported</td><td></td><td>Non-GAAP</td><td></td><td></td>
+        <td></td><td>Reported</td><td></td><td>Non-GAAP</td><td></td></tr>
+    <tr><td>Revenue</td><td>844,280</td><td></td><td>844,280</td><td></td><td></td>
+        <td></td><td>681,807</td><td></td><td>681,807</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [(c.period_end, c.column_header.split(" | ")[-1]) for c in cells] == [
+        (date(2007, 4, 29), "Reported"),
+        (date(2007, 4, 29), "Non-GAAP"),
+        (date(2006, 4, 30), "Reported"),
+        (date(2006, 4, 30), "Non-GAAP"),
+    ]

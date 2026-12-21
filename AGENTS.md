@@ -1984,8 +1984,28 @@ from Q4 2014 to Q4 2015 (YoY)") carries the period it ends on and the kind
 (Alphabet's paid clicks growth) takes it and a margin beside it never does.
 So is a dated span set against the year before ("3 Months Ended September 30,
 2014 vs. 2013", `yoy_period` in [headers.py](filings/parsers/doc_tables/headers.py),
-parser 41): Visa's MD&A volume growth tables by region and product. A bare
-year against another ("2014 vs. 2013") stays a change.
+parser 41): Visa's MD&A volume growth tables by region and product. A
+change column that names its two years ("% Change | ’25 vs ’24", "2021 vs
+2020 % Change"), or one year beside the change words ("Percent Increase
+(Decrease) | 2013"), is the change to the column of the later year,
+nearest before it first, where the table prints the year before on the
+same span (`_change_to_year`, parser 45): S&P Global's 10-K MD&A segment
+tables, SoFi's 10-Qs and Mastercard's 10-Ks, about 14,000 cells at 12
+companies. One between a year and the year before ("2014 | Change | 2013 |
+Change | 2012", Apple's 10-Ks) is the change to the year on its left
+(`_between_years`). Both date only a column's percent cells, so a dollar
+change under the same header stays a change, and a change in dollars or
+on another basis (constant currency, organic, excluding, pro forma,
+sequential, points, non-GAAP) stays one whole. A bare year against
+another ("2014 vs. 2013") stays a change. A scale line under every column
+("(in millions, except percentages)", Meta's 10-Q segment tables) is no
+change column's own words: the column is dated as if it were not there,
+on its percent cells only, so NVIDIA's "Change | (in millions)" keeps its
+dollar changes (`_unscaled_segments`). Alphabet's releases from Q4 2022
+print revenues by geography against the quarter a year back and against
+the quarter before, each change headed "% Change from Prior Period": it
+is over the year where the table's two periods of one span are 360 to
+371 days apart, the later on the change's own date (`_from_prior_period`).
 So is a plain "Percent Change" or "% Chg" column under the same header group
 as exactly two dated columns of one span a year apart, on the later date
 (`_year_over_year` in [cells.py](filings/parsers/doc_tables/cells.py)):
@@ -2064,7 +2084,11 @@ A table whose title or line right above its header is a span alone
 May 1," and "| 2005") gives that span to its dated columns that print
 none (`_title_months`, `_lead_span_months`, parser 41): NVIDIA's 10-Q
 MD&A tables of margins, and ASML's quarterly summaries headed "Three
-months ended,", whose dates had been placed nowhere. A "Y/Y" column
+months ended,", whose dates had been placed nowhere. A day alone in the
+label cell of a header row ("March 31,"), under a row that names the span
+and over the row of years, is part of the header (`_DAY_ALONE`, parser
+45): Alphabet's 10-Q executive overview prints it so from 2022, and its
+years had read as fiscal years. A "Y/Y" column
 after fiscal-labelled columns ("Q3 FY27 | Q2 FY27 | Q3 FY26 | Q/Q |
 Y/Y") that hold exactly one pair of the same quarter a year apart is the
 change to the later one (`_labelled_year_pair`), and "Q/Q" stays a
@@ -2175,8 +2199,11 @@ year ("Year/Year Change", "Year-over-Year") is the change to the later
 period of the table's one pair of periods a year apart
 (`_named_year_over_year`, parser 41): Apple's data sheets set it beside a
 quarter, its quarter before and its quarter a year before. "Y/Y" and
-"YoY" stay a plain change, since tables print them where the dating was
-not measured. Cells extracted before parser 41 read none of these: run
+"YoY" are dated the same way (`_short_year_over_year`, parser 45), on
+their percent cells: measured first on every company's documents, 3,911
+of the 3,941 they dated recompute from the row's own figures within
+rounding, NVIDIA's 30 of 30 and TSMC's 476 of 477, and Amazon's releases
+and Tesla's letters gain their growth columns. Cells extracted before parser 41 read none of these: run
 `make documents-extract` before the refresh. A row of headers in the body, with no label, that
 shares a heading with the header's last row renames that row for the rows
 below it (`_renames`): Palantir's financial summaries span "Third
@@ -2226,6 +2253,20 @@ of the values and was dropped (parser 41): Moody's MD&A staffing tables
 span "2010" over a spacer and the current year's figures, which had no
 year. A percent sign over a change column right of the years ("2022 |
 2021 | %") is no percentage of the year before it (parser 41). A
+header row wider than the table's rows of figures, where a cell carries
+the colspan of the columns it heads and the filer still prints the empty
+cells it covers after it, loses those cells (`_within_width`, parser 45):
+the row is cut at the widest row of figures where only empty cells run
+past it, or else first loses, after each cell wider than the row's usual
+cell, as many empty cells as it covers less one, whichever puts more of
+its headers over a column of figures. Amazon's 2019-2020 10-Qs had set
+"Six Months Ended June 30," over the second "2020" alone, so "2019" read
+as fiscal 2019 and the twelve months as six; Broadcom's fiscal 2020
+highlights put "Non-GAAP" and its quarters one column right of their
+figures, Mastercard's and Visa's 2020 10-Qs their nine months and regions
+one block right, and S&P Global's 2020 tables lost the span over the
+half year and their title. About 4,800 cells at 14 companies moved, most
+gaining the span they lacked. A
 bold table of one column of heading lines and no figure (TSMC's statements
 print their name, period and scale in a box above the table) reads as
 those lines printed above the next table (`_box_lines`); a box of plain

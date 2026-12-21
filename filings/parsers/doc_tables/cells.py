@@ -500,6 +500,22 @@ def grid_cells(grid: Grid) -> list[TableCell]:
             # June 30, 2021 | YoY Change", on a spacer, and beside "GAAP |
             # Non-GAAP".
             continue
+        if (
+            in_header
+            and row.kind == "title"
+            and not row.texts
+            and _DAY_ALONE.fullmatch(row.label or "")
+            and i + 1 < len(rows)
+            and rows[i + 1].kind == "header"
+            and any(months_of(t) for t in block[-1].texts.values())
+        ):
+            # A day alone in the label cell between a span and its years is
+            # the header's middle row: Alphabet's 10-Q Executive Overview
+            # prints "Three Months Ended" over the two years, "March 31," in
+            # the label column and "2022 | 2023" below, whose years had read
+            # as fiscal years (parser 45).
+            block.append(replace(row, texts={k: row.label for k in block[-1].texts}))
+            continue
         if in_header:
             span_line = ""
         in_header = False
@@ -1160,6 +1176,11 @@ _SPAN_NAMES = {
 }
 _MONTH = re.compile(
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d", re.I
+)
+#: A day and nothing else: "March 31,", "Sept. 30".
+_DAY_ALONE = re.compile(
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2},?",
+    re.I,
 )
 _MONTH_DAY = re.compile(
     r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*\.?\s+\d{1,2}\b",
@@ -1882,6 +1903,15 @@ def _year_before(columns: dict[int, _Column], j: int, year: int) -> Optional[Per
     return None
 
 
+def _unscaled_segments(header: str) -> list[str]:
+    """A header's segments without those that only state the scale: Meta's
+    10-Qs print "(in millions, except percentages)" under every column,
+    "% change" included, so it is no column's own words (parser 45)."""
+    parts = [s.strip() for s in header.split("|")]
+    kept = [p for p in parts if not _is_scale_part(p)]
+    return kept or parts
+
+
 def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
     """A plain change column beside the two years it compares is ``yoy``.
 
@@ -1917,6 +1947,10 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
         if named is not None:
             out[j] = replace(column, kind="yoy", period=named)
             continue
+        prior = _from_prior_period(columns, column)
+        if prior is not None:
+            out[j] = replace(column, yoy_percent=prior)
+            continue
         short = _short_year_over_year(columns, column)
         if short is not None:
             out[j] = replace(column, yoy_percent=short)
@@ -1925,7 +1959,17 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
         if to_year is not None:
             out[j] = replace(column, yoy_percent=to_year)
             continue
-        parts = [s.strip() for s in column.header.split("|")]
+        parts = _unscaled_segments(column.header)
+        # A change read only once its scale line is left out dates its
+        # percent cells alone: NVIDIA's 10-Qs head dollar changes "Change |
+        # (in millions)".
+        scaled = parts != [s.strip() for s in column.header.split("|")]
+
+        def dated_to(late: Period, column: _Column = column) -> _Column:
+            if scaled:
+                return replace(column, yoy_percent=late)
+            return replace(column, kind="yoy", period=late)
+
         # A header broken over two rows is one segment: "% Change Favorable"
         # over "(Unfavorable)" names no basis in its parenthetical.
         if (
@@ -1955,14 +1999,14 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             for c in columns.values()
             if c.kind == "period"
             and c.period.period_end is not None
-            and [s.strip() for s in c.header.split("|")][:-1] == group
+            and _unscaled_segments(c.header)[:-1] == group
         ]
         if not dated:
             late = _labelled_pair_before(columns, j) or (
                 _dated_pair_before(columns, j) if not group else None
             )
             if late is not None and column.period.months in (None, late.months):
-                out[j] = replace(column, kind="yoy", period=late)
+                out[j] = dated_to(late)
             elif late is None and not group and (left := _between_years(columns, j)):
                 out[j] = replace(column, yoy_percent=left)
             continue
@@ -1974,7 +2018,7 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             continue
         if column.period.months not in (None, late.months):
             continue
-        out[j] = replace(column, kind="yoy", period=late)
+        out[j] = dated_to(late)
     return out
 
 
@@ -2153,6 +2197,44 @@ def _between_years(columns: dict[int, _Column], j: int) -> Optional[Period]:
 _SAYS_YEAR_OVER_YEAR = re.compile(
     r"\byear\s*/\s*year\b|\byear[\s-]+over[\s-]+year\b", re.I
 )
+
+
+#: A change against the period a table compares with: "% Change from Prior
+#: Period | As Reported".
+_FROM_PRIOR_PERIOD = re.compile(
+    r"change\s+from\s+prior\s+period\s*(?:\|\s*as\s+reported\s*)?$", re.I
+)
+
+
+def _from_prior_period(
+    columns: dict[int, _Column], column: _Column
+) -> Optional[Period]:
+    """A change "from prior period" is over the year where the table's two
+    periods are a year apart (parser 45).
+
+    Alphabet's releases from Q4 2022 print revenues by geography twice, once
+    against the quarter a year back and once against the quarter before,
+    each table's change headed "Quarter Ended September 30, 2026 | % Change
+    from Prior Period | As Reported". The table's period columns must be
+    exactly two, of one span, the later on the change's own date where it
+    prints one, 360 to 371 days apart; the change against the quarter before
+    stays a change.
+    """
+    if not _FROM_PRIOR_PERIOD.search(split_footnote(column.header)[0]):
+        return None
+    periods = []
+    for c in columns.values():
+        if c.kind == "period" and c.period not in periods:
+            periods.append(c.period)
+    if len(periods) != 2 or any(p.period_end is None for p in periods):
+        return None
+    early, late = sorted(periods, key=lambda p: cast(date, p.period_end))
+    if early.months != late.months:
+        return None
+    if column.period.period_end not in (None, late.period_end):
+        return None
+    days = (cast(date, late.period_end) - cast(date, early.period_end)).days
+    return late if 360 <= days <= 371 else None
 
 
 #: The short forms of a change over the year: "Y/Y", "YoY", "YOY".

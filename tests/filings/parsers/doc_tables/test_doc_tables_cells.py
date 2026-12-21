@@ -741,6 +741,86 @@ def test_a_short_year_over_year_column_is_dated_like_year_year_change():
     assert _cell(cells, "Revenue", column=6).column_kind == "change"
 
 
+def test_a_scale_line_under_every_column_is_no_change_columns_own_words():
+    # Meta's 10-Q MD&A: "(in millions, except percentages)" under every
+    # column, "% change" included. NVIDIA's "Change | (in millions)" holds
+    # dollar changes, which stay a change (parser 45).
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Three Months Ended June 30,</td></tr>
+        <tr><td></td><td>2022</td><td>2021</td><td>% change</td></tr>
+        <tr><td></td><td colspan="3">(in millions, except percentages)</td></tr>
+        <tr><td>Reality Labs</td><td>452</td><td>305</td><td>48%</td></tr>
+        </table>"""
+    )
+    growth = _cell(cells, "Reality Labs", column=3)
+    assert (growth.column_kind, growth.period_end, growth.period_months) == (
+        "yoy",
+        date(2022, 6, 30),
+        3,
+    )
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Three Months Ended</td></tr>
+        <tr><td></td><td>April 30, 2006</td><td>May 1, 2005</td><td>Change</td></tr>
+        <tr><td></td><td colspan="3">(in millions)</td></tr>
+        <tr><td>Salaries and benefits</td><td>$86.0</td><td>$66.9</td>
+            <td>$19.1</td></tr>
+        <tr><td>Revenue</td><td>$682.2</td><td>$583.8</td><td>17%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Salaries and benefits", column=3).column_kind == "change"
+    assert _cell(cells, "Revenue", column=3).column_kind == "yoy"
+
+
+def test_a_change_from_prior_period_is_over_the_year_only_against_a_year_back():
+    # Alphabet's releases: revenues by geography against the quarter a year
+    # back, then against the quarter before, each "% Change from Prior
+    # Period | As Reported" (parser 45).
+    table = """<table>
+        <tr><td></td><td>Quarter Ended | {early}</td>
+            <td>Quarter Ended | September 30, 2026</td>
+            <td>Quarter Ended September 30, 2026 | % Change from Prior Period
+                | As Reported</td>
+            <td>Quarter Ended September 30, 2026 | % Change from Prior Period
+                | Less FX Effect</td></tr>
+        <tr><td>United States</td><td>$48,758</td><td>$67,681</td>
+            <td>39%</td><td>0%</td></tr>
+        </table>"""
+    cells = _cells(table.format(early="September 30, 2025"))
+    yoy = _cell(cells, "United States", column=3)
+    assert (yoy.column_kind, yoy.period_end, yoy.period_months) == (
+        "yoy",
+        date(2026, 9, 30),
+        3,
+    )
+    assert _cell(cells, "United States", column=4).column_kind == "change"
+    cells = _cells(table.format(early="June 30, 2026"))
+    assert _cell(cells, "United States", column=3).column_kind == "change"
+
+
+def test_a_day_alone_in_the_label_cell_joins_the_header_it_sits_in():
+    # Alphabet's 10-Q Executive Overview from Q1 2022 (parser 45).
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>Three Months Ended</td><td>Three Months Ended</td>
+            <td></td><td></td></tr>
+        <tr><td>March 31,</td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td>2022</td><td>2023</td><td>$ Change</td><td>% Change</td></tr>
+        <tr><td>Operating expenses</td><td>$18,318</td><td>$21,760</td>
+            <td>$3,442</td><td>19%</td></tr>
+        </table>"""
+    )
+    quarter = _cell(cells, "Operating expenses", column=2)
+    assert (quarter.period_end, quarter.period_months, quarter.fiscal_label) == (
+        date(2023, 3, 31),
+        3,
+        None,
+    )
+    growth = _cell(cells, "Operating expenses", column=4)
+    assert (growth.column_kind, growth.period_end) == ("yoy", date(2023, 3, 31))
+
+
 def test_a_change_with_a_year_alone_is_that_years_change():
     # Mastercard's 10-Ks: "2013 | 2012 | 2011 | Percent Increase (Decrease)
     # | 2013 | 2012" (parser 45). A dollar change beside it stays a change.
