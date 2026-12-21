@@ -1971,3 +1971,78 @@ def test_an_amount_and_its_per_share_figure_under_one_header_are_read_apart():
     ]
     # One figure under each header is not a pair: the row keeps its label.
     assert {c.row_label for c in cells[4:]} == {"Shares used / per share"}
+
+
+def test_a_change_beside_bare_years_under_a_fiscal_year_title_is_that_years():
+    """Broadcom's fiscal 2020 release heads "Fiscal Year 2020 Financial
+    Highlights" over "GAAP | 2020 | 2019 | Change": the change is fiscal
+    2020's, on its percent cells; the dollar change stays a change."""
+    html = """<p><b>Fiscal Year 2020 Financial Highlights</b></p>
+    <table>
+    <tr><td></td><td>GAAP</td><td>GAAP</td><td>GAAP</td></tr>
+    <tr><td>(Dollars in millions)</td><td>2020</td><td>2019</td><td>Change</td></tr>
+    <tr><td>Net revenue</td><td>$23,888</td><td>$22,597</td><td>+6%</td></tr>
+    <tr><td>Net income</td><td>$2,960</td><td>$2,724</td><td>+$236</td></tr>
+    </table>"""
+    cells = _cells(html)
+    revenue = _cell(cells, "Net revenue", 3)
+    assert (revenue.column_kind, revenue.fiscal_label) == ("yoy", "FY 2020")
+    assert _cell(cells, "Net income", 3).column_kind == "change"
+
+
+def test_a_change_beside_bare_years_under_a_quarters_title_stays_a_change():
+    """A quarter's release prints bare years too: under "Second Quarter
+    Fiscal Year 2020" the years name no fiscal year to grow over."""
+    html = """<p><b>Second Quarter Fiscal Year 2020 Financial Highlights</b></p>
+    <table>
+    <tr><td>(Dollars in millions)</td><td>2020</td><td>2019</td><td>Change</td></tr>
+    <tr><td>Net revenue</td><td>$5,742</td><td>$5,517</td><td>+4%</td></tr>
+    </table>"""
+    assert _cell(_cells(html), "Net revenue", 3).column_kind == "change"
+
+
+def test_a_change_y_y_beside_bare_years_under_a_fiscal_year_title_is_dated():
+    """Broadcom's fiscal 2016 results: "2016 | 2015 | Change Y/Y"."""
+    html = """<p><b>Fiscal Year 2016 Financial Results From Continuing
+    Operations</b></p>
+    <table>
+    <tr><td>(Dollars in millions)</td><td>2016</td><td>2015</td><td>Change Y/Y</td></tr>
+    <tr><td>Net revenue</td><td>$13,240</td><td>$6,824</td><td>+94%</td></tr>
+    </table>"""
+    revenue = _cell(_cells(html), "Net revenue", 3)
+    assert (revenue.column_kind, revenue.fiscal_label) == ("yoy", "FY 2016")
+
+
+def test_a_quarters_amount_and_share_beside_its_change_pair_by_quarter():
+    """Broadcom's segment tables print each quarter's amount and its share
+    of revenue, "Q2 20 | Q2 20 | Q2 19 | Q2 19 | Change": the change is
+    the second quarter's of fiscal 2020 over fiscal 2019's."""
+    html = """<table>
+    <tr><td>Net revenue by segment</td><td>Q2 20</td><td>Q2 20</td>
+        <td>Q2 19</td><td>Q2 19</td><td>Change</td></tr>
+    <tr><td>Semiconductor solutions</td><td>$4,027</td><td>70%</td>
+        <td>$4,104</td><td>74%</td><td>-2%</td></tr>
+    </table>"""
+    change = _cell(_cells(html), "Semiconductor solutions", 5)
+    assert (change.column_kind, change.fiscal_label) == ("yoy", "Q2 2020")
+
+
+def test_a_header_row_with_its_own_label_heads_the_first_value_column():
+    """Broadcom's fiscal 2016 "Other Quarterly Data" heads its quarters
+    "Net Revenue by Segment | Q1 16 | Q4 15 | Q1 15 | Q/Q | Y/Y", each
+    quarter spanning a spacer and its figure: "Q1 16" had joined the label,
+    so its column and the growth over the year had no period."""
+    html = """<table>
+    <tr><td>Net Revenue by Segment</td><td></td><td colspan="2">Q1 16</td><td></td>
+        <td colspan="2">Q4 15</td><td></td><td colspan="2">Q1 15</td><td></td>
+        <td colspan="2">Y/Y</td></tr>
+    <tr><td>Enterprise Storage</td><td></td><td></td><td>38</td><td></td><td></td>
+        <td>35</td><td></td><td></td><td>29</td><td></td><td></td><td>40%</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Enterprise Storage"]
+    assert [(c.fiscal_label, c.column_kind) for c in cells] == [
+        ("Q1 2016", "period"),
+        ("Q4 2015", "period"),
+        ("Q1 2015", "period"),
+        ("Q1 2016", "yoy"),
+    ]

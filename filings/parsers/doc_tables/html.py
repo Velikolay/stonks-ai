@@ -678,7 +678,10 @@ def _headers_over_values(
     In a header row that prints several headers, a cell that starts right
     of every row label and ends past the start of the values heads the
     column it reaches. A lone line ("(Unit: NT$ million, except for EPS)")
-    stays where it is.
+    stays where it is. The row may print its own label within the row
+    labels' columns (parser 45): Broadcom's fiscal 2016 "Other Quarterly
+    Data" heads its quarters "Net Revenue by Segment | Q1 16 | Q4 15 | Q1
+    15", and "Q1 16" had joined the label.
 
     So does a header row in the middle of the table, over a block whose
     values start further left than the block above (parser 41): a data
@@ -709,6 +712,8 @@ def _headers_over_values(
         if k in in_body:
             continue
         texts = [c for c in row if c.text]
+        if texts and texts[0].start + texts[0].span <= label_stop:
+            texts = texts[1:]
         if len(texts) < 2 or any(c.start < label_stop for c in texts):
             continue
         for c in texts:

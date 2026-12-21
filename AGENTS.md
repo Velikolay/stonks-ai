@@ -2030,7 +2030,14 @@ the two columns just before it, when both name the same quarter or fiscal
 year a year apart ("Q4 FY20 | Q4 FY19 | Change | Change | FY20 | FY19 |
 Change | Change", Walmart's "Key results" from fiscal 2017 to 2023), and
 never beside bare years, which a quarter's table prints too
-(`_labelled_pair_before`). A change column under no header group of its
+(`_labelled_pair_before`), unless the table's title names the later
+fiscal year and no quarter or shorter span (`_title_fiscal_year`, parser
+45): Broadcom's "Fiscal Year 2020 Financial Highlights" over "GAAP | 2020 |
+2019 | Change" and "Fiscal Year 2016 Financial Results" over "2016 | 2015
+| Change Y/Y". A column repeating the label of the one after it is that
+period's second measure and is passed over ("Q2 20 | Q2 20 | Q2 19 | Q2
+19 | Change", Broadcom's segment amounts and shares of revenue). Both
+date only the change's percent cells, so "+$236" stays a change. A change column under no header group of its
 own, after a group of two dated columns of one span a year apart with only
 change columns between, is the change to the later one, its basis in
 parentheses its own (`_dated_pair_before`): Uber's segment revenue tables
@@ -2247,7 +2254,12 @@ reaches: in a header row of several headers, a cell that starts right of
 every row label and runs past the start of the values heads that column
 (`_headers_over_values`). TSMC's 2005-2006 releases span "2Q06" and
 "Amount*" over a spacer and the quarter's figures, which had no period
-and left each quarter to the management report filed a day later. Such a
+and left each quarter to the management report filed a day later. The
+header row may print its own row label beside them (parser 45):
+Broadcom's fiscal 2016 "Net Revenue by Segment | Q1 16 | Q4 15 | Q1 15 |
+Q/Q | Y/Y", TSMC's "Summary" tables to 2010, whose current quarter had
+no period, and ASML's quarterly summaries, whose latest quarter had none
+(about 8,000 cells at ASML and TSMC). Such a
 header that prints a year is placed too, where it read as a figure left
 of the values and was dropped (parser 41): Moody's MD&A staffing tables
 span "2010" over a spacer and the current year's figures, which had no

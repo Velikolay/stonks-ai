@@ -371,6 +371,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
         months = months_of(span_title)
     quarterly = bool(_QUARTERLY_TITLE.search(grid.title or ""))
     title_months = _title_months(grid.title)
+    title_year = _title_fiscal_year(grid.title)
     # A span line above the header heads no column where another column
     # names a span of its own (ASML's ``_under_span_words`` reads it so).
     lead_months = None if title_months is not None else _lead_span_months(rows)
@@ -460,6 +461,7 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 document_months=(
                     None if months or led is not None else grid.document_months
                 ),
+                title_year=title_year,
             )
             columns, heading = _with_periods_above(
                 columns,
@@ -1517,6 +1519,28 @@ _SPAN_TITLE = re.compile(
 )
 
 
+#: A title that names a fiscal year: "Fiscal Year 2020 Financial
+#: Highlights", "Fiscal 2016 Results", "FY2019 GAAP Results".
+_TITLE_FISCAL_YEAR = re.compile(
+    r"\b(?:fiscal\s+(?:year\s+)?|FY\s?|full[- ]year\s+)((?:19|20)\d\d)\b", re.I
+)
+_TITLE_QUARTER = re.compile(
+    r"\b(?:quarters?|Q[1-4]|[1-4]Q|months|weeks|half|interim|year[- ]to[- ]date)\b",
+    re.I,
+)
+
+
+def _title_fiscal_year(title: str) -> Optional[int]:
+    """The one fiscal year a title names, where it names no quarter or
+    other span short of a year (parser 45): Broadcom heads its annual
+    tables "Fiscal Year 2020 Financial Highlights" over "2020 | 2019 |
+    Change"."""
+    years = {int(y) for y in _TITLE_FISCAL_YEAR.findall(title or "")}
+    if len(years) != 1 or _TITLE_QUARTER.search(title or ""):
+        return None
+    return years.pop()
+
+
 def _title_months(title: str) -> Optional[int]:
     """The span a title that names only a span gives its columns."""
     if not _SPAN_TITLE.fullmatch((title or "").strip()):
@@ -1666,6 +1690,7 @@ def _columns(
     months: Optional[int] = None,
     document_day: str = "",
     document_months: Optional[int] = None,
+    title_year: Optional[int] = None,
 ) -> dict[int, _Column]:
     texts = _filled(block, width, first) if fill else [row.texts for row in block]
     texts = _spans_from_labels(block, texts, first)
@@ -1738,7 +1763,7 @@ def _columns(
             currency=currency_in(header),
             percent="%" in header,
         )
-    return _year_over_year(_growth_of_measures(out))
+    return _year_over_year(_growth_of_measures(out), title_year)
 
 
 #: A change column's own header that says only "growth", with a basis
@@ -1912,7 +1937,9 @@ def _unscaled_segments(header: str) -> list[str]:
     return kept or parts
 
 
-def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
+def _year_over_year(
+    columns: dict[int, _Column], title_year: Optional[int] = None
+) -> dict[int, _Column]:
     """A plain change column beside the two years it compares is ``yoy``.
 
     Walmart's income statement heads its columns "Three Months Ended |
@@ -1988,6 +2015,10 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             late = _labelled_year_pair(columns, j)
             if late is not None and column.period.months in (None, late.months):
                 out[j] = replace(column, kind="yoy", period=late)
+            elif late is None and (late := _labelled_year_pair(columns, j, title_year)):
+                # Bare years under the title's fiscal year date its percent
+                # cells alone, as the D9 rules do.
+                out[j] = replace(column, yoy_percent=late)
             continue
         if not (
             _PLAIN_CHANGE.fullmatch(own_text)
@@ -2007,6 +2038,10 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             )
             if late is not None and column.period.months in (None, late.months):
                 out[j] = dated_to(late)
+            elif late is None and (
+                late := _labelled_pair_before(columns, j, title_year, repeats=True)
+            ):
+                out[j] = replace(column, yoy_percent=late)
             elif late is None and not group and (left := _between_years(columns, j)):
                 out[j] = replace(column, yoy_percent=left)
             continue
@@ -2296,29 +2331,46 @@ _FISCAL = re.compile(r"(?P<q>Q[1-4]|FY) (?P<y>\d{4})")
 _NAMES_FISCAL = re.compile(r"\b(?:Q[1-4]|[1-4]Q|FY|F)\s*'?\d{2,4}\b|\bFY\b", re.I)
 
 
-def _labelled_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
+def _labelled_pair_before(
+    columns: dict[int, _Column],
+    j: int,
+    title_year: Optional[int] = None,
+    repeats: bool = False,
+) -> Optional[Period]:
     """The later of the two fiscal periods a change column follows.
 
     Walmart's "Key results" table heads its columns "Q4 FY20 | Q4 FY19 |
     Change | Change | FY20 | FY19 | Change | Change": no dates and no header
     groups, so each change is read against the two columns just before it,
     with only change columns between. Both headers must name a quarter or a
-    fiscal year ("Q4 FY20", "FY20"), not a bare year, and the same one a
-    year apart.
+    fiscal year ("Q4 FY20", "FY20"), and the same one a year apart. A bare
+    year counts only where the table's title names that later fiscal year
+    and no quarter (Broadcom's "Fiscal Year 2020 Financial Highlights",
+    parser 45), since a quarter's table prints bare years too. With
+    ``repeats``, a column that repeats the label just read is the same
+    period's second measure and is passed over: Broadcom's segment tables
+    print each quarter's amount and its share of revenue, "Q2 20 | Q2 20 |
+    Q2 19 | Q2 19 | Change". Either reading dates the change's percent
+    cells alone.
     """
     before = sorted(k for k in columns if k < j)
     pair: list[Period] = []
+    bare = False
     for k in reversed(before):
         c = columns[k]
         if c.kind == "change" and not pair:
             continue
-        own = c.header.split("|")[-1]
+        own = c.header.split("|")[-1].strip()
+        if repeats and pair and c.kind == "period" and c.period == pair[-1]:
+            continue
+        year = c.kind == "period" and is_year(split_footnote(own)[0])
         if (
             c.kind != "period"
             or c.period.period_end is not None
-            or not _NAMES_FISCAL.search(own)
+            or not (_NAMES_FISCAL.search(own) or (year and title_year is not None))
         ):
             break
+        bare = bare or year
         pair.append(c.period)
         if len(pair) == 2:
             break
@@ -2327,18 +2379,23 @@ def _labelled_pair_before(columns: dict[int, _Column], j: int) -> Optional[Perio
     a, b = (_FISCAL.fullmatch(p.fiscal_label or "") for p in pair)
     if not a or not b or a["q"] != b["q"] or abs(int(a["y"]) - int(b["y"])) != 1:
         return None
+    if bare and (a["q"] != "FY" or max(int(a["y"]), int(b["y"])) != title_year):
+        return None
     return pair[0] if int(a["y"]) > int(b["y"]) else pair[1]
 
 
 #: A change column whose header names the comparison as over the year:
 #: "Y/Y", "YoY", "Y-o-Y", "Year over year", with a "%" or "change".
 _YEAR_ON_YEAR = re.compile(
-    r"(?:%\s*)?(?:y\s*/\s*y|yoy|y-o-y|year[- ]over[- ]year)(?:\s*(?:%|change))?",
+    r"(?:%\s*)?(?:change\s+)?(?:y\s*/\s*y|yoy|y-o-y|year[- ]over[- ]year)"
+    r"(?:\s*(?:%|change))?",
     re.I,
 )
 
 
-def _labelled_year_pair(columns: dict[int, _Column], j: int) -> Optional[Period]:
+def _labelled_year_pair(
+    columns: dict[int, _Column], j: int, title_year: Optional[int] = None
+) -> Optional[Period]:
     """The later of the one pair of fiscal periods a year apart among the
     labelled columns a year-over-year change column follows.
 
@@ -2346,20 +2403,26 @@ def _labelled_year_pair(columns: dict[int, _Column], j: int) -> Optional[Period]
     that says it is over the year compares the quarter with the same
     quarter a year back, whatever columns stand between. The run of
     columns naming a quarter or a fiscal year right before it, with only
-    change columns between, must hold exactly one such pair.
+    change columns between, must hold exactly one such pair. Bare years
+    count as in ``_labelled_pair_before``, under a title that names the
+    later fiscal year: Broadcom's "Fiscal Year 2016 Financial Results" over
+    "2016 | 2015 | Change Y/Y".
     """
     run: list[Period] = []
+    bare = False
     for k in sorted((k for k in columns if k < j), reverse=True):
         c = columns[k]
         if c.kind in {"change", "yoy"} and not run:
             continue
-        own = c.header.split("|")[-1]
+        own = c.header.split("|")[-1].strip()
+        year = c.kind == "period" and is_year(split_footnote(own)[0])
         if (
             c.kind != "period"
             or c.period.period_end is not None
-            or not _NAMES_FISCAL.search(own)
+            or not (_NAMES_FISCAL.search(own) or (year and title_year is not None))
         ):
             break
+        bare = bare or year
         run.append(c.period)
     labelled = [
         (p, found)
@@ -2372,7 +2435,12 @@ def _labelled_year_pair(columns: dict[int, _Column], j: int) -> Optional[Period]
         for earlier, b in labelled
         if a["q"] == b["q"] and int(a["y"]) - int(b["y"]) == 1
     ]
-    return pairs[0][0] if len(pairs) == 1 else None
+    if len(pairs) != 1:
+        return None
+    later = _FISCAL.fullmatch(pairs[0][0].fiscal_label or "")
+    if bare and (not later or later["q"] != "FY" or int(later["y"]) != title_year):
+        return None
+    return pairs[0][0]
 
 
 def _dated_pair_before(columns: dict[int, _Column], j: int) -> Optional[Period]:
