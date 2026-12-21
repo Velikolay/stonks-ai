@@ -610,18 +610,167 @@ def test_a_change_column_with_no_header_group_compares_the_tables_two_years():
     assert change.value == Decimal("8")
 
 
-def test_a_change_column_beside_three_years_stays_a_change():
-    # A 10-K's three years with a change after each pair: which two it
-    # compares is not said by the header.
+def test_a_change_between_two_years_is_the_change_to_the_year_on_its_left():
+    # Apple's 10-Ks: "2014 | Change | 2013 | Change | 2012", each change set
+    # between the two years it compares, the later on its left (parser 45).
     cells = _cells(
         """<table>
         <tr><td></td><td>2026</td><td>Change</td><td>2025</td>
             <td>Change</td><td>2024</td></tr>
         <tr><td>Net sales</td><td>416</td><td>6%</td><td>391</td>
             <td>2%</td><td>383</td></tr>
+        <tr><td>Units sold</td><td>12</td><td>(1)</td><td>13</td>
+            <td>1</td><td>12</td></tr>
+        </table>"""
+    )
+    late = _cell(cells, "Net sales", column=2)
+    assert (late.column_kind, late.fiscal_label, late.value) == (
+        "yoy",
+        "FY 2026",
+        Decimal("6"),
+    )
+    early = _cell(cells, "Net sales", column=4)
+    assert (early.column_kind, early.fiscal_label) == ("yoy", "FY 2025")
+    # A change that prints no percent sign is no growth rate.
+    assert _cell(cells, "Units sold", column=2).column_kind == "change"
+
+
+def test_a_change_between_years_in_the_wrong_order_stays_a_change():
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2024</td><td>Change</td><td>2025</td>
+            <td>Change</td><td>2027</td></tr>
+        <tr><td>Net sales</td><td>383</td><td>2%</td><td>391</td>
+            <td>6%</td><td>416</td></tr>
         </table>"""
     )
     assert {c.column_kind for c in cells if c.column_index in (2, 4)} == {"change"}
+
+
+def test_a_change_that_names_its_two_years_is_the_later_years_change():
+    # S&P Global's 10-K segment tables ("% Change | ’25 vs ’24"), Uber's
+    # earlier-first order ("2017 vs. 2018 % Change") and SoFi's 10-Q blocks
+    # of three and six months ("2021 vs 2020 % Change" after each pair).
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Years ended December 31,</td>
+            <td colspan="2">% Change</td></tr>
+        <tr><td>(in millions)</td><td>2025</td><td>2024</td><td>2023</td>
+            <td>’25 vs ’24</td><td>’24 vs ’23</td></tr>
+        <tr><td>Revenue</td><td>$4,800</td><td>$4,400</td><td>$3,300</td>
+            <td>9%</td><td>33%</td></tr>
+        </table>"""
+    )
+    late = _cell(cells, "Revenue", column=4)
+    assert (late.column_kind, late.period_end, late.period_months) == (
+        "yoy",
+        date(2025, 12, 31),
+        12,
+    )
+    assert late.value == Decimal("9")
+    assert _cell(cells, "Revenue", column=5).period_end == date(2024, 12, 31)
+
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="2">Three Months Ended June 30,</td><td></td>
+            <td colspan="2">Six Months Ended June 30,</td><td></td></tr>
+        <tr><td></td><td>2021</td><td>2020</td><td>2021 vs 2020 % Change</td>
+            <td>2021</td><td>2020</td><td>2021 vs 2020 % Change</td></tr>
+        <tr><td>Total net revenue</td><td>$231</td><td>$165</td><td>40%</td>
+            <td>$446</td><td>$322</td><td>39%</td></tr>
+        </table>"""
+    )
+    quarter = _cell(cells, "Total net revenue", column=3)
+    assert (quarter.column_kind, quarter.period_end, quarter.period_months) == (
+        "yoy",
+        date(2021, 6, 30),
+        3,
+    )
+    half = _cell(cells, "Total net revenue", column=6)
+    assert (half.column_kind, half.period_months) == ("yoy", 6)
+
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Year Ended December 31,</td><td></td><td></td></tr>
+        <tr><td></td><td>2017</td><td>2018</td><td>2019</td>
+            <td>2017 vs. 2018 % Change</td><td>2018 vs. 2019 % Change</td></tr>
+        <tr><td>Revenue</td><td>$7,932</td><td>$11,270</td><td>$14,147</td>
+            <td>42%</td><td>26%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Revenue", column=5).period_end == date(2019, 12, 31)
+
+
+def test_a_dollar_or_other_basis_change_naming_two_years_stays_a_change():
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>Fiscal Year | 2026</td><td>Fiscal Year | 2025</td>
+            <td>2026 vs. 2025 | $ Change</td><td>2026 vs. 2025 | % Change</td>
+            <td>2026 vs. 2025 | Constant Currency Change</td></tr>
+        <tr><td>Net revenue</td><td>$40,000</td><td>$36,000</td><td>4,000</td>
+            <td>11%</td><td>12%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Net revenue", column=3).column_kind == "change"
+    assert _cell(cells, "Net revenue", column=4).column_kind == "yoy"
+    assert _cell(cells, "Net revenue", column=5).column_kind == "change"
+
+
+def test_a_short_year_over_year_column_is_dated_like_year_year_change():
+    # NVIDIA's 10-Q summaries: "Q3 FY18 | Q2 FY18 | Q3 FY17 | Q/Q | Y/Y" as
+    # dates; Apple's constant currency table prints "Y/Y | (Non-GAAP)" after
+    # the constant currency figure, which is no reported growth (parser 45).
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>October 29, 2017</td><td>July 30, 2017</td>
+            <td>October 30, 2016</td><td>Q/Q</td><td>Y/Y</td>
+            <td>Y/Y | (Non-GAAP)</td></tr>
+        <tr><td></td><td>Three Months Ended</td><td>Three Months Ended</td>
+            <td>Three Months Ended</td><td></td><td></td><td></td></tr>
+        <tr><td>Revenue</td><td>$2,636</td><td>$2,230</td><td>$2,004</td>
+            <td>18%</td><td>32%</td><td>31%</td></tr>
+        </table>"""
+    )
+    yoy = _cell(cells, "Revenue", column=5)
+    assert (yoy.column_kind, yoy.period_end, yoy.period_months) == (
+        "yoy",
+        date(2017, 10, 29),
+        3,
+    )
+    assert _cell(cells, "Revenue", column=4).column_kind == "change"
+    assert _cell(cells, "Revenue", column=6).column_kind == "change"
+
+
+def test_a_change_with_a_year_alone_is_that_years_change():
+    # Mastercard's 10-Ks: "2013 | 2012 | 2011 | Percent Increase (Decrease)
+    # | 2013 | 2012" (parser 45). A dollar change beside it stays a change.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">For the Years Ended December 31,</td>
+            <td colspan="2">Dollar Increase (Decrease)</td>
+            <td colspan="2">Percent Increase (Decrease)</td></tr>
+        <tr><td>(in millions, except percentages)</td><td>2013</td><td>2012</td>
+            <td>2011</td><td>2013</td><td>2012</td><td>2013</td><td>2012</td></tr>
+        <tr><td>Net revenue</td><td>$8,346</td><td>$7,391</td><td>$6,714</td>
+            <td>$955</td><td>$677</td><td>12.9%</td><td>10.1%</td></tr>
+        </table>"""
+    )
+    late = _cell(cells, "Net revenue", column=6)
+    assert (late.column_kind, late.period_end, late.period_months) == (
+        "yoy",
+        date(2013, 12, 31),
+        12,
+    )
+    assert _cell(cells, "Net revenue", column=7).period_end == date(2012, 12, 31)
+    assert _cell(cells, "Net revenue", column=4).column_kind == "change"
+    # The year a change names must have its year before in the table.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2013</td><td>Percent Increase (Decrease) | 2013</td></tr>
+        <tr><td>Net revenue</td><td>$8,346</td><td>12.9%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Net revenue", column=2).column_kind == "change"
 
 
 def test_a_change_column_not_beside_two_years_stays_a_change():

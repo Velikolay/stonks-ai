@@ -178,6 +178,11 @@ class _Column:
     scale: Optional[Decimal]
     currency: Optional[str]
     percent: bool
+    # A change column that names the later of two years it compares, or
+    # sits between them: the period its percentages grow to (``_change_to_year``).
+    # Only a percent cell is a year's change; a dollar change beside it stays
+    # a change.
+    yoy_percent: Optional[Period] = None
 
 
 #: A value column no header row reaches.
@@ -1912,6 +1917,14 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
         if named is not None:
             out[j] = replace(column, kind="yoy", period=named)
             continue
+        short = _short_year_over_year(columns, column)
+        if short is not None:
+            out[j] = replace(column, yoy_percent=short)
+            continue
+        to_year = _change_to_year(columns, j)
+        if to_year is not None:
+            out[j] = replace(column, yoy_percent=to_year)
+            continue
         parts = [s.strip() for s in column.header.split("|")]
         # A header broken over two rows is one segment: "% Change Favorable"
         # over "(Unfavorable)" names no basis in its parenthetical.
@@ -1950,6 +1963,8 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
             )
             if late is not None and column.period.months in (None, late.months):
                 out[j] = replace(column, kind="yoy", period=late)
+            elif late is None and not group and (left := _between_years(columns, j)):
+                out[j] = replace(column, yoy_percent=left)
             continue
         if len(dated) != 2 or dated[0].months != dated[1].months:
             continue
@@ -1963,17 +1978,201 @@ def _year_over_year(columns: dict[int, _Column]) -> dict[int, _Column]:
     return out
 
 
+#: Two years a change column compares, in either order: "2025 vs. 2024",
+#: "’25 vs ’24", "2017 vs. 2018", "2005 versus 2004".
+_YEARS_COMPARED = re.compile(
+    r"(?<![\d$])(?P<a>(?:19|20)\d\d|['’‘]\d\d)\s+(?:vs\.?|versus)\s+"
+    r"(?P<b>(?:19|20)\d\d|['’‘]\d\d)(?![\d%])",
+    re.I,
+)
+#: A change column's own words beside the years: "% Change", "Percent
+#: Increase (Decrease)", "Reported Change". A dollar change, a basis
+#: ("Constant Currency Change") or anything else is not.
+_CHANGE_WORDS = re.compile(
+    r"(?:reported\s+)?(?:%|percent(?:age)?)?\s*"
+    r"(?:change|chg\.?|growth|increase\s*(?:/\s*)?\(?\s*decrease\s*\)?)?",
+    re.I,
+)
+#: A year printed on its own beside the change words: "Percent Increase
+#: (Decrease) | 2013", "2024 Increase/ (Decrease)".
+_CHANGE_AND_YEAR = re.compile(
+    r"(?P<pre>[^|]*?)\s*(?<![\d$])(?P<y>(?:19|20)\d\d)(?!\d)\s*(?P<post>[^|]*)"
+)
+
+
+def _two_digit_year(text: str) -> int:
+    digits = text.lstrip("'’‘")
+    year = int(digits)
+    return year if year > 99 else (2000 + year if year < 70 else 1900 + year)
+
+
+def _column_year(period: Period) -> Optional[int]:
+    if period.period_end is not None:
+        return period.period_end.year
+    found = _FISCAL.fullmatch(period.fiscal_label or "")
+    return int(found["y"]) if found and found["q"] == "FY" else None
+
+
+def _years_of_change(header: str) -> Optional[tuple[int, int]]:
+    """The later and earlier year a change column's own header names, or
+    None. Segments that only state a span, a day or the scale are the
+    group's, not the column's own words."""
+    own = [
+        s.strip()
+        for s in header.split("|")
+        if s.strip() and not _is_scale_part(s.strip())
+    ]
+    if (
+        _OTHER_BASIS.search(header)
+        or "$" in header
+        or re.search(r"\bdollar", header, re.I)
+    ):
+        return None
+    found: Optional[tuple[int, int]] = None
+    words = []
+    for segment in own:
+        text = split_footnote(segment)[0].strip()
+        vs = _YEARS_COMPARED.search(text)
+        if vs:
+            if found:
+                return None
+            a, b = _two_digit_year(vs["a"]), _two_digit_year(vs["b"])
+            if abs(a - b) != 1:
+                return None
+            found = (max(a, b), min(a, b))
+            words.append(text[: vs.start()] + " " + text[vs.end() :])
+            continue
+        if is_year(text) and not found:
+            found = (int(text), int(text) - 1)
+            continue
+        alone = _CHANGE_AND_YEAR.fullmatch(text)
+        if (
+            alone
+            and not found
+            and _CHANGE_WORDS.fullmatch(f"{alone['pre']} {alone['post']}".strip())
+            and (alone["pre"].strip() or alone["post"].strip())
+        ):
+            found = (int(alone["y"]), int(alone["y"]) - 1)
+            words.append(f"{alone['pre']} {alone['post']}")
+            continue
+        if has_period_words(text) and not re.search(r"\bvs\b|\bversus\b", text, re.I):
+            # The group's span ("Three Months Ended September 30,").
+            continue
+        words.append(text)
+    said = [w.strip() for w in words if w.strip()]
+    if found is None or not said:
+        return None
+    if not all(_CHANGE_WORDS.fullmatch(w) for w in said):
+        return None
+    return found
+
+
+#: A basis that makes a change no plain change over the year.
+_OTHER_BASIS = re.compile(
+    r"constant\s+currency|\bcc\b|\bfxn?\b|\bf/x\b|currency|exchange|\badjust"
+    r"|\borganic\b|\bpro\s*forma\b|\bexcluding\b|\bdue\s+to\b|\bimpact\b|\beffect\b"
+    r"|\bnon-?\s*gaap\b"
+    r"|\bsequential\b|\bq/q\b|\bqoq\b|\bpoints?\b|\bbps\b",
+    re.I,
+)
+
+
+def _period_of_year(
+    columns: dict[int, _Column], j: int, year: int, months: Optional[int]
+) -> Optional[Period]:
+    """The period of the column nearest ``j`` that prints ``year``, before
+    it first, of the span ``months`` where that is known."""
+    order = sorted((k for k in columns if k < j), reverse=True) + sorted(
+        k for k in columns if k > j
+    )
+    for k in order:
+        c = columns[k]
+        if c.kind != "period" or _column_year(c.period) != year:
+            continue
+        if months is not None and c.period.months != months:
+            continue
+        return c.period
+    return None
+
+
+def _change_to_year(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The period a change column that names its years grows to (parser 45).
+
+    S&P Global's 10-K MD&A heads its segment tables "Years ended December
+    31, | 2025 | 2024 | 2023 | % Change | ’25 vs ’24 | % Change | ’24 vs
+    ’23", SoFi's 10-Qs "Three Months Ended June 30, | 2021 | 2020 | 2021 vs
+    2020 % Change", and Mastercard's 10-Ks "2013 | 2012 | 2011 | Percent
+    Increase (Decrease) | 2013 | 2012": each change is to the later year it
+    names, against the year before. It takes the period of the table's
+    column of that year, the nearest one before it first, where the table
+    also prints the year before on the same span. A dollar change, a change
+    on another basis or sequential, and a header with words beside the
+    change are left alone.
+    """
+    column = columns[j]
+    years = _years_of_change(column.header)
+    if years is None:
+        return None
+    late, early = years
+    found = _period_of_year(columns, j, late, column.period.months)
+    if found is None or _period_of_year(columns, j, early, found.months) is None:
+        return None
+    return found
+
+
+def _between_years(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The period of the column left of a plain change column, where the
+    column right of it is the year before (parser 45).
+
+    Apple's 10-Ks head their tables "2014 | Change | 2013 | Change | 2012":
+    each change is to the year on its left, against the year on its right.
+    Both neighbours must be period columns of one span a year apart, the
+    later on the left.
+    """
+    left, right = columns.get(j - 1), columns.get(j + 1)
+    if left is None or right is None or left.kind != "period" or right.kind != "period":
+        return None
+    a, b = left.period, right.period
+    if a.months != b.months:
+        return None
+    if a.period_end is not None and b.period_end is not None:
+        days = (a.period_end - b.period_end).days
+        return a if 360 <= days <= 371 else None
+    ya, yb = _column_year(a), _column_year(b)
+    if a.period_end is None and b.period_end is None and ya and yb and ya - yb == 1:
+        return a
+    return None
+
+
 #: A header that spells out that its change is over the year: "Year/Year
-#: Change", "Year-over-Year". The short forms ("Y/Y", "YoY") stay a change
-#: here: tables print them beside a quarter, its quarter before and a
-#: year before far more often, and their dating is not measured.
+#: Change", "Year-over-Year". The short forms ("Y/Y", "YoY") are dated the
+#: same way on their percent cells only (``_short_year_over_year``):
+#: measured on every company's documents, 3,911 of 3,941 such cells whose
+#: row prints both periods agree with them (NVIDIA 30 of 30, TSMC 476 of
+#: 477), the rest rounding and percentage points.
 _SAYS_YEAR_OVER_YEAR = re.compile(
     r"\byear\s*/\s*year\b|\byear[\s-]+over[\s-]+year\b", re.I
 )
 
 
-def _named_year_over_year(
+#: The short forms of a change over the year: "Y/Y", "YoY", "YOY".
+_SHORT_YEAR_OVER_YEAR = re.compile(r"\by\s*/\s*y\b|\byoy\b", re.I)
+
+
+def _short_year_over_year(
     columns: dict[int, _Column], column: _Column
+) -> Optional[Period]:
+    """A "Y/Y" or "YoY" column dated as "Year/Year Change" is, on its
+    percent cells only (parser 45)."""
+    if not _SHORT_YEAR_OVER_YEAR.search(column.header):
+        return None
+    if _OTHER_BASIS.search(_SHORT_YEAR_OVER_YEAR.sub(" ", column.header)):
+        return None
+    return _named_year_over_year(columns, column, short=True)
+
+
+def _named_year_over_year(
+    columns: dict[int, _Column], column: _Column, short: bool = False
 ) -> Optional[Period]:
     """The period a change column that says it is over the year ends on,
     where the table's periods hold one such pair (parser 41).
@@ -1985,7 +2184,9 @@ def _named_year_over_year(
     or a date), every column of the table, each period once; two such pairs
     or none leave the column a change.
     """
-    if not _SAYS_YEAR_OVER_YEAR.search(column.header) or column.period.found:
+    if not short and not _SAYS_YEAR_OVER_YEAR.search(column.header):
+        return None
+    if column.period.found:
         return None
     periods: list[Period] = []
     for c in columns.values():
@@ -2400,6 +2601,8 @@ def _row_cells(
         else:
             scale = p.scale or row_scale or column.scale or table_scale or Decimal(1)
         period, kind = column.period, column.kind
+        if column.yoy_percent is not None and unit == "percent":
+            period, kind = column.yoy_percent, "yoy"
         if kind == "other" and not period.found and row_period is not None:
             # A transposed table: the periods are the rows ("Jun 30, 2009").
             period, kind = row_period, "period"

@@ -46,7 +46,10 @@ def test_a_slide_table_is_read_from_the_hidden_text():
         ("Q3 2024", 462890),
     ]
     change = [c for c in deliveries if c.column_header == "YoY"]
-    assert [(c.column_kind, c.unit) for c in change] == [("change", "percent")]
+    # The one pair a year apart dates it (parser 45): Q3 2024 over Q3 2023.
+    assert [(c.column_kind, c.unit, c.fiscal_label) for c in change] == [
+        ("yoy", "percent", "Q3 2024")
+    ]
     assert {c.table_title for c in cells} == {"OPERATIONAL SUMMARY"}
     model = [c for c in cells if c.row_label == "Model 3/Y production"]
     assert model[0].value == 416800
