@@ -1920,9 +1920,21 @@ folder of an underscore and a hash is cache-busting anywhere in the path:
 AMD's files moved from `cloudfront.net/_260b459d.../amd/` to
 `.../_242e3bd4.../amd/`. A period cut with an apostrophe ("Q4 & FY'20")
 dates a link like the full year. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
-their results come from EDGAR only. `wayback` (reading a walled site's
-files from the Internet Archive) exists in code, and its rows for
-Alphabet, TSMC and ASML are commented out until the owner decides to use it.
+their results come from EDGAR only. `wayback` reads a walled site's files
+from the Internet Archive: it lists the PDFs the archive captured under a
+URL prefix (its CDX API, which takes 30 seconds or more for a site and
+often answers 503, so it is asked up to four times, a minute apart), and
+reads each from the capture as made, query string included (`?cache=`,
+`?ref=`), since some files have no capture of the bare URL; the document
+is stored under the URL without it, once per file name. Alphabet's row
+reads its earnings call transcripts from `abc.xyz/assets/`, Q2 2016 to Q2
+2025 (the archive has none for Q3 2016 and Q2 2018, and its captures of
+abc.xyz stop in October 2025); its pattern leaves out the conference and
+court transcripts in the same folders. The rows for TSMC and ASML are
+commented out until the owner decides to use them. Alphabet's CEO's
+prepared remarks from blog.google, which answers this client, are a
+`template` row of type `remarks`, Q1 2024 and from Q3 2024: the
+transcripts' source for the quarters after the archive stops.
 
 **Columns and periods.** A column is placed by its printed date and span
 ("Three Months Ended September 30, 2026") or its fiscal label ("Q3'26",

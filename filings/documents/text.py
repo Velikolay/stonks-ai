@@ -271,6 +271,12 @@ def with_glyph_characters(text: str) -> str:
     return _UNMAPPED_GLYPH.sub(_glyph, text)
 
 
+#: Characters of no width that a PDF can set between words: Alphabet's
+#: 2019 second-quarter call transcript prints " \u200b \u200b " between every
+#: two words, which no pattern of words reads through.
+_ZERO_WIDTH = re.compile("[\u200b\u200c\u200d\u2060\ufeff]")
+
+
 def _page_text(page: Any) -> str:
     """A PDF page's text, its words apart.
 
@@ -281,12 +287,19 @@ def _page_text(page: Any) -> str:
     but splits words of its own ("execu tive"), so it is used only for a
     page where it finds clearly more words than the plain pass.
     """
-    plain = collapse(with_glyph_characters(page.extract_text() or ""))
+    plain = collapse(
+        _ZERO_WIDTH.sub("", with_glyph_characters(page.extract_text() or ""))
+    )
     if not plain:
         return plain
     try:
         layout = collapse(
-            with_glyph_characters(page.extract_text(extraction_mode="layout") or "")
+            _ZERO_WIDTH.sub(
+                "",
+                with_glyph_characters(
+                    page.extract_text(extraction_mode="layout") or ""
+                ),
+            )
         )
     except Exception:  # noqa: BLE001
         # The layout pass is newer and fails on pages the plain one reads.

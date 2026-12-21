@@ -20,7 +20,7 @@ How it was gathered:
 | IR transcripts | Text of the call for 9 of 21 companies over a long history (table below) | Apple, Mastercard, Tesla, Broadcom, Costco and Palantir post none |
 | IR decks, workbooks and supplements | KPIs not in the release: Visa and Mastercard operational data, Microsoft metrics, Walmart comp sheets, TSMC management report, ASML results workbook | History rarely goes further back than the IR site's redesigns; several are image-only |
 | Webcast audio and video | Amazon posts call audio files (Q1 2020 to Q4 2025); others stream on YouTube or event platforms | Most replays expire: Apple's after about 2 weeks, Visa and Mastercard after 30 days |
-| Wayback Machine | Old IR pages and PDFs (Alphabet's transcripts back to 2016; Tesla and Broadcom, whose sites block bots) | Large prefix queries time out; patchy for PDFs |
+| Wayback Machine | Old IR pages and PDFs (Alphabet's transcripts back to 2016, read since 2026-12-21; Tesla and Broadcom, whose sites block bots) | A site's CDX listing takes 30 seconds or more and often answers 503 (`ir.py` asks four times); some files are captured only under a query string; patchy for PDFs |
 
 Release formats are HTML throughout, except S&P Global's 2004-2006 and Moody's 2006-2008 releases, which are plain text with ASCII tables. All 20 US-filer releases sampled from 2003 on contain tables; the median per release ranges from 3 (Apple) to 39 (Visa).
 
@@ -31,7 +31,7 @@ Release formats are HTML throughout, except S&P Global's 2004-2006 and Moody's 2
 | Company | EDGAR release from | Extra EDGAR exhibits | Transcript on IR site | Guidance | IR site access |
 | --- | --- | --- | --- | --- | --- |
 | Apple | 2003 | EX-99.2 data summary (units) 2003-2018 | None | Release until Q1 FY20; spoken only since | Q4 Inc; release on Apple Newsroom |
-| Alphabet | 2004 | EX-99.2 financial tables 2007-2018 | 2016 Q2 to now (Wayback for old URLs) | None numeric; capex range spoken, so in the transcript | Q4 Inc since 2025 |
+| Alphabet | 2004 | EX-99.2 financial tables 2007-2018 | Stored from the Internet Archive (`wayback` row): 35 call transcripts, Q2 2016 to Q2 2025, none archived for Q3 2016 and Q2 2018, and no capture after October 2025; the CEO's prepared remarks from blog.google (`template` row, type `remarks`), Q1 2024 and Q3 2024 to Q3 2026, the only call document after Q2 2025. A Q1 2020 post at another URL repeats that quarter's transcript and is not read | None numeric; capex range spoken (in the transcripts and remarks: 8 capex guidance issues 2025-2026) | Q4 Inc since 2025; abc.xyz refuses this client, blog.google answers it |
 | Amazon | 2003 | EX-99.2 non-GAAP information 2003-now | Intermittent (Q3 2023 to Q1 2024 seen); call MP3 files Q1 2020 to Q4 2025 | Release ("Guidance" section) | Q4 Inc; file names unguessable |
 | Microsoft | 2003 | None of note | FY10 Q1 to now, HTML and Word | Release until about FY10; spoken since, so in the transcript and an Outlook file | Custom; `curl` 403, a browser works |
 | Tesla | 2010 | None; Exhibit 99.1 is the update deck | None; YouTube video | Deck "Outlook", qualitative only now | Blocks bots; Wayback only |

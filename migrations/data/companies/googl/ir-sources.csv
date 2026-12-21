@@ -1,2 +1,3 @@
 company_id,kind,url,document_type,pattern,from_year,note
-#2,wayback,abc.xyz/*,,earnings.?(call.?)?transcript,,"Earnings call transcripts from 2016; abc.xyz is behind Cloudflare, so read from the Internet Archive"
+2,wayback,abc.xyz/assets/*,,earnings.?(call.?)?transcript,,"Earnings call transcripts, Q2 2016 to Q2 2025 (none for Q3 2016 and Q2 2018); abc.xyz is behind Cloudflare, so read from the Internet Archive, whose captures of its PDFs stop in October 2025. The pattern leaves out the conference and court transcripts under the same folder"
+2,template,https://blog.google/company-news/inside-google/message-ceo/alphabet-earnings-q{quarter}-{year}/,remarks,,2024,"The CEO's prepared remarks per quarter on blog.google, Q1 2024 and from Q3 2024 (Q2 2024 and earlier are not under this URL)"

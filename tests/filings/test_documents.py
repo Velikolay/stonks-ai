@@ -569,6 +569,12 @@ def test_a_glyph_pypdf_printed_by_name_is_read_as_its_character():
     )
 
 
+def test_a_pdf_page_reads_through_zero_width_spaces():
+    # Alphabet's Q2 2019 call transcript sets " \u200b \u200b " between words.
+    text = "Paid \u200b \u200b clicks \u200b \u200b grew \u200b \u200b 28%\u200b."
+    assert _page_text(_Page(text, text)) == "Paid clicks grew 28%."
+
+
 def test_a_6k_body_described_only_as_its_form_is_read_for_results():
     filing = _filing("t", "2019-01-18", "", form="6-K")
     body = [IndexDocument("1", "6-K", "FORM 6-K", "d629087d6k.htm", 19000)]
@@ -784,6 +790,58 @@ def test_an_archived_file_is_stored_once_under_its_own_url():
         2018,
         4,
     )
+
+
+def test_an_archived_file_captured_with_a_query_is_read_as_captured():
+    # The archive holds Alphabet's 2018 Q3 transcript only under ?cache=;
+    # the bare URL's capture is a 404.
+    listing = "\n".join(
+        [
+            "20250305001703 https://abc.xyz/assets/investor/static/pdf/"
+            "2018_Q3_Earnings_Transcript.pdf?cache=73b37ac",
+            "20240101000000 https://abc.xyz/assets/1f/d2/b4b2/"
+            "2024-q3-earnings-transcript.pdf",
+            "20250101000000 https://abc.xyz/assets/1f/d2/b4b2/"
+            "2024-q3-earnings-transcript.pdf?ref=nearmedia.co",
+        ]
+    )
+    source = ir.IrSource(2, "wayback", "abc.xyz/assets/*", "", r"earnings.?transcript")
+    q3_2024, q3_2018 = ir.archived_documents(source, listing)
+    assert q3_2018.url == (
+        "https://abc.xyz/assets/investor/static/pdf/2018_Q3_Earnings_Transcript.pdf"
+    )
+    assert q3_2018.fetch_url == (
+        "https://web.archive.org/web/20250305001703id_/https://abc.xyz/assets/"
+        "investor/static/pdf/2018_Q3_Earnings_Transcript.pdf?cache=73b37ac"
+    )
+    assert (q3_2018.fiscal_year, q3_2018.fiscal_quarter) == (2018, 3)
+    assert (
+        q3_2024.url
+        == "https://abc.xyz/assets/1f/d2/b4b2/2024-q3-earnings-transcript.pdf"
+    )
+    assert q3_2024.fetch_url.endswith("?ref=nearmedia.co")
+    assert (q3_2024.fiscal_year, q3_2024.fiscal_quarter) == (2024, 3)
+
+
+def test_the_archive_listing_is_asked_again_with_room_to_answer(monkeypatch):
+    # The CDX listing of abc.xyz takes over 30 seconds and often answers 503.
+    monkeypatch.setattr(ir, "CDX_PAUSE", 0)
+    asked = []
+
+    class Fetcher:
+        def get(self, url, missing_ok=False, timeout=None):
+            asked.append(timeout)
+            if len(asked) < 3:
+                return None
+            return (
+                b"20200101000000 https://abc.xyz/assets/investor/static/pdf/"
+                b"2019_Q4_Earnings_Transcript.pdf\n"
+            )
+
+    source = ir.IrSource(2, "wayback", "abc.xyz/assets/*", "", r"earnings.?transcript")
+    (doc,) = ir.discover([source], Fetcher())
+    assert (doc.fiscal_year, doc.fiscal_quarter) == (2019, 4)
+    assert asked == [ir.CDX_TIMEOUT] * 3
 
 
 def test_a_20f_operating_review_is_its_mdna():
