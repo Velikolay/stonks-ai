@@ -202,9 +202,34 @@ def test_symbols_in_their_own_cells_join_the_number():
     assert rnd == [Decimal(300), Decimal(-250), Decimal(900), Decimal(800)]
 
 
-def test_dashes_are_cells_without_a_value_and_small_negatives_stay_values():
+def test_a_statements_dash_is_zero_and_small_negatives_stay_values():
+    """A statement prints nil as "—": beside figures in other columns of
+    its row it is 0 (Amazon's "Common stock repurchased", issue 300)."""
     cells = [c for c in _cells(STATEMENT) if c.row_label == "Other"]
-    assert [c.value for c in cells] == [Decimal(-1), None, Decimal(-3), Decimal(2)]
+    assert [c.value for c in cells] == [
+        Decimal(-1),
+        Decimal(0),
+        Decimal(-3),
+        Decimal(2),
+    ]
+    assert [c.raw_text for c in cells][1] == "—"
+
+
+def test_a_dash_outside_a_statement_or_alone_in_its_row_has_no_value():
+    """Outside a financial statement a dash may mean not meaningful, and a
+    row of dashes alone says nothing of its columns."""
+    other = """<p>Operating metrics</p><table>
+    <tr><td></td><td>Q3 2026</td><td>Q3 2025</td><td>Change</td></tr>
+    <tr><td>Paid units</td><td>12</td><td>—</td><td>—</td></tr></table>"""
+    assert [c.value for c in _cells(other)] == [Decimal(12), None, None]
+    alone = """<p>Consolidated Statements of Cash Flows</p><table>
+    <tr><td></td><td>Q3 2026</td><td>Q3 2025</td><td>Change</td></tr>
+    <tr><td>Common stock repurchased</td><td>—</td><td>—</td><td>—</td></tr>
+    <tr><td>Net cash</td><td>5</td><td>4</td><td>—</td></tr></table>"""
+    cells = _cells(alone)
+    assert [c.value for c in cells if c.row_label != "Net cash"] == [None, None, None]
+    # The change column's dash stays a change with no value.
+    assert [c.value for c in cells if c.row_label == "Net cash"] == [5, 4, None]
 
 
 def test_percent_and_bps_cells():

@@ -2250,7 +2250,16 @@ their columns' periods (parser 37). A title that names a quarter dates a table o
 another company's figures as well: S&P Global's 8-K of February 2022
 reprints IHS Markit's quarterly reconciliations, which S&P Global's
 mapping 1300379 ignores. A percentage printed as "—%" is zero, and so is a change
-printed "flat" (Walmart U.S.'s average ticket in Q1 FY2025).
+printed "flat" (Walmart U.S.'s average ticket in Q1 FY2025). In a
+table titled as a financial statement (operations, income, cash flows,
+balance sheet, comprehensive income, equity), a dash alone under a period
+column ("—", "$ —") is 0 where its row prints figures in other columns
+(`_STATEMENT_TABLE` in [cells.py](filings/parsers/doc_tables/cells.py),
+parser 45): Amazon's releases print "—" in "Common stock repurchased" for
+the quarters without a buyback beside the trailing twelve months', and
+its share repurchases had 37 quarters missing (issue 300). A dash
+elsewhere, in a change column, or in a row of dashes alone has no value;
+about 15,300 cells at 20 companies became zeros.
 A block of rows under one heading that prints "%" on its first figure
 only is percentages throughout: a bare figure below it in the same column,
 of at most 1,000, is a percentage too where its row names no currency or

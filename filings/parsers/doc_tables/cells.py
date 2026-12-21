@@ -2723,6 +2723,19 @@ def _amount_columns(
     return match["amount"].strip(), {js[0] for js in under.values()}
 
 
+#: A financial statement's title: its dashes are nil.
+_STATEMENT_TABLE = re.compile(
+    r"statements?\s+of\s+(?:consolidated\s+|condensed\s+)*(?:cash\s+flows?"
+    r"|operations|income|earnings|comprehensive\s+(?:income|loss)"
+    r"|financial\s+(?:position|condition)"
+    r"|(?:stockholders|shareholders|shareowners)[’']?\s+equity)"
+    r"|balance\s+sheets?|income\s+statements?|cash\s+flows?\s+statements?",
+    re.I,
+)
+#: A dash alone, after a currency sign: "—", "$ —", "$-".
+_BARE_DASH = re.compile(r"(?:[$€£¥]|NT\$|US\$)?\s*(?:—|–|-|−|--|---)")
+
+
 def _row_cells(
     grid: Grid,
     row: _Row,
@@ -2779,6 +2792,9 @@ def _row_cells(
                 row_scale = scale
                 break
     amount_label, amount_columns = _amount_columns(label, row, columns)
+    # A statement prints nil as a dash: "—" beside figures in other columns
+    # of the row is 0 (tsla B3, issue 300).
+    dash_zero = bool(numbers) and bool(_STATEMENT_TABLE.search(grid.title or ""))
     row_period = _row_period(label)
     if row_period is not None and row_period.months is None:
         months = next(
@@ -2817,6 +2833,14 @@ def _row_cells(
         else:
             scale = p.scale or row_scale or column.scale or table_scale or Decimal(1)
         period, kind = column.period, column.kind
+        value = p.value
+        if (
+            value is None
+            and dash_zero
+            and kind == "period"
+            and _BARE_DASH.fullmatch(row.texts[j].strip())
+        ):
+            value = Decimal(0)
         if column.yoy_percent is not None and unit == "percent":
             period, kind = column.yoy_percent, "yoy"
         if kind == "other" and not period.found and row_period is not None:
@@ -2836,7 +2860,7 @@ def _row_cells(
                 period_months=period.months,
                 fiscal_label=period.fiscal_label,
                 raw_text=row.texts[j],
-                value=p.value,
+                value=value,
                 unit=unit,
                 currency=currency,
                 scale=scale,
