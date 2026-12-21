@@ -2821,8 +2821,8 @@ https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,revenue,actual,2014,Q1,621000000,,,,while GAAP revenue was $621 million
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,non_gaap_gross_margin,actual,2014,Q1,25.4,,,1,"we achieved a non-GAAP automotive gross margin of 25.4%, and 25.3% on a GAAP basis"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,gross_margin,actual,2014,Q1,25.3,,,1,"we achieved a non-GAAP automotive gross margin of 25.4%, and 25.3% on a GAAP basis"
-https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,non_gaap_net_income,actual,2014,Q1,17000000,,,,"Q1 non-GAAP net income was $17 million, or $0.12 per share"
-https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,non_gaap_eps_diluted,actual,2014,Q1,0.12,,,,"Q1 non-GAAP net income was $17 million, or $0.12 per share"
+https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,non_gaap_net_income_ex_sbc_and_lease,actual,2014,Q1,17000000,,,,"Q1 non-GAAP net income was $17 million, or $0.12 per share"
+https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,non_gaap_eps_diluted_ex_sbc_and_lease,actual,2014,Q1,0.12,,,,"Q1 non-GAAP net income was $17 million, or $0.12 per share"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,net_income,actual,2014,Q1,-50000000,,,,Q1 GAAP net loss was $50 million or $(0.40) per share
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,eps_diluted,actual,2014,Q1,-0.4,,,,Q1 GAAP net loss was $50 million or $(0.40) per share
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514187459/d722173dex991.htm,operating_cash_flow,actual,2014,Q1,61000000,,,,We generated $61 million of cash flow from operations during the quarter.
@@ -4216,12 +4216,12 @@ https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,gross_margin,actual,2014,Q3,22.6,,,1,"Our Q3 non-GAAP automotive gross margin was 23.0%, and 22.6% on a GAAP basis"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,operating_cash_flow,actual,2014,Q3,-28000000,,,,Operating cash outflows were $28 million
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,capital_expenditures,actual,2014,Q3,284000000,,,,During the quarter we invested $284 million in capital expenditures
-https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,non_gaap_net_income,actual,2014,Q3,3000000,,,,"Q3 non-GAAP net income was $3 million, or $0.02 per share based on 142.7 million diluted shares"
-https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,non_gaap_eps_diluted,actual,2014,Q3,0.02,,,,"Q3 non-GAAP net income was $3 million, or $0.02 per share based on 142.7 million diluted shares"
+https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,non_gaap_net_income_ex_sbc_and_lease,actual,2014,Q3,3000000,,,,"Q3 non-GAAP net income was $3 million, or $0.02 per share based on 142.7 million diluted shares"
+https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,non_gaap_eps_diluted_ex_sbc_and_lease,actual,2014,Q3,0.02,,,,"Q3 non-GAAP net income was $3 million, or $0.02 per share based on 142.7 million diluted shares"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,net_income,actual,2014,Q3,-75000000,,,,while Q3 GAAP net loss was $75 million or $(0.60) per share
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,eps_diluted,actual,2014,Q3,-0.60,,,,while Q3 GAAP net loss was $75 million or $(0.60) per share
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,non_gaap_gross_margin,guidance,2014,Q4,28,,,1,"We expect non-GAAP automotive gross margin to exceed 28% in late Q4, excluding ZEV credits"
-https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,non_gaap_eps_diluted,guidance,2014,Q4,,0.30,0.35,,"We expect to earn $0.30 to $0.35 per share in Q4, on a non-GAAP basis"
+https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,non_gaap_eps_diluted_ex_sbc_and_lease,guidance,2014,Q4,,0.30,0.35,,"We expect to earn $0.30 to $0.35 per share in Q4, on a non-GAAP basis"
 https://www.sec.gov/Archives/edgar/data/1318605/000119312514398650/d815233dex991.htm,capital_expenditures,guidance,2014,Q4,350000000,,,,We plan to spend about $350 million in capital expenditures in Q4
 https://www.sec.gov/Archives/edgar/data/1403161/000119312515025534/d858600dex991.htm,net_income,actual,2015,Q1,1600000000,,,,"Net income for the quarter was $1.6 billion, an increase of 11% over the prior year"
 https://www.sec.gov/Archives/edgar/data/1403161/000119312515025534/d858600dex991.htm,eps_diluted,actual,2015,Q1,2.53,,,,Net income for the quarter was $1.6 billion ... or $2.53 per share
