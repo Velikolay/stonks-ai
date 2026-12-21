@@ -1904,6 +1904,27 @@ def test_a_cell_that_prints_a_range_gives_its_ends_scaled_as_its_value():
     )
 
 
+def test_a_point_plus_or_minus_a_tolerance_is_a_range():
+    """Broadcom's outlook tables print "$3,533M +/- $75M" and "30.75% +/-
+    1%", fiscal 2014-2019, and "47.5% plus/minus 100bps" in fiscal 2012:
+    the cell is the low end, and the range runs to the point plus the
+    tolerance."""
+    assert guidance._range(
+        "$3,533M +/- $75M", Decimal(3_458_000_000), Decimal(3458)
+    ) == (Decimal(3_458_000_000), Decimal(3_608_000_000))
+    assert guidance._range("$3,550 +/- $75M", Decimal(3_475_000_000), 3475) == (
+        Decimal(3_475_000_000),
+        Decimal(3_625_000_000),
+    )
+    assert guidance._range("30.75% +/- 1%", Decimal("29.75"), Decimal("29.75")) == (
+        Decimal("29.75"),
+        Decimal("31.75"),
+    )
+    assert guidance._range(
+        "47.5% plus/minus 100bps", Decimal("46.5"), Decimal("46.5")
+    ) == (Decimal("46.5"), Decimal("48.5"))
+
+
 def test_a_table_guidance_amount_a_thousandfold_off_its_result_is_rescaled():
     issue = {"value": Decimal(416_000), "low": None, "high": None}
     assert guidance._rescaled(issue, Decimal(420_000_000))["value"] == Decimal(

@@ -2553,7 +2553,13 @@ items column is skipped. A cell that prints a whole range ("42.5% -
 with the range in its raw text, and the guidance stage reads both ends:
 S&P Global's outlook tables print every row that way under GAAP and
 Adjusted columns, and before the parser read such a cell the whole table
-was text. "~$1.11 billion" is a value, and "24% / 22%" (Microsoft's
+was text. A point plus or minus a tolerance ("$3,533M +/- $75M", "30.75%
++/- 1%", "47.5% plus/minus 75bpt") is the range around the point, stored
+the same way (`plus_minus` in
+[values.py](filings/parsers/doc_tables/values.py), parser 45): Broadcom's
+outlook tables print gross margin so from fiscal 2010 and revenue from
+fiscal 2015, and none of it had landed (`tsla B4`). "bpt" is basis points,
+not billions. "~$1.11 billion" is a value, and "24% / 22%" (Microsoft's
 investor metrics: growth as reported, then in constant currency) is its
 first percentage. A column of "Two Fiscal Quarters Ended" is six months
 (Broadcom's half year), one headed "(As a percentage of net revenue)" holds

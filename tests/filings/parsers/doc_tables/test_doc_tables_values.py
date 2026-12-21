@@ -102,6 +102,12 @@ def test_a_dash_percentage_is_zero(text):
         ("71.0% – 72.0%", Decimal("71.0"), "percent", None, None),
         ("~$1.11 billion", Decimal("1.11"), None, "usd", Decimal(10**9)),
         ("$(20) - $0", Decimal("-20"), None, "usd", None),
+        # A point plus or minus a tolerance is the range around it.
+        ("$3,533M +/- $75M", Decimal("3458"), None, "usd", Decimal(10**6)),
+        ("$3,550 +/- $75M", Decimal("3475"), None, "usd", Decimal(10**6)),
+        ("30.75% +/- 1%", Decimal("29.75"), "percent", None, None),
+        ("47.5% plus/minus 100bps", Decimal("46.5"), "percent", None, None),
+        ("47.5% plus/minus 75bpt", Decimal("46.75"), "percent", None, None),
     ],
 )
 def test_a_range_reads_as_its_low_end(text, value, unit, currency, scale):
