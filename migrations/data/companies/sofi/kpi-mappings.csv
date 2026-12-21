@@ -83,3 +83,9 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 2100238,21,cet1_ratio,cet1 risk-based capital,^sofi technologies > capital management,mdna,,,,,,,,"The 10-Q MD&A's capital table, SoFi Technologies' Ratio column (Q3 2022 to Q3 2023, before the release tables 2100193 reads); the bank's rows sit under SoFi Bank",ratio
 2100239,21,net_income,net (income|loss)( \(loss\))?,^consolidated >,release,,,,,,,,"Segment Financials' consolidated block, the only print of 2019's quarters"
 2100240,21,revenue_growth,total net revenue,> year ended december 31\W+\d{4} compared to,mdna,,,,,,,yoy,The FY2021 10-K MD&A's year-over-year table
+2100241,21,lending_revenue_per_product,lending revenue per product( \(gaap\))?,,release,,,,,,,,"The release's Lending table and its reconciliation of adjusted revenue per product, Q3 2026 on (issue 374)",
+2100242,21,non_gaap_lending_revenue_per_product,lending adjusted revenue per product( \(non-gaap\))?,,release,,,,,,,,,
+2100243,21,tier1_leverage_ratio,tier 1 leverage,regulatory capital,release,,,,,,,,"The release's Regulatory Capital table, SoFi Technologies alone (its ratio column; the capital amounts are currency and not read)",
+2100244,21,tier1_leverage_ratio,tier 1 leverage,^sofi technologies > capital management,mdna,,,,,,,,"The 10-Q and 10-K MD&A's capital table, SoFi Technologies' Ratio column; the bank's rows sit under SoFi Bank",ratio
+2100245,21,total_capital_ratio,total risk-based capital,sofi technologies > regulatory capital,release,,,,,,,,The release's Regulatory Capital table (see 2100243),
+2100246,21,total_capital_ratio,total risk-based capital,^sofi technologies > capital management,mdna,,,,,,,,The MD&A's capital table (see 2100244),ratio

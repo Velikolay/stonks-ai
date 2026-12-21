@@ -10,7 +10,8 @@ Contents: [Tables that cannot be mapped](#tables-that-cannot-be-mapped) ·
 [Wrong proposals found in review](#wrong-proposals-found-in-review) ·
 [Prints the statement figure outvotes](#prints-the-statement-figure-outvotes) ·
 [Series short of the company span](#series-short-of-the-company-span-walmart-2026-12) ·
-[Columns dated only by the document (S&P Global, 2026-12)](#columns-dated-only-by-the-document-sp-global-2026-12)
+[Columns dated only by the document (S&P Global, 2026-12)](#columns-dated-only-by-the-document-sp-global-2026-12) ·
+[Mapping rules met in the 4.1 pass](#mapping-rules-met-in-the-41-pass-2026-12-21)
 
 ## Tables that cannot be mapped
 
@@ -391,3 +392,14 @@ Kept manual: Q1 FY2005 (1700010-1700011), a plain-text release whose tables
 the parser does not date. Map a new company's count the same way: the
 unit's row label alone for the total, "<unit> in <place>" for each place,
 on the document type whose count the series takes.
+
+## Mapping rules met in the 4.1 pass (2026-12-21)
+
+| What showed | Cause | Fix |
+| --- | --- | --- |
+| A KPI's first prints sit on one basis for some years and the filer later reprints a few of those quarters on the new basis (Tesla's non-GAAP net income and EPS, which added back lease accounting from Q1 2013 to Q2 2016) | One key across the change mixes the bases: FY2016's year read -413.6m while its quarters summed to -219.9m | A twin key for the old basis on the old label form ("... (Non-GAAP)"), bounded by `from_period`/`to_period` and given the lower id; the main key's mapping after it reads every other quarter and the new-basis reprints ("... - Non-GAAP"), so Q3 2015 to Q2 2016 fill from the Q3 and Q4 2016 releases. Reject the old-basis prose facts under the main key as `other basis`, relabel the golden facts, and file a dismissed `gap` on the main key for the years only the old basis prints |
+| A new mapping never wins over an older one for the same row | Precedence ranks a mapping with a `path_pattern`, `document_type` or `column_pattern` before an unconstrained one whatever its id, then by id; bounds are applied before the first match, so a bounded mapping out of its window falls through | Repurpose the lower id for the bounded mapping and give the open one a new id, or add a no-op constraint (`column_pattern` `^`, ASML) so the new row ranks first. Never add a constrained `ignore` over a table whose other rows unconstrained mappings read: it outranks them |
+| A definition edit or new key looked like it would change prompts | `kpi_propose.specs_of` leaves a definition without `quote_pattern` out of the model's catalog (a company row without one also shadows the global one) | A table-only key (no pattern) changes no prompt and needs no golden labels; a key with a pattern does, and `from_year`/`to_year` keep it out of the other years' documents. Dry-run the re-ask with the model unreachable to count it |
+| One document prints a stock at another scale than every other (Walmart's FY2011 10-K square feet in thousands, later 10-Qs in millions) | The mapping's `scale` is per mapping, not per document | Map the series at the usual scale, an `ignore` bounded to the odd document's period end, and manual facts quoting that document with the scale applied |
+| A row's figure is printed in a column the parser leaves undated: "YoY" or "Inc.(Dec.)%" beside a same-quarter pair (TSMC's 2005-2006 releases), "Qx-yy vs Qx-zz" (AMD, Netflix) | Undated change columns stay a plain change by the parser's rule | A parser change (4.2); until then a manual fact per quarter quoting the table row |
+| A figure only the 10-Q or 10-K MD&A prose states (Microsoft's commercial cloud revenue for some quarters, Windows OEM growth) | `kpi-propose` asks no MD&A document except for `employees` (`TYPE_KPIS`) | A manual fact quoting the MD&A sentence; asking MD&A for more KPIs is an extractor decision |

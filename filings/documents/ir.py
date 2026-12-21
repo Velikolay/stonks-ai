@@ -69,6 +69,12 @@ REQUEST_INTERVAL = 1.0
 #: that reads faster than about one capture every few seconds.
 HOST_INTERVALS = {"web.archive.org": 4.0}
 WAYBACK_CDX = "https://web.archive.org/cdx/search/cdx"
+#: The CDX listing of a whole site takes 30 seconds or more to answer, and
+#: the archive often answers 503 for a while: seconds to wait for it, how
+#: many times to ask, and the pause between two asks.
+CDX_TIMEOUT = 180.0
+CDX_ATTEMPTS = 4
+CDX_PAUSE = 60.0
 
 _QUARTERS = {
     "first quarter": 1,
@@ -255,6 +261,10 @@ class Fetcher:
         )
         self.timeout = timeout
         self._last: dict[str, float] = {}
+        #: The HTTP status of the last request, or None where it raised
+        #: (a timeout, a refused connection), so a caller can tell a
+        #: passing failure from a refusal.
+        self.last_status: Optional[int] = None
 
     def close(self) -> None:
         self.session.close()
@@ -265,24 +275,31 @@ class Fetcher:
     def __exit__(self, *exc: object) -> None:
         self.close()
 
-    def get(self, url: str, missing_ok: bool = False) -> Optional[bytes]:
+    def get(
+        self, url: str, missing_ok: bool = False, timeout: Optional[float] = None
+    ) -> Optional[bytes]:
         """The response body, or None when the site refuses or fails.
 
         ``missing_ok`` logs a 404 at debug level: a ``template`` source asks
-        for quarters that were never published.
+        for quarters that were never published. ``timeout`` replaces the
+        fetcher's for this request.
         """
         host = urlparse(url).netloc
         interval = HOST_INTERVALS.get(host, REQUEST_INTERVAL)
         wait = self._last.get(host, 0) + interval - time.monotonic()
         if wait > 0:
             time.sleep(wait)
+        self.last_status = None
         try:
-            response = self.session.get(url, timeout=self.timeout)
+            response = self.session.get(
+                url, timeout=self.timeout if timeout is None else timeout
+            )
         except Exception as e:  # noqa: BLE001
             logger.warning("GET %s failed: %s", url, e)
             return None
         finally:
             self._last[host] = time.monotonic()
+        self.last_status = response.status_code
         if response.status_code != 200:
             level = (
                 logging.DEBUG
@@ -410,23 +427,27 @@ def archived_documents(source: IrSource, listing: str) -> list[IrDocument]:
     """The documents of a ``wayback`` source from its CDX listing.
 
     ``listing`` is the CDX API's text output, "timestamp original" a line.
-    The latest capture of each file name wins.
+    The latest capture of each file name wins. A capture's URL may carry a
+    query string (``?cache=73b37ac``, a referrer's ``?ref=``): the document
+    is stored under the URL without it, and read from the capture as it was
+    made, since the archive holds no capture of the bare URL for some files
+    (Alphabet's 2018 third-quarter transcript, only under ``?cache=``).
     """
     pattern = re.compile(source.pattern, re.I) if source.pattern else None
-    latest: dict[str, tuple[str, str]] = {}
+    latest: dict[str, tuple[str, str, str]] = {}
     for line in listing.splitlines():
         parts = line.split()
         if len(parts) != 2:
             continue
-        timestamp, original = parts
-        original = original.split("?")[0]
+        timestamp, captured = parts
+        original = captured.split("?")[0]
         if pattern and not pattern.search(unquote(original)):
             continue
         name = unquote(original.rsplit("/", 1)[-1]).lower()
         if name not in latest or latest[name][0] < timestamp:
-            latest[name] = (timestamp, original)
+            latest[name] = (timestamp, original, captured)
     documents = []
-    for timestamp, original in sorted(latest.values(), key=lambda v: v[1]):
+    for timestamp, original, captured in sorted(latest.values(), key=lambda v: v[1]):
         year, quarter = link_period(unquote(original))
         if not (year and quarter):
             continue
@@ -443,7 +464,7 @@ def archived_documents(source: IrSource, listing: str) -> list[IrDocument]:
                 fiscal_year=year,
                 fiscal_quarter=quarter,
                 report_date=None,
-                fetch_url=f"https://web.archive.org/web/{timestamp}id_/{original}",
+                fetch_url=f"https://web.archive.org/web/{timestamp}id_/{captured}",
             )
         )
     return documents
@@ -492,8 +513,23 @@ def _archived(source: IrSource, fetcher: Fetcher) -> list[IrDocument]:
         "&filter=statuscode:200&filter=mimetype:application/pdf"
         "&fl=timestamp,original&limit=50000"
     )
-    body = fetcher.get(query)
-    return archived_documents(source, body.decode("utf-8", "replace")) if body else []
+    for attempt in range(CDX_ATTEMPTS):
+        if attempt:
+            time.sleep(CDX_PAUSE)
+        body = fetcher.get(query, timeout=CDX_TIMEOUT)
+        if body is not None:
+            return archived_documents(source, body.decode("utf-8", "replace"))
+        if not _transient(fetcher.last_status):
+            # A refusal (400 for a malformed prefix, 403, 404) answers the
+            # same a minute later: asking again only holds up the ingest.
+            return []
+    return []
+
+
+def _transient(status: Optional[int]) -> bool:
+    """A failure that asking again may get past: a timeout or a dropped
+    connection (no status), too many requests, or a server error."""
+    return status is None or status == 429 or status >= 500
 
 
 #: How each kind of ``ir-sources.csv`` row lists its documents.

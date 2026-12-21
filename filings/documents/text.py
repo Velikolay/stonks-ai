@@ -152,7 +152,7 @@ def _period_columns_in_turn(table: Any) -> None:
 def joined_lines(text: str) -> list[str]:
     """The text's lines, collapsed, with lines broken mid-sentence joined."""
     out: list[str] = []
-    for raw in text.replace("\xa0", " ").split("\n"):
+    for raw in without_zero_width(text).replace("\xa0", " ").split("\n"):
         line = _SPACE.sub(" ", raw).strip()
         if not line:
             continue
@@ -271,6 +271,27 @@ def with_glyph_characters(text: str) -> str:
     return _UNMAPPED_GLYPH.sub(_glyph, text)
 
 
+#: Characters of no width that join or mark a text and break no word: the
+#: joiners, the word joiner and a byte-order mark.
+_ZERO_WIDTH_JOINS = re.compile("[\u200c\u200d\u2060\ufeff]")
+#: A zero-width space before a punctuation mark, with the spaces around it.
+_ZERO_WIDTH_BEFORE_MARK = re.compile(r"[ \t]*\u200b[\u200b \t]*(?=[.,;:!?%)\]])")
+
+
+def without_zero_width(text: str) -> str:
+    """The text with its zero-width characters read as what they mark.
+
+    A zero-width space is a word break: Alphabet's 2019 second-quarter call
+    transcript prints " \u200b \u200b " between every two words, and a PDF
+    that sets only "\u200b" between them ("cost\u200bper\u200bclick") must not
+    come out glued. Before a punctuation mark it breaks nothing ("28%\u200b."
+    reads "28%."). The joiners and a byte-order mark are dropped.
+    """
+    text = _ZERO_WIDTH_JOINS.sub("", text)
+    text = _ZERO_WIDTH_BEFORE_MARK.sub("", text)
+    return text.replace("\u200b", " ")
+
+
 def _page_text(page: Any) -> str:
     """A PDF page's text, its words apart.
 
@@ -330,4 +351,6 @@ def is_image_only(data: bytes, content_type: str) -> bool:
 
 
 def collapse(text: str) -> str:
-    return _SPACE.sub(" ", text.replace("\xa0", " ")).strip()
+    """The text on one line, every run of space one space, zero-width
+    characters read as what they mark (:func:`without_zero_width`)."""
+    return _SPACE.sub(" ", without_zero_width(text).replace("\xa0", " ")).strip()

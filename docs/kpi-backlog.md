@@ -41,6 +41,22 @@ work on the same companies.
 | Issues 516-523 | Dismissed as explained: Amazon's two FCF-less TTM measures ended at Q4 2024 (`tsla A24 b`); Microsoft's Devices and Consumer yearly growth; and `17`'s quarters that miss the year for Microsoft's FY2003 segments and FY2004 Server and Tools, Uber's 2020 revenue and Netflix's 2007 and 2008 (`wmt 2.4`). The `17` ones carry their fiscal year, so `19` keeps checking the series |
 | Prose fact 191 | Rejected, `another kpi`: Microsoft's FY2004 Q3 operating expenses of $7.9 billion include cost of revenue |
 | Tesla "days of sales" (`tsla A4`) | Settled from the documents: the Q1 2020 letter, the first to say "days of supply", reprints 2019's quarters at the figures printed as "days of sales" (30, 18, 17, 11). It is one measure renamed |
+| Model runs `wmt` R2-R6, R8, R9 and `tsla A6` (4.7) | 9 runs, 334 requests, under $0.05 in all (each run printed $0.00). Only 10 facts came through the checks: 9 accepted, 1 rejected (`part`). Most of what the gaps lacked was dropped by the checks or never shown to the model, so the slots the documents do state went in as 11 manual facts, and each pattern is an issue for 4.5 (524-528, 533, 534, 538). R10 asked nothing: Uber printed no free cash flow before 2021 (issue 536, dismissed) |
+| Filled | Tesla energy storage 2021 from the 10-Q year-to-date sentences (500013-500016); Walmart FY2013 Q4 gross margin (1500156) and FY2020 Q3 weekly customers (1500157); Walmart Q1 effective tax rates FY2016-FY2018 (prose); TSMC revenue growth Q1-Q3 2005 (1900160-1900162) and Q2 2005 operating margin (1900163); Uber's Q2 2021 adjusted EBITDA margin (600001) |
+| Dismissed as not printed | Tesla's Supercharger stations and connectors, mobile service fleet and locations for Q1-Q3 2021 and Q1 2022, which only the slide images print (529-532, `tsla A6 b`); Uber's member counts in the quarters it gave none (535), free cash flow before 2021 (536), and the company margin for Q3 2021 and before Q4 2020 (537); TSMC's Q1 2005 operating margin (539) |
+| 4.1 mappings: AAPL, NVDA, AMD, MA | Apple `store_count` from the MD&A Retail table, FY2011 to Q4 FY2014 (100425); its Q4 FY2018 dividends were already read by 100405. NVIDIA's capex definition names the PP&E-plus-intangibles basis. AMD capital additions as capex where a span is placed (1000137-1000138) and 2006 growth excluding Memory Products as organic (manual 1000001-1000004). Mastercard `gross_dollar_volume_growth_usd` (1200142-1200151) and four adjusted `non_gaap_` growth keys (prose only, re-ask) |
+| 4.1 mappings: MCO, COST, PLTR | Moody's KMV member 2000-2007, revenue and growth by line of business 2000-2026, recurring revenue growth by line (1600450-1600510; issue 419 resolved); the new members join Moody's prompts (re-ask). Costco warehouses by country (1700362-1700373, manual 1700073-1700077), the FY2021 and FY2024 specials (manual 1700012-1700013; issue 412 resolved), the U.S. and Canada renewal rate (manual 1700014-1700072), `net_sales_growth` and `membership_fee_growth` with golden labels, the `gross_margin` description. Palantir `us_commercial_customer_count_growth` (prose, re-ask) |
+| 4.1 mappings: SOFI, SPGI, ASML, GOOGL | SoFi lending revenue per product, GAAP and adjusted, and its tier 1 leverage and total capital ratios (2100241-2100246; issue 374 resolved); S&P Global Ratings Q4 2023 growth (1300425). ASML bookings and backlog excluding EUV as twin keys to Q3 2014 (2000184-2000195; issue 72 resolved) and deck capex from Q2 2025 (2000196). Alphabet employees from the release sentences (200199-200202), Google other 2015-2019 on its own member (200203), the EC-fine rows ignored (200204) |
+| 4.1 mappings: META, AVGO, AMZN, NFLX, MSFT | Meta `capital_expenditures_including_finance_leases` (900049, 18 golden facts relabelled) and the Reality Labs 2026-2027 loss outlook (manual 900001-900002). Broadcom FY2024 growth excluding VMware as organic (manual 1400001-1400003). Amazon's capex description. Netflix's 2010-2012 10-Q segment revenue tables (700375-700379). Microsoft "Total D&C revenue" (400604, manual 400002 deleted) and manual 400007-400019 for Windows OEM, Xbox Live MAU, LinkedIn sessions, Microsoft Cloud revenue and commercial RPO; open issues 545-548 for what only the pre-FY2022 transcripts would hold |
+| 4.1 mappings: TSM, WMT | TSMC one `revenue_share` key on Platform (with Others) and Geographical, Q4 2001-Q1 2010 and from 2Q20 (1900488-1900499), `wafer_shipments_8inch` (1900500, manual 1900164-1900167; issue 182 resolved), the 2002-2005 statements' YoY column as revenue growth (1900501). Walmart `retail_square_feet` by segment (1500428-1500431, manual 1500158-1500161, ignore 1500427), `segment_operating_margin_net_sales` (1500432-1500434; issue 552 dismissed, no Q4 printed), Total U.S. comparable sales with and without fuel (1500425-1500426; issue 551). Walmart's net sales growth leads no longer show in `19`; ticket and traffic Q1 FY2016 were already filled; company eCommerce growth FY2018-FY2023 checked quarter by quarter, issue 550 left open |
+| 4.1 mappings: TSLA, Uber | Tesla `non_gaap_net_income_ex_sbc_and_lease` and `non_gaap_eps_diluted_ex_sbc_and_lease` for Q1 2013 to Q2 2016 (500240-500241, the main keys on 500283-500284, ignore 500285; golden 2014 letters relabelled; 27 old-basis prose facts rejected `other basis`; issues 553-556 dismissed); the February 2014 28% target on the ex-SBC margin key (manual 500017, the GAAP placement rejected); `days_of_supply` from Q2 2018 with the 2019 "days of sales" (500279; 558); `active_fsd_subscriptions` (500282; 557); the update's diluted EPS rows, non-GAAP from Q3 2020 and GAAP fourth quarters (500286-500287). Uber's new unmapped label is "Adjustment to redeemable non-controlling interests", a reconciling line of the non-GAAP net income table since Q1 2026: no KPI, nothing mapped |
+| Re-asks of the 4.1 keys (4.7) | Alphabet whole company (174 requests, $0.05): 96 proposed, 75 accepted, 21 rejected `part` (Google Inc.'s figures on the Google segment, the Google segment's UK; issue 559, as 26 and 27). Costco `net_sales_growth`, `membership_fee_growth`, `gross_margin` (98, $0.01): 124 proposed, all net sales growth, 113 accepted, 5 `another kpi` (comparable warehouse basis), 6 `period` (monthly sales); `net_sales_growth` now Q4 FY2003 to Q1 FY2027 (missing Q2 FY2007 and Q4 FY2004, whose releases state the growth only excluding the returns reserve or under EITF 03-10, and Q4 FY2009, whose release is not stored) and FY2003-FY2026 (FY2009 from mapping 1700374, the 10-K MD&A's 'Net sales increase (decrease)' row), with manual 1700078-1700080 for Q3 FY2003-FY2005, which the pre-XBRL calendar dropped (565, 566), and 1700081 for Q4 FY2005, which the model missed; `membership_fee_growth` is still empty, stated only in the MD&A (564). Meta both capex keys (98, $0.02): 176 proposed, 175 accepted, 1 `not a fact` (an analyst's question); `capital_expenditures_including_finance_leases` now Q1 2019 to Q3 2026 with 87 guidance issues; the 107 accepted `capital_expenditures` facts from FY2019 (90 guidance, 17 fourth quarters, all on the headline basis) rejected `another kpi`, and its Q4s now come from the statements. Mastercard four adjusted growth keys (38, $0.01): 61 proposed with Palantir's, 46 Mastercard: 37 accepted, 7 `period`, 2 `part`; GDV Q3 2016-Q1 2023 (8 quarters, with manual 1200008), purchase volume Q3 2016-Q2 2017, switched transactions Q1 2018-Q1 2023, cross-border FY2016 only (561, 562, 569; issue 62 resolved). Palantir `us_commercial_customer_count_growth` (23, $0.00): 15 proposed and accepted, Q2 2022-Q2 2024; the later quarters are deck tiles (567). Tesla (10), ASML (5) and Amazon (5) capex and basis keys: nothing new came through the checks (their series are the 4.1 mappings'); Amazon's dropped capex outlook showed its shareholder letters dated a year late (560). Tesla days of supply Q4 2020-Q1 2022 dismissed as image-only (568) |
+| Alphabet call documents (section 2 of the 2026-12-21 owner decisions; `tsla D5`) | `ir-sources.csv`: the `wayback` row on (`abc.xyz/assets/*`) and a `template` row for the CEO's remarks on blog.google (type `remarks`, from 2024). Stored: 35 call transcripts, Q2 2016 to Q2 2025 (the archive holds none for Q3 2016 and Q2 2018 and nothing after October 2025), and 10 remarks, Q1 2024 and Q3 2024 to Q3 2026 (Q2 2024 and earlier are not under the template). Code: `ir.py` reads each archived file from its capture as made, query string included (the 2018 Q3 transcript exists only under `?cache=`), and asks the CDX listing up to four times with a three-minute timeout; `text.py` drops zero-width spaces from PDF text (the Q2 2019 transcript set two between every word). `kpi-propose --types transcript,remarks`: 89 extraction requests, 402 with the verifier, $0.03; 272 proposed, 250 accepted, 22 rejected (13 `other basis`, the figures excluding the EC fines and the 2017 tax law, as `tsla A14 c`; 4 `part`, G Suite customers, AI Mode DAU, Play devices, YouTube users; 2 `not a fact`; 1 `period`; 1 `member`; 1 `other basis`, the Q4 2024 buybacks of $15 billion where the cash flow says 15,551). Series: operating expenses Q1 2017 to Q2 2025 (44 quarters to 75; issue 276 stays open for Q3 2025 on and 2018 Q2, 2019 Q3, 2021 Q3), segment revenue growth (Google Cloud 6 to 22 quarters, Google Services 6 to 22, YouTube ads 5 new), TAC rate to Q2 2020, Cloud backlog Q2 2025 to Q3 2026 (6), Gemini app MAU 4 to 5, YouTube Music and Premium 1 to 3, capital expenditure guidance 3 to 8 issues (2025's $75, $85 and $91-93 billion, 2026's $175-185 billion). Q4 2025 Cloud backlog, $240 billion, is manual fact 200175 from the blog post (issue 575). Issues 575-577 |
+| Costco `membership_fee_growth` over the MD&A (4.7, issue 564 resolved) | `--types mdna --kpis membership_fee_growth`: 98 requests, $0.02; 121 proposed, 105 accepted, 9 `other basis` (excluding the FY2007 deferred-fee adjustment, the FY2009 litigation charge or foreign currency), 7 `period` (the 10-K's year filed as Q4, issue 572). Manual 1700082-1700085 for FY2016, FY2018, Q1 FY2004 and Q2 FY2026 (issues 572, 573). Now Q1 FY2003 to Q1 FY2027, every first to third quarter (72), and FY2003-FY2026; fourth quarters are never printed (574, dismissed) |
+| Manual facts the pipeline now reproduces (4.6) | 71 manual rows deleted, each slot checked before and after a refresh (same value and source): no slot emptied or changed. Costco renewal rate, U.S. and Canada (`--types mdna --kpis renewal_rate`: 98 requests, $0.01; 72 proposed, 72 accepted, U.S. and Canada and worldwide): 46 of 1700014-1700072 deleted, 22 quarters and FY2009 added; 10 stay (issue 599). Walmart: a company `gross_margin` row, the global one with "gross profit rates?" added (`--types transcript --kpis gross_margin`: 33 requests, $0.00; 2 proposed and accepted, Q4 FY2013 and the new Q4 FY2014, 23.9); 1500156 deleted; issue 525 resolved. Uber: a third alternative, "adjusted ebitda" within 120 characters of "margin as a percentage of gross bookings" (`--kpis adjusted_ebitda_margin`: 113 requests, $0.00; 2 proposed and accepted, Q1 and Q2 2021); 600001 deleted; issue 533 resolved. `manual_facts_audit.py`, live, on 1, 3-6, 8-10, 12-15 and 17-21 (450 requests, $0.06): 19 found at slot and value, written from the cached whole-catalog answers and reviewed (18 accepted, Tesla's Q3 2021 storage rejected `period`), and deleted: Microsoft 400007, 400008, 400011-400014, 400017; Tesla 500005; Mastercard 1200008; Walmart 1500155; Costco 1700044, 1700058, 1700064, 1700082, 1700083; Palantir 1800032-1800033; TSMC 1900163. A table now prints, at the same value, TSMC 1900161 and 1900164-1900166, and Tesla's FY2021 storage (500016, 3.992 GWh, already the slot's value): deleted. Alphabet, read only (121 requests, $0.03): 53 paid clicks and CPC growth rows "found", all as the company figure where the rows sit on `Property` "Aggregate" (56 such rows), so none is reproduced on its member; nothing else found. Moody's holds no manual rows. Golden sets named wmt: 198 right, 22 wrong before; 198 and 24 after (issue 600); uber unchanged, 182 and 1 |
+| Moody's whole-company re-ask (4.7, after the 4.1 KMV member and lines of business) | 990 extraction requests, 812 of them new (the dry run's count; the rest cached), 1,814 model calls with the verifier, $0.22 (one request cut off at 4,000 tokens twice, an outlook table of 2017; asked again, it answered). 343 proposed, 5 guidance accepted by rule; of the 338 reviewed, 300 accepted and 38 rejected: 18 `member` (2002-2007 "financial institutions and sovereigns" growth filed on Financial Institutions), 11 `part` (corporate finance and organic MA or RD&A growth on MIS or the company; four Professional Services headcounts from deck overviews), 4 `period`, 2 `second value` (a 180 bp currency effect as organic growth), 2 `other basis`, 1 `not a fact`. Series: Moody's KMV revenue 22 to 24 quarters (2002-2007 whole) and KMV revenue growth new, Q3 2003-Q3 2006 (6); revenue growth by line 52 to 59 quarters for FIG, PPIF and Structured Finance (SF from Q1 2005), ERS 29 to 32, PS 32 to 35, RD&A 41 to 43; organic growth by line from Q3 2015 for SF, FIG, PPIF and PS (one to two quarters each) and from Q4 2015 for ERS; MA organic growth from Q3 2008. Line revenue was already whole from the 4.1 tables. Left: the prompt lists 15 segments, latest first, so FISR and Public Finance are cut and Corporate Finance is never listed (`_NOT_A_SEGMENT` matches "corporate"): FISR and Public Finance growth stay empty and Corporate Finance growth has no prose (issue 584, for 4.5 item 2). The 2006-2007 text releases' "Three Months Ended Year Ended" headers read the year as a quarter (585), and two IR files of 2012 and 2013 Q3 are swapped (586). Smaller patterns are in issue 587. The 11 `19` rows for MA-only measures on MIS lines are dismissed (588-598). MIS 2007 operating income was left alone (owner question) |
+| Alphabet call KPIs (4.7a) | Four company keys, `count` and `stock`, each figure the call or release states for the quarter it reports on, a floor ("over", "surpassed", "+") accepted where no exact print exists (the 2026-12-13 ruling): `waymo_paid_rides_per_week` Q2 2024 to Q1 2026 (6 quarters, 50,000 to 500,000), `youtube_shorts_daily_views` Q4 2020 to Q2 2025 (12, 3.5 to 200 billion), `youtube_shorts_monthly_users` Q2 2022 to Q4 2023 (5, 1.5 and 2 billion), `ai_overviews_monthly_users` Q1-Q2 2025 (2, 1.5 and 2 billion). Golden: `alphabet-calls` (13 transcripts and remarks, dev) and the new keys on `alphabet-milestones`; dev 100% precision, calls recall 74% (14 of 19), milestones 15 of 16 to 17 of 18, `alphabet-2004-2014` unchanged. `kpi-propose --kpis` the four, default types: 26 extraction requests, 68 with the verifier, under $0.01; 28 proposed, all accepted. Manual 200176-200179 for the four slots the extractor drops (issues 582, 583). Gaps not printed dismissed (578-581). Cloud deals over $1 billion and AI Mode users left out (4.7a) |
+| Left open | Issue 119 (Walmart's calls state the Q4 gross margin only for FY2011, FY2013 and FY2014, and the change in basis points otherwise); 120 (11 Q2 and Q3 tax rates, issue 524); 234 (the later stops, 4.6); Walmart's FY2010-FY2013 weekly customers (526) |
 
 ## 3. Decisions
 
@@ -208,63 +224,64 @@ change.
 These are cheap and touch one company each. Where an item adds a segment
 member or changes a definition's words, a re-ask follows (4.7).
 
-- **AAPL:** retail store count KPI.
-- **NVDA:** capex as PP&E plus intangibles.
-- **AMD:** capital additions as capex, 2002-2007; 2006 growth as organic.
-- **MA:** adjusted growth keys; GDV growth in US dollars.
-- **MCO:** KMV as its own member; MIS 2007 operating income from the
-  reorganization table; `recurring_revenue_growth` by line; the new lines of
-  business, which need a re-ask.
+- ~~**AAPL:** retail store count KPI.~~
+- ~~**NVDA:** capex as PP&E plus intangibles.~~
+- ~~**AMD:** capital additions as capex, 2002-2007; 2006 growth as organic.~~ The 2006 growth excluding Memory Products went in as organic (manual 1000001-1000004), per the decision.
+- ~~**MA:** adjusted growth keys; GDV growth in US dollars.~~ The adjusted keys are prose only: re-ask, 38 requests.
+- **MCO:** ~~KMV as its own member~~; MIS 2007 operating income from the
+  reorganization table (open: the documents print three figures, owner
+  question); ~~`recurring_revenue_growth` by line~~; ~~the new lines of
+  business~~, whose re-ask is 4.7 (812 requests, about $0.12).
 - **COST:**
-  - warehouses by country, from cells already stored;
-  - manual facts for the specials (`12co COST-3`, issue 412);
-  - warehouse openings, membership fee growth and net sales growth;
-  - the U.S. & Canada renewal rate member;
-  - the `gross_margin` description;
-  - ingest the FY2009 Q4 release.
-- **PLTR:** US commercial customer count growth.
-- **SOFI:** lending revenue per product, GAAP and adjusted (issue 374);
-  Tier 1 leverage and total capital ratios.
-- **ASML:** "excluding EUV" bookings and backlog (issue 72); capex from Q2
-  2025.
+  - ~~warehouses by country, from cells already stored~~;
+  - ~~manual facts for the specials (`12co COST-3`, issue 412)~~;
+  - warehouse openings (open, owner question: gross openings including relocations, as the MD&A's preopening tables print them for 2006-2021, or net new warehouses; the releases' "plans to open N more" are rest-of-year plans), ~~membership fee growth and net sales growth~~;
+  - ~~the U.S. & Canada renewal rate member~~;
+  - ~~the `gross_margin` description~~;
+  - ingest the FY2009 Q4 release (open: neither EDGAR nor the IR feed holds it).
+- ~~**PLTR:** US commercial customer count growth.~~
+- ~~**SOFI:** lending revenue per product, GAAP and adjusted (issue 374);
+  Tier 1 leverage and total capital ratios.~~
+- ~~**ASML:** "excluding EUV" bookings and backlog (issue 72); capex from Q2
+  2025.~~ Owner question: Q1-Q3 2010 first prints are on the pre-2011 definition.
 - **TSM:**
-  - `wafer_shipments_8inch` (issue 182);
-  - the six `*_revenue_share` KPIs folded into `revenue_share` on Platform;
-  - revenue share by geography (`wmt D2`).
+  - ~~`wafer_shipments_8inch` (issue 182)~~;
+  - ~~the six `*_revenue_share` KPIs folded into `revenue_share` on Platform~~;
+  - ~~revenue share by geography (`wmt D2`)~~.
 - **GOOGL:**
-  - employees from the release sentences;
-  - "Google other (2015-2019)";
-  - an ignore mapping for the EC fine rows;
+  - ~~employees from the release sentences~~;
+  - ~~"Google other (2015-2019)"~~;
+  - ~~an ignore mapping for the EC fine rows~~;
   - the Q3 2013 non-GAAP margin read from a GAAP column, a global mapping:
     refresh every company after;
-  - Q4 2025 Cloud backlog as a manual fact (`tsla D5`).
+  - ~~Q4 2025 Cloud backlog (`tsla D5`)~~: manual fact 200175, from the CEO's remarks on blog.google (section 2).
 - **WMT:**
-  - `retail_square_feet`;
-  - `segment_operating_margin_net_sales`;
-  - "Total U.S." comparable sales;
-  - dismiss the net sales growth leads;
-  - ticket and traffic for Q1 FY2016;
-  - eCommerce growth FY2018-FY2023, each missing quarter checked.
+  - ~~`retail_square_feet`~~;
+  - ~~`segment_operating_margin_net_sales`~~;
+  - ~~"Total U.S." comparable sales~~;
+  - ~~dismiss the net sales growth leads~~;
+  - ~~ticket and traffic for Q1 FY2016~~;
+  - ~~eCommerce growth FY2018-FY2023, each missing quarter checked~~.
 - **TSLA:**
-  - `non_gaap_*_ex_sbc_and_lease` for 2013 to Q2 2016;
-  - move the February 2014 guidance;
-  - widen mapping 500279;
-  - `fsd_subscriptions`.
+  - ~~`non_gaap_*_ex_sbc_and_lease` for 2013 to Q2 2016~~;
+  - ~~move the February 2014 guidance~~;
+  - ~~widen mapping 500279~~;
+  - ~~`fsd_subscriptions`~~.
 - **META:**
-  - headline capex key;
-  - split `ad_impressions_growth` at 2019;
-  - Reality Labs outlook as segment guidance;
-  - an ignore mapping for the one-time rows.
-- **AVGO:** organic growth excluding acquisitions, in a Broadcom row.
-- **AMZN:** product groups as revenue members, after A23; capex
-  description for 2016-2017.
-- **NFLX:** the 2009-2012 10-Q segment revenue tables (`wmt 2.3`).
+  - ~~headline capex key~~;
+  - split `ad_impressions_growth` at 2019 (open, owner question: the 10-Q MD&A already counts ads across Meta's products from Q1 2018, and "Family of Apps" wording starts in 2021-2022, so 2019 is not where the measure changes);
+  - ~~Reality Labs outlook as segment guidance~~;
+  - ~~an ignore mapping for the one-time rows~~: Meta prints those figures in prose only, so no table row needs one.
+- ~~**AVGO:** organic growth excluding acquisitions, in a Broadcom row.~~
+- **AMZN:** product groups as revenue members, after A23 (open, waits for
+  A23 in 4.4); ~~capex description for 2016-2017~~.
+- ~~**NFLX:** the 2009-2012 10-Q segment revenue tables (`wmt 2.3`).~~
 - **MSFT:**
-  - a mapping for "Total D&C revenue", so manual fact 400002 can go;
-  - check the unchecked series listed in `wmt 2.3`.
-- **SoFi and S&P Global:** the growth leads `19` lists (`wmt 2.3`).
-- **Apple:** Q4 2018 "Cash dividends declared per share" (`tsla D6`).
-- **Uber:** the new unmapped label in `17` (`tsla D6`).
+  - ~~a mapping for "Total D&C revenue", so manual fact 400002 can go~~;
+  - ~~check the unchecked series listed in `wmt 2.3`~~.
+- ~~**SoFi and S&P Global:** the growth leads `19` lists (`wmt 2.3`).~~
+- ~~**Apple:** Q4 2018 "Cash dividends declared per share" (`tsla D6`).~~
+- ~~**Uber:** the new unmapped label in `17` (`tsla D6`).~~
 - **Global rows (`12co D11`, `tsla A27`, `tsla A28`):** label the golden
   documents first for any row that changes prompts (`improve-kpi-extraction`),
   then load `COMPANY_IDS=0` and refresh every company.
@@ -291,6 +308,13 @@ Check each change against every company's stored documents, raise
     (issue 512);
   - `wmt 2.1`: the TSMC and Uber header cases (issue 226);
   - `tsla B9` and `tsla B10`.
+- **Manual facts each frees** (end with the audit and the deletions):
+  - undated "Q1-06 vs Q1-05" change columns: AMD 1000002-1000004;
+  - place counts in a plain-text release whose tables print no date, dated
+    by the release's own fiscal quarter, keeping the monthly-sales rule:
+    Costco 1700073-1700077, and 1700010-1700011 from the same sentence;
+  - pre-XBRL quarter ends for a 12/12/12/16-week retailer (565): Costco
+    1700078-1700081.
 - **Measured first:**
   - Palantir's PDF decks (glyph spacing and figure tiles, 37 manual rows);
   - the Visa tax-rate preface basis (17 manual rows).
@@ -338,14 +362,49 @@ first:
 1. **Period span** (`12co 3.1` first row, `12co D8`): six- and nine-month
    figures filed as the quarter, and keeping a flow's nine months as a
    year-to-date fact. This unblocks `12co D1`, MD&A as a default type.
+   Frees manual Microsoft 400010 (the FY2019 10-K's year filed as Q4) and
+   Tesla 500014-500015 (2021 storage year to date, 528; 500015 came back
+   as Q3 alone, rejected `period`). Microsoft 400007, 400011-400014 and
+   400017, Tesla 500016 and Costco 1700082-1700083 went on 2026-12-21
+   (section 2). End the fix with the audit and the deletions.
 2. **Segments by year in the prompt** (`wmt D13`). This unblocks R1, R11 to
    R13 and Alphabet's issue 26.
 3. **The other error classes in `12co 3.1`:** segment or line filed as the
    company's, another basis, a heading after its bullets, floors and
    cumulative totals, result against guidance, sequential growth, scale and
    ranges (including Microsoft's 223), another KPI. Also SPGI-2 (issue 424).
+   The 4.7 runs of 2026-12-21 add these, each an issue with its sentences:
+   - the three-month figure dropped beside "three and six months" (524, under
+     item 1);
+   - ~~quote patterns too narrow: Walmart's "gross profit rate" (525), and
+     Uber's 80-character margin window (533)~~: done 2026-12-21 (section 2);
+     the Walmart row files a segment's deck rate as the company's (600);
+   - two cuts in one sentence ("91% in the U.S. and Canada and 88%
+     worldwide"), answered for one cut only, and a 10-K's year-end rate
+     filed as Q4 (599): frees Costco 1700019, 1700033, 1700037, 1700042,
+     1700048, 1700053, 1700056, 1700057, 1700059 and 1700062;
+   - Alphabet's call documents: an Editor's Note read as a label and a
+     backlog sentence that does not name Cloud (575), frees 200175;
+     numbers in words (582), 200177 and 200179; a verbless fragment the
+     verifier calls a change (583), 200176 and 200178;
+   - organic growth "excluding <a named business>" (Memory Products,
+     VMware): frees AMD 1000001 and Broadcom 1400001-1400003;
+   - the counted-noun check: "200 million times per week" (526), and Uber One
+     "users" (534);
+   - a heading from the section above (527) and qualifiers "We've" and
+     "Membership" (534);
+   - GWh and MWh read as a scale, and year-to-date "through the second
+     quarter" (528);
+   - a decline given as a positive figure, "decreases ... to be 3.2%", left
+     unanswered, and a quarter's comparative in the next release ("from 30.4%
+     in second quarter") (538): frees TSMC 1900160 and 1900162 (1900161
+     and 1900163 went on 2026-12-21: a table prints Q2 2005's growth, and
+     the model now finds the 30.4%).
 4. **The `tsla C` items:**
-   - C1: the verifier's "part";
+   - C1: the verifier's "part" and "another measure", and a heading from
+     the section above: frees Costco 1700084-1700085 (573) and Walmart
+     1500157 (527); Mastercard 1200008 (561) went on 2026-12-21, found by
+     the whole-catalog prompt in the MD&A;
    - C2: "0%" grounding;
    - C3: Tesla 2013-2015 models;
    - C4: a release beats a same-day transcript;
@@ -358,8 +417,8 @@ first:
 
 ### 4.6 Data hygiene
 
-- **Issue 234's remainder:** the 2021-2023 holes go to `tsla A6`. Check the
-  later stops (locations from Q3 2020, solar from Q4 2023, mobile fleet from
+- **Issue 234's remainder:** the 2021-2022 holes are closed (`tsla A6`,
+  section 2). Check the later stops (locations from Q3 2020, solar from Q4 2023, mobile fleet from
   Q3 2025) against the decks.
 - **Gaps the agents found the documents do not fill** (`12co 3.3`): NVIDIA,
   Palantir, Mastercard, ASML and TSMC. Dismiss each as a series-level `gap`
@@ -368,20 +427,62 @@ first:
   `make diagnose FILES=00`, and close the ones today's tables fix.
 - **Employees documents stored before the `cut()` fix:** re-download with
   `--override` (`SOURCES=mdna`).
-- **The 108 manual rows that remain** and the 8 of the Tesla/Meta review:
-  delete each one the pipeline reproduces, using
-  `scripts/manual_facts_audit.py --offline`.
+- ~~**The 108 manual rows that remain** and the 8 of the Tesla/Meta review:
+  delete each one the pipeline reproduces~~: done 2026-12-21 (section 2).
+  What frees the rest is under each item above. Besides:
+  - stay manual: Costco 1700012-1700013 (`12co COST-3`), Tesla 500017
+    (`tsla A2`) and 500013 (the 10-Q prints "445 GWh"; the row stores
+    0.445), Walmart 1500158-1500161 (FY2011 square feet, the scale only in
+    a footnote), TSMC 1900151 (moved, not new), Meta 900001-900002 (the
+    sentences say "Reality Labs losses", which `operating_income`'s pattern
+    does not match, so they are never candidates; a pattern for "losses"
+    would match every loss sentence);
+  - investigate with `kpi-eval`, no cause recorded: Microsoft 400009 (the
+    model answers nothing), 400015 (dropped, "a full-year figure taken for
+    a quarter"), 400016 (dropped, "the number is Customers"), 400018 and
+    400019 (the 10-K's RPO sentence is no candidate). 400008 went on
+    2026-12-21;
+  - Alphabet (2) and Moody's (16), listed only: see section 2.
 
 ### 4.7 Model runs (`review-kpi-proposals`; each run's facts reviewed after)
 
 | Run | Status |
 | --- | --- |
-| `wmt` R2-R6, R8-R10 | Approved 2026-12-21, about $0.35 |
-| `tsla A6`: Tesla's 2021-2023 operational counts from the MD&A | Approved if estimated under $0.20, else ask |
+| `wmt` R2-R6, R8-R10 | Done 2026-12-21 (section 2). R2, R3, R5 and R8 want a re-run once 4.5 fixes the checks they hit, and those re-runs cost nothing (the answers are cached): R3 after item 1 (issue 524); R5a after the counted-noun check (526); R2 after a Walmart `gross_margin` pattern for "gross profit rate" (525); R8 after a wider Uber margin pattern (533) |
+| `tsla A6`: Tesla's 2021-2023 operational counts from the MD&A | Done 2026-12-21: the MD&A states only storage and solar deployed. Storage is filled by manual facts (528), and the counts are dismissed (529-532) |
 | `wmt` R1: Uber, Netflix, Palantir and Tesla, whole company | After 4.5 items 1 and 2; ask then ($0.60-0.90) |
 | `wmt` R7: TSMC's full-year figures | After 4.5 item 5 |
 | `wmt` R11-R13: Microsoft | After 4.5 item 2 |
-| Re-asks after new segments or lines: MCO lines of business, AMD Graphics, Amazon's segments, Alphabet's Other Bets, Google employees members | After their 4.1 or 4.4 item; estimate and ask at $0.20 or more |
+| Re-asks after new segments or lines: ~~MCO lines of business~~ (done 2026-12-21, section 2), AMD Graphics, Amazon's segments, Alphabet's Other Bets, Google employees members | After their 4.1 or 4.4 item; estimate and ask at $0.20 or more |
+| Re-asks the 4.1 work of 2026-12-21 unblocked | Done 2026-12-21 except Moody's and TSMC (section 2): Alphabet, Costco, Meta, Mastercard, Palantir, Tesla, ASML and Amazon, 451 extraction requests, $0.09. Moody's whole company done 2026-12-21 (812 new extraction requests, 1,814 calls with the verifier, $0.22; section 2). Still to run: TSMC whole company, 209 (about $0.03; after `wmt D13` A), likely frees manual 1900167 (FY2003 8-inch shipments, not confirmed; 1900164-1900166 went on 2026-12-21, the 2003 tables print them). Costco `membership_fee_growth` over the MD&A done 2026-12-21 (section 2) |
+
+### 4.7a KPI candidates from Alphabet's calls
+
+Figures the stored transcripts and remarks state often that no KPI held.
+Added on 2026-12-21 at the owner's request (section 2), with golden labels
+(`alphabet-calls`, dev):
+
+- ~~Waymo paid rides per week~~: `waymo_paid_rides_per_week`;
+- ~~YouTube Shorts daily views and logged-in users~~: two keys,
+  `youtube_shorts_daily_views` and `youtube_shorts_monthly_users`, since the
+  calls state them as two measures, often in one sentence;
+- ~~AI Overviews monthly users~~: `ai_overviews_monthly_users`.
+
+Left out, since the documents state no series:
+
+- Google Cloud deals over $1 billion: no call or release prints a count.
+  They say "several" (2020, 2024), "65% growth in the number of deals over a
+  billion dollars" (2021), "the same number ... that we did in all of 2024"
+  (H1 2025), "more ... through Q3 than in the previous two years combined"
+  (Q3 2025), "surpassed the previous three years combined" (2025) and
+  "multiple" (Q1 2026): comparisons, not quarter figures.
+- AI Mode users: one daily figure (Q3 2025 remarks, "over 75 million daily
+  active users", rejected as a `part` of `daily_active_users`) and two
+  monthly ones, "over 100 million monthly active users in the U.S. and
+  India" (Q2 2025) and "surpassed 1 billion monthly active users" (Q2 2026
+  remarks, after AI Mode and AI Overviews were made one experience). No
+  consistent measure; an `ai_mode_monthly_active_users` key would hold two
+  quarters a year apart, the owner's call.
 
 ### 4.8 Skills (`update-pipeline-skills`)
 
@@ -390,3 +491,9 @@ first:
   general fix instead.
 - Add casebook entries `12co 3.4` and `tsla D7`, where the merged "Docs:"
   commits did not already.
+- `12co D13` was not followed for Costco's renewal rates: 59 rows by
+  pattern (1700014-1700072) went in on PR #108's branch where an issue was
+  due. The MD&A run freed 46 on 2026-12-21; the rest is issue 599.
+- Proposed check, not built: `seed_overrides` warns when one change adds
+  more than 10 manual rows of one KPI with `method` `pattern`, against the
+  rows the database holds for that company, naming the KPI and the rule.
