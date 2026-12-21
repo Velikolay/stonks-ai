@@ -294,6 +294,48 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
     )
 
 
+def test_company_facts_in_any_iso_currency_are_amounts():
+    """ASML tags its us-gaap statements in EUR and TSMC its IFRS ones in
+    TWD: both are amounts in their currency, per share where the unit
+    divides by shares; a unit that is no currency (Segment) is left out."""
+    from filings.documents import xbrl_facts
+
+    def fact(val):
+        return {
+            "start": "2025-01-01",
+            "end": "2025-12-31",
+            "val": val,
+            "accn": "a",
+            "form": "20-F",
+            "filed": "2026-02-11",
+        }
+
+    payload = {
+        "facts": {
+            "us-gaap": {
+                "PaymentsToAcquirePropertyPlantAndEquipment": {
+                    "units": {"EUR": [fact(1_500_000_000)]}
+                },
+                "EarningsPerShareDiluted": {"units": {"EUR/shares": [fact(24.73)]}},
+                "NumberOfReportableSegments": {"units": {"Segment": [fact(1)]}},
+            }
+        }
+    }
+    (filing,) = xbrl_facts.by_filing(937966, payload)
+    cells = {c.row_label: c for c in xbrl_facts.cells(filing.to_bytes())}
+    assert set(cells) == {
+        "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
+        "us-gaap:EarningsPerShareDiluted",
+    }
+    capex = cells["us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"]
+    assert (capex.unit, capex.currency) == ("currency", "eur")
+    eps = cells["us-gaap:EarningsPerShareDiluted"]
+    assert (eps.unit, eps.currency) == ("per_share", "eur")
+    assert xbrl_facts.unit_kind("TWD") == "currency"
+    assert xbrl_facts.unit_kind("USD/shares") == "per_share"
+    assert xbrl_facts.unit_currency("shares") is None
+
+
 def test_a_tagged_span_of_whole_weeks_is_counted_in_weeks():
     """Costco's 24-week half year and 36 weeks, 168 and 252 days, are six
     and nine months, not the five and eight a month's average gives."""
@@ -1238,3 +1280,39 @@ def test_a_filing_before_xbrl_is_stored_in_its_quarter(monkeypatch, tmp_path):
     ]
     run = _fake_mdna_run(monkeypatch, tmp_path, rows, listed, b"<html></html>")
     assert run()[1] == [("old-q", 2020, 3)]
+
+
+def test_stored_company_facts_are_replaced_only_when_they_grew(tmp_path):
+    """A unit read for the first time (ASML's EUR) adds facts to a filing
+    stored before: its bytes are replaced and it is extracted again. A
+    filing whose facts changed otherwise keeps what was stored."""
+    import asyncio
+    import json as _json
+
+    from filings.documents.store import BlobStore
+    from filings.scripts.documents import _replace_if_grown
+
+    store = BlobStore(tmp_path)
+
+    def payload(*facts):
+        return _json.dumps({"accession": "a", "facts": list(facts)}).encode()
+
+    shares = {"concept": "us-gaap:X", "unit": "shares", "end": "2025-12-31", "val": 1}
+    eur = {"concept": "us-gaap:Y", "unit": "EUR", "end": "2025-12-31", "val": 2}
+    old = payload(shares)
+    row = {"id": 7, "accession": "a", "sha256": store.put(old)}
+
+    class Conn:
+        def __init__(self):
+            self.calls = []
+
+        async def execute(self, sql, *args):
+            self.calls.append(args)
+
+    conn = Conn()
+    assert asyncio.run(_replace_if_grown(conn, store, row, payload(shares, eur)))
+    assert conn.calls[0][0] == 7
+    assert store.get(conn.calls[0][1]) == payload(shares, eur)
+    other = dict(shares, val=3)
+    assert not asyncio.run(_replace_if_grown(Conn(), store, row, payload(other, eur)))
+    assert not asyncio.run(_replace_if_grown(Conn(), store, row, old))

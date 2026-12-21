@@ -21,12 +21,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import itertools
+import json
 import logging
 import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Optional, Sequence, cast
+from typing import Any, Optional, Sequence, cast
 
 import asyncpg
 from dotenv import load_dotenv
@@ -471,14 +472,20 @@ def _before_xbrl(
 async def ingest_xbrl(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
 ) -> int:
-    """Each 10-Q and 10-K's tagged facts, from EDGAR's company facts."""
+    """Each 10-Q and 10-K's tagged facts, from EDGAR's company facts.
+
+    A filing stored before keeps its document, unless the company facts now
+    give it more facts and none fewer (a unit read for the first time: ASML's
+    EUR, ``12co D11a``): its bytes are replaced and it is extracted again.
+    """
     own = await _periodic_filings(conn, company_id)
     # The company facts' own documents: a filing's instance (below) is
     # another document of the same accession.
     known = {
-        r["accession"]
+        r["accession"]: r
         for r in await conn.fetch(
-            "SELECT accession FROM docs.source_documents WHERE company_id = $1 "
+            "SELECT id, accession, sha256 FROM docs.source_documents "
+            "WHERE company_id = $1 "
             "AND document_type = 'xbrl' AND accession IS NOT NULL "
             "AND title IS DISTINCT FROM $2",
             company_id,
@@ -486,11 +493,15 @@ async def ingest_xbrl(
         )
     }
     ciks = await _company_ciks(conn, company_id)
-    listed = await asyncio.to_thread(lambda: list(xbrl_facts.discover(ciks, known)))
+    listed = await asyncio.to_thread(lambda: list(xbrl_facts.discover(ciks, set())))
     stored = 0
     for filing_facts in listed:
         filing = own.get(filing_facts.accession)
         if filing is None:
+            continue
+        before = known.get(filing_facts.accession)
+        if before is not None:
+            await _replace_if_grown(conn, store, before, filing_facts.to_bytes())
             continue
         stored += await _insert_document(
             conn,
@@ -509,6 +520,32 @@ async def ingest_xbrl(
             fiscal_quarter=filing["fiscal_quarter"],
         )
     return stored
+
+
+async def _replace_if_grown(
+    conn: asyncpg.Connection, store: BlobStore, row: Any, data: bytes
+) -> bool:
+    """Replace a stored filing's company facts by ``data`` where those hold
+    every stored fact and more; True when replaced."""
+    old = store.get(row["sha256"])
+    if old is None or old == data:
+        return False
+
+    def facts(raw: bytes) -> set[str]:
+        return {json.dumps(f, sort_keys=True) for f in json.loads(raw).get("facts", [])}
+
+    if not facts(old) < facts(data):
+        return False
+    sha = store.put(data)
+    await conn.execute(
+        "UPDATE docs.source_documents SET sha256 = $2, size = $3, "
+        "extracted_version = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+        row["id"],
+        sha,
+        len(data),
+    )
+    logger.info("company facts of %s gained facts, replaced", row["accession"])
+    return True
 
 
 async def ingest_xbrl_instances(

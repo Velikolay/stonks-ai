@@ -1861,7 +1861,20 @@ span of whole weeks takes the months its count of weeks stands for
 (`_months` in [xbrl_facts.py](filings/documents/xbrl_facts.py), parser
 38): Costco's 24-week half year had read as five months and its 36 weeks
 as eight, and no year to date it tagged from fiscal 2020 placed, so its
-capital expenditures and share repurchases kept one quarter a year. It also stores each filing's
+capital expenditures and share repurchases kept one quarter a year. An
+amount in any ISO currency is read, per share where its unit divides by
+shares (`unit_kind` in [xbrl_facts.py](filings/documents/xbrl_facts.py)):
+ASML tags its us-gaap statements in EUR, which only USD had been read of,
+so the global mappings now give its capital expenditures, gross profit,
+share repurchases and dividends per share from 2009 to 2025 as its 20-Fs
+tag them, PP&E alone where its releases print PP&E and intangible assets
+(2025: 1,573.6 million, where the release's 1,631 adds 57.6 of
+intangibles). TSMC's IFRS facts in TWD are stored too and read by no
+mapping, since its 20-Fs tag the same concepts in USD as a convenience
+translation. A filing stored before keeps its document unless the company
+facts now give it more facts and none fewer: its bytes are replaced and it
+is extracted again (`_replace_if_grown` in
+[documents.py](filings/scripts/documents.py)). It also stores each filing's
 dimensioned facts from its own XBRL instance (EDGAR's `_htm.xml` extract of
 an inline filing, else the filing's `.xml` instance;
 [xbrl_instance.py](filings/documents/xbrl_instance.py)), one more document
