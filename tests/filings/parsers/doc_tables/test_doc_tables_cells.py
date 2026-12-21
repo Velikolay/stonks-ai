@@ -5,8 +5,10 @@ rows split over several ``<tr>``)."""
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from filings.parsers.doc_tables import document_cells, grid_cells, html_grids
-from filings.parsers.doc_tables.cells import is_span_line
+from filings.parsers.doc_tables.cells import _measure_period, is_span_line
 
 MILLION = Decimal(1_000_000)
 THOUSAND = Decimal(1_000)
@@ -938,13 +940,57 @@ def test_a_title_naming_two_years_dates_columns_headed_by_a_year():
 
 def test_a_member_column_under_a_dated_title_is_not_the_line():
     """S&P Global's "Revenue by Type" heads each column with a type: a split
-    of revenue, never revenue itself, so its columns stay undated."""
+    of revenue, never revenue itself. Its columns are dated, as the kind
+    ``other`` that only a mapping naming the column reads (D10, issue 342)."""
     html = """<p>Revenue by Type</p><p>Periods ended June 30, 2016 and 2015</p>
     <table><tr><td></td><td>Subscription</td><td>Subscription</td></tr>
     <tr><td></td><td>2016</td><td>2015</td></tr>
     <tr><td></td><td>Three Months</td><td>Three Months</td></tr>
     <tr><td>Revenue</td><td>904</td><td>850</td></tr></table>"""
-    assert {c.period_end for c in _cells(html) if c.row_label == "Revenue"} == {None}
+    cells = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [(c.column_kind, c.period_end, c.period_months) for c in cells] == [
+        ("other", date(2016, 6, 30), 3),
+        ("other", date(2015, 6, 30), 3),
+    ]
+
+
+def test_a_measure_between_span_and_year_takes_the_documents_day():
+    """S&P Global's adjusted EPS tables head "2026 | Diluted EPS | Three
+    Months" under a title that names no day: the day of the document's
+    dated titles dates them, as the kind ``other``."""
+    html = """<p>Condensed Consolidated Statements of Income</p>
+    <p>Three and six months ended June 30, 2026 and 2025</p>
+    <table><tr><td></td><td>2026</td><td>2025</td></tr>
+    <tr><td></td><td>Three Months</td><td>Three Months</td></tr>
+    <tr><td>Revenue</td><td>3,900</td><td>3,600</td></tr></table>
+    <p>Adjusted Net Income attributable to SPGI and Diluted EPS</p>
+    <table><tr><td></td><td>2026</td><td>2025</td></tr>
+    <tr><td></td><td>Diluted EPS</td><td>Diluted EPS</td></tr>
+    <tr><td></td><td>Three Months</td><td>Three Months</td></tr>
+    <tr><td>Adjusted</td><td>$4.43</td><td>$4.10</td></tr></table>"""
+    cells = [
+        c for c in document_cells(html.encode(), "html") if c.row_label == "Adjusted"
+    ]
+    assert [(c.column_kind, c.period_end, c.period_months) for c in cells] == [
+        ("other", date(2026, 6, 30), 3),
+        ("other", date(2025, 6, 30), 3),
+    ]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "commentary: | Three Months Ended September | 30, | 2022",
+        "restructuring program | Three Months Ended | 2020",
+        "2026 | Senior Notes | due 2030",
+        "Six Months Ended | (a) | 2017",
+    ],
+)
+def test_a_lead_in_or_a_maturity_beside_a_year_is_no_measure(header):
+    """Moody's 10-Qs run a lead-in's last words into the header, and its
+    debt tables print maturities: neither names a measure the year is
+    the period of."""
+    assert _measure_period(header, "December 31", 3) is None
 
 
 def test_a_span_in_the_label_cell_heads_the_blank_columns_after_it():

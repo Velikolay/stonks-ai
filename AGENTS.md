@@ -2127,10 +2127,22 @@ though it names no table (`_dating_text`, `_leading_span`): S&P Global's
 first-quarter 2012 cash flow statement prints "Three months ended March
 31, 2012 and 2011" under its bold name, and its 2022 revenue by type
 "Three Months" over the types. A header that
-names a measure or member between the span and the year ("2026 | Diluted
-EPS | Three Months", "Subscription | 2016") stays undated, since a member
-column must not read as the line. Cells extracted before parser 41 lack
-all of this: run `make documents-extract` before the refresh.
+names a measure or member beside the span and the year ("2026 | Diluted
+EPS | Three Months", "Three Months | Revenue | 2026", "Three Months | 2014
+| Performance") is dated by the day of its title or, without one, of the
+document's dated titles, as the kind `other`, so a member column never
+reads as the line and a mapping reads it only where its `column_pattern`
+names the column (`_measure_period` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 45): S&P Global's
+adjusted EPS tables give its adjusted diluted EPS and net income from
+2016 (mappings 1300426-1300427), at the figures prose had given, and
+Alphabet's recast tables keep their previously reported and recast years
+apart. The header must print one year, at most one span, and names that
+open on a capital and hold no month or year: a lead-in run into the
+header ("commentary: | Three Months Ended September | 30, | 2022") and a
+maturity ("Senior Notes | due 2030") stay undated. Cells extracted before
+parser 41 lack all of this: run `make documents-extract` before the
+refresh.
 Weeks count spelled out ("Thirteen Weeks Ended", "Fifty-Two Weeks Ended"),
 and a row of headers that names no period right above one that does is
 that block's group: Walmart's comparable sales tables print "With Fuel |

@@ -3,6 +3,7 @@ a second header that starts left of the block above it, a second header
 that leaves out the periods, and a hidden row of dates (Apple's data
 sheets and releases, S&P Global's segment results)."""
 
+from datetime import date
 from decimal import Decimal
 
 from filings.parsers.doc_tables import document_cells
@@ -105,7 +106,12 @@ def test_each_repeated_header_keeps_the_spans_of_the_first():
         ("Three Months | Operating Profit | 2023", 3),
         ("Twelve Months | Operating Profit | 2024", 12),
     ]
-    assert ratings[-1].fiscal_label == "FY 2024"
+    # Each names a measure between its span and year: dated as the kind
+    # ``other`` (D10, issue 342), the twelve months to the title's day.
+    assert (ratings[-1].column_kind, ratings[-1].period_end) == (
+        "other",
+        date(2024, 12, 31),
+    )
 
 
 def test_a_hidden_row_prints_nothing():

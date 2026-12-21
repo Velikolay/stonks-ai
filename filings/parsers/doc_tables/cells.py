@@ -1453,6 +1453,62 @@ def _dated(header: str, day: Optional[str], months: Optional[int] = None) -> str
     return dated
 
 
+#: Words of a span printed on a line of their own: "Ended", "As of".
+_SPAN_FILLER = re.compile(r"(?:ended|ending|as of|for the|periods?)[,:]?", re.I)
+#: A measure's or member's name in a header: words that open on a capital
+#: and name no month, year or lead-in ("Diluted EPS", "Previously
+#: Reported Historical Results").
+_MEASURE_NAME = re.compile(
+    r"(?!.*\b(?:19|20)\d\d\b)"
+    r"(?!.*\b(?i:January|February|March|April|May|June|July|August|Sept?"
+    r"|September|October|November|December)\b)"
+    r"[A-Z&%][^:;()]*(?:\([^()]*\))?"
+)
+
+
+def _measure_period(
+    header: str, day: Optional[str], months: Optional[int]
+) -> Optional[Period]:
+    """The period of a header that names a measure or member beside its
+    span and year (parser 45): S&P Global's "2026 | Diluted EPS | Three
+    Months" (its adjusted EPS tables, 2017-2026), "Three Months | Revenue |
+    2026" (operating results by segment) and "Three Months | 2014 |
+    Performance" (reported against performance, 2008-2016), dated by the
+    day of the table's title or, without one, of the document's other
+    tables. The header must print one year and at most one span; with no
+    span of its own the title's (``months``) is taken. Such a column is
+    the kind ``other``, so a mapping reads it only where it names the
+    column (``column_kind`` ``other`` and a ``column_pattern``): a member's
+    column never reads as the line (issue 342)."""
+    if not day or _MONTH.search(header):
+        return None
+    parts = [p.strip() for p in header.split("|")]
+    years = [p for p in parts if is_year(split_footnote(p)[0])]
+    spans = [p for p in parts if p not in years and has_period_words(p)]
+    rest = [
+        p
+        for p in parts
+        if p not in years
+        and p not in spans
+        and not _is_scale_part(p)
+        and not _SPAN_FILLER.fullmatch(p)
+    ]
+    if len(years) != 1 or len(spans) > 1 or not rest:
+        return None
+    if not all(_MEASURE_NAME.fullmatch(p) for p in rest + spans):
+        # "2026 | Senior | Notes | due 2030": a debt maturity, no measure;
+        # "commentary: | Three Months Ended September | 30, | 2022": a
+        # lead-in run into the header over a day split from its month.
+        return None
+    span = months_of(spans[0]) if spans else months
+    if span not in _SPAN_NAMES:
+        return None
+    found = read_period(
+        f"{_SPAN_NAMES[span]} Ended {day}, {split_footnote(years[0])[0]}"
+    )
+    return found if found.period_end is not None else None
+
+
 #: A header segment that only states the scale: "(in thousands, except per
 #: share data)", "(in millions)".
 _SCALE_PART = re.compile(
@@ -1755,9 +1811,19 @@ def _columns(
             # | 2016" is not fiscal 2016: the title dates it, the header
             # does not say how, so it is left unplaced.
             period = Period(months=period.months)
+        kind = column_kind(header, period)
+        if (
+            kind == "period"
+            and period.period_end is None
+            and not (period.fiscal_label or "").startswith("Q")
+            and (named := _measure_period(header, day or document_day, months))
+        ):
+            # A column that names a measure or member between its span and
+            # year: dated, as a column only a mapping that names it reads.
+            period, kind = named, "other"
         out[j] = _Column(
             header=header,
-            kind=column_kind(header, period),
+            kind=kind,
             period=period,
             scale=scale_in(header),
             currency=currency_in(header),
