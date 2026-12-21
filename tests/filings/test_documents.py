@@ -573,6 +573,17 @@ def test_a_pdf_page_reads_through_zero_width_spaces():
     # Alphabet's Q2 2019 call transcript sets " \u200b \u200b " between words.
     text = "Paid \u200b \u200b clicks \u200b \u200b grew \u200b \u200b 28%\u200b."
     assert _page_text(_Page(text, text)) == "Paid clicks grew 28%."
+    # A zero-width space alone between words still breaks them; a joiner
+    # and a byte-order mark break nothing.
+    text = "\ufeffcost\u200bper\u200bclick grew 5\u200d%\u200b, a re\u2060cord"
+    assert _page_text(_Page(text, text)) == "cost per click grew 5%, a record"
+
+
+def test_html_text_reads_through_zero_width_spaces():
+    from filings.documents.text import html_text
+
+    html = "<p>Backlog\u200bgrew by 55% to $240\u200b billion\u200b.</p>"
+    assert html_text(html.encode()) == "Backlog grew by 55% to $240 billion."
 
 
 def test_a_6k_body_described_only_as_its_form_is_read_for_results():
@@ -829,10 +840,14 @@ def test_the_archive_listing_is_asked_again_with_room_to_answer(monkeypatch):
     asked = []
 
     class Fetcher:
+        last_status = None
+
         def get(self, url, missing_ok=False, timeout=None):
             asked.append(timeout)
             if len(asked) < 3:
+                self.last_status = 503
                 return None
+            self.last_status = 200
             return (
                 b"20200101000000 https://abc.xyz/assets/investor/static/pdf/"
                 b"2019_Q4_Earnings_Transcript.pdf\n"
@@ -842,6 +857,25 @@ def test_the_archive_listing_is_asked_again_with_room_to_answer(monkeypatch):
     (doc,) = ir.discover([source], Fetcher())
     assert (doc.fiscal_year, doc.fiscal_quarter) == (2019, 4)
     assert asked == [ir.CDX_TIMEOUT] * 3
+
+
+def test_a_refused_archive_listing_is_not_asked_again(monkeypatch):
+    # A malformed prefix answers 400 every time: waiting minutes for it only
+    # holds up every other company's ingest.
+    monkeypatch.setattr(ir, "CDX_PAUSE", 0)
+    asked = []
+
+    class Fetcher:
+        last_status = None
+
+        def get(self, url, missing_ok=False, timeout=None):
+            asked.append(url)
+            self.last_status = 400
+            return None
+
+    source = ir.IrSource(2, "wayback", "abc.xyz/assets/*", "", r"earnings.?transcript")
+    assert ir.discover([source], Fetcher()) == []
+    assert len(asked) == 1
 
 
 def test_a_20f_operating_review_is_its_mdna():

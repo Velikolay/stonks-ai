@@ -1919,11 +1919,14 @@ stored row keeps the URL its facts quote and takes the corrected date. A
 folder of an underscore and a hash is cache-busting anywhere in the path:
 AMD's files moved from `cloudfront.net/_260b459d.../amd/` to
 `.../_242e3bd4.../amd/`. A period cut with an apostrophe ("Q4 & FY'20")
-dates a link like the full year. Alphabet, Tesla, Broadcom, TSMC and ASML refuse an identified client, so
-their results come from EDGAR only. `wayback` reads a walled site's files
+dates a link like the full year. The IR sites of Alphabet, Tesla, Broadcom,
+TSMC and ASML refuse an identified client, so their results come from
+EDGAR, except Alphabet's calls, read from the Internet Archive and
+blog.google (below). `wayback` reads a walled site's files
 from the Internet Archive: it lists the PDFs the archive captured under a
 URL prefix (its CDX API, which takes 30 seconds or more for a site and
-often answers 503, so it is asked up to four times, a minute apart), and
+often answers 503, so after a timeout, a 429 or a server error it is asked
+again, up to four times a minute apart; a refusal is not asked again), and
 reads each from the capture as made, query string included (`?cache=`,
 `?ref=`), since some files have no capture of the bare URL; the document
 is stored under the URL without it, once per file name. Alphabet's row
@@ -1935,6 +1938,15 @@ commented out until the owner decides to use them. Alphabet's CEO's
 prepared remarks from blog.google, which answers this client, are a
 `template` row of type `remarks`, Q1 2024 and from Q3 2024: the
 transcripts' source for the quarters after the archive stops.
+
+A zero-width space in a document's text is a word break, and the
+zero-width joiners and a byte-order mark are dropped (`without_zero_width`
+in [text.py](filings/documents/text.py), in every text the documents
+give): Alphabet's Q2 2019 transcript sets " \u200b \u200b " between every
+two words. The model reads a document's text when it is asked, so its
+prompts follow at once; the split sentences and place counts stored by
+`make documents-extract` follow at the next extract of a document, which
+`PARSER_VERSION` did not change for this.
 
 **Columns and periods.** A column is placed by its printed date and span
 ("Three Months Ended September 30, 2026") or its fiscal label ("Q3'26",

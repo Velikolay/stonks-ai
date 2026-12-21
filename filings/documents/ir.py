@@ -261,6 +261,10 @@ class Fetcher:
         )
         self.timeout = timeout
         self._last: dict[str, float] = {}
+        #: The HTTP status of the last request, or None where it raised
+        #: (a timeout, a refused connection), so a caller can tell a
+        #: passing failure from a refusal.
+        self.last_status: Optional[int] = None
 
     def close(self) -> None:
         self.session.close()
@@ -285,13 +289,17 @@ class Fetcher:
         wait = self._last.get(host, 0) + interval - time.monotonic()
         if wait > 0:
             time.sleep(wait)
+        self.last_status = None
         try:
-            response = self.session.get(url, timeout=timeout or self.timeout)
+            response = self.session.get(
+                url, timeout=self.timeout if timeout is None else timeout
+            )
         except Exception as e:  # noqa: BLE001
             logger.warning("GET %s failed: %s", url, e)
             return None
         finally:
             self._last[host] = time.monotonic()
+        self.last_status = response.status_code
         if response.status_code != 200:
             level = (
                 logging.DEBUG
@@ -511,7 +519,17 @@ def _archived(source: IrSource, fetcher: Fetcher) -> list[IrDocument]:
         body = fetcher.get(query, timeout=CDX_TIMEOUT)
         if body is not None:
             return archived_documents(source, body.decode("utf-8", "replace"))
+        if not _transient(fetcher.last_status):
+            # A refusal (400 for a malformed prefix, 403, 404) answers the
+            # same a minute later: asking again only holds up the ingest.
+            return []
     return []
+
+
+def _transient(status: Optional[int]) -> bool:
+    """A failure that asking again may get past: a timeout or a dropped
+    connection (no status), too many requests, or a server error."""
+    return status is None or status == 429 or status >= 500
 
 
 #: How each kind of ``ir-sources.csv`` row lists its documents.
