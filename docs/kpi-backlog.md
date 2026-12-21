@@ -44,6 +44,12 @@ work on the same companies.
 | Model runs `wmt` R2-R6, R8, R9 and `tsla A6` (4.7) | 9 runs, 334 requests, under $0.05 in all (each run printed $0.00). Only 10 facts came through the checks: 9 accepted, 1 rejected (`part`). Most of what the gaps lacked was dropped by the checks or never shown to the model, so the slots the documents do state went in as 11 manual facts, and each pattern is an issue for 4.5 (524-528, 533, 534, 538). R10 asked nothing: Uber printed no free cash flow before 2021 (issue 536, dismissed) |
 | Filled | Tesla energy storage 2021 from the 10-Q year-to-date sentences (500013-500016); Walmart FY2013 Q4 gross margin (1500156) and FY2020 Q3 weekly customers (1500157); Walmart Q1 effective tax rates FY2016-FY2018 (prose); TSMC revenue growth Q1-Q3 2005 (1900160-1900162) and Q2 2005 operating margin (1900163); Uber's Q2 2021 adjusted EBITDA margin (600001) |
 | Dismissed as not printed | Tesla's Supercharger stations and connectors, mobile service fleet and locations for Q1-Q3 2021 and Q1 2022, which only the slide images print (529-532, `tsla A6 b`); Uber's member counts in the quarters it gave none (535), free cash flow before 2021 (536), and the company margin for Q3 2021 and before Q4 2020 (537); TSMC's Q1 2005 operating margin (539) |
+| 4.1 mappings: AAPL, NVDA, AMD, MA | Apple `store_count` from the MD&A Retail table, FY2011 to Q4 FY2014 (100425); its Q4 FY2018 dividends were already read by 100405. NVIDIA's capex definition names the PP&E-plus-intangibles basis. AMD capital additions as capex where a span is placed (1000137-1000138) and 2006 growth excluding Memory Products as organic (manual 1000001-1000004). Mastercard `gross_dollar_volume_growth_usd` (1200142-1200151) and four adjusted `non_gaap_` growth keys (prose only, re-ask) |
+| 4.1 mappings: MCO, COST, PLTR | Moody's KMV member 2000-2007, revenue and growth by line of business 2000-2026, recurring revenue growth by line (1600450-1600510; issue 419 resolved); the new members join Moody's prompts (re-ask). Costco warehouses by country (1700362-1700373, manual 1700073-1700077), the FY2021 and FY2024 specials (manual 1700012-1700013; issue 412 resolved), the U.S. and Canada renewal rate (manual 1700014-1700072), `net_sales_growth` and `membership_fee_growth` with golden labels, the `gross_margin` description. Palantir `us_commercial_customer_count_growth` (prose, re-ask) |
+| 4.1 mappings: SOFI, SPGI, ASML, GOOGL | SoFi lending revenue per product, GAAP and adjusted, and its tier 1 leverage and total capital ratios (2100241-2100246; issue 374 resolved); S&P Global Ratings Q4 2023 growth (1300425). ASML bookings and backlog excluding EUV as twin keys to Q3 2014 (2000184-2000195; issue 72 resolved) and deck capex from Q2 2025 (2000196). Alphabet employees from the release sentences (200199-200202), Google other 2015-2019 on its own member (200203), the EC-fine rows ignored (200204) |
+| 4.1 mappings: META, AVGO, AMZN, NFLX, MSFT | Meta `capital_expenditures_including_finance_leases` (900049, 18 golden facts relabelled) and the Reality Labs 2026-2027 loss outlook (manual 900001-900002). Broadcom FY2024 growth excluding VMware as organic (manual 1400001-1400003). Amazon's capex description. Netflix's 2010-2012 10-Q segment revenue tables (700375-700379). Microsoft "Total D&C revenue" (400604, manual 400002 deleted) and manual 400007-400019 for Windows OEM, Xbox Live MAU, LinkedIn sessions, Microsoft Cloud revenue and commercial RPO; open issues 545-548 for what only the pre-FY2022 transcripts would hold |
+| 4.1 mappings: TSM, WMT | TSMC one `revenue_share` key on Platform (with Others) and Geographical, Q4 2001-Q1 2010 and from 2Q20 (1900488-1900499), `wafer_shipments_8inch` (1900500, manual 1900164-1900167; issue 182 resolved), the 2002-2005 statements' YoY column as revenue growth (1900501). Walmart `retail_square_feet` by segment (1500428-1500431, manual 1500158-1500161, ignore 1500427), `segment_operating_margin_net_sales` (1500432-1500434; issue 552 dismissed, no Q4 printed), Total U.S. comparable sales with and without fuel (1500425-1500426; issue 551). Walmart's net sales growth leads no longer show in `19`; ticket and traffic Q1 FY2016 were already filled; company eCommerce growth FY2018-FY2023 checked quarter by quarter, issue 550 left open |
+| 4.1 mappings: TSLA, Uber | Tesla `non_gaap_net_income_ex_sbc_and_lease` and `non_gaap_eps_diluted_ex_sbc_and_lease` for Q1 2013 to Q2 2016 (500240-500241, the main keys on 500283-500284, ignore 500285; golden 2014 letters relabelled; 27 old-basis prose facts rejected `other basis`; issues 553-556 dismissed); the February 2014 28% target on the ex-SBC margin key (manual 500017, the GAAP placement rejected); `days_of_supply` from Q2 2018 with the 2019 "days of sales" (500279; 558); `active_fsd_subscriptions` (500282; 557); the update's diluted EPS rows, non-GAAP from Q3 2020 and GAAP fourth quarters (500286-500287). Uber's new unmapped label is "Adjustment to redeemable non-controlling interests", a reconciling line of the non-GAAP net income table since Q1 2026: no KPI, nothing mapped |
 | Left open | Issue 119 (Walmart's calls state the Q4 gross margin only for FY2011 and FY2013, and the change in basis points otherwise); 120 (11 Q2 and Q3 tax rates, issue 524); 234 (the later stops, 4.6); Walmart's FY2010-FY2013 weekly customers (526) |
 
 ## 3. Decisions
@@ -212,63 +218,64 @@ change.
 These are cheap and touch one company each. Where an item adds a segment
 member or changes a definition's words, a re-ask follows (4.7).
 
-- **AAPL:** retail store count KPI.
-- **NVDA:** capex as PP&E plus intangibles.
-- **AMD:** capital additions as capex, 2002-2007; 2006 growth as organic.
-- **MA:** adjusted growth keys; GDV growth in US dollars.
-- **MCO:** KMV as its own member; MIS 2007 operating income from the
-  reorganization table; `recurring_revenue_growth` by line; the new lines of
-  business, which need a re-ask.
+- ~~**AAPL:** retail store count KPI.~~
+- ~~**NVDA:** capex as PP&E plus intangibles.~~
+- ~~**AMD:** capital additions as capex, 2002-2007; 2006 growth as organic.~~ The 2006 growth excluding Memory Products went in as organic (manual 1000001-1000004), per the decision.
+- ~~**MA:** adjusted growth keys; GDV growth in US dollars.~~ The adjusted keys are prose only: re-ask, 38 requests.
+- **MCO:** ~~KMV as its own member~~; MIS 2007 operating income from the
+  reorganization table (open: the documents print three figures, owner
+  question); ~~`recurring_revenue_growth` by line~~; ~~the new lines of
+  business~~, whose re-ask is 4.7 (812 requests, about $0.12).
 - **COST:**
-  - warehouses by country, from cells already stored;
-  - manual facts for the specials (`12co COST-3`, issue 412);
-  - warehouse openings, membership fee growth and net sales growth;
-  - the U.S. & Canada renewal rate member;
-  - the `gross_margin` description;
-  - ingest the FY2009 Q4 release.
-- **PLTR:** US commercial customer count growth.
-- **SOFI:** lending revenue per product, GAAP and adjusted (issue 374);
-  Tier 1 leverage and total capital ratios.
-- **ASML:** "excluding EUV" bookings and backlog (issue 72); capex from Q2
-  2025.
+  - ~~warehouses by country, from cells already stored~~;
+  - ~~manual facts for the specials (`12co COST-3`, issue 412)~~;
+  - warehouse openings (open, owner question: gross openings including relocations, as the MD&A's preopening tables print them for 2006-2021, or net new warehouses; the releases' "plans to open N more" are rest-of-year plans), ~~membership fee growth and net sales growth~~;
+  - ~~the U.S. & Canada renewal rate member~~;
+  - ~~the `gross_margin` description~~;
+  - ingest the FY2009 Q4 release (open: neither EDGAR nor the IR feed holds it).
+- ~~**PLTR:** US commercial customer count growth.~~
+- ~~**SOFI:** lending revenue per product, GAAP and adjusted (issue 374);
+  Tier 1 leverage and total capital ratios.~~
+- ~~**ASML:** "excluding EUV" bookings and backlog (issue 72); capex from Q2
+  2025.~~ Owner question: Q1-Q3 2010 first prints are on the pre-2011 definition.
 - **TSM:**
-  - `wafer_shipments_8inch` (issue 182);
-  - the six `*_revenue_share` KPIs folded into `revenue_share` on Platform;
-  - revenue share by geography (`wmt D2`).
+  - ~~`wafer_shipments_8inch` (issue 182)~~;
+  - ~~the six `*_revenue_share` KPIs folded into `revenue_share` on Platform~~;
+  - ~~revenue share by geography (`wmt D2`)~~.
 - **GOOGL:**
-  - employees from the release sentences;
-  - "Google other (2015-2019)";
-  - an ignore mapping for the EC fine rows;
+  - ~~employees from the release sentences~~;
+  - ~~"Google other (2015-2019)"~~;
+  - ~~an ignore mapping for the EC fine rows~~;
   - the Q3 2013 non-GAAP margin read from a GAAP column, a global mapping:
     refresh every company after;
-  - Q4 2025 Cloud backlog as a manual fact (`tsla D5`).
+  - Q4 2025 Cloud backlog as a manual fact (`tsla D5`): open, no stored document states it (the Q4 2025 call transcript is not stored).
 - **WMT:**
-  - `retail_square_feet`;
-  - `segment_operating_margin_net_sales`;
-  - "Total U.S." comparable sales;
-  - dismiss the net sales growth leads;
-  - ticket and traffic for Q1 FY2016;
-  - eCommerce growth FY2018-FY2023, each missing quarter checked.
+  - ~~`retail_square_feet`~~;
+  - ~~`segment_operating_margin_net_sales`~~;
+  - ~~"Total U.S." comparable sales~~;
+  - ~~dismiss the net sales growth leads~~;
+  - ~~ticket and traffic for Q1 FY2016~~;
+  - ~~eCommerce growth FY2018-FY2023, each missing quarter checked~~.
 - **TSLA:**
-  - `non_gaap_*_ex_sbc_and_lease` for 2013 to Q2 2016;
-  - move the February 2014 guidance;
-  - widen mapping 500279;
-  - `fsd_subscriptions`.
+  - ~~`non_gaap_*_ex_sbc_and_lease` for 2013 to Q2 2016~~;
+  - ~~move the February 2014 guidance~~;
+  - ~~widen mapping 500279~~;
+  - ~~`fsd_subscriptions`~~.
 - **META:**
-  - headline capex key;
-  - split `ad_impressions_growth` at 2019;
-  - Reality Labs outlook as segment guidance;
-  - an ignore mapping for the one-time rows.
-- **AVGO:** organic growth excluding acquisitions, in a Broadcom row.
-- **AMZN:** product groups as revenue members, after A23; capex
-  description for 2016-2017.
-- **NFLX:** the 2009-2012 10-Q segment revenue tables (`wmt 2.3`).
+  - ~~headline capex key~~;
+  - split `ad_impressions_growth` at 2019 (open, owner question: the 10-Q MD&A already counts ads across Meta's products from Q1 2018, and "Family of Apps" wording starts in 2021-2022, so 2019 is not where the measure changes);
+  - ~~Reality Labs outlook as segment guidance~~;
+  - ~~an ignore mapping for the one-time rows~~: Meta prints those figures in prose only, so no table row needs one.
+- ~~**AVGO:** organic growth excluding acquisitions, in a Broadcom row.~~
+- **AMZN:** product groups as revenue members, after A23 (open, waits for
+  A23 in 4.4); ~~capex description for 2016-2017~~.
+- ~~**NFLX:** the 2009-2012 10-Q segment revenue tables (`wmt 2.3`).~~
 - **MSFT:**
-  - a mapping for "Total D&C revenue", so manual fact 400002 can go;
-  - check the unchecked series listed in `wmt 2.3`.
-- **SoFi and S&P Global:** the growth leads `19` lists (`wmt 2.3`).
-- **Apple:** Q4 2018 "Cash dividends declared per share" (`tsla D6`).
-- **Uber:** the new unmapped label in `17` (`tsla D6`).
+  - ~~a mapping for "Total D&C revenue", so manual fact 400002 can go~~;
+  - ~~check the unchecked series listed in `wmt 2.3`~~.
+- ~~**SoFi and S&P Global:** the growth leads `19` lists (`wmt 2.3`).~~
+- ~~**Apple:** Q4 2018 "Cash dividends declared per share" (`tsla D6`).~~
+- ~~**Uber:** the new unmapped label in `17` (`tsla D6`).~~
 - **Global rows (`12co D11`, `tsla A27`, `tsla A28`):** label the golden
   documents first for any row that changes prompts (`improve-kpi-extraction`),
   then load `COMPANY_IDS=0` and refresh every company.
@@ -400,6 +407,7 @@ first:
 | `wmt` R7: TSMC's full-year figures | After 4.5 item 5 |
 | `wmt` R11-R13: Microsoft | After 4.5 item 2 |
 | Re-asks after new segments or lines: MCO lines of business, AMD Graphics, Amazon's segments, Alphabet's Other Bets, Google employees members | After their 4.1 or 4.4 item; estimate and ask at $0.20 or more |
+| Re-asks the 4.1 work of 2026-12-21 unblocked (dry runs, model unreachable; each under $0.20 but MCO's with its verifier) | Moody's whole company, 812 requests (about $0.12 plus the verifier); Alphabet whole company, 174 (about $0.03); TSMC whole company, 209 (about $0.03; after `wmt D13` A); Costco's new keys, 98; Meta capital expenditures, 98 (then reject 2019-on capex guidance left under `capital_expenditures`); Mastercard adjusted growth, 38; Palantir U.S. commercial customer growth, 23; Tesla's 2013-2016 basis keys and days of supply, 10; ASML capex, 5; Amazon capex, 5 |
 
 ### 4.8 Skills (`update-pipeline-skills`)
 
