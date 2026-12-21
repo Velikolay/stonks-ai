@@ -1787,7 +1787,17 @@ August 2004, 8.01 and 9.01 after) is read too, and kept where its Exhibit
 99's text reads like results: Costco furnished its third quarter of fiscal
 2003, fourth of 2004 and first of 2005 that way, and two earnings outlooks
 and a sales release with one ("Releases fourth quarter ... results" reads
-like results; a dividend does not). A 6-K whose
+like results; a dividend does not). From 2011, where two earnings 8-Ks
+(Item 2.02) are more than four months apart, an 8-K with exhibits (Item
+9.01) filed within 25 days of a quarter after the one before, or before
+the one after, is read the same way (`_fills_gap` in
+[edgar.py](filings/documents/edgar.py)): Broadcom furnished its first
+quarter of fiscal 2011 under Item 2.01, the completion of an acquisition
+(`tsla B5`); of the 30 such 8-Ks at 12 companies, its release is the one
+whose text reads like results. A title may name the fiscal year between the quarter and its
+results ("First Quarter Fiscal Year 2011 Financial Results", "Fourth
+Quarter and Fiscal Year 2020 Financial Results"), from `RESULTS_TEXT_VERSION`
+5. A 6-K whose
 only document is its own body, described as nothing but "FORM 6-K", is
 kept when the text after its cover reads like results: TSMC furnished its
 earnings presentation and management report that way until 2023
@@ -1825,7 +1835,13 @@ quarter its report date falls in by the company's fiscal calendar, a 10-K
 only on a year end and a 10-Q only off one (`_before_xbrl` in
 [documents.py](filings/scripts/documents.py)): Microsoft's 10-Qs of
 fiscal 2003 to 2008 print its segments' operating income, and from fiscal
-2005 their revenue, where five quarters' releases print no table. Alphabet's paid clicks, impressions and TAC are only
+2005 their revenue, where five quarters' releases print no table. A
+10-K whose listed report date is no period end, after the last year end
+and no later than its filing, filed within 100 days of that year end,
+reports on that year end (`_year_before_filing`): EDGAR lists NVIDIA's
+fiscal 2008 10-K and Walmart's fiscal 2009 10-K with their filing dates,
+and their MD&A and headcount sections were not stored (issues 510, 511).
+A date within a week of a year end was already placed on it. Alphabet's paid clicks, impressions and TAC are only
 there after its releases stopped printing them in 2020. The same pass
 stores each 10-K's and 20-F's headcount section as a document of type
 `employees` ([employees.py](filings/documents/employees.py)): in Item 1

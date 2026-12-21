@@ -1145,6 +1145,42 @@ def test_a_10q_older_than_the_first_xbrl_filing_is_placed_by_its_calendar():
     )
 
 
+def test_a_10k_listed_with_its_filing_date_is_placed_on_the_year_end_before():
+    """EDGAR lists NVIDIA's fiscal 2008 10-K with the report date
+    2008-03-21, its filing date: it reports on the year that ended on
+    January 27, 2008 (issue 510)."""
+    from filings.fiscal_periods import FiscalCalendar
+    from filings.scripts.documents import _before_xbrl
+
+    # NVIDIA's year ends on the last Sunday of January, named by the year
+    # it ends in.
+    ends = (date(2007, 1, 28), date(2008, 1, 27), date(2009, 1, 25))
+    calendar = FiscalCalendar(ends, offset=0)
+    first = date(2009, 5, 21)
+
+    def doc(form, filed, report):
+        return mdna.FilingDocument(1, "a", form, filed, "k.htm", report)
+
+    assert _before_xbrl(
+        doc("10-K", date(2008, 3, 21), date(2008, 3, 21)), first, calendar
+    ) == (2008, 4)
+    # A report date after its filing, or a filing far from any year end,
+    # names no year.
+    assert (
+        _before_xbrl(doc("10-K", date(2008, 3, 1), date(2008, 3, 21)), first, calendar)
+        is None
+    )
+    assert (
+        _before_xbrl(doc("10-K", date(2008, 7, 1), date(2008, 7, 1)), first, calendar)
+        is None
+    )
+    # A 10-Q is placed by its own period end only.
+    assert (
+        _before_xbrl(doc("10-Q", date(2008, 3, 21), date(2008, 3, 21)), first, calendar)
+        is None
+    )
+
+
 def test_a_10q_before_a_moved_year_end_is_not_placed():
     # A December calendar shifted back from the first XBRL year end, for a
     # filer whose year ended in September until 2005: its June 2005 10-Q is
@@ -1316,3 +1352,28 @@ def test_stored_company_facts_are_replaced_only_when_they_grew(tmp_path):
     other = dict(shares, val=3)
     assert not asyncio.run(_replace_if_grown(Conn(), store, row, payload(other, eur)))
     assert not asyncio.run(_replace_if_grown(Conn(), store, row, old))
+
+
+def test_an_8k_where_a_quarters_earnings_8k_is_missing_is_read_by_its_text():
+    """Broadcom's first quarter of fiscal 2011 came under Item 2.01, with the
+    release as Exhibit 99.1, between earnings 8-Ks of December and May."""
+    filings = [
+        _filing("q4", "2010-12-01", "2.02,9.01"),
+        _filing("q1", "2011-02-23", "2.01,9.01"),
+        _filing("deal", "2011-04-01", "1.01,9.01"),  # mid-gap, no quarter's
+        _filing("q2", "2011-05-25", "2.02,9.01"),
+        _filing("q3", "2011-08-24", "2.02,9.01"),
+        _filing("other", "2011-07-01", "8.01,9.01"),  # no gap around it
+    ]
+    picked = {f.accession: why for f, why in candidate_filings(filings)}
+    assert picked == {"q4": "earnings", "q1": "gap", "q2": "earnings", "q3": "earnings"}
+    docs = [IndexDocument("2", "EX-99.1", "EX-99.1", "f58450exv99w1.htm", 1)]
+    assert [r.check_text for r in exhibits_of(filings[1], "gap", docs)] == [True]
+    assert (
+        edgar.reads_like_results(
+            "Avago Technologies Limited Announces First Quarter Fiscal Year 2011 "
+            "Financial Results"
+        )
+        == "release"
+    )
+    assert edgar.reads_like_results("Avago Completes Acquisition of CyOptics") is None

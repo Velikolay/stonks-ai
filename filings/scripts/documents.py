@@ -455,6 +455,8 @@ def _before_xbrl(
     if doc.filing_date >= first_filed or doc.form not in forms:
         return None
     period = calendar.period_of(doc.report_date)
+    if period is None and doc.form != "10-Q":
+        period = _year_before_filing(doc, calendar)
     if period is None:
         return None
     year, quarter = period
@@ -467,6 +469,31 @@ def _before_xbrl(
             if closing is None or closing[1] != 4:
                 return None
     return year, quarter
+
+
+#: An annual report is filed within this many days of its year end.
+_ANNUAL_REPORT_DAYS = 100
+
+
+def _year_before_filing(
+    doc: mdna.FilingDocument, calendar: FiscalCalendar
+) -> Optional[tuple[int, int]]:
+    """The year end an annual report whose listed report date is no period
+    end reports on: the last one before that date, where the report date
+    falls after it and no later than the filing, and the filing within 100
+    days of it. EDGAR lists NVIDIA's fiscal 2008 10-K (year end January 27,
+    2008) with the report date 2008-03-21, its filing date, and Walmart's
+    fiscal 2009 10-K with 2009-04-01 (issues 510 and 511)."""
+    report = doc.report_date
+    if report is None or report > doc.filing_date:
+        return None
+    before = [end for end in calendar.year_ends if end < report]
+    if not before:
+        return None
+    year_end = before[-1]
+    if (doc.filing_date - year_end).days > _ANNUAL_REPORT_DAYS:
+        return None
+    return calendar.period_of(year_end)
 
 
 async def ingest_xbrl(

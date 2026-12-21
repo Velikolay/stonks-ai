@@ -16,6 +16,10 @@ carry them:
   its Exhibit 99 documents reads like results: Costco furnished four
   quarters' releases that way, its fourth quarter of fiscal 2009 under
   Item 8.01 (``reads_like_results``, checked once downloaded);
+- an 8-K with exhibits (Item 9.01) filed about a quarter after the earnings
+  8-K before a gap of more than four months between two, when the text of
+  one of its Exhibit 99 documents reads like results: Broadcom's first
+  quarter of fiscal 2011 came under Item 2.01;
 - for a foreign filer, every 6-K with an exhibit whose description or file
   name reads like results (ASML's releases, TSMC's presentations), and a
   6-K whose documents are described by nothing but their type, when the
@@ -51,6 +55,11 @@ ITEMS_RELIABLE_FROM = date(2011, 1, 1)
 _EXHIBIT_ITEMS = {"5", "7", "9", "8.01", "9.01"}
 #: A Regulation FD 8-K this close to an earnings 8-K belongs to it.
 NEAR_EARNINGS_DAYS = 3
+#: Earnings 8-Ks further apart than this leave a quarter out.
+_QUARTER_GAP_DAYS = 120
+#: An 8-K filed this close to a quarter after the earnings 8-K before a gap
+#: (or before the one after it) may be the missing quarter's.
+_QUARTER_DAYS, _QUARTER_SLACK = 91, 25
 
 _RESULTS = re.compile(
     r"result|earning|quarter|financial|press release|management report|"
@@ -65,10 +74,14 @@ _RESULTS = re.compile(
 #: title names the year beside it, hyphenated or not ("2012 Fourth Quarter
 #: and Full Year Results", "fourth-quarter and full-year results", "2003 Q4
 #: and Annual Results"), and a half year's too ("SECOND-HALF AND ANNUAL
-#: RESULTS FOR 2002"): ASML's.
+#: RESULTS FOR 2002"): ASML's. A fiscal year may stand between the quarter
+#: and its results ("First Quarter Fiscal Year 2011 Financial Results",
+#: Broadcom's).
 _RESULTS_TEXT = re.compile(
     r"(?:first|second|third|fourth|[1-4](?:st|nd|rd|th))[\s-]+quarter\s+"
-    r"(?:\d{4}\s+)?(?:and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual)\s+)?"
+    r"(?:(?:of\s+)?fiscal\s+(?:year\s+)?)?"
+    r"(?:\d{4}\s+)?(?:and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual|"
+    r"fiscal\s+year(?:\s+\d{4})?)\s+)?"
     r"(?:earnings|results|eps|financial\s+results)|"
     r"(?:first|second)[\s-]+half\s+(?:\d{4}\s+)?"
     r"(?:and\s+(?:\d{4}\s+)?(?:full[\s-]+year|annual)\s+)?results|"
@@ -100,8 +113,10 @@ _SIGNATURE_WORDS = 60
 #: Bump when ``reads_like_results`` changes what it keeps: 6-Ks it rejected
 #: are remembered per version, so a new rule reads them again. 4: TSMC's
 #: titles over two lines and ASML's full-year and half-year titles, each
-#: of which had remembered its own rejections as 3, read together.
-RESULTS_TEXT_VERSION = 4
+#: of which had remembered its own rejections as 3, read together. 5: a
+#: fiscal year between the quarter and its results, and the 8-Ks a missing
+#: quarter's earnings 8-K leaves to their text (``_fills_gap``).
+RESULTS_TEXT_VERSION = 5
 
 
 @dataclass(frozen=True)
@@ -164,7 +179,7 @@ def _exhibit_items_only(items: str) -> bool:
 
 def candidate_filings(filings: Iterable[FilingRef]) -> list[tuple[FilingRef, str]]:
     """The filings to read, each with why: earnings, near_earnings, legacy,
-    exhibits, 6-K."""
+    exhibits, gap, 6-K."""
     filings = sorted(filings, key=lambda f: (f.filing_date, f.accession))
     earnings_dates = [f.filing_date for f in filings if _is_earnings(f)]
     picked = []
@@ -181,7 +196,28 @@ def candidate_filings(filings: Iterable[FilingRef]) -> list[tuple[FilingRef, str
             picked.append((f, "legacy"))
         elif f.filing_date < ITEMS_RELIABLE_FROM and _exhibit_items_only(f.items):
             picked.append((f, "exhibits"))
+        elif "9.01" in (f.items or "") and _fills_gap(f.filing_date, earnings_dates):
+            picked.append((f, "gap"))
     return picked
+
+
+def _fills_gap(day: date, earnings_dates: list[date]) -> bool:
+    """Whether an 8-K filed on ``day`` sits where a quarter's earnings 8-K
+    is missing: between two earnings 8-Ks more than four months apart, about
+    a quarter after the one before or before the one after. Broadcom
+    furnished its first quarter of fiscal 2011 under Item 2.01 (the
+    completion of an acquisition), with the release as Exhibit 99.1."""
+    before = [d for d in earnings_dates if d < day]
+    after = [d for d in earnings_dates if d > day]
+    if not before or not after:
+        return False
+    previous, following = before[-1], after[0]
+    if (following - previous).days <= _QUARTER_GAP_DAYS:
+        return False
+    return any(
+        abs(days - _QUARTER_DAYS) <= _QUARTER_SLACK
+        for days in ((day - previous).days, (following - day).days)
+    )
 
 
 def exhibits_of(
@@ -213,7 +249,7 @@ def exhibits_of(
         check_text = True
     elif reason == "legacy" and not described:
         return []
-    elif reason == "exhibits":
+    elif reason in ("exhibits", "gap"):
         # Other events and exhibits are mostly no results (a dividend, a
         # debt offering): the text decides, after download.
         check_text = True
