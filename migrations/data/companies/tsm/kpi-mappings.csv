@@ -44,3 +44,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 1900490,19,iot_revenue_share,iot,revenue by platform,deck,,,,,,,,"The decks' 'Revenue by Platform' pie chart (8% in 2Q20), quarter and year",
 1900491,19,automotive_revenue_share,automotive,revenue by platform,deck,,,,,,,,"The decks' 'Revenue by Platform' pie chart (4% in 2Q20), quarter and year",
 1900492,19,dce_revenue_share,dce,revenue by platform,deck,,,,,,,,"The decks' 'Revenue by Platform' pie chart (5% in 2Q20), quarter and year",
+1900493,19,employees,total,,employees,,,1,,,,,"The 20-F Item 6.D headcount tables (by category and by location), whose Total rows print the same year-end count; 2000-2025 (issue 514)",
