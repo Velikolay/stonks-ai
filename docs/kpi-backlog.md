@@ -1,0 +1,392 @@
+# KPI backlog after the December 2026 work
+
+Every decision from the three leftovers lists of 2026-12-20 is answered here,
+and the work it leaves is listed by the skill that does it. A session picks
+up a section of the queue without the conversation that wrote it.
+
+The three lists themselves are in git, unchanged, at commit `b742e5f`:
+
+- `docs/kpi-leftovers-2026-12-20-12-companies.md` (AAPL, NVDA, AMD, V, MA,
+  MCO, COST, PLTR, SOFI, ASML, TSM, SPGI; PRs #105 and #106);
+- `docs/kpi-leftovers-2026-12-20-wmt-tsm-uber-msft.md` (PRs #90 to #102);
+- `docs/kpi-leftovers-2026-12-tsla-meta-googl-avgo-amzn.md` (PRs #100 to
+  #104).
+
+Each code below (`12co D5`, `wmt D4`, `tsla A7`) names the list and the item
+in it, where its evidence, issue numbers and costs are. Read the item there
+before acting on it, and re-check it against today's tables: other sessions
+work on the same companies.
+
+## 1. State on 2026-12-21
+
+- Main at `3f4878f`, `PARSER_VERSION` 44, and every company extracted at 44.
+  The warning in the Tesla/Meta list (`tsla D1`) that the database mixes
+  parser versions 36 to 38 is out of date.
+- Review backup taken before this session: `backups/review-20261221-114104.dump`.
+- Open issues: 140, after the closures in section 2.
+- Worktrees and merged branches are removed. Six unmerged branches remain:
+  `feature/document-sources-and-pilot-tuning`,
+  `feature/kpi-review-proposals`, `feature/kpi-review-segments-splits`,
+  `fix/half-years-beside-calculated-quarters`,
+  `fix/segment-profit-cost-review` and `split-concept-normalization`.
+
+## 2. Done on 2026-12-21
+
+| Item | What |
+| --- | --- |
+| Issues 341, 294, 299, 301, 50 | Resolved after checking today's tables: Mastercard employees 2002-2025; Meta FY2013-14 employees (the quarters before Q2 2015 were never printed); Amazon International and AWS growth, 97 and 51 quarters; Amazon RPO, Q1 2018 to Q3 2026; Tesla deliveries and production, Q4 2012 to Q3 2026 |
+| Issue 234 | Left open: Tesla's operational counts are filled from the deck text, but locations stop at Q3 2020, solar at Q4 2023 and the mobile service fleet at Q3 2025, besides the 2021-2023 holes (`tsla A6`) |
+| Issue 514 | TSMC employees, mapping 1900493: the 20-F Item 6.D Total row, 2000-2025 |
+| Issue 513 | Microsoft FY2026 employees, manual fact 400006: 223,000, as its 10-K prints. The 228,000 in the 12-company list was wrong |
+| Issues 516-523 | Dismissed as explained: Amazon's two FCF-less TTM measures ended at Q4 2024 (`tsla A24 b`); Microsoft's Devices and Consumer yearly growth; and `17`'s quarters that miss the year for Microsoft's FY2003 segments and FY2004 Server and Tools, Uber's 2020 revenue and Netflix's 2007 and 2008 (`wmt 2.4`). The `17` ones carry their fiscal year, so `19` keeps checking the series |
+| Prose fact 191 | Rejected, `another kpi`: Microsoft's FY2004 Q3 operating expenses of $7.9 billion include cost of revenue |
+| Tesla "days of sales" (`tsla A4`) | Settled from the documents: the Q1 2020 letter, the first to say "days of supply", reprints 2019's quarters at the figures printed as "days of sales" (30, 18, 17, 11). It is one measure renamed |
+
+## 3. Decisions
+
+The owner accepted every recommendation (★) of the three lists on
+2026-12-21, except where this section says otherwise. The table records
+what each one decides, so a session need not reopen the lists to know the
+answer.
+
+### 3.1 The answers that differ from a ★ or had none
+
+| Code | Decision |
+| --- | --- |
+| `12co D3` | **C now, A later.** Derive no per-share quarter or year whose components straddle a stock split: Visa FY2015 dividends go empty instead of 1.20. The published split frame (A) is approved as the follow-up, through `refresh/published.py` |
+| `12co COST-3` | **A.** Costco's specials go in the quarter declared: manual facts 10.70 (FY2021 Q1) and 16.02 (FY2024), matching FY2013 Q2's 7.275 |
+| `wmt D6` | **Add `retail_square_feet`.** A Walmart stock KPI by segment, from the tables (864 cells, FY2011-FY2027) |
+| `tsla A4` | **a**, from the documents (section 2): widen mapping 500279 to read "days of sales" |
+| `tsla A10` | **c.** Meta's figures excluding one-time charges stay out, as Alphabet's excluding the EC fine (`tsla A14 c`); an ignore mapping each, so `19` stops listing them |
+| `tsla A20` | **a.** Amazon's 2015-2016 cash flow statements were filed net of incentives, and the gross line is filed only from the FY2017 10-K, so c would put two years on a reprint. Keep capex as printed, with the basis in the description |
+| `wmt D15` | **Narrowed runs now, whole-company runs later.** Approved: R2 to R6 and R8 to R10 (about $0.35), and `tsla A6` if its estimate is under $0.20. R1 (Uber, Netflix, Palantir and Tesla, whole company) waits for the extractor rounds of section 4.5 and `wmt D13`, so their facts are proposed and reviewed once. R7 waits for the forward-looking rule; R11 to R13 wait for `wmt D13` |
+| `12co MSFT-1` | Done (section 2) |
+| `12co TSLA-1` | Done before: issue 509 dismissed |
+
+### 3.2 Accepted as recommended
+
+Cross-cutting, from the 12-company list:
+
+- **D1 B:** MD&A becomes a default `kpi-propose` type once the period-span
+  fix (4.5) is measured.
+- **D2 A:** keep the PDF supplement parser.
+- **D4 A:** read TSMC's IR site through the Wayback reader; ASML stays off.
+- **D5 B:** where two prints agree within the coarser one's rounding, the
+  finer one wins, whatever its rank or date.
+- **D6 A:** a document of the period beats a later reprint, whatever its
+  rank: ASML Q1 2003 backlog 870, and TSMC FY2013 back to its own
+  documents' figures.
+- **D7:**
+  - a: a 10-K's or 20-F's year-end headcount beats an earlier print;
+  - b: `_before_xbrl` accepts a report date within 7 days of a year end;
+  - c: the `employees` type stays read for the employees KPI alone;
+  - d: reject a floor wherever the year has an exact count, for every
+    company.
+- **D8 A:** keep a flow's nine months as a year-to-date fact (a measured
+  round).
+- **D9:**
+  - a, b, d: yes;
+  - c: measure "Y/Y" and "YoY" on NVIDIA, Meta and TSMC first;
+  - e: review which companies' "As Adjusted" columns are a non-GAAP basis
+    and which a restatement, then bring the rule back for a decision.
+- **D10 A**, **D11 a-h A**, **D12 A**, **D13 A**. Each global row is
+  measured, and its golden documents are labelled first where it changes
+  prompts.
+
+Per company, from the 12-company list. Each is option A, except SPGI-2 B:
+an extractor fix, measured, with a manual fact if it fails.
+
+- **AAPL:** retail store count KPI; keep capex as cash purchases.
+- **NVDA:** keep DSO as a stock; keep growth by market platform; capex is
+  PP&E plus intangibles.
+- **AMD:**
+  - 2009 on the consolidated basis;
+  - capital additions as capex for 2002-2007;
+  - Graphics as its own member, a statements fix and then a re-ask;
+  - 2006 growth excluding Memory as organic growth.
+- **V:** a quarter with no special items has no non-GAAP figure.
+- **MA:**
+  - company `non_gaap_*` growth keys;
+  - a key for GDV growth in US dollars;
+  - payment network growth deferred until a table prints it;
+  - keep the member names, and keep `mastercard_cards` beside `cards`.
+- **SPGI:** ETF AUM as printed.
+- **MCO:**
+  - keep `ma_recurring_revenue_share` as a company row;
+  - add MIS and MA lines of business, then a re-ask;
+  - KMV as its own member;
+  - MIS before 2008 as reported, with a break;
+  - `recurring_revenue_growth` by line.
+- **COST:**
+  - warehouses by country as Geographical members;
+  - ingest the FY2009 Q4 release;
+  - add warehouse openings, membership fee growth and net sales growth;
+  - U.S. & Canada renewal rate as a member;
+  - no monthly sales releases;
+  - keep `gross_margin` on net sales, and say so in the description.
+- **PLTR:**
+  - keep `free_cash_flow_margin`;
+  - no billings;
+  - a US commercial customer growth KPI;
+  - no CEO letters.
+- **SOFI:** add `lending_revenue_per_product` and the Tier 1 leverage and
+  total capital ratios; skip the fee-based split.
+- **ASML:** "excluding EUV" twin keys; capex from the deck, from Q2 2025.
+- **TSM:**
+  - `wafer_shipments_8inch`, the same as `wmt D1 A`;
+  - one `revenue_share` KPI on a Platform axis, keeping Others;
+  - no technology shares for now.
+- **GOOGL:** employees from the release sentences; Other Bets as a segment.
+
+Walmart, TSMC, Uber and Microsoft list:
+
+- **D1 A:** the same as TSM-1.
+- **D2 A:** TSMC revenue share by geography only.
+- **D3 A:** no R&D KPI for now.
+- **D4 A:** `segment_operating_margin_net_sales`, from FY2011.
+- **D5 A:** no Walmart capex by segment.
+- **D7 A:** "Total U.S." comparable sales as a member, in no breakdown.
+- **D8 A:** dismiss the net sales and membership growth leads.
+- **D9 A:** fix the `comparable_sales_growth_with_fuel` description in the
+  next Walmart run.
+- **D10 A:** Uber's 2026 segment operating income stays on
+  `non_gaap_operating_income`.
+- **D11 A** and **D12 A:** no Uber segment margin, and no non-GAAP take
+  rate.
+- **D13 A:** the model is shown a segment only for documents of the years
+  it reported. This comes before the Microsoft and Alphabet runs.
+- **D14 A:** leave the palette at eight.
+
+Tesla, Meta, Alphabet, Broadcom and Amazon list:
+
+- **Tesla:**
+  - A1 b: `non_gaap_net_income_ex_sbc_and_lease` and its EPS twin to Q2
+    2016;
+  - A2 a: the 28% guidance moves to the margin excluding stock-based
+    compensation;
+  - A3 a: automotive margin as printed, with its break;
+  - A5 a: `fsd_subscriptions`;
+  - A6 a, then b.
+- **Meta:**
+  - A7 a: DAU and MAU years are Q4's;
+  - A8 a: a headline capex key beside `capital_expenditures`;
+  - A9 a: buybacks as cash paid;
+  - A11 b: ads-delivered and impressions growth split at 2019;
+  - A12 b: no mobile KPIs;
+  - A13 a: Reality Labs operating income guidance.
+- **Alphabet:**
+  - A14 c: an ignore mapping;
+  - A15 a: `NetIncomeLoss`;
+  - A16 a: "Google other (2015-2019)" as a member.
+- **Broadcom:** A17 a: non-GAAP revenue only where it differs; A18 a: growth
+  excluding VMware as organic growth, in a Broadcom row.
+- **Amazon:**
+  - A19 a: operating expenses as printed;
+  - A21 a: product groups as revenue members, after A23;
+  - A22 d: no further retail KPIs;
+  - A23 a: the segments move to Business Segment;
+  - A24 b: done;
+  - A25 a: the MD&A guidance repeats stay accepted, deduplicated in code
+    (C6);
+  - A26 c: no OpenAI or Anthropic commitments.
+- **Global:**
+  - A27: yes to `advertising_revenue`, cash and marketable securities, and
+    free cash flow margin; no to operating income growth excluding FX and
+    to `non_gaap_gross_profit`;
+  - A28 a: narrow global mapping 3 to leave out non-GAAP rows.
+
+## 4. Work queue
+
+Order: 4.1 first (no model spend, no code), then 4.2 to 4.4 with one
+re-extract and a full refresh at the end of the parser work, then 4.5, and
+the model runs of 4.7 as each one's blocker clears. Ask before any model
+batch of $0.20 or more, and refresh without `STAGES=` after any statement
+change.
+
+### 4.1 Mappings, definitions and manual facts (`fix-kpis`)
+
+These are cheap and touch one company each. Where an item adds a segment
+member or changes a definition's words, a re-ask follows (4.7).
+
+- **AAPL:** retail store count KPI.
+- **NVDA:** capex as PP&E plus intangibles.
+- **AMD:** capital additions as capex, 2002-2007; 2006 growth as organic.
+- **MA:** adjusted growth keys; GDV growth in US dollars.
+- **MCO:** KMV as its own member; MIS 2007 operating income from the
+  reorganization table; `recurring_revenue_growth` by line; the new lines of
+  business, which need a re-ask.
+- **COST:**
+  - warehouses by country, from cells already stored;
+  - manual facts for the specials (`12co COST-3`, issue 412);
+  - warehouse openings, membership fee growth and net sales growth;
+  - the U.S. & Canada renewal rate member;
+  - the `gross_margin` description;
+  - ingest the FY2009 Q4 release.
+- **PLTR:** US commercial customer count growth.
+- **SOFI:** lending revenue per product, GAAP and adjusted (issue 374);
+  Tier 1 leverage and total capital ratios.
+- **ASML:** "excluding EUV" bookings and backlog (issue 72); capex from Q2
+  2025.
+- **TSM:**
+  - `wafer_shipments_8inch` (issue 182);
+  - the six `*_revenue_share` KPIs folded into `revenue_share` on Platform;
+  - revenue share by geography (`wmt D2`).
+- **GOOGL:**
+  - employees from the release sentences;
+  - "Google other (2015-2019)";
+  - an ignore mapping for the EC fine rows;
+  - the Q3 2013 non-GAAP margin read from a GAAP column, a global mapping:
+    refresh every company after;
+  - Q4 2025 Cloud backlog as a manual fact (`tsla D5`).
+- **WMT:**
+  - `retail_square_feet`;
+  - `segment_operating_margin_net_sales`;
+  - "Total U.S." comparable sales;
+  - dismiss the net sales growth leads;
+  - ticket and traffic for Q1 FY2016;
+  - eCommerce growth FY2018-FY2023, each missing quarter checked.
+- **TSLA:**
+  - `non_gaap_*_ex_sbc_and_lease` for 2013 to Q2 2016;
+  - move the February 2014 guidance;
+  - widen mapping 500279;
+  - `fsd_subscriptions`.
+- **META:**
+  - headline capex key;
+  - split `ad_impressions_growth` at 2019;
+  - Reality Labs outlook as segment guidance;
+  - an ignore mapping for the one-time rows.
+- **AVGO:** organic growth excluding acquisitions, in a Broadcom row.
+- **AMZN:** product groups as revenue members, after A23; capex
+  description for 2016-2017.
+- **NFLX:** the 2009-2012 10-Q segment revenue tables (`wmt 2.3`).
+- **MSFT:**
+  - a mapping for "Total D&C revenue", so manual fact 400002 can go;
+  - check the unchecked series listed in `wmt 2.3`.
+- **SoFi and S&P Global:** the growth leads `19` lists (`wmt 2.3`).
+- **Apple:** Q4 2018 "Cash dividends declared per share" (`tsla D6`).
+- **Uber:** the new unmapped label in `17` (`tsla D6`).
+- **Global rows (`12co D11`, `tsla A27`, `tsla A28`):** label the golden
+  documents first for any row that changes prompts (`improve-kpi-extraction`),
+  then load `COMPANY_IDS=0` and refresh every company.
+
+### 4.2 Parser and document code (`debug-pipeline-code`)
+
+Check each change against every company's stored documents, raise
+`PARSER_VERSION`, and do one `make documents-extract` and a full
+`make refresh` when the batch is merged.
+
+- **Change columns:** `12co D9a`, `D9b` and `D9d`; measure `D9c` first;
+  `tsla B6` (Meta segment growth, Alphabet regional and 10-Q overview,
+  Amazon bare years, Broadcom).
+- **Measure columns under a dated title** (`12co D10`, issue 342).
+- **EUR and other ISO units in company facts** (`12co D11a`).
+- **A lone dash is zero** in a statement table (`tsla B3`, issue 300).
+- **Outlook ranges "A +/- B"** (`tsla B4`).
+- **An earnings exhibit under an 8-K without Item 2.02** (`tsla B5`).
+- **A pre-XBRL 10-K within 7 days of a year end** (`12co D7b`, issues 510 and
+  511), then `make documents-ingest SOURCES=mdna` for NVIDIA and Walmart.
+- **Smaller cases:**
+  - `12co 3.2`: Costco's MD&A scale (issue 432), Mastercard's Q1 10-Q grid,
+    AMD Q1 2024, ASML's image supplements, S&P Global's FY2004 Item 1
+    (issue 512);
+  - `wmt 2.1`: the TSMC and Uber header cases (issue 226);
+  - `tsla B9` and `tsla B10`.
+- **Measured first:**
+  - Palantir's PDF decks (glyph spacing and figure tiles, 37 manual rows);
+  - the Visa tax-rate preface basis (17 manual rows).
+
+### 4.3 KPI stage code (`fix-kpis`; prove each change with `make refresh-snapshot`/`refresh-compare`)
+
+- **No per-share derivation across a split** (`12co D3 C`): the frame of
+  split dates comes later. Until it does, the stage can only see a split
+  where a quarter derives at zero or below. So find out first whether the
+  `stock-split-overrides` pins and the per-share prints themselves give
+  enough to detect one, without a statement read.
+- **The finer print wins within rounding** (`12co D5 B`).
+- **A period's own document beats a later reprint** (`12co D6 A`).
+- **A 10-K's headcount wins** (`12co D7a`).
+- **No floors beside an exact count** (`12co D7d`).
+- **One guidance issue per KPI, cut, period and range** issued within a few
+  days, keeping the EDGAR copy (`tsla C6`, `A25`).
+
+### 4.4 Diagnostics and statements
+
+- **`17`:**
+  - allow a print's own rounding (`tsla B1`, the cheapest item with the
+    largest effect);
+  - read dismissed `gap` issues as `19` does (`tsla B2`);
+  - count IR documents of release types (`12co D12`, `tsla B10`).
+- **`19`:** the false positives in `tsla B10`; the 41 splits that stop
+  (`tsla D4`).
+- **Statements (`fix-segments`, `fix-statements`):**
+  - AMD Graphics 2010-2014 (`12co AMD-3`);
+  - Amazon's segments onto Business Segment (`tsla A23`);
+  - Q4 2016 net income at Meta and Tesla (`tsla B8`);
+  - Microsoft's fiscal 2008 segment years ranked as filed from a later
+    10-K (`wmt 2.1`);
+  - TSMC's operating cash flow concept override (`wmt 2.2`);
+  - Alphabet's Other Bets as a segment (`12co GOOGL-2`).
+
+  Each is a full refresh with `make chart-audit`, and a re-ask where
+  segments change.
+
+### 4.5 Extractor rounds (`improve-kpi-extraction`, measured on the golden set)
+
+In this order, since later items and the whole-company runs depend on the
+first:
+
+1. **Period span** (`12co 3.1` first row, `12co D8`): six- and nine-month
+   figures filed as the quarter, and keeping a flow's nine months as a
+   year-to-date fact. This unblocks `12co D1`, MD&A as a default type.
+2. **Segments by year in the prompt** (`wmt D13`). This unblocks R1, R11 to
+   R13 and Alphabet's issue 26.
+3. **The other error classes in `12co 3.1`:** segment or line filed as the
+   company's, another basis, a heading after its bullets, floors and
+   cumulative totals, result against guidance, sequential growth, scale and
+   ranges (including Microsoft's 223), another KPI. Also SPGI-2 (issue 424).
+4. **The `tsla C` items:**
+   - C1: the verifier's "part";
+   - C2: "0%" grounding;
+   - C3: Tesla 2013-2015 models;
+   - C4: a release beats a same-day transcript;
+   - C5: a non-GAAP heading sets the basis.
+5. **The forward-looking rule** (`wmt 2.1`): year results in prose where a
+   table prints the quarter. This unblocks R7.
+6. **Token cut-off** on long candidate lists (issue 87).
+7. **Golden labels and the test split:** label Meta's and Amazon's new keys
+   (`tsla C8`), then score the test split (`tsla C7`, a model run).
+
+### 4.6 Data hygiene
+
+- **Issue 234's remainder:** the 2021-2023 holes go to `tsla A6`. Check the
+  later stops (locations from Q3 2020, solar from Q4 2023, mobile fleet from
+  Q3 2025) against the decks.
+- **Gaps the agents found the documents do not fill** (`12co 3.3`): NVIDIA,
+  Palantir, Mastercard, ASML and TSMC. Dismiss each as a series-level `gap`
+  issue only after naming the documents checked.
+- **The 83 issues filed before December 19** (`12co 4`): re-read each with
+  `make diagnose FILES=00`, and close the ones today's tables fix.
+- **Employees documents stored before the `cut()` fix:** re-download with
+  `--override` (`SOURCES=mdna`).
+- **The 108 manual rows that remain** and the 8 of the Tesla/Meta review:
+  delete each one the pipeline reproduces, using
+  `scripts/manual_facts_audit.py --offline`.
+
+### 4.7 Model runs (`review-kpi-proposals`; each run's facts reviewed after)
+
+| Run | Status |
+| --- | --- |
+| `wmt` R2-R6, R8-R10 | Approved 2026-12-21, about $0.35 |
+| `tsla A6`: Tesla's 2021-2023 operational counts from the MD&A | Approved if estimated under $0.20, else ask |
+| `wmt` R1: Uber, Netflix, Palantir and Tesla, whole company | After 4.5 items 1 and 2; ask then ($0.60-0.90) |
+| `wmt` R7: TSMC's full-year figures | After 4.5 item 5 |
+| `wmt` R11-R13: Microsoft | After 4.5 item 2 |
+| Re-asks after new segments or lines: MCO lines of business, AMD Graphics, Amazon's segments, Alphabet's Other Bets, Google employees members | After their 4.1 or 4.4 item; estimate and ask at $0.20 or more |
+
+### 4.8 Skills (`update-pipeline-skills`)
+
+- Add `12co D13` to `fix-kpis`'s "Proposed rows and manual facts": a run that
+  would write more than about 10 manual rows by pattern files an issue for a
+  general fix instead.
+- Add casebook entries `12co 3.4` and `tsla D7`, where the merged "Docs:"
+  commits did not already.
