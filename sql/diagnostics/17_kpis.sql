@@ -5,11 +5,14 @@
 
 \echo '--- KPI quarters with no stored earnings release ---'
 -- Every fiscal quarter a 10-Q or 10-K closes from the first stored release on,
--- where no EDGAR release was filed within 100 days after its period end.
+-- where no EDGAR release was filed within 100 days after its period end. An
+-- IR document read from sec.gov is an EDGAR filing too (Tesla's Q3 2011
+-- letter).
 WITH first_release AS (
     SELECT company_id, MIN(published_date) AS first_published
     FROM docs.source_documents
-    WHERE source = 'edgar' AND document_type IN ('release', 'letter')
+    WHERE (source = 'edgar' OR url LIKE 'https://www.sec.gov/%')
+      AND document_type IN ('release', 'letter')
     GROUP BY company_id
 )
 SELECT
@@ -27,7 +30,7 @@ WHERE f.form_type IN ('10-K', '10-Q', '20-F')
       SELECT 1
       FROM docs.source_documents d
       WHERE d.company_id = f.company_id
-        AND d.source = 'edgar'
+        AND (d.source = 'edgar' OR d.url LIKE 'https://www.sec.gov/%')
         AND d.document_type IN ('release', 'letter')
         AND d.published_date > f.fiscal_period_end
         AND d.published_date <= f.fiscal_period_end + INTERVAL '100 days'
