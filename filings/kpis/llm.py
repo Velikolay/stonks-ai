@@ -295,6 +295,13 @@ _FORWARD = re.compile(
     r"plan to|intend|going to|\bwill\b|\bshould\b",
     re.I,
 )
+#: Words of a sentence that states a year: "for the full year", "fiscal
+#: 2025", "in 2013", "for the year ended".
+_A_YEAR = re.compile(
+    r"\b(?:full[- ]year|for the (?:full )?year|year ended|fiscal (?:year )?"
+    r"(?:19|20)\d\d|(?:for|in|during|of) (?:fiscal )?(?:19|20)\d\d\b|annual)",
+    re.I,
+)
 #: A sentence that carries on the one before: "We expect COGS of $29.6 to
 #: $29.8 billion. And operating expense of $16.8 to $16.9 billion ...".
 _CARRIES_ON = re.compile(r"^(?:and|also|plus)\b", re.I)
@@ -994,6 +1001,7 @@ def snippets(
     kpis: Sequence[KpiSpec],
     forward_only: frozenset[str] = frozenset(),
     segments: Sequence["Segment"] = (),
+    open_years: frozenset[str] = frozenset(),
 ) -> list[Snippet]:
     """The sentences of ``text`` that could state a figure for one of the KPIs.
 
@@ -1008,6 +1016,9 @@ def snippets(
     nothing else. A sentence that names one of the company's ``segments``,
     or sits under a heading that does, stays a candidate for such a KPI:
     the table prints the company's figure, and prose can add a segment's.
+    A KPI in ``open_years`` is one whose fourth quarter a table prints and
+    whose year none does: a sentence that names a year stays a candidate
+    for it ("For the full year of 2013, EPS was NT$7.26").
     """
     out: list[Snippet] = []
     seen: set[str] = set()
@@ -1076,7 +1087,12 @@ def snippets(
                 spec.kpi
                 for spec in kpis
                 if names_kpi(spec, body, section, currency, before)
-                and (ahead or of_segment or spec.kpi not in forward_only)
+                and (
+                    ahead
+                    or of_segment
+                    or spec.kpi not in forward_only
+                    or (spec.kpi in open_years and bool(_A_YEAR.search(body)))
+                )
             )
             if not named:
                 continue
@@ -1894,6 +1910,8 @@ def _write_answer(path: Path, answer: dict[str, Any]) -> None:
 
 #: A request that failed; ``None`` is an answer a server may give.
 _FAILED = object()
+#: A request whose answer ran past the tokens an answer may write.
+_CUT_OFF = object()
 
 
 def propose(
@@ -1907,6 +1925,7 @@ def propose(
     forward_only: frozenset[str] = frozenset(),
     prior: str = "",
     segments: Sequence[Segment] = (),
+    open_years: frozenset[str] = frozenset(),
 ) -> Iterable[Proposal]:
     """Every proposal the model makes over a document's candidate sentences.
 
@@ -1917,7 +1936,7 @@ def propose(
     counts = stats if stats is not None else {}
     for key in ("sentences", "requests", "unusable", "failed"):
         counts.setdefault(key, 0)
-    found = snippets(text, kpis, forward_only, segments)
+    found = snippets(text, kpis, forward_only, segments, open_years)
     counts["sentences"] += len(found)
     names = {k.kpi for k in kpis}
     size = batch_size()
@@ -1952,7 +1971,8 @@ def propose(
                 len(item[0]),
                 item[0][0].text[:80] if item[0] else "",
             )
-            return _FAILED
+            cut = isinstance(e, ModelError) and str(e).startswith("answer cut off")
+            return _CUT_OFF if cut else _FAILED
 
     with ThreadPoolExecutor(max_workers=workers) as pool:
         # The answers come back in sentence order whatever order they
@@ -1961,7 +1981,7 @@ def propose(
         # A request that fails again costs its sentences, not the document;
         # failures are not cached, so a re-run tries again.
         answers = [
-            answer_of(item) if answer is _FAILED else answer
+            answer_of(item) if answer in (_FAILED, _CUT_OFF) else answer
             for item, answer in zip(asked, answers)
         ]
         # No fact in a batch this long is more often a model that stopped
@@ -1975,9 +1995,16 @@ def propose(
                 request(batch[(len(batch) + 1) // 2 :]),
             ]
             for i, ((batch, _, _), answer) in enumerate(zip(asked, answers))
-            if answer is not _FAILED
-            and len(batch) >= SPLIT_EMPTY
-            and not (isinstance(answer, dict) and answer.get("facts"))
+            if (
+                answer is not _FAILED
+                and answer is not _CUT_OFF
+                and len(batch) >= SPLIT_EMPTY
+                and not (isinstance(answer, dict) and answer.get("facts"))
+            )
+            # An answer cut off twice has too many facts for one answer: a
+            # long candidate list (S&P Global's, issue 87; a 2017 Moody's
+            # outlook table at 4,000 tokens). Each half writes half of them.
+            or (answer is _CUT_OFF and len(batch) >= 2)
         }
         flat = [half for pair in halves.values() for half in pair]
         counts["requests"] += len(flat)
@@ -1988,7 +2015,7 @@ def propose(
         else:
             parts = [(batch, answer)]
         for part, part_answer in parts:
-            if part_answer is _FAILED:
+            if part_answer is _FAILED or part_answer is _CUT_OFF:
                 counts["failed"] += 1
                 logger.warning("Request skipped: %d sentences", len(part))
                 continue

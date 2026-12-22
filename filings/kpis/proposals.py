@@ -98,6 +98,18 @@ def on_year(proposal: llm.Proposal) -> llm.Proposal:
 
 #: Why a result a table already prints is dropped.
 TABLE_PRINTS = "a table prints this result"
+
+
+def _open_year(proposal: llm.Proposal, years: Collection[tuple[str, int]]) -> bool:
+    """Whether the proposal is a year :func:`open_years` leaves to prose."""
+    return (
+        proposal.fiscal_quarter is None
+        and not proposal.fiscal_half
+        and not proposal.months
+        and (proposal.kpi, proposal.fiscal_year) in years
+    )
+
+
 #: How :func:`filings.kpis.clauses.part_of_kpi` opens its reasons.
 PART = "a part of the KPI"
 
@@ -186,6 +198,33 @@ def covered_kpis(
         return frozenset()
     return frozenset(
         kpi for kpi, year, quarter in table_results if (year, quarter) == reported[:2]
+    )
+
+
+def open_years(
+    calendar: Optional[FiscalCalendar],
+    published: date,
+    covered: Collection[str],
+    printed: Collection[tuple[str, int, Optional[int]]],
+    specs: Sequence[llm.KpiSpec],
+) -> frozenset[tuple[str, int]]:
+    """(KPI, fiscal year) for the years a fourth quarter's document states
+    in prose where its tables print the quarter only.
+
+    A table that prints the KPI's fourth quarter shows the model nothing
+    but the KPI's forward-looking sentences, and TSMC's fourth-quarter
+    releases state the year's EPS and margins in prose alone (`wmt 2.1`).
+    A balance's fourth quarter is its year, so a stock has none.
+    """
+    reported = reported_period(calendar, published)
+    if reported is None or reported[1] != 4:
+        return frozenset()
+    year = reported[0]
+    stocks = {spec.kpi for spec in specs if spec.aggregation == "stock"}
+    return frozenset(
+        (kpi, year)
+        for kpi in covered
+        if kpi not in stocks and (kpi, year, None) not in printed
     )
 
 
@@ -981,6 +1020,7 @@ def candidates(
     if segments_of_year is not None:
         segments = segments_of_year(reported[0] if reported else published.year)
     covered = covered_kpis(calendar, published, table_results)
+    years = open_years(calendar, published, covered, printed, specs)
     document_period = (
         f"fiscal {reported[0]} Q{reported[1]}, the quarter ended "
         f"{reported[2]:%B %-d, %Y}"
@@ -1012,6 +1052,7 @@ def candidates(
         covered,
         prior,
         segments,
+        frozenset(kpi for kpi, _ in years),
     )
     printed_as = printed_names(full_text, aliases)
     names = " ".join([company, *aliases, *printed_as])
@@ -1074,7 +1115,7 @@ def candidates(
             # The tables' keys are the company's figures, not a segment's.
             and not own.member
             and (
-                (p.kind == "actual" and p.kpi in covered)
+                (p.kind == "actual" and p.kpi in covered and not _open_year(p, years))
                 or printed_by_table(own, printed, forecast, spec.aggregation == "stock")
             )
         ):

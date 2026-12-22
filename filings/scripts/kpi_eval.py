@@ -101,6 +101,7 @@ from filings.kpis.proposals import (
     annual_report,
     candidates,
     covered_kpis,
+    open_years,
     reported_period,
     same_slots,
 )
@@ -444,6 +445,7 @@ def _excluded(
     covered: frozenset[str],
     printed: Collection[tuple],
     forecast: Collection[tuple],
+    years: Collection[tuple[str, int]] = frozenset(),
 ) -> bool:
     """A golden fact production never keeps: a table's result or guidance.
     A segment's fact is never one: the tables' keys are the company's.
@@ -456,7 +458,11 @@ def _excluded(
     key = golden_key(fact)
     keys = same_slots(key, bool(fact.get("stock"))) if key else ()
     if fact["kind"] == "actual":
-        return fact["kpi"] in covered or any(k in printed for k in keys)
+        # A year a fourth quarter's tables leave to prose (open_years).
+        left = (
+            fact["period"] == "FY" and (fact["kpi"], int(fact["fiscal_year"])) in years
+        )
+        return (fact["kpi"] in covered and not left) or any(k in printed for k in keys)
     return fact["kind"] == "guidance" and any(k in forecast for k in keys)
 
 
@@ -589,7 +595,10 @@ async def run(args: argparse.Namespace) -> int:
         # A result a table prints is the table's: production never asks
         # for it, or drops it before the verifier. So is guidance the
         # document's own forecast column prints.
-        facts = [f for f in flagged if not _excluded(f, covered, printed, forecast)]
+        years = open_years(company.calendar, item.published, covered, printed, specs)
+        facts = [
+            f for f in flagged if not _excluded(f, covered, printed, forecast, years)
+        ]
         before_scoring = kept
         kept, unscored = scorable(kept, flagged)
         stats["segment facts unscored"] = (
@@ -624,6 +633,7 @@ async def run(args: argparse.Namespace) -> int:
                 company.known_segments.of_year(
                     reported[0] if reported else item.published.year
                 ),
+                frozenset(kpi for kpi, _ in years),
             )
             if missed
             else []

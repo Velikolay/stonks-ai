@@ -2900,6 +2900,32 @@ def counts_additions(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]
     )
 
 
+#: A rate the year closed on: "exiting the year with 12% revenue growth",
+#: "exited 2025 at", "we exit the year growing".
+_EXIT = re.compile(
+    r"\bexit(?:s|ed|ing)?\s+(?:the\s+|fiscal\s+)?(?:year|(?:19|20)\d\d)\b", re.I
+)
+
+
+def exit_rate(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a year's result is the rate the year exited on, or None.
+
+    "Accelerated our growth, exiting the year with 12% revenue growth, up
+    from 6% in 2022" (Netflix's Q4 2023 letter) is the fourth quarter's
+    growth: 2023's was 7%. The figure's own clause must say so.
+    """
+    if proposal.kind != "actual" or proposal.fiscal_quarter is not None:
+        return None
+    if proposal.fiscal_half or proposal.months:
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    clause = _comma_clause(proposal.quote, at)
+    found = _EXIT.search(clause)
+    return f'the rate the year exited on: "{found.group()}"' if found else None
+
+
 #: An outlook a document recalls, in the past tense: "Our outlook for GAAP
 #: and non-GAAP tax rates ... were both between".
 _RECALLED_OUTLOOK = re.compile(
@@ -2965,6 +2991,7 @@ def problem(
         or range_in_words(proposal, spec)
         or cumulative_total(proposal, spec)
         or counts_additions(proposal, spec)
+        or exit_rate(proposal, spec)
         or growth_basis(proposal, spec, where)
         or pro_forma_growth(proposal, spec)
         or not_a_period(proposal, spec)

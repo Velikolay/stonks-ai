@@ -248,6 +248,29 @@ def test_a_long_batch_with_no_fact_is_asked_again_in_halves():
     assert list(llm.propose(lambda p, s: {"facts": []}, *args[:4], short)) == []
 
 
+def test_an_answer_cut_off_twice_is_asked_again_in_halves():
+    # Issue 87: a long candidate list writes more facts than one answer may.
+    text = "\n".join(
+        f"Revenue for the {word} quarter was ${n}.0 billion."
+        for n, word in enumerate(("first", "second"), start=1)
+    )
+    calls = []
+
+    def runs_long(prompt, schema):
+        calls.append(prompt)
+        shown = prompt.split("Sentences:")[-1]
+        if "[2] candidates" in shown:
+            raise llm.ModelError("answer cut off at 4000 tokens")
+        number = 1 if 'sentence: "Revenue for the first' in shown else 2
+        return {"facts": [_fact(n=1, amount=[number], scale="billions")]}
+
+    stats = {}
+    args = ("Meta", [REVENUE], "Q4 2026", "2027-01-21", text)
+    found = list(llm.propose(runs_long, *args, stats))
+    assert [p.value for p in found] == [1, 2]
+    assert len(calls) == 4 and stats["failed"] == 0
+
+
 def test_the_verifier_has_its_own_model_and_settings_keyed_apart(tmp_path, monkeypatch):
     import hashlib
 

@@ -3303,3 +3303,17 @@ def test_mwh_is_a_thousandth_of_a_gwh():
         candidate = check(fact, storage, quote, date(2027, 4, 25), None)
         assert candidate.dropped is None, candidate.dropped
         assert candidate.value == Decimal("0.846")
+
+
+def test_the_rate_a_year_exited_on_is_no_year_result():
+    growth = llm.KpiSpec(
+        "revenue_growth", "Revenue Growth", "percent", "rate", pattern="revenue"
+    )
+    quote = (
+        "◦Accelerated our growth, exiting the year with 12% revenue growth, up "
+        "from 6% in 2022;"
+    )
+    fact = replace(_fact(quote, "12", scale="units"), fiscal_quarter=None)
+    assert "exited on" in problem(fact, growth, "Acme Inc.")
+    # The quarter's figure stays.
+    assert problem(_fact(quote, "12", scale="units"), growth, "Acme Inc.") is None

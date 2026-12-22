@@ -2899,7 +2899,17 @@ name alone: Netflix's "For 2026, we forecast revenue of $50.7B-$51.7B.
 This represents 12%-14% year over year growth (or 11%-13% F/X neutral
 growth)" (`referred_to` in [llm.py](filings/kpis/llm.py)). Where a table already prints a KPI for the quarter a
 document reports on, only its forward-looking sentences are shown: prose can
-add guidance there and nothing else. A bullet looks ahead when the lead-in
+add guidance there and nothing else. In a fourth quarter's document, a KPI
+whose quarter a table prints and whose year none does keeps the sentences
+that name a year as well ("for the full year", "in 2013"), and its year
+result is not dropped as the table's (`open_years` in
+[proposals.py](filings/kpis/proposals.py), `wmt 2.1`): TSMC's
+fourth-quarter releases state the year's EPS and margins in prose alone.
+A year the document says it "exited" with ("exiting the year with 12%
+revenue growth", Netflix's Q4 2023 letter) is the fourth quarter's rate,
+not the year's (`exit_rate` in [clauses.py](filings/kpis/clauses.py)).
+A request whose answer is cut off at `KPI_LLM_MAX_TOKENS` twice is asked
+again in two halves (issue 87). A bullet looks ahead when the lead-in
 that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of
 $33.0 billion to $34.0 billion"), and so does a line under a short heading
 that ends in outlook, guidance or forecast ("Financial Outlook:"). A
