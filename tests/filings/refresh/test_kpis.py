@@ -153,8 +153,10 @@ def test_a_quarter_before_the_filings_of_a_month_end_year_closes_on_a_month_end(
         date(2015, 3, 31),
         date(2015, 6, 30),
     ]
-    # NVIDIA's 52/53-week year ends mid-month: the same day, months earlier.
-    assert _calendar(NVIDIA_FILINGS).period_end_of(2020, 2) == date(2019, 7, 26)
+    # NVIDIA's 52/53-week year: its 10-Qs end 13, 26 and 39 weeks after the
+    # year end before, so the second quarter is 26 weeks after the estimated
+    # year end (it ended on July 28, 2019; months before gave July 26).
+    assert _calendar(NVIDIA_FILINGS).period_end_of(2020, 2) == date(2019, 7, 27)
 
 
 def test_a_quarter_before_every_filing_is_estimated_from_the_year_ends():
