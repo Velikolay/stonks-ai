@@ -145,6 +145,9 @@ class Proposal:
     new_filing_id: int
     new_filed: date
     evidence: list[Reprint] = field(default_factory=list)
+    #: A share count the same two filings print at one value: no split
+    #: moved it (``detect``).
+    contradicted: bool = False
 
     @property
     def periods(self) -> set[date]:
@@ -154,9 +157,10 @@ class Proposal:
     def is_confirmed(self) -> bool:
         """Both a per-share amount and a share count moved, or one of them
         in two periods: a restatement that happens to land on a ratio moves
-        one figure once."""
+        one figure once. Never where a share count stood still between the
+        same two filings."""
         kinds = {r.later.is_per_share for r in self.evidence}
-        return len(kinds) == 2 or len(self.periods) >= 2
+        return not self.contradicted and (len(kinds) == 2 or len(self.periods) >= 2)
 
     def best_evidence(self) -> Reprint:
         """The reprint to quote: one by the first filing on the new count
@@ -368,8 +372,27 @@ def detect(prints: Iterable[Print]) -> list[Proposal]:
     proposals = []
     for company_id, company_pairs in sorted(by_company.items()):
         splits = [r for r in company_pairs if r.ratio != 1]
+        # A split restates every share count with the per-share amounts, so
+        # a count two filings print alike says they are on one count: a
+        # restatement moved their per-share amounts (Microsoft's April 2004
+        # release, after SFAS 123, reprinted fiscal 2003's nine months at
+        # 0.55 diluted, filed at 0.74, beside basic shares of 10,720 million
+        # either way, which read as a 4-for-3 split).
+        # Only per-share amounts moved, and a count of the same member stood
+        # still: a split of one class leaves the other classes' counts (Visa's
+        # 2015 split of Class A, Alphabet's 2014 Class C), and moves its own.
+        unmoved = {
+            (r.earlier.filing_id, r.later.filing_id, r.later.axis, r.later.member)
+            for r in company_pairs
+            if r.ratio == 1 and not r.later.is_per_share
+        }
         for members in _clusters(splits):
             old, new = _narrowed(members, company_pairs)
+            contradicted = all(r.later.is_per_share for r in members) and any(
+                (r.earlier.filing_id, r.later.filing_id, r.later.axis, r.later.member)
+                in unmoved
+                for r in members
+            )
             proposals.append(
                 Proposal(
                     company_id=company_id,
@@ -379,6 +402,7 @@ def detect(prints: Iterable[Print]) -> list[Proposal]:
                     new_filing_id=new.filing_id,
                     new_filed=new.filed,
                     evidence=members,
+                    contradicted=contradicted,
                 )
             )
     return sorted(

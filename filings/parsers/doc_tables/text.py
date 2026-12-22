@@ -225,6 +225,19 @@ def _over(chunk: _Chunk, columns: list[tuple[int, int]]) -> list[int]:
     return [min(range(len(columns)), key=lambda k: abs(sum(columns[k]) / 2 - middle))]
 
 
+def _ruled(chunk: _Chunk, rule: Optional[_Line]) -> _Chunk:
+    """A header chunk as wide as the rule of dashes right under it, where
+    one dash run holds it: McGraw-Hill's 2004 releases center "Three Months"
+    over a rule across the year columns, its words over the second alone."""
+    if rule is None:
+        return chunk
+    # Each run of dashes alone: "---------- ----------" rules two columns.
+    for run in _WORD.finditer(rule.text):
+        if run.start() <= chunk.start and chunk.end <= run.end():
+            return _Chunk(run.start(), run.end(), chunk.text, chunk.value)
+    return chunk
+
+
 def _place(line: _Line, columns: list[tuple[int, int]]) -> list[str]:
     cells = [""] * len(columns)
     for chunk in line.values:
@@ -309,6 +322,10 @@ def text_grids(data: str | bytes) -> list[Grid]:
         indents: list[int] = []
         above: list[str] = []
         head = [ln for ln in lines[top:first] if not (ln.blank or ln.separator)]
+        below = {
+            id(ln): lines[i + 1] if i + 1 < first and lines[i + 1].separator else None
+            for i, ln in enumerate(lines[top:first], start=top)
+        }
         # Lines above the first that names a period are the title, however
         # they are centered: "Moody's Corporation" over the columns.
         dated = next(
@@ -324,7 +341,7 @@ def text_grids(data: str | bytes) -> list[Grid]:
             # stays a header: "(unaudited)   Three Months   Nine Months".
             words = [c for c in line.chunks if not _SEPARATOR.match(c.text)]
             over = [c for c in words if c.start >= left or line.years_only]
-            spans = [_over(c, columns) for c in over]
+            spans = [_over(_ruled(c, below[id(line)]), columns) for c in over]
             # One chunk across most columns that names several years is a
             # centered title line: "Periods ended September 30, 2004 and
             # 2003". A span over every column names one ("Twelve Months

@@ -161,6 +161,25 @@ def test_one_figure_in_one_period_is_unconfirmed():
     assert not proposal.is_confirmed
 
 
+def test_a_count_two_filings_print_alike_contradicts_a_split_between_them():
+    """Microsoft's April 2004 release restated fiscal 2003 for SFAS 123:
+    EPS fell by about a quarter in two periods, its basic shares did not."""
+    q3, ytd = date(2013, 6, 29), date(2013, 9, 28)
+    prints = [
+        _print(1, "0.40", period_end=q3),
+        _print(4, "0.30", period_end=q3),
+        _print(1, "0.74", period_end=ytd),
+        _print(4, "0.55", period_end=ytd),
+        _print(1, "10720", concept=SHARES, period_end=ytd),
+        _print(4, "10720", concept=SHARES, period_end=ytd),
+    ]
+    (proposal,) = detect(prints)
+    assert proposal.ratio == Fraction(4, 3)
+    assert not proposal.is_confirmed
+    (moved,) = detect(prints[:4])
+    assert moved.is_confirmed
+
+
 # --- Releases and text --------------------------------------------------------
 
 

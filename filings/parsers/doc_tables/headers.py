@@ -46,6 +46,8 @@ _NUMERIC_DATE = re.compile(
     r"|\b(?P<iy>(?:19|20)\d\d)-(?P<im>\d\d)-(?P<id>\d\d)\b"
 )
 _YEAR = re.compile(r"(?<![\d$.,/])((?:19|20)\d\d)(?![\d,%])")
+#: A second year after a date: "March 31, 2004 and 2003".
+_AND_YEAR = re.compile(r"\s+and\s+((?:19|20)\d\d)\b", re.I)
 
 _WORD_MONTHS = {"one": 1, "three": 3, "six": 6, "nine": 9, "twelve": 12}
 _MONTHS_SPAN = re.compile(
@@ -288,7 +290,17 @@ def period_end_of(header: str) -> Optional[date]:
     for match in _MONTH_DAY.finditer(header):
         month = _MONTHS[match.group("month")[:3].lower()]
         day = int(match.group("day"))
-        if match.group("year"):
+        both = _AND_YEAR.match(header, match.end()) if match.group("year") else None
+        if both:
+            # "Periods ended March 31, 2004 and 2003" names the day of two
+            # years: the column's own year, printed after it, says which
+            # (McGraw-Hill's 2004 text releases).
+            named = {int(match.group("year")), int(both.group(1))}
+            own = set(int(y) for y in _YEAR.findall(header[both.end() :])) & named
+            # Alone, the phrase dates its first year, as a title the
+            # document's day is read from.
+            year = own.pop() if len(own) == 1 else int(match.group("year"))
+        elif match.group("year"):
             year = int(match.group("year"))
         else:
             distinct_years = sorted(set(years))
