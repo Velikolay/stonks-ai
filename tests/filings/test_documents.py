@@ -101,6 +101,23 @@ def test_an_old_8k_of_exhibits_or_other_events_is_read_by_its_text():
     assert edgar.reads_like_results("Costco announces quarterly dividend") is None
 
 
+def test_a_release_that_opens_on_the_results_it_announced_reads_like_results():
+    # Amazon's Q4 2002 release names no results in its headline.
+    text = (
+        "AMAZON.COM ANNOUNCES 28% SALES GROWTH FUELED BY LOWER PRICES; FREE "
+        "SUPER SAVER SHIPPING ON ORDERS OVER $25 TO CONTINUE YEAR-ROUND\n"
+        "SEATTLE -- January 23, 2003 -- Amazon.com, Inc. today announced "
+        "financial results for its fourth quarter and fiscal year ended\n"
+        "December 31, 2002."
+    )
+    assert edgar.reads_like_results(text) == "release"
+    notice = (
+        "Amazon.com to Webcast Conference Call. Amazon.com will announce "
+        "financial results for its fourth quarter on January 23, 2003."
+    )
+    assert edgar.reads_like_results(notice) is None
+
+
 def test_letters_and_decks_in_exhibit_99_1_keep_their_type():
     assert classify.exhibit_type("EX-99.1", "Shareholder letter", "x.htm") == "letter"
     assert classify.exhibit_type("EX-99.1", "EX-99.1", "tsla-update.htm") == "release"
@@ -161,6 +178,40 @@ def test_q4_feed_entries_skip_filings_and_media_and_keep_fiscal_hints():
     ]
     assert {(d.fiscal_year, d.fiscal_quarter) for d in docs} == {(2026, 3)}
     assert docs[0].report_date == date(2026, 9, 30)
+
+
+def test_a_years_letter_filed_under_the_next_years_report_is_its_own_years():
+    # Amazon's feed files the 2024 letter under the 2025 annual report.
+    feed = {
+        "GetFinancialReportListResult": [
+            {
+                "ReportYear": 2025,
+                "ReportSubType": "Annual Report",
+                "ReportDate": "12/31/2025 00:00:00",
+                "Documents": [
+                    {
+                        "DocumentCategory": "shareholders",
+                        "DocumentFileType": "PDF",
+                        "DocumentPath": "https://cdn/2024-letter.pdf",
+                        "DocumentTitle": "2024 Letter to Shareholders",
+                    },
+                    {
+                        "DocumentCategory": "shareholders",
+                        "DocumentFileType": "PDF",
+                        "DocumentPath": "https://cdn/2025-letter.pdf",
+                        "DocumentTitle": "2025 Letter to Shareholders",
+                    },
+                ],
+            }
+        ]
+    }
+    docs = ir.feed_documents(3, feed)
+    assert [(d.fiscal_year, d.reports_on_year) for d in docs] == [
+        (2024, True),
+        (2025, False),
+    ]
+    assert ir.year_of_title("2023 Proxy Statement", "2023") is None
+    assert ir.year_of_title("Letter", 2025) is None
 
 
 def test_an_ir_document_is_dated_by_the_earnings_release_after_its_period():
@@ -292,6 +343,48 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
         "currency",
         "3 months ended March 31, 2026",
     )
+
+
+def test_company_facts_in_any_iso_currency_are_amounts():
+    """ASML tags its us-gaap statements in EUR and TSMC its IFRS ones in
+    TWD: both are amounts in their currency, per share where the unit
+    divides by shares; a unit that is no currency (Segment) is left out."""
+    from filings.documents import xbrl_facts
+
+    def fact(val):
+        return {
+            "start": "2025-01-01",
+            "end": "2025-12-31",
+            "val": val,
+            "accn": "a",
+            "form": "20-F",
+            "filed": "2026-02-11",
+        }
+
+    payload = {
+        "facts": {
+            "us-gaap": {
+                "PaymentsToAcquirePropertyPlantAndEquipment": {
+                    "units": {"EUR": [fact(1_500_000_000)]}
+                },
+                "EarningsPerShareDiluted": {"units": {"EUR/shares": [fact(24.73)]}},
+                "NumberOfReportableSegments": {"units": {"Segment": [fact(1)]}},
+            }
+        }
+    }
+    (filing,) = xbrl_facts.by_filing(937966, payload)
+    cells = {c.row_label: c for c in xbrl_facts.cells(filing.to_bytes())}
+    assert set(cells) == {
+        "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment",
+        "us-gaap:EarningsPerShareDiluted",
+    }
+    capex = cells["us-gaap:PaymentsToAcquirePropertyPlantAndEquipment"]
+    assert (capex.unit, capex.currency) == ("currency", "eur")
+    eps = cells["us-gaap:EarningsPerShareDiluted"]
+    assert (eps.unit, eps.currency) == ("per_share", "eur")
+    assert xbrl_facts.unit_kind("TWD") == "currency"
+    assert xbrl_facts.unit_kind("USD/shares") == "per_share"
+    assert xbrl_facts.unit_currency("shares") is None
 
 
 def test_a_tagged_span_of_whole_weeks_is_counted_in_weeks():
@@ -1103,6 +1196,42 @@ def test_a_10q_older_than_the_first_xbrl_filing_is_placed_by_its_calendar():
     )
 
 
+def test_a_10k_listed_with_its_filing_date_is_placed_on_the_year_end_before():
+    """EDGAR lists NVIDIA's fiscal 2008 10-K with the report date
+    2008-03-21, its filing date: it reports on the year that ended on
+    January 27, 2008 (issue 510)."""
+    from filings.fiscal_periods import FiscalCalendar
+    from filings.scripts.documents import _before_xbrl
+
+    # NVIDIA's year ends on the last Sunday of January, named by the year
+    # it ends in.
+    ends = (date(2007, 1, 28), date(2008, 1, 27), date(2009, 1, 25))
+    calendar = FiscalCalendar(ends, offset=0)
+    first = date(2009, 5, 21)
+
+    def doc(form, filed, report):
+        return mdna.FilingDocument(1, "a", form, filed, "k.htm", report)
+
+    assert _before_xbrl(
+        doc("10-K", date(2008, 3, 21), date(2008, 3, 21)), first, calendar
+    ) == (2008, 4)
+    # A report date after its filing, or a filing far from any year end,
+    # names no year.
+    assert (
+        _before_xbrl(doc("10-K", date(2008, 3, 1), date(2008, 3, 21)), first, calendar)
+        is None
+    )
+    assert (
+        _before_xbrl(doc("10-K", date(2008, 7, 1), date(2008, 7, 1)), first, calendar)
+        is None
+    )
+    # A 10-Q is placed by its own period end only.
+    assert (
+        _before_xbrl(doc("10-Q", date(2008, 3, 21), date(2008, 3, 21)), first, calendar)
+        is None
+    )
+
+
 def test_a_10q_before_a_moved_year_end_is_not_placed():
     # A December calendar shifted back from the first XBRL year end, for a
     # filer whose year ended in September until 2005: its June 2005 10-Q is
@@ -1238,3 +1367,72 @@ def test_a_filing_before_xbrl_is_stored_in_its_quarter(monkeypatch, tmp_path):
     ]
     run = _fake_mdna_run(monkeypatch, tmp_path, rows, listed, b"<html></html>")
     assert run()[1] == [("old-q", 2020, 3)]
+
+
+def test_stored_company_facts_are_replaced_only_when_they_grew(tmp_path):
+    """A unit read for the first time (ASML's EUR) adds facts to a filing
+    stored before: its bytes are replaced and it is extracted again. A
+    filing whose facts changed otherwise keeps what was stored."""
+    import asyncio
+    import json as _json
+
+    from filings.documents.store import BlobStore
+    from filings.scripts.documents import _replace_if_grown
+
+    store = BlobStore(tmp_path)
+
+    def payload(*facts):
+        return _json.dumps({"accession": "a", "facts": list(facts)}).encode()
+
+    shares = {"concept": "us-gaap:X", "unit": "shares", "end": "2025-12-31", "val": 1}
+    eur = {"concept": "us-gaap:Y", "unit": "EUR", "end": "2025-12-31", "val": 2}
+    old = payload(shares)
+    row = {"id": 7, "accession": "a", "sha256": store.put(old)}
+
+    class Conn:
+        def __init__(self):
+            self.calls = []
+
+        async def execute(self, sql, *args):
+            self.calls.append(args)
+
+    conn = Conn()
+    assert asyncio.run(_replace_if_grown(conn, store, row, payload(shares, eur)))
+    assert conn.calls[0][0] == 7
+    assert store.get(conn.calls[0][1]) == payload(shares, eur)
+    other = dict(shares, val=3)
+    assert not asyncio.run(_replace_if_grown(Conn(), store, row, payload(other, eur)))
+    assert not asyncio.run(_replace_if_grown(Conn(), store, row, old))
+
+
+def test_an_8k_where_a_quarters_earnings_8k_is_missing_is_read_by_its_text():
+    """Broadcom's first quarter of fiscal 2011 came under Item 2.01, with the
+    release as Exhibit 99.1, between earnings 8-Ks of December and May."""
+    filings = [
+        _filing("q4", "2010-12-01", "2.02,9.01"),
+        _filing("q1", "2011-02-23", "2.01,9.01"),
+        _filing("deal", "2011-04-01", "1.01,9.01"),  # mid-gap, no quarter's
+        _filing("q2", "2011-05-25", "2.02,9.01"),
+        _filing("q3", "2011-08-24", "2.02,9.01"),
+        _filing("other", "2011-07-01", "8.01,9.01"),  # no gap around it
+    ]
+    picked = {f.accession: why for f, why in candidate_filings(filings)}
+    assert picked == {"q4": "earnings", "q1": "gap", "q2": "earnings", "q3": "earnings"}
+    # Before 2011 item lists miss earnings 8-Ks, and a gap says nothing:
+    # NVIDIA's 8-K of November 2006 (Items 1.01 and 9.01) is not read.
+    early = [
+        _filing("q2", "2006-08-10", "2.02,9.01"),
+        _filing("deal", "2006-11-09", "1.01,9.01"),
+        _filing("q4", "2007-02-14", "2.02,9.01"),
+    ]
+    assert [why for _, why in candidate_filings(early)] == ["earnings", "earnings"]
+    docs = [IndexDocument("2", "EX-99.1", "EX-99.1", "f58450exv99w1.htm", 1)]
+    assert [r.check_text for r in exhibits_of(filings[1], "gap", docs)] == [True]
+    assert (
+        edgar.reads_like_results(
+            "Avago Technologies Limited Announces First Quarter Fiscal Year 2011 "
+            "Financial Results"
+        )
+        == "release"
+    )
+    assert edgar.reads_like_results("Avago Completes Acquisition of CyOptics") is None

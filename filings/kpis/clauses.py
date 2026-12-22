@@ -59,7 +59,7 @@ mention says nothing.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from functools import lru_cache
 from typing import Optional, Sequence, cast
@@ -2742,11 +2742,52 @@ def part_of_segment(
     # is the segment's revenue.
     member |= {"segment", "segments"}
     words = _allowed_words(company, spec) | frozenset(member)
-    return _part_in_sentence(proposal, spec, words, lines)
+    # "A WS revenue" is AWS's, not a "WS" part of it.
+    joined = _with_initialisms_joined(proposal.quote, proposal.names())
+    return _part_in_sentence(replace(proposal, quote=joined), spec, words, lines)
 
 
 def _words(text: str) -> list[str]:
     return re.findall(r"[a-z0-9&]+", text.casefold().replace("’", "'"))
+
+
+#: A name of three to six capitals: "AWS", "MIS".
+_INITIALISM = re.compile(r"[A-Z]{3,6}")
+
+
+def _with_initialisms_joined(text: str, names: Sequence[str]) -> str:
+    """The text with each name of capitals it breaks by spaces joined again.
+
+    A PDF's text can break a word where its font kerns a pair of letters:
+    Amazon's 2023-2025 letters print "A WS revenue" (and "Y oY", "T o our
+    shareholders"), which named no AWS. Only the name's own capitals join,
+    so "a ws" stays two words, and a name of two capitals ("MA") is not
+    joined from two words ("M A"). Nor does a line of capitals, where the
+    words on both sides are capitals too: "AS THAT TER M IS DEFINED" names
+    no MIS, while "leverage Generative AI. A WS is offering" names AWS.
+    """
+    for name in names:
+        if _INITIALISM.fullmatch(name):
+            pattern = re.compile(rf"(?<![A-Za-z0-9&]){' ?'.join(name)}(?![A-Za-z0-9&])")
+
+            def joined(match: re.Match[str]) -> str:
+                before = match.string[max(0, match.start() - 30) : match.start()]
+                after = match.string[match.end() : match.end() + 30]
+                around = before.split()[-1:] + after.split()[:1]
+                if (
+                    " " in match.group(0)
+                    and len(around) == 2
+                    and all(_CAPITALS.fullmatch(w) for w in around)
+                ):
+                    return match.group(0)
+                return name
+
+            text = pattern.sub(joined, text)
+    return text
+
+
+#: A word of two capitals or more, as a line set in capitals prints.
+_CAPITALS = re.compile(r"[A-Z]{2,}[.,;:]?")
 
 
 COMPANY_WIDE = llm.COMPANY_WIDE
@@ -2791,6 +2832,8 @@ def named_before(
     another line's name is none: "U.S." in "Sam's Club U.S." does not name
     Walmart U.S.
     """
+    full_text = _with_initialisms_joined(full_text, proposal.names())
+    quote = _with_initialisms_joined(quote, proposal.names())
     pos = full_text.find(quote)
     if pos < 0:
         return False
@@ -2864,7 +2907,7 @@ def segment_unnamed(
     if not names:
         return None
     for text in (proposal.quote, where.heading, where.label, where.carry):
-        words = _words(text)
+        words = _words(_with_initialisms_joined(text, proposal.names()))
         for name in names:
             if any(words[i : i + len(name)] == name for i in range(len(words))):
                 return None

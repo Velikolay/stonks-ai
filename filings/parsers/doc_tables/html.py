@@ -101,6 +101,9 @@ def html_grids(html: str | bytes) -> list[Grid]:
     blocks: list[tuple[str, bool]] = []
     since: list[str] = []  # blocks since the previous table
     last_scale = ""  # the latest text stating a scale, in or between tables
+    heading_scale = ""  # the latest scale an item's heading states
+    heading_item = ""  # the item that heading names ("2", "7a")
+    own_contexts: list[str] = []  # each table's context before a scale carried to it
     box_title = ""  # the name a box of heading lines gives the next table
     box_lines = 0  # how many of ``since`` the box printed
     for kind, payload, bold in _walk(root):
@@ -109,6 +112,23 @@ def html_grids(html: str | bytes) -> list[Grid]:
             if block:
                 blocks.append((block, bold))
                 since.append(block)
+                if _ITEM_HEADER.match(block):
+                    # The item's heading, at its start or as each page's
+                    # running header. Another item's heading that states
+                    # none ends the scale: "Item 7A" or "Item 8" after an
+                    # Item 7 in millions states its own.
+                    item = _item_of(block)
+                    if scale := _heading_scale(block):
+                        heading_scale, heading_item = scale, item
+                    elif item != heading_item and _is_item_heading(block):
+                        heading_scale, heading_item = "", item
+                elif len(blocks) > 1 and _ITEM_HEADER.match(blocks[-2][0]):
+                    # The scale line right under the item's heading
+                    # ("Item 2—Management's Discussion ..." over "(amounts
+                    # in millions, except ...)"), printed once.
+                    if scale := _scale_alone(block):
+                        heading_scale = scale
+                        heading_item = _item_of(blocks[-2][0])
             continue
         table = cast(_Element, payload)  # a table's is its element
         rows, indents = _table_rows(table)
@@ -121,7 +141,7 @@ def html_grids(html: str | bytes) -> list[Grid]:
         if not since and previous is not None:
             # Nothing printed between two tables: the second continues the
             # first (a statement split across pages), and shares its title.
-            title, context = previous.title, previous.context
+            title, context = previous.title, own_contexts[-1]
         else:
             # A box names the table only right above it: a heading printed
             # between them is the table's own.
@@ -146,12 +166,42 @@ def html_grids(html: str | bytes) -> list[Grid]:
         inner = _inner_title(rows)
         title = inner or title
         own = " ".join([context, title] + [" ".join(r) for r in rows[:6]])
-        if scale_in(own) is None and last_scale:
-            # Releases state the scale once over a run of tables ("Non-GAAP
-            # Reconciliations (in thousands, ...)"): the last statement
-            # above still holds for a table that states none.
-            context = (context + " " + last_scale).strip()
-        found = _scale_line([context] + [r[0] for r in rows[:6]])
+        # A row of figures whose label states a scale ("Total cardholders
+        # (000's)") states its own, not the table's.
+        own_table = " ".join(
+            [context, title]
+            + [
+                " ".join(r)
+                for r in rows[:6]
+                if not any(_FIGURE.match(c) for c in r[1:])
+            ]
+        )
+        # An item's heading states the scale of the amounts under it, not a
+        # row label of the table before (issue 432): it holds for a table of
+        # amounts that states none but in its rows' own labels, while a table
+        # of rates keeps the scale carried before.
+        header_scale = (
+            heading_scale
+            if heading_scale and any(_CURRENCY_SIGN.search(c) for r in rows for c in r)
+            else ""
+        )
+        # Releases state the scale once over a run of tables ("Non-GAAP
+        # Reconciliations (in thousands, ...)"): the last statement above
+        # still holds for a table that states none.
+        unstated = scale_in(own) is None
+        chained = (
+            (context + " " + last_scale).strip() if unstated and last_scale else context
+        )
+        # A table continued after it reads the context it had before an
+        # item heading's scale (``own_contexts``).
+        own_contexts.append(chained)
+        found = _scale_line([chained] + [r[0] for r in rows[:6]])
+        context = (
+            # Before the context, which may end in a lead-in's colon.
+            (header_scale + " " + context).strip()
+            if header_scale and scale_in(own_table) is None
+            else chained
+        )
         if found:
             last_scale = found
         grids.append(
@@ -553,6 +603,66 @@ def _scale_line(texts: list[str]) -> str:
     return ""
 
 
+_CURRENCY_SIGN = re.compile(r"[$€£¥]")
+#: A report's running header names its item: "Item 2—Management's ...".
+_ITEM_HEADER = re.compile(r"item\s*\d+[a-z]?\b", re.I)
+
+
+def _item_of(block: str) -> str:
+    """The item a block that opens on "Item" names: "7a" of "Item 7A."."""
+    found = re.match(r"item\s*(\d+[a-z]?)\b", block, re.I)
+    return found.group(1).lower() if found else ""
+
+
+def _is_item_heading(block: str) -> bool:
+    """An item's heading, not a sentence that opens on one: "Item 7A.
+    Quantitative and Qualitative Disclosures About Market Risk", not "Item
+    1A of our annual report describes ...". Its title opens on a capital,
+    and the item's own number and stop end no sentence."""
+    if len(block) > 200:
+        return False
+    title = re.sub(r"^item\s*\d+[a-z]?\s*[.:\-\u2013\u2014]*\s*", "", block, flags=re.I)
+    title = re.sub(r"\([^()]*\)", " ", title).strip(' "“')
+    return (
+        title[:1].isupper()
+        and not title.endswith(".")
+        and not re.search(r"[.!?]\s+[A-Z]", title)
+    )
+
+
+def _heading_scale(block: str) -> str:
+    """The scale a report's running page header, which names its item,
+    states in parentheses, else "".
+
+    A 10-Q's MD&A repeats "Item 2—Management's Discussion and Analysis ...
+    (Continued) (dollars in millions, except per share and warehouse number
+    data)" at the top of every page (Costco's), and that scale holds for
+    the tables of amounts below it, not a scale a table before it printed
+    in a row's label ("Total cardholders (000s)", issue 432). A sentence is
+    no heading.
+    """
+    if len(block) > 300 or "(" not in block or not _ITEM_HEADER.match(block):
+        return ""
+    # A stop after the closing parenthesis ends no sentence (Costco's
+    # fiscal 2012 10-Qs: "... (dollars in millions, ... data).").
+    block = re.sub(r"\)\.\s*$", ")", block)
+    outside = re.sub(r"\([^()]*\)", " ", block).strip()
+    if outside.endswith(".") or re.search(r"[.!?]\s+[A-Z]", outside):
+        return ""
+    for group in re.findall(r"\([^()]*\)", block):
+        if scale_in(group) is not None:
+            return cast(str, group)
+    return ""
+
+
+def _scale_alone(block: str) -> str:
+    """A line that is only a parenthetical stating a scale, else ""."""
+    block = block.strip()
+    if not (block.startswith("(") and block.endswith(")")) or len(block) > 200:
+        return ""
+    return block if scale_in(block) is not None else ""
+
+
 def _inner_title(rows: list[list[str]]) -> str:
     """A statement name printed in the table's own first rows.
 
@@ -678,7 +788,10 @@ def _headers_over_values(
     In a header row that prints several headers, a cell that starts right
     of every row label and ends past the start of the values heads the
     column it reaches. A lone line ("(Unit: NT$ million, except for EPS)")
-    stays where it is.
+    stays where it is. The row may print its own label within the row
+    labels' columns (parser 45): Broadcom's fiscal 2016 "Other Quarterly
+    Data" heads its quarters "Net Revenue by Segment | Q1 16 | Q4 15 | Q1
+    15", and "Q1 16" had joined the label.
 
     So does a header row in the middle of the table, over a block whose
     values start further left than the block above (parser 41): a data
@@ -709,6 +822,8 @@ def _headers_over_values(
         if k in in_body:
             continue
         texts = [c for c in row if c.text]
+        if texts and texts[0].start + texts[0].span <= label_stop:
+            texts = texts[1:]
         if len(texts) < 2 or any(c.start < label_stop for c in texts):
             continue
         for c in texts:
@@ -844,7 +959,126 @@ def _place(table: _Element) -> list[list[_Placed]]:
             if start < col:
                 count_down(start)
         out.append(row)
+    _within_width(out)
     return out
+
+
+def _within_width(placed: list[list[_Placed]]) -> None:
+    """A header row whose spans run past the table's rows of figures loses
+    the empty cells its wide cells already cover (parser 45).
+
+    Some filings of 2019 and 2020 give a header cell the colspan of the
+    columns it heads and still print the cells it covers, empty, after it:
+    Amazon's Q2 2020 10-Q heads its net sales table "Three Months Ended June
+    30," over nine columns (three cells of three) and then prints the two it
+    covers, so "Six Months Ended June 30," sat over the second "2020" alone
+    and its "2019" read as fiscal 2019; Broadcom's fiscal 2020 highlights
+    put "Non-GAAP" and its quarters one column right of their figures, and
+    S&P Global's 2020 revenue by geographic area "International". The row
+    is cut at the width of the widest row of figures where only empty
+    cells run past it, or else first loses, after each cell wider than the
+    row's usual cell, as many empty cells as it covers less one; the second is taken only where more of the row's headers then
+    sit over a column of figures (S&P Global's 2011 segment tables print
+    one empty cell too many at the end of the year row, and their years
+    span two columns each). A row that ends short of the figures in a wide
+    header after an empty cell moves that header to the table's edge,
+    where it then sits over the columns of figures it did and more
+    (Amazon's Q1 releases
+    from 2021 print two spacer cells fewer in their span row). A row of
+    figures, a row that does not fit either way, and a row not laid out
+    from the first column by its own cells are left as they are.
+    """
+    ends = [max((c.start + c.span for c in row), default=0) for row in placed]
+
+    def figure(c: _Placed) -> bool:
+        return bool(c.text) and not is_year(c.text) and parse_value(c.text) is not None
+
+    rows_of_figures = [row for row in placed if any(figure(c) for c in row)]
+    if not rows_of_figures:
+        return
+    width = max(e for row, e in zip(placed, ends) if any(figure(c) for c in row))
+    columns = {
+        c.start + c.span - 1 for row in rows_of_figures for c in row if figure(c)
+    }
+
+    def fitted(row: list[_Placed], drop: set[int]) -> Optional[list[_Placed]]:
+        """The row without the cells dropped, cut at the table's width
+        where only empty cells run past it."""
+        out, start = [], 0
+        for k, c in enumerate(row):
+            if k in drop:
+                continue
+            if start + c.span > width:
+                if c.text:
+                    return None
+                if start < width:
+                    out.append(_Placed(start, width - start, c.text, c.td))
+            else:
+                out.append(_Placed(start, c.span, c.text, c.td))
+            start += c.span
+        return out
+
+    def over_figures(row: list[_Placed]) -> int:
+        return sum(
+            1
+            for c in row
+            if c.text and any(c.start <= col < c.start + c.span for col in columns)
+        )
+
+    def figures_under(c: _Placed) -> set[int]:
+        return {col for col in columns if c.start <= col < c.start + c.span}
+
+    for r, row in enumerate(placed):
+        excess = ends[r] - width
+        if excess == 0 or not any(c.text for c in row):
+            continue
+        if any(figure(c) for c in row):
+            continue
+        expected = 0
+        for c in row:
+            if c.start != expected:
+                break
+            expected += c.span
+        else:
+            if excess < 0:
+                last = row[-1]
+                if (
+                    len(row) >= 2
+                    and last.text
+                    and not row[-2].text
+                    and figures_under(last)
+                    and figures_under(
+                        _Placed(last.start - excess, last.span, "", last.td)
+                    )
+                    > figures_under(last)
+                ):
+                    # Moved, it heads every column of figures it headed and
+                    # more.
+                    # The row printed fewer spacer cells than the rows under
+                    # it, so its last header ends short of the figures it
+                    # heads: Amazon's Q1 releases from 2021 set "Twelve
+                    # Months Ended March 31," over the first trailing year
+                    # alone.
+                    placed[r] = [
+                        *row[:-1],
+                        _Placed(last.start - excess, last.span, last.text, last.td),
+                    ]
+                continue
+            spans = [c.span for c in row]
+            unit = max(set(spans), key=lambda s: (spans.count(s), -s))
+            drop: set[int] = set()
+            for k, c in enumerate(row):
+                covered = c.span // unit - 1 if c.text and c.span > unit else 0
+                n = k + 1
+                while covered > 0 and n < len(row) and not row[n].text:
+                    if excess >= row[n].span:
+                        drop.add(n)
+                        excess -= row[n].span
+                    covered -= 1
+                    n += 1
+            options = [o for o in (fitted(row, set()), fitted(row, drop)) if o]
+            if options:
+                placed[r] = max(options, key=over_figures)
 
 
 def _is_hidden(element: _Element) -> bool:

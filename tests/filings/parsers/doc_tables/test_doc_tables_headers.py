@@ -11,6 +11,12 @@ from filings.parsers.doc_tables.headers import column_kind, read_period, yoy_per
     "header, end, months",
     [
         ("Three Months Ended September 30, | 2026", date(2026, 9, 30), 3),
+        # One day for two years: the column's own year says which.
+        (
+            "Periods ended March 31, 2004 and 2003 | Three Months | 2003",
+            date(2003, 3, 31),
+            3,
+        ),
         ("Nine Months Ended | September 30, | 2025", date(2025, 9, 30), 9),
         ("Six Months Ended June 30, 2026", date(2026, 6, 30), 6),
         ("Twelve Months Ended December 31, 2025", date(2025, 12, 31), 12),

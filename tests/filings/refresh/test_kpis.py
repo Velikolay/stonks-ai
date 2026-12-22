@@ -153,8 +153,10 @@ def test_a_quarter_before_the_filings_of_a_month_end_year_closes_on_a_month_end(
         date(2015, 3, 31),
         date(2015, 6, 30),
     ]
-    # NVIDIA's 52/53-week year ends mid-month: the same day, months earlier.
-    assert _calendar(NVIDIA_FILINGS).period_end_of(2020, 2) == date(2019, 7, 26)
+    # NVIDIA's 52/53-week year: its 10-Qs end 13, 26 and 39 weeks after the
+    # year end before, so the second quarter is 26 weeks after the estimated
+    # year end (it ended on July 28, 2019; months before gave July 26).
+    assert _calendar(NVIDIA_FILINGS).period_end_of(2020, 2) == date(2019, 7, 27)
 
 
 def test_a_quarter_before_every_filing_is_estimated_from_the_year_ends():
@@ -1902,6 +1904,27 @@ def test_a_cell_that_prints_a_range_gives_its_ends_scaled_as_its_value():
         None,
         None,
     )
+
+
+def test_a_point_plus_or_minus_a_tolerance_is_a_range():
+    """Broadcom's outlook tables print "$3,533M +/- $75M" and "30.75% +/-
+    1%", fiscal 2014-2019, and "47.5% plus/minus 100bps" in fiscal 2012:
+    the cell is the low end, and the range runs to the point plus the
+    tolerance."""
+    assert guidance._range(
+        "$3,533M +/- $75M", Decimal(3_458_000_000), Decimal(3458)
+    ) == (Decimal(3_458_000_000), Decimal(3_608_000_000))
+    assert guidance._range("$3,550 +/- $75M", Decimal(3_475_000_000), 3475) == (
+        Decimal(3_475_000_000),
+        Decimal(3_625_000_000),
+    )
+    assert guidance._range("30.75% +/- 1%", Decimal("29.75"), Decimal("29.75")) == (
+        Decimal("29.75"),
+        Decimal("31.75"),
+    )
+    assert guidance._range(
+        "47.5% plus/minus 100bps", Decimal("46.5"), Decimal("46.5")
+    ) == (Decimal("46.5"), Decimal("48.5"))
 
 
 def test_a_table_guidance_amount_a_thousandfold_off_its_result_is_rescaled():

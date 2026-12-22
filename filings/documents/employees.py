@@ -39,7 +39,7 @@ FORMS = ("10-K", "20-F")
 
 #: The version of the section rule: a filing in which it found no section
 #: is remembered per version, so a re-run does not download it again.
-SECTION_VERSION = 2
+SECTION_VERSION = 3
 
 _DASH = r"[.:\-–—]?"
 _ITEMS = {
@@ -199,7 +199,9 @@ def _lines(root: Any) -> list[_Line]:
     """Every line of the document, in order, with its heading if it has one."""
     out = []
     for i, el in enumerate(root.iter()):
-        if not isinstance(el.tag, str) or el.tag.lower() not in mdna.BLOCKS:
+        if not isinstance(el.tag, str) or not (
+            el.tag.lower() in mdna.BLOCKS or _cell_of_split_row(el)
+        ):
             continue
         if any(
             isinstance(d.tag, str) and d.tag.lower() in mdna.BLOCKS
@@ -207,9 +209,36 @@ def _lines(root: Any) -> list[_Line]:
         ):
             continue
         line = _line(i, el)
+        if line is not None and _cell_of_split_row(el):
+            # Such a cell is a line only where it states a headcount, and
+            # it heads nothing.
+            if not _STATES.search(line.text):
+                continue
+            line = _Line(line.order, line.element, line.text, None, None)
         if line is not None:
             out.append(line)
     return out
+
+
+def _cell_of_split_row(el: Any) -> bool:
+    """A table cell with no block of its own in a row whose blocks print
+    nothing: the row is no line, since a block inside it is, so the cell's
+    text is lost. McGraw-Hill's 10-Ks set an empty block in each row's
+    first cell and the text in the last: "The Registrant's 17,253 employees
+    are located worldwide" (issue 512)."""
+    if el.tag.lower() not in ("td", "th"):
+        return False
+    row = el.getparent()
+    if row is None:
+        return False
+    blocks = [
+        d
+        for d in row.iterdescendants()
+        if isinstance(d.tag, str) and d.tag.lower() in mdna.BLOCKS
+    ]
+    # Only where those blocks print nothing: a row whose blocks hold its
+    # text is read as before (Mastercard's 10-Ks set headings so).
+    return bool(blocks) and not any((d.text_content() or "").strip() for d in blocks)
 
 
 def _in_link(el: Any) -> bool:

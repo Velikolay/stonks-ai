@@ -21,12 +21,13 @@ from __future__ import annotations
 import argparse
 import asyncio
 import itertools
+import json
 import logging
 import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Optional, Sequence, cast
+from typing import Any, Optional, Sequence, cast
 
 import asyncpg
 from dotenv import load_dotenv
@@ -454,6 +455,8 @@ def _before_xbrl(
     if doc.filing_date >= first_filed or doc.form not in forms:
         return None
     period = calendar.period_of(doc.report_date)
+    if period is None and doc.form != "10-Q":
+        period = _year_before_filing(doc, calendar)
     if period is None:
         return None
     year, quarter = period
@@ -468,17 +471,48 @@ def _before_xbrl(
     return year, quarter
 
 
+#: An annual report is filed within this many days of its year end.
+_ANNUAL_REPORT_DAYS = 100
+
+
+def _year_before_filing(
+    doc: mdna.FilingDocument, calendar: FiscalCalendar
+) -> Optional[tuple[int, int]]:
+    """The year end an annual report whose listed report date is no period
+    end reports on: the last one before that date, where the report date
+    falls after it and no later than the filing, and the filing within 100
+    days of it. EDGAR lists NVIDIA's fiscal 2008 10-K (year end January 27,
+    2008) with the report date 2008-03-21, its filing date, and Walmart's
+    fiscal 2009 10-K with 2009-04-01 (issues 510 and 511)."""
+    report = doc.report_date
+    if report is None or report > doc.filing_date:
+        return None
+    before = [end for end in calendar.year_ends if end < report]
+    if not before:
+        return None
+    year_end = before[-1]
+    if (doc.filing_date - year_end).days > _ANNUAL_REPORT_DAYS:
+        return None
+    return calendar.period_of(year_end)
+
+
 async def ingest_xbrl(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
 ) -> int:
-    """Each 10-Q and 10-K's tagged facts, from EDGAR's company facts."""
+    """Each 10-Q and 10-K's tagged facts, from EDGAR's company facts.
+
+    A filing stored before keeps its document, unless the company facts now
+    give it more facts and none fewer (a unit read for the first time: ASML's
+    EUR, ``12co D11a``): its bytes are replaced and it is extracted again.
+    """
     own = await _periodic_filings(conn, company_id)
     # The company facts' own documents: a filing's instance (below) is
     # another document of the same accession.
     known = {
-        r["accession"]
+        r["accession"]: r
         for r in await conn.fetch(
-            "SELECT accession FROM docs.source_documents WHERE company_id = $1 "
+            "SELECT id, accession, sha256 FROM docs.source_documents "
+            "WHERE company_id = $1 "
             "AND document_type = 'xbrl' AND accession IS NOT NULL "
             "AND title IS DISTINCT FROM $2",
             company_id,
@@ -486,11 +520,15 @@ async def ingest_xbrl(
         )
     }
     ciks = await _company_ciks(conn, company_id)
-    listed = await asyncio.to_thread(lambda: list(xbrl_facts.discover(ciks, known)))
+    listed = await asyncio.to_thread(lambda: list(xbrl_facts.discover(ciks, set())))
     stored = 0
     for filing_facts in listed:
         filing = own.get(filing_facts.accession)
         if filing is None:
+            continue
+        before = known.get(filing_facts.accession)
+        if before is not None:
+            await _replace_if_grown(conn, store, before, filing_facts.to_bytes())
             continue
         stored += await _insert_document(
             conn,
@@ -509,6 +547,32 @@ async def ingest_xbrl(
             fiscal_quarter=filing["fiscal_quarter"],
         )
     return stored
+
+
+async def _replace_if_grown(
+    conn: asyncpg.Connection, store: BlobStore, row: Any, data: bytes
+) -> bool:
+    """Replace a stored filing's company facts by ``data`` where those hold
+    every stored fact and more; True when replaced."""
+    old = store.get(row["sha256"])
+    if old is None or old == data:
+        return False
+
+    def facts(raw: bytes) -> set[str]:
+        return {json.dumps(f, sort_keys=True) for f in json.loads(raw).get("facts", [])}
+
+    if not facts(old) < facts(data):
+        return False
+    sha = store.put(data)
+    await conn.execute(
+        "UPDATE docs.source_documents SET sha256 = $2, size = $3, "
+        "extracted_version = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+        row["id"],
+        sha,
+        len(data),
+    )
+    logger.info("company facts of %s gained facts, replaced", row["accession"])
+    return True
 
 
 async def ingest_xbrl_instances(
@@ -655,7 +719,16 @@ async def ingest_ir(
             # company's year ends, not the feed's report date, which can
             # be a later release's (Visa's fiscal 2008 and 2009 reports).
             period_end = calendar.period_end_of(year, quarter)
-        published = published_date(doc.report_date, earnings, period_end)
+        if doc.reports_on_year and year:
+            # A year's report filed under the next year's: dated by its
+            # own year's end, so it comes out with that year's results.
+            period_end = period_ends.get((year, 4)) or (
+                calendar.period_end_of(year, 4) if calendar is not None else None
+            )
+        # The feed's report date is the next year's: with no release after
+        # it, such a report comes out at its own year's end.
+        report_date = None if doc.reports_on_year and period_end else doc.report_date
+        published = published_date(report_date, earnings, period_end)
         if ir.stored_url(doc.url) in known:
             undated = period_end is None and doc.report_date is None
             for url, stored_date in known[ir.stored_url(doc.url)]:
@@ -667,9 +740,12 @@ async def ingest_ir(
                 # keeps its bytes and takes the corrected date, and the
                 # fiscal period the listing now reads where it had none
                 # (AMD's "Q4 & FY'20" files).
+                # A year's report filed under the next year's takes its own
+                # year (Amazon's letters, stored a year late).
                 await conn.execute(
                     "UPDATE docs.source_documents SET published_date = $1, "
-                    "fiscal_year = COALESCE(fiscal_year, $4), "
+                    "fiscal_year = CASE WHEN $6 THEN $4 "
+                    "ELSE COALESCE(fiscal_year, $4) END, "
                     "fiscal_quarter = COALESCE(fiscal_quarter, $5), "
                     "updated_at = CURRENT_TIMESTAMP WHERE company_id = $2 AND url = $3",
                     published,
@@ -677,6 +753,7 @@ async def ingest_ir(
                     url,
                     year,
                     quarter,
+                    doc.reports_on_year,
                 )
                 logger.info("%s redated %s -> %s", url, stored_date, published)
             continue

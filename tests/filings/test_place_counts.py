@@ -214,3 +214,28 @@ def test_a_place_ends_at_an_initialism_s_stop_before_a_new_sentence():
         "Virgin Islands."
     )
     assert [p for p, _, _ in found.parts] == ["Canada", "the U.S. Virgin Islands"]
+
+
+def test_a_release_whose_tables_print_no_date_is_dated_by_its_opening():
+    """Costco's first-quarter fiscal 2005 release is plain text the parser
+    reads no table of: its opening says the quarter ended November 21,
+    2004. A mid-quarter outlook ("ending August 31") and a retail month's
+    sales release state no period of their own."""
+    opening = (
+        "COSTCO WHOLESALE CORPORATION REPORTS FIRST QUARTER\n"
+        "Costco announced today its operating results for the first quarter "
+        "(12 weeks) of fiscal 2005, ended November 21, 2004.\n"
+    )
+    cells = place_count_cells(opening + COSTCO_2003, [])
+    assert {c.period_end for c in cells} == {date(2004, 11, 21)}
+    outlook = (
+        "Costco today commented on its earnings outlook for its fiscal fourth "
+        "quarter (16 weeks) and fiscal year ending August 31, 2008.\n"
+    )
+    assert place_count_cells(outlook + COSTCO_2003, []) == []
+    monthly = (
+        "Costco reported net sales of $5.2 billion for the retail month of "
+        "November, the four weeks ended November 28, 2004, and results for the "
+        "quarter ended November 21, 2004.\n"
+    )
+    assert place_count_cells(monthly + COSTCO_2003, []) == []

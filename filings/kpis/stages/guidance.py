@@ -26,6 +26,7 @@ from filings.core.schemas import KPI_GUIDANCE
 from filings.kpis.stages.facts import accepted_facts
 from filings.kpis.stages.normalized import definitions, table_rows
 from filings.kpis.stages.periods import frame_of
+from filings.parsers.doc_tables.values import plus_minus
 
 
 def _one_per_print(facts: pl.DataFrame) -> pl.DataFrame:
@@ -124,8 +125,18 @@ def _range(raw: str, value: Any, printed: Any) -> tuple[Any, Any]:
     """The low and high of a cell that prints a range, scaled as its value
     is, else (None, None). An end with a scale word of its own is scaled by
     it: "$950 million to $1.1 billion" is 950 million to 1.1 billion."""
+    if value is None or not printed:
+        return None, None
+    tolerance = plus_minus(raw or "")
+    if tolerance is not None:
+        # "$3,533M +/- $75M": the cell is the low end, 3,458 million.
+        _, low, high = tolerance
+        if Decimal(str(printed)) != low:
+            return None, None
+        factor = Decimal(str(value)) / low
+        return min(low * factor, high * factor), max(low * factor, high * factor)
     match = _RANGE.search(raw or "")
-    if not match or value is None or not printed:
+    if not match:
         return None, None
     low, high = (Decimal(match.group(g).replace(",", "")) for g in ("low", "high"))
     if Decimal(str(printed)) != low:

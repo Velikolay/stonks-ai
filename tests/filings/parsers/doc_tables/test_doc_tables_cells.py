@@ -5,8 +5,10 @@ rows split over several ``<tr>``)."""
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from filings.parsers.doc_tables import document_cells, grid_cells, html_grids
-from filings.parsers.doc_tables.cells import is_span_line
+from filings.parsers.doc_tables.cells import _measure_period, is_span_line
 
 MILLION = Decimal(1_000_000)
 THOUSAND = Decimal(1_000)
@@ -200,9 +202,34 @@ def test_symbols_in_their_own_cells_join_the_number():
     assert rnd == [Decimal(300), Decimal(-250), Decimal(900), Decimal(800)]
 
 
-def test_dashes_are_cells_without_a_value_and_small_negatives_stay_values():
+def test_a_statements_dash_is_zero_and_small_negatives_stay_values():
+    """A statement prints nil as "—": beside figures in other columns of
+    its row it is 0 (Amazon's "Common stock repurchased", issue 300)."""
     cells = [c for c in _cells(STATEMENT) if c.row_label == "Other"]
-    assert [c.value for c in cells] == [Decimal(-1), None, Decimal(-3), Decimal(2)]
+    assert [c.value for c in cells] == [
+        Decimal(-1),
+        Decimal(0),
+        Decimal(-3),
+        Decimal(2),
+    ]
+    assert [c.raw_text for c in cells][1] == "—"
+
+
+def test_a_dash_outside_a_statement_or_alone_in_its_row_has_no_value():
+    """Outside a financial statement a dash may mean not meaningful, and a
+    row of dashes alone says nothing of its columns."""
+    other = """<p>Operating metrics</p><table>
+    <tr><td></td><td>Q3 2026</td><td>Q3 2025</td><td>Change</td></tr>
+    <tr><td>Paid units</td><td>12</td><td>—</td><td>—</td></tr></table>"""
+    assert [c.value for c in _cells(other)] == [Decimal(12), None, None]
+    alone = """<p>Consolidated Statements of Cash Flows</p><table>
+    <tr><td></td><td>Q3 2026</td><td>Q3 2025</td><td>Change</td></tr>
+    <tr><td>Common stock repurchased</td><td>—</td><td>—</td><td>—</td></tr>
+    <tr><td>Net cash</td><td>5</td><td>4</td><td>—</td></tr></table>"""
+    cells = _cells(alone)
+    assert [c.value for c in cells if c.row_label != "Net cash"] == [None, None, None]
+    # The change column's dash stays a change with no value.
+    assert [c.value for c in cells if c.row_label == "Net cash"] == [5, 4, None]
 
 
 def test_percent_and_bps_cells():
@@ -292,6 +319,69 @@ def test_row_scale_overrides_the_table():
     assert (members.unit, members.scale) == ("count", THOUSAND)
     adds = _cell(cells, "Paid net membership additions (000's)")
     assert (adds.unit, adds.scale) == ("count", THOUSAND)
+
+
+def test_a_page_headers_scale_holds_over_a_rows_scale_above_it():
+    # Costco's 10-Q MD&A (issue 432): every page repeats the Item 2 heading
+    # with its scale, and the membership table's "(000s)" row had carried
+    # to the gross margin table below it.
+    header = (
+        "<p>Item 2\u2014Management's Discussion and Analysis of Financial "
+        "Condition and Results of Operations (Continued) (dollars in "
+        "millions, except per share and warehouse number data)</p>"
+    )
+    html = f"""
+    {header}
+    <table>
+    <tr><td></td><td>12 Weeks Ended November 21, 2010</td></tr>
+    <tr><td>Membership fees</td><td>$ 446</td></tr>
+    <tr><td>Total cardholders (000s)</td><td>58,300</td></tr>
+    </table>
+    <p>24</p>
+    {header}
+    <p>Membership fees increased 10.2% compared to the first quarter of 2010.</p>
+    <p><b>Gross Margin</b></p>
+    <table>
+    <tr><td></td><td>12 Weeks Ended November 21, 2010</td></tr>
+    <tr><td>Gross Margin</td><td>$ 2,066</td></tr>
+    </table>"""
+    cells = _cells(html)
+    assert _cell(cells, "Total cardholders (000s)").scale == THOUSAND
+    assert _cell(cells, "Gross Margin").scale == MILLION
+
+
+def test_an_items_heading_scale_ends_at_the_next_item():
+    # Item 7 states millions; Item 8 states none in its heading, and a note
+    # table that states no scale keeps the thousands of the table before.
+    html = """
+    <p>Item 7—Management's Discussion and Analysis (dollars in millions)</p>
+    <table>
+    <tr><td></td><td>2010</td></tr>
+    <tr><td>Net sales</td><td>$ 100</td></tr>
+    </table>
+    <p>Item 8—Financial Statements and Supplementary Data</p>
+    <p>Consolidated Statements of Income</p>
+    <p>(in thousands)</p>
+    <table>
+    <tr><td></td><td>2010</td></tr>
+    <tr><td>Revenue</td><td>$ 2,000</td></tr>
+    </table>
+    <p>Note 5</p>
+    <p>Leases</p>
+    <table>
+    <tr><td></td><td>2010</td></tr>
+    <tr><td>Rent expense</td><td>$ 300</td></tr>
+    </table>"""
+    cells = _cells(html)
+    assert _cell(cells, "Net sales").scale == MILLION
+    assert _cell(cells, "Revenue").scale == THOUSAND
+    assert _cell(cells, "Rent expense").scale == THOUSAND
+    # A sentence that opens on an item ends nothing.
+    from filings.parsers.doc_tables.html import _is_item_heading
+
+    assert _is_item_heading("Item 7A. Quantitative and Qualitative Disclosures")
+    assert not _is_item_heading("Item 1A of our annual report describes the risks.")
+    assert not _is_item_heading("Item 1A, Risk Factors, in our Form 10-K.")
 
 
 def test_scale_phrasings():
@@ -610,18 +700,247 @@ def test_a_change_column_with_no_header_group_compares_the_tables_two_years():
     assert change.value == Decimal("8")
 
 
-def test_a_change_column_beside_three_years_stays_a_change():
-    # A 10-K's three years with a change after each pair: which two it
-    # compares is not said by the header.
+def test_a_change_between_two_years_is_the_change_to_the_year_on_its_left():
+    # Apple's 10-Ks: "2014 | Change | 2013 | Change | 2012", each change set
+    # between the two years it compares, the later on its left (parser 45).
     cells = _cells(
         """<table>
         <tr><td></td><td>2026</td><td>Change</td><td>2025</td>
             <td>Change</td><td>2024</td></tr>
         <tr><td>Net sales</td><td>416</td><td>6%</td><td>391</td>
             <td>2%</td><td>383</td></tr>
+        <tr><td>Units sold</td><td>12</td><td>(1)</td><td>13</td>
+            <td>1</td><td>12</td></tr>
+        </table>"""
+    )
+    late = _cell(cells, "Net sales", column=2)
+    assert (late.column_kind, late.fiscal_label, late.value) == (
+        "yoy",
+        "FY 2026",
+        Decimal("6"),
+    )
+    early = _cell(cells, "Net sales", column=4)
+    assert (early.column_kind, early.fiscal_label) == ("yoy", "FY 2025")
+    # A change that prints no percent sign is no growth rate.
+    assert _cell(cells, "Units sold", column=2).column_kind == "change"
+
+
+def test_a_change_between_years_in_the_wrong_order_stays_a_change():
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2024</td><td>Change</td><td>2025</td>
+            <td>Change</td><td>2027</td></tr>
+        <tr><td>Net sales</td><td>383</td><td>2%</td><td>391</td>
+            <td>6%</td><td>416</td></tr>
         </table>"""
     )
     assert {c.column_kind for c in cells if c.column_index in (2, 4)} == {"change"}
+
+
+def test_a_change_that_names_its_two_years_is_the_later_years_change():
+    # S&P Global's 10-K segment tables ("% Change | ’25 vs ’24"), Uber's
+    # earlier-first order ("2017 vs. 2018 % Change") and SoFi's 10-Q blocks
+    # of three and six months ("2021 vs 2020 % Change" after each pair).
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Years ended December 31,</td>
+            <td colspan="2">% Change</td></tr>
+        <tr><td>(in millions)</td><td>2025</td><td>2024</td><td>2023</td>
+            <td>’25 vs ’24</td><td>’24 vs ’23</td></tr>
+        <tr><td>Revenue</td><td>$4,800</td><td>$4,400</td><td>$3,300</td>
+            <td>9%</td><td>33%</td></tr>
+        </table>"""
+    )
+    late = _cell(cells, "Revenue", column=4)
+    assert (late.column_kind, late.period_end, late.period_months) == (
+        "yoy",
+        date(2025, 12, 31),
+        12,
+    )
+    assert late.value == Decimal("9")
+    assert _cell(cells, "Revenue", column=5).period_end == date(2024, 12, 31)
+
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="2">Three Months Ended June 30,</td><td></td>
+            <td colspan="2">Six Months Ended June 30,</td><td></td></tr>
+        <tr><td></td><td>2021</td><td>2020</td><td>2021 vs 2020 % Change</td>
+            <td>2021</td><td>2020</td><td>2021 vs 2020 % Change</td></tr>
+        <tr><td>Total net revenue</td><td>$231</td><td>$165</td><td>40%</td>
+            <td>$446</td><td>$322</td><td>39%</td></tr>
+        </table>"""
+    )
+    quarter = _cell(cells, "Total net revenue", column=3)
+    assert (quarter.column_kind, quarter.period_end, quarter.period_months) == (
+        "yoy",
+        date(2021, 6, 30),
+        3,
+    )
+    half = _cell(cells, "Total net revenue", column=6)
+    assert (half.column_kind, half.period_months) == ("yoy", 6)
+
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Year Ended December 31,</td><td></td><td></td></tr>
+        <tr><td></td><td>2017</td><td>2018</td><td>2019</td>
+            <td>2017 vs. 2018 % Change</td><td>2018 vs. 2019 % Change</td></tr>
+        <tr><td>Revenue</td><td>$7,932</td><td>$11,270</td><td>$14,147</td>
+            <td>42%</td><td>26%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Revenue", column=5).period_end == date(2019, 12, 31)
+
+
+def test_a_dollar_or_other_basis_change_naming_two_years_stays_a_change():
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>Fiscal Year | 2026</td><td>Fiscal Year | 2025</td>
+            <td>2026 vs. 2025 | $ Change</td><td>2026 vs. 2025 | % Change</td>
+            <td>2026 vs. 2025 | Constant Currency Change</td></tr>
+        <tr><td>Net revenue</td><td>$40,000</td><td>$36,000</td><td>4,000</td>
+            <td>11%</td><td>12%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Net revenue", column=3).column_kind == "change"
+    assert _cell(cells, "Net revenue", column=4).column_kind == "yoy"
+    assert _cell(cells, "Net revenue", column=5).column_kind == "change"
+
+
+def test_a_short_year_over_year_column_is_dated_like_year_year_change():
+    # NVIDIA's 10-Q summaries: "Q3 FY18 | Q2 FY18 | Q3 FY17 | Q/Q | Y/Y" as
+    # dates; Apple's constant currency table prints "Y/Y | (Non-GAAP)" after
+    # the constant currency figure, which is no reported growth (parser 45).
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>October 29, 2017</td><td>July 30, 2017</td>
+            <td>October 30, 2016</td><td>Q/Q</td><td>Y/Y</td>
+            <td>Y/Y | (Non-GAAP)</td></tr>
+        <tr><td></td><td>Three Months Ended</td><td>Three Months Ended</td>
+            <td>Three Months Ended</td><td></td><td></td><td></td></tr>
+        <tr><td>Revenue</td><td>$2,636</td><td>$2,230</td><td>$2,004</td>
+            <td>18%</td><td>32%</td><td>31%</td></tr>
+        </table>"""
+    )
+    yoy = _cell(cells, "Revenue", column=5)
+    assert (yoy.column_kind, yoy.period_end, yoy.period_months) == (
+        "yoy",
+        date(2017, 10, 29),
+        3,
+    )
+    assert _cell(cells, "Revenue", column=4).column_kind == "change"
+    assert _cell(cells, "Revenue", column=6).column_kind == "change"
+
+
+def test_a_scale_line_under_every_column_is_no_change_columns_own_words():
+    # Meta's 10-Q MD&A: "(in millions, except percentages)" under every
+    # column, "% change" included. NVIDIA's "Change | (in millions)" holds
+    # dollar changes, which stay a change (parser 45).
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Three Months Ended June 30,</td></tr>
+        <tr><td></td><td>2022</td><td>2021</td><td>% change</td></tr>
+        <tr><td></td><td colspan="3">(in millions, except percentages)</td></tr>
+        <tr><td>Reality Labs</td><td>452</td><td>305</td><td>48%</td></tr>
+        </table>"""
+    )
+    growth = _cell(cells, "Reality Labs", column=3)
+    assert (growth.column_kind, growth.period_end, growth.period_months) == (
+        "yoy",
+        date(2022, 6, 30),
+        3,
+    )
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">Three Months Ended</td></tr>
+        <tr><td></td><td>April 30, 2006</td><td>May 1, 2005</td><td>Change</td></tr>
+        <tr><td></td><td colspan="3">(in millions)</td></tr>
+        <tr><td>Salaries and benefits</td><td>$86.0</td><td>$66.9</td>
+            <td>$19.1</td></tr>
+        <tr><td>Revenue</td><td>$682.2</td><td>$583.8</td><td>17%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Salaries and benefits", column=3).column_kind == "change"
+    assert _cell(cells, "Revenue", column=3).column_kind == "yoy"
+
+
+def test_a_change_from_prior_period_is_over_the_year_only_against_a_year_back():
+    # Alphabet's releases: revenues by geography against the quarter a year
+    # back, then against the quarter before, each "% Change from Prior
+    # Period | As Reported" (parser 45).
+    table = """<table>
+        <tr><td></td><td>Quarter Ended | {early}</td>
+            <td>Quarter Ended | September 30, 2026</td>
+            <td>Quarter Ended September 30, 2026 | % Change from Prior Period
+                | As Reported</td>
+            <td>Quarter Ended September 30, 2026 | % Change from Prior Period
+                | Less FX Effect</td></tr>
+        <tr><td>United States</td><td>$48,758</td><td>$67,681</td>
+            <td>39%</td><td>0%</td></tr>
+        </table>"""
+    cells = _cells(table.format(early="September 30, 2025"))
+    yoy = _cell(cells, "United States", column=3)
+    assert (yoy.column_kind, yoy.period_end, yoy.period_months) == (
+        "yoy",
+        date(2026, 9, 30),
+        3,
+    )
+    assert _cell(cells, "United States", column=4).column_kind == "change"
+    cells = _cells(table.format(early="June 30, 2026"))
+    assert _cell(cells, "United States", column=3).column_kind == "change"
+
+
+def test_a_day_alone_in_the_label_cell_joins_the_header_it_sits_in():
+    # Alphabet's 10-Q Executive Overview from Q1 2022 (parser 45).
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>Three Months Ended</td><td>Three Months Ended</td>
+            <td></td><td></td></tr>
+        <tr><td>March 31,</td><td></td><td></td><td></td><td></td></tr>
+        <tr><td></td><td>2022</td><td>2023</td><td>$ Change</td><td>% Change</td></tr>
+        <tr><td>Operating expenses</td><td>$18,318</td><td>$21,760</td>
+            <td>$3,442</td><td>19%</td></tr>
+        </table>"""
+    )
+    quarter = _cell(cells, "Operating expenses", column=2)
+    assert (quarter.period_end, quarter.period_months, quarter.fiscal_label) == (
+        date(2023, 3, 31),
+        3,
+        None,
+    )
+    growth = _cell(cells, "Operating expenses", column=4)
+    assert (growth.column_kind, growth.period_end) == ("yoy", date(2023, 3, 31))
+
+
+def test_a_change_with_a_year_alone_is_that_years_change():
+    # Mastercard's 10-Ks: "2013 | 2012 | 2011 | Percent Increase (Decrease)
+    # | 2013 | 2012" (parser 45). A dollar change beside it stays a change.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="3">For the Years Ended December 31,</td>
+            <td colspan="2">Dollar Increase (Decrease)</td>
+            <td colspan="2">Percent Increase (Decrease)</td></tr>
+        <tr><td>(in millions, except percentages)</td><td>2013</td><td>2012</td>
+            <td>2011</td><td>2013</td><td>2012</td><td>2013</td><td>2012</td></tr>
+        <tr><td>Net revenue</td><td>$8,346</td><td>$7,391</td><td>$6,714</td>
+            <td>$955</td><td>$677</td><td>12.9%</td><td>10.1%</td></tr>
+        </table>"""
+    )
+    late = _cell(cells, "Net revenue", column=6)
+    assert (late.column_kind, late.period_end, late.period_months) == (
+        "yoy",
+        date(2013, 12, 31),
+        12,
+    )
+    assert _cell(cells, "Net revenue", column=7).period_end == date(2012, 12, 31)
+    assert _cell(cells, "Net revenue", column=4).column_kind == "change"
+    # The year a change names must have its year before in the table.
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>2013</td><td>Percent Increase (Decrease) | 2013</td></tr>
+        <tr><td>Net revenue</td><td>$8,346</td><td>12.9%</td></tr>
+        </table>"""
+    )
+    assert _cell(cells, "Net revenue", column=2).column_kind == "change"
 
 
 def test_a_change_column_not_beside_two_years_stays_a_change():
@@ -709,13 +1028,57 @@ def test_a_title_naming_two_years_dates_columns_headed_by_a_year():
 
 def test_a_member_column_under_a_dated_title_is_not_the_line():
     """S&P Global's "Revenue by Type" heads each column with a type: a split
-    of revenue, never revenue itself, so its columns stay undated."""
+    of revenue, never revenue itself. Its columns are dated, as the kind
+    ``other`` that only a mapping naming the column reads (D10, issue 342)."""
     html = """<p>Revenue by Type</p><p>Periods ended June 30, 2016 and 2015</p>
     <table><tr><td></td><td>Subscription</td><td>Subscription</td></tr>
     <tr><td></td><td>2016</td><td>2015</td></tr>
     <tr><td></td><td>Three Months</td><td>Three Months</td></tr>
     <tr><td>Revenue</td><td>904</td><td>850</td></tr></table>"""
-    assert {c.period_end for c in _cells(html) if c.row_label == "Revenue"} == {None}
+    cells = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [(c.column_kind, c.period_end, c.period_months) for c in cells] == [
+        ("other", date(2016, 6, 30), 3),
+        ("other", date(2015, 6, 30), 3),
+    ]
+
+
+def test_a_measure_between_span_and_year_takes_the_documents_day():
+    """S&P Global's adjusted EPS tables head "2026 | Diluted EPS | Three
+    Months" under a title that names no day: the day of the document's
+    dated titles dates them, as the kind ``other``."""
+    html = """<p>Condensed Consolidated Statements of Income</p>
+    <p>Three and six months ended June 30, 2026 and 2025</p>
+    <table><tr><td></td><td>2026</td><td>2025</td></tr>
+    <tr><td></td><td>Three Months</td><td>Three Months</td></tr>
+    <tr><td>Revenue</td><td>3,900</td><td>3,600</td></tr></table>
+    <p>Adjusted Net Income attributable to SPGI and Diluted EPS</p>
+    <table><tr><td></td><td>2026</td><td>2025</td></tr>
+    <tr><td></td><td>Diluted EPS</td><td>Diluted EPS</td></tr>
+    <tr><td></td><td>Three Months</td><td>Three Months</td></tr>
+    <tr><td>Adjusted</td><td>$4.43</td><td>$4.10</td></tr></table>"""
+    cells = [
+        c for c in document_cells(html.encode(), "html") if c.row_label == "Adjusted"
+    ]
+    assert [(c.column_kind, c.period_end, c.period_months) for c in cells] == [
+        ("other", date(2026, 6, 30), 3),
+        ("other", date(2025, 6, 30), 3),
+    ]
+
+
+@pytest.mark.parametrize(
+    "header",
+    [
+        "commentary: | Three Months Ended September | 30, | 2022",
+        "restructuring program | Three Months Ended | 2020",
+        "2026 | Senior Notes | due 2030",
+        "Six Months Ended | (a) | 2017",
+    ],
+)
+def test_a_lead_in_or_a_maturity_beside_a_year_is_no_measure(header):
+    """Moody's 10-Qs run a lead-in's last words into the header, and its
+    debt tables print maturities: neither names a measure the year is
+    the period of."""
+    assert _measure_period(header, "December 31", 3) is None
 
 
 def test_a_span_in_the_label_cell_heads_the_blank_columns_after_it():
@@ -1742,3 +2105,95 @@ def test_an_amount_and_its_per_share_figure_under_one_header_are_read_apart():
     ]
     # One figure under each header is not a pair: the row keeps its label.
     assert {c.row_label for c in cells[4:]} == {"Shares used / per share"}
+
+
+def test_a_change_beside_bare_years_under_a_fiscal_year_title_is_that_years():
+    """Broadcom's fiscal 2020 release heads "Fiscal Year 2020 Financial
+    Highlights" over "GAAP | 2020 | 2019 | Change": the change is fiscal
+    2020's, on its percent cells; the dollar change stays a change."""
+    html = """<p><b>Fiscal Year 2020 Financial Highlights</b></p>
+    <table>
+    <tr><td></td><td>GAAP</td><td>GAAP</td><td>GAAP</td></tr>
+    <tr><td>(Dollars in millions)</td><td>2020</td><td>2019</td><td>Change</td></tr>
+    <tr><td>Net revenue</td><td>$23,888</td><td>$22,597</td><td>+6%</td></tr>
+    <tr><td>Net income</td><td>$2,960</td><td>$2,724</td><td>+$236</td></tr>
+    </table>"""
+    cells = _cells(html)
+    revenue = _cell(cells, "Net revenue", 3)
+    assert (revenue.column_kind, revenue.fiscal_label) == ("yoy", "FY 2020")
+    assert _cell(cells, "Net income", 3).column_kind == "change"
+
+
+def test_a_change_beside_bare_years_under_a_quarters_title_stays_a_change():
+    """A quarter's release prints bare years too: under "Second Quarter
+    Fiscal Year 2020" the years name no fiscal year to grow over."""
+    html = """<p><b>Second Quarter Fiscal Year 2020 Financial Highlights</b></p>
+    <table>
+    <tr><td>(Dollars in millions)</td><td>2020</td><td>2019</td><td>Change</td></tr>
+    <tr><td>Net revenue</td><td>$5,742</td><td>$5,517</td><td>+4%</td></tr>
+    </table>"""
+    assert _cell(_cells(html), "Net revenue", 3).column_kind == "change"
+
+
+def test_a_change_y_y_beside_bare_years_under_a_fiscal_year_title_is_dated():
+    """Broadcom's fiscal 2016 results: "2016 | 2015 | Change Y/Y"."""
+    html = """<p><b>Fiscal Year 2016 Financial Results From Continuing
+    Operations</b></p>
+    <table>
+    <tr><td>(Dollars in millions)</td><td>2016</td><td>2015</td><td>Change Y/Y</td></tr>
+    <tr><td>Net revenue</td><td>$13,240</td><td>$6,824</td><td>+94%</td></tr>
+    </table>"""
+    revenue = _cell(_cells(html), "Net revenue", 3)
+    assert (revenue.column_kind, revenue.fiscal_label) == ("yoy", "FY 2016")
+
+
+def test_a_quarters_amount_and_share_beside_its_change_pair_by_quarter():
+    """Broadcom's segment tables print each quarter's amount and its share
+    of revenue, "Q2 20 | Q2 20 | Q2 19 | Q2 19 | Change": the change is
+    the second quarter's of fiscal 2020 over fiscal 2019's."""
+    html = """<table>
+    <tr><td>Net revenue by segment</td><td>Q2 20</td><td>Q2 20</td>
+        <td>Q2 19</td><td>Q2 19</td><td>Change</td></tr>
+    <tr><td>Semiconductor solutions</td><td>$4,027</td><td>70%</td>
+        <td>$4,104</td><td>74%</td><td>-2%</td></tr>
+    </table>"""
+    change = _cell(_cells(html), "Semiconductor solutions", 5)
+    assert (change.column_kind, change.fiscal_label) == ("yoy", "Q2 2020")
+
+
+def test_a_header_row_with_its_own_label_heads_the_first_value_column():
+    """Broadcom's fiscal 2016 "Other Quarterly Data" heads its quarters
+    "Net Revenue by Segment | Q1 16 | Q4 15 | Q1 15 | Q/Q | Y/Y", each
+    quarter spanning a spacer and its figure: "Q1 16" had joined the label,
+    so its column and the growth over the year had no period."""
+    html = """<table>
+    <tr><td>Net Revenue by Segment</td><td></td><td colspan="2">Q1 16</td><td></td>
+        <td colspan="2">Q4 15</td><td></td><td colspan="2">Q1 15</td><td></td>
+        <td colspan="2">Y/Y</td></tr>
+    <tr><td>Enterprise Storage</td><td></td><td></td><td>38</td><td></td><td></td>
+        <td>35</td><td></td><td></td><td>29</td><td></td><td></td><td>40%</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Enterprise Storage"]
+    assert [(c.fiscal_label, c.column_kind) for c in cells] == [
+        ("Q1 2016", "period"),
+        ("Q4 2015", "period"),
+        ("Q1 2015", "period"),
+        ("Q1 2016", "yoy"),
+    ]
+
+
+def test_a_change_between_one_quarter_and_the_same_a_year_back_is_yoy():
+    """AMD's 2006 releases head "Change | Q1-06 vs Q4-05" and "Change |
+    Q1-06 vs Q1-05": the second is the year's change to Q1 2006."""
+    html = """<table>
+    <tr><td></td><td>Q1-06</td><td>Q4-05</td><td>Q1-05</td>
+    <td colspan=2>Change</td></tr>
+    <tr><td></td><td></td><td></td><td></td><td>Q1-06 vs Q4-05</td>
+    <td>Q1-06 vs Q1-05</td></tr>
+    <tr><td>Net Sales (billions)</td><td>$1.33</td><td>$1.35</td><td>$0.78</td>
+    <td>(1.5)%</td><td>70.5%</td></tr></table>"""
+    cells = [c for c in _cells(html) if "vs" in c.column_header]
+    assert [(c.column_kind, c.fiscal_label) for c in cells] == [
+        ("change", None),
+        ("yoy", "Q1 2006"),
+    ]

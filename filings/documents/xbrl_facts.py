@@ -16,10 +16,11 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterable, Iterator, Optional, cast
 
 from filings.parsers.doc_tables import TableCell
 from filings.parsers.doc_tables.headers import months_of_weeks
@@ -30,13 +31,35 @@ logger = logging.getLogger(__name__)
 
 COMPANY_FACTS = "https://data.sec.gov/api/xbrl/companyfacts/CIK{cik:010d}.json"
 FORMS = ("10-Q", "10-K", "10-Q/A", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A")
-#: The API's units, as the table parser names them.
+#: The API's units other than currencies, as the table parser names them.
 UNITS = {
-    "USD": "currency",
-    "USD/shares": "per_share",
     "shares": "count",
     "pure": "ratio",
 }
+#: A currency's ISO code, alone or per share: "USD", "EUR", "TWD/shares".
+_CURRENCY = re.compile(r"([A-Z]{3})(/shares)?")
+
+
+def unit_kind(unit: str) -> Optional[str]:
+    """The table parser's unit of an API unit, or None where it reads none.
+
+    Any ISO currency is an amount (``12co D11a``): ASML tags its us-gaap
+    statements in EUR, which the global xbrl mappings read like a US
+    filer's USD, and TSMC its IFRS statements in TWD.
+    """
+    if unit in UNITS:
+        return UNITS[unit]
+    found = _CURRENCY.fullmatch(unit)
+    if found is None:
+        return None
+    return "per_share" if found.group(2) else "currency"
+
+
+def unit_currency(unit: str) -> Optional[str]:
+    """The ISO currency of an API unit, in lower case: ``eur`` of
+    ``EUR/shares``; None for shares and pure."""
+    found = _CURRENCY.fullmatch(unit)
+    return found.group(1).lower() if found else None
 
 
 @dataclass
@@ -77,7 +100,7 @@ def by_filing(cik: int, payload: dict[str, Any]) -> list[FilingFacts]:
         for name, concept in concepts.items():
             label = concept.get("label") or name
             for unit, facts in (concept.get("units") or {}).items():
-                if unit not in UNITS:
+                if unit_kind(unit) is None:
                     continue
                 for f in facts:
                     form = str(f.get("form") or "")
@@ -213,8 +236,9 @@ def cells_of(payload: dict[str, Any]) -> list[TableCell]:
                 fiscal_label=None,
                 raw_text=f"{value:,}",
                 value=value,
-                unit=UNITS[fact["unit"]],
-                currency="usd" if fact["unit"].startswith("USD") else None,
+                # ``parse`` keeps only facts in a unit it reads.
+                unit=cast(str, unit_kind(fact["unit"])),
+                currency=unit_currency(fact["unit"]),
                 scale=Decimal(1),
                 footnote=None,
             )

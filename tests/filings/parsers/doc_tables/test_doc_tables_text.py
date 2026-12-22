@@ -169,3 +169,62 @@ def test_a_windows_1252_exhibit_keeps_its_quotes():
     ).encode("cp1252")
     (grid,) = html_grids(data)
     assert "Members’ net revenue" in str(grid)
+
+
+def test_a_span_centred_over_a_rule_heads_every_column_the_rule_spans():
+    """McGraw-Hill's 2004 releases center "Three Months" over a rule across
+    both years, its words over the second year alone."""
+    text = (
+        "                           The McGraw-Hill Companies\n"
+        "                              Statements of Income\n"
+        "                     Periods ended March 31, 2004 and 2003\n"
+        "\n"
+        "                     (in thousands, except per share data)\n"
+        "\n"
+        "       (unaudited)                                     Three Months\n"
+        "                                              -----------------------------\n"
+        "\n"
+        "                                               2004         2003    % Change\n"
+        "                                              ------       ------   --------\n"
+        "\n"
+        "       Operating revenue                   $ 911,575     $ 830,814      9.7\n"
+        "\n"
+        "       Income from operations                 91,048        65,952     38.1\n"
+    )
+    cells = [
+        c
+        for c in document_cells(text.encode(), "text")
+        if c.row_label == "Operating revenue"
+    ]
+    assert [(c.period_end, c.period_months, c.column_kind, c.value) for c in cells] == [
+        (date(2004, 3, 31), 3, "period", Decimal("911575")),
+        (date(2003, 3, 31), 3, "period", Decimal("830814")),
+        (date(2004, 3, 31), 3, "yoy", Decimal("9.7")),
+    ]
+
+
+def test_a_span_two_lines_above_its_rule_heads_every_column_the_rule_spans():
+    """Moody's reconciliations print the span and the day over one rule."""
+    text = (
+        "      Reconciliation to Non-GAAP Financial Measures (Unaudited)\n"
+        "\n"
+        "                                            Three Months Ended\n"
+        "                                             December 31, 2005\n"
+        "                                     ---------------------------------\n"
+        "Amounts in millions, except per\n"
+        " share amounts\n"
+        "\n"
+        "                                                             Non-GAAP\n"
+        "                                        As                   Financial\n"
+        "                                     Reported Adjustments    Measures*\n"
+        "                                     -------- -----------    ---------\n"
+        "\n"
+        "Revenue                              $  509.6                $  509.6\n"
+        "Diluted earnings per share           $   0.50   $  0.02      $   0.52\n"
+    )
+    cells = [
+        c
+        for c in document_cells(text.encode(), "text")
+        if c.row_label == "Diluted earnings per share"
+    ]
+    assert {(c.period_end, c.period_months) for c in cells} == {(date(2005, 12, 31), 3)}

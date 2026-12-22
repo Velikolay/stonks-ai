@@ -22,7 +22,7 @@ from calendar import monthrange
 from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Any, Iterable, Optional
+from typing import Any, Iterable, Optional, Sequence
 
 #: The forms that report a fiscal period, amendments included.
 PERIODIC_FORMS = ("10-K", "10-K/A", "10-Q", "10-Q/A", "20-F", "20-F/A")
@@ -155,6 +155,9 @@ class FiscalCalendar:
     offset: int
     #: (fiscal year, quarter) -> period end, from the company's own filings.
     known_ends: tuple[tuple[Period, date], ...] = ()
+    #: Quarter -> weeks its end falls after the year end before, for a
+    #: 52/53-week filer: Costco's 12, 24 and 36 (``quarter_weeks``).
+    weeks_after_year_end: tuple[tuple[int, int], ...] = ()
 
     @classmethod
     def of(cls, filings: Iterable[FilingPeriod]) -> Optional["FiscalCalendar"]:
@@ -183,7 +186,12 @@ class FiscalCalendar:
         for f in sorted(filings, key=lambda f: (f.period_end, f.id)):
             quarter = 4 if f.form_type in ANNUAL_FORMS else f.fiscal_quarter
             known.setdefault((f.fiscal_year, quarter), f.period_end)
-        return cls(tuple(candidates), offset, tuple(sorted(known.items())))
+        return cls(
+            tuple(candidates),
+            offset,
+            tuple(sorted(known.items())),
+            quarter_weeks(year_ends, known),
+        )
 
     def filed_period_of(self, period_end: date) -> Optional[Period]:
         """The fiscal period a filing of the company closed on ``period_end``.
@@ -228,10 +236,66 @@ class FiscalCalendar:
         for (year, q), end in self.known_ends:
             if (year, q) == (fiscal_year, quarter):
                 return end
-        for year_end in self.year_ends:
+        weeks = dict(self.weeks_after_year_end)
+        for i, year_end in enumerate(self.year_ends):
             if _named_year(year_end) + self.offset == fiscal_year:
+                before = self.year_ends[i - 1] if i > 0 else None
+                if (
+                    quarter == 3
+                    and quarter in weeks
+                    and not _weeks_apart(before, year_end)
+                ):
+                    # Nearer the year end it closes: the weeks a 52-week
+                    # year leaves after it (Costco's 16). A year end shifted
+                    # back from the first one sits whole years, not weeks,
+                    # after the one before it.
+                    return year_end - timedelta(weeks=52 - weeks[quarter])
+                if quarter in weeks and before is not None:
+                    # A 53-week year's fourth quarter takes the extra week:
+                    # Costco's third quarter of fiscal 2006 ended 36 weeks
+                    # after August 28, 2005, on May 7, 17 weeks before its
+                    # September 3 year end.
+                    return before + timedelta(weeks=weeks[quarter])
                 return _months_before(year_end, 3 * (4 - quarter))
         return None
+
+
+def quarter_weeks(
+    year_ends: Sequence[date], known: dict[Period, date]
+) -> tuple[tuple[int, int], ...]:
+    """The weeks each of a 52/53-week filer's first three quarters ends
+    after the year end before, as its own 10-Qs show; empty for a filer on
+    calendar months.
+
+    Before its first 10-Q a quarter's end is estimated, and months before
+    the year end miss a 12/12/12/16-week retailer's by weeks: Costco's third
+    quarter of fiscal 2003 ended on May 11, which three months before its
+    August 31 year end put on May 31, after the release of May 28, so its
+    results read as not yet ended (issue 565). Every 10-Q's period end must
+    be whole weeks after the year end before it, and the count of weeks
+    the one most of them give.
+    """
+    ends = sorted(year_ends)
+    found: dict[int, Counter[int]] = {}
+    for (_, quarter), end in known.items():
+        if quarter == 4:
+            continue
+        before = [e for e in ends if e < end]
+        if not before:
+            continue
+        days = (end - before[-1]).days
+        if days % 7:
+            return ()
+        found.setdefault(quarter, Counter())[days // 7] += 1
+    if set(found) != {1, 2, 3}:
+        return ()
+    return tuple((q, found[q].most_common(1)[0][0]) for q in (1, 2, 3))
+
+
+def _weeks_apart(before: Optional[date], year_end: date) -> bool:
+    """Two year ends a whole number of weeks apart: a 52/53-week filer's,
+    as its annual reports give them."""
+    return before is not None and (year_end - before).days % 7 == 0
 
 
 def _months_before(day: date, months: int) -> date:

@@ -11,9 +11,9 @@ so a header or a note is never read as a value.
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
-from typing import Optional
+from typing import Optional, cast
 
 #: Unicode superscripts, which :mod:`.html` writes for ``<sup>`` text.
 _SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾⁺⁻"
@@ -81,8 +81,8 @@ _NUMBER = re.compile(
     (?P<cur>{_CUR})?\s*
     (?P<sign2>[-−–])?\s*
     (?P<num>\d{{1,3}}(?:,\d{{3}})+(?:\.\d+)?|\d+(?:\.\d+)?|\.\d+)\s*
-    (?P<mult>billion|million|thousand|bn|mm|mn|[BMK])?\s*
-    (?P<suffix>%|pts?\.?|ppts?\.?|pp|bps|bp|basis\s+points?|x)?\s*
+    (?P<mult>billion|million|thousand|bn|mm|mn|[BMK](?!p))?\s*
+    (?P<suffix>%|pts?\.?|ppts?\.?|pp|bps|bpts?\.?|bp|basis\s+points?|x)?\s*
     (?P<close>\))?\s*
     (?P<mult2>billion|million|thousand|(?-i:[BMK]))?\s*
     (?P<suffix2>%|pts?\.?|ppts?|pp|bps|bp|x)?
@@ -167,7 +167,58 @@ def parse_value(text: str) -> Optional[Parsed]:
     single = _parse_single(raw)
     if single is not None:
         return single
-    return _parse_range(raw) or _parse_pair(raw)
+    return _parse_range(raw) or _parse_plus_minus(raw) or _parse_pair(raw)
+
+
+#: A point and its tolerance: "$3,533M +/- $75M", "30.75% +/- 1%", "47.5%
+#: plus/minus 100bps" (Broadcom's outlook tables, fiscal 2012-2019).
+_PLUS_MINUS = re.compile(
+    r"\s*(?:\+\s*/\s*[-−–]|±|plus\s*/\s*minus|plus or minus)\s*", re.I
+)
+
+
+def plus_minus(raw: str) -> Optional[tuple[Parsed, Decimal, Decimal]]:
+    """A cell printed as a point plus or minus a tolerance: the point, and
+    the range's low and high in the point's own unit and scale, else None.
+
+    A percentage's tolerance is in percent or basis points ("100bps" is a
+    point); an amount's in the same currency, at its own scale or the
+    point's ("$3,550 +/- $75M" is 3,475 to 3,625 million)."""
+    parts = _PLUS_MINUS.split(normalize(raw))
+    if len(parts) != 2 or not all(parts):
+        return None
+    point, width = (_parse_single(part) for part in parts)
+    if point is None or width is None or point.value is None or width.value is None:
+        return None
+    if width.value < 0:
+        return None
+    if point.unit == "percent":
+        if width.unit == "percent":
+            tolerance = width.value
+        elif width.unit == "bps":
+            tolerance = width.value / 100
+        else:
+            return None
+    elif point.unit is None and width.unit is None:
+        if point.currency and width.currency and point.currency != width.currency:
+            return None
+        scale = point.scale or width.scale
+        point = replace(point, currency=point.currency or width.currency, scale=scale)
+        tolerance = width.value * (width.scale or scale or 1) / (scale or 1)
+    else:
+        return None
+    centre = cast(Decimal, point.value)  # checked above; ``replace`` keeps it
+    return point, centre - tolerance, centre + tolerance
+
+
+def _parse_plus_minus(raw: str) -> Optional[Parsed]:
+    """A point plus or minus a tolerance read as its range's low end, as a
+    range is; the guidance stage reads both ends from the raw text."""
+    found = plus_minus(raw)
+    if found is None:
+        return None
+    point, low, _ = found
+    return replace(point, value=low)
 
 
 #: Two percentages a slash apart: "24% / 22%" (Microsoft's investor metrics,

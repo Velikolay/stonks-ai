@@ -40,7 +40,7 @@ from lxml import etree
 from filings.parsers.doc_tables import TableCell
 
 from .edgar import SEC_ARCHIVES
-from .xbrl_facts import UNITS, cells_of
+from .xbrl_facts import cells_of, unit_kind
 
 logger = logging.getLogger(__name__)
 
@@ -64,10 +64,6 @@ _STANDARD = (
 )
 #: A typed axis that dates when an amount is expected to be satisfied.
 _TIMING_AXIS = "ExpectedTimingOfSatisfactionStartDateAxis"
-#: Units of an amount: a share of the obligations due within a window
-#: (``...RemainingPerformanceObligationPercentage``) is tagged on the same
-#: next-day start date and is never the whole.
-_AMOUNTS = ("USD",)
 _SKIP_FILES = ("_cal.xml", "_def.xml", "_lab.xml", "_pre.xml", "_ref.xml")
 
 
@@ -127,7 +123,7 @@ def _measure(text: str) -> str:
 
 
 def _unit(element: etree._Element) -> Optional[str]:
-    """The unit as the company facts name it: USD, USD/shares, shares, pure."""
+    """The unit as the company facts name it: USD, EUR/shares, shares, pure."""
     divide = element.find(f"{{{_XBRLI}}}divide")
     if divide is not None:
         num = divide.findtext(f"{{{_XBRLI}}}unitNumerator/{{{_XBRLI}}}measure")
@@ -196,7 +192,7 @@ def facts(data: bytes) -> list[dict[str, Any]]:
             continue
         context = contexts.get(element.get("contextRef"))
         unit = units.get(element.get("unitRef"))
-        if context is None or unit not in UNITS:
+        if context is None or unit is None or unit_kind(unit) is None:
             continue
         if element.get(_XSI_NIL) in ("true", "1"):
             continue
@@ -252,7 +248,13 @@ def dimensioned(stored: list[dict[str, Any]]) -> list[dict[str, Any]]:
         if not f.get("dims"):
             continue
         dims = f["dims"]
-        if f["unit"] in _AMOUNTS and (f["concept"], f["unit"], f["end"]) not in totals:
+        # Only an amount: a share of the obligations due within a window
+        # (``...RemainingPerformanceObligationPercentage``) is tagged on the
+        # same next-day start date and is never the whole.
+        if (
+            unit_kind(f["unit"]) == "currency"
+            and (f["concept"], f["unit"], f["end"]) not in totals
+        ):
             dims = _whole(dims, f["end"])
         fact = {k: v for k, v in f.items() if k != "dims"}
         if dims:
