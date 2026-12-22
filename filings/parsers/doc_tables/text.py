@@ -225,15 +225,34 @@ def _over(chunk: _Chunk, columns: list[tuple[int, int]]) -> list[int]:
     return [min(range(len(columns)), key=lambda k: abs(sum(columns[k]) / 2 - middle))]
 
 
-def _ruled(chunk: _Chunk, rule: Optional[_Line]) -> _Chunk:
+def _rule_below(lines: list[_Line], i: int, first: int, left: int) -> Optional[_Line]:
+    """The rule of dashes under line ``i``, across the header lines over the
+    columns right below it: Moody's "Three Months Ended" over "December 31,
+    2005" over the rule. A note left of the columns ends the search."""
+    for line in lines[i + 1 : first]:
+        if line.separator:
+            return line
+        if line.blank or any(c.start < left for c in line.chunks):
+            return None
+    return None
+
+
+def _ruled(chunk: _Chunk, rule: Optional[_Line], line: list[_Chunk]) -> _Chunk:
     """A header chunk as wide as the rule of dashes right under it, where
-    one dash run holds it: McGraw-Hill's 2004 releases center "Three Months"
-    over a rule across the year columns, its words over the second alone."""
+    one dash run holds it and no other chunk of its line: McGraw-Hill's 2004
+    releases center "Three Months" over a rule across the year columns, its
+    words over the second alone. Moody's "Three Months" and "Six Months"
+    over one rule keep their own columns."""
     if rule is None:
         return chunk
     # Each run of dashes alone: "---------- ----------" rules two columns.
     for run in _WORD.finditer(rule.text):
         if run.start() <= chunk.start and chunk.end <= run.end():
+            if any(
+                c is not chunk and run.start() < c.end and c.start < run.end()
+                for c in line
+            ):
+                return chunk
             return _Chunk(run.start(), run.end(), chunk.text, chunk.value)
     return chunk
 
@@ -322,8 +341,9 @@ def text_grids(data: str | bytes) -> list[Grid]:
         indents: list[int] = []
         above: list[str] = []
         head = [ln for ln in lines[top:first] if not (ln.blank or ln.separator)]
+        # A line of years heads one column a year, whatever rule is under it.
         below = {
-            id(ln): lines[i + 1] if i + 1 < first and lines[i + 1].separator else None
+            id(ln): None if ln.years_only else _rule_below(lines, i, first, left)
             for i, ln in enumerate(lines[top:first], start=top)
         }
         # Lines above the first that names a period are the title, however
@@ -341,7 +361,7 @@ def text_grids(data: str | bytes) -> list[Grid]:
             # stays a header: "(unaudited)   Three Months   Nine Months".
             words = [c for c in line.chunks if not _SEPARATOR.match(c.text)]
             over = [c for c in words if c.start >= left or line.years_only]
-            spans = [_over(_ruled(c, below[id(line)]), columns) for c in over]
+            spans = [_over(_ruled(c, below[id(line)], over), columns) for c in over]
             # One chunk across most columns that names several years is a
             # centered title line: "Periods ended September 30, 2004 and
             # 2003". A span over every column names one ("Twelve Months
