@@ -1967,7 +1967,9 @@ period end and so no mapping bounded by period read them. A filer on
 52- or 53-week years whose 10-Qs all end whole weeks after the year end
 before has its earlier quarters ended that many weeks after the year end,
 the count most of its 10-Qs give, and its third quarter that many weeks
-before the next (`quarter_weeks` in
+before the next where the year ends before the first annual report are
+shifted back by whole years, so a 53-week year's extra week falls in its
+fourth quarter only between year ends its filings give (`quarter_weeks` in
 [fiscal_periods.py](filings/fiscal_periods.py)): Costco's quarters run
 12, 12, 12 and 16 weeks, and three months before its August 31 year end
 put the third quarter of fiscal 2003 on May 31, after its May 28 release,
@@ -2385,7 +2387,8 @@ statement's name and basis title it ("Condensed Income Statements
 ("Item 2—Management's Discussion and Analysis ... (Continued) (dollars in
 millions, except per share ...)", at the item's start or at the top of
 every page), or a scale line alone right under the item's heading, holds
-for each later table of amounts (one that prints a currency sign) that
+until another item's heading (one whose title opens on a capital, not a
+sentence that opens on "Item 1A") for each later table of amounts (one that prints a currency sign) that
 states no scale of its own, a row's own label aside ("Total cardholders
 (000s)"), and is set before the table's context, which may end in a
 lead-in's colon (`_heading_scale`, `_scale_alone` in
@@ -3024,7 +3027,8 @@ any space between the words: Walmart's statements label the segment
 Sam's Club less a region, "U.S.". A name's initialism may drop its stops
 ("Sam's Club US membership income"). A name of three to six capitals
 that a PDF's text breaks with a space, where the font kerns a pair, is
-still that name, capitals only (`_with_initialisms_joined` in
+still that name, capitals only and not between two words in capitals,
+as a line set in capitals prints them (`_with_initialisms_joined` in
 [clauses.py](filings/kpis/clauses.py)): Amazon's 2023-2025 letters print
 "A WS revenue", and its segment revenue there had been dropped as naming
 no AWS. A member's name without the

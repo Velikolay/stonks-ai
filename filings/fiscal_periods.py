@@ -239,12 +239,23 @@ class FiscalCalendar:
         weeks = dict(self.weeks_after_year_end)
         for i, year_end in enumerate(self.year_ends):
             if _named_year(year_end) + self.offset == fiscal_year:
-                if quarter == 3 and quarter in weeks:
+                before = self.year_ends[i - 1] if i > 0 else None
+                if (
+                    quarter == 3
+                    and quarter in weeks
+                    and not _weeks_apart(before, year_end)
+                ):
                     # Nearer the year end it closes: the weeks a 52-week
-                    # year leaves after it (Costco's 16).
+                    # year leaves after it (Costco's 16). A year end shifted
+                    # back from the first one sits whole years, not weeks,
+                    # after the one before it.
                     return year_end - timedelta(weeks=52 - weeks[quarter])
-                if quarter in weeks and i > 0:
-                    return self.year_ends[i - 1] + timedelta(weeks=weeks[quarter])
+                if quarter in weeks and before is not None:
+                    # A 53-week year's fourth quarter takes the extra week:
+                    # Costco's third quarter of fiscal 2006 ended 36 weeks
+                    # after August 28, 2005, on May 7, 17 weeks before its
+                    # September 3 year end.
+                    return before + timedelta(weeks=weeks[quarter])
                 return _months_before(year_end, 3 * (4 - quarter))
         return None
 
@@ -279,6 +290,12 @@ def quarter_weeks(
     if set(found) != {1, 2, 3}:
         return ()
     return tuple((q, found[q].most_common(1)[0][0]) for q in (1, 2, 3))
+
+
+def _weeks_apart(before: Optional[date], year_end: date) -> bool:
+    """Two year ends a whole number of weeks apart: a 52/53-week filer's,
+    as its annual reports give them."""
+    return before is not None and (year_end - before).days % 7 == 0
 
 
 def _months_before(day: date, months: int) -> date:

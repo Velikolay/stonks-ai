@@ -2282,6 +2282,9 @@ def test_a_segments_initialism_a_pdf_splits_still_names_it():
     caps = "AS THAT TER M IS DEFINED, revenue grew 4.1%."
     assert segment_unnamed(fact(caps, "MIS")) is not None
     assert segment_unnamed(fact("Growth on M I S revenue was 4.1%.", "MIS")) is None
+    # A word in capitals on one side only is prose: "Generative AI. A WS".
+    after_ai = "We leverage Generative AI. A WS revenue grew 4.1%."
+    assert segment_unnamed(fact(after_ai, "AWS")) is None
     # Nor is the figure a "WS" part of the segment's revenue.
     from filings.kpis.clauses import part_of_segment
 

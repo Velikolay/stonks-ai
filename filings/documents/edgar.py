@@ -203,7 +203,13 @@ def candidate_filings(filings: Iterable[FilingRef]) -> list[tuple[FilingRef, str
             picked.append((f, "legacy"))
         elif f.filing_date < ITEMS_RELIABLE_FROM and _exhibit_items_only(f.items):
             picked.append((f, "exhibits"))
-        elif "9.01" in (f.items or "") and _fills_gap(f.filing_date, earnings_dates):
+        elif (
+            f.filing_date >= ITEMS_RELIABLE_FROM
+            and "9.01" in (f.items or "")
+            and _fills_gap(f.filing_date, earnings_dates)
+        ):
+            # Only where item lists name every earnings 8-K: before 2011
+            # gaps are common and say nothing.
             picked.append((f, "gap"))
     return picked
 

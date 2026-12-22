@@ -1418,6 +1418,14 @@ def test_an_8k_where_a_quarters_earnings_8k_is_missing_is_read_by_its_text():
     ]
     picked = {f.accession: why for f, why in candidate_filings(filings)}
     assert picked == {"q4": "earnings", "q1": "gap", "q2": "earnings", "q3": "earnings"}
+    # Before 2011 item lists miss earnings 8-Ks, and a gap says nothing:
+    # NVIDIA's 8-K of November 2006 (Items 1.01 and 9.01) is not read.
+    early = [
+        _filing("q2", "2006-08-10", "2.02,9.01"),
+        _filing("deal", "2006-11-09", "1.01,9.01"),
+        _filing("q4", "2007-02-14", "2.02,9.01"),
+    ]
+    assert [why for _, why in candidate_filings(early)] == ["earnings", "earnings"]
     docs = [IndexDocument("2", "EX-99.1", "EX-99.1", "f58450exv99w1.htm", 1)]
     assert [r.check_text for r in exhibits_of(filings[1], "gap", docs)] == [True]
     assert (

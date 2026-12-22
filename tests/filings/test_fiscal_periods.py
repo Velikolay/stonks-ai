@@ -140,6 +140,19 @@ def test_a_52_53_week_filers_quarters_before_its_first_10q_end_by_weeks():
     assert calendar.period_end_of(2004, 1) == date(2003, 11, 23)
     assert calendar.period_end_of(2004, 3) == date(2004, 5, 9)
     assert calendar.period_end_of(2010, 2) == known[(2010, 2)]
+    # A 53-week year's fourth quarter takes the extra week: fiscal 2006
+    # ended on September 3, and its third quarter 36 weeks after August 28,
+    # 2005, on May 7, not 16 weeks before the year end.
+    weekly = FiscalCalendar(
+        (date(2005, 8, 28), date(2006, 9, 3)), 0, (), ((1, 12), (2, 24), (3, 36))
+    )
+    assert weekly.period_end_of(2006, 3) == date(2006, 5, 7)
+    assert weekly.period_end_of(2006, 1) == date(2005, 11, 20)
+    # Year ends shifted back by whole years count from the one it closes.
+    shifted = FiscalCalendar(
+        (date(2005, 8, 29), date(2006, 8, 29)), 0, (), ((1, 12), (2, 24), (3, 36))
+    )
+    assert shifted.period_end_of(2006, 3) == date(2006, 5, 9)
     # A filer on calendar months keeps months.
     months = {
         (2010, 1): date(2009, 11, 30),

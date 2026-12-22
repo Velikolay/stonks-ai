@@ -2762,22 +2762,22 @@ def _with_initialisms_joined(text: str, names: Sequence[str]) -> str:
     Amazon's 2023-2025 letters print "A WS revenue" (and "Y oY", "T o our
     shareholders"), which named no AWS. Only the name's own capitals join,
     so "a ws" stays two words, and a name of two capitals ("MA") is not
-    joined from two words ("M A"). Nor does a line of capitals: "AS THAT
-    TER M IS DEFINED" names no MIS.
+    joined from two words ("M A"). Nor does a line of capitals, where the
+    words on both sides are capitals too: "AS THAT TER M IS DEFINED" names
+    no MIS, while "leverage Generative AI. A WS is offering" names AWS.
     """
     for name in names:
         if _INITIALISM.fullmatch(name):
             pattern = re.compile(rf"(?<![A-Za-z0-9&]){' ?'.join(name)}(?![A-Za-z0-9&])")
 
             def joined(match: re.Match[str]) -> str:
-                around = (
-                    match.string[max(0, match.start() - 30) : match.start()].split()[
-                        -1:
-                    ]
-                    + match.string[match.end() : match.end() + 30].split()[:1]
-                )
-                if " " in match.group(0) and any(
-                    _CAPITALS.fullmatch(w) for w in around
+                before = match.string[max(0, match.start() - 30) : match.start()]
+                after = match.string[match.end() : match.end() + 30]
+                around = before.split()[-1:] + after.split()[:1]
+                if (
+                    " " in match.group(0)
+                    and len(around) == 2
+                    and all(_CAPITALS.fullmatch(w) for w in around)
                 ):
                     return match.group(0)
                 return name

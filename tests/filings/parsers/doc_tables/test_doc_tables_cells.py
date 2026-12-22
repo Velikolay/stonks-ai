@@ -350,6 +350,40 @@ def test_a_page_headers_scale_holds_over_a_rows_scale_above_it():
     assert _cell(cells, "Gross Margin").scale == MILLION
 
 
+def test_an_items_heading_scale_ends_at_the_next_item():
+    # Item 7 states millions; Item 8 states none in its heading, and a note
+    # table that states no scale keeps the thousands of the table before.
+    html = """
+    <p>Item 7—Management's Discussion and Analysis (dollars in millions)</p>
+    <table>
+    <tr><td></td><td>2010</td></tr>
+    <tr><td>Net sales</td><td>$ 100</td></tr>
+    </table>
+    <p>Item 8—Financial Statements and Supplementary Data</p>
+    <p>Consolidated Statements of Income</p>
+    <p>(in thousands)</p>
+    <table>
+    <tr><td></td><td>2010</td></tr>
+    <tr><td>Revenue</td><td>$ 2,000</td></tr>
+    </table>
+    <p>Note 5</p>
+    <p>Leases</p>
+    <table>
+    <tr><td></td><td>2010</td></tr>
+    <tr><td>Rent expense</td><td>$ 300</td></tr>
+    </table>"""
+    cells = _cells(html)
+    assert _cell(cells, "Net sales").scale == MILLION
+    assert _cell(cells, "Revenue").scale == THOUSAND
+    assert _cell(cells, "Rent expense").scale == THOUSAND
+    # A sentence that opens on an item ends nothing.
+    from filings.parsers.doc_tables.html import _is_item_heading
+
+    assert _is_item_heading("Item 7A. Quantitative and Qualitative Disclosures")
+    assert not _is_item_heading("Item 1A of our annual report describes the risks.")
+    assert not _is_item_heading("Item 1A, Risk Factors, in our Form 10-K.")
+
+
 def test_scale_phrasings():
     for phrase, scale in [
         ("$ in millions", MILLION),

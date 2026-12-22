@@ -102,6 +102,7 @@ def html_grids(html: str | bytes) -> list[Grid]:
     since: list[str] = []  # blocks since the previous table
     last_scale = ""  # the latest text stating a scale, in or between tables
     heading_scale = ""  # the latest scale an item's heading states
+    heading_item = ""  # the item that heading names ("2", "7a")
     own_contexts: list[str] = []  # each table's context before a scale carried to it
     box_title = ""  # the name a box of heading lines gives the next table
     box_lines = 0  # how many of ``since`` the box printed
@@ -113,13 +114,21 @@ def html_grids(html: str | bytes) -> list[Grid]:
                 since.append(block)
                 if _ITEM_HEADER.match(block):
                     # The item's heading, at its start or as each page's
-                    # running header.
-                    heading_scale = _heading_scale(block) or heading_scale
+                    # running header. Another item's heading that states
+                    # none ends the scale: "Item 7A" or "Item 8" after an
+                    # Item 7 in millions states its own.
+                    item = _item_of(block)
+                    if scale := _heading_scale(block):
+                        heading_scale, heading_item = scale, item
+                    elif item != heading_item and _is_item_heading(block):
+                        heading_scale, heading_item = "", item
                 elif len(blocks) > 1 and _ITEM_HEADER.match(blocks[-2][0]):
                     # The scale line right under the item's heading
                     # ("Item 2—Management's Discussion ..." over "(amounts
                     # in millions, except ...)"), printed once.
-                    heading_scale = _scale_alone(block) or heading_scale
+                    if scale := _scale_alone(block):
+                        heading_scale = scale
+                        heading_item = _item_of(blocks[-2][0])
             continue
         table = cast(_Element, payload)  # a table's is its element
         rows, indents = _table_rows(table)
@@ -597,6 +606,28 @@ def _scale_line(texts: list[str]) -> str:
 _CURRENCY_SIGN = re.compile(r"[$€£¥]")
 #: A report's running header names its item: "Item 2—Management's ...".
 _ITEM_HEADER = re.compile(r"item\s*\d+[a-z]?\b", re.I)
+
+
+def _item_of(block: str) -> str:
+    """The item a block that opens on "Item" names: "7a" of "Item 7A."."""
+    found = re.match(r"item\s*(\d+[a-z]?)\b", block, re.I)
+    return found.group(1).lower() if found else ""
+
+
+def _is_item_heading(block: str) -> bool:
+    """An item's heading, not a sentence that opens on one: "Item 7A.
+    Quantitative and Qualitative Disclosures About Market Risk", not "Item
+    1A of our annual report describes ...". Its title opens on a capital,
+    and the item's own number and stop end no sentence."""
+    if len(block) > 200:
+        return False
+    title = re.sub(r"^item\s*\d+[a-z]?\s*[.:\-\u2013\u2014]*\s*", "", block, flags=re.I)
+    title = re.sub(r"\([^()]*\)", " ", title).strip(' "“')
+    return (
+        title[:1].isupper()
+        and not title.endswith(".")
+        and not re.search(r"[.!?]\s+[A-Z]", title)
+    )
 
 
 def _heading_scale(block: str) -> str:
