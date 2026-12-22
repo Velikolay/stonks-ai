@@ -2259,6 +2259,47 @@ def test_a_segments_figure_must_name_its_segment():
     assert segment_unnamed(fact("Mobilityx grew 4.1%.", "Mobility")) is not None
 
 
+def test_a_segments_initialism_a_pdf_splits_still_names_it():
+    from filings.kpis.clauses import Setting, segment_unnamed
+
+    def fact(quote, member):
+        return replace(
+            _fact(quote, "4.1", "units"), axis="Business Segment", member=member
+        )
+
+    # Amazon's 2023-2025 letters: the PDF's text breaks the kerned pair.
+    quote = (
+        "By segment, North America revenue increased 12% Y oY, and A WS "
+        "revenue increased 4.1% Y oY."
+    )
+    assert segment_unnamed(fact(quote, "AWS")) is None
+    assert segment_unnamed(fact("Grew 4.1%.", "AWS"), Setting(heading="A WS")) is None
+    # Capitals only: "a ws" is two words, and a name of two capitals is
+    # left as it is.
+    assert segment_unnamed(fact("Sales of a ws grew 4.1%.", "AWS")) is not None
+    assert segment_unnamed(fact("M A revenue grew 4.1%.", "MA")) is not None
+    # Nor in a line of capitals: "TER M IS DEFINED" is "TERM IS".
+    caps = "AS THAT TER M IS DEFINED, revenue grew 4.1%."
+    assert segment_unnamed(fact(caps, "MIS")) is not None
+    assert segment_unnamed(fact("Growth on M I S revenue was 4.1%.", "MIS")) is None
+    # Nor is the figure a "WS" part of the segment's revenue.
+    from filings.kpis.clauses import part_of_segment
+
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern=r"revenue")
+    letter = (
+        "By segment, North America revenue increased 12% Y oY from $316B to "
+        "$353B, International revenue grew 11% Y oY from $118B to $131B, and "
+        "A WS revenue increased 13% Y oY from $80B to $91B."
+    )
+    split = replace(_fact(letter, "91"), kpi="revenue", axis="Product", member="AWS")
+    lines = ("North America", "International", "AWS")
+    assert part_of_segment(split, revenue, "Amazon", lines) is None
+    # Named before the sentence.
+    text = "A WS had a strong year. Operating income grew 4.1%."
+    named = fact("Operating income grew 4.1%.", "AWS")
+    assert segment_unnamed(named, Setting(), text, lines) is None
+
+
 def test_a_segments_figure_is_judged_by_its_name_not_as_a_part():
     comp = llm.KpiSpec(
         "comparable_sales_growth",

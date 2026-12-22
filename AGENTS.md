@@ -3022,7 +3022,12 @@ The subject is read on the longest of the segment's names it holds, with
 any space between the words: Walmart's statements label the segment
 "Sam's\xa0Club U.S.", and "membership income of Sam's Club U.S." read as
 Sam's Club less a region, "U.S.". A name's initialism may drop its stops
-("Sam's Club US membership income"). A member's name without the
+("Sam's Club US membership income"). A name of three to six capitals
+that a PDF's text breaks with a space, where the font kerns a pair, is
+still that name, capitals only (`_with_initialisms_joined` in
+[clauses.py](filings/kpis/clauses.py)): Amazon's 2023-2025 letters print
+"A WS revenue", and its segment revenue there had been dropped as naming
+no AWS. A member's name without the
 company's words names it too, for a figure the model filed on that member
 (`without_company` in [names.py](filings/kpis/names.py)): a call says "in
 International" and "the U.S." for Walmart International and Walmart U.S.
