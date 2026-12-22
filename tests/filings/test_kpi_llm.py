@@ -31,6 +31,9 @@ from filings.kpis.proposals import (
 )
 from filings.scripts.kpi_eval import (
     GOLDEN,
+)
+from filings.scripts.kpi_eval import PERIODS as GOLDEN_PERIODS
+from filings.scripts.kpi_eval import (
     _excluded,
     _read,
     compare,
@@ -461,7 +464,8 @@ def test_the_golden_set_is_well_formed():
     urls = {d["source_url"] for d in documents}
     for fact in _read(GOLDEN / "facts.csv"):
         assert fact["source_url"] in urls
-        assert fact["period"] in llm.PERIODS and fact["kind"] in ("actual", "guidance")
+        assert fact["period"] in GOLDEN_PERIODS
+        assert fact["kind"] in ("actual", "guidance")
         assert fact["value"] or (fact["low"] and fact["high"])
     # A change is tuned on dev and judged on test, so both must exist.
     assert {d["split"] for d in documents} == {"dev", "test"}
@@ -2623,3 +2627,137 @@ def test_a_zero_percent_is_a_figure_and_a_bare_zero_is_not():
     )
     assert value_in_units(Decimal(0), "units", quote, percent=True) == Decimal(0)
     assert value_in_units(Decimal(0), "units", "We had 0 stores in 2019.") is None
+
+
+# Backlog 4.5 round 1 (December 2026): a flow's year to date is kept on it.
+
+
+def _year_to_date_run(text, published, year_end, *facts, kpi=None):
+    spec = kpi or llm.KpiSpec(
+        "operating_cash_flow",
+        "Operating Cash Flow",
+        "usd",
+        "flow",
+        pattern=r"cash provided by operat",
+    )
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", year_end, year_end.year, 4)])
+
+    def ask(prompt, schema):
+        return {"facts": list(facts)}
+
+    return candidates(ask, "Acme", [spec], published, text, calendar, verify=False)
+
+
+def test_a_flows_nine_months_are_kept_as_its_year_to_date():
+    from filings.scripts.kpi_eval import period_of
+
+    text = (
+        "Net cash provided by operating activities was $93 million in the first "
+        "nine months of 2003, compared to $61 million in the first nine months of 2002."
+    )
+    found = _year_to_date_run(
+        text,
+        date(2003, 11, 10),
+        date(2002, 12, 31),
+        _fact(
+            kpi="operating_cash_flow",
+            kind="actual",
+            year=2003,
+            period="Q3",
+            amount=[93],
+            scale="millions",
+        ),
+        _fact(
+            kpi="operating_cash_flow",
+            kind="actual",
+            year=2002,
+            period="Q3",
+            amount=[61],
+            scale="millions",
+        ),
+    )
+    assert [(c.dropped, period_of(c), c.value) for c in found] == [
+        (None, "9M", Decimal(93_000_000)),
+        (None, "9M", Decimal(61_000_000)),
+    ]
+
+
+def test_a_year_to_date_that_closes_another_quarter_stays_dropped():
+    # A first quarter's six months ended December 31 are no first half: the
+    # fiscal year ends in September.
+    text = (
+        "Net cash provided by operating activities was $1.2 billion for the six "
+        "months ended December 31, 2025."
+    )
+    (found,) = _year_to_date_run(
+        text,
+        date(2026, 1, 30),
+        date(2025, 9, 30),
+        _fact(
+            kpi="operating_cash_flow",
+            kind="actual",
+            year=2026,
+            period="Q1",
+            amount=[1.2],
+        ),
+    )
+    assert "six-month" in found.dropped
+
+
+def test_storage_deployed_through_the_second_quarter_is_the_first_half():
+    from filings.scripts.kpi_eval import period_of
+
+    storage = llm.KpiSpec(
+        "energy_storage_deployed",
+        "Energy Storage Deployed",
+        "gwh",
+        "flow",
+        pattern=r"deploy\w* [\d.,]+ ?[GM]Wh",
+    )
+    text = (
+        "In 2021, we have deployed 1.72 GWh of energy storage products and 177 "
+        "megawatts of solar energy systems through the second quarter."
+    )
+    (found,) = _year_to_date_run(
+        text,
+        date(2021, 7, 27),
+        date(2020, 12, 31),
+        # The model reads the G as billions.
+        _fact(
+            kpi="energy_storage_deployed",
+            kind="actual",
+            year=2021,
+            period="Q2",
+            amount=[1.72],
+            scale="billions",
+        ),
+        kpi=storage,
+    )
+    assert (found.dropped, period_of(found), found.value) == (
+        None,
+        "H1",
+        Decimal("1.72"),
+    )
+
+
+def test_an_annual_reports_fourth_quarter_is_its_year():
+    from filings.kpis.proposals import annual_report, on_year
+
+    growth = llm.Proposal(
+        "linkedin_sessions_growth",
+        "actual",
+        2019,
+        4,
+        None,
+        Decimal(27),
+        None,
+        None,
+        "units",
+        "LinkedIn revenue increased 28%, with record levels of engagement "
+        "highlighted by LinkedIn sessions growth of 27%.",
+    )
+    assert on_year(growth).fiscal_quarter is None
+    quarter = replace(growth, quote="Revenue for the fourth quarter grew 27%.")
+    assert on_year(quarter).fiscal_quarter == 4
+    assert annual_report("10-K", "mdna") and annual_report("20-F", "mdna")
+    assert not annual_report("10-Q", "mdna") and not annual_report("10-K", "release")

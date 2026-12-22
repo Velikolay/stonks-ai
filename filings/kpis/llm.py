@@ -232,6 +232,12 @@ class Proposal:
     #: renamed ("MIS" for Moody's Investors Service): a sentence that names
     #: one names the segment (:func:`filings.kpis.segments.other_names`).
     member_names: tuple[str, ...] = ()
+    #: The months of a year to date that is neither a half nor the year,
+    #: ending with ``fiscal_quarter``: 9 for the first nine months. None for
+    #: a quarter, a half or a year. The model never answers one: a flow's
+    #: figure the sentence gives for nine months is moved onto them
+    #: (:func:`filings.kpis.proposals.on_own_span`).
+    months: Optional[int] = None
 
     def names(self) -> tuple[str, ...]:
         """The member's name and its other names, the member first."""

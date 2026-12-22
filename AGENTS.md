@@ -2864,7 +2864,9 @@ sales and membership income rows.
 
 **The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
-transcripts, remarks, letters, commentary, releases and report pages.
+transcripts, remarks, letters, commentary, releases, report pages and the
+10-Q and 10-K MD&A sections (`PROSE_TYPES` in
+[kpi_propose.py](filings/scripts/kpi_propose.py)).
 `KPIS=` narrows it to some KPIs. Documents are asked about four at a time (`JOBS=`), and each
 document's verifier questions `KPI_LLM_PARALLEL` at a time; rows are
 numbered in publication order after, so a run writes what a sequential one
@@ -3097,7 +3099,22 @@ six months ended" tax rates, NVIDIA's guidance for "the remaining half of
 fiscal 2014" (`half_of_quarterly`). A company with no KPI series yet drops
 them too, so the check does not wait on its tables. A flow's six months
 stay, since a missing second quarter is the half less the first, and so
-does a balance's, which closes the second quarter. Also
+does a balance's, which closes the second quarter. A flow's figure the
+model files as the quarter but its words state for a longer span ("for
+the nine months ended", "year to date", "through the third quarter", "the
+first 36 weeks") moves onto that span where the span closes the quarter
+the document reports on (`on_own_span` in
+[proposals.py](filings/kpis/proposals.py), `longer_span` in
+[clauses.py](filings/kpis/clauses.py)): six months are the first half,
+nine months a `period_months` 9 fact, from which the KPI periods derive
+the third quarter as for a manual one, and a 10-K's fourth quarter is its
+year (`on_year`). A rate or average named for a longer span is dropped,
+never moved. "Three and six months ended ..." gives the first figure to
+the quarter, not the half (`_PAIR_OF_SPANS`), and "GWh" is no scale
+(`UNIT_SCALED`). Measured 2026-12-22: dev model-only 32 facts fixed, none
+broken (recall 87.6% to 88.4%), test 92.0% to 93.0% with wrong facts
+unchanged; production gained 3 right facts on dev and lost a wrong one,
+and was unchanged on test. Also
 dropped: a result whose clause opens on a month or the days into one ("In
 April, ...", "Through October 21, ..."), a growth rate from a pro forma
 period, and the non-GAAP figure of a "GAAP and non-GAAP ..., respectively"

@@ -98,6 +98,7 @@ from filings.kpis.grounding import SCALES, value_in_units
 from filings.kpis.proposals import (
     Candidate,
     Series,
+    annual_report,
     candidates,
     covered_kpis,
     same_slots,
@@ -160,8 +161,15 @@ def _close(a: Optional[Decimal], b: Optional[Decimal]) -> bool:
     return abs(a - b) <= TOLERANCE * abs(b)
 
 
+#: A golden fact's periods: the model's, and the nine months a check moves
+#: a flow's figure onto (:func:`filings.kpis.proposals.on_own_span`).
+PERIODS = (*llm.PERIODS, "9M")
+
+
 def period_of(candidate: Candidate) -> str:
     p = candidate.proposal
+    if p.months:
+        return f"{p.months}M"
     if p.fiscal_half:
         return f"H{p.fiscal_half}"
     return f"Q{p.fiscal_quarter}" if p.fiscal_quarter else "FY"
@@ -195,10 +203,14 @@ SEGMENTS = "segments"
 
 def golden_key(fact: Fact) -> Optional[tuple[str, int, Optional[int]]]:
     """A golden fact's (KPI, fiscal year, quarter or None for the year), as
-    tables are keyed; None for a half year, which no table key stands for."""
+    tables are keyed; None for a half year, which no table key stands for.
+    The nine months are keyed by their quarter, as
+    :func:`filings.kpis.proposals.printed_by_table` reads them."""
     period = fact["period"]
     if period == "FY":
         return fact["kpi"], int(fact["fiscal_year"]), None
+    if period == "9M":
+        return fact["kpi"], int(fact["fiscal_year"]), 3
     if period.startswith("Q"):
         return fact["kpi"], int(fact["fiscal_year"]), int(period[1:])
     return None
@@ -207,7 +219,7 @@ def golden_key(fact: Fact) -> Optional[tuple[str, int, Optional[int]]]:
 def corroborated(candidate: Candidate, known: dict[tuple, Decimal]) -> bool:
     """A table prints this result for the same KPI and period, within 1%."""
     p = candidate.proposal
-    if p.kind != "actual" or candidate.value is None or p.fiscal_half:
+    if p.kind != "actual" or candidate.value is None or p.fiscal_half or p.months:
         return False
     table = known.get((p.kpi, p.fiscal_year, p.fiscal_quarter))
     if table is None or table == 0:
@@ -476,8 +488,9 @@ async def run(args: argparse.Namespace) -> int:
         for doc in documents:
             company_id = int(doc["company_id"])
             row = await conn.fetchrow(
-                "SELECT sha256, content_type, published_date, document_type "
-                "FROM docs.source_documents WHERE company_id = $1 AND url = $2",
+                "SELECT sha256, content_type, published_date, document_type, "
+                "form_type FROM docs.source_documents "
+                "WHERE company_id = $1 AND url = $2",
                 company_id,
                 doc["source_url"],
             )
@@ -553,6 +566,7 @@ async def run(args: argparse.Namespace) -> int:
                 segments=item.company.segments,
                 lines=item.company.known_segments.lines,
                 segment_names=item.company.known_segments.names,
+                annual=annual_report(item.row["form_type"], item.row["document_type"]),
             )
         return found, counts
 

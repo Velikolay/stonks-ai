@@ -73,7 +73,12 @@ only documents published in those years; the runs below use it. Score a change a
 the verifier while test stayed level, which only that comparison showed. Label it from the
 documents alone, before any model output is seen, with prior-period
 comparatives and debatable measures `optional`. A stock's year-end balance
-scores the same as Q4 or FY.
+scores the same as Q4 or FY. A flow's figure for nine months or the year
+to date at the third quarter is labelled `9M` (its comparative
+`optional`), as the checks keep it; a rate for a longer span is not
+labelled, since no check keeps one. Golden sets drawn before 2026-12-22
+had no `9M`: label a document's nine-month flows before reading a
+"not a fact" on one as the model's error.
 
 **Scores are sliced.** A run prints each group of facts apart: GAAP
 results (revenue, operating income, net income, operating margin, which the

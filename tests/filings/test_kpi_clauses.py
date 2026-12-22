@@ -2945,3 +2945,98 @@ def test_a_count_of_something_else_is_quoted_as_printed():
         clauses.counts_something_else(fact, spec)
         == 'counts "cars and trucks in the quarter."'
     )
+
+
+# Backlog 4.5 round 1 (December 2026): a year to date is its own span.
+
+OCF = llm.KpiSpec(
+    "operating_cash_flow",
+    "Operating Cash Flow",
+    "usd",
+    "flow",
+    pattern=r"cash (?:provided by|from) operat",
+)
+
+
+def test_a_year_to_date_names_its_months():
+    nine = _period_fact(
+        "Net cash provided by operating activities was $93 million in the first "
+        "nine months of 2003.",
+        "93",
+    )
+    assert clauses.longer_span(nine, OCF) == (9, "nine")
+    # Already on the nine months, nothing is longer.
+    assert clauses.longer_span(replace(nine, months=9), OCF) is None
+    assert problem(replace(nine, months=9), OCF, "Acme") is None
+    half = _period_fact(
+        "In 2021, we have deployed 1.72 GWh of energy storage products through the "
+        "second quarter.",
+        "1.72",
+        2,
+    )
+    storage = llm.KpiSpec(
+        "energy_storage_deployed", "Storage", "gwh", "flow", pattern="deployed"
+    )
+    assert clauses.longer_span(half, storage) == (6, "six")
+    assert (
+        clauses.longer_span(replace(half, fiscal_quarter=None, fiscal_half=1), storage)
+        is None
+    )
+    third = replace(
+        half,
+        fiscal_quarter=3,
+        quote="In 2021, we have deployed 3.01 GWh of energy storage products through "
+        "the third quarter.",
+        value=Decimal("3.01"),
+    )
+    assert clauses.longer_span(third, storage) == (9, "nine")
+    ytd = _period_fact(
+        "•Year-to-date, operating cash flow was $2.4 billion and free cash flow was "
+        "$2.2 billion",
+        "2.2",
+        2,
+    )
+    assert clauses.longer_span(ytd, FCF) == (6, "ytd")
+    # A rate's nine months are no quarter either ("Adjusted operating margin
+    # ... was 47% for the nine months ended September 30, 2017"), and a
+    # balance is the same at either span's end.
+    margin = llm.KpiSpec("x", "Margin", "percent", "rate", pattern="margin")
+    quote = "Adjusted operating margin was 47% for the nine months ended September 30"
+    assert "nine-month" in problem(_period_fact(quote, "47"), margin, "Acme")
+    stock = llm.KpiSpec("y", "Members", "count", "stock", pattern="members")
+    quote = "We had 9 million members at the end of the first nine months"
+    assert clauses.longer_span(_period_fact(quote, "9"), stock) is None
+
+
+def test_a_pair_of_spans_gives_each_figure_its_own():
+    quote = (
+        "Net cash provided by operating activities was $5.2 billion and $14.1 billion "
+        "for the three and nine months ended September 30, 2026, respectively."
+    )
+    assert clauses.longer_span(_period_fact(quote, "5.2"), OCF) is None
+    assert problem(_period_fact(quote, "5.2"), OCF, "Acme") is None
+    assert clauses.longer_span(_period_fact(quote, "14.1"), OCF) == (9, "nine")
+    # One span after a comparison is both figures'.
+    both = (
+        "Net cash provided by operating activities was $2.2 billion versus $1.8 "
+        "billion for the nine months ended September 30."
+    )
+    assert clauses.longer_span(_period_fact(both, "2.2"), OCF) == (9, "nine")
+
+
+def test_the_quarter_of_a_three_and_six_month_pair_is_no_year():
+    tax = llm.KpiSpec(
+        "effective_tax_rate",
+        "Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern="tax rate",
+    )
+    quote = (
+        "Our effective income tax rates were 34.2% and 33.4% for the three and six "
+        "months ended July 31, 2015, respectively, compared to 34.1% for both of the "
+        "same periods in the previous fiscal year."
+    )
+    fact = replace(_period_fact(quote, "34.2", 2), scale="units")
+    assert problem(fact, tax, "Acme") is None
+    assert "six months'" in problem(replace(fact, value=Decimal("33.4")), tax, "Acme")

@@ -62,6 +62,40 @@ PLAUSIBLE_QUARTERS = 8
 #: what tables print and what review has accepted.
 Series = dict[str, list[tuple[int, Decimal]]]
 
+#: Units whose figures are printed in the unit itself, never at a scale:
+#: per-share amounts, and energy and power (the G of "GWh" is no billions).
+UNIT_SCALED = frozenset({"usd_per_share", "gwh", "mw"})
+
+#: The forms of an annual report, whose MD&A reports on the year.
+ANNUAL_FORMS = frozenset(
+    {"10-K", "10-K405", "10-KT", "10-K/A", "20-F", "20-F/A", "40-F"}
+)
+
+
+def annual_report(form_type: Optional[str], document_type: Optional[str]) -> bool:
+    """Whether a document is an annual report's MD&A: a 10-K's, a 20-F's."""
+    return document_type == "mdna" and (form_type or "").upper() in ANNUAL_FORMS
+
+
+def on_year(proposal: llm.Proposal) -> llm.Proposal:
+    """An annual report's result the model filed as the fourth quarter, on
+    the year, where the sentence names no quarter.
+
+    A 10-K reports on the year: "LinkedIn revenue increased 28%, with record
+    levels of engagement highlighted by LinkedIn sessions growth of 27%" in
+    Microsoft's fiscal 2019 10-K is the year's growth, not the fourth
+    quarter's. "Revenue for the fourth quarter was ..." stays the quarter's.
+    """
+    if (
+        proposal.kind != "actual"
+        or proposal.fiscal_quarter != 4
+        or proposal.months
+        or clauses.names_quarter(proposal.quote)
+    ):
+        return proposal
+    return replace(proposal, fiscal_quarter=None)
+
+
 #: Why a result a table already prints is dropped.
 TABLE_PRINTS = "a table prints this result"
 #: How :func:`filings.kpis.clauses.part_of_kpi` opens its reasons.
@@ -79,7 +113,9 @@ def printed_by_table(
     ``printed`` holds the results tables print, ``forecast`` the guidance
     the document's own forecast columns print. Both key a year as quarter
     None. A half year has no key of its own there, so a half is never taken
-    for the year a table prints. A ``stock`` KPI's Q4 and year are one key.
+    for the year a table prints. A year to date is printed where its quarter
+    is: the quarter it would give is known. A ``stock`` KPI's Q4 and year are
+    one key.
     """
     if proposal.fiscal_half:
         return False
@@ -367,7 +403,7 @@ def statement_growth(
     2017 restated, S&P Global's 2026 without Mobility). None when a quarter
     it needs is missing."""
     line = STATEMENT_GROWTH.get(proposal.kpi)
-    if line is None or proposal.fiscal_half:
+    if line is None or proposal.fiscal_half or proposal.months:
         return None
     kept: dict[int, list[Decimal]] = {}
     for order, value in series.get(line, []):
@@ -481,7 +517,18 @@ def off_anchor(
         return None
     suffix = STATEMENT_QUARTERS if proposal.fiscal_quarter else STATEMENT_YEARS
     at = quarter_order(proposal)
-    known = [v for order, v in series.get(f"{proposal.kpi}{suffix}", []) if order == at]
+    held = series.get(f"{proposal.kpi}{suffix}", [])
+    if proposal.months:
+        # A year to date is its quarters' sum, when the filings report each.
+        quarters = [
+            [v for order, v in held if order == at - back]
+            for back in range(proposal.months // 3)
+        ]
+        if not all(quarters):
+            return None
+        known = [sum((q[0] for q in quarters), Decimal(0))]
+    else:
+        known = [v for order, v in held if order == at]
     if not known or any(v == 0 for v in known):
         return None
     if any(abs(value - v) <= WRONG_LINE_SHARE * abs(v) for v in known):
@@ -508,8 +555,9 @@ def check(
 
     ``lines`` name the lines the company's statements split by, a part of
     the KPI wherever a sentence names one before it."""
-    if spec.unit == "usd_per_share" and proposal.scale != "units":
-        # "$0.65" per share is 0.65 whatever scale the model names.
+    if spec.unit in UNIT_SCALED and proposal.scale != "units":
+        # "$0.65" per share is 0.65 whatever scale the model names, and "1.72
+        # GWh" is 1.72 of a KPI counted in GWh: the G is no billions.
         proposal = replace(proposal, scale="units")
     percent = spec.unit == "percent"
     amounts = (proposal.value, proposal.low, proposal.high)
@@ -627,7 +675,7 @@ def with_member_names(
 
 
 def _slot_of(p: llm.Proposal) -> tuple:
-    return (p.kpi, p.kind, p.fiscal_year, p.fiscal_quarter, p.member, p.value)
+    return (p.kpi, p.kind, p.fiscal_year, p.fiscal_quarter, p.months, p.member, p.value)
 
 
 def on_named_segment(
@@ -782,8 +830,12 @@ def candidates(
     segments: Sequence[llm.Segment] = (),
     lines: Sequence[str] = (),
     segment_names: Optional[Mapping[tuple[str, str], Sequence[str]]] = None,
+    annual: bool = False,
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
+
+    ``annual`` says the document is an annual report's MD&A
+    (:func:`annual_report`), whose results are the year's (:func:`on_year`).
 
     ``table_results`` holds (KPI, fiscal year, quarter) for results a table
     already prints. For those of the quarter the document reports on, the
@@ -846,6 +898,8 @@ def candidates(
     # What the model filed on a segment itself: a company figure moved there
     # would repeat it.
     on_segments = {_slot_of(p) for p in proposals if p.member}
+    if annual:
+        proposals = [on_year(p) for p in proposals]
     out = []
     for p in proposals:
         spec = by_kpi[p.kpi]
@@ -867,6 +921,24 @@ def candidates(
             )
             if again.dropped is None:
                 p, candidate = moved, again
+        if candidate.dropped and spec.aggregation == "flow":
+            if text_sentences is None:
+                text_sentences = [full_text[a:b] for a, b in llm.sentences(full_text)]
+            span = on_own_span(p, spec, candidate.dropped, reported, text_sentences)
+            if span is not None:
+                again = check(
+                    span,
+                    spec,
+                    full_text,
+                    published,
+                    calendar,
+                    series,
+                    named,
+                    specs,
+                    lines,
+                )
+                if again.dropped is None:
+                    p, candidate = span, again
         # Where it ends up: a KPI named after its segment is the company's.
         own = own_segment_of(p, by_kpi)
         if (
@@ -885,6 +957,23 @@ def candidates(
             why = stated_year_to_date(p, spec, text_sentences)
             if why:
                 candidate = Candidate(p, None, None, None, why)
+                span = on_own_span(p, spec, why, reported, text_sentences)
+                if span is not None:
+                    again = check(
+                        span,
+                        spec,
+                        full_text,
+                        published,
+                        calendar,
+                        series,
+                        named,
+                        specs,
+                        lines,
+                    )
+                    if again.dropped is None and not stated_year_to_date(
+                        span, spec, text_sentences
+                    ):
+                        p, candidate = span, again
         out.append(candidate)
     if asking:
         out = _verified(
@@ -983,6 +1072,7 @@ def without_coarser_prints(out: list[Candidate]) -> list[Candidate]:
                 p.fiscal_year,
                 p.fiscal_quarter,
                 p.fiscal_half,
+                p.months,
             )
             slots.setdefault(key, []).append(c)
     coarse: dict[int, Decimal] = {}
@@ -1050,6 +1140,15 @@ def stated_year_to_date(
     for the same KPI as nine months ("Free cash flow for the nine months
     ended October 31, 2026 was $6.8 billion") says what it is.
     """
+    stated = stated_span(proposal, spec, text_sentences)
+    return f"the document prints it as {stated[1]}" if stated else None
+
+
+def stated_span(
+    proposal: llm.Proposal, spec: llm.KpiSpec, text_sentences: Sequence[str]
+) -> Optional[tuple[int, str]]:
+    """(months, why) where another sentence prints the figure for a longer
+    span (:func:`stated_year_to_date`), or None."""
     if proposal.kind != "actual" or not (
         proposal.fiscal_quarter in (2, 3, 4) or proposal.fiscal_half
     ):
@@ -1066,9 +1165,54 @@ def stated_year_to_date(
             continue
         if not number_in_quote(amount, proposal.scale, sentence):
             continue
-        why = clauses.year_to_date(
-            replace(proposal, quote=sentence), spec, after_mention=True
-        )
-        if why:
-            return f"the document prints it as {why}"
+        there = replace(proposal, quote=sentence)
+        span = clauses.longer_span(there, spec, after_mention=True)
+        if span:
+            return span[0], cast(str, clauses.year_to_date(there, spec, True))
     return None
+
+
+def on_span(proposal: llm.Proposal, months: int) -> Optional[llm.Proposal]:
+    """The proposal moved onto the year to date of ``months`` that ends with
+    its own quarter (a year's figure with Q4), or None where there is no
+    such year to date: six months are the first half, nine the first three
+    quarters, twelve the year."""
+    if months not in (6, 9, 12):
+        return None
+    if months == 6:
+        return replace(proposal, fiscal_quarter=None, fiscal_half=1, months=None)
+    if months == 12:
+        return replace(proposal, fiscal_quarter=None, fiscal_half=None, months=None)
+    return replace(proposal, fiscal_quarter=3, fiscal_half=None, months=9)
+
+
+def on_own_span(
+    proposal: llm.Proposal,
+    spec: llm.KpiSpec,
+    why: Optional[str],
+    reported: Optional[tuple[int, int, date]],
+    text_sentences: Sequence[str] = (),
+) -> Optional[llm.Proposal]:
+    """A flow's result that a check found a year to date, on that year to
+    date, or None.
+
+    "Net cash provided by operating activities was $93 million in the first
+    nine months of 2003" is no third quarter, but it is the nine months,
+    whose figure gives the third quarter less the half and the fourth as the
+    year less it (:func:`filings.kpis.stages.periods.quarterly_rows`). A
+    year to date ends with the quarter the document reports on, of its own
+    year or the year before: a first quarter's "six months ended December
+    31" (Visa's fiscal year ends in September) is no first half, and stays
+    dropped.
+    """
+    if why is None or spec.aggregation != "flow" or proposal.kind != "actual":
+        return None
+    span = clauses.longer_span(proposal, spec)
+    if span is None and text_sentences:
+        span = stated_span(proposal, spec, text_sentences)
+    if span is None:
+        return None
+    months = span[0]
+    if reported is not None and months // 3 != reported[1]:
+        return None
+    return on_span(proposal, months)

@@ -2124,18 +2124,22 @@ _PERCENT_OF = re.compile(
 #: and 24 weeks a half.
 _NINE_MONTHS = re.compile(
     r"\bnine[ -]months?\b|\b9[ -]months?\b|\bfirst three quarters\b|"
+    # "we have deployed 3.01 GWh ... through the third quarter" (Tesla).
+    r"\bthrough the (?:end of the )?third quarter\b|"
     r"\b(?:36|39|40|thirty-six|thirty-nine|forty)[ -]weeks?\b",
     re.I,
 )
 #: "Sales for the twenty-six week period" (Walmart's early releases).
 _SIX_MONTHS = re.compile(
     r"\bsix[ -]months?\b|\b6[ -]months?\b|\bfirst half\b|"
+    r"\bfirst two quarters\b|\bthrough the (?:end of the )?second quarter\b|"
     r"\b(?:24|26|twenty-four|twenty-six)[ -]weeks?\b",
     re.I,
 )
 #: Words that name a half year somewhere in a document.
 _A_HALF = re.compile(
     r"\bsix[ -]months?\b|\b6[ -]months?\b|\b(?:first|second|back|front) half\b|"
+    r"\bfirst two quarters\b|\bthrough the (?:end of the )?second quarter\b|"
     r"\bhalf[ -]year|\bH[12]\b|\b[12]H\b|\b(?:24|26)[ -]weeks?\b|"
     r"\b(?:january|jan\.?)\s*(?:to|through|-|–)\s*(?:june|jun\.?)\b|"
     r"\b(?:july|jul\.?)\s*(?:to|through|-|–)\s*(?:december|dec\.?)\b",
@@ -2216,13 +2220,33 @@ _SPAN_WORDS = {"6": "six", "9": "nine", "12": "twelve"}
 
 
 _YEAR_TO_DATE = re.compile(r"\byear[ -]to[ -]date\b|\bYTD\b", re.I)
-_A_QUARTER = re.compile(r"\bquarter\b|\bQ[1-4]\b|\bthree[ -]months?\b", re.I)
+#: A quarter and a longer span named together: "for the three and six
+#: months ended July 31", "three- and nine-month periods", "the three months
+#: and nine months".
+_PAIR_OF_SPANS = re.compile(
+    r"\b(?:three|3)(?:[ -]months?)?-?\s+(?:and|&)\s+(?:the\s+)?"
+    r"(?:six|nine|twelve|6|9|12)[ -]months?\b",
+    re.I,
+)
+#: A quarter named: "quarter", "Q3", "three months", or the three of a pair
+#: of spans.
+_A_QUARTER = re.compile(
+    r"\bquarter\b|\bQ[1-4]\b|\bthree[ -]months?\b|" + _PAIR_OF_SPANS.pattern,
+    re.I,
+)
+
+
+def names_quarter(text: str) -> bool:
+    """Whether the text names a quarter: "fourth quarter", "Q4", "three
+    months"."""
+    return bool(_A_QUARTER.search(text))
 
 
 def year_to_date(
     proposal: llm.Proposal, spec: llm.KpiSpec, after_mention: bool = False
 ) -> Optional[str]:
-    """Why a flow's figure covers more than its period, or None.
+    """Why a result covers more than its period, or None: a flow's, a
+    rate's or an average's, not a balance's.
 
     The last period the sentence names before the number decides: "Free cash
     flow for the nine months ended October 31 was $6.8 billion" is no
@@ -2234,46 +2258,93 @@ def year_to_date(
     the number count, which ties the period to that figure in a sentence
     that names several.
     """
-    if spec.aggregation != "flow" or proposal.kind != "actual":
+    span = longer_span(proposal, spec, after_mention)
+    if span is None:
+        return None
+    months, kind = span
+    if kind == "ytd":
+        return "a year-to-date figure"
+    return "a nine-month figure" if months == 9 else "a six-month figure"
+
+
+def own_months(proposal: llm.Proposal) -> int:
+    """The months the proposal's period spans: a quarter's 3, a half's 6, a
+    year's 12, or its year to date's."""
+    if proposal.months:
+        return proposal.months
+    if proposal.fiscal_half:
+        return 6
+    return 3 if proposal.fiscal_quarter else 12
+
+
+def longer_span(
+    proposal: llm.Proposal, spec: llm.KpiSpec, after_mention: bool = False
+) -> Optional[tuple[int, str]]:
+    """(months, how the sentence names them) where a flow's result covers a
+    longer span than its period, or None.
+
+    The months are those of the year to date the sentence gives the figure
+    for, ending with the quarter it closes: 9 for "nine months", 6 for "six
+    months" or "first half", and for "year-to-date" three times the quarter
+    the proposal names (kind "ytd"). :func:`year_to_date` has the rules.
+    A rate's or an average's span is read the same way ("Adjusted operating
+    margin ... was 47% for the nine months ended September 30"); a balance
+    is the same at the end of either span.
+    """
+    if spec.aggregation == "stock" or proposal.kind != "actual":
         return None
     at = _number_at(proposal, spec)
     if at is None:
         return None
     quote = proposal.quote
+    own = own_months(proposal)
     stop = re.search(r",\s", quote[at:])
-    after = quote[at : at + stop.start()] if stop else quote[at:]
+    end = at + stop.start() if stop else len(quote)
+    after = quote[at:end]
+    # A pair of spans after the next figure gives each figure its own: in
+    # "$5.2 billion and $14.1 billion for the three and nine months", the
+    # nine months are the second figure's. "$2.2 billion versus $1.8 billion
+    # for the nine months" names one span for both.
+    pair = _PAIR_OF_SPANS.search(after)
+    later = [start for start, _, _, _ in number_spans(quote) if at < start < end]
+    if pair and later and later[0] < at + pair.start():
+        after = quote[at : later[0]]
     if not after_mention:
         # "totaled $1,643.5 million for the first nine months of 2007".
         if _NINE_MONTHS.search(after):
-            return "a nine-month figure"
-        if _SIX_MONTHS.search(after) and proposal.fiscal_half != 1:
-            return "a six-month figure"
+            return None if own == 9 else (9, "nine")
+        if _SIX_MONTHS.search(after) and own != 6:
+            return 6, "six"
     before = quote[:at]
     if after_mention:
         mentions = spec.spans(before)
         if not mentions:
             return None
         before = before[mentions[-1][1] :]
+    # The last span named wins, and of two ending together the longer:
+    # "through the third quarter" is nine months, not its quarter.
     named = [
-        (match.end(), kind)
-        for kind, pattern in (
-            ("nine", _NINE_MONTHS),
-            ("six", _SIX_MONTHS),
-            ("ytd", _YEAR_TO_DATE),
-            ("quarter", _A_QUARTER),
+        (match.end(), rank, kind)
+        for rank, (kind, pattern) in enumerate(
+            (
+                ("quarter", _A_QUARTER),
+                ("ytd", _YEAR_TO_DATE),
+                ("six", _SIX_MONTHS),
+                ("nine", _NINE_MONTHS),
+            )
         )
         for match in pattern.finditer(before)
     ]
     if not named:
         return None
-    _, kind = max(named)
-    quarter, half = proposal.fiscal_quarter, proposal.fiscal_half
-    if kind == "nine":
-        return "a nine-month figure"
-    if kind == "six" and half != 1:
-        return "a six-month figure"
-    if kind == "ytd" and quarter in (2, 3, 4):
-        return "a year-to-date figure"
+    _, _, kind = max(named)
+    quarter = proposal.fiscal_quarter
+    if kind == "nine" and own != 9:
+        return 9, kind
+    if kind == "six" and own != 6:
+        return 6, kind
+    if kind == "ytd" and quarter in (2, 3, 4) and own == 3:
+        return 3 * quarter, kind
     return None
 
 
@@ -2479,7 +2550,7 @@ def year_as_quarter(
     A sentence that names a year and no quarter states the year's figure,
     and so does a bullet under a heading that names the year and no quarter.
     """
-    if proposal.fiscal_quarter is None or proposal.kind != "actual":
+    if proposal.fiscal_quarter is None or proposal.kind != "actual" or proposal.months:
         return None
     if _A_QUARTER.search(proposal.quote) or _QUARTERS_OF.search(proposal.quote):
         return None
@@ -2517,6 +2588,7 @@ def column_span(
         or proposal.kind != "actual"
         or proposal.fiscal_quarter is None
         or proposal.fiscal_half is not None
+        or proposal.months
         or spec.aggregation == "stock"
     ):
         return None
@@ -2694,8 +2766,8 @@ def problem(
         or growth_basis(proposal, spec, where)
         or pro_forma_growth(proposal, spec)
         or not_a_period(proposal, spec)
-        or year_to_date(proposal, spec)
         or respective_span(proposal, spec)
+        or year_to_date(proposal, spec)
         or year_as_quarter(proposal, spec, where)
         or column_span(proposal, spec, where)
         or a_change(proposal, spec)

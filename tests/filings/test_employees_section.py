@@ -232,7 +232,8 @@ def test_a_headcount_section_is_asked_about_the_headcount_only():
     ]
     assert [s.kpi for s in own_specs(specs, "employees")] == ["employees"]
     assert own_specs(specs, "release") == specs
-    assert "employees" in PROSE_TYPES and "mdna" not in PROSE_TYPES
+    assert "employees" in PROSE_TYPES and "mdna" in PROSE_TYPES
+    assert own_specs(specs, "mdna") == specs
 
 
 def test_text_before_a_later_range_is_cut_with_what_precedes_it():

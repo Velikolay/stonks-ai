@@ -178,6 +178,9 @@ def marked(
 
 
 def _period(proposal: llm.Proposal) -> str:
+    if proposal.months:
+        months = {9: "nine"}.get(proposal.months, str(proposal.months))
+        return f"the first {months} months of fiscal {proposal.fiscal_year}"
     if proposal.fiscal_half:
         half = "first" if proposal.fiscal_half == 1 else "second"
         return f"the {half} half of fiscal {proposal.fiscal_year}"
@@ -716,7 +719,16 @@ def objection(
         # sentence, its section, or the heading and text the verifier read.
         return f"no non-GAAP basis stated: {why}"
     period = answer.get("period")
-    if (
+    if spec.aggregation == "flow" and proposal.kind == "actual" and proposal.months:
+        # A year to date the checks placed: only a quarter the description
+        # names, and no year to date, says otherwise.
+        if (
+            period == "a quarter"
+            and _PERIODS["a quarter"].search(subject)
+            and not _PERIODS["nine months"].search(subject)
+        ):
+            return f"a quarter's figure: {why}"
+    elif (
         spec.aggregation == "flow"
         and proposal.kind == "actual"
         and not proposal.fiscal_half
