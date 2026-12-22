@@ -416,6 +416,7 @@ async def run(args: argparse.Namespace) -> int:
                         forecast=forecasts.get(doc["url"], frozenset()),
                         verify_ask=verify_ask,
                         segments=known_segments.segments,
+                        segments_of_year=known_segments.of_year,
                         lines=known_segments.lines,
                         segment_names=known_segments.names,
                         annual=annual_report(doc["form_type"], doc["document_type"]),

@@ -42,7 +42,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
-from typing import Collection, Iterable, Mapping, Optional, Sequence, cast
+from typing import Callable, Collection, Iterable, Mapping, Optional, Sequence, cast
 
 from filings.fiscal_periods import FiscalCalendar
 
@@ -831,8 +831,13 @@ def candidates(
     lines: Sequence[str] = (),
     segment_names: Optional[Mapping[tuple[str, str], Sequence[str]]] = None,
     annual: bool = False,
+    segments_of_year: Optional[Callable[[int], Sequence[llm.Segment]]] = None,
 ) -> list[Candidate]:
     """Every proposal the model makes for a document, checked.
+
+    ``segments_of_year`` gives the segments of the fiscal year the document
+    reports on (:meth:`filings.kpis.segments.CompanySegments.of_year`), in
+    place of ``segments``.
 
     ``annual`` says the document is an annual report's MD&A
     (:func:`annual_report`), whose results are the year's (:func:`on_year`).
@@ -855,6 +860,8 @@ def candidates(
     asking = verifier.enabled() if verify is None else verify
     reported = reported_period(calendar, published)
     specs = in_years(specs, reported[0] if reported else published.year)
+    if segments_of_year is not None:
+        segments = segments_of_year(reported[0] if reported else published.year)
     covered = covered_kpis(calendar, published, table_results)
     document_period = (
         f"fiscal {reported[0]} Q{reported[1]}, the quarter ended "

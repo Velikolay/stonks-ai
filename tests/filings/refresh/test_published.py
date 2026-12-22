@@ -80,6 +80,7 @@ def test_the_published_columns_are_fixed():
         "axis": pl.String,
         "member": pl.String,
         "revenue_rows": pl.Int64,
+        "first_revenue_year": pl.Int64,
         "last_revenue_year": pl.Int64,
         "has_operating_income": pl.Boolean,
         "reports_segment_measure": pl.Boolean,
@@ -312,9 +313,9 @@ def test_members_say_what_they_carry():
     )
     assert members.schema == published.SEGMENT_MEMBERS
     assert members.rows() == [
-        ("Business Segment", "Cloud", 2, 2025, True, False),
-        ("Business Segment", "Devices", 0, None, False, False),
-        ("Product", "Search", 1, 2025, False, False),
+        ("Business Segment", "Cloud", 2, 2024, 2025, True, False),
+        ("Business Segment", "Devices", 0, None, None, False, False),
+        ("Product", "Search", 1, 2025, 2025, False, False),
     ]
 
 

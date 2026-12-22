@@ -101,6 +101,7 @@ from filings.kpis.proposals import (
     annual_report,
     candidates,
     covered_kpis,
+    reported_period,
     same_slots,
 )
 from filings.kpis.segments import CompanySegments, company_segments
@@ -564,6 +565,7 @@ async def run(args: argparse.Namespace) -> int:
                 forecast=item.forecast,
                 verify_ask=verify_ask,
                 segments=item.company.segments,
+                segments_of_year=item.company.known_segments.of_year,
                 lines=item.company.known_segments.lines,
                 segment_names=item.company.known_segments.names,
                 annual=annual_report(item.row["form_type"], item.row["document_type"]),
@@ -613,8 +615,16 @@ async def run(args: argparse.Namespace) -> int:
         )
         right, wrong, missed = score(kept, facts)
         # What the model was shown, read only to tell why a fact was missed.
+        reported = reported_period(company.calendar, item.published)
         shown = (
-            llm.snippets(item.full_text, specs, covered, item.company.segments)
+            llm.snippets(
+                item.full_text,
+                specs,
+                covered,
+                company.known_segments.of_year(
+                    reported[0] if reported else item.published.year
+                ),
+            )
             if missed
             else []
         )

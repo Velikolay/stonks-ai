@@ -2925,7 +2925,16 @@ tables already hold; at most
 15, bookkeeping members such as Corporate or Eliminations left out:
 [segments.py](filings/kpis/segments.py), from the published
 `segment_members`) gets them listed in its prompt,
-and the model answers a `segment` beside the KPI: "" for the company, else
+those of the fiscal year the document reports on: a member from the first
+year revenue is reported on it, by the statements or the KPI tables, to the
+year after its last (`CompanySegments.of_year`, decision `wmt D13` A).
+Microsoft's fiscal 2003-2009 divisions (Client, MSN) are not offered for
+today's prose, nor Alphabet's Google segment for the years before 2010,
+when Google was the company (issue 26). Measured 2026-12-22, every prompt
+whose list changed asked again: dev model-only 3,337 right and 91 wrong
+before, 3,327 and 78 after; production 1,194 and 40, 1,193 and 39; test
+model-only 1,015 and 28 both; production 329 and 14, 322 and 15, the
+seven new misses skips spread over seven documents. The model answers a `segment` beside the KPI: "" for the company, else
 one of the list, exactly. A figure under a listed segment's heading or
 naming one is that segment's (Walmart U.S. comparable sales, Uber's
 Mobility gross bookings) and is stored on `kpi_prose_facts.axis/member`,

@@ -12,8 +12,11 @@ company itself splits by:
   and debit, Uber's Mobility and Delivery).
 
 Bookkeeping members (corporate, eliminations, reconciling items, "Other",
-the lines of revenue itself) are left out. The latest are listed first, at
-most :data:`LIMIT`.
+the lines of revenue itself) are left out. A document is shown the members
+of the years it reports on (:meth:`CompanySegments.of_year`), so a
+division a company dropped long ago is not offered for today's prose, nor a
+segment named after the company for the years it was the company (Google
+before 2010). The latest are listed first, at most :data:`LIMIT`.
 
 What the statements hold is read as they publish it
 (:mod:`filings.refresh.published`): no statement table is queried here.
@@ -30,7 +33,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass, field
-from typing import Iterable, Mapping
+from typing import Iterable, Mapping, Optional
 
 import asyncpg
 import polars as pl
@@ -63,14 +66,31 @@ def is_segment(axis: str, member: str) -> bool:
     return axis in AXES and bool(member) and not _NOT_A_SEGMENT.search(member)
 
 
-def vocabulary(rows: Iterable[tuple[str, str, int, int]]) -> list[Segment]:
-    """The segments from (axis, member, last fiscal year, weight) rows: the
-    latest first, the heavier first within a year, one axis per member."""
+#: (axis, member, first fiscal year, last fiscal year, weight).
+Row = tuple[str, str, int, int, int]
+
+
+def vocabulary(rows: Iterable[Row], year: Optional[int] = None) -> list[Segment]:
+    """The segments from :data:`Row` rows: the latest first, the heavier
+    first within a year, one axis per member, at most :data:`LIMIT`.
+
+    With ``year``, only the members reported in it: from their first year
+    to the year after their last, since a year's documents print it before
+    its annual report does. A member's years are those of every row of its
+    name, on any axis.
+    """
+    rows = [r for r in rows if is_segment(r[0], r[1])]
+    spans: dict[str, tuple[int, int]] = {}
+    for _, member, first, last, _ in rows:
+        key = member.casefold()
+        low, high = spans.get(key, (first, last))
+        spans[key] = (min(low, first), max(high, last))
     seen: dict[str, Segment] = {}
-    for axis, member, _, _ in sorted(rows, key=lambda r: (-r[2], -r[3], r[1])):
-        if not is_segment(axis, member):
+    for axis, member, _, _, _ in sorted(rows, key=lambda r: (-r[3], -r[4], r[1])):
+        key = member.casefold()
+        if year is not None and not spans[key][0] <= year <= spans[key][1] + 1:
             continue
-        seen.setdefault(member.casefold(), (axis, member))
+        seen.setdefault(key, (axis, member))
     return list(seen.values())[:LIMIT]
 
 
@@ -80,18 +100,19 @@ def enabled() -> bool:
     return os.getenv("KPI_LLM_SEGMENTS", "1") != "0"
 
 
-def _reporting(members: pl.DataFrame) -> list[tuple[str, str, int, int]]:
+def _reporting(members: pl.DataFrame) -> list[Row]:
     """A reporting segment: a member of a cut of revenue that operating
     income or a segment note's own measure is reported on, as
-    ``segment_lines`` counts one, as (axis, member, last year, weight)
-    rows."""
+    ``segment_lines`` counts one, as :data:`Row` rows."""
     return list(
         members.filter(
             (pl.col("has_operating_income") | pl.col("reports_segment_measure"))
             & (pl.col("revenue_rows") > 0)
             & pl.col("axis").is_in(AXES)
         )
-        .select("axis", "member", "last_revenue_year", "revenue_rows")
+        .select(
+            "axis", "member", "first_revenue_year", "last_revenue_year", "revenue_rows"
+        )
         .iter_rows()
     )
 
@@ -148,6 +169,12 @@ class CompanySegments:
     segments: tuple[Segment, ...] = ()
     lines: tuple[str, ...] = ()
     names: OtherNames = field(default_factory=dict)
+    #: The vocabulary's rows, which :meth:`of_year` reads.
+    rows: tuple[Row, ...] = ()
+
+    def of_year(self, year: int) -> tuple[Segment, ...]:
+        """The segments a document reporting on fiscal ``year`` is shown."""
+        return tuple(vocabulary(self.rows, year))
 
 
 async def company_segments(
@@ -156,11 +183,12 @@ async def company_segments(
     """The company's segment vocabulary, line names and other names."""
     members = await published.load(conn, "segment_members", company_id)
     renames = await published.load(conn, "member_renames", company_id)
-    vocabulary_rows = []
+    vocabulary_rows: list[Row] = []
     if enabled():
         own = await conn.fetch(
             """
-            SELECT axis, member, max(fiscal_year) AS last, count(*) AS weight
+            SELECT axis, member, min(fiscal_year) AS first,
+                max(fiscal_year) AS last, count(*) AS weight
             FROM derived.quarterly_kpis
             WHERE company_id = $1 AND member <> '' AND axis = ANY($2::text[])
             GROUP BY 1, 2
@@ -171,10 +199,14 @@ async def company_segments(
         )
         vocabulary_rows = [
             *_reporting(members),
-            *((r["axis"], r["member"], r["last"], r["weight"]) for r in own),
+            *(
+                (r["axis"], r["member"], r["first"], r["last"], r["weight"])
+                for r in own
+            ),
         ]
     return CompanySegments(
         segments=tuple(vocabulary(vocabulary_rows)),
+        rows=tuple(vocabulary_rows),
         lines=line_names(members.filter(pl.col("axis").is_in(AXES))["member"]),
         names=other_names(renames.iter_rows()),
     )
