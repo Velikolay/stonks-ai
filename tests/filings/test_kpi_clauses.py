@@ -884,6 +884,24 @@ def test_a_plain_margin_under_a_non_gaap_heading_is_non_gaap():
     revenue_quote = "Net revenue was $5,444 million."
     text = f"Fourth Quarter Non-GAAP Results\nOperations\n{revenue_quote}"
     assert _in_text(REVENUE, text, revenue_quote, "5444") is None
+    # Its growth is held to GAAP: Broadcom's non-GAAP net revenue adds back
+    # acquired deferred revenue (issue 66).
+    growth = llm.KpiSpec(
+        "revenue_growth",
+        "Revenue Growth",
+        "percent",
+        "rate",
+        pattern="revenue",
+    )
+    growth_quote = (
+        "Net revenue from continuing operations was $3,562 million, an increase "
+        "of 117 percent from $1,645 million in the same quarter last year."
+    )
+    text = (
+        "Second Quarter Fiscal Year 2016 Non-GAAP Results From Continuing "
+        f"Operations\n{growth_quote}"
+    )
+    assert "non-GAAP figure" in _in_text(growth, text, growth_quote, "117")
 
 
 def test_a_sentence_that_opens_on_its_basis_states_it():

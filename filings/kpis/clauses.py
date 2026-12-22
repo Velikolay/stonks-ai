@@ -78,7 +78,7 @@ NEUTRAL = frozenset(
     ending
     quarter quarters half q1 q2 q3 q4 h1 h2 fy ytd the our its a an and
     full-time time headcount diluted basic per share all-time best highest
-    actual family
+    actual family factory
     results highlights summary
     year-to-date year-over-year y/y yoy q/q
     january february march april may june july august september october
@@ -2065,6 +2065,10 @@ GAAP_TWINS = frozenset(
         "eps_diluted",
         "operating_expenses",
         "effective_tax_rate",
+        # Growth on the GAAP line: under Broadcom's "Non-GAAP Results From
+        # Continuing Operations" the net revenue adds back acquired deferred
+        # revenue, and so does its growth (issue 66).
+        "revenue_growth",
     }
 )
 
@@ -2614,8 +2618,8 @@ _A_YEAR = re.compile(
 
 
 #: Quarters of several years: "for the fourth quarters of fiscal years 2011
-#: and 2010".
-_QUARTERS_OF = re.compile(r"\bquarters of\b", re.I)
+#: and 2010", "for the quarters ended December 31, 2018 and 2019".
+_QUARTERS_OF = re.compile(r"\bquarters (?:of|ended)\b", re.I)
 
 
 #: A heading over a run of bullets that are the year's: "2011 Annual

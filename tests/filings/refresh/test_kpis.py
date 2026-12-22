@@ -3056,3 +3056,63 @@ def test_a_per_share_quarter_derived_at_zero_between_two_prints_is_left_out():
     data.put("kpi_facts_normalized", normalized.run(data))
     quarterly = periods.run_quarterly(data)
     assert quarterly["fiscal_quarter"].to_list() == [1, 3]
+
+
+def test_a_release_beats_a_same_day_transcript_unless_it_rounds_its_figure():
+    # tsla C4: Meta's call says "approximately" where the release prints the
+    # count. A release figure that is the call's rounded (S&P Global's "$2.6
+    # trillion" beside "$2,601 billion") yields to the finer print.
+    transcript = {
+        "id": 12,
+        "document_type": "transcript",
+        "published_date": "2026-01-20",
+        "url": "https://ir.example.com/call.pdf",
+        "source": "ir",
+        "content_type": "pdf",
+        "sha256": "c",
+        "size": 1,
+        "is_image_only": False,
+    }
+
+    def fact(id, url, value):
+        return {
+            **_guidance(id, "2026-01-20", None, None),
+            "kind": "actual",
+            "value": Decimal(value),
+            "source_url": url,
+            "quote": "Free cash flow was",
+        }
+
+    def winner(release, call):
+        data = company(
+            filings=CALENDAR_FILINGS,
+            source_documents=DOCUMENTS + [transcript],
+            document_cells=[],
+            kpi_definitions=DEFINITIONS,
+            kpi_mappings=MAPPINGS,
+            # The call's fact has the lower id, which would rank it first.
+            kpi_prose_facts=[
+                fact(1, "https://ir.example.com/call.pdf", call),
+                fact(2, "https://sec.gov/q4.htm", release),
+            ],
+        )
+        out = normalized.run(data).filter(~pl.col("is_duplicate"))
+        return out.select("value", "source_url").row(0)
+
+    assert winner(3_360_000_000, 3_400_000_000) == (
+        Decimal(3_360_000_000),
+        "https://sec.gov/q4.htm",
+    )
+    assert winner(2_600_000_000, 2_601_000_000) == (
+        Decimal(2_601_000_000),
+        "https://ir.example.com/call.pdf",
+    )
+    # Not a rounding of the call's figure: the release stays first.
+    assert winner(1_600_000_000, 1_500_000_000)[1] == "https://sec.gov/q4.htm"
+
+
+def test_a_figure_rounds_to_its_last_printed_digit():
+    assert normalized._rounds_to(Decimal("0.3"), Decimal(0))
+    assert normalized._rounds_to(Decimal("2601e9"), Decimal("2.6e12"))
+    assert not normalized._rounds_to(Decimal("15"), Decimal("16"))
+    assert not normalized._rounds_to(Decimal("2.6e12"), Decimal("2601e9"))

@@ -922,3 +922,39 @@ def test_what_a_figure_includes_is_no_part():
         subject="increase in annual revenue guidance including ZenWare contribution",
     )
     assert verify.objection(whole, fact, growth) is None
+
+
+def test_revenue_income_and_sales_name_one_line():
+    """Costco describes the KPI as membership fee income and its MD&A says
+    membership fee revenue (issue 573)."""
+    growth = llm.KpiSpec(
+        "membership_fee_growth",
+        "Membership Fee Growth",
+        "percent",
+        "rate",
+        description="Growth in membership fee income",
+    )
+    fact = _fact("q", "14", "units")
+    revenue = _answer(
+        "a part", subject="year-over-year change in membership fee revenue"
+    )
+    assert verify.objection(revenue, fact, growth) is None
+    # The words still qualify another line: membership income is no revenue.
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    assert verify._qualifier("membership fee income", revenue) == {"member", "fee"}
+
+
+def test_a_global_total_is_no_part():
+    """ "subscribers globally, including trials" is the whole (tsla C1)."""
+    subs = llm.KpiSpec(
+        "youtube_music_premium_subscribers",
+        "YouTube Music and Premium Subscribers",
+        "count",
+        "stock",
+    )
+    fact = _fact("q", "150", "millions")
+    whole = _answer(
+        "a part",
+        subject="YouTube Music and Premium subscribers globally, including trials",
+    )
+    assert verify.objection(whole, fact, subs) is None

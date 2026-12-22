@@ -289,7 +289,7 @@ _WHOLE = clauses.stems(
     "latest january february march april may june july august september october "
     "november december gaap non adjusted reported basis stated printed result "
     "guidance forecast outlook expected expectation target range approximately "
-    "about around roughly continuing operation"
+    "about around roughly continuing operation total worldwide global globally"
 )
 #: What a per-share figure's subject names beside it: the line it divides.
 _PER_SHARE = clauses.stems("earning income loss share diluted basic attributable")
@@ -307,6 +307,10 @@ def _cut_mentions(spec: llm.KpiSpec, text: str) -> str:
     return text
 
 
+#: Words a filer uses alike for a line's amount.
+_TOP_LINE = frozenset({"revenue", "income", "sale"})
+
+
 def _qualifier(subject: str, spec: llm.KpiSpec) -> set[str]:
     """The subject's words that are neither the KPI's nor ones for its whole.
 
@@ -315,6 +319,10 @@ def _qualifier(subject: str, spec: llm.KpiSpec) -> set[str]:
     """
     text = _cut_mentions(spec, subject)
     known = _WHOLE | clauses.stems(f"{spec.label} {spec.description or ''}")
+    if known & _TOP_LINE:
+        # "membership fee revenue" for a KPI described as membership fee
+        # income: filers use the words for one line (Costco, issue 573).
+        known |= _TOP_LINE
     if spec.unit == "usd_per_share":
         known |= _PER_SHARE
     return clauses.stems(text) - known

@@ -2825,7 +2825,18 @@ XBRL (before a company's first tagged filing), the income statement's print
 of revenue, operating income, net income or diluted EPS beats a summary
 table's in the same document, which can be non-GAAP without saying so
 (Avago's fiscal 2009 "Financial Results": net income 147 against the
-statement's loss of 44).
+statement's loss of 44). Prints of one day rank by their document's type,
+prose included: a release, then a letter, commentary, supplement, remarks,
+a transcript, a deck, the MD&A (`DOCUMENT_RANK` in
+[normalized.py](filings/kpis/stages/normalized.py)), so Meta's call's
+"approximately 37,700 employees" no longer beats the release's count, and
+its capital expenditures read the release's $3.36 billion, not the call's
+$3.4 billion. A prose winner yields to a finer prose print of the same day
+that it is the rounding of (`_finest_of_the_day`): S&P Global's release
+says "$2.6 trillion" of ETF assets where its call's slides print "$2,601
+billion", and Alphabet's Q4 2019 release a tax rate of "0%" where its call
+gives 0.3%; Microsoft's call's 15% revenue growth for fiscal 2024 is no
+rounding of the release's 16%, which stays.
 
 **Anchors.** A KPI whose catalog row sets `check_prints` (revenue,
 operating income and net income; it needs a binding) has its documents'
@@ -3166,7 +3177,22 @@ contribution") a part. Measured 2026-12-22 (backlog 4.5.3) on dev
 against the round before: model-only 3,327 right and 78 wrong to 3,372
 and 77, production 1,193 and 39 to 1,230 and 37, with 37 new golden
 facts; test unchanged model-only (1,015 and 28), production 322 right
-both and 15 wrong to 16. No check reads a forward-looking
+both and 15 wrong to 16. A rate "for the quarters ended December 31,
+2018 and 2019" names quarters, not years (`year_as_quarter`), so
+Alphabet's "11% and 0%" is the fourth quarters'. The verifier's subject
+reads revenue, income and sales as one line's words where the KPI names
+one ("membership fee revenue" for Costco's membership fee income), and
+"total", "worldwide" and "global" as the whole ("YouTube Music and
+Premium subscribers globally"). "Factory production" is the company's
+production. Revenue growth is held to GAAP like the statement lines
+(`GAAP_TWINS`): under Broadcom's "Non-GAAP Results From Continuing
+Operations" the net revenue adds back acquired deferred revenue, and its
+growth there is dropped (issue 66), while revenue itself stays exempt.
+Measured 2026-12-23 (backlog 4.5.4) on dev against 4.5.3: model-only
+3,372 right and 77 wrong to 3,395 and 76, production 1,230 and 37 to
+1,252 and 37, with 21 new golden facts (sets `r45-tesla-models`,
+`r45-verifier-words`, `r45-zero-percent`); test model-only 1,015 to
+1,016 right, production 322 to 323, wrong unchanged. No check reads a forward-looking
 word as a forecast: a rule that did dropped the prior-year figure beside
 every forecast ("We project an operating margin of 33.2% compared with
 28.2% in the year ago quarter") and, on the test set, six right results and no
