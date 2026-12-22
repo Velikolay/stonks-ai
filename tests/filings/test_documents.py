@@ -163,6 +163,40 @@ def test_q4_feed_entries_skip_filings_and_media_and_keep_fiscal_hints():
     assert docs[0].report_date == date(2026, 9, 30)
 
 
+def test_a_years_letter_filed_under_the_next_years_report_is_its_own_years():
+    # Amazon's feed files the 2024 letter under the 2025 annual report.
+    feed = {
+        "GetFinancialReportListResult": [
+            {
+                "ReportYear": 2025,
+                "ReportSubType": "Annual Report",
+                "ReportDate": "12/31/2025 00:00:00",
+                "Documents": [
+                    {
+                        "DocumentCategory": "shareholders",
+                        "DocumentFileType": "PDF",
+                        "DocumentPath": "https://cdn/2024-letter.pdf",
+                        "DocumentTitle": "2024 Letter to Shareholders",
+                    },
+                    {
+                        "DocumentCategory": "shareholders",
+                        "DocumentFileType": "PDF",
+                        "DocumentPath": "https://cdn/2025-letter.pdf",
+                        "DocumentTitle": "2025 Letter to Shareholders",
+                    },
+                ],
+            }
+        ]
+    }
+    docs = ir.feed_documents(3, feed)
+    assert [(d.fiscal_year, d.reports_on_year) for d in docs] == [
+        (2024, True),
+        (2025, False),
+    ]
+    assert ir.year_of_title("2023 Proxy Statement", "2023") is None
+    assert ir.year_of_title("Letter", 2025) is None
+
+
 def test_an_ir_document_is_dated_by_the_earnings_release_after_its_period():
     earnings = [date(2026, 7, 20), date(2026, 10, 21)]
     assert published_date(date(2026, 9, 30), earnings) == date(2026, 10, 21)

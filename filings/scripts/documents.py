@@ -719,7 +719,16 @@ async def ingest_ir(
             # company's year ends, not the feed's report date, which can
             # be a later release's (Visa's fiscal 2008 and 2009 reports).
             period_end = calendar.period_end_of(year, quarter)
-        published = published_date(doc.report_date, earnings, period_end)
+        if doc.reports_on_year and year:
+            # A year's report filed under the next year's: dated by its
+            # own year's end, so it comes out with that year's results.
+            period_end = period_ends.get((year, 4)) or (
+                calendar.period_end_of(year, 4) if calendar is not None else None
+            )
+        # The feed's report date is the next year's: with no release after
+        # it, such a report comes out at its own year's end.
+        report_date = None if doc.reports_on_year and period_end else doc.report_date
+        published = published_date(report_date, earnings, period_end)
         if ir.stored_url(doc.url) in known:
             undated = period_end is None and doc.report_date is None
             for url, stored_date in known[ir.stored_url(doc.url)]:
@@ -731,9 +740,12 @@ async def ingest_ir(
                 # keeps its bytes and takes the corrected date, and the
                 # fiscal period the listing now reads where it had none
                 # (AMD's "Q4 & FY'20" files).
+                # A year's report filed under the next year's takes its own
+                # year (Amazon's letters, stored a year late).
                 await conn.execute(
                     "UPDATE docs.source_documents SET published_date = $1, "
-                    "fiscal_year = COALESCE(fiscal_year, $4), "
+                    "fiscal_year = CASE WHEN $6 THEN $4 "
+                    "ELSE COALESCE(fiscal_year, $4) END, "
                     "fiscal_quarter = COALESCE(fiscal_quarter, $5), "
                     "updated_at = CURRENT_TIMESTAMP WHERE company_id = $2 AND url = $3",
                     published,
@@ -741,6 +753,7 @@ async def ingest_ir(
                     url,
                     year,
                     quarter,
+                    doc.reports_on_year,
                 )
                 logger.info("%s redated %s -> %s", url, stored_date, published)
             continue

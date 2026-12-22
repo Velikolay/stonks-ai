@@ -1941,7 +1941,12 @@ is a URL per fiscal quarter (Microsoft's investor metrics and call
 transcript pages, from FY2023 and FY2022); `page` is one fixed document.
 A report is dated by the first EDGAR earnings release within 100 days
 after its fiscal quarter's end, not by the feed: Q4 Inc dated Visa's
-fiscal 2008-2009 reports one release late. A quarter before the first XBRL
+fiscal 2008-2009 reports one release late. A document of an annual report
+whose title opens on the year before the report's is that year's, dated by
+that year's fourth-quarter release, else its year end (`year_of_title` in
+[ir.py](filings/documents/ir.py)): Amazon's feed files each letter under
+the next year's report, the proxy's year, so every letter read as the next
+year's and came out a year late (issue 47). A quarter before the first XBRL
 filing takes its end from the company's year ends
 (`FiscalCalendar.period_end_of`), which reach back 12 years before the
 first annual report and at least to 2000 (`HISTORY_FROM`): TSMC's first

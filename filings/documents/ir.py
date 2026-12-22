@@ -122,6 +122,9 @@ class IrDocument:
     may_be_missing: bool = False
     #: Where the bytes are read when that is not ``url``: an archived copy.
     fetch_url: str = ""
+    #: A year's report filed under the next year's (``year_of_title``): it
+    #: came out with its own year's results, not the feed's year's.
+    reports_on_year: bool = False
 
 
 def read_sources(path: Optional[Path] = None) -> list[IrSource]:
@@ -184,6 +187,7 @@ def feed_documents(company_id: int, feed: dict[str, Any]) -> list[IrDocument]:
             if kind == "xlsx" and doc_type == "other":
                 doc_type = "supplement"
             seen.add(url)
+            own_year = year_of_title(title, year) if quarter is None else None
             documents.append(
                 IrDocument(
                     company_id=company_id,
@@ -191,12 +195,34 @@ def feed_documents(company_id: int, feed: dict[str, Any]) -> list[IrDocument]:
                     title=title,
                     document_type=doc_type,
                     content_type=kind,
-                    fiscal_year=int(year) if year else None,
+                    fiscal_year=own_year or (int(year) if year else None),
                     fiscal_quarter=quarter,
                     report_date=report_date,
+                    reports_on_year=own_year is not None,
                 )
             )
     return documents
+
+
+#: A title that opens on its year: "2024 Letter to Shareholders".
+_TITLE_YEAR = re.compile(r"\s*((?:19|20)\d\d)\b")
+
+
+def year_of_title(title: str, report_year: object) -> Optional[int]:
+    """The year an annual report's document reports on, where its title
+    opens on the year before the report's.
+
+    Amazon's feed files each year's letter and annual report under the next
+    year's report, the year of the proxy statement beside them ("2025
+    Annual Report" holds the "2024 Letter to Shareholders"), dated December
+    31 of that year, so every letter read as the next year's and came out
+    with that year's fourth-quarter results (issue 47).
+    """
+    m = _TITLE_YEAR.match(title)
+    if m is None or not str(report_year or "").strip().isdigit():
+        return None
+    own = int(m.group(1))
+    return own if own == int(str(report_year)) - 1 else None
 
 
 _MONTHS = (
