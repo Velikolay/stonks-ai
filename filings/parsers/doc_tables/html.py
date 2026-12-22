@@ -101,6 +101,8 @@ def html_grids(html: str | bytes) -> list[Grid]:
     blocks: list[tuple[str, bool]] = []
     since: list[str] = []  # blocks since the previous table
     last_scale = ""  # the latest text stating a scale, in or between tables
+    heading_scale = ""  # the latest scale an item's heading states
+    own_contexts: list[str] = []  # each table's context before a scale carried to it
     box_title = ""  # the name a box of heading lines gives the next table
     box_lines = 0  # how many of ``since`` the box printed
     for kind, payload, bold in _walk(root):
@@ -109,6 +111,15 @@ def html_grids(html: str | bytes) -> list[Grid]:
             if block:
                 blocks.append((block, bold))
                 since.append(block)
+                if _ITEM_HEADER.match(block):
+                    # The item's heading, at its start or as each page's
+                    # running header.
+                    heading_scale = _heading_scale(block) or heading_scale
+                elif len(blocks) > 1 and _ITEM_HEADER.match(blocks[-2][0]):
+                    # The scale line right under the item's heading
+                    # ("Item 2—Management's Discussion ..." over "(amounts
+                    # in millions, except ...)"), printed once.
+                    heading_scale = _scale_alone(block) or heading_scale
             continue
         table = cast(_Element, payload)  # a table's is its element
         rows, indents = _table_rows(table)
@@ -121,7 +132,7 @@ def html_grids(html: str | bytes) -> list[Grid]:
         if not since and previous is not None:
             # Nothing printed between two tables: the second continues the
             # first (a statement split across pages), and shares its title.
-            title, context = previous.title, previous.context
+            title, context = previous.title, own_contexts[-1]
         else:
             # A box names the table only right above it: a heading printed
             # between them is the table's own.
@@ -146,12 +157,42 @@ def html_grids(html: str | bytes) -> list[Grid]:
         inner = _inner_title(rows)
         title = inner or title
         own = " ".join([context, title] + [" ".join(r) for r in rows[:6]])
-        if scale_in(own) is None and last_scale:
-            # Releases state the scale once over a run of tables ("Non-GAAP
-            # Reconciliations (in thousands, ...)"): the last statement
-            # above still holds for a table that states none.
-            context = (context + " " + last_scale).strip()
-        found = _scale_line([context] + [r[0] for r in rows[:6]])
+        # A row of figures whose label states a scale ("Total cardholders
+        # (000's)") states its own, not the table's.
+        own_table = " ".join(
+            [context, title]
+            + [
+                " ".join(r)
+                for r in rows[:6]
+                if not any(_FIGURE.match(c) for c in r[1:])
+            ]
+        )
+        # An item's heading states the scale of the amounts under it, not a
+        # row label of the table before (issue 432): it holds for a table of
+        # amounts that states none but in its rows' own labels, while a table
+        # of rates keeps the scale carried before.
+        header_scale = (
+            heading_scale
+            if heading_scale and any(_CURRENCY_SIGN.search(c) for r in rows for c in r)
+            else ""
+        )
+        # Releases state the scale once over a run of tables ("Non-GAAP
+        # Reconciliations (in thousands, ...)"): the last statement above
+        # still holds for a table that states none.
+        unstated = scale_in(own) is None
+        chained = (
+            (context + " " + last_scale).strip() if unstated and last_scale else context
+        )
+        # A table continued after it reads the context it had before an
+        # item heading's scale (``own_contexts``).
+        own_contexts.append(chained)
+        found = _scale_line([chained] + [r[0] for r in rows[:6]])
+        context = (
+            # Before the context, which may end in a lead-in's colon.
+            (header_scale + " " + context).strip()
+            if header_scale and scale_in(own_table) is None
+            else chained
+        )
         if found:
             last_scale = found
         grids.append(
@@ -551,6 +592,44 @@ def _scale_line(texts: list[str]) -> str:
             at = found[0]
             return text[max(0, at.start() - 100) : at.end() + 100]
     return ""
+
+
+_CURRENCY_SIGN = re.compile(r"[$€£¥]")
+#: A report's running header names its item: "Item 2—Management's ...".
+_ITEM_HEADER = re.compile(r"item\s*\d+[a-z]?\b", re.I)
+
+
+def _heading_scale(block: str) -> str:
+    """The scale a report's running page header, which names its item,
+    states in parentheses, else "".
+
+    A 10-Q's MD&A repeats "Item 2—Management's Discussion and Analysis ...
+    (Continued) (dollars in millions, except per share and warehouse number
+    data)" at the top of every page (Costco's), and that scale holds for
+    the tables of amounts below it, not a scale a table before it printed
+    in a row's label ("Total cardholders (000s)", issue 432). A sentence is
+    no heading.
+    """
+    if len(block) > 300 or "(" not in block or not _ITEM_HEADER.match(block):
+        return ""
+    # A stop after the closing parenthesis ends no sentence (Costco's
+    # fiscal 2012 10-Qs: "... (dollars in millions, ... data).").
+    block = re.sub(r"\)\.\s*$", ")", block)
+    outside = re.sub(r"\([^()]*\)", " ", block).strip()
+    if outside.endswith(".") or re.search(r"[.!?]\s+[A-Z]", outside):
+        return ""
+    for group in re.findall(r"\([^()]*\)", block):
+        if scale_in(group) is not None:
+            return cast(str, group)
+    return ""
+
+
+def _scale_alone(block: str) -> str:
+    """A line that is only a parenthetical stating a scale, else ""."""
+    block = block.strip()
+    if not (block.startswith("(") and block.endswith(")")) or len(block) > 200:
+        return ""
+    return block if scale_in(block) is not None else ""
 
 
 def _inner_title(rows: list[list[str]]) -> str:

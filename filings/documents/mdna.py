@@ -104,7 +104,7 @@ _BARE_ITEM = re.compile(r"item\s*\d+[a-z]?\s*[.:]?", re.I)
 #: the company's first XBRL filing in which it found no MD&A is remembered
 #: per version, so a re-run does not download it again, and a change to the
 #: rule that could find more raises it.
-SECTION_VERSION = 1
+SECTION_VERSION = 2
 
 
 @dataclass(frozen=True)
@@ -151,6 +151,28 @@ def _bounds(root: Any, form: str) -> Optional[tuple[Any, Any]]:
     return bounds(root, _STARTS[base], _ENDS[base])
 
 
+def _row_text(el: Any, text: str) -> str:
+    """The whole text of the table row a bare item line sits in, where the
+    row prints more after it, else "": McGraw-Hill's 10-Ks set "Item 1." in
+    one cell and "Business" in the next, which is no line of its own, so the
+    line after it was a bullet (issue 512)."""
+    row = next(
+        (
+            a
+            for a in el.iterancestors()
+            if isinstance(a.tag, str) and a.tag.lower() == "tr"
+        ),
+        None,
+    )
+    if row is None:
+        return ""
+    full = re.sub(r"\s+", " ", row.text_content() or "").strip()
+    if re.search(r"\d$", full):
+        # A table of contents' row ends in the item's page.
+        return ""
+    return full if full.startswith(text) and len(full) > len(text) else ""
+
+
 def bounds(
     root: Any, start_re: re.Pattern[str], end_re: re.Pattern[str]
 ) -> Optional[tuple[Any, Any]]:
@@ -158,14 +180,16 @@ def bounds(
     matches to the next line ``end_re`` matches, the longest such stretch
     (the table of contents names the same headings), or None."""
     lines = _headings(root)
-    # "ITEM 2." is often its own line, its title the next one.
+    # "ITEM 2." is often its own line, its title the next one, or the rest
+    # of its table row.
     texts = [
         (
-            f"{text} {lines[k + 1][2]}"
-            if _BARE_ITEM.fullmatch(text) and k + 1 < len(lines)
+            _row_text(el, text)
+            or (f"{text} {lines[k + 1][2]}" if k + 1 < len(lines) else text)
+            if _BARE_ITEM.fullmatch(text)
             else text
         )
-        for k, (_, _, text) in enumerate(lines)
+        for k, (_, el, text) in enumerate(lines)
     ]
     starts = [(i, el) for (i, el, _), t in zip(lines, texts) if start_re.search(t)]
     ends = [(i, el) for (i, el, _), t in zip(lines, texts) if end_re.search(t)]

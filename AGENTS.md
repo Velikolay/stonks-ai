@@ -1856,7 +1856,15 @@ title), a link (the table of contents) and a table row (a bold header
 row) end nothing, unless the heading itself is in a table (TSMC's 20-F),
 and a heading followed at once by another is a contents entry. An item
 that has no such heading keeps the lines of it that state a headcount
-("approximately 17,000 employees"). Its URL is the filing's with
+("approximately 17,000 employees"). A bare "Item 1." in a table row takes
+its title from the rest of the row, unless the row ends in a page number
+(`_row_text` in [mdna.py](filings/documents/mdna.py)), and a cell in a row
+whose only blocks are empty is a line where it states a headcount
+(`_cell_of_split_row`, issue 512): McGraw-Hill's 10-Ks set "Item 1." and
+"Business" in two cells and "The Registrant's 17,253 employees are located
+worldwide" in the last cell of a row whose first holds an empty block, and
+its FY2004 10-K gave no section. Checked against the 1,581 stored filings'
+MD&A and headcount sections, which are unchanged. Its URL is the filing's with
 `#employees`, since a document is unique on its company and URL and the
 filing's MD&A has the plain one; `source_link` puts its text directive
 after that fragment. A 20-F filed before the company's first XBRL filing
@@ -2356,7 +2364,21 @@ text (highlights, a footnote) stays a table the next one continues, as
 before. A table right under such a box is named by the
 last line that is not a parenthetical, its end or a period line, so the
 statement's name and basis title it ("Condensed Income Statements
-(Unconsolidated)"; `_box_title`). A scale line whose parentheses nest
+(Unconsolidated)"; `_box_title`). An item's heading that states a scale
+("Item 2—Management's Discussion and Analysis ... (Continued) (dollars in
+millions, except per share ...)", at the item's start or at the top of
+every page), or a scale line alone right under the item's heading, holds
+for each later table of amounts (one that prints a currency sign) that
+states no scale of its own, a row's own label aside ("Total cardholders
+(000s)"), and is set before the table's context, which may end in a
+lead-in's colon (`_heading_scale`, `_scale_alone` in
+[html.py](filings/parsers/doc_tables/html.py), parser 45). Costco's 10-Q
+and 10-K MD&A state it so, and the last scale carried had been a row
+label of the table before, so its gross margin dollars, SG&A and interest
+had read in thousands, or at 1 (issue 432); mapping 1700379 reads its
+gross profit from fiscal 2004. A table of rates keeps the scale carried
+before. Only Costco's and McGraw-Hill's cells moved. "(000’s)" with a
+curly apostrophe is thousands too. A scale line whose parentheses nest
 keeps the words around the scale (`_scale_line`), and a parenthetical
 followed by a footnote mark is no title. Nor is the end of a bracket the
 line before opened ("Except for Per Share Amounts and Shares

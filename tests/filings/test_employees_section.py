@@ -257,3 +257,29 @@ def test_a_sub_item_letter_heads_the_section_with_or_without_its_stop():
     for heading in ("6.D Employees", "6.D. Employees", "D Employees", "D. Employees"):
         assert employees.is_heading(heading), heading
     assert not employees.is_heading("a workforce of 5,000")
+
+
+def test_an_items_title_in_the_next_cell_and_a_headcount_in_a_cell_are_read():
+    # McGraw-Hill's FY2004 10-K (issue 512): each row sets an empty block
+    # in its first cell and the text in the last, so the row is no line and
+    # neither "Business" nor the headcount sentence was one.
+    def row(first: str, text: str) -> str:
+        return (
+            f'<tr><td><div style="margin-left:0px">{first}</div></td>'
+            f"<td>&nbsp;</td><td>{text}</td></tr>"
+        )
+
+    page = (
+        "<html><body><table>"
+        + row("Item&nbsp;1.", "<b>Business</b>")
+        + "</table><table>"
+        + row("", "The Registrant serves the financial services markets.")
+        + row("", "The Registrant&#146;s 17,253 employees are located worldwide.")
+        + "</table><table>"
+        + row("Item&nbsp;2.", "<b>Properties</b>")
+        + row("", "The Registrant leases office facilities at 268 locations.")
+        + "</table></body></html>"
+    ).encode()
+    text = _text(page)
+    assert text.startswith("The Registrant") and "17,253 employees" in text
+    assert "financial services" not in text and "268 locations" not in text

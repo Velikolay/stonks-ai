@@ -55,3 +55,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 1700376,17,warehouse_openings,united states,"^warehouse openings, including relocations >",mdna,Geographical,United States,1,,,,,"The same table's openings by segment, from fiscal 2013",
 1700377,17,warehouse_openings,canada,"^warehouse openings, including relocations >",mdna,Geographical,Canada,1,,,,,As 1700376,
 1700378,17,warehouse_openings,other international,"^warehouse openings, including relocations >",mdna,Geographical,Other International,1,,,,,As 1700376,
+1700379,17,gross_profit,^gross margin$,^ > gross margin$,mdna,,,,,,,,"The MD&A gross margin table's dollars, net sales less merchandise costs, which the statements do not print as a line; read at the scale the MD&A's running header states (issue 432, parser 45)",

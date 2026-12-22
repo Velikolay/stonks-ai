@@ -321,6 +321,35 @@ def test_row_scale_overrides_the_table():
     assert (adds.unit, adds.scale) == ("count", THOUSAND)
 
 
+def test_a_page_headers_scale_holds_over_a_rows_scale_above_it():
+    # Costco's 10-Q MD&A (issue 432): every page repeats the Item 2 heading
+    # with its scale, and the membership table's "(000s)" row had carried
+    # to the gross margin table below it.
+    header = (
+        "<p>Item 2\u2014Management's Discussion and Analysis of Financial "
+        "Condition and Results of Operations (Continued) (dollars in "
+        "millions, except per share and warehouse number data)</p>"
+    )
+    html = f"""
+    {header}
+    <table>
+    <tr><td></td><td>12 Weeks Ended November 21, 2010</td></tr>
+    <tr><td>Membership fees</td><td>$ 446</td></tr>
+    <tr><td>Total cardholders (000s)</td><td>58,300</td></tr>
+    </table>
+    <p>24</p>
+    {header}
+    <p>Membership fees increased 10.2% compared to the first quarter of 2010.</p>
+    <p><b>Gross Margin</b></p>
+    <table>
+    <tr><td></td><td>12 Weeks Ended November 21, 2010</td></tr>
+    <tr><td>Gross Margin</td><td>$ 2,066</td></tr>
+    </table>"""
+    cells = _cells(html)
+    assert _cell(cells, "Total cardholders (000s)").scale == THOUSAND
+    assert _cell(cells, "Gross Margin").scale == MILLION
+
+
 def test_scale_phrasings():
     for phrase, scale in [
         ("$ in millions", MILLION),

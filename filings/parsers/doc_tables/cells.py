@@ -80,8 +80,9 @@ _SCALES = [
     ),
     (
         re.compile(
-            _scale_pattern("thousand", r"(?:k|000'?s?)", r"(?:K|000'?[sS]?)")
-            + r"|\b000'?s\b|\$\s*000s?\b",
+            # "(000’s)" with a curly apostrophe too (Costco's cardholders).
+            _scale_pattern("thousand", r"(?:k|000['’]?s?)", r"(?:K|000['’]?[sS]?)")
+            + r"|\b000['’]?s\b|\$\s*000s?\b",
             re.I,
         ),
         Decimal(1_000),
