@@ -1797,7 +1797,13 @@ quarter of fiscal 2011 under Item 2.01, the completion of an acquisition
 whose text reads like results. A title may name the fiscal year between the quarter and its
 results ("First Quarter Fiscal Year 2011 Financial Results", "Fourth
 Quarter and Fiscal Year 2020 Financial Results"), from `RESULTS_TEXT_VERSION`
-5. A 6-K whose
+5. So may its opening, in the past tense ("today announced financial
+results for its fourth quarter and fiscal year", from version 6), where
+the headline names none: Amazon's Q4 2002 release, headed "Amazon.com
+announces 28% sales growth ...", its only 8-K release before 2003, and
+Moody's first and second quarters of 2003 ("announced results for the
+first quarter"); a notice that results will be announced stays out. Of
+the 1,590 8-Ks and 6-Ks rejected before, these three changed. A 6-K whose
 only document is its own body, described as nothing but "FORM 6-K", is
 kept when the text after its cover reads like results: TSMC furnished its
 earnings presentation and management report that way until 2023

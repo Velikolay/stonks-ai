@@ -101,6 +101,23 @@ def test_an_old_8k_of_exhibits_or_other_events_is_read_by_its_text():
     assert edgar.reads_like_results("Costco announces quarterly dividend") is None
 
 
+def test_a_release_that_opens_on_the_results_it_announced_reads_like_results():
+    # Amazon's Q4 2002 release names no results in its headline.
+    text = (
+        "AMAZON.COM ANNOUNCES 28% SALES GROWTH FUELED BY LOWER PRICES; FREE "
+        "SUPER SAVER SHIPPING ON ORDERS OVER $25 TO CONTINUE YEAR-ROUND\n"
+        "SEATTLE -- January 23, 2003 -- Amazon.com, Inc. today announced "
+        "financial results for its fourth quarter and fiscal year ended\n"
+        "December 31, 2002."
+    )
+    assert edgar.reads_like_results(text) == "release"
+    notice = (
+        "Amazon.com to Webcast Conference Call. Amazon.com will announce "
+        "financial results for its fourth quarter on January 23, 2003."
+    )
+    assert edgar.reads_like_results(notice) is None
+
+
 def test_letters_and_decks_in_exhibit_99_1_keep_their_type():
     assert classify.exhibit_type("EX-99.1", "Shareholder letter", "x.htm") == "letter"
     assert classify.exhibit_type("EX-99.1", "EX-99.1", "tsla-update.htm") == "release"

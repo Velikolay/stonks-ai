@@ -89,6 +89,12 @@ _RESULTS_TEXT = re.compile(
     r"quarter(?:ly)?\s+earnings\s+conference|management\s+report|"
     r"\b[1-4]Q\d{2}\s+(?:financial\s+results|earnings)|"
     r"(?:reports?|releases?)\s+(?:its\s+)?(?:first|second|third|fourth)\s+quarter|"
+    # The release's opening, where its headline names no results: "today
+    # announced financial results for its fourth quarter and fiscal year"
+    # (Amazon's Q4 2002, headed "... announces 28% sales growth ..."). Past
+    # tense only, so a notice that results will be announced is none.
+    r"(?:announced|reported)\s+(?:its\s+)?(?:financial\s+)?results\s+for\s+"
+    r"(?:its\s+|the\s+)?(?:first|second|third|fourth)[\s-]+quarter|"
     r"reports?\s+q[1-4]\b|"
     # A quarter's statements: "Summary U.S. GAAP Consolidated Statements of
     # Operations ... Three months ended" (ASML's EX-99.3), its footnote mark
@@ -115,8 +121,9 @@ _SIGNATURE_WORDS = 60
 #: titles over two lines and ASML's full-year and half-year titles, each
 #: of which had remembered its own rejections as 3, read together. 5: a
 #: fiscal year between the quarter and its results, and the 8-Ks a missing
-#: quarter's earnings 8-K leaves to their text (``_fills_gap``).
-RESULTS_TEXT_VERSION = 5
+#: quarter's earnings 8-K leaves to their text (``_fills_gap``). 6: a
+#: release that opens "announced financial results for its fourth quarter".
+RESULTS_TEXT_VERSION = 6
 
 
 @dataclass(frozen=True)
