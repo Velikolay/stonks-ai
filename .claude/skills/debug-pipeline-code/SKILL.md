@@ -154,6 +154,34 @@ scoped `financial-facts-overrides.csv` row bounded by `from_period` and
 `to_period`, with a `description` in the concept CSV if a label needs explaining.
 Do not widen the scope to make a diagnostic pass.
 
+**Document parser change.** A change in
+[filings/parsers/doc_tables/](../../../filings/parsers/doc_tables/) or
+[filings/documents/](../../../filings/documents/) moves cells, not facts.
+Check it on every company's stored documents before the refresh: dump the
+cells of the documents it can touch before and after (re-extract into a
+scratch frame, keyed on document, table, row and column), and group the
+differences by company and by `period_months` old and new. A change meant
+for one filer that moves hundreds of cells at others is too broad. Then
+run the closing refresh and read three things in `refresh-compare`
+besides the KPI values:
+
+- `filing_splits` and `stock_splits`. A table that is newly dated or newly
+  stored can read as a split: a restated EPS with its share count unchanged
+  (Microsoft's SFAS 123 reprint, a 4-for-3 split), or a year's figures
+  placed in the next year (S&P Global's plain-text Q1 2004 release, a
+  5-for-4 split). A split the statements apply changes every per-share Q4,
+  so a new row there is a regression until proven otherwise.
+- The company mappings an ignore had kept away from a document type that is
+  newly read. A recast 8-K stored by a new rule read "Total net sales" as
+  Walmart's total revenues, and a newly placed unconsolidated summary went
+  against TSMC's consolidated-from-2006 ruling. The fix is the ignore's
+  scope, not the parser.
+- The manual-facts audit (`prose_fact_id < 0` slots another print gives
+  within rounding). It finds rows freed by a fix that the backlog did not
+  list (TSMC's 2005 revenue growth, freed by its dated summaries), and rows
+  a prose fact already reproduced before the change, which are not this
+  change's to delete.
+
 ## Keep this skill current
 
 When a bug's class is new (a new edgartools quirk, a stage rule that broke

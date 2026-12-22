@@ -2393,7 +2393,8 @@ lead-in's colon (`_heading_scale`, `_scale_alone` in
 and 10-K MD&A state it so, and the last scale carried had been a row
 label of the table before, so its gross margin dollars, SG&A and interest
 had read in thousands, or at 1 (issue 432); mapping 1700379 reads its
-gross profit from fiscal 2004. A table of rates keeps the scale carried
+gross profit from fiscal 2006, the first MD&A to print it in dollars
+beside the share of sales. A table of rates keeps the scale carried
 before. Only Costco's and McGraw-Hill's cells moved. "(000’s)" with a
 curly apostrophe is thousands too. A scale line whose parentheses nest
 keeps the words around the scale (`_scale_line`), and a parenthetical
