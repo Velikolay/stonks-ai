@@ -20,7 +20,7 @@ import re
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
-from typing import Any, Iterable, Iterator, Optional
+from typing import Any, Iterable, Iterator, Optional, cast
 
 from filings.parsers.doc_tables import TableCell
 from filings.parsers.doc_tables.headers import months_of_weeks
@@ -236,7 +236,8 @@ def cells_of(payload: dict[str, Any]) -> list[TableCell]:
                 fiscal_label=None,
                 raw_text=f"{value:,}",
                 value=value,
-                unit=unit_kind(fact["unit"]),
+                # ``parse`` keeps only facts in a unit it reads.
+                unit=cast(str, unit_kind(fact["unit"])),
                 currency=unit_currency(fact["unit"]),
                 scale=Decimal(1),
                 footnote=None,

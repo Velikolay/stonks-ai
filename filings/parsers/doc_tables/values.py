@@ -13,7 +13,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
-from typing import Optional
+from typing import Optional, cast
 
 #: Unicode superscripts, which :mod:`.html` writes for ``<sup>`` text.
 _SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹⁽⁾⁺⁻"
@@ -207,7 +207,8 @@ def plus_minus(raw: str) -> Optional[tuple[Parsed, Decimal, Decimal]]:
         tolerance = width.value * (width.scale or scale or 1) / (scale or 1)
     else:
         return None
-    return point, point.value - tolerance, point.value + tolerance
+    centre = cast(Decimal, point.value)  # checked above; ``replace`` keeps it
+    return point, centre - tolerance, centre + tolerance
 
 
 def _parse_plus_minus(raw: str) -> Optional[Parsed]:
