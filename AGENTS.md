@@ -3127,7 +3127,46 @@ and was unchanged on test. Also
 dropped: a result whose clause opens on a month or the days into one ("In
 April, ...", "Through October 21, ..."), a growth rate from a pro forma
 period, and the non-GAAP figure of a "GAAP and non-GAAP ..., respectively"
-pair under the GAAP key, or the reverse. No check reads a forward-looking
+pair under the GAAP key, or the reverse. So is a flow's total since an
+earlier start ("To date, we have repurchased", "an aggregate of", in the
+figure's own clause or the sentence's opening; `cumulative_total`), a
+balance's count of what was added ("30 to 36 new warehouses";
+`counts_additions`), an outlook the document recalls in the past tense
+("Our outlook for ... tax rates ... were both between 15 percent and 17
+percent"; `recalled_outlook`), the earlier year a forecast is measured
+from ("guidance is based on the following FY24 figures: ... adjusted
+EPS: $2.22"; `guidance_base`), a range said in words ("the mid-70%
+range"), and growth "over the second quarter" from a third-quarter
+document, which is sequential. A rate "a 4.8 percent benefit" is
+negative, as "a benefit of" was. "Excluding" a named business
+("excluding VMware", "excluding the results of the Memory Products Group
+segment") is an organic basis (`ORGANIC_BASIS`): growth without an
+acquisition is organic, by the owner's decision, and Broadcom's company
+`organic_revenue_growth` row adds "excluding VMware" to the global
+pattern. A frequency counts the KPI named before it ("serves customers
+and members more than 200 million times per week", Walmart's weekly
+customers, a floor). A sentence that states a rate for a listed segment
+beside the one the model answered ("92% in the U.S. and Canada and 89%
+worldwide") gives that segment's too, checked and verified like any
+other (`with_listed_cuts` in [proposals.py](filings/kpis/proposals.py)):
+the model answered one cut of such sentences only. An amount printed in
+MWh for a KPI counted in GWh is a thousandth ("846 MWh" is 0.846), and
+grounding reads number words as calls say them ("a quarter of a
+million", "one hundred and fifty thousand", "fifteen billion"). A
+sentence outside any bullet takes no heading from the run of bullets
+before it (Walmart's "About Walmart" paragraph had read under the
+previous page's "U.S."), a PDF slide's title read at the end of its page
+after the last figure ("... Inventory +2.9% Walmart U.S. 12") heads its
+bullets, and so does one run on after the page before's footnote ("...
+in FY25. 14 Walmart International net sales • ..."). An editorial run-in
+label ("Editor's note:") labels no paragraph, and the verifier's "new"
+before a name ("our new Shorts player") is a product, not an addition,
+nor is what a figure includes ("guidance including VMware
+contribution") a part. Measured 2026-12-22 (backlog 4.5.3) on dev
+against the round before: model-only 3,327 right and 78 wrong to 3,372
+and 77, production 1,193 and 39 to 1,230 and 37, with 37 new golden
+facts; test unchanged model-only (1,015 and 28), production 322 right
+both and 15 wrong to 16. No check reads a forward-looking
 word as a forecast: a rule that did dropped the prior-year figure beside
 every forecast ("We project an operating margin of 33.2% compared with
 28.2% in the year ago quarter") and, on the test set, six right results and no

@@ -901,3 +901,24 @@ def test_a_number_printed_twice_is_marked_nearest_the_kpi():
     capex = "Net sales (cc) Increase 3.5% to 4.5% Capital expenditures Approximately 3.5% of net sales"
     fact = _fact(capex, "3.5", "units")
     assert clauses._number_at(fact, CAPEX_PCT) == capex.rindex("3.5%")
+
+
+def test_a_new_product_is_no_addition():
+    """ "videos in our new Shorts player" names a product, not what was
+    added: the views are the period's level (issue 583)."""
+    views = llm.KpiSpec("shorts_daily_views", "Shorts Daily Views", "count", "stock")
+    fact = _fact("q", "3.5", "billions")
+    product = _answer(subject="daily views of videos in the new Shorts player")
+    assert verify.objection(product, fact, views) is None
+    added = _answer(subject="new daily views added in the quarter")
+    assert verify.objection(added, fact, views).startswith("a change")
+
+
+def test_what_a_figure_includes_is_no_part():
+    growth = llm.KpiSpec("revenue_growth", "Revenue Growth", "percent", "rate")
+    fact = _fact("q", "40", "units", kind="guidance")
+    whole = _answer(
+        "a part",
+        subject="increase in annual revenue guidance including ZenWare contribution",
+    )
+    assert verify.objection(whole, fact, growth) is None

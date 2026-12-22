@@ -358,7 +358,10 @@ def _region(subject: str, spec: llm.KpiSpec) -> Optional[str]:
 
 
 #: Words that make a stock's figure a flow: "new members added in 2024".
-_ADDED = re.compile(r"\badd(?:s|ed|ing|itions?)\b|\bnew\b", re.I)
+#: What was added during a period: "net additions", "new members". "new"
+#: before a name is a product, not an addition ("views in the new Shorts
+#: player").
+_ADDED = re.compile(r"(?i:\badd(?:s|ed|ing|itions?)\b)|\b[Nn]ew\b(?!\s+[A-Z])")
 
 
 #: Words a growth rate's subject uses for when and on which basis, and the
@@ -482,6 +485,11 @@ def _where_kpi_sits(spec: llm.KpiSpec, subject: str) -> str:
     if mentions and _SITS_IN.match(subject[mentions[0][1] :]):
         return subject[: mentions[0][1]]
     return subject
+
+
+#: What a figure includes beyond the KPI says nothing about a part of it:
+#: "annual revenue guidance including VMware contribution" is the whole.
+_INCLUDING = re.compile(r"\s*\b(?:including|inclusive of)\b.*$", re.I)
 
 
 #: Words that say a figure is part of a larger total, not which part.
@@ -640,7 +648,7 @@ def objection(
         return f"another measure: {why}"
     # The subject without the words that say where the KPI is booked, and,
     # for a growth rate, its timing and basis.
-    named = _where_kpi_sits(spec, subject)
+    named = _INCLUDING.sub("", _where_kpi_sits(spec, subject))
     if _is_change(spec):
         named = _as_growth(named)
     if (

@@ -540,6 +540,41 @@ def off_anchor(
     return f"another line's amount: the statements hold {known[0]:,}"
 
 
+#: An amount of energy printed in megawatt-hours: "846 MWh".
+_MWH = re.compile(r"(?<![\d.,])(\d[\d,]*(?:\.\d+)?)\s?MWh\b")
+
+
+def _in_mwh(proposal: llm.Proposal) -> Optional[llm.Proposal]:
+    """The proposal with its amounts as the quote prints them in MWh, for a
+    KPI counted in GWh, or None where the quote prints them otherwise.
+
+    Tesla's 10-Qs state a quarter's storage deployed "846 MWh", which the
+    model answers as 0.846 or 846 (issue 528); either is the 846 printed,
+    a thousandth of a GWh.
+    """
+    printed = [
+        Decimal(m.group(1).replace(",", "")) for m in _MWH.finditer(proposal.quote)
+    ]
+    if not printed:
+        return None
+
+    def as_printed(amount: Optional[Decimal]) -> Optional[Decimal]:
+        if amount is None:
+            return None
+        return next((n for n in printed if n in (amount, amount * 1000)), None)
+
+    amounts = [as_printed(a) for a in (proposal.value, proposal.low, proposal.high)]
+    if any(
+        a is None
+        for a, b in zip(amounts, (proposal.value, proposal.low, proposal.high))
+        if b is not None
+    ):
+        return None
+    return replace(
+        proposal, value=amounts[0], low=amounts[1], high=amounts[2], scale="units"
+    )
+
+
 def check(
     proposal: llm.Proposal,
     spec: llm.KpiSpec,
@@ -559,6 +594,9 @@ def check(
         # "$0.65" per share is 0.65 whatever scale the model names, and "1.72
         # GWh" is 1.72 of a KPI counted in GWh: the G is no billions.
         proposal = replace(proposal, scale="units")
+    mwh = _in_mwh(proposal) if spec.unit == "gwh" else None
+    if mwh is not None:
+        proposal = mwh
     percent = spec.unit == "percent"
     amounts = (proposal.value, proposal.low, proposal.high)
     why = _sentence_problem(
@@ -575,6 +613,11 @@ def check(
         )
         for amount in amounts
     )
+    if mwh is not None:
+        # Printed in MWh, counted in GWh.
+        value, low, high = (
+            a / 1000 if a is not None else None for a in (value, low, high)
+        )
     if clauses.stated_as_benefit(proposal, spec):
         # "GAAP effective tax rate was a benefit of 38.0%" is -38.0, and "a
         # benefit of 5% to 7%" is -7 to -5.
@@ -671,6 +714,81 @@ def with_member_names(
         if short and short not in others:
             others = (*others, short)
         out.append(replace(p, member_names=others) if p.member and others else p)
+    return out
+
+
+#: A rate followed by the place it is for: "92% in the U.S. and Canada".
+_RATE_IN = re.compile(
+    r"(?<![\d.,])(\d{1,3}(?:\.\d+)?)\s?(?:%|percent\b)\s+in\s+(?:the\s+)?"
+)
+
+
+def with_listed_cuts(
+    proposals: Iterable[llm.Proposal],
+    by_kpi: Mapping[str, llm.KpiSpec],
+    segments: Sequence[llm.Segment],
+    segment_names: Mapping[tuple[str, str], Sequence[str]],
+    company: str,
+) -> list[llm.Proposal]:
+    """``proposals``, with a listed segment's rate that the sentence of one
+    of them states beside it ("N% in <segment>"), on that segment.
+
+    A sentence that gives one rate for two cuts is answered for one of them
+    only: Costco's MD&A prints "our member renewal rates were 92% in the
+    U.S. and Canada and 89% worldwide", and the model answered the
+    worldwide 89% and passed over the region in seven of ten such sentences
+    (issue 599). The added figure is the answered one's KPI, kind and
+    period on the segment, and is checked and verified like any other.
+    The longest listed name the words after "in" start with is the place,
+    so "the U.S. and Canada" is not Canada's.
+    """
+    names = []
+    for axis, member in segments:
+        for name in (
+            member,
+            *naming.segment_names(segment_names.get((axis, member), ()), company),
+        ):
+            names.append((name, (axis, member)))
+    names.sort(key=lambda n: -len(n[0]))
+    proposals = list(proposals)
+    have = {
+        (p.quote, p.kpi, p.kind, p.fiscal_year, p.fiscal_quarter, p.member)
+        for p in proposals
+    }
+    out = list(proposals)
+    for p in proposals:
+        spec = by_kpi.get(p.kpi)
+        if (
+            spec is None
+            or spec.unit != "percent"
+            or p.value is None
+            or p.low is not None
+            or p.high is not None
+        ):
+            continue
+        for match in _RATE_IN.finditer(p.quote):
+            number = Decimal(match.group(1))
+            rest = p.quote[match.end() :]
+            place = next(
+                (
+                    segment
+                    for name, segment in names
+                    if rest.startswith(name)
+                    and not rest[len(name) : len(name) + 1].isalnum()
+                ),
+                None,
+            )
+            if place is None or number == p.value or place[1] == p.member:
+                continue
+            key = (p.quote, p.kpi, p.kind, p.fiscal_year, p.fiscal_quarter, place[1])
+            if key in have:
+                continue
+            have.add(key)
+            out.append(
+                replace(
+                    p, value=number, axis=place[0], member=place[1], member_names=()
+                )
+            )
     return out
 
 
@@ -897,6 +1015,9 @@ def candidates(
     )
     printed_as = printed_names(full_text, aliases)
     names = " ".join([company, *aliases, *printed_as])
+    proposals = with_listed_cuts(
+        proposals, by_kpi, segments, segment_names or {}, names
+    )
     proposals = with_member_names(
         proposals, segment_names or {}, names, [m for _, m in segments]
     )

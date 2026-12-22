@@ -318,6 +318,15 @@ def test_number_words_ground_like_digits():
     quote = "the Gemini app has reached one billion users, the fastest-growing product"
     assert value_in_units(Decimal(10**9), "units", quote) == Decimal(10**9)
     assert value_in_units(Decimal(2), "billions", quote) is None
+    # Phrases of number words, as calls say them (issue 582).
+    for quote, value in [
+        ("serving over a quarter of a million paid trips each week", 250_000),
+        ("one hundred and fifty thousand paid trips each week", 150_000),
+        ("have over fifteen billion views each day globally", 15 * 10**9),
+        ("one and a half billion users", 15 * 10**8),
+        ("twenty-five million members", 25 * 10**6),
+    ]:
+        assert value_in_units(Decimal(value), "units", quote) == Decimal(value), quote
 
 
 CALENDAR = FiscalCalendar.of(
