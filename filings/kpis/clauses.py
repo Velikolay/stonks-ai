@@ -2354,10 +2354,13 @@ def year_to_date(
 
 #: A heading that compares two spans of months, on a line of its own:
 #: "Six Months Ended December 31, 2019 Compared with Six Months Ended
-#: December 31, 2018".
+#: December 31, 2018", or a table's header set as a line, the two years
+#: joined by a rule: "Nine months ended September 30, 2023-----2022"
+#: (Moody's 10-Q MD&A, under each section's heading in capitals).
 _SPAN_HEADING = re.compile(
     r"^[ \t]*(?P<span>three|six|nine|twelve)\s+months\s+ended\b[^\n]{0,40}?"
-    r"(?:19|20)\d\d,?\s+(?:compared\s+(?:with|to)|vs\.?|versus)\s+[^\n]{0,60}$",
+    r"(?:19|20)\d\d(?:,?\s+(?:compared\s+(?:with|to)|vs\.?|versus)\s+[^\n]{0,60}"
+    r"|\s*[-_]{5,}\s*(?:19|20)\d\d[ \t]*)$",
     re.I | re.M,
 )
 #: A line in capitals, a section's heading ("SEGMENT RESULTS OF OPERATIONS"),

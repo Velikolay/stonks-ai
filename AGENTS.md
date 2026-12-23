@@ -3332,7 +3332,14 @@ gives every segment under a three-month and then a nine-month heading, and
 "Azure revenue grew 60%" under the second had been filed as the quarter, 67
 facts in the review of 2026-12-23. A flow moves onto that span, a rate is
 dropped. Measured on every decided MD&A fact, it dropped 69 the reviewers
-had rejected and none they had accepted. The same rule for a 10-K's "Fiscal
+had rejected and none they had accepted. A table's header set as a line,
+the span and day and the two years joined by a rule ("Nine months ended
+September 30, 2023-----2022"), is such a heading too: Moody's 10-Qs print
+one under each section's heading in capitals, which ended the comparison
+above, and MA's, MIS's and the lines' six- and nine-month growth from 2020
+had been filed as the quarter (issue 774; on every decided MD&A fact 19
+dropped, all rejected; golden set `r47-span-line`, dev production 1 wrong
+fact fewer, nothing else moved). The same rule for a 10-K's "Fiscal
 Year 2018 Compared with Fiscal Year 2017" dropped 7 rejected and 2 to 4
 accepted facts, whose sections the heading did not reach, and is not kept
 (issue 608). Measured 2026-12-23 (backlog 4.5.8) on dev with the two
