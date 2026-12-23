@@ -26,7 +26,10 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 45
+#: 46: a span line over a header of measures or bases heads its columns, and
+#: the rows of a reconciliation that name its two years date them
+#: (``cells._under_span_line``, ``cells._year_rows``; issue 663).
+PARSER_VERSION = 46
 
 
 @dataclass(frozen=True)
