@@ -832,10 +832,113 @@ def _headers_over_values(
     return out
 
 
+def _is_figure(c: _Placed) -> bool:
+    """A cell that prints a figure, not a sign or a unit alone beside it;
+    a year with its footnote mark ("2018 ⁽¹⁾") heads a column."""
+    if not c.text or not _FIGURE.match(c.text) or is_year(split_footnote(c.text)[0]):
+        return False
+    return parse_value(c.text) is not None
+
+
+def _spanned_figures(
+    placed: list[list[_Placed]], r: int
+) -> dict[int, set[tuple[int, int]]]:
+    """The figures each header of row ``r`` heads, by its cell, for the
+    headers over two figures or more of one row."""
+    first = next((k for k, row in enumerate(placed) if any(map(_is_figure, row))), 0)
+    figures = [
+        (k, c.start + c.span - 1)
+        for k in range(first, len(placed))
+        for c in placed[k]
+        if _is_figure(c)
+    ]
+    out = {}
+    for c in placed[r]:
+        under = {(k, col) for k, col in figures if c.start <= col < c.start + c.span}
+        rows = [k for k, _ in under]
+        if c.text and any(rows.count(k) > 1 for k in rows):
+            # Each figure by its row and its order in the row, which a
+            # move of the header row leaves as it was.
+            out[id(c.td)] = under
+    return out
+
+
+def _header_fit(placed: list[list[_Placed]]) -> tuple[int, int, list[tuple[int, int]]]:
+    """How a table's header rows sit over its figures: the columns of
+    figures no header heads, the headers over no figures, and each header
+    row that opens on an empty cell, holds a header spanning the rows below
+    and ends short of the figures, with the columns it is short by."""
+
+    figure = _is_figure
+    first = next((r for r, row in enumerate(placed) if any(figure(c) for c in row)), 0)
+    if not first:
+        return 0, 0, []
+    columns = {c.start + c.span - 1 for row in placed[first:] for c in row if figure(c)}
+    width = max(
+        c.start + c.span
+        for row in placed[first:]
+        if any(figure(c) for c in row)
+        for c in row
+    )
+    lo = min(c.start for row in placed[first:] for c in row if figure(c))
+    headed: set[int] = set()
+    idle = 0
+    short = []
+    for r, row in enumerate(placed[:first]):
+        texts = [c for c in row if c.text]
+        for c in texts:
+            under = {col for col in columns if c.start <= col < c.start + c.span}
+            headed |= under
+            idle += not under and c.start >= lo
+        end = max((c.start + c.span for c in row), default=0)
+        if (
+            texts
+            and row[0].start == 0
+            and not row[0].text
+            and end < width
+            and any(_int(c.td.get("rowspan"), 1) > 1 for c in texts)
+        ):
+            short.append((r, width - end))
+    return len(columns - headed), idle, short
+
+
+def _with_short_headers_padded(
+    table: _Element, placed: list[list[_Placed]]
+) -> list[list[_Placed]]:
+    """The table placed again with a header row that ends short of the
+    figures set that many columns right, where then fewer columns of
+    figures lack a header, every header sits over figures and a header over
+    several columns of figures still heads them all (parser 46).
+
+    Uber's 10-K MD&A tables of FY2019 to FY2025 print the row of "Year
+    Ended December 31," and the change headers six columns short of the
+    figures, the changes spanning the row of years too: "2019 to 2020 %
+    Change" sat over 2020's figures, pushed "2020" over a spacer, and the
+    last change had no header. Moving a span row whose last header alone
+    ends short (Amazon's) is ``_within_width``'s.
+    """
+    unheaded, idle, short = _header_fit(placed)
+    if not unheaded:
+        return placed
+    for r, by in short:
+        again = _place(table, {r: by})
+        after, after_idle, _ = _header_fit(again)
+        spanned = _spanned_figures(placed, r)
+        moved = _spanned_figures(again, r)
+        if (
+            after < unheaded
+            and after_idle == 0 < idle
+            and all(cols <= moved.get(td, set()) for td, cols in spanned.items())
+        ):
+            return again
+    return placed
+
+
 def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
     placed = _place(table)
     if not placed:
         return [], []
+    placed = _with_short_headers_padded(table, placed)
     _with_rows_under_headers(placed)
     intervals = [_value_intervals(row) for row in placed]
     labelled = _labelled(placed)
@@ -898,12 +1001,15 @@ def _table_rows(table: _Element) -> tuple[list[list[str]], list[int]]:
     return rows, _indent_levels([i for _, i in kept])
 
 
-def _place(table: _Element) -> list[list[_Placed]]:
+def _place(
+    table: _Element, pad: Optional[dict[int, int]] = None
+) -> list[list[_Placed]]:
     """Cells of each row at their physical column, spans honoured.
 
     A rowspan covers the rows below it whatever they print: a cell whose
     colspan runs over the covered slot (a malformed table) does not carry
-    the rowspan into a later row.
+    the rowspan into a later row. ``pad`` sets a row's own cells that
+    many columns further right (``_with_short_headers_padded``).
 
     A row or cell the filer hid (``visibility:hidden``, ``display:none``)
     prints nothing, and keeps its columns (parser 41): Apple's fiscal 2010
@@ -926,7 +1032,7 @@ def _place(table: _Element) -> list[list[_Placed]]:
             continue
         hidden_row = _is_hidden(tr)
         row: list[_Placed] = []
-        col = 0
+        col = (pad or {}).get(len(out), 0)
         due = set(pending)
 
         def take_pending() -> None:

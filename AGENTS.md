@@ -2081,12 +2081,13 @@ So is a dated span set against the year before ("3 Months Ended September 30,
 2014 vs. 2013", `yoy_period` in [headers.py](filings/parsers/doc_tables/headers.py),
 parser 41): Visa's MD&A volume growth tables by region and product. A
 change column that names its two years ("% Change | ’25 vs ’24", "2021 vs
-2020 % Change"), or one year beside the change words ("Percent Increase
+2020 % Change", "2023 to 2024 % Change", parser 48), or one year beside the change words ("Percent Increase
 (Decrease) | 2013"), is the change to the column of the later year,
 nearest before it first, where the table prints the year before on the
 same span (`_change_to_year`, parser 45): S&P Global's 10-K MD&A segment
 tables, SoFi's 10-Qs and Mastercard's 10-Ks, about 14,000 cells at 12
-companies. One between a year and the year before ("2014 | Change | 2013 |
+companies; "to" between the years dates Uber's 10-K MD&A changes from
+FY2019 and Meta's FY2012 10-K, 162 and 22 cells. One between a year and the year before ("2014 | Change | 2013 |
 Change | 2012", Apple's 10-Ks) is the change to the year on its left
 (`_between_years`). Both date only a column's percent cells, so a dollar
 change under the same header stays a change, and a change in dollars or
@@ -2111,11 +2112,24 @@ its revenue growth from FY2013, Apple's 10-Q net sales change from fiscal
 group is one group (S&P Global's first quarters: "2026", "2025", "%
 Change"); a header the filer misaligned ("2009 | Three Months | 2008")
 stays a change, and so does a 10-K's change between three years, after
-them too. "% Increase (Decrease)" is a plain change; its parenthetical is
+them too. Two changes headed alike under one pair of years are each
+year's own ("2009 | Percent of Total | Percent Change | 2008 | ... |
+Percent Change", Walmart's 10-Q segment tables), so only the one after
+the later year is dated: 32 cells of two Walmart 10-Qs had dated 2008's
+change to 2009 (parser 48). "% Increase (Decrease)" is a plain change; its parenthetical is
 no basis, and so are "Growth" and "% Change Favorable (Unfavorable)", also
 where the sign's parenthetical sits on a header row of its own (parser
 41): Moody's MD&A segment tables and its releases' revenue tables, whose
-segment and line growth had read as changes with no period. A change that
+segment and line growth had read as changes with no period. So are
+"Inc./(Dec.)" and "Percentage" over "Inc./ (Dec.)", and "Percent" or "%"
+over "Change" on the row below (parser 48): Microsoft's fiscal 2004 10-Qs
+and 10-K, whose 168 segment and expense changes had no period, and
+Walmart's 10-Q net sales tables of fiscal 2008 to 2010 (70 cells) and
+Moody's staffing table (6). A plain change right after each later year,
+where the column before that year is the year before, on the same span,
+and every change of the table sits so ("(In millions) | 2003 | 2004 |
+Percent Change | 2005 | Percent Change", Microsoft's fiscal 2005 10-K
+MD&A), is the change to that year (`_after_years`, parser 48; 45 cells). A change that
 names the year it is from ("% Change in NT$ from 2023", TSMC's 20-F MD&A
 from 2015) is the change to the year after it, where the nearest period
 column before it is that year (`_year_before`, parser 41): TSMC's yearly
@@ -2129,7 +2143,12 @@ never beside bare years, which a quarter's table prints too
 fiscal year and no quarter or shorter span (`_title_fiscal_year`, parser
 45): Broadcom's "Fiscal Year 2020 Financial Highlights" over "GAAP | 2020 |
 2019 | Change" and "Fiscal Year 2016 Financial Results" over "2016 | 2015
-| Change Y/Y". A column repeating the label of the one after it is that
+| Change Y/Y". A title "2005 results" or "2005 consolidated results"
+names the year too, and a "YoY" change beside two fiscal years under
+such a title or a "Fiscal Year" one is the later year's (parser 48):
+TSMC's "TSMC’s 2005 results" to 2007, "2005 | 2004 | YoY Inc. (Dec.)%",
+whose revenue growth had no period (15 cells), and Microsoft's fiscal
+2026 results (2). A column repeating the label of the one after it is that
 period's second measure and is passed over ("Q2 20 | Q2 20 | Q2 19 | Q2
 19 | Change", Broadcom's segment amounts and shares of revenue). Both
 date only the change's percent cells, so "+$236" stays a change. A change column under no header group of its
@@ -2138,7 +2157,11 @@ change columns between, is the change to the later one, its basis in
 parentheses its own (`_dated_pair_before`): Uber's segment revenue tables
 print "% Change" and "% Change (Constant Currency)" after "Three Months
 Ended September 30, | 2025 | 2026", and S&P Global's releases to 2007
-"% Change" after "Three Months | 2007 | 2006". A growth column after a
+"% Change" after "Three Months | 2007 | 2006". A footnote mark inside the
+basis is no part of it (`_without_marks`, parser 48): Uber's releases and
+10-Ks from 2019 head the column "% Change (Constant Currency ⁽¹⁾)", and
+its 162 cells, the only constant-currency growth Uber prints by segment
+and for the year, had stayed changes with no period. A growth column after a
 measure, under the same dated header group ("Three Months Ended September
 30, 2026 | GDV (Bil.) | Growth (USD) | Growth (Local) | Purchase Volume
 (Bil.) | Growth (Local)"), with only other growth columns between, is the
@@ -2447,6 +2470,17 @@ more: Amazon's Q1 releases from 2021 print two spacer cells fewer in the
 span row of their cash flow statement, so "Twelve Months Ended March 31,"
 sat over the first trailing year alone and the second read as fiscal
 2021 (with Uber's, Visa's and Walmart's tables, about 1,300 cells). A
+header row whose cells span rows and that ends short of the figures by
+the same count of columns all along is placed again that many columns
+right, where then fewer columns of figures lack a header, no header sits
+over no figure and a header over several figures of a row still heads
+them all (`_with_short_headers_padded` in
+[html.py](filings/parsers/doc_tables/html.py), parser 48): Uber's 10-K
+MD&A tables of FY2019 to FY2025 print "Year Ended December 31," and the
+change headers six cells short, so "2019 to 2020 % Change" sat over
+2020's figures and the last change had no header; in six of its 10-Ks,
+113 amounts moved back under their years and 63 cells to their own
+columns, and no other company's table moved. A
 bold table of one column of heading lines and no figure (TSMC's statements
 print their name, period and scale in a box above the table) reads as
 those lines printed above the next table (`_box_lines`); a box of plain
@@ -2756,7 +2790,15 @@ operating expenses 34.7", "Net income 6.9%"; `_common_size` in
 had read as an amount; the column may open on revenue's parts instead,
 "%" on the first, where they add up to revenue at 100 below them
 (Netflix's 2002-2005 10-Qs: "Subscription 97.9%", "Sales 2.1", "Total
-revenues 100.0", then operating income's "(6.2)", parser 44), a bare date under a title that
+revenues 100.0", then operating income's "(6.2)", parser 44). A column
+of shares of sales or revenue right after a period column of its header
+group ("Q4 2004 | NTD | % of | Sales", "As a percentage of revenues", "%
+of Net Sales") takes that column's period and stays the kind `other`, so
+only a mapping that names it reads it (`_shares_of_sales` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 48): TSMC's
+2002-2005 management reports, whose gross and operating margins from the
+fourth quarter of 2001 had no period (266 cells), with 212 of Alphabet's,
+34 of ASML's and 28 of Walmart's. A bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
 or "(in billions)" scale a table. A capital M, B or K in a cell of its

@@ -31,7 +31,13 @@ from typing import Optional
 #: 47: a span line over a header of measures or bases heads its columns, and
 #: the rows of a reconciliation that name its two years date them
 #: (``cells._under_span_line``, ``cells._year_rows``; issue 663).
-PARSER_VERSION = 47
+#: 48: change columns the parser had left undated: a footnote mark inside
+#: the basis ("% Change (Constant Currency ⁽¹⁾)"), "2023 to 2024 % Change",
+#: a header row set short of its figures placed over them, "Inc./(Dec.)",
+#: a change after each later year and two changes under one pair of years,
+#: a "YoY" change under a title naming the year ("2005 results"), and a
+#: share of sales dated by the amounts before it.
+PARSER_VERSION = 48
 
 
 @dataclass(frozen=True)
