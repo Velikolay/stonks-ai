@@ -3317,3 +3317,73 @@ def test_the_rate_a_year_exited_on_is_no_year_result():
     assert "exited on" in problem(fact, growth, "Acme Inc.")
     # The quarter's figure stays.
     assert problem(_fact(quote, "12", scale="units"), growth, "Acme Inc.") is None
+
+
+# Backlog 4.7 review (December 2026): a span named before the figures, or by
+# the heading over them.
+
+DELIVERIES = llm.KpiSpec(
+    "vehicle_deliveries",
+    "Vehicle Deliveries",
+    "count",
+    "flow",
+    pattern=r"\bdeliver(?:ed|ies|ing|y)?\b",
+)
+
+
+def test_a_pair_of_spans_before_the_figures_gives_each_its_own():
+    quote = (
+        "During the three and six months ended June 30, 2013, we delivered 5,168 "
+        "and 10,069 Model S vehicles, respectively."
+    )
+    first = _period_fact(quote, "5168", 2)
+    assert clauses.longer_span(first, DELIVERIES) is None
+    assert clauses.longer_span(_period_fact(quote, "10069", 2), DELIVERIES) == (
+        6,
+        "six",
+    )
+    nine = quote.replace("six", "nine").replace("June 30", "September 30")
+    assert clauses.longer_span(_period_fact(nine, "10069", 3), DELIVERIES) == (
+        9,
+        "nine",
+    )
+
+
+AZURE_GROWTH = llm.KpiSpec(
+    "azure_revenue_growth", "Azure Revenue Growth", "percent", "rate", pattern="azure"
+)
+
+MDNA = """SEGMENT RESULTS OF OPERATIONS
+Three Months Ended March 31, 2020 Compared with Three Months Ended March 31, 2019
+Intelligent Cloud
+Azure revenue grew 59%, due to higher consumption.
+PART I
+Item 2
+Nine Months Ended March 31, 2020 Compared with Nine Months Ended March 31, 2019
+Intelligent Cloud
+Azure revenue grew 60%, due to higher consumption.
+OPERATING EXPENSES
+Azure revenue grew 61% in a table's note.
+"""
+
+
+def test_a_span_heading_names_the_months_of_the_sentences_under_it():
+    quarter = "Azure revenue grew 59%, due to higher consumption."
+    nine = "Azure revenue grew 60%, due to higher consumption."
+    assert clauses.heading_months(MDNA, quarter) == 3
+    # "PART I", a page's running title, ends no section.
+    assert clauses.heading_months(MDNA, nine) == 9
+    # A section heading in capitals does.
+    assert (
+        clauses.heading_months(MDNA, "Azure revenue grew 61% in a table's note.")
+        is None
+    )
+    fact = replace(_period_fact(nine, "60", 3), scale="units")
+    assert clauses.problem(fact, AZURE_GROWTH, "Acme", full_text=MDNA) == (
+        "under a nine-month heading"
+    )
+    fact = replace(_period_fact(quarter, "59", 3), scale="units")
+    assert clauses.problem(fact, AZURE_GROWTH, "Acme", full_text=MDNA) is None
+    # A sentence's own period wins over the heading.
+    own = "Azure revenue grew 60% in the third quarter."
+    assert clauses.heading_months(MDNA.replace(nine, own), own) is None

@@ -1093,7 +1093,9 @@ def candidates(
         if candidate.dropped and spec.aggregation == "flow":
             if text_sentences is None:
                 text_sentences = [full_text[a:b] for a, b in llm.sentences(full_text)]
-            span = on_own_span(p, spec, candidate.dropped, reported, text_sentences)
+            span = on_own_span(
+                p, spec, candidate.dropped, reported, text_sentences, full_text
+            )
             if span is not None:
                 again = check(
                     span,
@@ -1126,7 +1128,7 @@ def candidates(
             why = stated_year_to_date(p, spec, text_sentences)
             if why:
                 candidate = Candidate(p, None, None, None, why)
-                span = on_own_span(p, spec, why, reported, text_sentences)
+                span = on_own_span(p, spec, why, reported, text_sentences, full_text)
                 if span is not None:
                     again = check(
                         span,
@@ -1361,6 +1363,7 @@ def on_own_span(
     why: Optional[str],
     reported: Optional[tuple[int, int, date]],
     text_sentences: Sequence[str] = (),
+    full_text: str = "",
 ) -> Optional[llm.Proposal]:
     """A flow's result that a check found a year to date, on that year to
     date, or None.
@@ -1379,6 +1382,10 @@ def on_own_span(
     span = clauses.longer_span(proposal, spec)
     if span is None and text_sentences:
         span = stated_span(proposal, spec, text_sentences)
+    if span is None and clauses.own_months(proposal) == 3:
+        months_over = clauses.heading_months(full_text, proposal.quote)
+        if months_over in (6, 9):
+            span = (months_over, "heading")
     if span is None:
         return None
     months = span[0]

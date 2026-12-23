@@ -3144,7 +3144,26 @@ the quarter, not the half (`_PAIR_OF_SPANS`), and "GWh" is no scale
 (`UNIT_SCALED`). Measured 2026-12-22: dev model-only 32 facts fixed, none
 broken (recall 87.6% to 88.4%), test 92.0% to 93.0% with wrong facts
 unchanged; production gained 3 right facts on dev and lost a wrong one,
-and was unchanged on test. Also
+and was unchanged on test. A pair named before its figures ("During the
+three and six months ended June 30, 2013, we delivered 5,168 and 10,069
+Model S vehicles, respectively") gives the first figure after it the
+quarter and the second the longer span (`_months_of_pair`, issue 607). A
+sentence that names no period of its own takes the span of the heading it
+sits under, on a line of its own ("Nine Months Ended March 31, 2020
+Compared with Nine Months Ended March 31, 2019"), until a section heading
+in capitals (`heading_months`, `under_span_heading` in
+[clauses.py](filings/kpis/clauses.py), issue 606): Microsoft's 10-Q MD&A
+gives every segment under a three-month and then a nine-month heading, and
+"Azure revenue grew 60%" under the second had been filed as the quarter, 67
+facts in the review of 2026-12-23. A flow moves onto that span, a rate is
+dropped. Measured on every decided MD&A fact, it dropped 69 the reviewers
+had rejected and none they had accepted. The same rule for a 10-K's "Fiscal
+Year 2018 Compared with Fiscal Year 2017" dropped 7 rejected and 2 to 4
+accepted facts, whose sections the heading did not reach, and is not kept
+(issue 608). Measured 2026-12-23 (backlog 4.5.8) on dev with the two
+documents that showed them labelled (`r47-span-heading`): 8 facts fixed,
+none broken, model-only and production alike (wrong 84 to 77, 45 to 38);
+test unchanged. Also
 dropped: a result whose clause opens on a month or the days into one ("In
 April, ...", "Through October 21, ..."), a growth rate from a pro forma
 period, and the non-GAAP figure of a "GAAP and non-GAAP ..., respectively"

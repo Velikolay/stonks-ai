@@ -2340,6 +2340,66 @@ def year_to_date(
     return "a nine-month figure" if months == 9 else "a six-month figure"
 
 
+#: A heading that compares two spans of months, on a line of its own:
+#: "Six Months Ended December 31, 2019 Compared with Six Months Ended
+#: December 31, 2018".
+_SPAN_HEADING = re.compile(
+    r"^[ \t]*(?P<span>three|six|nine|twelve)\s+months\s+ended\b[^\n]{0,40}?"
+    r"(?:19|20)\d\d,?\s+(?:compared\s+(?:with|to)|vs\.?|versus)\s+[^\n]{0,60}$",
+    re.I | re.M,
+)
+#: A line in capitals, a section's heading ("SEGMENT RESULTS OF OPERATIONS"),
+#: which ends the heading above; "PART I", a page's running title, does not.
+_CAPS_LINE = re.compile(r"^[ \t]*[A-Z][A-Z&,'’ -]*[A-Z][ \t]*$", re.M)
+#: A sentence's own words for a period, which a heading does not override.
+_OWN_PERIOD = re.compile(
+    r"\b(?:19|20)\d\d\b|\bquarter|\b(?:three|six|nine|twelve|3|6|9|12)[ -]months?\b|"
+    r"\b(?:year|fiscal|annual|half)\b|\bQ[1-4]\b|\bperiods?\b",
+    re.I,
+)
+_SPAN_MONTHS = {"three": 3, "six": 6, "nine": 9, "twelve": 12}
+
+
+def heading_months(full_text: str, quote: str, reach: int = 30000) -> Optional[int]:
+    """The months of the span heading a sentence sits under, where the
+    sentence names no period of its own, or None.
+
+    Microsoft's 10-Q MD&A gives each segment twice, under "Three Months
+    Ended March 31, 2020 Compared with ..." and under "Nine Months Ended
+    ...": "Azure revenue grew 60%" under the second is the nine months'
+    (backlog 4.7, R12). A section heading in capitals ends it.
+    """
+    if not full_text or _OWN_PERIOD.search(quote):
+        return None
+    at = full_text.find(quote)
+    if at < 0:
+        return None
+    before = full_text[max(0, at - reach) : at]
+    headings = list(_SPAN_HEADING.finditer(before))
+    if not headings:
+        return None
+    last = headings[-1]
+    for line in _CAPS_LINE.finditer(before, last.end()):
+        if sum(len(word) >= 3 for word in re.findall(r"[A-Z]+", line.group())) >= 2:
+            return None
+    return _SPAN_MONTHS[last.group("span").lower()]
+
+
+def under_span_heading(
+    proposal: llm.Proposal, spec: llm.KpiSpec, full_text: str
+) -> Optional[str]:
+    """Why a quarter's result is a longer span's, by the heading it sits
+    under (:func:`heading_months`), or None."""
+    if spec.aggregation == "stock" or proposal.kind != "actual":
+        return None
+    if own_months(proposal) != 3:
+        return None
+    months = heading_months(full_text, proposal.quote)
+    if months not in (6, 9):
+        return None
+    return f"under a {'nine' if months == 9 else 'six'}-month heading"
+
+
 def own_months(proposal: llm.Proposal) -> int:
     """The months the proposal's period spans: a quarter's 3, a half's 6, a
     year's 12, or its year to date's."""
@@ -2348,6 +2408,43 @@ def own_months(proposal: llm.Proposal) -> int:
     if proposal.fiscal_half:
         return 6
     return 3 if proposal.fiscal_quarter else 12
+
+
+#: A date, whose day and year are no figures: "June 30, 2013".
+_A_DATE = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s+\d{1,2},?\s+(?:19|20)\d\d\b|\b(?:fiscal(?:\s+year)?|of)\s+(?:19|20)\d\d\b",
+    re.I,
+)
+_SPAN_KIND = {3: "quarter", 6: "six", 9: "nine", 12: "twelve"}
+_PAIR_MONTHS = {"three": 3, "3": 3, "six": 6, "6": 6, "nine": 9, "9": 9}
+
+
+def _months_of_pair(quote: str, before: str, at: int, last: int) -> Optional[int]:
+    """The months a figure after a pair of spans stands for, or None.
+
+    "During the three and six months ended June 30, 2013, we delivered 5,168
+    and 10,069 Model S vehicles, respectively": the first figure after the
+    pair is the quarter's, the second the longer span's. Only where the pair
+    is the last span named before the figure.
+    """
+    pairs = list(_PAIR_OF_SPANS.finditer(before))
+    if not pairs or pairs[-1].end() < last:
+        return None
+    pair = pairs[-1]
+    dates = [m.span() for m in _A_DATE.finditer(quote)]
+    figures = [
+        start
+        for start, _, _, _ in number_spans(quote)
+        if pair.end() <= start < at
+        and not any(low <= start < high for low, high in dates)
+    ]
+    if not figures:
+        return 3
+    if len(figures) > 1:
+        return None
+    second = re.search(r"(?:and|&)\s+(?:the\s+)?(\w+)", pair.group(), re.I)
+    return _PAIR_MONTHS.get(second.group(1).lower()) if second else None
 
 
 def longer_span(
@@ -2410,6 +2507,9 @@ def longer_span(
     ]
     if not named:
         return None
+    pair_months = _months_of_pair(quote, before, at, max(named)[0])
+    if pair_months is not None:
+        return (pair_months, _SPAN_KIND[pair_months]) if pair_months > own else None
     _, _, kind = max(named)
     quarter = proposal.fiscal_quarter
     if kind == "nine" and own != 9:
@@ -2997,6 +3097,7 @@ def problem(
         or not_a_period(proposal, spec)
         or respective_span(proposal, spec)
         or year_to_date(proposal, spec)
+        or under_span_heading(proposal, spec, full_text)
         or year_as_quarter(proposal, spec, where)
         or column_span(proposal, spec, where)
         or a_change(proposal, spec)
