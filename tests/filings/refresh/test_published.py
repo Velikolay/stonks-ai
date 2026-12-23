@@ -93,9 +93,11 @@ def test_the_published_columns_are_fixed():
     assert sorted(published.LINES) == [
         "eps_diluted",
         "gross_profit",
+        "income_tax",
         "net_income",
         "operating_cash_flow",
         "operating_income",
+        "pretax_income",
         "revenue",
     ]
 
@@ -475,3 +477,50 @@ def test_a_segment_measure_is_read_on_printed_rows_only():
     ]
     lines = published.segment_lines(_quarterly(rows), _yearly([]))
     assert sorted(lines["member"].unique().to_list()) == ["Delivery", "Mobility"]
+
+
+def test_the_income_tax_is_read_by_concept_and_does_not_move_a_year():
+    """The provision's caption varies by filer; income before tax keeps its
+    global label. Neither decides a year read restated: Uber's income
+    before tax, near zero, overshoots its 10-K where revenue adds up."""
+    tax = "us-gaap:IncomeTaxExpenseBenefit"
+    pretax = "us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+    label = "Income Before Tax from Continuing Operations"
+    rows = [
+        _line(
+            1,
+            "Provision for (benefit from) income taxes",
+            tax,
+            19,
+            1,
+            original_value=19,
+        ),
+        _line(2, "Some other tax line", "us-gaap:OtherTaxExpenseBenefit", 5, 1),
+    ]
+    # Income before tax: three quarters of 30 against a year of 10, the
+    # fourth quarter restated since.
+    for q in (1, 2, 3):
+        rows.append(_line(10 + q, label, pretax, 30, q, original_value=30))
+    rows.append(
+        _line(14, label, pretax, -70, 4, original_value=-80, restated_value=-70)
+    )
+    rows.append(
+        _line(
+            20,
+            "Revenue",
+            "us-gaap:Revenues",
+            100,
+            4,
+            original_value=90,
+            restated_value=100,
+        )
+    )
+    lines = published.standard_lines(_quarterly(rows), _yearly([]))
+    got = {
+        (r["line"], r["fiscal_quarter"]): r["value"]
+        for r in lines.iter_rows(named=True)
+    }
+    assert got[("income_tax", 1)] == Decimal(19)
+    assert got[("pretax_income", 4)] == Decimal(-80)
+    # Revenue's year is not moved by income before tax: read as filed.
+    assert got[("revenue", 4)] == Decimal(90)

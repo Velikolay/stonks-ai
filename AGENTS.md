@@ -390,7 +390,10 @@ stored nowhere:
 
 - `standard_lines`: revenue, gross profit, operating income, net income,
   diluted EPS and operating cash flow by key and period, as first printed,
-  with `calculated` and `reprint` flags, the concept and the filing.
+  with `calculated` and `reprint` flags, the concept and the filing; and
+  the parts of the effective tax rate, the income tax provision (read by
+  concept, `IncomeTaxExpenseBenefit`, since filers caption it their own
+  way) and income before it, which decide no year read restated.
 - `segment_lines`: revenue and operating income by reporting segment (a
   member operating income is reported on, on its axis, or a segment note's
   own measure: see below), read like `standard_lines`, as first printed.
@@ -2046,7 +2049,8 @@ names TTM reads it (`matching_mappings` in
 [normalized.py](filings/kpis/stages/normalized.py)), as Amazon's `_ttm`
 keys do, and Tesla's TTM rows no longer print as its quarterly net
 income. A flow's missing quarter is its year to date less the quarters before;
-a rate or average is never derived. A quarter missing before or between
+a rate or average is never derived, except the effective tax rate the
+statements divide out (below). A quarter missing before or between
 printed ones is a later half year or nine months less the other quarters
 it covers, where each of those and the year to date are printed as filed
 (`_inner_quarters` in [periods.py](filings/kpis/stages/periods.py)):
@@ -2942,6 +2946,16 @@ from fiscal 2002, AMD's segments' from 2002. A margin the statements give
 only as a reprint yields to it, since the KPI is the figure first printed
 (Apple's fiscal 2009 first quarter, 20.91% on the 10,167 million it
 reported, not 26.1% restated); 944 slots at 20 companies gained.
+The effective tax rate is bound to the provision and is its share of income
+before tax instead (`RATE_BASES` in
+[statements.py](filings/kpis/stages/statements.py)), and since filers
+print that rate themselves it only fills a slot no document prints: it
+ranks after every print, reprints included (source rank `rate`), and is
+quoted as the division. Uber's releases state no fourth quarter's rate
+before the Q4 2025 release, and its Q4 2019 to Q4 2023 come from it (issue
+226). The division reproduces 781 of the 795 quarters the companies print
+within half a point. `kpi-propose` does not count such a slot as printed,
+so the model still reads a rate a call states there.
 The binding names the statement because labels repeat across statements:
 Moody's and Costco print "Net Income" on the Cash Flow Statement too. Net
 income is the parent's share, the figure a release headlines and EPS

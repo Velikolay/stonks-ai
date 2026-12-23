@@ -60,6 +60,8 @@ from filings.kpis.proposals import (
     candidates,
 )
 from filings.kpis.segments import company_segments
+from filings.kpis.stages.statements import RATE_BASES
+from filings.refresh import published
 
 logger = logging.getLogger(__name__)
 
@@ -96,13 +98,23 @@ async def table_values(
     """Each result a table prints, by (KPI, fiscal year, quarter or None for
     the year), with its value."""
     rows = await conn.fetch(
-        "SELECT kpi, fiscal_year, fiscal_quarter, period_months, value "
-        "FROM derived.kpi_facts_normalized WHERE company_id = $1 AND NOT is_duplicate "
+        "SELECT f.kpi, f.fiscal_year, f.fiscal_quarter, f.period_months, f.value "
+        "FROM derived.kpi_facts_normalized f "
+        "LEFT JOIN LATERAL (SELECT d.statement_label FROM config.kpi_definitions d "
+        "  WHERE d.kpi = f.kpi AND d.company_id IN (0, f.company_id) "
+        "  ORDER BY d.company_id DESC LIMIT 1) d ON true "
+        "WHERE f.company_id = $1 AND NOT f.is_duplicate "
         # The company's own figures: a segment's row is not the KPI's total.
         # A figure the statement tables hold wins its slot over the release's
         # table print, and covers it just the same.
-        "AND source IN ('statement', 'company_facts', 'table') AND axis = ''",
+        "AND f.source IN ('statement', 'company_facts', 'table') AND f.axis = '' "
+        # A rate the statements divide out only fills a slot no document
+        # prints, so it covers nothing: prose may still state it
+        # (.statements.RATE_BASES).
+        "AND NOT (f.source = 'statement' "
+        "  AND coalesce(d.statement_label = ANY($2::text[]), false))",
         company_id,
+        [published.LINES[line].label for line in RATE_BASES],
     )
     out = {}
     for r in rows:

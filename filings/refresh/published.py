@@ -6,13 +6,13 @@ table leaves unsaid, to check the model) and its members' names (so a
 segment's KPI sits on the cut its revenue does). It gets them here, as
 four frames with fixed columns:
 
-- :func:`standard_lines`: six lines by key and period, as first printed.
+- :func:`standard_lines`: eight lines by key and period, as first printed.
 - :func:`segment_members`: the members the yearly statements split a line
   by, with what each carries.
 - :func:`member_renames`: the labels as filed that the statements show
   under another name ("MIS" for Moody's Investors Service).
 - :func:`segment_lines`: revenue and operating income by reporting
-  segment, read like the six lines: by axis, member and period, as first
+  segment, read like the eight lines: by axis, member and period, as first
   printed.
 
 Each is a function of the statement tables and nothing else, so what a
@@ -37,6 +37,11 @@ statement tags it apart, the figure a release headlines and free cash flow
 starts from, else the line. AMD's 2025 statements print both, and its
 release prints 6,493 million for continuing operations beside 1,216 for
 discontinued ones, never the 7,709 they add up to.
+
+The income tax provision and income before it are published as the parts
+of the effective tax rate. The provision is read by concept before label,
+since its caption varies by filer (Uber's "Provision for (benefit from)
+income taxes"); income before tax by its global label.
 
 A line is read as filed (``original_value``): the statement tables show a
 year that moved onto next year's filings restated, while these are the
@@ -83,7 +88,17 @@ LINES: dict[str, Line] = {
     "net_income": Line("Income Statement", "Net Income"),
     "eps_diluted": Line("Income Statement", "Diluted EPS"),
     "operating_cash_flow": Line("Cash Flow Statement", "Operating Cash Flow"),
+    # The parts of the effective tax rate: the provision over income before
+    # it. Neither is a KPI of its own.
+    "income_tax": Line("Income Statement", "Income Tax Expense (Benefit)"),
+    "pretax_income": Line(
+        "Income Statement", "Income Before Tax from Continuing Operations"
+    ),
 }
+#: Lines published only as a rate's parts. They do not decide which years
+#: stand on another basis than their 10-Qs: income before tax near zero
+#: overshoots its 10-K in years whose other lines add up (Uber's).
+RATE_PARTS = frozenset({"income_tax", "pretax_income"})
 
 
 def line_key(statement: Optional[str], label: Optional[str]) -> Optional[str]:
@@ -209,7 +224,7 @@ def _first_printed(
     axis, member, concept, value, calculated, reprint, filing and period.
     With ``cut``, every member row instead, read on the same basis as its
     line."""
-    labels = {line.label for line in LINES.values()}
+    labels = {line.label for key, line in LINES.items() if key not in RATE_PARTS}
     parts = []
     for lines, months in ((quarterly, 3), (yearly, 12)):
         if lines.is_empty():
@@ -337,10 +352,26 @@ def _continuing_operations(lines: pl.DataFrame) -> pl.DataFrame:
     )
 
 
+#: The income tax provision, as filers tag it: its caption varies by filer
+#: ("Provision for (benefit from) income taxes", "Income tax expense").
+INCOME_TAX = (
+    "us-gaap:IncomeTaxExpenseBenefit",
+    "ifrs-full:IncomeTaxExpenseContinuingOperations",
+)
+
+
+def _income_tax(lines: pl.DataFrame) -> pl.DataFrame:
+    return lines.filter(
+        (pl.col("statement") == "Income Statement")
+        & pl.col("concept").is_in(INCOME_TAX)
+    )
+
+
 #: Lines read by concept before their label: the reading tried first.
 _BY_CONCEPT: dict[str, Callable[[pl.DataFrame], pl.DataFrame]] = {
     "net_income": _to_parent,
     "operating_cash_flow": _continuing_operations,
+    "income_tax": _income_tax,
 }
 
 

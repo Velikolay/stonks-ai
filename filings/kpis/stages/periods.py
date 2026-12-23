@@ -57,7 +57,13 @@ from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.schemas import HALF_YEARLY_KPIS, QUARTERLY_KPIS, YEARLY_KPIS, Table
 from filings.kpis.stages.normalized import definitions
-from filings.kpis.stages.statements import REPRINT_SOURCES, REPRINTED, is_reprint
+from filings.kpis.stages.statements import (
+    RATE_BASES,
+    REPRINT_SOURCES,
+    REPRINTED,
+    is_reprint,
+)
+from filings.refresh import published
 
 SERIES = ("kpi", "axis", "member")
 
@@ -571,6 +577,8 @@ def bound_margins(defs: pl.DataFrame) -> dict[str, str]:
     A percent KPI bound to a statement line (gross and operating margin) is
     that line over revenue. Its line's KPI is the one bound to the same
     line, else the one named for it ("Gross Profit" is ``gross_profit``).
+    A rate over another base (the effective tax rate, the provision over
+    income before tax: ``RATE_BASES``) is no margin.
     """
     if defs.is_empty() or "statement_label" not in defs.columns:
         return {}
@@ -581,9 +589,13 @@ def bound_margins(defs: pl.DataFrame) -> dict[str, str]:
         for r in rows
         if r["unit"] == "usd"
     }
+    rates = {
+        (published.LINES[line].statement, published.LINES[line].label)
+        for line in RATE_BASES
+    }
     out = {}
     for r in rows:
-        if r["unit"] != "percent":
+        if r["unit"] != "percent" or (r["statement"], r["statement_label"]) in rates:
             continue
         line = amounts.get((r["statement"], r["statement_label"]))
         named = re.sub(r"\W+", "_", r["statement_label"].strip().lower())
