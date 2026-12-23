@@ -183,8 +183,9 @@ async def ingest_edgar(
 
 
 #: What a remembered rejection was read by: the 6-K results check, the
-#: MD&A section rule on a filing older than the first XBRL one, and the
-#: headcount section rule on any 10-K or 20-F. Each list is per version of
+#: MD&A section rule on a filing older than the first XBRL one or on a
+#: stored stub it still reads no discussion in, and the headcount section
+#: rule on any 10-K or 20-F. Each list is per version of
 #: its rule, so a rule that could read more reads them again.
 _REJECTION_RULES = {
     "6k": lambda: edgar.RESULTS_TEXT_VERSION,
@@ -242,16 +243,17 @@ async def _stored_accessions(
     return {r["accession"] for r in rows}
 
 
-async def _stored_references(
+async def _stored_stubs(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
 ) -> dict[str, int]:
-    """Accession to row id of each stored MD&A that only refers to Exhibit
-    13 and that no prose fact quotes."""
+    """Accession to row id of each stored MD&A that holds no discussion of
+    its own (:func:`mdna.is_stub`: a reference to Exhibit 13, or a table of
+    contents' entry) and that no prose fact quotes. Its cells, if any, are
+    the entry's page number ("Item 2 Management's Discussion ... | 35")."""
     rows = await conn.fetch(
         "SELECT d.id, d.accession, d.sha256 FROM docs.source_documents d "
         "WHERE d.company_id = $1 AND d.document_type = 'mdna' "
-        "AND d.accession IS NOT NULL AND d.form_type LIKE '10-K%' "
-        "AND NOT EXISTS (SELECT 1 FROM docs.document_cells c WHERE c.document_id = d.id) "
+        "AND d.accession IS NOT NULL "
         "AND NOT EXISTS (SELECT 1 FROM raw.kpi_prose_facts f "
         "WHERE f.company_id = d.company_id AND f.source_url = d.url)",
         company_id,
@@ -259,7 +261,7 @@ async def _stored_references(
     out = {}
     for r in rows:
         data = store.get(r["sha256"])
-        if data is not None and mdna.by_reference(data):
+        if data is not None and mdna.is_stub(data):
             out[r["accession"]] = r["id"]
     return out
 
@@ -272,11 +274,14 @@ async def ingest_mdna(
     from the same download; the count stored of each.
 
     A 10-K whose Item 7 only refers to its Exhibit 13 has the exhibit's MD&A
-    stored instead, and such a reference stored before is replaced by it.
+    stored instead. A stored section that holds no discussion (a reference,
+    or a table of contents' entry read by an older rule) is read again and
+    replaced where the rule now finds one; where it does not, the filing is
+    remembered and not downloaded again until the rule changes.
     """
     own = await _periodic_filings(conn, company_id)
     known = await _stored_accessions(conn, company_id, "mdna")
-    references = await _stored_references(conn, company_id, store)
+    stubs = await _stored_stubs(conn, company_id, store)
     ciks = await _company_ciks(conn, company_id)
     # Shell filings count: a de-SPAC's operating history starts after the
     # shell's 10-Qs and 10-K, which are the trust account's, never its own.
@@ -286,7 +291,7 @@ async def ingest_mdna(
         company_id,
     )
     calendar = await _calendar(conn, company_id)
-    skip = (known - set(references)) | _rejected(store, company_id, "mdna")
+    skip = (known - set(stubs)) | _rejected(store, company_id, "mdna")
     staffed = await _stored_accessions(conn, company_id, employees.DOCUMENT_TYPE)
     staffed |= _rejected(store, company_id, "employees")
     # The whole listing, stored filings included: a 10-Q before XBRL is
@@ -335,6 +340,7 @@ async def ingest_mdna(
             continue
         assert period is not None
         section = await asyncio.to_thread(mdna.section_html, data, doc.form)
+        failed = False
         if section is not None and mdna.by_reference(section):
             exhibit = None
             annual = None
@@ -346,15 +352,20 @@ async def ingest_mdna(
                     data = await asyncio.to_thread(edgar.download, exhibit)
                     annual = await asyncio.to_thread(mdna.section_html, data, "EX-13")
             except Exception:  # noqa: BLE001
+                failed = True
                 logger.warning(
                     "Reading the Exhibit 13 of %s failed", url, exc_info=True
                 )
             if annual is None:
                 logger.warning("No MD&A found in the Exhibit 13 of %s", url)
-                if doc.accession in references:
-                    continue
             else:
                 section, url = annual, cast(str, exhibit)
+        if doc.accession in stubs and (section is None or mdna.is_stub(section)):
+            # The rule still reads no discussion: the stored row stays, and
+            # the filing is downloaded again only once the rule changes.
+            if not failed:
+                _remember_rejected(store, company_id, "mdna", doc.accession)
+            continue
         if section is None:
             logger.warning("No MD&A section found in %s", url)
             if filing is None:
@@ -362,12 +373,13 @@ async def ingest_mdna(
                 # is downloaded again only once the section rule changes.
                 _remember_rejected(store, company_id, "mdna", doc.accession)
             continue
-        if doc.accession in references:
-            # The reference stored before goes: the exhibit's MD&A is the
-            # filing's. Its row held no table and no fact quotes it.
+        if doc.accession in stubs:
+            # The stub stored before goes, its cells with it: the section
+            # read now, or the exhibit's MD&A, is the filing's. No fact
+            # quotes it.
             await conn.execute(
                 "DELETE FROM docs.source_documents WHERE id = $1",
-                references[doc.accession],
+                stubs[doc.accession],
             )
         stored["mdna"] += await _insert_document(
             conn,

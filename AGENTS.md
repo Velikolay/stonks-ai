@@ -1832,6 +1832,30 @@ the MD&A section of each 10-Q, 10-K and 20-F the XBRL ingest attached to the
 company ([mdna.py](filings/documents/mdna.py)): Item 2, Item 7 or a 20-F's
 Item 5 (Operating and Financial Review) up to the next item, the heading
 followed by the longest section, so the table of contents is skipped.
+An item number set in a table cell of its own, before the cell whose
+paragraph holds the title ("ITEM 2." | "MANAGEMENT'S DISCUSSION AND
+ANALYSIS ..."), makes the row the item's heading (`_row_item` in
+[mdna.py](filings/documents/mdna.py), `SECTION_VERSION` 3, issue 633), and
+"Qualitative and Quantitative Disclosures" ends a 10-Q's or 10-K's MD&A as
+the usual order does: Palantir's Q3 2020 10-Q to Q2 2021 10-Q and its
+FY2020 10-K print their headings so, only the table of contents named
+their items, and the Q3 2020 section stored was the contents' entry while
+the FY2020 10-K and the Q1 2021 10-Q stored none. Measured on the 1,614
+primary documents of every stored MD&A and headcount section and of the
+31 filings with none: 1,597 MD&A sections and 453 headcount sections came
+out byte for byte as before; seven filings gained a section (Palantir's
+FY2020 10-K, 575 cells, and Q1 2021 10-Q, 161; Moody's Q1 2019 10-Q, 453,
+and a 2001 10-Q before its XBRL) or had their contents' entry replaced
+(Palantir's Q3 2020, 310 cells; Netflix's Q2 2002, 228; Moody's Q3 2018,
+637); four now stop before Item 3 rather than run into it (Netflix's Q3
+2002, Visa's fiscal 2026 second and third quarters, Palantir's Q2 2021),
+and TSMC's 20-Fs open on "ITEM 5." and stop before "ITEM 6.", with the
+same cells. A stored section of 3,000 characters or fewer
+(`is_stub`: a contents' entry, or a reference to Exhibit 13) that no prose
+fact quotes is read again on the next `make documents-ingest SOURCES=mdna`
+and replaced, cells and all, where the rule now finds a section; where it
+does not, the filing is remembered per `SECTION_VERSION` and not
+downloaded again (Mastercard's Q1 2012 10-Q heads its MD&A "Item 7.").
 ASML's integrated annual reports from about 2020 print no Item 5 heading
 and yield nothing. A 10-K whose Item 7 only refers to the annual report
 ("incorporated herein by reference to ... Exhibit 13") is read from that
@@ -1839,9 +1863,8 @@ exhibit instead, its MD&A up to the consolidated statements
 (`by_reference` and `annual_report_url` in
 [mdna.py](filings/documents/mdna.py)): Walmart's 10-Ks to fiscal 2017 and
 S&P Global's to 2010, whose stubs held no figure, now give Walmart's store
-counts by segment for every fiscal year end from 2009. A stub stored
-before is replaced on the next `make documents-ingest SOURCES=mdna` when
-nothing was read from it. A 10-Q or 10-K filed before the company's first
+counts by segment for every fiscal year end from 2009; a reference stored
+before is replaced as a stub (above). A 10-Q or 10-K filed before the company's first
 XBRL filing has no `filings` row, and is stored too, placed in the fiscal
 quarter its report date falls in by the company's fiscal calendar, a 10-K
 only on a year end and a 10-Q only off one (`_before_xbrl` in

@@ -238,8 +238,13 @@ LIMIT 200;
 -- whether the column prints a date or a fiscal label;
 -- a trailing twelve months (Walmart's ROI numerator) or a year to date
 -- stands for neither. Labels a table series of the same KPI reads are the
--- next section's. A change column on a KPI's own line ("Total revenues |
--- Change") is listed for the line's growth KPI (see definitions below).
+-- next section's, and a label a table series of another KPI reads (not its
+-- non_gaap_ or organic_ twin) is that KPI's: Netflix's "Net additions" are
+-- its total net additions, which the paid net additions' words name too,
+-- and its "Paid net membership additions" the paid ones. A change column
+-- on a KPI's own line ("Total revenues | Change") is listed for the line's
+-- growth KPI (see definitions below). A series explained by a dismissed
+-- gap issue is left out, as in the sections above.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
@@ -446,7 +451,9 @@ read AS MATERIALIZED (
       AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
 ),
 own AS MATERIALIZED (
-    SELECT DISTINCT r.company_id, r.kpi, btrim(c.row_label) AS row_label
+    SELECT DISTINCT r.company_id, r.kpi, btrim(c.row_label) AS row_label,
+           c.unit, c.column_kind,
+           regexp_replace(r.kpi, '^(non_gaap_|organic_)', '') AS base
     FROM read r JOIN docs.document_cells c ON c.id = r.document_cell_id
     WHERE r.source = 'table'
 ),
@@ -454,6 +461,12 @@ candidates AS MATERIALIZED (
     SELECT n.* FROM named n
     WHERE (n.company_id, n.kpi, n.row_label) NOT IN (
         SELECT company_id, kpi, row_label FROM own
+    )
+      AND NOT EXISTS (
+        SELECT 1 FROM own o
+        WHERE o.company_id = n.company_id AND o.row_label = n.row_label
+          AND o.unit = n.unit AND o.column_kind = n.column_kind
+          AND o.base <> regexp_replace(n.kpi, '^(non_gaap_|organic_)', '')
     )
 ),
 -- The cells to place, picked by label first: placing every cell of every
@@ -541,6 +554,13 @@ held AS MATERIALIZED (
     SELECT company_id, kpi, 'year', fiscal_year * 4 + 3
     FROM derived.yearly_kpis, scope
     WHERE member = '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
+explained AS (
+    SELECT company_id, metric, axis, member
+    FROM review.data_issues
+    WHERE area = 'kpi' AND issue_type = 'gap' AND status = 'dismissed'
+      AND cause = 'not_a_defect' AND fiscal_year IS NULL
+      AND coalesce(kind, 'actual') = 'actual'
 )
 SELECT
     n.company_id,
@@ -581,6 +601,12 @@ WHERE (n.company_id, n.kpi, c.slot, c.n) NOT IN (SELECT company_id, kpi, slot, n
   -- reads, as in the KPI refresh: unearned revenue is no revenue.
   AND (n.aggregation = 'stock' OR NOT c.balance)
   AND c.n / 4 BETWEEN coalesce(n.from_year, 0) AND coalesce(n.to_year, 9999)
+  -- The company's series, explained as not printed.
+  AND NOT EXISTS (
+        SELECT 1 FROM explained x
+        WHERE x.company_id = n.company_id AND x.metric = n.kpi
+          AND x.member = '' AND x.axis = ''
+    )
 GROUP BY n.company_id, n.kpi, n.row_label, n.documents
 ORDER BY n.company_id, COUNT(DISTINCT (c.slot, c.n)) DESC, n.kpi
 LIMIT 200;
@@ -605,7 +631,11 @@ LIMIT 200;
 -- growth, nor the "Y/Y % Growth" of the ARPU block in Netflix's regional
 -- breakdown, whose revenue block the series reads. A label a series reads
 -- in change columns is looked for in change columns only, on the series'
--- basis, and a growth KPI's label is named by its line's words.
+-- basis, and a growth KPI's label is named by its line's words. A segment
+-- series takes no cell whose path names another member of its axis and
+-- not its own: Netflix's 2011 10-Qs print "Net additions" under
+-- "International streaming only" beside "Domestic streaming only", and
+-- the International cells were listed for Domestic Streaming.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
@@ -876,6 +906,24 @@ explained AS (
     WHERE area = 'kpi' AND issue_type = 'gap' AND status = 'dismissed'
       AND cause = 'not_a_defect' AND fiscal_year IS NULL
       AND coalesce(kind, 'actual') = 'actual'
+),
+-- Each member of an axis with its name as a pattern: whole words, any
+-- case, the name's own characters escaped ("Sam's Club U.S.").
+axis_members AS MATERIALIZED (
+    SELECT DISTINCT company_id, axis, member,
+           '(^|\W)' || regexp_replace(member, '([.^$*+?()\[\]{}|\\])', '\\\1', 'g')
+               || '(\W|$)' AS pattern
+    FROM derived.kpi_facts_normalized, scope
+    WHERE member <> ''
+      AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+),
+-- A cell under a path that names another member of a segment series'
+-- axis and not its own is that member's.
+elsewhere AS MATERIALIZED (
+    SELECT DISTINCT u.id, m.company_id, m.axis, m.member
+    FROM unread u
+    JOIN axis_members m ON m.company_id = u.company_id
+    WHERE u.path ~* m.pattern
 )
 SELECT
     o.company_id,
@@ -932,6 +980,13 @@ WHERE u.id NOT IN (SELECT id FROM ignored)
         WHERE x.company_id = o.company_id AND x.metric = o.kpi
           AND x.member = o.member AND x.axis IN ('', o.axis)
     )
+  AND (o.member = ''
+       OR (u.id, o.company_id, o.axis, o.member) IN (
+            SELECT id, company_id, axis, member FROM elsewhere)
+       OR NOT EXISTS (
+            SELECT 1 FROM elsewhere e
+            WHERE e.id = u.id AND e.company_id = o.company_id AND e.axis = o.axis
+              AND e.member <> o.member))
 GROUP BY o.company_id, o.kpi, o.axis, o.member, o.row_label
 ORDER BY o.company_id, COUNT(DISTINCT (u.slot, u.n)) DESC, o.kpi, o.axis, o.member
 LIMIT 200;
@@ -1282,15 +1337,19 @@ LIMIT 200;
 -- `lacking` (Walmart's 161 eCommerce bullets, its Sam's Club membership
 -- growth); a company with no segments lists no part, and a KPI never
 -- split lists its parts only where four slots or more have one. `other basis` is the
--- twin key's figure (`non_gaap_`, `organic_revenue_growth`), so the twin's
--- series is checked. `member` is another member's figure on the same axis
+-- twin key's figure (a growth rate's `organic_` key, else the `non_gaap_`
+-- one, or the reverse), so the twin's series is checked, where the
+-- catalog has the twin: Tesla's energy storage deployed and TSMC's wafer
+-- shipments have none, and their `non_gaap_` keys were listed as lacking. `member` is another member's figure on the same axis
 -- (a segment name a later presentation reuses), so it is met where any
 -- other member of the axis holds the slot. Every other reason checks the
 -- series it was filed on:
 -- `another kpi` may be a KPI the catalog lacks (Walmart's capex as a share
 -- of net sales), `period` a figure for a period next to it. Each wants the
 -- right figure from somewhere: an accepted fact on the right key or
--- member, a mapping, a manual fact, or an extractor fix.
+-- member, a mapping, a manual fact, or an extractor fix. A slot outside
+-- the years of the KPI the fact was filed on or of the one checked
+-- (from_year, to_year) is left out.
 WITH scope AS (
     -- make diagnose's companies, which the runner sets
     -- (filings/refresh/parity/diagnose.py). NULL under plain psql.
@@ -1302,17 +1361,34 @@ decided AS MATERIALIZED (
            CASE WHEN d.fiscal_quarter IS NULL THEN 'year' ELSE 'quarter' END AS slot,
            CASE WHEN d.fiscal_quarter IS NULL THEN d.fiscal_year * 4 + 3
                 ELSE d.fiscal_year * 4 + d.fiscal_quarter - 1 END AS n,
-           CASE WHEN d.reason <> 'other basis' THEN d.kpi
-                WHEN d.kpi LIKE 'non\_gaap\_%' THEN substr(d.kpi, 10)
-                WHEN d.kpi = 'revenue_growth' THEN 'organic_revenue_growth'
-                WHEN d.kpi = 'organic_revenue_growth' THEN 'revenue_growth'
-                ELSE 'non_gaap_' || d.kpi END AS checked_kpi
-    FROM review.kpi_fact_decisions d, scope
+           CASE WHEN d.reason <> 'other basis' THEN d.kpi ELSE t.kpi END AS checked_kpi
+    FROM scope, review.kpi_fact_decisions d
+    -- The twin of a KPI on another basis, the first the catalog has: a
+    -- growth rate's organic_ twin (Netflix's ARM growth in constant
+    -- currency), else its non_gaap_ one.
+    LEFT JOIN LATERAL (
+        SELECT c.kpi
+        FROM (VALUES
+                (1, CASE WHEN d.kpi LIKE 'non\_gaap\_%' THEN substr(d.kpi, 10)
+                         WHEN d.kpi LIKE 'organic\_%' THEN substr(d.kpi, 9)
+                         WHEN d.kpi LIKE '%\_growth' THEN 'organic_' || d.kpi END),
+                (2, CASE WHEN d.kpi NOT LIKE 'non\_gaap\_%' AND d.kpi NOT LIKE 'organic\_%'
+                         THEN 'non_gaap_' || d.kpi END)
+             ) AS c(rank, kpi)
+        WHERE EXISTS (
+            SELECT 1 FROM config.kpi_definitions k
+            WHERE k.kpi = c.kpi AND k.company_id IN (0, d.company_id)
+        )
+        ORDER BY c.rank
+        LIMIT 1
+    ) t ON d.reason = 'other basis'
     WHERE d.status = 'rejected'
       AND d.kind = 'actual'
       AND ((d.fiscal_quarter IS NOT NULL AND coalesce(d.period_months, 3) = 3)
            OR (d.fiscal_quarter IS NULL AND coalesce(d.period_months, 12) = 12))
       AND (scope.companies IS NULL OR d.company_id = ANY(scope.companies))
+      -- No twin in the catalog: nothing to check.
+      AND (d.reason <> 'other basis' OR t.kpi IS NOT NULL)
 ),
 held AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, 'quarter' AS slot,
@@ -1407,7 +1483,15 @@ LEFT JOIN LATERAL (
     ORDER BY d.company_id DESC
     LIMIT 1
 ) b ON true
+LEFT JOIN LATERAL (
+    SELECT d.from_year, d.to_year
+    FROM config.kpi_definitions d
+    WHERE d.kpi = l.kpi AND d.company_id IN (0, l.company_id)
+    ORDER BY d.company_id DESC
+    LIMIT 1
+) f ON true
 WHERE l.fiscal_year BETWEEN coalesce(b.from_year, 0) AND coalesce(b.to_year, 9999)
+  AND l.fiscal_year BETWEEN coalesce(f.from_year, 0) AND coalesce(f.to_year, 9999)
   AND NOT EXISTS (
         SELECT 1 FROM explained x
         WHERE x.company_id = l.company_id AND x.metric = l.checked_kpi

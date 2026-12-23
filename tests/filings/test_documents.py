@@ -2,7 +2,7 @@
 
 import json
 from datetime import date
-from typing import cast
+from typing import Any, cast
 
 from filings.documents import classify, edgar, ir, mdna
 from filings.documents.edgar import (
@@ -11,7 +11,7 @@ from filings.documents.edgar import (
     candidate_filings,
     exhibits_of,
 )
-from filings.documents.text import _page_text, is_image_only
+from filings.documents.text import _page_text, is_image_only, parse_html
 from filings.scripts.documents import published_date
 
 
@@ -984,6 +984,44 @@ def test_a_20f_operating_review_is_its_mdna():
     assert b"DIRECTORS" not in section
 
 
+def test_an_item_number_in_a_cell_of_its_own_heads_the_section():
+    # Palantir's Q3 2020 10-Q prints "ITEM 2." in a cell of its own and the
+    # title in a paragraph of the next; only its table of contents named the
+    # item on the title's line, so the section read was the contents' entry
+    # (issue 633). Its Q1 2021 10-Q ends the item at "Qualitative and
+    # Quantitative Disclosures".
+    def row(item: str, title: str) -> str:
+        return (
+            f"<table><tr><td><b>{item}</b></td>"
+            f"<td><p><b>{title}</b></p></td></tr></table>"
+        )
+
+    html = f"""<html><body>
+    <p>Item 2</p><p>Management’s Discussion and Analysis of Financial
+    Condition and Results of Operations</p><p>35</p>
+    <p>Item 3</p><p>Quantitative and Qualitative Disclosures About Market Risk</p>
+    {row("ITEM&nbsp;2.", "MANAGEMENT’S DISCUSSION AND ANALYSIS OF FINANCIAL "
+         "CONDITION AND RESULTS OF OPERATIONS")}
+    <p>Revenue from government customers increased by $65.8 million, or 68%.</p>
+    {row("ITEM&nbsp;3.", "QUALITATIVE AND QUANTITATIVE DISCLOSURES ABOUT MARKET RISK")}
+    <p>We are exposed to market risks.</p>
+    </body></html>""".encode()
+    section = cast(bytes, mdna.section_html(html, "10-Q"))
+    text = " ".join(cast(Any, parse_html(section)).text_content().split())
+    assert text.startswith("ITEM 2.") and "DISCUSSION AND ANALYSIS" in text
+    assert "increased by $65.8 million" in text
+    assert "ITEM 3" not in text and "market risks" not in text
+    # Without the row's item number the contents' entry is all there is.
+    bare = html.replace(b"<b>ITEM&nbsp;2.</b>", b"").replace(
+        b"<b>ITEM&nbsp;3.</b>", b""
+    )
+    stub = cast(bytes, mdna.section_html(bare, "10-Q"))
+    assert b"65.8" not in stub and mdna.is_stub(stub)
+    # A cell that prints more than the item number is no item's heading.
+    other = html.replace(b"<b>ITEM&nbsp;2.</b>", b"<b>Note 2.</b>")
+    assert b"65.8" not in cast(bytes, mdna.section_html(other, "10-Q"))
+
+
 def test_an_item_7_that_refers_to_exhibit_13_is_read_from_the_annual_report():
     item7 = b"""<html><body>
     <p>ITEM 7.</p><p>MANAGEMENT'S DISCUSSION AND ANALYSIS OF FINANCIAL CONDITION
@@ -1261,8 +1299,13 @@ class _Filings:
     """A fake connection answering ``ingest_mdna``'s first-filing query from
     ``core.filings`` rows as ``(filing_date, is_shell)``."""
 
+    executed: list[tuple[str, tuple]] = []
+
     def __init__(self, rows: list[tuple[date, bool]]):
         self.rows = rows
+
+    async def execute(self, sql: str, *args):
+        _Filings.executed.append((sql, args))
 
     async def fetchval(self, sql: str, *args):
         rows = [d for d, shell in self.rows if not shell or "NOT is_shell" not in sql]
@@ -1301,7 +1344,7 @@ def _fake_mdna_run(monkeypatch, tmp_path, rows, listed, section):
 
     monkeypatch.setattr(documents, "_periodic_filings", none)
     monkeypatch.setattr(documents, "_stored_accessions", nothing)
-    monkeypatch.setattr(documents, "_stored_references", none)
+    monkeypatch.setattr(documents, "_stored_stubs", none)
     monkeypatch.setattr(documents, "_company_ciks", ciks)
     monkeypatch.setattr(documents, "_calendar", calendar)
     monkeypatch.setattr(documents, "_insert_document", insert)
@@ -1354,6 +1397,49 @@ def test_a_filing_before_xbrl_with_no_mdna_is_not_downloaded_again(
     assert len(downloads) == 1 and stored == []
     assert run() == ([], [])
     # A new section rule reads it again.
+    monkeypatch.setattr(mdna, "SECTION_VERSION", mdna.SECTION_VERSION + 1)
+    assert len(run()[0]) == 1
+
+
+def test_a_stored_stub_is_replaced_by_the_section_found_or_not_read_again(
+    monkeypatch, tmp_path
+):
+    # Doc 4407, Palantir's Q3 2020 MD&A, held the contents' entry alone.
+    from filings.scripts import documents
+
+    rows = [(date(2020, 11, 13), False)]
+    listed = [
+        mdna.FilingDocument(
+            1, "q3", "10-Q", date(2020, 11, 13), "q.htm", date(2020, 9, 30)
+        )
+    ]
+    stub = b"<html><body><p>Item 2 Management's Discussion 35</p></body></html>"
+    found = b"<html><body><p>" + b"Revenue grew 52%. " * 200 + b"</p></body></html>"
+
+    async def filings(*args):
+        return {"q3": {"fiscal_year": 2020, "fiscal_quarter": 3}}
+
+    async def known(*args):
+        return {"q3"}
+
+    async def stubs(*args):
+        return {"q3": 4407}
+
+    for section, replaced in ((found, True), (stub, False)):
+        run = _fake_mdna_run(
+            monkeypatch, tmp_path / str(replaced), rows, listed, section
+        )
+        monkeypatch.setattr(documents, "_periodic_filings", filings)
+        monkeypatch.setattr(documents, "_stored_accessions", known)
+        monkeypatch.setattr(documents, "_stored_stubs", stubs)
+        _Filings.executed.clear()
+        downloads, stored = run()
+        assert len(downloads) == 1
+        assert stored == ([("q3", 2020, 3)] if replaced else [])
+        deleted = [args for sql, args in _Filings.executed if "DELETE" in sql]
+        assert deleted == ([(4407,)] if replaced else [])
+    # The rule still read no discussion: not downloaded again until it changes.
+    assert run() == ([], [])
     monkeypatch.setattr(mdna, "SECTION_VERSION", mdna.SECTION_VERSION + 1)
     assert len(run()[0]) == 1
 
