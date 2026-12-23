@@ -11,3 +11,4 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 1800140,18,free_cash_flow_margin,adjusted free cash flow margin,,,,,,,,,,"Release reconciliation 'Adjusted Free Cash Flow and Adjusted Free Cash Flow Margin', Q1 2020-Q3 2026",
 1800141,18,revenue_growth,government,^revenue( >|$),mdna,Product,Government,,,,,yoy,"10-Q and 10-K MD&A revenue table, change column, government segment",
 1800142,18,revenue_growth,commercial,^revenue( >|$),mdna,Product,Commercial,,,,,yoy,"10-Q and 10-K MD&A revenue table, change column, commercial segment",
+1800143,18,gross_profit,gross profit,,mdna,,,,,,,,"MD&A tables, as the 10-K's 'Quarterly Results of Operations Data' (FY2020) prints 2019 Q1-Q2, which no XBRL filing tags (issue 773); its share-of-revenue column is percent and not read",
