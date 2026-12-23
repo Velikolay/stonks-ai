@@ -2023,7 +2023,15 @@ names TTM reads it (`matching_mappings` in
 [normalized.py](filings/kpis/stages/normalized.py)), as Amazon's `_ttm`
 keys do, and Tesla's TTM rows no longer print as its quarterly net
 income. A flow's missing quarter is its year to date less the quarters before;
-a rate or average is never derived. Dividends declared per share are a flow
+a rate or average is never derived. A quarter missing before or between
+printed ones is a later half year or nine months less the other quarters
+it covers, where each of those and the year to date are printed as filed
+(`_inner_quarters` in [periods.py](filings/kpis/stages/periods.py)):
+Netflix's 2002 second quarter is the nine months less the first and
+third, and Walmart's segments' first-quarter adjusted operating income
+the half year less the second quarter. The year less three quarters is
+not read, since its fourth quarter is often calculated or a reprint (S&P
+Global's 2012 segments); 152 quarters at 20 companies gained so. Dividends declared per share are a flow
 (`dividends_per_share`, global): Apple's fourth quarters from fiscal 2019
 are the 10-K's year less the third 10-Q's nine months, Mastercard's
 2010-2018 quarters its years to date less the quarters before, Walmart's
@@ -2673,7 +2681,11 @@ period, or whose columns are the current and the last issue (Moody's
 gets a calculated total when the company's own totals show how the split
 adds up: the set of one axis's members whose sum equals the printed total
 in every quarter both exist, four at least (`totals_from_splits` in
-[periods.py](filings/kpis/stages/periods.py)). Netflix printed
+[periods.py](filings/kpis/stages/periods.py)), within 0.1% of the total or
+half a rounding unit per member, the finest unit the members and the
+total print, up to 1% of the total (`_adds_up`): Netflix's letters print
+US and international net additions to 0.01 million, 0.90 and 2.37 beside
+a total of 3.28. Netflix printed
 domestic and international streaming memberships from Q3 2011 and a global
 total only from Q1 2013, always their sum without DVD; ASML's systems sold
 are new plus used. The average of a count (average paid memberships) sums
@@ -2781,6 +2793,15 @@ and its quarters quote "as restated" (S&P Global's 2012, whose 10-K left
 out McGraw-Hill Education; `_years_off_their_quarters`). A
 percent KPI bound to a line
 is that line's share of the revenue KPI's line: gross and operating margin.
+Where the statements give no such figure (a year before XBRL, a segment
+no statement line reports), the margin is the line's KPI over revenue as
+the KPI tables hold them, first prints both, quoted with each figure's
+URL (`margins_from_series` in [periods.py](filings/kpis/stages/periods.py)),
+and it only fills a slot no print holds: Microsoft's operating margins
+from fiscal 2002, AMD's segments' from 2002. A margin the statements give
+only as a reprint yields to it, since the KPI is the figure first printed
+(Apple's fiscal 2009 first quarter, 20.91% on the 10,167 million it
+reported, not 26.1% restated); 944 slots at 20 companies gained.
 The binding names the statement because labels repeat across statements:
 Moody's and Costco print "Net Income" on the Cash Flow Statement too. Net
 income is the parent's share, the figure a release headlines and EPS

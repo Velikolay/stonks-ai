@@ -29,7 +29,7 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 700269,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,^(domestic streaming|us streaming) >,,Product,Domestic Streaming,,,,,,Segment tables Q3 2018 to Q4 2019
 700270,7,paid_net_additions,paid net (membership )?additions( \(losses\))?,^international streaming >,,Product,International Streaming,,,,,,
 700271,7,total_net_additions,net (subscription )?additions,^total streaming >,,,,,,,,,"Q1 2014 letter; the 2014-2018 summaries print Net Additions with no section row for the total, US and international alike, so those rows are not mapped"
-700272,7,total_net_additions,net (subscription )?additions,^(domestic streaming|domestic) >,,Product,Domestic Streaming,,,,,,Letter summaries 2012 to Q4 2013 (net subscription additions in 2012)
+700272,7,total_net_additions,net (subscription )?additions,^(domestic streaming|us streaming|domestic) >,,Product,Domestic Streaming,,,,,,"Letter summaries 2012 to Q3 2018 (net subscription additions in 2012, US Streaming from Q4 2014)"
 700273,7,total_net_additions,net (subscription )?additions,^international( streaming)? >,,Product,International Streaming,,,,,,
 700274,7,total_net_additions,net (subscription )?additions,^domestic dvd >,,Product,Domestic DVD,,,,,,
 700275,7,arm_growth,% change as compared to prior-year period,UCAN|United States and Canada,,Geographical,UCAN,,,,,,"Regional table of the 10-K, 10-Q and supplement, Q1 2017 to Q4 2024: the row under average revenue per membership"

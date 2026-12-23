@@ -56,6 +56,7 @@ from filings.core.ids import positive_hash
 from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.schemas import HALF_YEARLY_KPIS, QUARTERLY_KPIS, YEARLY_KPIS, Table
+from filings.kpis.stages.normalized import definitions
 from filings.kpis.stages.statements import REPRINT_SOURCES, REPRINTED, is_reprint
 
 SERIES = ("kpi", "axis", "member")
@@ -278,7 +279,58 @@ def quarterly_rows(rows: pl.DataFrame) -> list[dict[str, Any]]:
                     "period_months": 3,
                     "period_end": ytd["period_end"],
                 }
+            out += _inner_quarters(base, printed, year, quarters)
     return out
+
+
+def _inner_quarters(
+    base: dict[str, Any],
+    printed: dict[tuple[int, int, int], dict],
+    year: int,
+    quarters: dict[int, dict],
+) -> list[dict[str, Any]]:
+    """A flow's quarter still missing, as a later half year or nine months
+    less the other quarters it covers, where every one of those is printed.
+
+    Netflix's 2002 releases print each quarter and the nine months, and its
+    second-quarter release no table the parser reads: the second quarter is
+    the nine months less the first and third. The year to date nearest the
+    quarter is used; a quarter it would take below zero per share is not.
+    The year is not: less three quarters it mixes a calculated fourth
+    quarter or a reprint into the result (S&P Global's 2012 segments, whose
+    quarters next year's 10-Qs reprinted). Nor is a part calculated or a
+    reprint, since the quarter then stands on another print's basis.
+    """
+    out = []
+    for q in range(1, 5):
+        if q in quarters:
+            continue
+        for k in range(q + 1, 4):
+            ytd = printed.get((year, k, 3 * k))
+            others = [p for p in range(1, k + 1) if p != q]
+            if ytd is None or not all(_as_printed(quarters.get(p)) for p in others):
+                continue
+            if not _as_printed(ytd):
+                continue
+            parts = [quarters[p] for p in others]
+            value = ytd["value"] - sum((p["value"] for p in parts), Decimal(0))
+            if base["unit"] == PER_SHARE and value <= 0:
+                break
+            quote = f"= {_describe(ytd)} - " + " - ".join(_describe(p) for p in parts)
+            derived = _output(base, value, year, q, "calculated", ytd, quote)
+            out.append(derived)
+            quarters[q] = {**derived, "period_months": 3, "period_end": None}
+            break
+    return out
+
+
+def _as_printed(row: dict | None) -> bool:
+    """The row is a figure printed as filed: not calculated, not a reprint."""
+    return (
+        row is not None
+        and row.get("source_type") != "calculated"
+        and not _reprinted_words(row)
+    )
 
 
 #: Quarters a split must match its printed total in before it fills one.
@@ -287,10 +339,29 @@ SPLIT_EVIDENCE = 4
 SPLIT_TOLERANCE = Decimal("0.001")
 
 
+#: Share of the total that rounding may account for at most: half a unit
+#: per part of the finest unit printed cannot pass a missing member.
+ROUNDING_CAP = Decimal("0.01")
+
+
+def _unit(value: Decimal) -> Decimal:
+    """The rounding unit a printed amount shows: its last nonzero digit's place."""
+    exponent = value.normalize().as_tuple().exponent
+    return Decimal(1).scaleb(exponent if isinstance(exponent, int) else 0)
+
+
 def _adds_up(parts: list[Decimal], total: Decimal) -> bool:
-    return abs(sum(parts, Decimal(0)) - total) <= SPLIT_TOLERANCE * max(
-        abs(total), Decimal(1)
-    )
+    """The parts add up to the total within 0.1%, or within half a rounding
+    unit per part, the unit the finest of them and the total shows, up to
+    ``ROUNDING_CAP`` of the total: Netflix's letters print net additions to
+    0.01 million, US 0.90 and International 2.37 beside a total of 3.28."""
+    miss = abs(sum(parts, Decimal(0)) - total)
+    allowed = SPLIT_TOLERANCE * max(abs(total), Decimal(1))
+    units = [_unit(v) for v in (*parts, total) if v != 0]
+    if len(parts) > 1 and units:
+        rounding = len(parts) * min(units) / 2
+        allowed = max(allowed, min(rounding, ROUNDING_CAP * abs(total)))
+    return miss <= allowed
 
 
 Cut = dict[tuple[int, int], dict[str, dict]]
@@ -323,16 +394,17 @@ def _best(fits: list[tuple[int, Any]]) -> Optional[Any]:
 
 def _evidence(
     printed: dict[tuple[int, int], dict],
-    combine: Callable[[tuple[int, int]], Optional[Decimal]],
+    combine: Callable[[tuple[int, int]], Optional[list[Decimal]]],
 ) -> int:
     """Quarters where ``combine`` reproduces the printed total; -1 when one
-    quarter contradicts it. ``combine(period)`` is None where it cannot."""
+    quarter contradicts it. ``combine(period)`` gives the parts that sum to
+    the total (one, for a weighted average), None where it cannot."""
     evidence = 0
     for period, total in printed.items():
-        value = combine(period)
-        if value is None:
+        parts = combine(period)
+        if parts is None:
             continue
-        if not _adds_up([value], total["value"]):
+        if not _adds_up(parts, total["value"]):
             return -1
         evidence += 1
     return evidence
@@ -385,15 +457,15 @@ def totals_from_splits(
 
 
 def _sum_of(by_period: Cut, subset: tuple[str, ...]) -> Callable:
-    """The subset's sum for a quarter, or None where a member is missing."""
+    """The subset's members for a quarter, or None where one is missing."""
 
-    def total(period: tuple[int, int]) -> Optional[Decimal]:
+    def parts(period: tuple[int, int]) -> Optional[list[Decimal]]:
         cut = by_period.get(period, {})
         if not all(m in cut for m in subset):
             return None
-        return sum((cut[m]["value"] for m in subset), Decimal(0))
+        return [cut[m]["value"] for m in subset]
 
-    return total
+    return parts
 
 
 def _summed(
@@ -445,8 +517,9 @@ def _weighted(
     fits = []
     for name, weight in weights.items():
 
-        def weighted(p: tuple[int, int], w: Cut = weight) -> Optional[Decimal]:
-            return average(p, w)
+        def weighted(p: tuple[int, int], w: Cut = weight) -> Optional[list[Decimal]]:
+            value = average(p, w)
+            return None if value is None else [value]
 
         evidence = _evidence(printed, weighted)
         if evidence >= SPLIT_EVIDENCE:
@@ -485,6 +558,109 @@ def _weighted(
     return out
 
 
+#: Places a margin derived from two series keeps, as the statements' do.
+MARGIN_PLACES = Decimal("0.01")
+
+
+def bound_margins(defs: pl.DataFrame) -> dict[str, str]:
+    """Margin KPI -> the KPI of the line it is a share of revenue of.
+
+    A percent KPI bound to a statement line (gross and operating margin) is
+    that line over revenue. Its line's KPI is the one bound to the same
+    line, else the one named for it ("Gross Profit" is ``gross_profit``).
+    """
+    if defs.is_empty() or "statement_label" not in defs.columns:
+        return {}
+    rows = defs.filter(pl.col("statement_label").is_not_null()).to_dicts()
+    keys = set(defs["kpi"].to_list())
+    amounts = {
+        (r["statement"], r["statement_label"]): r["kpi"]
+        for r in rows
+        if r["unit"] == "usd"
+    }
+    out = {}
+    for r in rows:
+        if r["unit"] != "percent":
+            continue
+        line = amounts.get((r["statement"], r["statement_label"]))
+        named = re.sub(r"\W+", "_", r["statement_label"].strip().lower())
+        line = line or (named if named in keys else None)
+        if line and line != r["kpi"]:
+            out[r["kpi"]] = line
+    return out
+
+
+def margins_from_series(
+    rows: list[dict[str, Any]],
+    margins: dict[str, str],
+    labels: dict[str, dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """A bound margin's periods the statements leave empty, as its line's
+    series over revenue's.
+
+    The statements give a margin only where they hold both lines, so a year
+    before the first XBRL filing, or before the statements print a gross
+    profit line, had none, though the KPI tables hold the release's revenue
+    and operating income: Microsoft's operating margin started in fiscal
+    2009 and its gross margin in 2013, Netflix's and Tesla's before XBRL
+    likewise. Each such period, the company's and a segment's alike, is
+    the line's figure over revenue's, ``calculated``, its quote spelling out
+    both figures and their documents.
+    """
+    if not margins:
+        return []
+    by_slot = {_slot(r): r for r in rows}
+    out = []
+    for r in rows:
+        if r["kpi"] == "revenue" or r["value"] is None:
+            continue
+        for margin, line in margins.items():
+            if r["kpi"] != line or margin not in labels:
+                continue
+            slot = (margin, *_slot(r)[1:])
+            revenue = by_slot.get(("revenue", *_slot(r)[1:]))
+            if slot in by_slot or revenue is None or not revenue["value"] > 0:
+                continue
+            value = (r["value"] / revenue["value"] * 100).quantize(MARGIN_PLACES)
+            quote = (
+                f"= {r['label']} {_plain(r['value'])} ({r['source_url']})"
+                + _reprinted_words(r)
+                + f" / {revenue['label']} {_plain(revenue['value'])}"
+                f" ({revenue['source_url']})" + _reprinted_words(revenue) + " x 100"
+            )
+            base = {**r, **labels[margin]}
+            row = _output(
+                base,
+                value,
+                r["fiscal_year"],
+                r["fiscal_quarter"],
+                "calculated",
+                r,
+                quote,
+            )
+            by_slot[slot] = row
+            out.append(row)
+    return out
+
+
+def _margin_inputs(data: CompanyData) -> tuple[dict[str, str], dict[str, dict]]:
+    """The company's bound margins and each margin's catalog fields."""
+    defs = definitions(data)
+    if defs.is_empty():
+        return {}, {}
+    margins = bound_margins(defs)
+    labels = {
+        r["kpi"]: {
+            "kpi": r["kpi"],
+            "label": r["label"],
+            "category": r["category"],
+            "unit": r["unit"],
+        }
+        for r in defs.filter(pl.col("kpi").is_in(list(margins))).to_dicts()
+    }
+    return margins, labels
+
+
 def run_quarterly(data: CompanyData) -> pl.DataFrame:
     calendar = calendar_of(data.table("filings"))
     printed = _printed(data)
@@ -492,9 +668,12 @@ def run_quarterly(data: CompanyData) -> pl.DataFrame:
     aggregation = dict(kinds.select("kpi", "aggregation").iter_rows())
     unit = dict(kinds.select("kpi", "unit").iter_rows())
 
+    margins, labels = _margin_inputs(data)
+
     def rows_of(prints: pl.DataFrame, _: bool) -> list[dict[str, Any]]:
         rows = quarterly_rows(prints)
-        return rows + totals_from_splits(rows, aggregation, unit)
+        rows += totals_from_splits(rows, aggregation, unit)
+        return rows + margins_from_series(rows, margins, labels)
 
     rows = _reprints_last(printed, rows_of)
     if not rows:
@@ -680,12 +859,15 @@ def run_yearly(data: CompanyData) -> pl.DataFrame:
     # the pass that admits reprints, where the reprinted year wins anyway.
     filed = quarterly.filter(~is_reprint())
 
+    margins, labels = _margin_inputs(data)
+
     def rows_of(prints: pl.DataFrame, reprints: bool) -> list[dict[str, Any]]:
         quarters = quarterly if reprints else filed
         rows = yearly_rows(prints, quarters)
         split = years_from_splits(rows, quarters.to_dicts(), aggregation)
         taken = {_slot(r) for r in split}
-        return [r for r in rows if _slot(r) not in taken] + split
+        rows = [r for r in rows if _slot(r) not in taken] + split
+        return rows + margins_from_series(rows, margins, labels)
 
     rows = _reprints_last(printed, rows_of)
     if not rows:

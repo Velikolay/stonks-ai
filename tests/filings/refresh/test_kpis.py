@@ -3116,3 +3116,176 @@ def test_a_figure_rounds_to_its_last_printed_digit():
     assert normalized._rounds_to(Decimal("2601e9"), Decimal("2.6e12"))
     assert not normalized._rounds_to(Decimal("15"), Decimal("16"))
     assert not normalized._rounds_to(Decimal("2.6e12"), Decimal("2601e9"))
+
+
+def test_a_split_adds_up_within_half_a_rounding_unit_per_part():
+    """Netflix's letters print net additions to 0.01 million: US 0.90 and
+    International 2.37 beside a total of 3.28, which misses by 0.01 million,
+    more than 0.1% of the total and within half a unit per part."""
+    m = Decimal(1_000_000)
+    assert periods._adds_up(
+        [Decimal("0.90") * m, Decimal("2.37") * m], Decimal("3.28") * m
+    )
+    assert not periods._adds_up(
+        [Decimal("0.90") * m, Decimal("2.37") * m], Decimal("3.30") * m
+    )
+    # A member left out is no rounding: the cap is 1% of the total.
+    assert not periods._adds_up([Decimal(900), Decimal(2300)], Decimal(3300))
+
+
+def test_a_split_rounded_to_the_hundredth_fills_the_quarters_without_a_total():
+    rows = []
+    for q, (a, b, t) in enumerate(
+        [
+            ("0.90", "2.37", "3.28"),
+            ("1.12", "2.40", "3.53"),
+            ("0.16", "3.41", "3.56"),
+            ("2.06", "2.53", "4.58"),
+        ],
+        start=1,
+    ):
+        m = Decimal(1_000_000)
+        rows += [
+            _split_row(2015, q, "A", Decimal(a) * m),
+            _split_row(2015, q, "B", Decimal(b) * m),
+            _split_row(2015, q, "", Decimal(t) * m),
+        ]
+    rows += [
+        _split_row(2016, 1, "A", Decimal(2_230_000)),
+        _split_row(2016, 1, "B", Decimal(4_510_000)),
+    ]
+    (total,) = periods.totals_from_splits(rows, {"free_cash_flow": "flow"})
+    assert (total["fiscal_year"], total["value"]) == (2016, Decimal(6_740_000))
+
+
+def test_a_missing_middle_quarter_is_the_nine_months_less_the_others():
+    """Netflix's 2002 releases print each quarter and the nine months; no
+    table of its second quarter is read."""
+    data = _data(
+        [
+            _flow(1, 10, "Q1", 10, "Q1 2025", 3),
+            _flow(2, 10, "Q3", 20, "Q3 2025", 3),
+            _flow(3, 10, "9M", 45, "Q3 2025", 9),
+        ]
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    rows = {r["fiscal_quarter"]: r for r in periods.run_quarterly(data).to_dicts()}
+    assert {q: r["value"] for q, r in rows.items()} == {1: 10, 2: 15, 3: 20}
+    assert rows[2]["source_type"] == "calculated"
+    assert rows[2]["source_quote"].startswith("= 9M Q3 2025 = 45")
+
+
+def test_a_missing_quarter_is_not_the_year_less_three_quarters():
+    """The year less three quarters would mix a calculated fourth quarter or
+    a reprint into the quarter; only a half year or nine months is read."""
+    data = _data(
+        [
+            _flow(1, 10, "Q2", 20, "Q2 2025", 3),
+            _flow(2, 10, "Q3", 30, "Q3 2025", 3),
+            _flow(3, 10, "Q4", 40, "Q4 2025", 3),
+            _flow(4, 10, "FY", 100, "FY 2025", 12),
+        ]
+    )
+    data.put("kpi_facts_normalized", normalized.run(data))
+    rows = {r["fiscal_quarter"]: r for r in periods.run_quarterly(data).to_dicts()}
+    assert 1 not in rows
+
+
+def test_a_bound_margin_without_statement_lines_is_its_line_over_revenue():
+    defs = pl.DataFrame(
+        [
+            {
+                "company_id": 0,
+                "kpi": "revenue",
+                "label": "Revenue",
+                "category": "anchor",
+                "unit": "usd",
+                "statement": "Income Statement",
+                "statement_label": "Revenue",
+            },
+            {
+                "company_id": 0,
+                "kpi": "gross_profit",
+                "label": "Gross Profit",
+                "category": "operating",
+                "unit": "usd",
+                "statement": None,
+                "statement_label": None,
+            },
+            {
+                "company_id": 0,
+                "kpi": "gross_margin",
+                "label": "Gross Margin",
+                "category": "operating",
+                "unit": "percent",
+                "statement": "Income Statement",
+                "statement_label": "Gross Profit",
+            },
+            {
+                "company_id": 0,
+                "kpi": "operating_income",
+                "label": "Operating Income",
+                "category": "anchor",
+                "unit": "usd",
+                "statement": "Income Statement",
+                "statement_label": "Operating Income",
+            },
+            {
+                "company_id": 0,
+                "kpi": "operating_margin",
+                "label": "Operating Margin",
+                "category": "operating",
+                "unit": "percent",
+                "statement": "Income Statement",
+                "statement_label": "Operating Income",
+            },
+        ]
+    )
+    margins = periods.bound_margins(defs)
+    assert margins == {
+        "gross_margin": "gross_profit",
+        "operating_margin": "operating_income",
+    }
+
+    def row(kpi, value, quarter=1, label=None):
+        return {
+            "company_id": 1,
+            "kpi": kpi,
+            "label": label or kpi,
+            "category": "x",
+            "unit": "usd",
+            "axis": "",
+            "member": "",
+            "value": Decimal(value),
+            "fiscal_year": 2005,
+            "fiscal_quarter": quarter,
+            "source": "table",
+            "source_type": "reported",
+            "document_id": 1,
+            "source_url": f"https://ir.example.com/{kpi}{quarter}.htm",
+            "source_quote": f"{kpi} | Q{quarter} | {value}",
+            "period_end": None,
+        }
+
+    labels = {
+        k: {"kpi": k, "label": k, "category": "operating", "unit": "percent"}
+        for k in margins
+    }
+    rows = [
+        row("revenue", 400),
+        row("gross_profit", 100),
+        row("operating_income", 50),
+        row("operating_margin", 12, quarter=1),  # printed: kept
+        row("revenue", 0, quarter=2),
+        row("gross_profit", 5, quarter=2),
+    ]
+    rows[3]["unit"] = "percent"
+    (margin,) = periods.margins_from_series(rows, margins, labels)
+    assert (margin["kpi"], margin["value"], margin["source_type"]) == (
+        "gross_margin",
+        Decimal("25.00"),
+        "calculated",
+    )
+    assert margin["source_quote"].startswith(
+        "= gross_profit 100 (https://ir.example.com/"
+    )
