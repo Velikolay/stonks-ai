@@ -76,6 +76,24 @@ def test_a_change_after_its_group_is_the_year_over_year():
     ]
 
 
+def test_a_footnote_mark_inside_a_change_basis_is_no_part_of_it():
+    """Uber's releases from 2019 head the constant currency change "% Change
+    (Constant Currency ⁽¹⁾)", the mark inside the parentheses (issue 691)."""
+    html = """<table>
+    <tr><td></td><td colspan=2>Three Months Ended December 31,</td>
+        <td></td><td></td></tr>
+    <tr><td>(In millions, except percentages)</td><td>2018</td><td>2019</td>
+        <td>% Change</td><td>% Change (Constant Currency <sup>(1)</sup>)</td></tr>
+    <tr><td>Eats</td><td>$427</td><td>$734</td><td>72%</td><td>70%</td></tr>
+    </table>"""
+    changes = [c for c in _cells(html) if c.row_label == "Eats"][2:]
+    assert [(c.column_kind, c.period_end, c.period_months) for c in changes] == [
+        ("yoy", date(2019, 12, 31), 3),
+        ("yoy", date(2019, 12, 31), 3),
+    ]
+    assert changes[1].column_header == "% Change (Constant Currency ⁽¹⁾)"
+
+
 def test_an_underlined_heading_names_the_table():
     """Walmart's 10-Q MD&A underlines each segment's heading."""
     html = """<p><font><u>Walmart U.S. Segment </u></font></p>

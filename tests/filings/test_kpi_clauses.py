@@ -884,6 +884,24 @@ def test_a_plain_margin_under_a_non_gaap_heading_is_non_gaap():
     revenue_quote = "Net revenue was $5,444 million."
     text = f"Fourth Quarter Non-GAAP Results\nOperations\n{revenue_quote}"
     assert _in_text(REVENUE, text, revenue_quote, "5444") is None
+    # Its growth is held to GAAP: Broadcom's non-GAAP net revenue adds back
+    # acquired deferred revenue (issue 66).
+    growth = llm.KpiSpec(
+        "revenue_growth",
+        "Revenue Growth",
+        "percent",
+        "rate",
+        pattern="revenue",
+    )
+    growth_quote = (
+        "Net revenue from continuing operations was $3,562 million, an increase "
+        "of 117 percent from $1,645 million in the same quarter last year."
+    )
+    text = (
+        "Second Quarter Fiscal Year 2016 Non-GAAP Results From Continuing "
+        f"Operations\n{growth_quote}"
+    )
+    assert "non-GAAP figure" in _in_text(growth, text, growth_quote, "117")
 
 
 def test_a_sentence_that_opens_on_its_basis_states_it():
@@ -2945,3 +2963,431 @@ def test_a_count_of_something_else_is_quoted_as_printed():
         clauses.counts_something_else(fact, spec)
         == 'counts "cars and trucks in the quarter."'
     )
+
+
+# Backlog 4.5 round 1 (December 2026): a year to date is its own span.
+
+OCF = llm.KpiSpec(
+    "operating_cash_flow",
+    "Operating Cash Flow",
+    "usd",
+    "flow",
+    pattern=r"cash (?:provided by|from) operat",
+)
+
+
+def test_a_year_to_date_names_its_months():
+    nine = _period_fact(
+        "Net cash provided by operating activities was $93 million in the first "
+        "nine months of 2003.",
+        "93",
+    )
+    assert clauses.longer_span(nine, OCF) == (9, "nine")
+    # Already on the nine months, nothing is longer.
+    assert clauses.longer_span(replace(nine, months=9), OCF) is None
+    assert problem(replace(nine, months=9), OCF, "Acme") is None
+    half = _period_fact(
+        "In 2021, we have deployed 1.72 GWh of energy storage products through the "
+        "second quarter.",
+        "1.72",
+        2,
+    )
+    storage = llm.KpiSpec(
+        "energy_storage_deployed", "Storage", "gwh", "flow", pattern="deployed"
+    )
+    assert clauses.longer_span(half, storage) == (6, "six")
+    assert (
+        clauses.longer_span(replace(half, fiscal_quarter=None, fiscal_half=1), storage)
+        is None
+    )
+    third = replace(
+        half,
+        fiscal_quarter=3,
+        quote="In 2021, we have deployed 3.01 GWh of energy storage products through "
+        "the third quarter.",
+        value=Decimal("3.01"),
+    )
+    assert clauses.longer_span(third, storage) == (9, "nine")
+    ytd = _period_fact(
+        "•Year-to-date, operating cash flow was $2.4 billion and free cash flow was "
+        "$2.2 billion",
+        "2.2",
+        2,
+    )
+    assert clauses.longer_span(ytd, FCF) == (6, "ytd")
+    # A rate's nine months are no quarter either ("Adjusted operating margin
+    # ... was 47% for the nine months ended September 30, 2017"), and a
+    # balance is the same at either span's end.
+    margin = llm.KpiSpec("x", "Margin", "percent", "rate", pattern="margin")
+    quote = "Adjusted operating margin was 47% for the nine months ended September 30"
+    assert "nine-month" in problem(_period_fact(quote, "47"), margin, "Acme")
+    stock = llm.KpiSpec("y", "Members", "count", "stock", pattern="members")
+    quote = "We had 9 million members at the end of the first nine months"
+    assert clauses.longer_span(_period_fact(quote, "9"), stock) is None
+
+
+def test_a_pair_of_spans_gives_each_figure_its_own():
+    quote = (
+        "Net cash provided by operating activities was $5.2 billion and $14.1 billion "
+        "for the three and nine months ended September 30, 2026, respectively."
+    )
+    assert clauses.longer_span(_period_fact(quote, "5.2"), OCF) is None
+    assert problem(_period_fact(quote, "5.2"), OCF, "Acme") is None
+    assert clauses.longer_span(_period_fact(quote, "14.1"), OCF) == (9, "nine")
+    # One span after a comparison is both figures'.
+    both = (
+        "Net cash provided by operating activities was $2.2 billion versus $1.8 "
+        "billion for the nine months ended September 30."
+    )
+    assert clauses.longer_span(_period_fact(both, "2.2"), OCF) == (9, "nine")
+
+
+def test_the_quarter_of_a_three_and_six_month_pair_is_no_year():
+    tax = llm.KpiSpec(
+        "effective_tax_rate",
+        "Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern="tax rate",
+    )
+    quote = (
+        "Our effective income tax rates were 34.2% and 33.4% for the three and six "
+        "months ended July 31, 2015, respectively, compared to 34.1% for both of the "
+        "same periods in the previous fiscal year."
+    )
+    fact = replace(_period_fact(quote, "34.2", 2), scale="units")
+    assert problem(fact, tax, "Acme") is None
+    assert "six months'" in problem(replace(fact, value=Decimal("33.4")), tax, "Acme")
+
+
+def test_a_slide_title_can_close_the_page_after_a_figure():
+    """pypdf can end a slide's text on its title and page number, after the
+    page's last figure (issue 600)."""
+    text = (
+        "Opened 4 stores • Leveraged expenses Gross profit rate 26.9%, +17 bps "
+        "• Continued inventory management Inventory +2.9% Zentra U.S. 12\nNext"
+    )
+    assert clauses.closing_title(text, text.find("Gross profit rate")) == "Zentra U.S."
+
+
+def test_a_slide_title_run_on_after_the_page_before():
+    """A PDF runs a slide's title on after the page before's footnote."""
+    text = (
+        "2 The event reflected two days in Q4 in FY25. 14 Zentra Overseas net "
+        "sales • Sales growth led by Brazil • eCommerce sales grew 17%"
+    )
+    pos = text.find("• eCommerce")
+    assert line_title(text, pos) == "Zentra Overseas net sales"
+
+
+def test_a_paragraph_after_bullets_takes_no_heading_of_theirs():
+    """An "About" paragraph that runs on after a page of bullets is under
+    no heading of theirs (issue 527)."""
+    from filings.kpis.clauses import setting
+
+    text = (
+        "U.S. • Comp sales grew 4%. • Opened a distribution center in Chile. "
+        + "1 13-week period ended October 25, 2019, excludes fuel. " * 6
+        + "NM = Not meaningful\n\n4 NYSE: ZEN November 14, 2019 About Zentra "
+        "Zentra Inc. helps people save money. Each week, nearly 275 million "
+        "customers visit our stores."
+    )
+    quote = "Each week, nearly 275 million customers visit our stores."
+    assert setting(text, quote).heading == ""
+
+
+def test_an_editorial_label_is_no_paragraph_label():
+    from filings.kpis.clauses import _paragraph_label
+
+    text = (
+        "Editor’s note: This is the text of the remarks as prepared.\n"
+        "Our models now process 7 billion tokens per minute."
+    )
+    assert _paragraph_label(text, text.find("Our models")) == ""
+    assert _paragraph_label(text, text.find("This is")) == ""
+
+
+def test_excluding_a_named_business_is_organic():
+    """Growth without an acquisition is organic (owner decision)."""
+    organic = llm.KpiSpec(
+        "organic_revenue_growth",
+        "Organic Revenue Growth",
+        "percent",
+        "rate",
+        pattern=r"revenue",
+    )
+    quote = (
+        "Consolidated revenue grew 34% year-over-year to $12.0 billion, "
+        "including the contribution from ZenWare, and was up 11% "
+        "year-over-year, excluding ZenWare."
+    )
+    assert _why(organic, quote, "11", scale="units") is None
+    assert clauses.ORGANIC_BASIS.search("excluding the Memory Products Group segment")
+    assert not clauses.ORGANIC_BASIS.search("excluding the impact of fuel")
+    # An initialism names a cost or an item, not a business.
+    assert clauses.ORGANIC_BASIS.search("up 11% year-over-year, excluding VMware")
+    for item in ("excluding TAC", "excluding ZEV credits", "excluding SBC"):
+        assert not clauses.ORGANIC_BASIS.search(f"revenue grew 20% {item}"), item
+
+
+def test_a_weekly_frequency_counts_the_kpi_named_before_it():
+    """ "serves customers ... 200 million times per week" counts customer
+    visits, a floor (owner decision on issue 526)."""
+    quote = (
+        "Zentra Stores serves customers and members more than 200 million times "
+        "per week at more than 8,400 retail units."
+    )
+    company = "Zentra Stores, Inc."
+    assert _why(CUSTOMERS, quote, "200", company, scale="millions") is None
+    other = "Zentra served customers 200 million meals per week."
+    assert _why(CUSTOMERS, other, "200", company, scale="millions")
+
+
+def test_new_units_count_openings_not_the_balance():
+    warehouses = llm.KpiSpec(
+        "warehouse_count", "Warehouse Count", "count", "stock", pattern="warehouses?"
+    )
+    plan = "We plan to open 30 to 36 new warehouses in 2027."
+    assert "counts additions" in _why(
+        warehouses, plan, "30", scale="units", kind="guidance"
+    )
+    level = "We operate 663 warehouses worldwide."
+    assert _why(warehouses, level, "663", scale="units") is None
+
+
+def test_a_cumulative_total_is_no_periods_flow():
+    buybacks = llm.KpiSpec(
+        "share_repurchases", "Share Repurchases", "usd", "flow", pattern="repurchas"
+    )
+    for quote, value in [
+        (
+            "To date, we have repurchased 2.1 million shares for a total cost of "
+            "approximately $24.6 million.",
+            "24.6",
+        ),
+        (
+            "Through the third quarter, we have repurchased an aggregate of 24.5 "
+            "million shares for $500 million.",
+            "500",
+        ),
+    ]:
+        assert "a cumulative total" in _why(
+            buybacks, quote, value, scale="millions"
+        ), quote
+    capex = llm.KpiSpec(
+        "capital_expenditures",
+        "Capital Expenditures",
+        "usd",
+        "flow",
+        pattern="capital expenditures",
+    )
+    both = (
+        "During the quarter, the Company spent $1,533 million repurchasing an "
+        "aggregate of 6.4 million shares and $106 million in capital expenditures."
+    )
+    assert _why(capex, both, "106", scale="millions") is None
+
+
+def test_forecasts_recalled_based_on_or_said_in_words_are_dropped():
+    tax = llm.KpiSpec(
+        "effective_tax_rate",
+        "Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern="tax rates?",
+    )
+    recalled = (
+        "Our outlook for GAAP and non-GAAP tax rates for the second quarter and "
+        "annual fiscal 2027 were both between 15 percent and 17 percent."
+    )
+    assert "an outlook recalled" in _why(
+        tax, recalled, "15", scale="units", kind="guidance"
+    )
+    raised = "Our outlook for the tax rate was raised to 15 percent."
+    assert _why(tax, raised, "15", scale="units", kind="guidance") is None
+    base = (
+        "The Company's fiscal year guidance is based on the following FY26 "
+        "figures: Net sales: $642.6 billion and adjusted EPS: $2.22."
+    )
+    assert "the base of the forecast" in _why(
+        NG_EPS, base, "2.22", scale="units", kind="guidance"
+    )
+    margin = llm.KpiSpec(
+        "gross_margin", "Gross Margin", "percent", "rate", pattern="gross margins?"
+    )
+    words = "For fiscal year 2027, we expect gross margins to be in the mid-70% range."
+    assert "a range in words" in _why(
+        margin, words, "70", scale="units", kind="guidance"
+    )
+
+
+def test_growth_over_another_quarter_is_sequential():
+    growth = llm.KpiSpec(
+        "revenue_growth", "Revenue Growth", "percent", "rate", pattern="revenue"
+    )
+    quote = "Zentra expects revenue in the third quarter to be up 5 to 7 percent over the second quarter."
+    assert _why(growth, quote, "5", scale="units", kind="guidance") == (
+        "a change from the previous quarter"
+    )
+
+
+def test_a_tax_rate_stated_as_a_benefit_after_it_is_negative():
+    tax = llm.KpiSpec(
+        "effective_tax_rate",
+        "Effective Tax Rate",
+        "percent",
+        "rate",
+        pattern="tax rate",
+    )
+    fact = replace(
+        _fact(
+            "GAAP effective tax rate for the third quarter was a 4.8 percent benefit.",
+            "4.8",
+            "units",
+        ),
+        kpi="effective_tax_rate",
+    )
+    assert clauses.stated_as_benefit(fact, tax)
+
+
+def test_a_rate_for_a_listed_cut_beside_the_answered_one_is_added():
+    """ "92% in the U.S. and Canada and 89% worldwide" answered for the
+    worldwide figure only gives the region's too (issue 599)."""
+    from filings.kpis.proposals import with_listed_cuts
+
+    renewal = llm.KpiSpec(
+        "renewal_rate", "Renewal Rate", "percent", "rate", pattern="renewal rates?"
+    )
+    quote = (
+        "At the end of the first quarter, our member renewal rates were 92% in "
+        "the U.S. and Canada and 89% worldwide."
+    )
+    fact = replace(_fact(quote, "89", "units"), kpi="renewal_rate")
+    segments = [("Geographical", "Canada"), ("Geographical", "U.S. and Canada")]
+    out = with_listed_cuts([fact], {"renewal_rate": renewal}, segments, {}, "Zentra")
+    assert [(p.member, p.value) for p in out] == [
+        ("", Decimal("89")),
+        ("U.S. and Canada", Decimal("92")),
+    ]
+    # Answered for both, nothing is added.
+    both = [
+        fact,
+        replace(
+            fact, value=Decimal("92"), axis="Geographical", member="U.S. and Canada"
+        ),
+    ]
+    assert (
+        len(with_listed_cuts(both, {"renewal_rate": renewal}, segments, {}, "Zentra"))
+        == 2
+    )
+    # An amount is not read this way.
+    sales = replace(_fact("Sales were $5 billion, 30% in Canada.", "5"), kpi="revenue")
+    assert with_listed_cuts([sales], {"revenue": REVENUE}, segments, {}, "Zentra") == [
+        sales
+    ]
+
+
+def test_mwh_is_a_thousandth_of_a_gwh():
+    from filings.kpis.proposals import check
+
+    storage = llm.KpiSpec(
+        "energy_storage_deployed",
+        "Energy Storage Deployed",
+        "gwh",
+        "flow",
+        pattern=r"storage (?:products? )?deploy|deployed [\d.,]+ ?[GM]Wh",
+    )
+    quote = "In the first quarter, we deployed 846 MWh of energy storage products."
+    for answered in ("0.846", "846"):
+        fact = replace(
+            _fact(quote, answered, "units"),
+            kpi="energy_storage_deployed",
+            fiscal_quarter=1,
+        )
+        candidate = check(fact, storage, quote, date(2027, 4, 25), None)
+        assert candidate.dropped is None, candidate.dropped
+        assert candidate.value == Decimal("0.846")
+
+
+def test_the_rate_a_year_exited_on_is_no_year_result():
+    growth = llm.KpiSpec(
+        "revenue_growth", "Revenue Growth", "percent", "rate", pattern="revenue"
+    )
+    quote = (
+        "◦Accelerated our growth, exiting the year with 12% revenue growth, up "
+        "from 6% in 2022;"
+    )
+    fact = replace(_fact(quote, "12", scale="units"), fiscal_quarter=None)
+    assert "exited on" in problem(fact, growth, "Acme Inc.")
+    # The quarter's figure stays.
+    assert problem(_fact(quote, "12", scale="units"), growth, "Acme Inc.") is None
+
+
+# Backlog 4.7 review (December 2026): a span named before the figures, or by
+# the heading over them.
+
+DELIVERIES = llm.KpiSpec(
+    "vehicle_deliveries",
+    "Vehicle Deliveries",
+    "count",
+    "flow",
+    pattern=r"\bdeliver(?:ed|ies|ing|y)?\b",
+)
+
+
+def test_a_pair_of_spans_before_the_figures_gives_each_its_own():
+    quote = (
+        "During the three and six months ended June 30, 2013, we delivered 5,168 "
+        "and 10,069 Model S vehicles, respectively."
+    )
+    first = _period_fact(quote, "5168", 2)
+    assert clauses.longer_span(first, DELIVERIES) is None
+    assert clauses.longer_span(_period_fact(quote, "10069", 2), DELIVERIES) == (
+        6,
+        "six",
+    )
+    nine = quote.replace("six", "nine").replace("June 30", "September 30")
+    assert clauses.longer_span(_period_fact(nine, "10069", 3), DELIVERIES) == (
+        9,
+        "nine",
+    )
+
+
+AZURE_GROWTH = llm.KpiSpec(
+    "azure_revenue_growth", "Azure Revenue Growth", "percent", "rate", pattern="azure"
+)
+
+MDNA = """SEGMENT RESULTS OF OPERATIONS
+Three Months Ended March 31, 2020 Compared with Three Months Ended March 31, 2019
+Intelligent Cloud
+Azure revenue grew 59%, due to higher consumption.
+PART I
+Item 2
+Nine Months Ended March 31, 2020 Compared with Nine Months Ended March 31, 2019
+Intelligent Cloud
+Azure revenue grew 60%, due to higher consumption.
+OPERATING EXPENSES
+Azure revenue grew 61% in a table's note.
+"""
+
+
+def test_a_span_heading_names_the_months_of_the_sentences_under_it():
+    quarter = "Azure revenue grew 59%, due to higher consumption."
+    nine = "Azure revenue grew 60%, due to higher consumption."
+    assert clauses.heading_months(MDNA, quarter) == 3
+    # "PART I", a page's running title, ends no section.
+    assert clauses.heading_months(MDNA, nine) == 9
+    # A section heading in capitals does.
+    assert (
+        clauses.heading_months(MDNA, "Azure revenue grew 61% in a table's note.")
+        is None
+    )
+    fact = replace(_period_fact(nine, "60", 3), scale="units")
+    assert clauses.problem(fact, AZURE_GROWTH, "Acme", full_text=MDNA) == (
+        "under a nine-month heading"
+    )
+    fact = replace(_period_fact(quarter, "59", 3), scale="units")
+    assert clauses.problem(fact, AZURE_GROWTH, "Acme", full_text=MDNA) is None
+    # A sentence's own period wins over the heading.
+    own = "Azure revenue grew 60% in the third quarter."
+    assert clauses.heading_months(MDNA.replace(nine, own), own) is None

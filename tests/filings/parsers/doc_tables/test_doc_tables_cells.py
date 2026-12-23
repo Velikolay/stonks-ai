@@ -725,6 +725,136 @@ def test_a_change_between_two_years_is_the_change_to_the_year_on_its_left():
     assert _cell(cells, "Units sold", column=2).column_kind == "change"
 
 
+def test_an_inc_dec_column_is_a_plain_change():
+    """Microsoft's fiscal 2004 10-Qs and releases head their segment tables
+    "Three Months Ended March 31 | 2003 | 2004 | Percentage Inc./(Dec.)",
+    some with "Percentage" over "Inc./ (Dec.)" (issue 662)."""
+    for header in (
+        "<td>Percentage Inc./(Dec.)</td>",
+        "<td>Percentage<br/>Inc./ (Dec.)</td>",
+    ):
+        cells = _cells(
+            f"""<table>
+            <tr><td></td><td colspan="3">Three Months Ended March 31</td></tr>
+            <tr><td>(In millions, except percentages)</td><td>2003</td>
+                <td>2004</td>{header}</tr>
+            <tr><td>Revenue</td><td>$2,543</td><td>$2,840</td><td>12%</td></tr>
+            </table>"""
+        )
+        change = _cell(cells, "Revenue", column=3)
+        assert (change.column_kind, change.period_end, change.period_months) == (
+            "yoy",
+            date(2004, 3, 31),
+            3,
+        )
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>Three Months Ended March 31</td>
+            <td>Three Months Ended March 31</td><td>Three Months Ended March 31</td></tr>
+        <tr><td></td><td></td><td></td><td>Percentage</td></tr>
+        <tr><td>(In millions, except percentages)</td><td>2003</td><td>2004</td>
+            <td>Inc./ (Dec.)</td></tr>
+        <tr><td>Revenue</td><td>$2,543</td><td>$2,840</td><td>12%</td></tr>
+        </table>"""
+    )
+    change = _cell(cells, "Revenue", column=3)
+    assert (change.column_kind, change.period_end) == ("yoy", date(2004, 3, 31))
+
+
+def test_a_change_after_each_later_year_is_that_years_change():
+    """Microsoft's fiscal 2004 10-K: "2002 | 2003 | Percentage inc./ (dec.) |
+    2004 | Percentage inc./ (dec.)", each change after the later of its two
+    years (issue 662)."""
+    cells = _cells(
+        """<table>
+        <tr><td>(In millions, except percentages)</td><td>2002</td><td>2003</td>
+            <td>Percentage inc./ (dec.)</td><td>2004</td>
+            <td>Percentage inc./ (dec.)</td></tr>
+        <tr><td>Revenue</td><td>$9,360</td><td>$10,394</td><td>11%</td>
+            <td>$11,546</td><td>11%</td></tr>
+        </table>"""
+    )
+    assert [
+        (c.column_kind, c.fiscal_label, c.value)
+        for c in cells
+        if c.column_index in (3, 5)
+    ] == [("yoy", "FY 2003", Decimal("11")), ("yoy", "FY 2004", Decimal("11"))]
+
+
+def test_two_changes_under_one_pair_of_years_are_each_years_own():
+    """Walmart's fiscal 2010 10-Qs: "2009 | Percent of Total | Percent Change
+    | 2008 | Percent of Total | Percent Change" under "Three Months Ended
+    October 31,", where the second change is 2008's over 2007."""
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="6">Three Months Ended October 31,</td></tr>
+        <tr><td>(Amounts in millions)</td><td>2009</td><td>Percent of Total</td>
+            <td>Percent Change</td><td>2008</td><td>Percent of Total</td>
+            <td>Percent Change</td></tr>
+        <tr><td>Walmart U.S.</td><td>$4,525</td><td>80.9%</td><td>6.9%</td>
+            <td>$4,232</td><td>80.0%</td><td>7.3%</td></tr>
+        </table>"""
+    )
+    assert [
+        (c.column_kind, c.period_end, c.value)
+        for c in cells
+        if c.column_index in (3, 6)
+    ] == [
+        ("yoy", date(2009, 10, 31), Decimal("6.9")),
+        ("change", None, Decimal("7.3")),
+    ]
+
+
+def test_a_year_over_year_change_under_a_title_naming_the_year_is_its_change():
+    """TSMC's fourth-quarter releases of 2005 to 2007 print "TSMC’s 2005
+    results :" over "2005 | Amount*", "2004 | Amount" and "YoY | Inc.
+    (Dec.)%"; the quarter's table of the same release prints bare years
+    nowhere."""
+    html = """<p><b>TSMC’s 2005 results :</b></p><table>
+    <tr><td></td><td>2005</td><td>2004</td><td>YoY</td></tr>
+    <tr><td></td><td>Amount*</td><td>Amount</td><td>Inc. (Dec.)%</td></tr>
+    <tr><td>Net sales</td><td>264,588</td><td>255,992</td><td>3.4</td></tr>
+    </table>
+    <p><b>TSMC’s 2005 fourth quarter results :</b></p><table>
+    <tr><td></td><td>2005</td><td>2004</td><td>YoY</td></tr>
+    <tr><td></td><td>Amount*</td><td>Amount</td><td>Inc. (Dec.)%</td></tr>
+    <tr><td>Net sales</td><td>81,161</td><td>63,875</td><td>27.1</td></tr>
+    </table>"""
+    year, quarter = [c for c in _cells(html) if c.column_index == 3]
+    assert (year.column_kind, year.fiscal_label, year.value) == (
+        "yoy",
+        "FY 2005",
+        Decimal("3.4"),
+    )
+    assert quarter.column_kind == "change"
+
+
+def test_a_share_of_sales_column_takes_the_period_of_the_amounts_before_it():
+    """TSMC's 2002-2005 management reports print each line's share of sales
+    beside the quarter's amounts: "Q4 2004 | NTD", "% of | Sales", "Q4 2003
+    | NTD" under "Year over Year Comparison"."""
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="5">Year over Year Comparison</td></tr>
+        <tr><td></td><td>Q4 2004</td><td>Q4 2004</td><td>% of</td><td>Q4 2003</td>
+            <td>YoY</td></tr>
+        <tr><td></td><td>USD</td><td>NTD</td><td>Sales</td><td>NTD</td>
+            <td>Inc.(Dec.) %</td></tr>
+        <tr><td>Net Sales</td><td>1,936</td><td>63,875</td><td>100.0</td>
+            <td>57,780</td><td>10.5</td></tr>
+        <tr><td>Gross Profit</td><td>823</td><td>27,153</td><td>42.5</td>
+            <td>22,707</td><td>19.6</td></tr>
+        </table>"""
+    )
+    share = _cell(cells, "Gross Profit", column=3)
+    assert (share.column_kind, share.fiscal_label, share.period_months) == (
+        "other",
+        "Q4 2004",
+        3,
+    )
+    assert (share.unit, share.value) == ("percent", Decimal("42.5"))
+
+
 def test_a_change_between_years_in_the_wrong_order_stays_a_change():
     cells = _cells(
         """<table>
@@ -789,6 +919,75 @@ def test_a_change_that_names_its_two_years_is_the_later_years_change():
         </table>"""
     )
     assert _cell(cells, "Revenue", column=5).period_end == date(2019, 12, 31)
+
+
+def test_a_change_from_one_year_to_the_next_is_the_later_years_change():
+    """Uber's 10-K MD&A heads its segment tables "2023 to 2024 % Change"
+    (FY2019-FY2025 10-Ks, issue 692)."""
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="2">Year Ended December 31,</td>
+            <td>2023 to 2024 % Change</td></tr>
+        <tr><td>(In millions, except percentages)</td><td>2023</td><td>2024</td>
+            <td></td></tr>
+        <tr><td>Freight</td><td>$5,245</td><td>$5,141</td><td>(2)%</td></tr>
+        </table>"""
+    )
+    change = _cell(cells, "Freight", column=3)
+    assert (change.column_kind, change.period_end, change.period_months) == (
+        "yoy",
+        date(2024, 12, 31),
+        12,
+    )
+    assert change.value == Decimal("-2")
+
+
+def test_a_header_row_short_of_its_figures_is_placed_over_them():
+    """Uber's FY2020 10-K prints the row of "Year Ended December 31," and the
+    two changes six columns short of the figures, the changes spanning the
+    row of years too: "2018 to 2019 % Change" sat over 2020's figures and
+    the second change had no header (issue 692)."""
+    empty = '<td colspan="3"></td>'
+    html = f"""<table>
+    <tr>{empty * 6}<td colspan="15">Year Ended December 31,</td>{empty}
+        <td colspan="3" rowspan="2">2018 to 2019 % Change</td>{empty}
+        <td colspan="3" rowspan="2">2019 to 2020 % Change</td></tr>
+    <tr><td colspan="3">(In millions, except percentages)</td>{empty * 7}
+        <td colspan="3">2018</td>{empty}<td colspan="3">2019</td>{empty}
+        <td colspan="3">2020</td>{empty}{empty}</tr>
+    <tr><td colspan="3">Revenue</td>{empty * 7}
+        <td>$</td><td colspan="2">10,433</td>{empty}
+        <td>$</td><td colspan="2">13,000</td>{empty}
+        <td>$</td><td colspan="2">11,139</td>{empty}
+        <td colspan="2">25</td><td>%</td>{empty}
+        <td colspan="2">(14)</td><td>%</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Revenue"]
+    assert [(c.column_kind, c.period_end, c.value) for c in cells] == [
+        ("period", date(2018, 12, 31), Decimal("10433")),
+        ("period", date(2019, 12, 31), Decimal("13000")),
+        ("period", date(2020, 12, 31), Decimal("11139")),
+        ("yoy", date(2019, 12, 31), Decimal("25")),
+        ("yoy", date(2020, 12, 31), Decimal("-14")),
+    ]
+
+
+def test_a_short_header_row_stays_where_moving_it_takes_its_span_off_a_year():
+    """Mastercard's first-quarter 2023 10-Q prints its net revenue table's
+    span row short too, but its span already sits over both years: moved,
+    it would leave 2023, so the table stays as placed."""
+    empty = '<td colspan="3"></td>'
+    html = f"""<table>
+    <tr>{empty * 2}<td colspan="9">Three Months Ended March 31,</td>
+        <td colspan="3" rowspan="2">Increase/(Decrease)</td></tr>
+    <tr>{empty * 2}<td colspan="3">2023</td>{empty}<td colspan="3">2022</td>
+        {empty}{empty}</tr>
+    <tr><td colspan="3">Payment network</td>{empty}<td>$</td><td>3,650</td>
+        <td></td>{empty}<td>$</td><td>3,399</td><td></td>{empty}{empty}
+        <td colspan="3">7%</td></tr>
+    </table>"""
+    cells = [c for c in _cells(html) if c.row_label == "Payment network"]
+    assert [c.period_end for c in cells[:2]] == [date(2023, 3, 31), date(2022, 3, 31)]
 
 
 def test_a_dollar_or_other_basis_change_naming_two_years_stays_a_change():

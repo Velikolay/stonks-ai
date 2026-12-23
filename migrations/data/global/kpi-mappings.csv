@@ -1,6 +1,6 @@
 id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weight,from_period,to_period,column_kind,description,column_pattern
 1,0,revenue,(total )?(net )?(revenues?|sales),^((consolidated )?statements? of (income|operations|earnings) data)? >,,,,,,,,,Top-level rows only (path_pattern '^ >' is an empty section path or the data heading an MD&A table opens with): a segment's Revenue row sits under its segment
-2,0,operating_income,(gaap )?(operating income|income from operations)( \(loss\))?|(operating )?income \(loss\)( from operations)?|loss from operations,^ >,,,,,,,,,Top-level rows only
+2,0,operating_income,(gaap )?(operating income|income from operations)( \(loss\))?|(operating )?income \(loss\)( from operations)?|loss from operations|operating loss,^ >,,,,,,,,,Top-level rows only
 3,0,net_income,(gaap )?net (income|loss|earnings)( \(loss\))?( attributable to (?!non-?controlling|minority|participating|redeemable)(?![^|]*\b(non-gaap|adjusted|excluding|pro forma)\b)[^|]+)?,^ >,,,,,,,,,"Top-level rows only; the cash flow statement repeats net income under operating activities. A row that names a non-GAAP, adjusted or pro forma basis ('Net income attributable to common stockholders - Non-GAAP', '... excluding legacy tax matters') is not net income. Where the statements hold the period their figure is the value (the parent's share; see kpis/stages/statements.py)",
 4,0,free_cash_flow,(non-gaap )?free cash flow( \(\d\))?,,,,,,,,,,
 5,0,adjusted_ebitda,adjusted ebitda( \(\d\))?,,,,,,,,,,

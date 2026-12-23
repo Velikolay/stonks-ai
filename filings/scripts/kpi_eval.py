@@ -98,8 +98,11 @@ from filings.kpis.grounding import SCALES, value_in_units
 from filings.kpis.proposals import (
     Candidate,
     Series,
+    annual_report,
     candidates,
     covered_kpis,
+    open_years,
+    reported_period,
     same_slots,
 )
 from filings.kpis.segments import CompanySegments, company_segments
@@ -160,8 +163,15 @@ def _close(a: Optional[Decimal], b: Optional[Decimal]) -> bool:
     return abs(a - b) <= TOLERANCE * abs(b)
 
 
+#: A golden fact's periods: the model's, and the nine months a check moves
+#: a flow's figure onto (:func:`filings.kpis.proposals.on_own_span`).
+PERIODS = (*llm.PERIODS, "9M")
+
+
 def period_of(candidate: Candidate) -> str:
     p = candidate.proposal
+    if p.months:
+        return f"{p.months}M"
     if p.fiscal_half:
         return f"H{p.fiscal_half}"
     return f"Q{p.fiscal_quarter}" if p.fiscal_quarter else "FY"
@@ -195,10 +205,14 @@ SEGMENTS = "segments"
 
 def golden_key(fact: Fact) -> Optional[tuple[str, int, Optional[int]]]:
     """A golden fact's (KPI, fiscal year, quarter or None for the year), as
-    tables are keyed; None for a half year, which no table key stands for."""
+    tables are keyed; None for a half year, which no table key stands for.
+    The nine months are keyed by their quarter, as
+    :func:`filings.kpis.proposals.printed_by_table` reads them."""
     period = fact["period"]
     if period == "FY":
         return fact["kpi"], int(fact["fiscal_year"]), None
+    if period == "9M":
+        return fact["kpi"], int(fact["fiscal_year"]), 3
     if period.startswith("Q"):
         return fact["kpi"], int(fact["fiscal_year"]), int(period[1:])
     return None
@@ -207,7 +221,7 @@ def golden_key(fact: Fact) -> Optional[tuple[str, int, Optional[int]]]:
 def corroborated(candidate: Candidate, known: dict[tuple, Decimal]) -> bool:
     """A table prints this result for the same KPI and period, within 1%."""
     p = candidate.proposal
-    if p.kind != "actual" or candidate.value is None or p.fiscal_half:
+    if p.kind != "actual" or candidate.value is None or p.fiscal_half or p.months:
         return False
     table = known.get((p.kpi, p.fiscal_year, p.fiscal_quarter))
     if table is None or table == 0:
@@ -431,6 +445,7 @@ def _excluded(
     covered: frozenset[str],
     printed: Collection[tuple],
     forecast: Collection[tuple],
+    years: Collection[tuple[str, int]] = frozenset(),
 ) -> bool:
     """A golden fact production never keeps: a table's result or guidance.
     A segment's fact is never one: the tables' keys are the company's.
@@ -443,7 +458,11 @@ def _excluded(
     key = golden_key(fact)
     keys = same_slots(key, bool(fact.get("stock"))) if key else ()
     if fact["kind"] == "actual":
-        return fact["kpi"] in covered or any(k in printed for k in keys)
+        # A year a fourth quarter's tables leave to prose (open_years).
+        left = (
+            fact["period"] == "FY" and (fact["kpi"], int(fact["fiscal_year"])) in years
+        )
+        return (fact["kpi"] in covered and not left) or any(k in printed for k in keys)
     return fact["kind"] == "guidance" and any(k in forecast for k in keys)
 
 
@@ -476,8 +495,9 @@ async def run(args: argparse.Namespace) -> int:
         for doc in documents:
             company_id = int(doc["company_id"])
             row = await conn.fetchrow(
-                "SELECT sha256, content_type, published_date, document_type "
-                "FROM docs.source_documents WHERE company_id = $1 AND url = $2",
+                "SELECT sha256, content_type, published_date, document_type, "
+                "form_type FROM docs.source_documents "
+                "WHERE company_id = $1 AND url = $2",
                 company_id,
                 doc["source_url"],
             )
@@ -551,8 +571,10 @@ async def run(args: argparse.Namespace) -> int:
                 forecast=item.forecast,
                 verify_ask=verify_ask,
                 segments=item.company.segments,
+                segments_of_year=item.company.known_segments.of_year,
                 lines=item.company.known_segments.lines,
                 segment_names=item.company.known_segments.names,
+                annual=annual_report(item.row["form_type"], item.row["document_type"]),
             )
         return found, counts
 
@@ -573,7 +595,10 @@ async def run(args: argparse.Namespace) -> int:
         # A result a table prints is the table's: production never asks
         # for it, or drops it before the verifier. So is guidance the
         # document's own forecast column prints.
-        facts = [f for f in flagged if not _excluded(f, covered, printed, forecast)]
+        years = open_years(company.calendar, item.published, covered, printed, specs)
+        facts = [
+            f for f in flagged if not _excluded(f, covered, printed, forecast, years)
+        ]
         before_scoring = kept
         kept, unscored = scorable(kept, flagged)
         stats["segment facts unscored"] = (
@@ -599,8 +624,17 @@ async def run(args: argparse.Namespace) -> int:
         )
         right, wrong, missed = score(kept, facts)
         # What the model was shown, read only to tell why a fact was missed.
+        reported = reported_period(company.calendar, item.published)
         shown = (
-            llm.snippets(item.full_text, specs, covered, item.company.segments)
+            llm.snippets(
+                item.full_text,
+                specs,
+                covered,
+                company.known_segments.of_year(
+                    reported[0] if reported else item.published.year
+                ),
+                frozenset(kpi for kpi, _ in years),
+            )
             if missed
             else []
         )

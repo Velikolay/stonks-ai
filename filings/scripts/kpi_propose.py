@@ -56,12 +56,16 @@ from filings.kpis.proposals import (
     TABLE_PRINTS,
     Candidate,
     Series,
+    annual_report,
     candidates,
 )
 from filings.kpis.segments import company_segments
 
 logger = logging.getLogger(__name__)
 
+#: The document types the model is asked about by default. MD&A sections
+#: joined once a year to date stated through a quarter was read as its own
+#: span, not the quarter (decision 12co D1 B).
 PROSE_TYPES = (
     "transcript",
     "remarks",
@@ -70,6 +74,7 @@ PROSE_TYPES = (
     "release",
     "deck",
     "report",
+    "mdna",
     "employees",
 )
 
@@ -267,9 +272,10 @@ def _row(
         "member": p.member,
         "kind": p.kind,
         "fiscal_year": p.fiscal_year,
-        # A half is the six months closing Q2 or Q4.
+        # A half is the six months closing Q2 or Q4, and a year to date the
+        # months closing its quarter.
         "fiscal_quarter": 2 * p.fiscal_half if p.fiscal_half else p.fiscal_quarter,
-        "period_months": 6 if p.fiscal_half else None,
+        "period_months": 6 if p.fiscal_half else p.months,
         "value": candidate.value,
         "low": candidate.low,
         "high": candidate.high,
@@ -302,7 +308,11 @@ def _print_rows(rows: Sequence[dict[str, Any]]) -> None:
         period = f"FY{r['fiscal_year']}" + (
             f" H{r['fiscal_quarter'] // 2}"
             if r["period_months"] == 6
-            else f" Q{r['fiscal_quarter']}" if r["fiscal_quarter"] else ""
+            else (
+                f" {r['period_months']}M"
+                if r["period_months"]
+                else f" Q{r['fiscal_quarter']}" if r["fiscal_quarter"] else ""
+            )
         )
         amount = f"{r['low']}..{r['high']}" if r["low"] is not None else str(r["value"])
         cut = f" [{r['member']}]" if r.get("member") else ""
@@ -358,7 +368,7 @@ async def run(args: argparse.Namespace) -> int:
             known_segments = await company_segments(conn, company_id)
             documents = await conn.fetch(
                 "SELECT id, url, sha256, content_type, document_type, published_date, "
-                "fiscal_year, fiscal_quarter FROM docs.source_documents "
+                "fiscal_year, fiscal_quarter, form_type FROM docs.source_documents "
                 "WHERE company_id = $1 AND document_type = ANY($2::text[]) "
                 "AND NOT is_image_only AND content_type IN ('html', 'pdf', 'text') "
                 "AND published_date >= $3 AND published_date <= $4 "
@@ -406,8 +416,10 @@ async def run(args: argparse.Namespace) -> int:
                         forecast=forecasts.get(doc["url"], frozenset()),
                         verify_ask=verify_ask,
                         segments=known_segments.segments,
+                        segments_of_year=known_segments.of_year,
                         lines=known_segments.lines,
                         segment_names=known_segments.names,
+                        annual=annual_report(doc["form_type"], doc["document_type"]),
                     )
                 return found, tally
 

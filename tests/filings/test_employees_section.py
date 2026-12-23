@@ -189,7 +189,7 @@ def test_an_annual_report_stores_its_headcount_beside_its_mdna(monkeypatch, tmp_
     ]
     monkeypatch.setattr(documents, "_periodic_filings", own)
     monkeypatch.setattr(documents, "_stored_accessions", nothing)
-    monkeypatch.setattr(documents, "_stored_references", none)
+    monkeypatch.setattr(documents, "_stored_stubs", none)
     monkeypatch.setattr(documents, "_company_ciks", ciks)
     monkeypatch.setattr(documents, "_calendar", calendar)
     monkeypatch.setattr(documents, "_insert_document", insert)
@@ -232,7 +232,8 @@ def test_a_headcount_section_is_asked_about_the_headcount_only():
     ]
     assert [s.kpi for s in own_specs(specs, "employees")] == ["employees"]
     assert own_specs(specs, "release") == specs
-    assert "employees" in PROSE_TYPES and "mdna" not in PROSE_TYPES
+    assert "employees" in PROSE_TYPES and "mdna" in PROSE_TYPES
+    assert own_specs(specs, "mdna") == specs
 
 
 def test_text_before_a_later_range_is_cut_with_what_precedes_it():

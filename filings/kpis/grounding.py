@@ -77,25 +77,70 @@ _SUFFIX = re.compile(
 )
 
 
-#: A number written as a word before its scale: "one billion users".
-_WORDS = {
-    "a": 1,
-    "one": 1,
-    "two": 2,
-    "three": 3,
-    "four": 4,
-    "five": 5,
-    "six": 6,
-    "seven": 7,
-    "eight": 8,
-    "nine": 9,
-    "ten": 10,
-    "eleven": 11,
-    "twelve": 12,
+#: A number written in words before its scale: "one billion users", "over
+#: one hundred and fifty thousand paid rides", "a quarter of a million".
+_UNIT_WORDS = {
+    word: n
+    for n, word in enumerate(
+        "one two three four five six seven eight nine ten eleven twelve "
+        "thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(),
+        start=1,
+    )
 }
+_TEN_WORDS = {
+    word: 10 * n
+    for n, word in enumerate(
+        "twenty thirty forty fifty sixty seventy eighty ninety".split(), start=2
+    )
+}
+_WORDS = {"a": 1, **_UNIT_WORDS, **_TEN_WORDS}
+_FIRST_WORD = "|".join(["half", *_WORDS])
+_LATER_WORD = "|".join(["hundred", "and", "quarter", "of", "an", "half", *_WORDS])
 _WORD_NUMBER = re.compile(
-    rf"\b({'|'.join(_WORDS)})\s+(?:(billion)|(million)|(thousand))\b", re.I
+    rf"\b((?:{_FIRST_WORD})(?:[\s-]+(?:{_LATER_WORD}))*?)\s+"
+    r"(?:(billion)|(million)|(thousand))\b",
+    re.I,
 )
+
+
+def _spelled(phrase: str) -> Optional[Decimal]:
+    """The number a phrase of number words names, or None: "one hundred and
+    fifty" is 150, "a quarter of a" 0.25, "half a" and "one and a half"
+    add a half."""
+    words = re.split(r"[\s-]+", phrase.lower())
+    if words[:3] in (["a", "quarter", "of"],) and words[3:] in (["a"], ["an"]):
+        return Decimal("0.25")
+    if words in (["half", "a"], ["half", "an"], ["a", "half"]):
+        return Decimal("0.5")
+    total, half = Decimal(0), False
+    if words[-3:] == ["and", "a", "half"]:
+        words, half = words[:-3], True
+    previous = ""
+    for word in words:
+        if word == "hundred":
+            # Hundreds of all the words before: "twenty one hundred" is 2,100.
+            if (previous not in _UNIT_WORDS and previous != "a") or total >= 100:
+                return None
+            total *= 100
+        elif word == "and":
+            if previous != "hundred":
+                return None
+        elif word in _WORDS and (word != "a" or len(words) == 1 or previous == ""):
+            if previous in _UNIT_WORDS or (
+                previous in _TEN_WORDS and word not in _UNIT_WORDS
+            ):
+                return None
+            if previous == "a" and word != "hundred":
+                return None
+            total += _WORDS[word]
+        else:
+            return None
+        previous = word
+    if previous == "and" or not total:
+        return None
+    return total + (Decimal("0.5") if half else 0)
+
+
 #: A percentage written in words: "net sales increased eight percent".
 _PERCENT_WORDS = {
     word: n
@@ -127,9 +172,9 @@ def number_spans(text: str) -> list[tuple[int, int, Decimal, Optional[Decimal]]]
             if match.group(2)
             else SCALES["millions"] if match.group(3) else SCALES["thousands"]
         )
-        out.append(
-            (match.start(), match.end(), Decimal(_WORDS[match.group(1).lower()]), scale)
-        )
+        number = _spelled(match.group(1))
+        if number is not None:
+            out.append((match.start(), match.end(), number, scale))
     # The spelled-out form is rare: a cheap test for its ending first.
     spelled = (
         _WORD_PERCENT.finditer(text) if text and _PERCENT_AFTER.search(text) else ()

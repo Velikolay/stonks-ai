@@ -385,6 +385,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     # [label, level, saw_deeper_child, row index, heads_the_table]
     sections: list[list] = []
     repeated = _labels_repeated_under_siblings(rows)
+    row_years = _year_rows(rows)
+    years = frozenset(row_years.values())
     # Whether a row of figures came before: only the table's first row can
     # head it (``_is_block_heading``).
     figures_seen = False
@@ -669,6 +671,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 table_currency,
                 exceptions,
                 skip,
+                row_years.get(row.index),
+                years,
             )
         )
         if (
@@ -1577,9 +1581,12 @@ _SPAN_TITLE = re.compile(
 
 
 #: A title that names a fiscal year: "Fiscal Year 2020 Financial
-#: Highlights", "Fiscal 2016 Results", "FY2019 GAAP Results".
+#: Highlights", "Fiscal 2016 Results", "FY2019 GAAP Results", "TSMC’s 2005
+#: results", "TSMC’s 2006 consolidated results" (parser 46).
 _TITLE_FISCAL_YEAR = re.compile(
-    r"\b(?:fiscal\s+(?:year\s+)?|FY\s?|full[- ]year\s+)((?:19|20)\d\d)\b", re.I
+    r"\b(?:fiscal\s+(?:year\s+)?|FY\s?|full[- ]year\s+)((?:19|20)\d\d)\b"
+    r"|\b((?:19|20)\d\d)\s+(?:(?:un)?consolidated\s+)?results\b",
+    re.I,
 )
 _TITLE_QUARTER = re.compile(
     r"\b(?:quarters?|Q[1-4]|[1-4]Q|months|weeks|half|interim|year[- ]to[- ]date)\b",
@@ -1592,7 +1599,7 @@ def _title_fiscal_year(title: str) -> Optional[int]:
     other span short of a year (parser 45): Broadcom heads its annual
     tables "Fiscal Year 2020 Financial Highlights" over "2020 | 2019 |
     Change"."""
-    years = {int(y) for y in _TITLE_FISCAL_YEAR.findall(title or "")}
+    years = {int(a or b) for a, b in _TITLE_FISCAL_YEAR.findall(title or "")}
     if len(years) != 1 or _TITLE_QUARTER.search(title or ""):
         return None
     return years.pop()
@@ -1736,6 +1743,63 @@ def _under_span_words(
     return [{j: span_words for j in filled}, *texts]
 
 
+def _names_own_period(text: str) -> bool:
+    """A header text that names a span, a day or a quarter of its own."""
+    return (
+        months_of(text) is not None
+        or bool(_MONTH.search(text))
+        or (read_period(text).fiscal_label or "").startswith("Q")
+    )
+
+
+def _under_span_line(
+    texts: list[dict[int, str]],
+    first: int,
+    width: int,
+    span_line: str,
+    values: Sequence[str],
+) -> tuple[list[dict[int, str]], str]:
+    """A span line over a header of measures, bases or years and their
+    words heads every column of it (parser 46).
+
+    Microsoft's releases print "Three Months Ended December 31," alone in
+    the label cell over "Revenue | Operating Income | Net Income" (its
+    constant currency reconciliations, fiscal 2015 to 2022), over "2026 |
+    As Reported (GAAP)" and "Percentage Change Y/Y | GAAP" (fiscal 2026),
+    and "Three Months Ended June 30, 2018" over its products' "Percentage
+    Change Y/Y (GAAP) | Constant Currency Impact": the columns had no span
+    and the years read as fiscal years. Only where no column names a span,
+    a day or a quarter of its own. A line that names its years ("Three
+    months ended March 31, 2012 and 2011") over columns that print theirs
+    gives its span and day alone, and over columns that print none heads
+    them only where it names one year.
+    """
+    # A scale line printed between the span line and the header joined it
+    # ("Three Months Ended June 30, | ($ in millions ...)"): the table's
+    # scale, read from the header text already, heads no column.
+    span = " | ".join(p for p in span_line.split(" | ") if not scale_in(p))
+    if _YEAR_IN.search(span_line):
+        if any(_YEAR_IN.search(t) for t in values):
+            span = _without_years(span)
+        elif len(set(_YEAR_IN.findall(span_line))) != 1:
+            return texts, ""
+    return [{j: span for j in range(first, width)}, *texts], span
+
+
+def _names_member(header: str, span: str) -> bool:
+    """Whether a column under a span line (``_under_span_line``) prints
+    more than its year and the scale: a member, a measure or a basis
+    ("ASML excl. Cymer", "Effects Cymer acquisition: Amortization
+    intangible assets" under "Three months ended Dec 31, 2013", "2026 | As
+    Reported (GAAP)"). Such a column is the kind ``other``, as a member's
+    column beside its span and year is (``_measure_period``): only a
+    mapping that names it reads it, unless its rows name the years and the
+    basis (``_year_rows``)."""
+    own = header[len(span) :].strip(" |") if header.startswith(span) else ""
+    own = " | ".join(p for p in own.split(" | ") if p and not scale_in(p))
+    return bool(own) and not is_year(split_footnote(own)[0])
+
+
 def _columns(
     block: list[_Row],
     width: int,
@@ -1754,6 +1818,7 @@ def _columns(
     if span_words and not span_line:
         texts = _under_span_words(texts, first, width, span_words)
     values = [t for row_texts in texts for j, t in row_texts.items() if j >= first]
+    span_over = ""
     if (
         span_line
         and any(is_year(t) for t in values)
@@ -1774,6 +1839,8 @@ def _columns(
             # a plain change column beside them ("2025 | 2024 | Percent
             # Change").
             texts = [{j: span_line for j in range(first, width)}, *texts]
+    elif span_line and values and not any(map(_names_own_period, values)):
+        texts, span_over = _under_span_line(texts, first, width, span_line, values)
     # Bare years a year apart under a title that names no period, in a
     # document whose dated titles all name one span short of a year: that
     # span to the document's day (S&P Global's first-quarter
@@ -1822,6 +1889,10 @@ def _columns(
             # A column that names a measure or member between its span and
             # year: dated, as a column only a mapping that names it reads.
             period, kind = named, "other"
+        elif kind == "period" and span_over and _names_member(header, span_over):
+            # The same, where the span line above gives the span: Microsoft's
+            # "Three Months Ended March 31, | 2026 | As Reported (GAAP)".
+            kind = "other"
         out[j] = _Column(
             header=header,
             kind=kind,
@@ -1830,7 +1901,7 @@ def _columns(
             currency=currency_in(header),
             percent="%" in header,
         )
-    return _year_over_year(_growth_of_measures(out), title_year)
+    return _year_over_year(_growth_of_measures(_shares_of_sales(out)), title_year)
 
 
 #: A change column's own header that says only "growth", with a basis
@@ -1842,6 +1913,55 @@ _GROWTH = re.compile(r"(?:(?P<measure>.*\S)\s+)?growth(?:\s*\([^()]*\))?", re.I)
 def _words(text: str) -> str:
     """The words and figures of a text, without case or punctuation."""
     return " ".join(re.findall(r"[a-z0-9]+", text.casefold()))
+
+
+#: A column of each line's share of sales or revenue, beside the amounts:
+#: "% of Sales", "% of | Sales", "As a % of net revenue".
+_SHARE_OF_SALES = re.compile(
+    r"(?:as\s+a\s+)?(?:%|percent(?:age)?)\s+of\s+(?:total\s+)?(?:net\s+)?"
+    r"(?:sales|revenues?)",
+    re.I,
+)
+
+
+def _shares_of_sales(columns: dict[int, _Column]) -> dict[int, _Column]:
+    """A column of shares of sales takes the period of the amounts it
+    divides, as kind ``other`` (parser 46).
+
+    TSMC's 2002-2005 management reports print "Q4 2004 | USD", "Q4 2004 |
+    NTD", "% of | Sales", "Q4 2003 | NTD" under "Year over Year
+    Comparison": the shares are of the amounts in the column just before
+    them, which is a period column under the same header group. The column
+    stays ``other``, read only by a mapping whose pattern names it, since
+    its cells are no amounts of their rows' lines; a share column with a
+    period of its own, or none before it under its group, is left alone.
+    """
+    out = dict(columns)
+    for j, column in columns.items():
+        if (
+            column.kind != "other"
+            or column.period.period_end
+            or column.period.fiscal_label
+        ):
+            continue
+        parts = [s.strip() for s in column.header.split("|") if s.strip()]
+        own, group = None, parts
+        for n in (1, 2):
+            if len(parts) >= n and _SHARE_OF_SALES.fullmatch(" ".join(parts[-n:])):
+                own, group = " ".join(parts[-n:]), parts[:-n]
+                break
+        if own is None:
+            continue
+        left = columns.get(j - 1)
+        if left is None or left.kind != "period":
+            continue
+        left_parts = [s.strip() for s in left.header.split("|") if s.strip()]
+        if left_parts[: len(group)] != group or len(left_parts) <= len(group):
+            continue
+        if column.period.months not in (None, left.period.months):
+            continue
+        out[j] = replace(column, period=left.period)
+    return out
 
 
 def _growth_of_measures(columns: dict[int, _Column]) -> dict[int, _Column]:
@@ -1964,9 +2084,21 @@ def _with_periods_above(
 #: change that says which sign is favorable ("% Change Favorable
 #: (Unfavorable)"), which names no basis.
 _CHANGE_BASIS = re.compile(r"\s*\([A-Za-z][A-Za-z .-]*\)$")
+#: A header segment that only says the change is a percentage.
+_PERCENT_ALONE = re.compile(r"%|percent(?:age)?", re.I)
+
+
+def _without_marks(text: str) -> str:
+    """A header's words without its footnote marks, wherever they sit: a
+    superscript inside a parenthetical as well as one at the end."""
+    text = normalize(_SUPERSCRIPTS.sub(" ", text)).replace(" )", ")")
+    return split_footnote(text)[0]
+
+
 _PLAIN_CHANGE = re.compile(
     r"(?:%|percent(?:age)?)?\s*"
-    r"(?:change|chg\.?|growth|increase\s*(?:/\s*)?\(?decrease\)?)"
+    r"(?:change|chg\.?|growth|increase\s*(?:/\s*)?\(?decrease\)?"
+    r"|inc\.?\s*(?:/\s*)?\(?\s*dec\.?\s*\)?)"
     r"(?:\s+favou?rable\s*/?\s*\(\s*unfavou?rable\s*\))?",
     re.I,
 )
@@ -2079,7 +2211,7 @@ def _year_over_year(
         if prior is not None:
             out[j] = replace(column, yoy_percent=prior)
             continue
-        short = _short_year_over_year(columns, column)
+        short = _short_year_over_year(columns, column, title_year)
         if short is not None:
             out[j] = replace(column, yoy_percent=short)
             continue
@@ -2099,10 +2231,11 @@ def _year_over_year(
             return replace(column, kind="yoy", period=late)
 
         # A header broken over two rows is one segment: "% Change Favorable"
-        # over "(Unfavorable)" names no basis in its parenthetical.
+        # over "(Unfavorable)" names no basis in its parenthetical, and
+        # "Percentage" over "Inc./ (Dec.)" (Microsoft's fiscal 2004 10-Qs).
         if (
             len(parts) >= 2
-            and parts[-1].startswith("(")
+            and (parts[-1].startswith("(") or _PERCENT_ALONE.fullmatch(parts[-2]))
             and _PLAIN_CHANGE.fullmatch(f"{parts[-2]} {parts[-1]}")
         ):
             parts = [*parts[:-2], f"{parts[-2]} {parts[-1]}"]
@@ -2110,8 +2243,10 @@ def _year_over_year(
         # A basis in parentheses after it is the change's own: "% Change
         # (Constant Currency)" beside "% Change" (Uber's segment revenue).
         # "% Increase (Decrease)" is plain as it stands, before a
-        # parenthetical is read as a basis.
-        own_text = split_footnote(own)[0]
+        # parenthetical is read as a basis. A footnote mark inside the
+        # basis is no part of it: "% Change (Constant Currency ⁽¹⁾)" (Uber's
+        # releases and 10-Ks from 2019).
+        own_text = _without_marks(own)
         if _YEAR_ON_YEAR.fullmatch(own_text.rstrip("*† ")):
             late = _labelled_year_pair(columns, j)
             if late is not None and column.period.months in (None, late.months):
@@ -2145,6 +2280,8 @@ def _year_over_year(
                 out[j] = replace(column, yoy_percent=late)
             elif late is None and not group and (left := _between_years(columns, j)):
                 out[j] = replace(column, yoy_percent=left)
+            elif late is None and not group and (left := _after_years(columns, j)):
+                out[j] = replace(column, yoy_percent=left)
             continue
         if len(dated) != 2 or dated[0].months != dated[1].months:
             continue
@@ -2152,6 +2289,21 @@ def _year_over_year(
         days = (cast(date, late.period_end) - cast(date, early.period_end)).days
         if not 360 <= days <= 371:
             continue
+        if sum(c.header == column.header for c in columns.values()) > 1:
+            # Two changes headed alike under one pair of years are each
+            # year's own ("2009 | Percent of Total | Percent Change | 2008 |
+            # ... | Percent Change", Walmart's 10-Q segment tables): only the
+            # one after the later year is its change.
+            before = [
+                c.period
+                for k, c in sorted(columns.items())
+                if k < j
+                and c.kind == "period"
+                and c.period.period_end is not None
+                and _unscaled_segments(c.header)[:-1] == group
+            ]
+            if not before or before[-1] != late:
+                continue
         if column.period.months not in (None, late.months):
             continue
         out[j] = dated_to(late)
@@ -2159,9 +2311,10 @@ def _year_over_year(
 
 
 #: Two years a change column compares, in either order: "2025 vs. 2024",
-#: "’25 vs ’24", "2017 vs. 2018", "2005 versus 2004".
+#: "’25 vs ’24", "2017 vs. 2018", "2005 versus 2004", "2023 to 2024"
+#: (Uber's and Meta's 10-Ks, parser 46).
 _YEARS_COMPARED = re.compile(
-    r"(?<![\d$])(?P<a>(?:19|20)\d\d|['’‘]\d\d)\s+(?:vs\.?|versus)\s+"
+    r"(?<![\d$])(?P<a>(?:19|20)\d\d|['’‘]\d\d)\s+(?:vs\.?|versus|to)\s+"
     r"(?P<b>(?:19|20)\d\d|['’‘]\d\d)(?![\d%])",
     re.I,
 )
@@ -2324,6 +2477,55 @@ def _between_years(columns: dict[int, _Column], j: int) -> Optional[Period]:
     return None
 
 
+def _after_years(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The period of the column left of a plain change column, where the
+    period column before that one, change columns aside, is the year
+    before (parser 46).
+
+    Microsoft's fiscal 2004 10-K heads its segment tables "2002 | 2003 |
+    Percentage inc./ (dec.) | 2004 | Percentage inc./ (dec.)": each change
+    follows the later of the two years it compares. Every change column of
+    the table must read so, and none may be followed by another change, so
+    a 10-K's three years followed by two changes, or "2024 | Change | 2025
+    | Change", says nothing of which pair each is.
+    """
+    changes = [k for k, c in columns.items() if c.kind == "change"]
+    if j not in changes:
+        return None
+    found = {k: _after_year_pair(columns, k) for k in changes}
+    return found[j] if all(found.values()) else None
+
+
+def _after_year_pair(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The period of the column left of column ``j`` where the period
+    column before that one, change columns aside, is the year before."""
+    left, after = columns.get(j - 1), columns.get(j + 1)
+    if left is None or left.kind != "period":
+        return None
+    if after is not None and after.kind in ("change", "yoy"):
+        return None
+    before = next(
+        (
+            columns[k]
+            for k in sorted((k for k in columns if k < j - 1), reverse=True)
+            if columns[k].kind not in ("change", "yoy")
+        ),
+        None,
+    )
+    if before is None or before.kind != "period":
+        return None
+    a, b = left.period, before.period
+    if a.months != b.months:
+        return None
+    if a.period_end is not None and b.period_end is not None:
+        days = (a.period_end - b.period_end).days
+        return a if 360 <= days <= 371 else None
+    ya, yb = _column_year(a), _column_year(b)
+    if a.period_end is None and b.period_end is None and ya and yb and ya - yb == 1:
+        return a
+    return None
+
+
 #: A header that spells out that its change is over the year: "Year/Year
 #: Change", "Year-over-Year". The short forms ("Y/Y", "YoY") are dated the
 #: same way on their percent cells only (``_short_year_over_year``):
@@ -2378,7 +2580,7 @@ _SHORT_YEAR_OVER_YEAR = re.compile(r"\by\s*/\s*y\b|\byoy\b", re.I)
 
 
 def _short_year_over_year(
-    columns: dict[int, _Column], column: _Column
+    columns: dict[int, _Column], column: _Column, title_year: Optional[int] = None
 ) -> Optional[Period]:
     """A "Y/Y" or "YoY" column dated as "Year/Year Change" is, on its
     percent cells only (parser 45)."""
@@ -2386,11 +2588,14 @@ def _short_year_over_year(
         return None
     if _OTHER_BASIS.search(_SHORT_YEAR_OVER_YEAR.sub(" ", column.header)):
         return None
-    return _named_year_over_year(columns, column, short=True)
+    return _named_year_over_year(columns, column, short=True, title_year=title_year)
 
 
 def _named_year_over_year(
-    columns: dict[int, _Column], column: _Column, short: bool = False
+    columns: dict[int, _Column],
+    column: _Column,
+    short: bool = False,
+    title_year: Optional[int] = None,
 ) -> Optional[Period]:
     """The period a change column that says it is over the year ends on,
     where the table's periods hold one such pair (parser 41).
@@ -2400,7 +2605,9 @@ def _named_year_over_year(
     is to the one quarter whose quarter a year before is in the table too.
     Only fiscal periods count (a quarter or a fiscal year the headers name,
     or a date), every column of the table, each period once; two such pairs
-    or none leave the column a change.
+    or none leave the column a change. Bare years count under a title that
+    names the later fiscal year (parser 46): TSMC's "TSMC’s 2005 results"
+    over "2005 | Amount*", "2004 | Amount" and "YoY | Inc. (Dec.)%".
     """
     if not short and not _SAYS_YEAR_OVER_YEAR.search(column.header):
         return None
@@ -2413,7 +2620,11 @@ def _named_year_over_year(
     pairs = []
     for late in periods:
         for early in periods:
-            if late.months != early.months or late.months is None:
+            if late.months != early.months:
+                continue
+            if late.months is None and not (
+                title_year is not None and late.fiscal_label == f"FY {title_year}"
+            ):
                 continue
             if late.fiscal_label and early.fiscal_label:
                 a = _FISCAL.fullmatch(late.fiscal_label)
@@ -2708,6 +2919,84 @@ def _row_period(label: str) -> Optional[Period]:
     return period
 
 
+#: A row label that opens on the year it reports: "2024 As Reported (GAAP)",
+#: "Fiscal 2025 As Adjusted"; not a range ("2022 - 2023 Program"), a date's
+#: tail ("2009, respectively)") or a figure.
+_OPENS_ON_YEAR = re.compile(
+    r"^(?:fiscal\s+(?:year\s+)?|fy\s*)?((?:19|20)\d\d)(?=$|\s+[A-Za-z(])", re.I
+)
+
+
+def _year_rows(rows: Sequence[_Row]) -> dict[int, int]:
+    """The year each row of figures reports, in a table that sets a period
+    against the year before row by row (parser 46).
+
+    Microsoft's constant currency reconciliations print the measures in the
+    columns under "Three Months Ended December 31," and the years in the
+    rows: "2023 As Reported (GAAP)", "2024 As Reported (GAAP)", then
+    "Percentage Change Y/Y (GAAP)", "Constant Currency Impact" and
+    "Percentage Change Y/Y Constant Currency", which are the later year's.
+    Only where the rows that open on a year name exactly two, a year apart,
+    and a change row follows a row of each: a schedule of years ("2018
+    Notes", "2019 Notes", "2021 Notes"; amortization by year to come) sets
+    nothing against the year before. A row that opens on no year reports
+    the year of the row above that does.
+    """
+    body = [r for r in rows if r.kind == "body"]
+    opens = {
+        r.index: int(m.group(1))
+        for r in body
+        if (m := _OPENS_ON_YEAR.match(r.label)) and not _MONTH.search(r.label)
+    }
+    years = set(opens.values())
+    if len(years) != 2 or max(years) - min(years) != 1:
+        return {}
+    # The change row compares the two: it follows a row of each year.
+    both = max(min(i for i, y in opens.items() if y == year) for year in years)
+    if not any(
+        r.index > both and column_kind(r.label, Period()) == "change" for r in body
+    ):
+        return {}
+    out: dict[int, int] = {}
+    year: Optional[int] = None
+    for r in body:
+        year = opens.get(r.index, year)
+        if year is not None:
+            out[r.index] = year
+    return out
+
+
+def _on_row_year(
+    column: _Column, label: str, unit: str, year: int, years: frozenset[int]
+) -> Optional[tuple[Period, str]]:
+    """The period and kind of a cell under a column that names a span and
+    its day but no year, in a row that names the year (``_year_rows``).
+
+    The row's basis words decide the kind as a column's would: "As
+    Reported (GAAP)" is the period, "As Adjusted (non-GAAP)" and "Constant
+    Currency Impact" ``other``, "Percentage Change Y/Y" a change, whose
+    percent cells are the change over the year where the table prints the
+    year before.
+    """
+    period = column.period
+    if (
+        column.kind not in ("period", "other")
+        or period.months is None
+        or period.period_end is not None
+        or period.fiscal_label is not None
+        or not _MONTH_DAY.search(column.header)
+    ):
+        return None
+    end = read_period(f"{column.header} | {year}").period_end
+    if end is None:
+        return None
+    dated = Period(period_end=end, months=period.months)
+    kind = column_kind(f"{column.header} | {label}", dated)
+    if kind == "change" and unit == "percent" and year - 1 in years:
+        kind = "yoy"
+    return dated, kind
+
+
 def _row_currency(row: _Row) -> Optional[str]:
     for text in row.texts.values():
         code = currency_in(text)
@@ -2780,6 +3069,8 @@ def _row_cells(
     table_currency: Optional[str],
     exceptions: dict[str, Decimal],
     skip: set[tuple[int, int]],
+    row_year: Optional[int] = None,
+    years: frozenset[int] = frozenset(),
 ) -> list[TableCell]:
     out = []
     label = row.label
@@ -2850,6 +3141,10 @@ def _row_cells(
             unit = "currency"
         elif row_unit:
             unit = row_unit
+        elif row_year is not None and _PER_SHARE.search(column.header.split(" | ")[-1]):
+            # The measure is the column's where the rows name the years:
+            # "Three Months Ended June 30, | Diluted Earnings per Share".
+            unit = "per_share"
         elif column.percent and column.kind not in ("period", "forecast"):
             unit = "percent"
         elif _AS_PERCENTAGE.search(column.header):
@@ -2878,6 +3173,10 @@ def _row_cells(
             value = Decimal(0)
         if column.yoy_percent is not None and unit == "percent":
             period, kind = column.yoy_percent, "yoy"
+        if row_year is not None and (
+            on_year := _on_row_year(column, label, unit, row_year, years)
+        ):
+            period, kind = on_year
         if kind == "other" and not period.found and row_period is not None:
             # A transposed table: the periods are the rows ("Jun 30, 2009").
             period, kind = row_period, "period"

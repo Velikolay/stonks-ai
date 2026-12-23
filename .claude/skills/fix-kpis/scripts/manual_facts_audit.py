@@ -35,7 +35,13 @@ from filings.core import db
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.kpis import llm
-from filings.kpis.proposals import candidates, covered_kpis, in_years, reported_period
+from filings.kpis.proposals import (
+    annual_report,
+    candidates,
+    covered_kpis,
+    in_years,
+    reported_period,
+)
 from filings.kpis.segments import company_segments
 from filings.scripts.kpi_propose import (
     PROSE_TYPES,
@@ -84,7 +90,9 @@ def same_slot(target: dict, p) -> bool:
     tq = target["fiscal_quarter"]
     if target.get("period_months") == 6:
         return p.fiscal_half == tq // 2
-    return p.fiscal_quarter == tq
+    if target.get("period_months") == 9:
+        return p.months == 9 and p.fiscal_quarter == tq
+    return p.fiscal_quarter == tq and not p.months
 
 
 async def main() -> None:
@@ -155,11 +163,12 @@ async def main() -> None:
                 quarters=table_results(known),
                 forecasts=await table_forecasts(conn, cid),
                 series=await series_of(conn, cid),
-                segments=(await company_segments(conn, cid)).segments,
+                known_segments=await company_segments(conn, cid),
             )
         c = ctx[cid]
         doc = await conn.fetchrow(
-            "SELECT sha256, content_type, published_date, document_type FROM docs.source_documents "
+            "SELECT sha256, content_type, published_date, document_type, form_type "
+            "FROM docs.source_documents "
             "WHERE company_id=$1 AND url=$2",
             cid,
             url,
@@ -169,7 +178,8 @@ async def main() -> None:
         reported = reported_period(c["calendar"], published)
         specs_in = in_years(c["specs"], reported[0] if reported else published.year)
         covered = covered_kpis(c["calendar"], published, c["quarters"])
-        found_snips = llm.snippets(text, specs_in, covered, c["segments"])
+        segs = c["known_segments"].of_year(reported[0] if reported else published.year)
+        found_snips = llm.snippets(text, specs_in, covered, segs)
         in_text = {}
         for t in targets:
             in_text[id(t)] = overlaps(t["quote"], text)
@@ -191,7 +201,10 @@ async def main() -> None:
                 printed=c["known"].keys(),
                 forecast=c["forecasts"].get(url, frozenset()),
                 verify_ask=verify_ask,
-                segments=c["segments"],
+                segments=segs,
+                lines=c["known_segments"].lines,
+                segment_names=c["known_segments"].names,
+                annual=annual_report(doc["form_type"], doc["document_type"]),
             )
             total.update(tally)
         for t in targets:

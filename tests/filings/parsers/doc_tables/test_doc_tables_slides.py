@@ -71,9 +71,10 @@ def test_a_heading_run_into_a_row_heads_the_rows_and_a_page_number_ends_them():
 
 
 def test_columns_that_cannot_be_told_apart_are_not_read():
-    """A repeated period (TSMC's actual beside its guidance), an "Amount |
-    %" pair, and a row that leaves a column blank end the table before any
-    figure is misplaced."""
+    """A repeated period (TSMC's actual beside its guidance) and an "Amount
+    | %" pair with no total to check its shares by are not read, and a row
+    that leaves a column blank is skipped, never read short (parser 46: it
+    had ended the table)."""
     repeated = (
         "3Q26 3Q26 2Q26 3Q25 Guidance "
         "Net Revenue 1,494.24 1,270.38 989.92 +17.6% +50.9%"
@@ -92,18 +93,29 @@ def test_columns_that_cannot_be_told_apart_are_not_read():
         "Total revenues 21,301 25,500 25,182 "
         "Restructuring 622 55 Gross profit 3,696 4,578 4,997"
     )
-    assert {c.row_label for c in _cells(blank)} == {"Total revenues"}
+    assert {c.row_label for c in _cells(blank)} == {"Total revenues", "Gross profit"}
 
 
-def test_the_hidden_text_is_not_read_where_the_document_prints_its_tables():
-    """TSMC's releases print their tables and repeat them in a hidden layer."""
+def test_the_hidden_rows_the_document_prints_in_its_tables_are_not_read():
+    """TSMC's releases print their tables and repeat them in a hidden layer:
+    a hidden row whose figures, half of them or more, the document's own
+    tables print is left out. Tesla's Q4 2016 letter prints its key metrics
+    in the hidden layer alone, beside tables of other rows, and they are
+    read (parser 46: the layer had been left out whole)."""
     table = (
-        "<table><tr><td></td><td>Q3-2024</td></tr>"
-        "<tr><td>Total deliveries</td><td>462,890</td></tr></table>"
+        "<table><tr><td></td><td>Q1-2024</td><td>Q2-2024</td><td>Q3-2024</td></tr>"
+        "<tr><td>Total deliveries</td><td>386,810</td><td>443,956</td>"
+        "<td>462,890</td></tr></table>"
     )
     data = _deck(OPERATIONAL).replace(b"<body>", b"<body>" + table.encode())
     cells = document_cells(data, "html")
-    assert [(c.row_label, c.value) for c in cells] == [("Total deliveries", 462890)]
+    deliveries = [c for c in cells if c.row_label == "Total deliveries"]
+    assert [c.value for c in deliveries] == [386810, 443956, 462890]
+    assert {c.row_label for c in cells} == {
+        "Total deliveries",
+        "Model 3/Y production",
+        "Storage deployed (GWh)",
+    }
 
 
 def test_a_block_printed_twice_is_read_once():
@@ -500,3 +512,129 @@ def test_a_placed_piece_inside_another_or_under_hidden_text_is_read_once():
     )
     root = lxml_html.document_fromstring(doc)
     assert list(slides._placed_texts(root)) == [("2Q12 3Q12", [])]
+
+
+def test_a_row_left_short_is_skipped_where_whole_rows_follow():
+    """Tesla's Q3 2026 update prints its regulatory credits' share of the
+    margin for two quarters only; the non-GAAP margin after it prints every
+    quarter. A chart's series named by a quarter ("Q3" short of its last
+    year) ends the table as before, since its blank column is the latest."""
+    text = (
+        "Q3-2025 Q4-2025 Q1-2026 Q2-2026 Q3-2026 "
+        "Automotive gross margin (GAAP) 17.0% 20.4% 21.1% 16.9% 18.5% "
+        "Less: Total regulatory credit revenue recognized 0.6% 0.4% "
+        "Automotive gross margin excluding regulatory credit sales (non-GAAP) "
+        "15.4% 17.9% 19.2% 16.3% 18.1% 30"
+    )
+    margin = [
+        (c.fiscal_label, c.value)
+        for c in _cells(text)
+        if c.row_label.endswith("(non-GAAP)")
+    ]
+    assert margin[-1] == ("Q3 2026", Decimal("18.1")) and len(margin) == 5
+    assert not [c for c in _cells(text) if c.row_label.startswith("Less")]
+    chart = (
+        "2005 2006 2007 2008 2009 2010 Q1 685 629 949 919 183 742 "
+        "Q3 533 958 934 697 555 Q4 548 1053 955 494 581 2369 Total"
+    )
+    assert {c.row_label for c in _cells(chart)} == {"Q1"}
+
+
+def test_two_periods_are_read_where_each_rows_change_follows():
+    """TSMC's fourth-quarter decks print the year beside the year before and
+    the change. Two figures and a change fit any two columns, so each row's
+    change must follow from its figures, two rows at least, and a row whose
+    change cannot be told is left out (Mastercard's 2011 deck, whose text
+    sets "$" apart: "Net revenue $ 1,438 $ 1,299 10.7%"). A scale after the
+    header is the table's, not its first row's."""
+    text = (
+        "2025 Financial Highlights 2025 2024 YoY (In NT$ billions unless "
+        "otherwise noted) Net Revenue 3,809.05 2,894.31 +31.6% "
+        "Gross Margin 59.9% 56.1% +3.8ppts "
+        "EPS - Diluted (NT$) 66.25 45.25 46.4% "
+        "Cash Dividends 466.78 363.05 NM "
+        "Capital Expenditures 1,272.41 956.01 +13.1%"
+    )
+    cells = _cells(text)
+    assert sorted({c.row_label for c in cells}) == [
+        "EPS - Diluted (NT$)",
+        "Gross Margin",
+        "Net Revenue",
+    ]
+    revenue = [c for c in cells if c.row_label == "Net Revenue"]
+    assert [(c.fiscal_label, c.value, c.scale) for c in revenue[:2]] == [
+        ("FY 2025", Decimal("3809.05"), 1_000_000_000),
+        ("FY 2024", Decimal("2894.31"), 1_000_000_000),
+    ]
+    one_fits = "2025 2024 YoY Net Revenue 3,809.05 2,894.31 +31.6% Other 50 40 9%"
+    assert _cells(one_fits) == []
+    no_change = "Revenue (NT$B) 1Q16 2Q16 QoQ +0% Computer 150 0 Consumer 150 0"
+    assert _cells(no_change) == []
+
+
+def test_an_amount_and_its_share_are_read_for_the_amount():
+    """TSMC's balance sheet slide prints each quarter's amount beside its
+    share of total assets. A row is read where each share is its amount's
+    share of the total row's, within a unit of the share's last digit; the
+    decks from 2023 print the periods after the rows."""
+    rows = (
+        "Cash & Marketable Securities 1,589.19 31.6% 1,561.49 31.4% 1,282.06 32.1% "
+        "Accounts Receivable 148.05 2.9% 231.34 4.7% 213.43 5.3% "
+        "Inventories 216.07 4.3% 221.15 4.4% 200.12 9.0% "
+        "Total Assets 5,045.84 100.0% 4,964.78 100.0% 3,992.68 100.0% "
+        "Total Liabilities 1,952.95 38.7% 2,004.29 40.4% 1,671.21 41.9% "
+    )
+    before = (
+        "Selected Items from Balance Sheets 1Q23 4Q22 1Q22 (In NT$ billions) "
+        "Amount % Amount % Amount % " + rows + "Key Indices A/R Turnover Days 34 36 38"
+    )
+    after = (
+        "Selected Items from Balance Sheets (In NT$ billions) Amount % Amount % "
+        "Amount % " + rows + "Key Indices A/R Turnover Days Current Ratio (x) "
+        "* Total outstanding shares were 25,932 mn units at 3/31/23 96 "
+        "1Q23 4Q22 1Q22 34 36 38 2.3 2.2 2.1"
+    )
+    for text in (before, after):
+        cells = _cells(text)
+        cash = [c for c in cells if c.row_label == "Cash & Marketable Securities"]
+        assert [(c.fiscal_label, c.value, c.scale) for c in cash] == [
+            ("Q1 2023", Decimal("1589.19"), 1_000_000_000),
+            ("Q4 2022", Decimal("1561.49"), 1_000_000_000),
+            ("Q1 2022", Decimal("1282.06"), 1_000_000_000),
+        ]
+        # 200.12 of 3,992.68 is 5.0%, not 9.0%: the row is left out.
+        assert {c.row_label for c in cells} == {
+            "Cash & Marketable Securities",
+            "Accounts Receivable",
+            "Total Assets",
+            "Total Liabilities",
+        }
+    crossed = before.replace("2.9% 231.34 4.7%", "4.7% 231.34 2.9%").replace(
+        "38.7% 2,004.29", "40.4% 2,004.29"
+    )
+    assert {c.row_label for c in _cells(crossed)} == {
+        "Cash & Marketable Securities",
+        "Total Assets",
+    } or _cells(crossed) == []
+
+
+def test_a_header_of_days_takes_the_span_named_before_it():
+    """Tesla's Q4 2016 letter prints its key metrics in a hidden layer,
+    headed by days under "three months ended"."""
+    text = (
+        "three months ended change key automotive metrics dec 31, 2016 "
+        "sep 30, 2016 dec 31, 2015 qoq yoy "
+        "vehicle deliveries 22,252 24,821 17,478 -10% 27% "
+        "supercharger sites 790 715 582 10% 36%"
+    )
+    cells = [c for c in _cells(text) if c.column_kind == "period"]
+    sites = [
+        (c.period_end.isoformat(), c.period_months, c.value)
+        for c in cells
+        if c.row_label == "supercharger sites"
+    ]
+    assert sites == [
+        ("2016-12-31", 3, 790),
+        ("2016-09-30", 3, 715),
+        ("2015-12-31", 3, 582),
+    ]

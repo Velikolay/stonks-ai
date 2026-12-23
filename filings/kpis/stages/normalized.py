@@ -41,6 +41,7 @@ an empty workbook column.
 from __future__ import annotations
 
 import re
+from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from typing import Optional
 
@@ -878,16 +879,35 @@ def extracted_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         return pl.DataFrame()
     # Every row is read for the types: inferred from the first rows alone, a
     # value column of whole numbers rounds a later 2.35 percent to 2.
-    return pl.DataFrame(
-        out,
-        schema_overrides={"value": KPI_FACTS_NORMALIZED.schema["value"]},
-        infer_schema_length=None,
-    ).with_columns(
-        pl.lit(None, dtype=pl.Int32).alias("document_id"),
-        pl.lit(None, dtype=pl.Int64).alias("document_cell_id"),
-        pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
-        pl.lit(9, dtype=pl.Int32).alias("_doc_rank"),
-        pl.lit(1.0).alias("_scale"),
+    # A fact ranks by its document's type, so a release's print beats a
+    # transcript's of the same day: Meta's calls say "approximately 37,700
+    # employees" where the release prints the count (tsla C4). A source no
+    # stored document has ranks last.
+    types = (
+        data.table("source_documents")
+        .select(
+            pl.col("url").alias("source_url"),
+            pl.col("document_type")
+            .replace_strict(DOCUMENT_RANK, default=9, return_dtype=pl.Int32)
+            .alias("_doc_rank"),
+        )
+        .group_by("source_url")
+        .agg(pl.col("_doc_rank").min())
+    )
+    return (
+        pl.DataFrame(
+            out,
+            schema_overrides={"value": KPI_FACTS_NORMALIZED.schema["value"]},
+            infer_schema_length=None,
+        )
+        .join(types, on="source_url", how="left")
+        .with_columns(
+            pl.lit(None, dtype=pl.Int32).alias("document_id"),
+            pl.lit(None, dtype=pl.Int64).alias("document_cell_id"),
+            pl.lit(None, dtype=pl.Int32).alias("mapping_id"),
+            pl.col("_doc_rank").fill_null(9),
+            pl.lit(1.0).alias("_scale"),
+        )
     )
 
 
@@ -996,6 +1016,83 @@ def _from_statement() -> pl.Expr:
     )
 
 
+def _unit(value: object) -> Decimal:
+    """The place of a figure's last printed digit: 3.36 billion is in
+    tens of millions, 0 in ones."""
+    exponent = Decimal(str(value)).normalize().as_tuple().exponent
+    return Decimal(1).scaleb(exponent if isinstance(exponent, int) else 0)
+
+
+def _rounds_to(finer: object, coarser: object) -> bool:
+    """Whether ``coarser`` is ``finer`` rounded to the coarser's last digit.
+
+    A whole number's trailing zeros may be digits printed, not rounding:
+    "20%" is no rounding of 15%, nor "$3 billion" of $2.5 billion. So a
+    figure of 10 or more counts as rounded to its second significant digit
+    at the coarsest ("$2.6 trillion" of $2,601 billion), while a single
+    digit is rounded to itself ("9%" of 8.7%)."""
+    unit = _unit(coarser)
+    whole = Decimal(str(coarser))
+    if abs(whole) >= 10:
+        unit = min(unit, Decimal(1).scaleb(whole.adjusted() - 1))
+    if _unit(finer) >= unit:
+        return False
+    rounded = (Decimal(str(finer)) / unit).quantize(Decimal(1), ROUND_HALF_UP) * unit
+    return rounded == Decimal(str(coarser))
+
+
+def _finest_of_the_day(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
+    """``ranked`` with a slot's prose winner yielding to a finer print of it.
+
+    Two documents of one day state the same figure, and the release ranks
+    first (``DOCUMENT_RANK``). Where the winner's figure is another
+    same-day prose print rounded, that finer print leads: S&P Global's
+    release says "$2.6 trillion" of ETF assets where the slides of its
+    call print "$2,601 billion", and Alphabet's release "0%" for the tax
+    rate its call gives as 0.3%. A figure that is no rounding of the
+    winner's (Microsoft's call says revenue grew 15% where the release
+    prints 16% as reported) leaves the release first.
+    """
+    rows = ranked.with_row_index("_order")
+    prose = rows.filter(pl.col("source") == "extracted")
+    if prose.is_empty():
+        return ranked
+    winners = (
+        rows.group_by(slot, maintain_order=True)
+        .first()
+        .filter(pl.col("source") == "extracted")
+        .select(
+            *slot,
+            pl.col("_order").alias("_w_order"),
+            pl.col("published_date").alias("_w_date"),
+            pl.col("value").alias("_w_value"),
+        )
+    )
+    rivals = prose.join(winners, on=slot, how="inner", nulls_equal=True).filter(
+        (pl.col("_order") != pl.col("_w_order"))
+        & (pl.col("published_date") == pl.col("_w_date"))
+    )
+    lead: dict[int, tuple[Decimal, int]] = {}
+    for order, w_order, value, w_value in rivals.select(
+        "_order", "_w_order", "value", "_w_value"
+    ).iter_rows():
+        if value is None or w_value is None or not _rounds_to(value, w_value):
+            continue
+        key = (_unit(value), order)
+        if w_order not in lead or key < lead[w_order]:
+            lead[w_order] = key
+    if not lead:
+        return ranked
+    first = [order for _, order in lead.values()]
+    return (
+        rows.with_columns(
+            pl.when(pl.col("_order").is_in(first)).then(0).otherwise(1).alias("_lead")
+        )
+        .sort("_lead", maintain_order=True)
+        .drop("_order", "_lead")
+    )
+
+
 def run(data: CompanyData) -> pl.DataFrame:
     defs = definitions(data)
     parts = []
@@ -1098,7 +1195,8 @@ def run(data: CompanyData) -> pl.DataFrame:
             "_row",
             "_column",
         ]
-    ).with_columns(
+    )
+    ranked = _finest_of_the_day(ranked, slot).with_columns(
         (pl.int_range(pl.len()).over(slot) > 0).alias("is_duplicate"),
         abs_hash_expr(
             "kpi-fact",

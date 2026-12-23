@@ -325,6 +325,19 @@ def pdf_text(data: bytes) -> list[str]:
     return [_page_text(page) for page in reader.pages]
 
 
+def opening_text(data: bytes, content_type: str, chars: int = 1500) -> str:
+    """The start of a document: a PDF's first page, else its text's opening."""
+    if content_type == "pdf":
+        from pypdf import PdfReader
+
+        try:
+            pages = PdfReader(io.BytesIO(data)).pages
+            return _page_text(pages[0])[:chars] if len(pages) else ""
+        except Exception:  # noqa: BLE001 - an unreadable PDF states nothing
+            return ""
+    return document_text(data, content_type)[:chars]
+
+
 def document_text(data: bytes, content_type: str) -> str:
     if content_type == "pdf":
         return "\n\n".join(pdf_text(data))

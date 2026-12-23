@@ -1,5 +1,6 @@
 """The second question asked about a kept proposal, and how its answer is read."""
 
+from dataclasses import replace
 from decimal import Decimal
 
 from filings.kpis import clauses, llm, verify
@@ -295,6 +296,19 @@ def test_a_flow_must_cover_its_period_as_the_subject_says():
     # A balance at year end is the fourth quarter's and the year's alike.
     assert verify.objection(full, quarter, MEMBERS) is None
     assert verify.objection(full, quarter, MARGIN) is None
+
+
+def test_a_year_to_date_the_checks_placed_keeps_their_words_for_it():
+    # "through the third quarter" names a quarter and is the nine months the
+    # checks moved the figure onto.
+    nine = replace(_fact("q", "3.01", quarter=3), months=9)
+    said = _answer(
+        period="a quarter", subject="energy storage deployed through the third quarter"
+    )
+    assert verify.objection(said, nine, REVENUE) is None
+    assert verify.objection(
+        _answer(period="a quarter", subject="third quarter revenue"), nine, REVENUE
+    )
 
 
 def test_a_forecast_or_hypothetical_must_be_named():
@@ -901,3 +915,60 @@ def test_a_number_printed_twice_is_marked_nearest_the_kpi():
     capex = "Net sales (cc) Increase 3.5% to 4.5% Capital expenditures Approximately 3.5% of net sales"
     fact = _fact(capex, "3.5", "units")
     assert clauses._number_at(fact, CAPEX_PCT) == capex.rindex("3.5%")
+
+
+def test_a_new_product_is_no_addition():
+    """ "videos in our new Shorts player" names a product, not what was
+    added: the views are the period's level (issue 583)."""
+    views = llm.KpiSpec("shorts_daily_views", "Shorts Daily Views", "count", "stock")
+    fact = _fact("q", "3.5", "billions")
+    product = _answer(subject="daily views of videos in the new Shorts player")
+    assert verify.objection(product, fact, views) is None
+    added = _answer(subject="new daily views added in the quarter")
+    assert verify.objection(added, fact, views).startswith("a change")
+
+
+def test_what_a_figure_includes_is_no_part():
+    growth = llm.KpiSpec("revenue_growth", "Revenue Growth", "percent", "rate")
+    fact = _fact("q", "40", "units", kind="guidance")
+    whole = _answer(
+        "a part",
+        subject="increase in annual revenue guidance including ZenWare contribution",
+    )
+    assert verify.objection(whole, fact, growth) is None
+
+
+def test_revenue_income_and_sales_name_one_line():
+    """Costco describes the KPI as membership fee income and its MD&A says
+    membership fee revenue (issue 573)."""
+    growth = llm.KpiSpec(
+        "membership_fee_growth",
+        "Membership Fee Growth",
+        "percent",
+        "rate",
+        description="Growth in membership fee income",
+    )
+    fact = _fact("q", "14", "units")
+    revenue = _answer(
+        "a part", subject="year-over-year change in membership fee revenue"
+    )
+    assert verify.objection(revenue, fact, growth) is None
+    # The words still qualify another line: membership income is no revenue.
+    revenue = llm.KpiSpec("revenue", "Revenue", "usd", "flow", pattern="revenue")
+    assert verify._qualifier("membership fee income", revenue) == {"member", "fee"}
+
+
+def test_a_global_total_is_no_part():
+    """ "subscribers globally, including trials" is the whole (tsla C1)."""
+    subs = llm.KpiSpec(
+        "youtube_music_premium_subscribers",
+        "YouTube Music and Premium Subscribers",
+        "count",
+        "stock",
+    )
+    fact = _fact("q", "150", "millions")
+    whole = _answer(
+        "a part",
+        subject="YouTube Music and Premium subscribers globally, including trials",
+    )
+    assert verify.objection(whole, fact, subs) is None

@@ -178,6 +178,9 @@ def marked(
 
 
 def _period(proposal: llm.Proposal) -> str:
+    if proposal.months:
+        months = {9: "nine"}.get(proposal.months, str(proposal.months))
+        return f"the first {months} months of fiscal {proposal.fiscal_year}"
     if proposal.fiscal_half:
         half = "first" if proposal.fiscal_half == 1 else "second"
         return f"the {half} half of fiscal {proposal.fiscal_year}"
@@ -286,7 +289,7 @@ _WHOLE = clauses.stems(
     "latest january february march april may june july august september october "
     "november december gaap non adjusted reported basis stated printed result "
     "guidance forecast outlook expected expectation target range approximately "
-    "about around roughly continuing operation"
+    "about around roughly continuing operation total worldwide global globally"
 )
 #: What a per-share figure's subject names beside it: the line it divides.
 _PER_SHARE = clauses.stems("earning income loss share diluted basic attributable")
@@ -304,6 +307,10 @@ def _cut_mentions(spec: llm.KpiSpec, text: str) -> str:
     return text
 
 
+#: Words a filer uses alike for a line's amount.
+_TOP_LINE = frozenset({"revenue", "income", "sale"})
+
+
 def _qualifier(subject: str, spec: llm.KpiSpec) -> set[str]:
     """The subject's words that are neither the KPI's nor ones for its whole.
 
@@ -312,6 +319,10 @@ def _qualifier(subject: str, spec: llm.KpiSpec) -> set[str]:
     """
     text = _cut_mentions(spec, subject)
     known = _WHOLE | clauses.stems(f"{spec.label} {spec.description or ''}")
+    if known & _TOP_LINE:
+        # "membership fee revenue" for a KPI described as membership fee
+        # income: filers use the words for one line (Costco, issue 573).
+        known |= _TOP_LINE
     if spec.unit == "usd_per_share":
         known |= _PER_SHARE
     return clauses.stems(text) - known
@@ -355,7 +366,10 @@ def _region(subject: str, spec: llm.KpiSpec) -> Optional[str]:
 
 
 #: Words that make a stock's figure a flow: "new members added in 2024".
-_ADDED = re.compile(r"\badd(?:s|ed|ing|itions?)\b|\bnew\b", re.I)
+#: What was added during a period: "net additions", "new members". "new"
+#: before a name is a product, not an addition ("views in the new Shorts
+#: player").
+_ADDED = re.compile(r"(?i:\badd(?:s|ed|ing|itions?)\b)|\b[Nn]ew\b(?!\s+[A-Z])")
 
 
 #: Words a growth rate's subject uses for when and on which basis, and the
@@ -479,6 +493,11 @@ def _where_kpi_sits(spec: llm.KpiSpec, subject: str) -> str:
     if mentions and _SITS_IN.match(subject[mentions[0][1] :]):
         return subject[: mentions[0][1]]
     return subject
+
+
+#: What a figure includes beyond the KPI says nothing about a part of it:
+#: "annual revenue guidance including VMware contribution" is the whole.
+_INCLUDING = re.compile(r"\s*\b(?:including|inclusive of)\b.*$", re.I)
 
 
 #: Words that say a figure is part of a larger total, not which part.
@@ -637,7 +656,7 @@ def objection(
         return f"another measure: {why}"
     # The subject without the words that say where the KPI is booked, and,
     # for a growth rate, its timing and basis.
-    named = _where_kpi_sits(spec, subject)
+    named = _INCLUDING.sub("", _where_kpi_sits(spec, subject))
     if _is_change(spec):
         named = _as_growth(named)
     if (
@@ -716,7 +735,19 @@ def objection(
         # sentence, its section, or the heading and text the verifier read.
         return f"no non-GAAP basis stated: {why}"
     period = answer.get("period")
-    if (
+    if spec.aggregation == "flow" and proposal.kind == "actual" and proposal.months:
+        # A year to date the checks placed: only a quarter the description
+        # names, and no year to date, says otherwise.
+        # The checks' own words for the span count too: "through the third
+        # quarter" names a quarter and is the nine months.
+        if (
+            period == "a quarter"
+            and _PERIODS["a quarter"].search(subject)
+            and not _PERIODS["nine months"].search(subject)
+            and not clauses.names_nine_months(subject)
+        ):
+            return f"a quarter's figure: {why}"
+    elif (
         spec.aggregation == "flow"
         and proposal.kind == "actual"
         and not proposal.fiscal_half

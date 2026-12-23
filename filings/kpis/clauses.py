@@ -78,7 +78,7 @@ NEUTRAL = frozenset(
     ending
     quarter quarters half q1 q2 q3 q4 h1 h2 fy ytd the our its a an and
     full-time time headcount diluted basic per share all-time best highest
-    actual family
+    actual family factory
     results highlights summary
     year-to-date year-over-year y/y yoy q/q
     january february march april may june july august september october
@@ -608,7 +608,15 @@ def setting(full_text: str, quote: str, reach: int = 1500) -> Setting:
         if len(bullet) <= 400 or (opens_line and "\n" not in bullet):
             carry = bullet
     heading = ""
-    starts = marks[-8:] + ([len(window)] if first in _BULLETS else [])
+    # A sentence outside the bullets (no bullet of its own, none it carries
+    # on) is under no heading of theirs: Walmart's FY2020 Q3 release PDF
+    # runs its "About Walmart" paragraph on after the bullets of the page
+    # before, headed "U.S." (issue 527).
+    starts = (
+        []
+        if first not in _BULLETS and not carry
+        else marks[-8:] + ([len(window)] if first in _BULLETS else [])
+    )
     passed = False
     for b in reversed(starts):
         seg = window[:b].rstrip()
@@ -691,7 +699,14 @@ def line_title(full_text: str, pos: int) -> str:
     first = next((i for i, ch in enumerate(line) if ch in _BULLETS), -1)
     if first < 0:
         return ""
-    return _slide_title(line[:first]) if first > 0 else ""
+    if first <= 0:
+        return ""
+    # A PDF runs a slide's title on after the page before ("... six days in
+    # Q4 in FY25. 14 Walmart International net sales • Sales growth ..."):
+    # the title is what follows that page's last sentence and number.
+    lead = line[:first]
+    ended = list(re.finditer(r"[.!?)]\s+(?=(?:\d{1,3}\s+)?[A-Z])", lead))
+    return _slide_title(lead[ended[-1].end() :] if ended else lead)
 
 
 def closing_title(full_text: str, pos: int) -> str:
@@ -710,8 +725,22 @@ def closing_title(full_text: str, pos: int) -> str:
         return ""
     end = full_text.find("\n", pos)
     rest = full_text[pos : end if end >= 0 else len(full_text)]
+    # A slide whose last line is a figure closes on its title and page
+    # number: "... Inventory +2.9% Walmart U.S. 12" (Walmart's FY26 Q4
+    # deck, issue 600). The title may end on an initialism's stop.
+    footer = _FOOTER.search(rest)
+    if (
+        footer
+        and len(footer.group(1).split()) <= 6
+        and not re.search(r"\d|[!?:;]|\.\s+[a-z]", footer.group(1))
+    ):
+        return footer.group(1)
     closing = re.search(r"[.!?]\s+([^.!?\n•]+?)\s*$", rest)
     return _slide_title(closing.group(1)) if closing else ""
+
+
+#: A slide's title and page number after the page's last figure.
+_FOOTER = re.compile(r"(?:\d|%|\))\s+([A-Z][^\n•]{0,60}?)\s+\d{1,3}\s*$")
 
 
 #: Two of a table row's cells side by side: "$100.1 $95.2", "5.7% NP".
@@ -779,6 +808,11 @@ _RUN_IN_LABEL = re.compile(
     r"([A-Z][\w&’'.-]*(?:\s+(?:[A-Z&][\w&’'.-]*|and|of|the|\([A-Z]+\))){0,6}?)"
     r"(?:\s+(?:19|20)\d\d)?:\s+\S"
 )
+#: A run-in label that is an editor's aside, not what the paragraphs below
+#: are about: blog.google opens each CEO post on "Editor’s Note:".
+_EDITORIAL_LABEL = re.compile(
+    r"(?:editor[’']?s?\s+)?note|update|disclaimer|source|correction", re.I
+)
 #: How far back a paragraph's label is looked for: a few paragraphs.
 LABEL_REACH = 3000
 LABEL_LINES = 6
@@ -802,7 +836,8 @@ def _paragraph_label(full_text: str, pos: int) -> str:
     own = _RUN_IN_LABEL.match(full_text, start)
     if own:
         # Its own paragraph's label, whatever it names, ends an earlier one.
-        return own.group(1) if own.end(1) < pos else ""
+        editorial = _EDITORIAL_LABEL.fullmatch(own.group(1))
+        return own.group(1) if own.end(1) < pos and not editorial else ""
     lines = full_text[max(0, start - LABEL_REACH) : start].split("\n")[1:]
     for line in reversed([line for line in lines if line.strip()][-LABEL_LINES:]):
         if len(line) > PARAGRAPH_CHARS:
@@ -811,7 +846,7 @@ def _paragraph_label(full_text: str, pos: int) -> str:
             return ""
         match = _RUN_IN_LABEL.match(line)
         if match:
-            return match.group(1)
+            return "" if _EDITORIAL_LABEL.fullmatch(match.group(1)) else match.group(1)
     return ""
 
 
@@ -1325,6 +1360,35 @@ def earlier_issue(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
     return f'an earlier forecast: "{match.group().strip()}"' if match else None
 
 
+#: The figures a forecast is measured from, named before them: "guidance
+#: is based on the following FY24 figures: Net sales: $642.6 billion".
+_BASE_FIGURES = re.compile(
+    r"\bbased on (?:the )?(?:following )?(?:prior[- ]year |last year'?s? )?"
+    r"(?:(?:fy|fiscal(?: year)?)\s?'?\d{2,4} )?(?:figures|results|amounts)\b(?:[^.;]|\.(?=\d))*$",
+    re.I,
+)
+
+
+def guidance_base(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a forecast's figure is the earlier result it grows from, or None.
+
+    Walmart's guidance from fiscal 2025 states the year it is measured
+    from: "The Company's fiscal year guidance is based on the following
+    FY24 figures: Net sales: $642.6 billion, adjusted operating income:
+    $27.1 billion, and adjusted EPS: $2.22", fiscal 2024's results, which
+    the model filed as fiscal 2025's guidance.
+    """
+    if proposal.kind != "guidance":
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    match = _BASE_FIGURES.search(proposal.quote[:at])
+    return (
+        f'the base of the forecast: "{match.group()[:40].strip()}"' if match else None
+    )
+
+
 #: An organic or constant-currency basis: "11% F/X neutral", "organic
 #: revenue growth", "8% in constant currency", "constant-dollar".
 ORGANIC_BASIS = re.compile(
@@ -1335,7 +1399,15 @@ ORGANIC_BASIS = re.compile(
     r"foreign exchange (?:\(f/?x\) )?neutral|"
     r"adjust(?:ed|ing) for (?:currency|foreign exchange|f/?x)|"
     # A footnote mark can follow the word: "Excluding currency2, ...".
-    r"excluding(?:[^.;]|\.(?=\s?\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)",
+    r"excluding(?:[^.;]|\.(?=\s?\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)|"
+    # A named business left out, which a company's own pattern names
+    # ("up 11% year-over-year, excluding VMware", Broadcom's fiscal 2024):
+    # growth without an acquisition is organic (owner decision). A name in
+    # mixed case: an initialism ("excluding TAC", "excluding ZEV credits",
+    # "excluding SBC") names a cost or an item, not a business.
+    r"excluding (?:the results of )?(?:the )?"
+    r"(?-i:(?=[A-Za-z]*[a-z])[A-Z][A-Za-z]*[A-Z][A-Za-z]*\b|"
+    r"[A-Z][a-z]+ (?:[A-Z][a-z]+ )*(?:Group|Products|segment|business)\b)",
     re.I,
 )
 #: A change from the previous quarter, not from a year earlier.
@@ -1344,7 +1416,7 @@ _SEQUENTIAL = re.compile(
     r"(?:prior|previous|preceding|last) quarter\b|"
     # Guidance for the next quarter: "down 3 to 5 percent from the first
     # quarter".
-    r"(?:from|compared (?:to|with)|versus|vs\.?) the "
+    r"(?:from|over|compared (?:to|with)|versus|vs\.?) the "
     r"(?P<ordinal>first|second|third|fourth) quarter\b"
     # The quarter's year, when it names one: "73 percent from the first
     # quarter of 2003" is the same quarter a year back.
@@ -1996,6 +2068,10 @@ GAAP_TWINS = frozenset(
         "eps_diluted",
         "operating_expenses",
         "effective_tax_rate",
+        # Growth on the GAAP line: under Broadcom's "Non-GAAP Results From
+        # Continuing Operations" the net revenue adds back acquired deferred
+        # revenue, and so does its growth (issue 66).
+        "revenue_growth",
     }
 )
 
@@ -2124,18 +2200,31 @@ _PERCENT_OF = re.compile(
 #: and 24 weeks a half.
 _NINE_MONTHS = re.compile(
     r"\bnine[ -]months?\b|\b9[ -]months?\b|\bfirst three quarters\b|"
+    # "we have deployed 3.01 GWh ... through the third quarter" (Tesla).
+    r"\bthrough the (?:end of the )?third quarter\b|"
     r"\b(?:36|39|40|thirty-six|thirty-nine|forty)[ -]weeks?\b",
     re.I,
 )
+
+
+def names_nine_months(text: str) -> bool:
+    """Whether the text names the first nine months of a year, as
+    :func:`longer_span` reads them: "nine months", "through the third
+    quarter", "36 weeks"."""
+    return bool(_NINE_MONTHS.search(text))
+
+
 #: "Sales for the twenty-six week period" (Walmart's early releases).
 _SIX_MONTHS = re.compile(
     r"\bsix[ -]months?\b|\b6[ -]months?\b|\bfirst half\b|"
+    r"\bfirst two quarters\b|\bthrough the (?:end of the )?second quarter\b|"
     r"\b(?:24|26|twenty-four|twenty-six)[ -]weeks?\b",
     re.I,
 )
 #: Words that name a half year somewhere in a document.
 _A_HALF = re.compile(
     r"\bsix[ -]months?\b|\b6[ -]months?\b|\b(?:first|second|back|front) half\b|"
+    r"\bfirst two quarters\b|\bthrough the (?:end of the )?second quarter\b|"
     r"\bhalf[ -]year|\bH[12]\b|\b[12]H\b|\b(?:24|26)[ -]weeks?\b|"
     r"\b(?:january|jan\.?)\s*(?:to|through|-|–)\s*(?:june|jun\.?)\b|"
     r"\b(?:july|jul\.?)\s*(?:to|through|-|–)\s*(?:december|dec\.?)\b",
@@ -2216,13 +2305,33 @@ _SPAN_WORDS = {"6": "six", "9": "nine", "12": "twelve"}
 
 
 _YEAR_TO_DATE = re.compile(r"\byear[ -]to[ -]date\b|\bYTD\b", re.I)
-_A_QUARTER = re.compile(r"\bquarter\b|\bQ[1-4]\b|\bthree[ -]months?\b", re.I)
+#: A quarter and a longer span named together: "for the three and six
+#: months ended July 31", "three- and nine-month periods", "the three months
+#: and nine months".
+_PAIR_OF_SPANS = re.compile(
+    r"\b(?:three|3)(?:[ -]months?)?-?\s+(?:and|&)\s+(?:the\s+)?"
+    r"(?:six|nine|twelve|6|9|12)[ -]months?\b",
+    re.I,
+)
+#: A quarter named: "quarter", "Q3", "three months", or the three of a pair
+#: of spans.
+_A_QUARTER = re.compile(
+    r"\bquarter\b|\bQ[1-4]\b|\bthree[ -]months?\b|" + _PAIR_OF_SPANS.pattern,
+    re.I,
+)
+
+
+def names_quarter(text: str) -> bool:
+    """Whether the text names a quarter: "fourth quarter", "Q4", "three
+    months"."""
+    return bool(_A_QUARTER.search(text))
 
 
 def year_to_date(
     proposal: llm.Proposal, spec: llm.KpiSpec, after_mention: bool = False
 ) -> Optional[str]:
-    """Why a flow's figure covers more than its period, or None.
+    """Why a result covers more than its period, or None: a flow's, a
+    rate's or an average's, not a balance's.
 
     The last period the sentence names before the number decides: "Free cash
     flow for the nine months ended October 31 was $6.8 billion" is no
@@ -2234,46 +2343,193 @@ def year_to_date(
     the number count, which ties the period to that figure in a sentence
     that names several.
     """
-    if spec.aggregation != "flow" or proposal.kind != "actual":
+    span = longer_span(proposal, spec, after_mention)
+    if span is None:
+        return None
+    months, kind = span
+    if kind == "ytd":
+        return "a year-to-date figure"
+    return "a nine-month figure" if months == 9 else "a six-month figure"
+
+
+#: A heading that compares two spans of months, on a line of its own:
+#: "Six Months Ended December 31, 2019 Compared with Six Months Ended
+#: December 31, 2018".
+_SPAN_HEADING = re.compile(
+    r"^[ \t]*(?P<span>three|six|nine|twelve)\s+months\s+ended\b[^\n]{0,40}?"
+    r"(?:19|20)\d\d,?\s+(?:compared\s+(?:with|to)|vs\.?|versus)\s+[^\n]{0,60}$",
+    re.I | re.M,
+)
+#: A line in capitals, a section's heading ("SEGMENT RESULTS OF OPERATIONS"),
+#: which ends the heading above; "PART I", a page's running title, does not.
+_CAPS_LINE = re.compile(r"^[ \t]*[A-Z][A-Z&,'’ -]*[A-Z][ \t]*$", re.M)
+#: A sentence's own words for a period, which a heading does not override.
+_OWN_PERIOD = re.compile(
+    r"\b(?:19|20)\d\d\b|\bquarter|\b(?:three|six|nine|twelve|3|6|9|12)[ -]months?\b|"
+    r"\b(?:year|fiscal|annual|half)\b|\bQ[1-4]\b|\bperiods?\b",
+    re.I,
+)
+_SPAN_MONTHS = {"three": 3, "six": 6, "nine": 9, "twelve": 12}
+
+
+def heading_months(full_text: str, quote: str, reach: int = 30000) -> Optional[int]:
+    """The months of the span heading a sentence sits under, where the
+    sentence names no period of its own, or None.
+
+    Microsoft's 10-Q MD&A gives each segment twice, under "Three Months
+    Ended March 31, 2020 Compared with ..." and under "Nine Months Ended
+    ...": "Azure revenue grew 60%" under the second is the nine months'
+    (backlog 4.7, R12). A section heading in capitals ends it.
+    """
+    if not full_text or _OWN_PERIOD.search(quote):
+        return None
+    at = full_text.find(quote)
+    if at < 0:
+        return None
+    before = full_text[max(0, at - reach) : at]
+    headings = list(_SPAN_HEADING.finditer(before))
+    if not headings:
+        return None
+    last = headings[-1]
+    for line in _CAPS_LINE.finditer(before, last.end()):
+        if sum(len(word) >= 3 for word in re.findall(r"[A-Z]+", line.group())) >= 2:
+            return None
+    return _SPAN_MONTHS[last.group("span").lower()]
+
+
+def under_span_heading(
+    proposal: llm.Proposal, spec: llm.KpiSpec, full_text: str
+) -> Optional[str]:
+    """Why a quarter's result is a longer span's, by the heading it sits
+    under (:func:`heading_months`), or None."""
+    if spec.aggregation == "stock" or proposal.kind != "actual":
+        return None
+    if own_months(proposal) != 3:
+        return None
+    months = heading_months(full_text, proposal.quote)
+    if months not in (6, 9):
+        return None
+    return f"under a {'nine' if months == 9 else 'six'}-month heading"
+
+
+def own_months(proposal: llm.Proposal) -> int:
+    """The months the proposal's period spans: a quarter's 3, a half's 6, a
+    year's 12, or its year to date's."""
+    if proposal.months:
+        return proposal.months
+    if proposal.fiscal_half:
+        return 6
+    return 3 if proposal.fiscal_quarter else 12
+
+
+#: A date, whose day and year are no figures: "June 30, 2013".
+_A_DATE = re.compile(
+    r"\b(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s+\d{1,2},?\s+(?:19|20)\d\d\b|\b(?:fiscal(?:\s+year)?|of)\s+(?:19|20)\d\d\b",
+    re.I,
+)
+_SPAN_KIND = {3: "quarter", 6: "six", 9: "nine", 12: "twelve"}
+_PAIR_MONTHS = {"three": 3, "3": 3, "six": 6, "6": 6, "nine": 9, "9": 9}
+
+
+def _months_of_pair(quote: str, before: str, at: int, last: int) -> Optional[int]:
+    """The months a figure after a pair of spans stands for, or None.
+
+    "During the three and six months ended June 30, 2013, we delivered 5,168
+    and 10,069 Model S vehicles, respectively": the first figure after the
+    pair is the quarter's, the second the longer span's. Only where the pair
+    is the last span named before the figure.
+    """
+    pairs = list(_PAIR_OF_SPANS.finditer(before))
+    if not pairs or pairs[-1].end() < last:
+        return None
+    pair = pairs[-1]
+    dates = [m.span() for m in _A_DATE.finditer(quote)]
+    figures = [
+        start
+        for start, _, _, _ in number_spans(quote)
+        if pair.end() <= start < at
+        and not any(low <= start < high for low, high in dates)
+    ]
+    if not figures:
+        return 3
+    if len(figures) > 1:
+        return None
+    second = re.search(r"(?:and|&)\s+(?:the\s+)?(\w+)", pair.group(), re.I)
+    return _PAIR_MONTHS.get(second.group(1).lower()) if second else None
+
+
+def longer_span(
+    proposal: llm.Proposal, spec: llm.KpiSpec, after_mention: bool = False
+) -> Optional[tuple[int, str]]:
+    """(months, how the sentence names them) where a flow's result covers a
+    longer span than its period, or None.
+
+    The months are those of the year to date the sentence gives the figure
+    for, ending with the quarter it closes: 9 for "nine months", 6 for "six
+    months" or "first half", and for "year-to-date" three times the quarter
+    the proposal names (kind "ytd"). :func:`year_to_date` has the rules.
+    A rate's or an average's span is read the same way ("Adjusted operating
+    margin ... was 47% for the nine months ended September 30"); a balance
+    is the same at the end of either span.
+    """
+    if spec.aggregation == "stock" or proposal.kind != "actual":
         return None
     at = _number_at(proposal, spec)
     if at is None:
         return None
     quote = proposal.quote
+    own = own_months(proposal)
     stop = re.search(r",\s", quote[at:])
-    after = quote[at : at + stop.start()] if stop else quote[at:]
+    end = at + stop.start() if stop else len(quote)
+    after = quote[at:end]
+    # A pair of spans after the next figure gives each figure its own: in
+    # "$5.2 billion and $14.1 billion for the three and nine months", the
+    # nine months are the second figure's. "$2.2 billion versus $1.8 billion
+    # for the nine months" names one span for both.
+    pair = _PAIR_OF_SPANS.search(after)
+    later = [start for start, _, _, _ in number_spans(quote) if at < start < end]
+    if pair and later and later[0] < at + pair.start():
+        after = quote[at : later[0]]
     if not after_mention:
         # "totaled $1,643.5 million for the first nine months of 2007".
         if _NINE_MONTHS.search(after):
-            return "a nine-month figure"
-        if _SIX_MONTHS.search(after) and proposal.fiscal_half != 1:
-            return "a six-month figure"
+            return None if own == 9 else (9, "nine")
+        if _SIX_MONTHS.search(after) and own != 6:
+            return 6, "six"
     before = quote[:at]
     if after_mention:
         mentions = spec.spans(before)
         if not mentions:
             return None
         before = before[mentions[-1][1] :]
+    # The last span named wins, and of two ending together the longer:
+    # "through the third quarter" is nine months, not its quarter.
     named = [
-        (match.end(), kind)
-        for kind, pattern in (
-            ("nine", _NINE_MONTHS),
-            ("six", _SIX_MONTHS),
-            ("ytd", _YEAR_TO_DATE),
-            ("quarter", _A_QUARTER),
+        (match.end(), rank, kind)
+        for rank, (kind, pattern) in enumerate(
+            (
+                ("quarter", _A_QUARTER),
+                ("ytd", _YEAR_TO_DATE),
+                ("six", _SIX_MONTHS),
+                ("nine", _NINE_MONTHS),
+            )
         )
         for match in pattern.finditer(before)
     ]
     if not named:
         return None
-    _, kind = max(named)
-    quarter, half = proposal.fiscal_quarter, proposal.fiscal_half
-    if kind == "nine":
-        return "a nine-month figure"
-    if kind == "six" and half != 1:
-        return "a six-month figure"
-    if kind == "ytd" and quarter in (2, 3, 4):
-        return "a year-to-date figure"
+    pair_months = _months_of_pair(quote, before, at, max(named)[0])
+    if pair_months is not None:
+        return (pair_months, _SPAN_KIND[pair_months]) if pair_months > own else None
+    _, _, kind = max(named)
+    quarter = proposal.fiscal_quarter
+    if kind == "nine" and own != 9:
+        return 9, kind
+    if kind == "six" and own != 6:
+        return 6, kind
+    if kind == "ytd" and quarter in (2, 3, 4) and own == 3:
+        return 3 * quarter, kind
     return None
 
 
@@ -2284,6 +2540,12 @@ _LINKING = frozenset(
     with on a an the this last of globally worldwide year quarter versus vs
     more than increase decrease growth year-over-year sequentially
     """.split()
+)
+
+
+#: A count of how often: "200 million times per week", "times a week".
+_HOW_OFTEN = re.compile(
+    r"times\s+(?:per|a|each|every)\s+(?:day|week|month|year)\b", re.I
 )
 
 
@@ -2311,6 +2573,12 @@ def counts_something_else(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional
     if not words or words[0].lower().strip(".,") in _LINKING:
         return None
     printed = " ".join(words[:6])
+    if _HOW_OFTEN.match(" ".join(words[:3])) and spec.matches(proposal.quote[:at]):
+        # "serves customers and members more than 200 million times per
+        # week": a frequency counts the KPI named before it, here each
+        # customer visit (Walmart's weekly customers, a floor: owner
+        # decision on issue 526).
+        return None
     # Matched as the label's noun, quoted as printed.
     noun = " ".join(_SAME_NOUN.get(w.lower().strip(".,;:"), w) for w in words[:6])
     first = re.sub(r"[^a-z]", "", noun.split()[0].lower())
@@ -2462,8 +2730,8 @@ _A_YEAR = re.compile(
 
 
 #: Quarters of several years: "for the fourth quarters of fiscal years 2011
-#: and 2010".
-_QUARTERS_OF = re.compile(r"\bquarters of\b", re.I)
+#: and 2010", "for the quarters ended December 31, 2018 and 2019".
+_QUARTERS_OF = re.compile(r"\bquarters (?:of|ended)\b", re.I)
 
 
 #: A heading over a run of bullets that are the year's: "2011 Annual
@@ -2479,7 +2747,7 @@ def year_as_quarter(
     A sentence that names a year and no quarter states the year's figure,
     and so does a bullet under a heading that names the year and no quarter.
     """
-    if proposal.fiscal_quarter is None or proposal.kind != "actual":
+    if proposal.fiscal_quarter is None or proposal.kind != "actual" or proposal.months:
         return None
     if _A_QUARTER.search(proposal.quote) or _QUARTERS_OF.search(proposal.quote):
         return None
@@ -2517,6 +2785,7 @@ def column_span(
         or proposal.kind != "actual"
         or proposal.fiscal_quarter is None
         or proposal.fiscal_half is not None
+        or proposal.months
         or spec.aggregation == "stock"
     ):
         return None
@@ -2664,6 +2933,7 @@ def bare_row(quote: str) -> bool:
 
 
 _BENEFIT_BEFORE = re.compile(r"\bbenefit of\s*\(?$", re.I)
+_BENEFIT_AFTER = re.compile(r"[\d.]+\s?(?:%|percent)\s+(?:tax\s+)?benefit\b", re.I)
 
 
 def stated_as_benefit(proposal: llm.Proposal, spec: llm.KpiSpec) -> bool:
@@ -2672,7 +2942,144 @@ def stated_as_benefit(proposal: llm.Proposal, spec: llm.KpiSpec) -> bool:
     if not spec.kpi.endswith("effective_tax_rate"):
         return False
     at = _number_at(proposal, spec)
-    return at is not None and bool(_BENEFIT_BEFORE.search(proposal.quote[:at]))
+    if at is None:
+        return False
+    # "was a 4.8 percent benefit" (NVIDIA's Q4 FY2022, issue 371) states the
+    # sign after the figure.
+    return bool(_BENEFIT_BEFORE.search(proposal.quote[:at])) or bool(
+        _BENEFIT_AFTER.match(proposal.quote, at)
+    )
+
+
+#: A total since some earlier start, not the period's: "To date, we have
+#: repurchased", "an aggregate of 24.5 million shares", "since inception".
+_CUMULATIVE = re.compile(
+    r"(?<!year )(?<!year-)\bto[- ]date\b|\ban aggregate of\b|\bin (?:the )?aggregate\b|"
+    r"\bcumulative(?:ly)?\b|\bsince (?:inception|the (?:start|beginning|inception) of\b|"
+    r"(?:the program|we (?:began|started|became)|becoming)\b)",
+    re.I,
+)
+
+
+def cumulative_total(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a flow's figure is a total since some earlier start, or None.
+
+    NVIDIA's 10-Qs say "To date, we have repurchased 2.1 million shares for
+    a total cost of approximately $24.6 million" and "Through the end of
+    the third quarter of fiscal 2007, we have repurchased an aggregate of
+    24.5 million shares" (issue 383): the program's total, not the
+    quarter's repurchases.
+    """
+    if spec.aggregation != "flow" or proposal.kind != "actual":
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    # The figure's own clause, since the last "and" ("repurchasing an
+    # aggregate of 6.4 million shares and $106 million in capital
+    # expenditures" is capex of the quarter), or the sentence's opening
+    # phrase ("To date, we have repurchased").
+    clause = re.split(
+        r"\band\b", proposal.quote[_clause_start(proposal.quote, at) : at]
+    )[-1]
+    opening = re.match(r"[^,;]{0,80},", proposal.quote)
+    match = _CUMULATIVE.search(clause) or (
+        _CUMULATIVE.search(opening.group()) if opening and opening.end() <= at else None
+    )
+    return f'a cumulative total: "{match.group()}"' if match else None
+
+
+#: A count of what was added: "30 to 36 new warehouses", "additional".
+_ADDED_COUNT = re.compile(r"(?:net\s+)?(?:new|additional)\b", re.I)
+
+
+def counts_additions(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a balance's count counts what was added, or None.
+
+    "We plan to open 30 to 36 new warehouses in 2014" (Costco, issue 410)
+    is openings, not the warehouses in operation the KPI counts.
+    """
+    if spec.unit != "count" or spec.aggregation != "stock":
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    start, end = _trail(proposal.quote, at)
+    return (
+        f'counts additions: "{proposal.quote[start:end][:30].strip()}"'
+        if _ADDED_COUNT.match(proposal.quote, start)
+        else None
+    )
+
+
+#: A rate the year closed on: "exiting the year with 12% revenue growth",
+#: "exited 2025 at", "we exit the year growing".
+_EXIT = re.compile(
+    r"\bexit(?:s|ed|ing)?\s+(?:the\s+|fiscal\s+)?(?:year|(?:19|20)\d\d)\b", re.I
+)
+
+
+def exit_rate(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a year's result is the rate the year exited on, or None.
+
+    "Accelerated our growth, exiting the year with 12% revenue growth, up
+    from 6% in 2022" (Netflix's Q4 2023 letter) is the fourth quarter's
+    growth: 2023's was 7%. The figure's own clause must say so.
+    """
+    if proposal.kind != "actual" or proposal.fiscal_quarter is not None:
+        return None
+    if proposal.fiscal_half or proposal.months:
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    clause = _comma_clause(proposal.quote, at)
+    found = _EXIT.search(clause)
+    return f'the rate the year exited on: "{found.group()}"' if found else None
+
+
+#: An outlook a document recalls, in the past tense: "Our outlook for GAAP
+#: and non-GAAP tax rates ... were both between".
+_RECALLED_OUTLOOK = re.compile(
+    r"\b(?:our|the) (?:prior |previous |earlier )?(?:outlook|guidance|forecast)\b"
+    r"(?:[^.;]|\.(?=\d))*?\b(?:was|were)\b(?!\s+(?:raised|lowered|increased|"
+    r"decreased|reduced|updated|revised|narrowed|reaffirmed|maintained))",
+    re.I,
+)
+
+
+def recalled_outlook(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a forecast is one the document recalls, issued earlier, or None.
+
+    NVIDIA's Q2 FY2014 CFO commentary: "Our outlook for GAAP and non-GAAP
+    tax rates for the second quarter and annual fiscal 2014 were both
+    between 15 percent and 17 percent" (issue 370), the outlook of a
+    quarter earlier, recorded with that document.
+    """
+    if proposal.kind != "guidance":
+        return None
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    match = _RECALLED_OUTLOOK.search(
+        proposal.quote[_clause_start(proposal.quote, at) : at]
+    )
+    return f'an outlook recalled: "{match.group()[:40]}"' if match else None
+
+
+#: A range said in words around a figure: "the mid-70% range", "low-30s".
+_RANGE_WORD = re.compile(r"\b(?:low|mid|high|upper|lower)[- ]$", re.I)
+
+
+def range_in_words(proposal: llm.Proposal, spec: llm.KpiSpec) -> Optional[str]:
+    """Why a figure is a range said in words, not a value, or None:
+    "gross margins to be in the mid-70% range" (NVIDIA, issue 384) is no
+    70."""
+    at = _number_at(proposal, spec)
+    if at is None:
+        return None
+    match = _RANGE_WORD.search(proposal.quote[max(0, at - 8) : at])
+    return f'a range in words: "{match.group()}"' if match else None
 
 
 def problem(
@@ -2691,11 +3098,18 @@ def problem(
     document the sentence is from."""
     return (
         earlier_issue(proposal, spec)
+        or guidance_base(proposal, spec)
+        or recalled_outlook(proposal, spec)
+        or range_in_words(proposal, spec)
+        or cumulative_total(proposal, spec)
+        or counts_additions(proposal, spec)
+        or exit_rate(proposal, spec)
         or growth_basis(proposal, spec, where)
         or pro_forma_growth(proposal, spec)
         or not_a_period(proposal, spec)
-        or year_to_date(proposal, spec)
         or respective_span(proposal, spec)
+        or year_to_date(proposal, spec)
+        or under_span_heading(proposal, spec, full_text)
         or year_as_quarter(proposal, spec, where)
         or column_span(proposal, spec, where)
         or a_change(proposal, spec)

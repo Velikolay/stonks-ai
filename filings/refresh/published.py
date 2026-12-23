@@ -129,8 +129,10 @@ SEGMENT_MEMBERS = pl.Schema(
     {
         "axis": pl.String,
         "member": pl.String,
-        # The yearly rows of revenue on the member, and the last year of them.
+        # The yearly rows of revenue on the member, and the first and last
+        # year of them.
         "revenue_rows": pl.Int64,
+        "first_revenue_year": pl.Int64,
         "last_revenue_year": pl.Int64,
         # Operating income is reported on a member of this name, on any axis.
         "has_operating_income": pl.Boolean,
@@ -510,6 +512,7 @@ def segment_members(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFra
         cut.group_by("axis", "member")
         .agg(
             revenue.sum().alias("revenue_rows"),
+            pl.col("fiscal_year").filter(revenue).min().alias("first_revenue_year"),
             pl.col("fiscal_year").filter(revenue).max().alias("last_revenue_year"),
         )
         .with_columns(pl.col("member").is_in(earning).alias("has_operating_income"))

@@ -165,7 +165,8 @@ _CHANGE = re.compile(
     r"%\s*change|\bchange\b|\bchg\.?\b|\bgrowth\b|\by/y\b|\byoy\b|\bq/q\b|\bqoq\b"
     r"|\bvs\.?(?=\s|$)|\bversus\b|\bvariance\b|\bvar\.?(?=\s|$)|\bincrease\b"
     r"|\bdecrease\b|\bbps\b|\bbasis\s+points?\b|\bfavou?rable\b|\bunfavou?rable\b"
-    r"|\bdelta\b|\bsequential\b|\bover\s+prior\b|(?:^|\|)\s*%\s*(?:\||$)",
+    r"|\bdelta\b|\bsequential\b|\bover\s+prior\b|(?:^|\|)\s*%\s*(?:\||$)"
+    r"|\binc\.?\s*(?:/\s*)?\(\s*dec\b|\binc\.?\s*/\s*dec\b",
     re.I,
 )
 _OTHER = re.compile(

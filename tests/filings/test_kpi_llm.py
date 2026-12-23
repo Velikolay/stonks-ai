@@ -31,6 +31,9 @@ from filings.kpis.proposals import (
 )
 from filings.scripts.kpi_eval import (
     GOLDEN,
+)
+from filings.scripts.kpi_eval import PERIODS as GOLDEN_PERIODS
+from filings.scripts.kpi_eval import (
     _excluded,
     _read,
     compare,
@@ -245,6 +248,29 @@ def test_a_long_batch_with_no_fact_is_asked_again_in_halves():
     assert list(llm.propose(lambda p, s: {"facts": []}, *args[:4], short)) == []
 
 
+def test_an_answer_cut_off_twice_is_asked_again_in_halves():
+    # Issue 87: a long candidate list writes more facts than one answer may.
+    text = "\n".join(
+        f"Revenue for the {word} quarter was ${n}.0 billion."
+        for n, word in enumerate(("first", "second"), start=1)
+    )
+    calls = []
+
+    def runs_long(prompt, schema):
+        calls.append(prompt)
+        shown = prompt.split("Sentences:")[-1]
+        if "[2] candidates" in shown:
+            raise llm.ModelError("answer cut off at 4000 tokens")
+        number = 1 if 'sentence: "Revenue for the first' in shown else 2
+        return {"facts": [_fact(n=1, amount=[number], scale="billions")]}
+
+    stats = {}
+    args = ("Meta", [REVENUE], "Q4 2026", "2027-01-21", text)
+    found = list(llm.propose(runs_long, *args, stats))
+    assert [p.value for p in found] == [1, 2]
+    assert len(calls) == 4 and stats["failed"] == 0
+
+
 def test_the_verifier_has_its_own_model_and_settings_keyed_apart(tmp_path, monkeypatch):
     import hashlib
 
@@ -315,6 +341,17 @@ def test_number_words_ground_like_digits():
     quote = "the Gemini app has reached one billion users, the fastest-growing product"
     assert value_in_units(Decimal(10**9), "units", quote) == Decimal(10**9)
     assert value_in_units(Decimal(2), "billions", quote) is None
+    # Phrases of number words, as calls say them (issue 582).
+    for quote, value in [
+        ("serving over a quarter of a million paid trips each week", 250_000),
+        ("one hundred and fifty thousand paid trips each week", 150_000),
+        ("have over fifteen billion views each day globally", 15 * 10**9),
+        ("one and a half billion users", 15 * 10**8),
+        ("twenty-five million members", 25 * 10**6),
+        # Hundreds of every word before: 2,100 thousand, not 120.
+        ("twenty one hundred thousand riders", 2_100_000),
+    ]:
+        assert value_in_units(Decimal(value), "units", quote) == Decimal(value), quote
 
 
 CALENDAR = FiscalCalendar.of(
@@ -461,7 +498,8 @@ def test_the_golden_set_is_well_formed():
     urls = {d["source_url"] for d in documents}
     for fact in _read(GOLDEN / "facts.csv"):
         assert fact["source_url"] in urls
-        assert fact["period"] in llm.PERIODS and fact["kind"] in ("actual", "guidance")
+        assert fact["period"] in GOLDEN_PERIODS
+        assert fact["kind"] in ("actual", "guidance")
         assert fact["value"] or (fact["low"] and fact["high"])
     # A change is tuned on dev and judged on test, so both must exist.
     assert {d["split"] for d in documents} == {"dev", "test"}
@@ -2276,6 +2314,93 @@ def test_a_company_figure_the_part_check_finds_a_segments_is_that_segments():
     assert by_value[Decimal("1.0")].proposal.member == ""
 
 
+def test_a_company_figure_on_a_segment_the_model_filed_is_no_second_fact():
+    # An annual MD&A moves both onto the year: the company copy repeats the
+    # segment's own fact and stays dropped.
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = "Computing and Graphics segment revenue was $3.5 billion in 2026, up 20%."
+
+    def ask(prompt, schema):
+        return {
+            "facts": [
+                _fact(
+                    n=1,
+                    kpi="revenue",
+                    kind="actual",
+                    year=2026,
+                    period="Q4",
+                    amount=[3.5],
+                    segment=segment,
+                )
+                for segment in ("Computing and Graphics", "")
+            ]
+        }
+
+    found = candidates(
+        ask,
+        "Acme",
+        [REVENUE],
+        date(2027, 2, 10),
+        text,
+        calendar,
+        verify=False,
+        segments=[("Product", "Computing and Graphics")],
+        annual=True,
+    )
+    kept = [c for c in found if c.dropped is None]
+    assert [(c.proposal.member, c.proposal.fiscal_quarter) for c in kept] == [
+        ("Computing and Graphics", None)
+    ]
+
+
+def test_a_year_to_date_moved_onto_a_year_a_table_prints_is_the_tables():
+    spec = llm.KpiSpec(
+        "operating_cash_flow",
+        "Operating Cash Flow",
+        "usd",
+        "flow",
+        pattern=r"cash provided by operat",
+    )
+    calendar = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2002, 12, 31), 2002, 4),
+            FilingPeriod(2, "10-K", date(2003, 12, 31), 2003, 4),
+        ]
+    )
+    text = (
+        "Highlights include net cash provided by operating activities of $300 "
+        "million. Net cash provided by operating activities year-to-date was "
+        "$300 million."
+    )
+    fact = _fact(
+        n=1,
+        kpi="operating_cash_flow",
+        kind="actual",
+        year=2003,
+        period="Q4",
+        amount=[300],
+        scale="millions",
+    )
+
+    def run(printed):
+        (found,) = candidates(
+            lambda prompt, schema: {"facts": [fact]},
+            "Acme",
+            [spec],
+            date(2004, 2, 10),
+            text,
+            calendar,
+            verify=False,
+            printed=printed,
+        )
+        return found
+
+    assert run(frozenset()).dropped is None
+    assert run(frozenset({("operating_cash_flow", 2003, None)})).dropped == (
+        "a table prints this result"
+    )
+
+
 def test_a_segments_fact_is_scored_on_its_member():
     from filings.scripts.kpi_eval import _key, _same_slot, matches, scorable
 
@@ -2623,3 +2748,218 @@ def test_a_zero_percent_is_a_figure_and_a_bare_zero_is_not():
     )
     assert value_in_units(Decimal(0), "units", quote, percent=True) == Decimal(0)
     assert value_in_units(Decimal(0), "units", "We had 0 stores in 2019.") is None
+
+
+# Backlog 4.5 round 1 (December 2026): a flow's year to date is kept on it.
+
+
+def _year_to_date_run(text, published, year_end, *facts, kpi=None):
+    spec = kpi or llm.KpiSpec(
+        "operating_cash_flow",
+        "Operating Cash Flow",
+        "usd",
+        "flow",
+        pattern=r"cash provided by operat",
+    )
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", year_end, year_end.year, 4)])
+
+    def ask(prompt, schema):
+        return {"facts": list(facts)}
+
+    return candidates(ask, "Acme", [spec], published, text, calendar, verify=False)
+
+
+def test_a_flows_nine_months_are_kept_as_its_year_to_date():
+    from filings.scripts.kpi_eval import period_of
+
+    text = (
+        "Net cash provided by operating activities was $93 million in the first "
+        "nine months of 2003, compared to $61 million in the first nine months of 2002."
+    )
+    found = _year_to_date_run(
+        text,
+        date(2003, 11, 10),
+        date(2002, 12, 31),
+        _fact(
+            kpi="operating_cash_flow",
+            kind="actual",
+            year=2003,
+            period="Q3",
+            amount=[93],
+            scale="millions",
+        ),
+        _fact(
+            kpi="operating_cash_flow",
+            kind="actual",
+            year=2002,
+            period="Q3",
+            amount=[61],
+            scale="millions",
+        ),
+    )
+    assert [(c.dropped, period_of(c), c.value) for c in found] == [
+        (None, "9M", Decimal(93_000_000)),
+        (None, "9M", Decimal(61_000_000)),
+    ]
+
+
+def test_a_year_to_date_that_closes_another_quarter_stays_dropped():
+    # A first quarter's six months ended December 31 are no first half: the
+    # fiscal year ends in September.
+    text = (
+        "Net cash provided by operating activities was $1.2 billion for the six "
+        "months ended December 31, 2025."
+    )
+    (found,) = _year_to_date_run(
+        text,
+        date(2026, 1, 30),
+        date(2025, 9, 30),
+        _fact(
+            kpi="operating_cash_flow",
+            kind="actual",
+            year=2026,
+            period="Q1",
+            amount=[1.2],
+        ),
+    )
+    assert "six-month" in found.dropped
+
+
+def test_storage_deployed_through_the_second_quarter_is_the_first_half():
+    from filings.scripts.kpi_eval import period_of
+
+    storage = llm.KpiSpec(
+        "energy_storage_deployed",
+        "Energy Storage Deployed",
+        "gwh",
+        "flow",
+        pattern=r"deploy\w* [\d.,]+ ?[GM]Wh",
+    )
+    text = (
+        "In 2021, we have deployed 1.72 GWh of energy storage products and 177 "
+        "megawatts of solar energy systems through the second quarter."
+    )
+    (found,) = _year_to_date_run(
+        text,
+        date(2021, 7, 27),
+        date(2020, 12, 31),
+        # The model reads the G as billions.
+        _fact(
+            kpi="energy_storage_deployed",
+            kind="actual",
+            year=2021,
+            period="Q2",
+            amount=[1.72],
+            scale="billions",
+        ),
+        kpi=storage,
+    )
+    assert (found.dropped, period_of(found), found.value) == (
+        None,
+        "H1",
+        Decimal("1.72"),
+    )
+
+
+def test_an_annual_reports_fourth_quarter_is_its_year():
+    from filings.kpis.proposals import annual_report, on_year
+
+    growth = llm.Proposal(
+        "linkedin_sessions_growth",
+        "actual",
+        2019,
+        4,
+        None,
+        Decimal(27),
+        None,
+        None,
+        "units",
+        "LinkedIn revenue increased 28%, with record levels of engagement "
+        "highlighted by LinkedIn sessions growth of 27%.",
+    )
+    assert on_year(growth).fiscal_quarter is None
+    quarter = replace(growth, quote="Revenue for the fourth quarter grew 27%.")
+    assert on_year(quarter).fiscal_quarter == 4
+    assert annual_report("10-K", "mdna") and annual_report("20-F", "mdna")
+    assert not annual_report("10-Q", "mdna") and not annual_report("10-K", "release")
+
+
+def test_a_respectively_pair_of_days_dates_each_figure():
+    from filings.kpis.proposals import dated_by_pair
+
+    # Costco's 52- or 53-week year ends: May 11, 2008 is fiscal 2008 Q3.
+    calendar = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2007, 9, 2), 2007, 4),
+            FilingPeriod(2, "10-Q", date(2008, 5, 11), 2008, 3),
+            FilingPeriod(3, "10-K", date(2008, 8, 31), 2008, 4),
+        ]
+    )
+    spec = llm.KpiSpec(
+        "cash_and_marketable_securities",
+        "Cash and Marketable Securities",
+        "usd",
+        "stock",
+        pattern="short-term investments",
+    )
+    quote = (
+        "Our primary sources of liquidity are existing cash and cash equivalents and "
+        "short-term investments balances, which were $3.65 billion and $3.36 billion "
+        "at May 11, 2008 and September 2, 2007, respectively."
+    )
+
+    def balance(value):
+        return llm.Proposal(
+            spec.kpi,
+            "actual",
+            2008,
+            3,
+            None,
+            Decimal(value),
+            None,
+            None,
+            "billions",
+            quote,
+        )
+
+    assert dated_by_pair(calendar, balance("3.65"), spec) is None
+    assert "fiscal 2007 Q4" in dated_by_pair(calendar, balance("3.36"), spec)
+
+
+def test_a_bare_dollar_amount_takes_its_sections_scale():
+    from filings.kpis.proposals import _in_document_scale
+
+    spec = llm.KpiSpec(
+        "cash_and_marketable_securities",
+        "Cash and Marketable Securities",
+        "usd",
+        "stock",
+        pattern="short-term investments",
+    )
+    quote = (
+        "Future expenditures will be financed with cash and cash equivalents and "
+        "short-term investments (totaling $2,287,646 as of February 15, 2004)."
+    )
+    text = "Item 2\n(dollars in thousands, except per share data)\nResults.\n" + quote
+
+    def balance(value, scale):
+        return llm.Proposal(
+            spec.kpi, "actual", 2004, 2, None, Decimal(value), None, None, scale, quote
+        )
+
+    assert _in_document_scale(balance("2287646", "units"), spec, text).scale == (
+        "thousands"
+    )
+    # A scale the model named, or a section with no scale line, stays.
+    assert _in_document_scale(balance("2287646", "thousands"), spec, text) is None
+    assert _in_document_scale(balance("2287646", "units"), spec, quote) is None
+    # An amount printed with its own scale is read at it.
+    scaled = quote.replace("$2,287,646", "$2.3 billion")
+    assert (
+        _in_document_scale(
+            replace(balance("2.3", "units"), quote=scaled),
+            spec,
+            text.replace(quote, scaled),
+        )
+        is None
+    )

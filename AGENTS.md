@@ -1832,6 +1832,30 @@ the MD&A section of each 10-Q, 10-K and 20-F the XBRL ingest attached to the
 company ([mdna.py](filings/documents/mdna.py)): Item 2, Item 7 or a 20-F's
 Item 5 (Operating and Financial Review) up to the next item, the heading
 followed by the longest section, so the table of contents is skipped.
+An item number set in a table cell of its own, before the cell whose
+paragraph holds the title ("ITEM 2." | "MANAGEMENT'S DISCUSSION AND
+ANALYSIS ..."), makes the row the item's heading (`_row_item` in
+[mdna.py](filings/documents/mdna.py), `SECTION_VERSION` 3, issue 633), and
+"Qualitative and Quantitative Disclosures" ends a 10-Q's or 10-K's MD&A as
+the usual order does: Palantir's Q3 2020 10-Q to Q2 2021 10-Q and its
+FY2020 10-K print their headings so, only the table of contents named
+their items, and the Q3 2020 section stored was the contents' entry while
+the FY2020 10-K and the Q1 2021 10-Q stored none. Measured on the 1,614
+primary documents of every stored MD&A and headcount section and of the
+31 filings with none: 1,597 MD&A sections and 453 headcount sections came
+out byte for byte as before; seven filings gained a section (Palantir's
+FY2020 10-K, 575 cells, and Q1 2021 10-Q, 161; Moody's Q1 2019 10-Q, 453,
+and a 2001 10-Q before its XBRL) or had their contents' entry replaced
+(Palantir's Q3 2020, 310 cells; Netflix's Q2 2002, 228; Moody's Q3 2018,
+637); four now stop before Item 3 rather than run into it (Netflix's Q3
+2002, Visa's fiscal 2026 second and third quarters, Palantir's Q2 2021),
+and TSMC's 20-Fs open on "ITEM 5." and stop before "ITEM 6.", with the
+same cells. A stored section of 3,000 characters or fewer
+(`is_stub`: a contents' entry, or a reference to Exhibit 13) that no prose
+fact quotes is read again on the next `make documents-ingest SOURCES=mdna`
+and replaced, cells and all, where the rule now finds a section; where it
+does not, the filing is remembered per `SECTION_VERSION` and not
+downloaded again (Mastercard's Q1 2012 10-Q heads its MD&A "Item 7.").
 ASML's integrated annual reports from about 2020 print no Item 5 heading
 and yield nothing. A 10-K whose Item 7 only refers to the annual report
 ("incorporated herein by reference to ... Exhibit 13") is read from that
@@ -1839,9 +1863,8 @@ exhibit instead, its MD&A up to the consolidated statements
 (`by_reference` and `annual_report_url` in
 [mdna.py](filings/documents/mdna.py)): Walmart's 10-Ks to fiscal 2017 and
 S&P Global's to 2010, whose stubs held no figure, now give Walmart's store
-counts by segment for every fiscal year end from 2009. A stub stored
-before is replaced on the next `make documents-ingest SOURCES=mdna` when
-nothing was read from it. A 10-Q or 10-K filed before the company's first
+counts by segment for every fiscal year end from 2009; a reference stored
+before is replaced as a stub (above). A 10-Q or 10-K filed before the company's first
 XBRL filing has no `filings` row, and is stored too, placed in the fiscal
 quarter its report date falls in by the company's fiscal calendar, a 10-K
 only on a year end and a 10-Q only off one (`_before_xbrl` in
@@ -1953,7 +1976,7 @@ is a URL per fiscal quarter (Microsoft's investor metrics and call
 transcript pages, from FY2023 and FY2022); `page` is one fixed document.
 A report is dated by the first EDGAR earnings release within 100 days
 after its fiscal quarter's end, not by the feed: Q4 Inc dated Visa's
-fiscal 2008-2009 reports one release late. A document of an annual report
+fiscal 2008-2009 reports one release late. A report whose headline names another quarter than the feed's ("Reports Results for Third Quarter 2013", "Third Quarter 2012 Earnings Call", a date beside it left out) takes the headline's, stored or new (`stated_period` in [ir.py](filings/documents/ir.py)): Moody's feed swapped its third-quarter 2012 and 2013 release and deck, and 2013's guidance read as issued in 2012 (issue 772). A period named elsewhere in the opening is as often a comparative or a trend table's first column, so only the headline counts; of 2,386 stored IR documents, those four moved. A document of an annual report
 whose title opens on the year before the report's is that year's, dated by
 that year's fourth-quarter release, else its year end (`year_of_title` in
 [ir.py](filings/documents/ir.py)): Amazon's feed files each letter under
@@ -2023,7 +2046,15 @@ names TTM reads it (`matching_mappings` in
 [normalized.py](filings/kpis/stages/normalized.py)), as Amazon's `_ttm`
 keys do, and Tesla's TTM rows no longer print as its quarterly net
 income. A flow's missing quarter is its year to date less the quarters before;
-a rate or average is never derived. Dividends declared per share are a flow
+a rate or average is never derived. A quarter missing before or between
+printed ones is a later half year or nine months less the other quarters
+it covers, where each of those and the year to date are printed as filed
+(`_inner_quarters` in [periods.py](filings/kpis/stages/periods.py)):
+Netflix's 2002 second quarter is the nine months less the first and
+third, and Walmart's segments' first-quarter adjusted operating income
+the half year less the second quarter. The year less three quarters is
+not read, since its fourth quarter is often calculated or a reprint (S&P
+Global's 2012 segments); 152 quarters at 20 companies gained so. Dividends declared per share are a flow
 (`dividends_per_share`, global): Apple's fourth quarters from fiscal 2019
 are the 10-K's year less the third 10-Q's nine months, Mastercard's
 2010-2018 quarters its years to date less the quarters before, Walmart's
@@ -2050,12 +2081,13 @@ So is a dated span set against the year before ("3 Months Ended September 30,
 2014 vs. 2013", `yoy_period` in [headers.py](filings/parsers/doc_tables/headers.py),
 parser 41): Visa's MD&A volume growth tables by region and product. A
 change column that names its two years ("% Change | ’25 vs ’24", "2021 vs
-2020 % Change"), or one year beside the change words ("Percent Increase
+2020 % Change", "2023 to 2024 % Change", parser 48), or one year beside the change words ("Percent Increase
 (Decrease) | 2013"), is the change to the column of the later year,
 nearest before it first, where the table prints the year before on the
 same span (`_change_to_year`, parser 45): S&P Global's 10-K MD&A segment
 tables, SoFi's 10-Qs and Mastercard's 10-Ks, about 14,000 cells at 12
-companies. One between a year and the year before ("2014 | Change | 2013 |
+companies; "to" between the years dates Uber's 10-K MD&A changes from
+FY2019 and Meta's FY2012 10-K, 162 and 22 cells. One between a year and the year before ("2014 | Change | 2013 |
 Change | 2012", Apple's 10-Ks) is the change to the year on its left
 (`_between_years`). Both date only a column's percent cells, so a dollar
 change under the same header stays a change, and a change in dollars or
@@ -2080,11 +2112,24 @@ its revenue growth from FY2013, Apple's 10-Q net sales change from fiscal
 group is one group (S&P Global's first quarters: "2026", "2025", "%
 Change"); a header the filer misaligned ("2009 | Three Months | 2008")
 stays a change, and so does a 10-K's change between three years, after
-them too. "% Increase (Decrease)" is a plain change; its parenthetical is
+them too. Two changes headed alike under one pair of years are each
+year's own ("2009 | Percent of Total | Percent Change | 2008 | ... |
+Percent Change", Walmart's 10-Q segment tables), so only the one after
+the later year is dated: 32 cells of two Walmart 10-Qs had dated 2008's
+change to 2009 (parser 48). "% Increase (Decrease)" is a plain change; its parenthetical is
 no basis, and so are "Growth" and "% Change Favorable (Unfavorable)", also
 where the sign's parenthetical sits on a header row of its own (parser
 41): Moody's MD&A segment tables and its releases' revenue tables, whose
-segment and line growth had read as changes with no period. A change that
+segment and line growth had read as changes with no period. So are
+"Inc./(Dec.)" and "Percentage" over "Inc./ (Dec.)", and "Percent" or "%"
+over "Change" on the row below (parser 48): Microsoft's fiscal 2004 10-Qs
+and 10-K, whose 168 segment and expense changes had no period, and
+Walmart's 10-Q net sales tables of fiscal 2008 to 2010 (70 cells) and
+Moody's staffing table (6). A plain change right after each later year,
+where the column before that year is the year before, on the same span,
+and every change of the table sits so ("(In millions) | 2003 | 2004 |
+Percent Change | 2005 | Percent Change", Microsoft's fiscal 2005 10-K
+MD&A), is the change to that year (`_after_years`, parser 48; 45 cells). A change that
 names the year it is from ("% Change in NT$ from 2023", TSMC's 20-F MD&A
 from 2015) is the change to the year after it, where the nearest period
 column before it is that year (`_year_before`, parser 41): TSMC's yearly
@@ -2098,7 +2143,12 @@ never beside bare years, which a quarter's table prints too
 fiscal year and no quarter or shorter span (`_title_fiscal_year`, parser
 45): Broadcom's "Fiscal Year 2020 Financial Highlights" over "GAAP | 2020 |
 2019 | Change" and "Fiscal Year 2016 Financial Results" over "2016 | 2015
-| Change Y/Y". A column repeating the label of the one after it is that
+| Change Y/Y". A title "2005 results" or "2005 consolidated results"
+names the year too, and a "YoY" change beside two fiscal years under
+such a title or a "Fiscal Year" one is the later year's (parser 48):
+TSMC's "TSMC’s 2005 results" to 2007, "2005 | 2004 | YoY Inc. (Dec.)%",
+whose revenue growth had no period (15 cells), and Microsoft's fiscal
+2026 results (2). A column repeating the label of the one after it is that
 period's second measure and is passed over ("Q2 20 | Q2 20 | Q2 19 | Q2
 19 | Change", Broadcom's segment amounts and shares of revenue). Both
 date only the change's percent cells, so "+$236" stays a change. A change column under no header group of its
@@ -2107,7 +2157,11 @@ change columns between, is the change to the later one, its basis in
 parentheses its own (`_dated_pair_before`): Uber's segment revenue tables
 print "% Change" and "% Change (Constant Currency)" after "Three Months
 Ended September 30, | 2025 | 2026", and S&P Global's releases to 2007
-"% Change" after "Three Months | 2007 | 2006". A growth column after a
+"% Change" after "Three Months | 2007 | 2006". A footnote mark inside the
+basis is no part of it (`_without_marks`, parser 48): Uber's releases and
+10-Ks from 2019 head the column "% Change (Constant Currency ⁽¹⁾)", and
+its 162 cells, the only constant-currency growth Uber prints by segment
+and for the year, had stayed changes with no period. A growth column after a
 measure, under the same dated header group ("Three Months Ended September
 30, 2026 | GDV (Bil.) | Growth (USD) | Growth (Local) | Purchase Volume
 (Bil.) | Growth (Local)"), with only other growth columns between, is the
@@ -2134,6 +2188,46 @@ A span printed over two lines ("Three Months Ended" over "April 30,") is
 one span line, and it heads a plain change column beside the years too:
 Walmart's first-quarter fiscal 2026 release prints its years beside the
 scale line, "(Amounts in millions ...) | 2025 | 2024 | Percent Change".
+A span line over a header that prints more than bare years heads every
+column of it too, where no column names a span, a day or a quarter of its
+own (`_under_span_line` in [cells.py](filings/parsers/doc_tables/cells.py),
+parser 47): Meta's 10-Q MD&A tables print "Three Months Ended March 31,"
+over "2026 | (in millions, except percentages)", and Microsoft's fiscal
+2026 releases over "2026 | As Reported (GAAP)", whose years had read as
+fiscal years; Microsoft's products under "Three Months Ended June 30,
+2018" had no period. A line that names its years over columns that print
+theirs gives its span and day alone, and over columns that print none
+heads them where it names one year. A column under it that prints more
+than its year and the scale (a member, a measure, a basis: "ASML excl.
+Cymer", "Effects Cymer acquisition: ...", "As Reported (GAAP)") is the
+kind `other`, as a member column beside its span and year is (issue 342).
+A table that sets a period against the year before row by row, the
+measures in the columns under a span and its day with no year ("Three
+Months Ended December 31, | Revenue") and the years in the rows ("2023 As
+Reported (GAAP)", "2024 As Reported (GAAP)", then "Percentage Change Y/Y
+(GAAP)", "Constant Currency Impact"), is dated by its rows (`_year_rows`,
+`_on_row_year`): a row that opens on a year is that year's, a row that
+opens on none the year of the row above that does, and the row's basis
+words give the kind as a column's would ("As Adjusted (non-GAAP)" and an
+impact `other`), a change row's percent cells `yoy` to the later year and
+a column naming per share its unit. Only where the rows name exactly two
+years, a year apart, and a change row follows a row of each: Tesla's
+"2018 Notes | 2019 Notes | 2021 Notes" and S&P Global's amortization by
+year to come stay undated. Microsoft's releases are the only stored
+documents that print that shape (its constant currency reconciliations
+from fiscal 2015 and the GAAP to non-GAAP highlights from 2012): of the
+reconciliations' 3,976 cells 3,431 had no period and 349 have none now,
+the change and impact columns of the tables that put the measures in the
+rows (fiscal 2015, 2026), whose headers name no year (issue 663). Measured
+on every stored document: Microsoft 4,327 cells newly placed and 128
+moved; Meta's Q1 10-Q MD&A 138 cells and Visa's 46 moved from the fiscal
+year to the quarter; Moody's 426, S&P Global's 107, Walmart's 51 and
+TSMC's 47 to the quarter or the nine months as `other`; Mastercard's 189,
+Moody's 249, S&P Global's 88 and ASML's 80 newly dated, as `other` where
+the column names a member. None was a print the KPI tables kept, and no
+mapping reads an adjustment column as the line. Cells extracted before
+parser 47 read none of this: run `make documents-extract` before the
+refresh.
 A whole span line in a header row's label cell, beside bare years, heads
 those years (`_spans_from_labels` in
 [cells.py](filings/parsers/doc_tables/cells.py), parser 28): Microsoft's
@@ -2376,6 +2470,17 @@ more: Amazon's Q1 releases from 2021 print two spacer cells fewer in the
 span row of their cash flow statement, so "Twelve Months Ended March 31,"
 sat over the first trailing year alone and the second read as fiscal
 2021 (with Uber's, Visa's and Walmart's tables, about 1,300 cells). A
+header row whose cells span rows and that ends short of the figures by
+the same count of columns all along is placed again that many columns
+right, where then fewer columns of figures lack a header, no header sits
+over no figure and a header over several figures of a row still heads
+them all (`_with_short_headers_padded` in
+[html.py](filings/parsers/doc_tables/html.py), parser 48): Uber's 10-K
+MD&A tables of FY2019 to FY2025 print "Year Ended December 31," and the
+change headers six cells short, so "2019 to 2020 % Change" sat over
+2020's figures and the last change had no header; in six of its 10-Ks,
+113 amounts moved back under their years and 63 cells to their own
+columns, and no other company's table moved. A
 bold table of one column of heading lines and no figure (TSMC's statements
 print their name, period and scale in a box above the table) reads as
 those lines printed above the next table (`_box_lines`); a box of plain
@@ -2498,11 +2603,31 @@ headers and then every row's label and figures ("Q3-2023 Q4-2023 Q1-2024
 Q2-2024 Q3-2024 YoY Model 3/Y production 416,800 476,777 ..."), and
 [slides.py](filings/parsers/doc_tables/slides.py) reads it back into
 tables where nothing else can say which figure is whose: a header of three
-or more distinct periods in order, the change columns it names ("QoQ",
-"YoY"), and rows of one figure per period and at most one per change
-column. A row that prints more or fewer figures ends the table, since a
-blank cell, a guidance column or an "Amount | %" pair cannot be told apart
-in the text: ASML's "2025 2026 2025 2026" repeats a period and is left to
+or more distinct periods in order, quarters, years or days ("dec 31, 2016
+sep 30, 2016 dec 31, 2015", which take the span the text names before them,
+"three months ended"), the change columns it names ("QoQ", "YoY"), and rows
+of one figure per period and at most one per change column. Two periods
+are a header where a change column follows them and each row's change
+follows from its two figures within rounding, two rows at least
+(`_with_changes_that_follow`); a row whose change cannot be told is left
+out, since two figures fit any two columns: TSMC's fourth-quarter decks'
+"Financial Highlights" (2011-2014, 2016, 2018, 2025), where Mastercard's
+2011 deck, whose text sets "$" apart, keeps only its rows that check. A
+scale in parentheses right after the header ("(In NT$ billions unless
+otherwise noted)") is the table's, not its first row's label. A row that
+prints more figures ends the table; one that prints fewer, inside a table
+and before a whole row, is skipped, since its blank cell cannot be placed
+(Tesla's Q3 2026 "Less: Total regulatory credit revenue recognized 0.6%
+0.4%" had ended its reconciliation before the 18.1% non-GAAP automotive
+margin), unless its label is a period, a chart's series whose blank
+columns are its latest (ASML's "Q3" under 2005-2010). An "Amount | %" pair
+per period (TSMC's "Selected Items from Balance Sheets") is read for its
+amounts where one row is the total, every share 100%, and each row's
+shares are its amounts' share of the total's within a unit of the share's
+last digit, two rows besides the total at least (`_pair_tables`); its
+periods are the run right before the pairs or, where the text printed none
+there (TSMC's decks of 2009-2011 and 2023-2025), the first run of as many
+after the rows. ASML's "2025 2026 2025 2026" repeats a period and is left to
 the model, as are charts whose figures come before their periods; so is
 the tail of such a run ("3Q26 2Q26 3Q25"), which would put three figures
 under the wrong columns. TSMC's summary slide prints its headers out of
@@ -2541,9 +2666,12 @@ reconciliations had given each quarter the figure before it. A lone short
 figure after a row is the slide's page number only after a figure that
 cannot be its start: ASML's 2009 text sets "555" apart as "55 5", and that
 row is not read. A decline in parentheses with its unit ("(4) bps",
-"(5.5)ppts", "$(0.07)") is a figure. The hidden text is
-read only where the document's own tables give no figures (TSMC's releases
-repeat theirs in it), and a block printed twice once (parser 36); white
+"(5.5)ppts", "$(0.07)") is a figure. A hidden row is left out where the
+document's own tables print half of its figures or more (TSMC's releases
+repeat their tables in it), and the rest is read (parser 46: before, any
+figure in the HTML's tables kept the whole layer out, and Tesla's Q4 2016
+letter, whose key metrics table is hidden text alone, gave none), and a
+block printed twice once (parser 36); white
 type is the text's own colour, not a white background (TSMC's 20-F), or a
 `<font color="#FFFFFF">` per line (TSMC's decks before 2019, ASML's 2012-2015
 releases, whose HTML held no table and gave no cell); such lines one after
@@ -2567,7 +2695,19 @@ releases and decks (its free cash flow for 2013 and Q1 2014), and 55 in
 five Tesla letters. TSMC's pies print their figures in the image alone in
 3Q20, 4Q20, 2Q22-4Q22, 3Q23 and from 3Q25. Cells extracted before parser
 44 read these tables otherwise: run `make documents-extract` before the
-refresh.
+refresh. Parser 46, on the 1,119 HTML documents with a hidden layer, adds
+1,491 cells in 42 of TSMC's (1,254 from the balance sheet slides, 41
+documents, so cash and marketable securities has 76 quarters where it had
+22, to Q2 2010; 201 from six highlights slides; 36 rows of three 2008-2010
+management reports the HTML does not print), 210 in three of Tesla's (its
+Q4 2016 key metrics, its Q3 2019 balance sheet dated by days, the Q3 2026
+non-GAAP automotive margins), 260 in four of Visa's results releases of
+2019-2021 (quarterly expenses under "Quarter Ended" days), 9 in a
+Mastercard deck and 35 in two ASML decks (cash flow rows after a short
+row); a leading scale left six Visa and three TSMC labels. The rows are
+read, not mapped: TSMC's "Cash & Marketable Securities" and Tesla's
+"supercharger sites", "supercharger connections" and "store & service
+locations" match no mapping yet.
 
 **Counts listed by place.** A release that states a count in prose, total
 first and then each place ("Costco currently operates 416 warehouses,
@@ -2650,7 +2790,15 @@ operating expenses 34.7", "Net income 6.9%"; `_common_size` in
 had read as an amount; the column may open on revenue's parts instead,
 "%" on the first, where they add up to revenue at 100 below them
 (Netflix's 2002-2005 10-Qs: "Subscription 97.9%", "Sales 2.1", "Total
-revenues 100.0", then operating income's "(6.2)", parser 44), a bare date under a title that
+revenues 100.0", then operating income's "(6.2)", parser 44). A column
+of shares of sales or revenue right after a period column of its header
+group ("Q4 2004 | NTD | % of | Sales", "As a percentage of revenues", "%
+of Net Sales") takes that column's period and stays the kind `other`, so
+only a mapping that names it reads it (`_shares_of_sales` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 48): TSMC's
+2002-2005 management reports, whose gross and operating margins from the
+fourth quarter of 2001 had no period (266 cells), with 212 of Alphabet's,
+34 of ASML's and 28 of Walmart's. A bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
 or "(in billions)" scale a table. A capital M, B or K in a cell of its
@@ -2673,7 +2821,11 @@ period, or whose columns are the current and the last issue (Moody's
 gets a calculated total when the company's own totals show how the split
 adds up: the set of one axis's members whose sum equals the printed total
 in every quarter both exist, four at least (`totals_from_splits` in
-[periods.py](filings/kpis/stages/periods.py)). Netflix printed
+[periods.py](filings/kpis/stages/periods.py)), within 0.1% of the total or
+half a rounding unit per member, the finest unit the members and the
+total print, up to 1% of the total (`_adds_up`): Netflix's letters print
+US and international net additions to 0.01 million, 0.90 and 2.37 beside
+a total of 3.28. Netflix printed
 domestic and international streaming memberships from Q3 2011 and a global
 total only from Q1 2013, always their sum without DVD; ASML's systems sold
 are new plus used. The average of a count (average paid memberships) sums
@@ -2781,6 +2933,15 @@ and its quarters quote "as restated" (S&P Global's 2012, whose 10-K left
 out McGraw-Hill Education; `_years_off_their_quarters`). A
 percent KPI bound to a line
 is that line's share of the revenue KPI's line: gross and operating margin.
+Where the statements give no such figure (a year before XBRL, a segment
+no statement line reports), the margin is the line's KPI over revenue as
+the KPI tables hold them, first prints both, quoted with each figure's
+URL (`margins_from_series` in [periods.py](filings/kpis/stages/periods.py)),
+and it only fills a slot no print holds: Microsoft's operating margins
+from fiscal 2002, AMD's segments' from 2002. A margin the statements give
+only as a reprint yields to it, since the KPI is the figure first printed
+(Apple's fiscal 2009 first quarter, 20.91% on the 10,167 million it
+reported, not 26.1% restated); 944 slots at 20 companies gained.
 The binding names the statement because labels repeat across statements:
 Moody's and Costco print "Net Income" on the Cash Flow Statement too. Net
 income is the parent's share, the figure a release headlines and EPS
@@ -2825,7 +2986,18 @@ XBRL (before a company's first tagged filing), the income statement's print
 of revenue, operating income, net income or diluted EPS beats a summary
 table's in the same document, which can be non-GAAP without saying so
 (Avago's fiscal 2009 "Financial Results": net income 147 against the
-statement's loss of 44).
+statement's loss of 44). Prints of one day rank by their document's type,
+prose included: a release, then a letter, commentary, supplement, remarks,
+a transcript, a deck, the MD&A (`DOCUMENT_RANK` in
+[normalized.py](filings/kpis/stages/normalized.py)), so Meta's call's
+"approximately 37,700 employees" no longer beats the release's count, and
+its capital expenditures read the release's $3.36 billion, not the call's
+$3.4 billion. A prose winner yields to a finer prose print of the same day
+that it is the rounding of (`_finest_of_the_day`): S&P Global's release
+says "$2.6 trillion" of ETF assets where its call's slides print "$2,601
+billion", and Alphabet's Q4 2019 release a tax rate of "0%" where its call
+gives 0.3%; Microsoft's call's 15% revenue growth for fiscal 2024 is no
+rounding of the release's 16%, which stays.
 
 **Anchors.** A KPI whose catalog row sets `check_prints` (revenue,
 operating income and net income; it needs a binding) has its documents'
@@ -2864,7 +3036,9 @@ sales and membership income rows.
 
 **The model tier.** `make kpi-propose COMPANY_IDS=7` runs the local model
 (`KPI_LLM_BASE_URL`, see [docs/kpi-pipeline.md](docs/kpi-pipeline.md)) over
-transcripts, remarks, letters, commentary, releases and report pages.
+transcripts, remarks, letters, commentary, releases, report pages and the
+10-Q and 10-K MD&A sections (`PROSE_TYPES` in
+[kpi_propose.py](filings/scripts/kpi_propose.py)).
 `KPIS=` narrows it to some KPIs. Documents are asked about four at a time (`JOBS=`), and each
 document's verifier questions `KPI_LLM_PARALLEL` at a time; rows are
 numbered in publication order after, so a run writes what a sequential one
@@ -2886,7 +3060,17 @@ name alone: Netflix's "For 2026, we forecast revenue of $50.7B-$51.7B.
 This represents 12%-14% year over year growth (or 11%-13% F/X neutral
 growth)" (`referred_to` in [llm.py](filings/kpis/llm.py)). Where a table already prints a KPI for the quarter a
 document reports on, only its forward-looking sentences are shown: prose can
-add guidance there and nothing else. A bullet looks ahead when the lead-in
+add guidance there and nothing else. In a fourth quarter's document, a KPI
+whose quarter a table prints and whose year none does keeps the sentences
+that name a year as well ("for the full year", "in 2013"), and its year
+result is not dropped as the table's (`open_years` in
+[proposals.py](filings/kpis/proposals.py), `wmt 2.1`): TSMC's
+fourth-quarter releases state the year's EPS and margins in prose alone.
+A year the document says it "exited" with ("exiting the year with 12%
+revenue growth", Netflix's Q4 2023 letter) is the fourth quarter's rate,
+not the year's (`exit_rate` in [clauses.py](filings/kpis/clauses.py)).
+A request whose answer is cut off at `KPI_LLM_MAX_TOKENS` twice is asked
+again in two halves (issue 87). A bullet looks ahead when the lead-in
 that opens its list does ("For Q2 2023, we anticipate: •Gross Bookings of
 $33.0 billion to $34.0 billion"), and so does a line under a short heading
 that ends in outlook, guidance or forecast ("Financial Outlook:"). A
@@ -2923,7 +3107,16 @@ tables already hold; at most
 15, bookkeeping members such as Corporate or Eliminations left out:
 [segments.py](filings/kpis/segments.py), from the published
 `segment_members`) gets them listed in its prompt,
-and the model answers a `segment` beside the KPI: "" for the company, else
+those of the fiscal year the document reports on: a member from the first
+year revenue is reported on it, by the statements or the KPI tables, to the
+year after its last (`CompanySegments.of_year`, decision `wmt D13` A).
+Microsoft's fiscal 2003-2009 divisions (Client, MSN) are not offered for
+today's prose, nor Alphabet's Google segment for the years before 2010,
+when Google was the company (issue 26). Measured 2026-12-22, every prompt
+whose list changed asked again: dev model-only 3,337 right and 91 wrong
+before, 3,327 and 78 after; production 1,194 and 40, 1,193 and 39; test
+model-only 1,015 and 28 both; production 329 and 14, 322 and 15, the
+seven new misses skips spread over seven documents. The model answers a `segment` beside the KPI: "" for the company, else
 one of the list, exactly. A figure under a listed segment's heading or
 naming one is that segment's (Walmart U.S. comparable sales, Uber's
 Mobility gross bookings) and is stored on `kpi_prose_facts.axis/member`,
@@ -3097,11 +3290,111 @@ six months ended" tax rates, NVIDIA's guidance for "the remaining half of
 fiscal 2014" (`half_of_quarterly`). A company with no KPI series yet drops
 them too, so the check does not wait on its tables. A flow's six months
 stay, since a missing second quarter is the half less the first, and so
-does a balance's, which closes the second quarter. Also
+does a balance's, which closes the second quarter. A flow's figure the
+model files as the quarter but its words state for a longer span ("for
+the nine months ended", "year to date", "through the third quarter", "the
+first 36 weeks") moves onto that span where the span closes the quarter
+the document reports on (`on_own_span` in
+[proposals.py](filings/kpis/proposals.py), `longer_span` in
+[clauses.py](filings/kpis/clauses.py)): six months are the first half,
+nine months a `period_months` 9 fact, from which the KPI periods derive
+the third quarter as for a manual one, and a 10-K's fourth quarter is its
+year (`on_year`). A rate or average named for a longer span is dropped,
+never moved. "Three and six months ended ..." gives the first figure to
+the quarter, not the half (`_PAIR_OF_SPANS`), and "GWh" is no scale
+(`UNIT_SCALED`). Measured 2026-12-22: dev model-only 32 facts fixed, none
+broken (recall 87.6% to 88.4%), test 92.0% to 93.0% with wrong facts
+unchanged; production gained 3 right facts on dev and lost a wrong one,
+and was unchanged on test. A pair named before its figures ("During the
+three and six months ended June 30, 2013, we delivered 5,168 and 10,069
+Model S vehicles, respectively") gives the first figure after it the
+quarter and the second the longer span (`_months_of_pair`, issue 607). A
+sentence that names no period of its own takes the span of the heading it
+sits under, on a line of its own ("Nine Months Ended March 31, 2020
+Compared with Nine Months Ended March 31, 2019"), until a section heading
+in capitals (`heading_months`, `under_span_heading` in
+[clauses.py](filings/kpis/clauses.py), issue 606): Microsoft's 10-Q MD&A
+gives every segment under a three-month and then a nine-month heading, and
+"Azure revenue grew 60%" under the second had been filed as the quarter, 67
+facts in the review of 2026-12-23. A flow moves onto that span, a rate is
+dropped. Measured on every decided MD&A fact, it dropped 69 the reviewers
+had rejected and none they had accepted. The same rule for a 10-K's "Fiscal
+Year 2018 Compared with Fiscal Year 2017" dropped 7 rejected and 2 to 4
+accepted facts, whose sections the heading did not reach, and is not kept
+(issue 608). Measured 2026-12-23 (backlog 4.5.8) on dev with the two
+documents that showed them labelled (`r47-span-heading`): 8 facts fixed,
+none broken, model-only and production alike (wrong 84 to 77, 45 to 38);
+test unchanged. A "respectively" pair of days dates each figure before it
+("were $3.65 billion and $3.36 billion at May 11, 2008 and September 2,
+2007, respectively"), and a figure filed on the other day's quarter is
+dropped (`dated_by_pair` in [proposals.py](filings/kpis/proposals.py),
+issue 616): Costco's 10-Qs print the last year end's balance beside the
+quarter's. A bare dollar amount the model gave as units takes the scale of
+the section's scale line above it ("(dollars in thousands, except per
+share data)", then "totaling $2,287,646 as of February 15, 2004";
+`_in_document_scale`, issue 617): only Costco's fiscal 2004-2006 MD&A read
+so, 25 decided facts, all rejected. Measured 2026-12-23 (backlog 4.5.9),
+with both documents labelled (`r47-dates-and-scale`): dev 2 fixed and 1 in
+production, none broken; the 2004 document, before `SINCE=2008`, scored
+alone, both of its facts right; test 1 more right fact in each mode. Also
 dropped: a result whose clause opens on a month or the days into one ("In
 April, ...", "Through October 21, ..."), a growth rate from a pro forma
 period, and the non-GAAP figure of a "GAAP and non-GAAP ..., respectively"
-pair under the GAAP key, or the reverse. No check reads a forward-looking
+pair under the GAAP key, or the reverse. So is a flow's total since an
+earlier start ("To date, we have repurchased", "an aggregate of", in the
+figure's own clause or the sentence's opening; `cumulative_total`), a
+balance's count of what was added ("30 to 36 new warehouses";
+`counts_additions`), an outlook the document recalls in the past tense
+("Our outlook for ... tax rates ... were both between 15 percent and 17
+percent"; `recalled_outlook`), the earlier year a forecast is measured
+from ("guidance is based on the following FY24 figures: ... adjusted
+EPS: $2.22"; `guidance_base`), a range said in words ("the mid-70%
+range"), and growth "over the second quarter" from a third-quarter
+document, which is sequential. A rate "a 4.8 percent benefit" is
+negative, as "a benefit of" was. "Excluding" a named business
+("excluding VMware", "excluding the results of the Memory Products Group
+segment") is an organic basis (`ORGANIC_BASIS`): growth without an
+acquisition is organic, by the owner's decision, and Broadcom's company
+`organic_revenue_growth` row adds "excluding VMware" to the global
+pattern. A frequency counts the KPI named before it ("serves customers
+and members more than 200 million times per week", Walmart's weekly
+customers, a floor). A sentence that states a rate for a listed segment
+beside the one the model answered ("92% in the U.S. and Canada and 89%
+worldwide") gives that segment's too, checked and verified like any
+other (`with_listed_cuts` in [proposals.py](filings/kpis/proposals.py)):
+the model answered one cut of such sentences only. An amount printed in
+MWh for a KPI counted in GWh is a thousandth ("846 MWh" is 0.846), and
+grounding reads number words as calls say them ("a quarter of a
+million", "one hundred and fifty thousand", "fifteen billion"). A
+sentence outside any bullet takes no heading from the run of bullets
+before it (Walmart's "About Walmart" paragraph had read under the
+previous page's "U.S."), a PDF slide's title read at the end of its page
+after the last figure ("... Inventory +2.9% Walmart U.S. 12") heads its
+bullets, and so does one run on after the page before's footnote ("...
+in FY25. 14 Walmart International net sales • ..."). An editorial run-in
+label ("Editor's note:") labels no paragraph, and the verifier's "new"
+before a name ("our new Shorts player") is a product, not an addition,
+nor is what a figure includes ("guidance including VMware
+contribution") a part. Measured 2026-12-22 (backlog 4.5.3) on dev
+against the round before: model-only 3,327 right and 78 wrong to 3,372
+and 77, production 1,193 and 39 to 1,230 and 37, with 37 new golden
+facts; test unchanged model-only (1,015 and 28), production 322 right
+both and 15 wrong to 16. A rate "for the quarters ended December 31,
+2018 and 2019" names quarters, not years (`year_as_quarter`), so
+Alphabet's "11% and 0%" is the fourth quarters'. The verifier's subject
+reads revenue, income and sales as one line's words where the KPI names
+one ("membership fee revenue" for Costco's membership fee income), and
+"total", "worldwide" and "global" as the whole ("YouTube Music and
+Premium subscribers globally"). "Factory production" is the company's
+production. Revenue growth is held to GAAP like the statement lines
+(`GAAP_TWINS`): under Broadcom's "Non-GAAP Results From Continuing
+Operations" the net revenue adds back acquired deferred revenue, and its
+growth there is dropped (issue 66), while revenue itself stays exempt.
+Measured 2026-12-23 (backlog 4.5.4) on dev against 4.5.3: model-only
+3,372 right and 77 wrong to 3,395 and 76, production 1,230 and 37 to
+1,252 and 37, with 21 new golden facts (sets `r45-tesla-models`,
+`r45-verifier-words`, `r45-zero-percent`); test model-only 1,015 to
+1,016 right, production 322 to 323, wrong unchanged. No check reads a forward-looking
 word as a forecast: a rule that did dropped the prior-year figure beside
 every forecast ("We project an operating margin of 33.2% compared with
 28.2% in the year ago quarter") and, on the test set, six right results and no
