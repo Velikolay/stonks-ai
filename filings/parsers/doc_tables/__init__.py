@@ -28,7 +28,8 @@ from typing import Optional
 #: re-extracted (``make documents-extract`` compares it per document).
 #: 46: change columns the parser had left undated: a footnote mark inside
 #: the basis ("% Change (Constant Currency ⁽¹⁾)"), "2023 to 2024 % Change",
-#: and a header row set short of its figures placed over them.
+#: a header row set short of its figures placed over them, "Inc./(Dec.)",
+#: a change after each later year and two changes under one pair of years.
 PARSER_VERSION = 46
 
 

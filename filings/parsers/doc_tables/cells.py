@@ -1964,6 +1964,8 @@ def _with_periods_above(
 #: change that says which sign is favorable ("% Change Favorable
 #: (Unfavorable)"), which names no basis.
 _CHANGE_BASIS = re.compile(r"\s*\([A-Za-z][A-Za-z .-]*\)$")
+#: A header segment that only says the change is a percentage.
+_PERCENT_ALONE = re.compile(r"%|percent(?:age)?", re.I)
 
 
 def _without_marks(text: str) -> str:
@@ -1975,7 +1977,8 @@ def _without_marks(text: str) -> str:
 
 _PLAIN_CHANGE = re.compile(
     r"(?:%|percent(?:age)?)?\s*"
-    r"(?:change|chg\.?|growth|increase\s*(?:/\s*)?\(?decrease\)?)"
+    r"(?:change|chg\.?|growth|increase\s*(?:/\s*)?\(?decrease\)?"
+    r"|inc\.?\s*(?:/\s*)?\(?\s*dec\.?\s*\)?)"
     r"(?:\s+favou?rable\s*/?\s*\(\s*unfavou?rable\s*\))?",
     re.I,
 )
@@ -2108,10 +2111,11 @@ def _year_over_year(
             return replace(column, kind="yoy", period=late)
 
         # A header broken over two rows is one segment: "% Change Favorable"
-        # over "(Unfavorable)" names no basis in its parenthetical.
+        # over "(Unfavorable)" names no basis in its parenthetical, and
+        # "Percentage" over "Inc./ (Dec.)" (Microsoft's fiscal 2004 10-Qs).
         if (
             len(parts) >= 2
-            and parts[-1].startswith("(")
+            and (parts[-1].startswith("(") or _PERCENT_ALONE.fullmatch(parts[-2]))
             and _PLAIN_CHANGE.fullmatch(f"{parts[-2]} {parts[-1]}")
         ):
             parts = [*parts[:-2], f"{parts[-2]} {parts[-1]}"]
@@ -2156,6 +2160,8 @@ def _year_over_year(
                 out[j] = replace(column, yoy_percent=late)
             elif late is None and not group and (left := _between_years(columns, j)):
                 out[j] = replace(column, yoy_percent=left)
+            elif late is None and not group and (left := _after_years(columns, j)):
+                out[j] = replace(column, yoy_percent=left)
             continue
         if len(dated) != 2 or dated[0].months != dated[1].months:
             continue
@@ -2163,6 +2169,21 @@ def _year_over_year(
         days = (cast(date, late.period_end) - cast(date, early.period_end)).days
         if not 360 <= days <= 371:
             continue
+        if sum(c.header == column.header for c in columns.values()) > 1:
+            # Two changes headed alike under one pair of years are each
+            # year's own ("2009 | Percent of Total | Percent Change | 2008 |
+            # ... | Percent Change", Walmart's 10-Q segment tables): only the
+            # one after the later year is its change.
+            before = [
+                c.period
+                for k, c in sorted(columns.items())
+                if k < j
+                and c.kind == "period"
+                and c.period.period_end is not None
+                and _unscaled_segments(c.header)[:-1] == group
+            ]
+            if not before or before[-1] != late:
+                continue
         if column.period.months not in (None, late.months):
             continue
         out[j] = dated_to(late)
@@ -2325,6 +2346,55 @@ def _between_years(columns: dict[int, _Column], j: int) -> Optional[Period]:
     if left is None or right is None or left.kind != "period" or right.kind != "period":
         return None
     a, b = left.period, right.period
+    if a.months != b.months:
+        return None
+    if a.period_end is not None and b.period_end is not None:
+        days = (a.period_end - b.period_end).days
+        return a if 360 <= days <= 371 else None
+    ya, yb = _column_year(a), _column_year(b)
+    if a.period_end is None and b.period_end is None and ya and yb and ya - yb == 1:
+        return a
+    return None
+
+
+def _after_years(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The period of the column left of a plain change column, where the
+    period column before that one, change columns aside, is the year
+    before (parser 46).
+
+    Microsoft's fiscal 2004 10-K heads its segment tables "2002 | 2003 |
+    Percentage inc./ (dec.) | 2004 | Percentage inc./ (dec.)": each change
+    follows the later of the two years it compares. Every change column of
+    the table must read so, and none may be followed by another change, so
+    a 10-K's three years followed by two changes, or "2024 | Change | 2025
+    | Change", says nothing of which pair each is.
+    """
+    changes = [k for k, c in columns.items() if c.kind == "change"]
+    if j not in changes:
+        return None
+    found = {k: _after_year_pair(columns, k) for k in changes}
+    return found[j] if all(found.values()) else None
+
+
+def _after_year_pair(columns: dict[int, _Column], j: int) -> Optional[Period]:
+    """The period of the column left of column ``j`` where the period
+    column before that one, change columns aside, is the year before."""
+    left, after = columns.get(j - 1), columns.get(j + 1)
+    if left is None or left.kind != "period":
+        return None
+    if after is not None and after.kind in ("change", "yoy"):
+        return None
+    before = next(
+        (
+            columns[k]
+            for k in sorted((k for k in columns if k < j - 1), reverse=True)
+            if columns[k].kind not in ("change", "yoy")
+        ),
+        None,
+    )
+    if before is None or before.kind != "period":
+        return None
+    a, b = left.period, before.period
     if a.months != b.months:
         return None
     if a.period_end is not None and b.period_end is not None:

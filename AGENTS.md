@@ -2081,11 +2081,24 @@ its revenue growth from FY2013, Apple's 10-Q net sales change from fiscal
 group is one group (S&P Global's first quarters: "2026", "2025", "%
 Change"); a header the filer misaligned ("2009 | Three Months | 2008")
 stays a change, and so does a 10-K's change between three years, after
-them too. "% Increase (Decrease)" is a plain change; its parenthetical is
+them too. Two changes headed alike under one pair of years are each
+year's own ("2009 | Percent of Total | Percent Change | 2008 | ... |
+Percent Change", Walmart's 10-Q segment tables), so only the one after
+the later year is dated: 32 cells of two Walmart 10-Qs had dated 2008's
+change to 2009 (parser 46). "% Increase (Decrease)" is a plain change; its parenthetical is
 no basis, and so are "Growth" and "% Change Favorable (Unfavorable)", also
 where the sign's parenthetical sits on a header row of its own (parser
 41): Moody's MD&A segment tables and its releases' revenue tables, whose
-segment and line growth had read as changes with no period. A change that
+segment and line growth had read as changes with no period. So are
+"Inc./(Dec.)" and "Percentage" over "Inc./ (Dec.)", and "Percent" or "%"
+over "Change" on the row below (parser 46): Microsoft's fiscal 2004 10-Qs
+and 10-K, whose 168 segment and expense changes had no period, and
+Walmart's 10-Q net sales tables of fiscal 2008 to 2010 (70 cells) and
+Moody's staffing table (6). A plain change right after each later year,
+where the column before that year is the year before, on the same span,
+and every change of the table sits so ("(In millions) | 2003 | 2004 |
+Percent Change | 2005 | Percent Change", Microsoft's fiscal 2005 10-K
+MD&A), is the change to that year (`_after_years`, parser 46; 45 cells). A change that
 names the year it is from ("% Change in NT$ from 2023", TSMC's 20-F MD&A
 from 2015) is the change to the year after it, where the nearest period
 column before it is that year (`_year_before`, parser 41): TSMC's yearly

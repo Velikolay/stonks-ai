@@ -725,6 +725,86 @@ def test_a_change_between_two_years_is_the_change_to_the_year_on_its_left():
     assert _cell(cells, "Units sold", column=2).column_kind == "change"
 
 
+def test_an_inc_dec_column_is_a_plain_change():
+    """Microsoft's fiscal 2004 10-Qs and releases head their segment tables
+    "Three Months Ended March 31 | 2003 | 2004 | Percentage Inc./(Dec.)",
+    some with "Percentage" over "Inc./ (Dec.)" (issue 662)."""
+    for header in (
+        "<td>Percentage Inc./(Dec.)</td>",
+        "<td>Percentage<br/>Inc./ (Dec.)</td>",
+    ):
+        cells = _cells(
+            f"""<table>
+            <tr><td></td><td colspan="3">Three Months Ended March 31</td></tr>
+            <tr><td>(In millions, except percentages)</td><td>2003</td>
+                <td>2004</td>{header}</tr>
+            <tr><td>Revenue</td><td>$2,543</td><td>$2,840</td><td>12%</td></tr>
+            </table>"""
+        )
+        change = _cell(cells, "Revenue", column=3)
+        assert (change.column_kind, change.period_end, change.period_months) == (
+            "yoy",
+            date(2004, 3, 31),
+            3,
+        )
+    cells = _cells(
+        """<table>
+        <tr><td></td><td>Three Months Ended March 31</td>
+            <td>Three Months Ended March 31</td><td>Three Months Ended March 31</td></tr>
+        <tr><td></td><td></td><td></td><td>Percentage</td></tr>
+        <tr><td>(In millions, except percentages)</td><td>2003</td><td>2004</td>
+            <td>Inc./ (Dec.)</td></tr>
+        <tr><td>Revenue</td><td>$2,543</td><td>$2,840</td><td>12%</td></tr>
+        </table>"""
+    )
+    change = _cell(cells, "Revenue", column=3)
+    assert (change.column_kind, change.period_end) == ("yoy", date(2004, 3, 31))
+
+
+def test_a_change_after_each_later_year_is_that_years_change():
+    """Microsoft's fiscal 2004 10-K: "2002 | 2003 | Percentage inc./ (dec.) |
+    2004 | Percentage inc./ (dec.)", each change after the later of its two
+    years (issue 662)."""
+    cells = _cells(
+        """<table>
+        <tr><td>(In millions, except percentages)</td><td>2002</td><td>2003</td>
+            <td>Percentage inc./ (dec.)</td><td>2004</td>
+            <td>Percentage inc./ (dec.)</td></tr>
+        <tr><td>Revenue</td><td>$9,360</td><td>$10,394</td><td>11%</td>
+            <td>$11,546</td><td>11%</td></tr>
+        </table>"""
+    )
+    assert [
+        (c.column_kind, c.fiscal_label, c.value)
+        for c in cells
+        if c.column_index in (3, 5)
+    ] == [("yoy", "FY 2003", Decimal("11")), ("yoy", "FY 2004", Decimal("11"))]
+
+
+def test_two_changes_under_one_pair_of_years_are_each_years_own():
+    """Walmart's fiscal 2010 10-Qs: "2009 | Percent of Total | Percent Change
+    | 2008 | Percent of Total | Percent Change" under "Three Months Ended
+    October 31,", where the second change is 2008's over 2007."""
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="6">Three Months Ended October 31,</td></tr>
+        <tr><td>(Amounts in millions)</td><td>2009</td><td>Percent of Total</td>
+            <td>Percent Change</td><td>2008</td><td>Percent of Total</td>
+            <td>Percent Change</td></tr>
+        <tr><td>Walmart U.S.</td><td>$4,525</td><td>80.9%</td><td>6.9%</td>
+            <td>$4,232</td><td>80.0%</td><td>7.3%</td></tr>
+        </table>"""
+    )
+    assert [
+        (c.column_kind, c.period_end, c.value)
+        for c in cells
+        if c.column_index in (3, 6)
+    ] == [
+        ("yoy", date(2009, 10, 31), Decimal("6.9")),
+        ("change", None, Decimal("7.3")),
+    ]
+
+
 def test_a_change_between_years_in_the_wrong_order_stays_a_change():
     cells = _cells(
         """<table>
