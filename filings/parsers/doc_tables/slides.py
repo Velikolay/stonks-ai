@@ -10,15 +10,20 @@ words: the column headers, then every row's label and figures::
     476,777 412,376 386,576 443,668 6% Other models production 13,688 ...
 
 Only that shape is read, because nothing else tells a column apart: a header
-of three or more distinct periods in order, then the change columns it names
-("YoY", "QoQ"), and rows that print one figure for every period and at most
-one for each change column. A row that prints more or fewer figures than
-that ends the table, since a blank cell cannot be told from a filled one, and
-neither can a guidance column or an "Amount | %" pair: TSMC's
+of three or more distinct periods in order (quarters, years or days), then
+the change columns it names ("YoY", "QoQ"), and rows that print one figure
+for every period and at most one for each change column. Two periods are a
+header only where a change column follows and each row's change follows
+from its figures. A row that prints more figures ends the table, and so does
+one that prints fewer, unless whole rows follow it inside the table: its
+blank cell cannot be told from a filled one, and it is skipped. TSMC's
 "3Q26 3Q26 2Q26 3Q25" and ASML's "2025 2026 2025 2026" repeat a period and
 are left alone. Charts, whose figures come before their periods, are too.
 
-Two more shapes are read where nothing can misplace a figure. A summary of a
+Three more shapes are read where nothing can misplace a figure. An amount
+beside its share of a total per period (TSMC's balance sheet slide, "Amount
+% Amount % ...") is read for its amounts where the shares check against the
+total row (``_pair_tables``). A summary of a
 period's results beside its guidance (TSMC's "Selected Items" slide), whose
 text prints the headers out of the columns' order, is read where each row's
 changes follow from its figures (``_guidance_tables``). A pie chart under a
@@ -103,6 +108,7 @@ def slide_grids(html: str | bytes, start: int = 0) -> list[Grid]:
             continue
         seen.add(text)
         tables = list(_tables(text, titles)) or list(_guidance_tables(text, titles))
+        tables += list(_pair_tables(text, titles))
         tables += list(_share_charts(text))
         for title, context, rows in tables:
             grids.append(
@@ -257,13 +263,21 @@ def _is_figure(token: str) -> bool:
     return bool(_FIGURE.fullmatch(token))
 
 
-def _period_at(tokens: list[str], i: int) -> Optional[tuple[str, Period, int]]:
+def _period_at(
+    tokens: list[str], i: int, dates: bool = False
+) -> Optional[tuple[str, Period, int]]:
     """The period starting at token ``i``, its text and how many tokens it
-    takes, or None."""
-    for width in (2, 1):
+    takes, or None. With ``dates``, a day too ("dec 31, 2016")."""
+    for width in (3, 2, 1) if dates else (2, 1):
         if i + width > len(tokens):
             continue
         text = " ".join(tokens[i : i + width])
+        if width == 3:
+            if _DATE.fullmatch(text):
+                period = read_period(text)
+                if period.period_end is not None:
+                    return text, period, width
+            continue
         if _PERIOD.fullmatch(text):
             period = read_period(text)
             if period.fiscal_label:
@@ -271,29 +285,58 @@ def _period_at(tokens: list[str], i: int) -> Optional[tuple[str, Period, int]]:
     return None
 
 
+#: A day as a header prints it: "dec 31, 2016", "Sept. 30, 2016".
+_DATE = re.compile(
+    r"(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec)[a-z]*\.?\s\d{1,2},?\s(?:19|20)\d\d",
+    re.I,
+)
+#: The span a block names before its dated header ("three months ended").
+_SPAN = re.compile(
+    r"\b(?:three|six|nine|twelve|3|6|9|12)[\s-]+months?\s+ended\b"
+    r"|\b(?:quarter|year)\s+ended\b",
+    re.I,
+)
+
+
+def _key(period: Period) -> str:
+    """What makes two periods of a header one: its fiscal label or day."""
+    return period.fiscal_label or str(period.period_end)
+
+
 def _order(period: Period) -> tuple[int, int]:
+    if period.period_end is not None:
+        return period.period_end.year, period.period_end.toordinal()
     kind, year = (period.fiscal_label or "").split()
     return int(year), 0 if kind == "FY" else int(kind[1])
 
 
+def _kind(period: Period) -> str:
+    if period.period_end is not None:
+        return "day"
+    return "FY" if (period.fiscal_label or "")[:2] == "FY" else "Q"
+
+
 def _header_at(tokens: list[str], i: int) -> Optional[tuple[list[str], list[str], int]]:
     """A header starting at token ``i``: its periods' texts, the change
-    columns it names after them ("QoQ", "YoY"), and the token after it."""
+    columns it names after them ("QoQ", "YoY"), and the token after it.
+
+    Three periods or more, or two with a change column after them, whose
+    rows' changes ``_tables`` checks."""
     texts: list[str] = []
     periods: list[Period] = []
     j = i
-    while (found := _period_at(tokens, j)) is not None:
+    while (found := _period_at(tokens, j, dates=True)) is not None:
         text, period, width = found
         texts.append(text)
         periods.append(period)
         j += width
-    if len(periods) < 3:
+    if len(periods) < 2:
         return None
-    labels = [p.fiscal_label for p in periods]
+    labels = [_key(p) for p in periods]
     if len(set(labels)) != len(labels):
         return None
-    # All quarters or all years, in order one way or the other.
-    if len({(p.fiscal_label or "")[:2] == "FY" for p in periods}) != 1:
+    # All quarters, all years or all days, in order one way or the other.
+    if len({_kind(p) for p in periods}) != 1:
         return None
     keys = [_order(p) for p in periods]
     if keys != sorted(keys) and keys != sorted(keys, reverse=True):
@@ -306,12 +349,19 @@ def _header_at(tokens: list[str], i: int) -> Optional[tuple[list[str], list[str]
     ):
         changes.append(tokens[j])
         j += 1
+    if len(periods) == 2 and not changes:
+        return None
     return texts, changes, j
 
 
 def _tables(text: str, titles: list[str]) -> Iterator[tuple[str, str, list[list[str]]]]:
     """Each table of one block: its title (the slide's spaced title), the
-    text before its header, and its rows, the header first."""
+    text before its header, and its rows, the header first.
+
+    A scale in parentheses right after the header ("2025 2024 YoY (In NT$
+    billions unless otherwise noted) Net Revenue ...") is the table's, not
+    its first row's label. A header of days takes the span the text names
+    before it ("three months ended ... dec 31, 2016 sep 30, 2016")."""
     tokens = _tokens(text)
     i = 0
     before_start = 0
@@ -321,16 +371,59 @@ def _tables(text: str, titles: list[str]) -> Iterator[tuple[str, str, list[list[
             i = _past_repeated_run(tokens, i)
             continue
         texts, changes, j = header
-        rows, end = _rows(tokens, j, len(texts), len(changes))
+        scale_end = _past_scale(tokens, j)
+        rows, end = _rows(tokens, scale_end, len(texts), len(changes))
+        if len(texts) == 2:
+            rows = _with_changes_that_follow(rows, texts)
         if rows:
-            context = " ".join(tokens[before_start:i])[-300:]
+            before = " ".join(tokens[before_start:i])
+            context = " ".join([before, *tokens[j:scale_end]]).strip()[-300:]
             title = titles[0] if titles else ""
+            if _period_at(tokens, i, dates=True) and not _period_at(tokens, i):
+                spans = _SPAN.findall(before)
+                if spans:
+                    span = spans[-1]
+                    texts = [f"{span[:1].upper()}{span[1:]} {t}" for t in texts]
             head = [""] + texts + changes
             yield title, context, [head] + rows
             before_start = end
             i = end
         else:
             i = j
+
+
+def _past_scale(tokens: list[str], j: int) -> int:
+    """The token after a scale in parentheses at token ``j`` ("(In NT$
+    billions)"), or ``j`` where none opens there."""
+    if j >= len(tokens) or not tokens[j].lower().startswith("(in"):
+        return j
+    for k in range(j, min(j + 12, len(tokens))):
+        if tokens[k].endswith(")") and not _is_figure(tokens[k]):
+            return k + 1
+    return j
+
+
+def _with_changes_that_follow(
+    rows: list[list[str]], texts: list[str]
+) -> list[list[str]]:
+    """The rows of a two-period table whose change follows from their two
+    figures, within rounding (``_change_fits``); none where fewer than two
+    do. Two figures and a change fit any columns that print as many, so a
+    row whose change cannot be told (none printed, NM, a dollar change) is
+    left out too: Mastercard's 2011 deck prints "Net revenue $ 1,438 $
+    1,299 10.7%", whose "$" the text sets apart."""
+    later = 0 if _order(read_period(texts[0])) > _order(read_period(texts[1])) else 1
+    kept: list[list[str]] = []
+    for row in rows:
+        if len(row) < 4 or not (row[1] or row[2]):
+            kept.append(row)  # a heading row
+        elif _change_fits(row[1 + later], row[2 - later], row[3]):
+            kept.append(row)
+    while kept and not any(kept[-1][1:]):
+        kept.pop()  # a heading over rows left out
+    if sum(bool(any(r[1:])) for r in kept) < 2:
+        return []
+    return kept
 
 
 def _past_repeated_run(tokens: list[str], i: int) -> int:
@@ -340,8 +433,8 @@ def _past_repeated_run(tokens: list[str], i: int) -> int:
     the figures of the first three columns under the last three)."""
     labels: list[str] = []
     j = i
-    while (found := _period_at(tokens, j)) is not None:
-        labels.append(found[1].fiscal_label or "")
+    while (found := _period_at(tokens, j, dates=True)) is not None:
+        labels.append(_key(found[1]))
         j += found[2]
     return j if len(set(labels)) < len(labels) else i + 1
 
@@ -362,7 +455,20 @@ def _rows(
                 and _is_figure(tokens[j + 1])
             ):
                 # Figures inside a label: a row that left a column blank, or
-                # a chart's labels. Neither can be placed.
+                # a chart's labels. Neither can be placed. Inside a table,
+                # where a whole row follows, the short row is skipped (Tesla's
+                # Q3 2026 "Less: Total regulatory credit revenue recognized
+                # 0.6% 0.4%" before the non-GAAP margins of every quarter).
+                short = _figures_from(tokens, j)
+                if (
+                    rows
+                    and short < periods
+                    and not _names_period(label)
+                    and _row_follows(tokens, j + short, periods)
+                ):
+                    label = []
+                    j += short
+                    continue
                 return rows, i
             if _CHANGE_FIGURE.fullmatch(tokens[j]):
                 # A row whose figures the text left out, printing only its
@@ -439,6 +545,196 @@ def _rows(
         rows.append(row)
         i = j
     return rows, i
+
+
+#: The header of a period's pair of columns, an amount and its share of the
+#: total: "Amount %", in one token or two.
+_AMOUNT = re.compile(r"amount", re.I)
+#: A share as such a column prints it: "21.5%", "-61%", "(1)%".
+_SHARE_FIGURE = re.compile(r"[+\-–]?\(?\d{1,3}(?:\.\d+)?\)?%")
+#: Most words between a header's periods and its pairs ("(In NT billions
+#: excepted otherwise noted)", "Balance Sheet").
+_PAIR_GAP = 8
+
+
+def _pairs_at(tokens: list[str], i: int) -> int:
+    """How many "Amount %" pairs start at token ``i``."""
+    n = 0
+    while i < len(tokens):
+        if tokens[i].lower() == "amount%":
+            i += 1
+        elif (
+            _AMOUNT.fullmatch(tokens[i])
+            and i + 1 < len(tokens)
+            and tokens[i + 1] == "%"
+        ):
+            i += 2
+        else:
+            break
+        n += 1
+    return n
+
+
+def _period_runs(tokens: list[str]) -> list[tuple[int, int, list[str]]]:
+    """Each run of distinct periods of one kind, in order: its first token,
+    the token after it, and the periods' texts."""
+    runs: list[tuple[int, int, list[str]]] = []
+    i = 0
+    while i < len(tokens):
+        texts: list[str] = []
+        periods: list[Period] = []
+        j = i
+        while (found := _period_at(tokens, j)) is not None:
+            texts.append(found[0])
+            periods.append(found[1])
+            j += found[2]
+        keys = [_order(p) for p in periods]
+        if (
+            periods
+            and len({_key(p) for p in periods}) == len(periods)
+            and len({_kind(p) for p in periods}) == 1
+            and (keys == sorted(keys) or keys == sorted(keys, reverse=True))
+        ):
+            runs.append((i, j, texts))
+        i = max(j, i + 1)
+    return runs
+
+
+def _pair_tables(
+    text: str, titles: list[str]
+) -> Iterator[tuple[str, str, list[list[str]]]]:
+    """A table that prints each period's amount beside its share of a total
+    ("3Q14 2Q14 3Q13 (In NT$ billions) Amount % Amount % Amount % Cash &
+    Marketable Securities 290.34 21.5% 314.59 23.4% 218.16 18.5% ...",
+    TSMC's balance sheet slide), read for its amounts.
+
+    The periods are the run of as many periods as the header has pairs,
+    right before it, or, where the text printed none there, the first such
+    run after the table's rows (the text of TSMC's decks from 2023 sets
+    "1Q23 4Q22 1Q22" after them). Each row prints an amount and a share
+    for every period. One row is the total, every share 100%, and a row is
+    read where each share is its amount's share of the total's, within the
+    rounding of the figures; the table is read where two rows besides the
+    total are, so figures the text crossed or a share of another total do
+    not pass.
+    """
+    tokens = _tokens(text)
+    runs = _period_runs(tokens)
+    i = 0
+    while i < len(tokens):
+        pairs = _pairs_at(tokens, i)
+        if pairs < 2 or (i > 0 and _pairs_at(tokens, i - 1)):
+            i += 1
+            continue
+        j = i
+        while j < len(tokens) and (
+            tokens[j].lower() == "amount%"
+            or _AMOUNT.fullmatch(tokens[j])
+            or tokens[j] == "%"
+        ):
+            j += 1
+        rows, end = _pair_rows(tokens, j, pairs)
+        before = [
+            r
+            for r in runs
+            if len(r[2]) == pairs
+            and r[1] <= i
+            and i - r[1] <= _PAIR_GAP
+            and not any(_is_figure(t) for t in tokens[r[1] : i])
+        ]
+        later = next(
+            (k for k in range(end, len(tokens)) if _pairs_at(tokens, k) >= 2),
+            len(tokens),
+        )
+        after = [r for r in runs if len(r[2]) == pairs and end <= r[0] < later]
+        run = before[-1] if before else (after[0] if after else None)
+        kept = _shares_follow(rows) if run else []
+        if run and kept:
+            # The text before the header, with the scale between its periods
+            # and its pairs.
+            lead = run[0] if before else i
+            words = tokens[max(0, lead - 40) : lead] + tokens[run[1] : i] * bool(before)
+            context = " ".join(words)[-300:]
+            yield (titles[0] if titles else ""), context, [[""] + run[2]] + kept
+        i = max(end, i + 1)
+
+
+def _pair_rows(tokens: list[str], i: int, pairs: int) -> tuple[list[list[str]], int]:
+    """The rows from token ``i``: a label, then an amount and a share for
+    each of ``pairs`` periods; the first token no row can take ends them."""
+    rows: list[list[str]] = []
+    while i < len(tokens):
+        j = i
+        while j < len(tokens) and (
+            not _is_figure(tokens[j])
+            # A dash between words ("Accounts Receivable — Trade").
+            or (
+                _DASH.fullmatch(tokens[j])
+                and j + 1 < len(tokens)
+                and not _is_figure(tokens[j + 1])
+            )
+        ):
+            j += 1
+        label = tokens[i:j]
+        figures = tokens[j : j + 2 * pairs]
+        if (
+            not label
+            or len(label) > _LABEL_TOKENS
+            or not re.search(r"[A-Za-z]", " ".join(label))
+            or len(figures) < 2 * pairs
+            or not all(
+                _is_figure(f)
+                and (_SHARE_FIGURE.fullmatch(f) if k % 2 else not f.endswith("%"))
+                for k, f in enumerate(figures)
+            )
+        ):
+            break
+        rows.append([" ".join(label), *figures])
+        i = j + 2 * pairs
+    return rows, i
+
+
+def _share(token: str) -> Optional[float]:
+    m = re.fullmatch(r"([+\-–]?)(\()?(\d{1,3}(?:\.\d+)?)\)?%", token)
+    if not m:
+        return None
+    value = float(m.group(3))
+    return -value if m.group(1) in ("-", "–") or m.group(2) else value
+
+
+def _shares_follow(rows: list[list[str]]) -> list[list[str]]:
+    """The rows whose shares are their amounts' shares of the total row's,
+    each as a row of amounts; none where no row is the total or fewer than
+    two others follow."""
+    totals = [r for r in rows if all(_share(s) == 100 for s in r[2::2])]
+    if not totals:
+        return []
+    total = totals[0]
+    kept: list[list[str]] = []
+    fits = 0
+    for row in rows:
+        ok = True
+        for k in range(1, len(row), 2):
+            amount, whole = _amount(row[k]), _amount(total[k])
+            share = _share(row[k + 1])
+            if amount is None or whole is None or share is None or whole == 0:
+                ok = False
+                break
+            # A unit of the share's last digit: TSMC's 1Q23 slide prints cash
+            # as 31.6% of total assets, 1,589.19 of 5,045.84 (31.49%).
+            error = (
+                2 * _half_unit(row[k + 1])
+                + 100 * _half_unit(row[k]) / abs(whole)
+                + 100 * abs(amount) * _half_unit(total[k]) / whole**2
+                + 0.05
+            )
+            if abs(100 * amount / whole - share) > error:
+                ok = False
+                break
+        if ok:
+            fits += row is not total
+            kept.append([row[0], *row[1::2]])
+    return kept if fits >= 2 else []
 
 
 #: The word that heads a column of guidance beside a period's results.
@@ -878,6 +1174,37 @@ def _figures_from(tokens: list[str], j: int) -> int:
     while j + n < len(tokens) and _is_figure(tokens[j + n]):
         n += 1
     return n
+
+
+def _names_period(label: list[str]) -> bool:
+    """Whether a row's label is a period: a chart's series by quarter under
+    a header of years (ASML's "Q3 533 958 934 697 555" before Q4's), whose
+    blank columns are no row's left out."""
+    return bool(_PERIOD_LABEL.fullmatch(" ".join(label)))
+
+
+#: A period as a row's label prints it, its year too or not: "Q3", "Q3 14",
+#: "2Q", "H1", "FY2014", "2014".
+_PERIOD_LABEL = re.compile(
+    r"(?:Q[1-4]|[1-4]Q|H[12])(?:[-\s']?(?:FY\s?)?(?:19|20)?\d\d)?"
+    r"|FY\s?(?:19|20)?\d\d|(?:19|20)\d\d",
+    re.I,
+)
+
+
+def _row_follows(tokens: list[str], j: int, periods: int) -> bool:
+    """Whether a whole row starts at token ``j``: a label of words, then a
+    figure for every period."""
+    k = j
+    while k < len(tokens) and not _is_figure(tokens[k]):
+        k += 1
+    words = tokens[j:k]
+    return (
+        0 < len(words) <= _LABEL_TOKENS
+        and bool(re.search(r"[A-Za-z]", " ".join(words)))
+        and _header_at(tokens, j) is None
+        and _run_at(tokens, k, periods)
+    )
 
 
 def _run_at(tokens: list[str], j: int, n: int) -> bool:
