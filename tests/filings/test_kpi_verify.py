@@ -1,5 +1,6 @@
 """The second question asked about a kept proposal, and how its answer is read."""
 
+from dataclasses import replace
 from decimal import Decimal
 
 from filings.kpis import clauses, llm, verify
@@ -295,6 +296,19 @@ def test_a_flow_must_cover_its_period_as_the_subject_says():
     # A balance at year end is the fourth quarter's and the year's alike.
     assert verify.objection(full, quarter, MEMBERS) is None
     assert verify.objection(full, quarter, MARGIN) is None
+
+
+def test_a_year_to_date_the_checks_placed_keeps_their_words_for_it():
+    # "through the third quarter" names a quarter and is the nine months the
+    # checks moved the figure onto.
+    nine = replace(_fact("q", "3.01", quarter=3), months=9)
+    said = _answer(
+        period="a quarter", subject="energy storage deployed through the third quarter"
+    )
+    assert verify.objection(said, nine, REVENUE) is None
+    assert verify.objection(
+        _answer(period="a quarter", subject="third quarter revenue"), nine, REVENUE
+    )
 
 
 def test_a_forecast_or_hypothetical_must_be_named():

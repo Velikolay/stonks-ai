@@ -348,6 +348,8 @@ def test_number_words_ground_like_digits():
         ("have over fifteen billion views each day globally", 15 * 10**9),
         ("one and a half billion users", 15 * 10**8),
         ("twenty-five million members", 25 * 10**6),
+        # Hundreds of every word before: 2,100 thousand, not 120.
+        ("twenty one hundred thousand riders", 2_100_000),
     ]:
         assert value_in_units(Decimal(value), "units", quote) == Decimal(value), quote
 
@@ -2310,6 +2312,93 @@ def test_a_company_figure_the_part_check_finds_a_segments_is_that_segments():
     # A part that names no listed segment stays dropped on the company.
     assert by_value[Decimal("1.0")].dropped is not None
     assert by_value[Decimal("1.0")].proposal.member == ""
+
+
+def test_a_company_figure_on_a_segment_the_model_filed_is_no_second_fact():
+    # An annual MD&A moves both onto the year: the company copy repeats the
+    # segment's own fact and stays dropped.
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = "Computing and Graphics segment revenue was $3.5 billion in 2026, up 20%."
+
+    def ask(prompt, schema):
+        return {
+            "facts": [
+                _fact(
+                    n=1,
+                    kpi="revenue",
+                    kind="actual",
+                    year=2026,
+                    period="Q4",
+                    amount=[3.5],
+                    segment=segment,
+                )
+                for segment in ("Computing and Graphics", "")
+            ]
+        }
+
+    found = candidates(
+        ask,
+        "Acme",
+        [REVENUE],
+        date(2027, 2, 10),
+        text,
+        calendar,
+        verify=False,
+        segments=[("Product", "Computing and Graphics")],
+        annual=True,
+    )
+    kept = [c for c in found if c.dropped is None]
+    assert [(c.proposal.member, c.proposal.fiscal_quarter) for c in kept] == [
+        ("Computing and Graphics", None)
+    ]
+
+
+def test_a_year_to_date_moved_onto_a_year_a_table_prints_is_the_tables():
+    spec = llm.KpiSpec(
+        "operating_cash_flow",
+        "Operating Cash Flow",
+        "usd",
+        "flow",
+        pattern=r"cash provided by operat",
+    )
+    calendar = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2002, 12, 31), 2002, 4),
+            FilingPeriod(2, "10-K", date(2003, 12, 31), 2003, 4),
+        ]
+    )
+    text = (
+        "Highlights include net cash provided by operating activities of $300 "
+        "million. Net cash provided by operating activities year-to-date was "
+        "$300 million."
+    )
+    fact = _fact(
+        n=1,
+        kpi="operating_cash_flow",
+        kind="actual",
+        year=2003,
+        period="Q4",
+        amount=[300],
+        scale="millions",
+    )
+
+    def run(printed):
+        (found,) = candidates(
+            lambda prompt, schema: {"facts": [fact]},
+            "Acme",
+            [spec],
+            date(2004, 2, 10),
+            text,
+            calendar,
+            verify=False,
+            printed=printed,
+        )
+        return found
+
+    assert run(frozenset()).dropped is None
+    assert run(frozenset({("operating_cash_flow", 2003, None)})).dropped == (
+        "a table prints this result"
+    )
 
 
 def test_a_segments_fact_is_scored_on_its_member():

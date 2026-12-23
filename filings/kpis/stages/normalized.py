@@ -1024,8 +1024,17 @@ def _unit(value: object) -> Decimal:
 
 
 def _rounds_to(finer: object, coarser: object) -> bool:
-    """Whether ``coarser`` is ``finer`` rounded to the coarser's last digit."""
+    """Whether ``coarser`` is ``finer`` rounded to the coarser's last digit.
+
+    A whole number's trailing zeros may be digits printed, not rounding:
+    "20%" is no rounding of 15%, nor "$3 billion" of $2.5 billion. So a
+    figure of 10 or more counts as rounded to its second significant digit
+    at the coarsest ("$2.6 trillion" of $2,601 billion), while a single
+    digit is rounded to itself ("9%" of 8.7%)."""
     unit = _unit(coarser)
+    whole = Decimal(str(coarser))
+    if abs(whole) >= 10:
+        unit = min(unit, Decimal(1).scaleb(whole.adjusted() - 1))
     if _unit(finer) >= unit:
         return False
     rounded = (Decimal(str(finer)) / unit).quantize(Decimal(1), ROUND_HALF_UP) * unit

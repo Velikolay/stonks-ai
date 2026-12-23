@@ -1402,8 +1402,11 @@ ORGANIC_BASIS = re.compile(
     r"excluding(?:[^.;]|\.(?=\s?\d)){0,80}?\b(?:currency|foreign exchange|exchange rates?)|"
     # A named business left out, which a company's own pattern names
     # ("up 11% year-over-year, excluding VMware", Broadcom's fiscal 2024):
-    # growth without an acquisition is organic (owner decision).
-    r"excluding (?:the results of )?(?:the )?(?-i:[A-Z][A-Za-z]*[A-Z][A-Za-z]*\b|"
+    # growth without an acquisition is organic (owner decision). A name in
+    # mixed case: an initialism ("excluding TAC", "excluding ZEV credits",
+    # "excluding SBC") names a cost or an item, not a business.
+    r"excluding (?:the results of )?(?:the )?"
+    r"(?-i:(?=[A-Za-z]*[a-z])[A-Z][A-Za-z]*[A-Z][A-Za-z]*\b|"
     r"[A-Z][a-z]+ (?:[A-Z][a-z]+ )*(?:Group|Products|segment|business)\b)",
     re.I,
 )
@@ -2202,6 +2205,15 @@ _NINE_MONTHS = re.compile(
     r"\b(?:36|39|40|thirty-six|thirty-nine|forty)[ -]weeks?\b",
     re.I,
 )
+
+
+def names_nine_months(text: str) -> bool:
+    """Whether the text names the first nine months of a year, as
+    :func:`longer_span` reads them: "nine months", "through the third
+    quarter", "36 weeks"."""
+    return bool(_NINE_MONTHS.search(text))
+
+
 #: "Sales for the twenty-six week period" (Walmart's early releases).
 _SIX_MONTHS = re.compile(
     r"\bsix[ -]months?\b|\b6[ -]months?\b|\bfirst half\b|"

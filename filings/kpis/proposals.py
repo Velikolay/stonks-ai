@@ -1161,11 +1161,12 @@ def candidates(
     )
     own_names = segments_named(specs, segments, segment_names or {})
     text_sentences: Optional[list[str]] = None
-    # What the model filed on a segment itself: a company figure moved there
-    # would repeat it.
-    on_segments = {_slot_of(p) for p in proposals if p.member}
     if annual:
         proposals = [on_year(p) for p in proposals]
+    # What the model filed on a segment itself: a company figure moved there
+    # would repeat it. Read after the move onto the year, which the company
+    # figure moved there has made too.
+    on_segments = {_slot_of(p) for p in proposals if p.member}
     out = []
     for p in proposals:
         spec = by_kpi[p.kpi]
@@ -1242,6 +1243,13 @@ def candidates(
                         span, spec, text_sentences
                     ):
                         p, candidate = span, again
+                        # On the year, a table may print it where it printed
+                        # no fourth quarter.
+                        moved_own = own_segment_of(p, by_kpi)
+                        if not moved_own.member and printed_by_table(
+                            moved_own, printed, forecast, spec.aggregation == "stock"
+                        ):
+                            candidate = Candidate(p, None, None, None, TABLE_PRINTS)
         out.append(candidate)
     if asking:
         out = _verified(

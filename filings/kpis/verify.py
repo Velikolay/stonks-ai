@@ -738,10 +738,13 @@ def objection(
     if spec.aggregation == "flow" and proposal.kind == "actual" and proposal.months:
         # A year to date the checks placed: only a quarter the description
         # names, and no year to date, says otherwise.
+        # The checks' own words for the span count too: "through the third
+        # quarter" names a quarter and is the nine months.
         if (
             period == "a quarter"
             and _PERIODS["a quarter"].search(subject)
             and not _PERIODS["nine months"].search(subject)
+            and not clauses.names_nine_months(subject)
         ):
             return f"a quarter's figure: {why}"
     elif (

@@ -3116,6 +3116,12 @@ def test_a_figure_rounds_to_its_last_printed_digit():
     assert normalized._rounds_to(Decimal("2601e9"), Decimal("2.6e12"))
     assert not normalized._rounds_to(Decimal("15"), Decimal("16"))
     assert not normalized._rounds_to(Decimal("2.6e12"), Decimal("2601e9"))
+    # Trailing zeros are digits printed: 20% is no rounding of 15%, nor
+    # $3 billion of $2.5 billion.
+    assert not normalized._rounds_to(Decimal("15"), Decimal("20"))
+    assert not normalized._rounds_to(Decimal("2.5e9"), Decimal("3e9"))
+    # A single digit is rounded to itself.
+    assert normalized._rounds_to(Decimal("8.7"), Decimal("9"))
 
 
 def test_a_split_adds_up_within_half_a_rounding_unit_per_part():
@@ -3173,6 +3179,8 @@ def test_a_missing_middle_quarter_is_the_nine_months_less_the_others():
     assert {q: r["value"] for q, r in rows.items()} == {1: 10, 2: 15, 3: 20}
     assert rows[2]["source_type"] == "calculated"
     assert rows[2]["source_quote"].startswith("= 9M Q3 2025 = 45")
+    # The quarter ends on its own day, not the nine months'.
+    assert rows[2]["period_end"] != rows[3]["period_end"]
 
 
 def test_a_missing_quarter_is_not_the_year_less_three_quarters():

@@ -118,9 +118,10 @@ def _spelled(phrase: str) -> Optional[Decimal]:
     previous = ""
     for word in words:
         if word == "hundred":
-            if previous not in _UNIT_WORDS and previous != "a":
+            # Hundreds of all the words before: "twenty one hundred" is 2,100.
+            if (previous not in _UNIT_WORDS and previous != "a") or total >= 100:
                 return None
-            total = (total - _WORDS[previous]) + _WORDS[previous] * 100
+            total *= 100
         elif word == "and":
             if previous != "hundred":
                 return None

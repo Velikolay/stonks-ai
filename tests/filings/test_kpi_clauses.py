@@ -3124,6 +3124,10 @@ def test_excluding_a_named_business_is_organic():
     assert _why(organic, quote, "11", scale="units") is None
     assert clauses.ORGANIC_BASIS.search("excluding the Memory Products Group segment")
     assert not clauses.ORGANIC_BASIS.search("excluding the impact of fuel")
+    # An initialism names a cost or an item, not a business.
+    assert clauses.ORGANIC_BASIS.search("up 11% year-over-year, excluding VMware")
+    for item in ("excluding TAC", "excluding ZEV credits", "excluding SBC"):
+        assert not clauses.ORGANIC_BASIS.search(f"revenue grew 20% {item}"), item
 
 
 def test_a_weekly_frequency_counts_the_kpi_named_before_it():

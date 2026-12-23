@@ -317,7 +317,10 @@ def _inner_quarters(
             if base["unit"] == PER_SHARE and value <= 0:
                 break
             quote = f"= {_describe(ytd)} - " + " - ".join(_describe(p) for p in parts)
-            derived = _output(base, value, year, q, "calculated", ytd, quote)
+            # The year to date's document, but it closes a later quarter:
+            # the quarter's own end comes from the calendar.
+            origin = {**ytd, "period_end": None}
+            derived = _output(base, value, year, q, "calculated", origin, quote)
             out.append(derived)
             quarters[q] = {**derived, "period_months": 3, "period_end": None}
             break
