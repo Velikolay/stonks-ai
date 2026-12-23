@@ -259,6 +259,51 @@ def edgar_filer(url: str) -> Optional[int]:
     return int(m.group(1)) if m else None
 
 
+_ORDINALS = {"first": 1, "second": 2, "third": 3, "fourth": 4}
+_QUARTER = r"(first|second|third|fourth)[ -]quarter"
+#: The quarter and year a period names: "Third Quarter 2013", "fourth
+#: quarter and full year 2023", "first quarter of fiscal 2015", "2012
+#: Third Quarter".
+_QUARTER_YEAR = re.compile(
+    _QUARTER + r"(?:\s+and\s+(?:full|fiscal)[ -]year)?,?\s+(?:of\s+)?"
+    r"(?:fiscal\s+(?:year\s+)?)?((?:19|20)\d\d)\b",
+    re.I,
+)
+_YEAR_QUARTER = re.compile(r"\b((?:19|20)\d\d)\s+" + _QUARTER, re.I)
+#: A headline that names the period a document reports on: a release's
+#: "Reports Results for Third Quarter 2013", a deck's "Third Quarter 2012
+#: Earnings Call". Elsewhere a period named in the opening is as often a
+#: comparative ("compared with the third quarter of 2025") or a trend
+#: table's first column.
+_HEADLINE = re.compile(
+    r"(?:reports?|reported|announces?|announced)\s+(?:(?:its|financial|record)"
+    r"\s+)*results\s+for\s+(?:the\s+)?([^.;]{0,60})"
+    r"|([^.;]{0,45})\s+earnings\s+(?:call|webcast|conference)",
+    re.I,
+)
+
+
+def stated_period(text: str) -> Optional[tuple[int, int]]:
+    """The fiscal year and quarter a document's headline reports on.
+
+    Moody's feed lists its third-quarter 2012 release and deck under 2013
+    and 2013's under 2012 (issue 772), so each came out a year off; the
+    headline says which is which. A date beside the headline ("February
+    13, 2024 Fourth Quarter and Full Year 2023 Earnings Call") is not its
+    period.
+    """
+    text = _MONTH_DAY_YEAR.sub(" ", _DAY_MONTH_YEAR.sub(" ", text))
+    for m in _HEADLINE.finditer(text):
+        words = m.group(1) or m.group(2)
+        found = _QUARTER_YEAR.search(words)
+        if found:
+            return int(found.group(2)), _ORDINALS[found.group(1).lower()]
+        found = _YEAR_QUARTER.search(words)
+        if found:
+            return int(found.group(1)), _ORDINALS[found.group(2).lower()]
+    return None
+
+
 def page_date(text: str, within: int = 2000) -> Optional[date]:
     """The first date the start of a page prints ("26 February 2025")."""
     head = text[:within]

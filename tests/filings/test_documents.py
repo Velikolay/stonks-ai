@@ -255,6 +255,36 @@ def test_a_page_source_is_one_document_dated_by_its_text():
     assert ir.page_date("no date here") is None
 
 
+def test_a_headline_states_the_quarter_a_report_is_on():
+    # Moody's feed files its third-quarter 2013 release under 2012 (issue 772).
+    assert ir.stated_period(
+        "MOODY'S CORPORATION REPORTS RESULTS FOR THIRD QUARTER 2013 Revenue "
+        "up 10% compared with the third quarter of 2012"
+    ) == (2013, 3)
+    assert ir.stated_period(
+        "Third Quarter 2012 Earnings Call October 26, 2012 Overview"
+    ) == (2012, 3)
+    # The call's date is not its period.
+    assert ir.stated_period(
+        "February 13, 2024 Fourth Quarter and Full Year 2023 Earnings Call"
+    ) == (2023, 4)
+    assert ir.stated_period(
+        "Announces results for the first quarter of fiscal 2015"
+    ) == (
+        2015,
+        1,
+    )
+    # A comparative or a trend table's first column names no report.
+    assert (
+        ir.stated_period(
+            "Net sales increased 11% to $180.2 billion, compared with $158.9 billion "
+            "in third quarter 2025"
+        )
+        is None
+    )
+    assert ir.stated_period("Q3 FY26 Q2 FY26 Q1 FY26 Data Center revenue") is None
+
+
 def test_mdna_section_is_the_heading_followed_by_the_longest_section():
     from filings.documents.mdna import section_html
     from filings.documents.text import html_text

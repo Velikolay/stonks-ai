@@ -45,7 +45,7 @@ from filings.documents import (
 )
 from filings.documents.extract import TABLE_PDFS, TABULAR, cell_rows
 from filings.documents.store import BlobStore
-from filings.documents.text import document_text, is_image_only
+from filings.documents.text import document_text, is_image_only, opening_text
 from filings.fiscal_periods import FiscalCalendar, calendar_from_db
 from filings.parsers.doc_tables import PARSER_VERSION
 
@@ -702,19 +702,44 @@ async def ingest_ir(
     # files keeps each stored document under the URL its facts quote.
     # Every row a key holds: a document stored under its old and its new
     # folder is two rows, and each takes the corrected date.
-    known: dict[str, list[tuple[str, date]]] = {}
+    known: dict[str, list[asyncpg.Record]] = {}
     for r in await conn.fetch(
-        "SELECT url, published_date FROM docs.source_documents "
+        "SELECT url, published_date, fiscal_year, fiscal_quarter, sha256, "
+        "content_type FROM docs.source_documents "
         "WHERE company_id = $1 ORDER BY url",
         company_id,
     ):
-        known.setdefault(ir.stored_url(r["url"]), []).append(
-            (r["url"], r["published_date"])
-        )
+        known.setdefault(ir.stored_url(r["url"]), []).append(r)
     earnings = await _earnings_dates(conn, company_id)
     period_ends = await _period_ends(conn, company_id)
     calendar = await _calendar(conn, company_id)
     ciks = set(await _company_ciks(conn, company_id))
+
+    def dated(
+        year: Optional[int],
+        quarter: Optional[int],
+        report_date: Optional[date],
+        on_year: bool,
+    ) -> tuple[Optional[date], date]:
+        """The period's end and the day a document of it came out."""
+        period_end = period_ends.get((year, quarter)) if year and quarter else None
+        if period_end is None and year and quarter and calendar is not None:
+            # A quarter before the first XBRL filing: its end from the
+            # company's year ends, not the feed's report date, which can
+            # be a later release's (Visa's fiscal 2008 and 2009 reports).
+            period_end = calendar.period_end_of(year, quarter)
+        if on_year and year:
+            # A year's report filed under the next year's: dated by its
+            # own year's end, so it comes out with that year's results.
+            period_end = period_ends.get((year, 4)) or (
+                calendar.period_end_of(year, 4) if calendar is not None else None
+            )
+        # The feed's report date is the next year's: with no release
+        # after it, such a report comes out at its own year's end.
+        if on_year and period_end:
+            report_date = None
+        return period_end, published_date(report_date, earnings, period_end)
+
     stored = 0
     listed = await asyncio.to_thread(ir.discover, mine, fetcher)
     for doc in listed:
@@ -725,28 +750,43 @@ async def ingest_ir(
             logger.info("%s skipped: filed by CIK %s, not this company", doc.url, filer)
             continue
         year, quarter = doc.fiscal_year, doc.fiscal_quarter
-        period_end = period_ends.get((year, quarter)) if year and quarter else None
-        if period_end is None and year and quarter and calendar is not None:
-            # A quarter before the first XBRL filing: its end from the
-            # company's year ends, not the feed's report date, which can
-            # be a later release's (Visa's fiscal 2008 and 2009 reports).
-            period_end = calendar.period_end_of(year, quarter)
-        if doc.reports_on_year and year:
-            # A year's report filed under the next year's: dated by its
-            # own year's end, so it comes out with that year's results.
-            period_end = period_ends.get((year, 4)) or (
-                calendar.period_end_of(year, 4) if calendar is not None else None
+        period_end, published = dated(
+            year, quarter, doc.report_date, doc.reports_on_year
+        )
+        # A feed can file a report under another quarter (Moody's third
+        # quarters of 2012 and 2013, swapped): the headline's period wins,
+        # and the feed's report date, which is the other quarter's, goes.
+        restates = bool(year and quarter) and not (
+            doc.dated_by_text or doc.reports_on_year
+        )
+        stored_rows = known.get(ir.stored_url(doc.url))
+        if stored_rows and restates:
+            blob = store.get(stored_rows[0]["sha256"])
+            stated = (
+                ir.stated_period(
+                    await asyncio.to_thread(
+                        opening_text, blob, stored_rows[0]["content_type"]
+                    )
+                )
+                if blob is not None
+                else None
             )
-        # The feed's report date is the next year's: with no release after
-        # it, such a report comes out at its own year's end.
-        report_date = None if doc.reports_on_year and period_end else doc.report_date
-        published = published_date(report_date, earnings, period_end)
-        if ir.stored_url(doc.url) in known:
+            if stated and stated != (year, quarter):
+                year, quarter = stated
+                period_end, published = dated(year, quarter, None, False)
+        if stored_rows:
             undated = period_end is None and doc.report_date is None
-            for url, stored_date in known[ir.stored_url(doc.url)]:
+            for row in stored_rows:
+                url, stored_date = row["url"], row["published_date"]
+                moved = (year, quarter) != (doc.fiscal_year, doc.fiscal_quarter) and (
+                    row["fiscal_year"],
+                    row["fiscal_quarter"],
+                ) != (year, quarter)
                 # A document nothing dates was dated the day it was first
                 # stored; another run's day is no better.
-                if doc.dated_by_text or undated or stored_date == published:
+                if not moved and (
+                    doc.dated_by_text or undated or stored_date == published
+                ):
                     continue
                 # The date rule changed or the feed did: a stored document
                 # keeps its bytes and takes the corrected date, and the
@@ -756,9 +796,10 @@ async def ingest_ir(
                 # year (Amazon's letters, stored a year late).
                 await conn.execute(
                     "UPDATE docs.source_documents SET published_date = $1, "
-                    "fiscal_year = CASE WHEN $6 THEN $4 "
+                    "fiscal_year = CASE WHEN $6 OR $7 THEN $4 "
                     "ELSE COALESCE(fiscal_year, $4) END, "
-                    "fiscal_quarter = COALESCE(fiscal_quarter, $5), "
+                    "fiscal_quarter = CASE WHEN $7 THEN $5 "
+                    "ELSE COALESCE(fiscal_quarter, $5) END, "
                     "updated_at = CURRENT_TIMESTAMP WHERE company_id = $2 AND url = $3",
                     published,
                     company_id,
@@ -766,8 +807,16 @@ async def ingest_ir(
                     year,
                     quarter,
                     doc.reports_on_year,
+                    moved,
                 )
-                logger.info("%s redated %s -> %s", url, stored_date, published)
+                logger.info(
+                    "%s redated %s -> %s (%s Q%s)",
+                    url,
+                    stored_date,
+                    published,
+                    year,
+                    quarter,
+                )
             continue
         if doc.may_be_missing and period_end is None:
             continue  # a quarter the company has not reported yet
@@ -776,6 +825,13 @@ async def ingest_ir(
         )
         if data is None:
             continue
+        if restates:
+            stated = ir.stated_period(
+                await asyncio.to_thread(opening_text, data, doc.content_type)
+            )
+            if stated and stated != (year, quarter):
+                year, quarter = stated
+                period_end, published = dated(year, quarter, None, False)
         if doc.dated_by_text:
             published = ir.page_date(document_text(data, doc.content_type)) or (
                 date.today()
@@ -791,8 +847,8 @@ async def ingest_ir(
             content_type=doc.content_type,
             published_date=published,
             title=doc.title or None,
-            fiscal_year=doc.fiscal_year,
-            fiscal_quarter=doc.fiscal_quarter,
+            fiscal_year=year,
+            fiscal_quarter=quarter,
             image_only=is_image_only(data, doc.content_type),
         )
     return stored

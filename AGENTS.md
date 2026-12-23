@@ -1976,7 +1976,7 @@ is a URL per fiscal quarter (Microsoft's investor metrics and call
 transcript pages, from FY2023 and FY2022); `page` is one fixed document.
 A report is dated by the first EDGAR earnings release within 100 days
 after its fiscal quarter's end, not by the feed: Q4 Inc dated Visa's
-fiscal 2008-2009 reports one release late. A document of an annual report
+fiscal 2008-2009 reports one release late. A report whose headline names another quarter than the feed's ("Reports Results for Third Quarter 2013", "Third Quarter 2012 Earnings Call", a date beside it left out) takes the headline's, stored or new (`stated_period` in [ir.py](filings/documents/ir.py)): Moody's feed swapped its third-quarter 2012 and 2013 release and deck, and 2013's guidance read as issued in 2012 (issue 772). A period named elsewhere in the opening is as often a comparative or a trend table's first column, so only the headline counts; of 2,386 stored IR documents, those four moved. A document of an annual report
 whose title opens on the year before the report's is that year's, dated by
 that year's fourth-quarter release, else its year end (`year_of_title` in
 [ir.py](filings/documents/ir.py)): Amazon's feed files each letter under
