@@ -2050,12 +2050,13 @@ So is a dated span set against the year before ("3 Months Ended September 30,
 2014 vs. 2013", `yoy_period` in [headers.py](filings/parsers/doc_tables/headers.py),
 parser 41): Visa's MD&A volume growth tables by region and product. A
 change column that names its two years ("% Change | ’25 vs ’24", "2021 vs
-2020 % Change"), or one year beside the change words ("Percent Increase
+2020 % Change", "2023 to 2024 % Change", parser 46), or one year beside the change words ("Percent Increase
 (Decrease) | 2013"), is the change to the column of the later year,
 nearest before it first, where the table prints the year before on the
 same span (`_change_to_year`, parser 45): S&P Global's 10-K MD&A segment
 tables, SoFi's 10-Qs and Mastercard's 10-Ks, about 14,000 cells at 12
-companies. One between a year and the year before ("2014 | Change | 2013 |
+companies; "to" between the years dates Uber's 10-K MD&A changes from
+FY2019 and Meta's FY2012 10-K, 162 and 22 cells. One between a year and the year before ("2014 | Change | 2013 |
 Change | 2012", Apple's 10-Ks) is the change to the year on its left
 (`_between_years`). Both date only a column's percent cells, so a dollar
 change under the same header stays a change, and a change in dollars or
@@ -2380,6 +2381,17 @@ more: Amazon's Q1 releases from 2021 print two spacer cells fewer in the
 span row of their cash flow statement, so "Twelve Months Ended March 31,"
 sat over the first trailing year alone and the second read as fiscal
 2021 (with Uber's, Visa's and Walmart's tables, about 1,300 cells). A
+header row whose cells span rows and that ends short of the figures by
+the same count of columns all along is placed again that many columns
+right, where then fewer columns of figures lack a header, no header sits
+over no figure and a header over several figures of a row still heads
+them all (`_with_short_headers_padded` in
+[html.py](filings/parsers/doc_tables/html.py), parser 46): Uber's 10-K
+MD&A tables of FY2019 to FY2025 print "Year Ended December 31," and the
+change headers six cells short, so "2019 to 2020 % Change" sat over
+2020's figures and the last change had no header; in six of its 10-Ks,
+113 amounts moved back under their years and 63 cells to their own
+columns, and no other company's table moved. A
 bold table of one column of heading lines and no figure (TSMC's statements
 print their name, period and scale in a box above the table) reads as
 those lines printed above the next table (`_box_lines`); a box of plain

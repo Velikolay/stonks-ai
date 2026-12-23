@@ -27,7 +27,8 @@ from typing import Optional
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
 #: 46: change columns the parser had left undated: a footnote mark inside
-#: the basis ("% Change (Constant Currency ⁽¹⁾)").
+#: the basis ("% Change (Constant Currency ⁽¹⁾)"), "2023 to 2024 % Change",
+#: and a header row set short of its figures placed over them.
 PARSER_VERSION = 46
 
 

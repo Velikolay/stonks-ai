@@ -2170,9 +2170,10 @@ def _year_over_year(
 
 
 #: Two years a change column compares, in either order: "2025 vs. 2024",
-#: "’25 vs ’24", "2017 vs. 2018", "2005 versus 2004".
+#: "’25 vs ’24", "2017 vs. 2018", "2005 versus 2004", "2023 to 2024"
+#: (Uber's and Meta's 10-Ks, parser 46).
 _YEARS_COMPARED = re.compile(
-    r"(?<![\d$])(?P<a>(?:19|20)\d\d|['’‘]\d\d)\s+(?:vs\.?|versus)\s+"
+    r"(?<![\d$])(?P<a>(?:19|20)\d\d|['’‘]\d\d)\s+(?:vs\.?|versus|to)\s+"
     r"(?P<b>(?:19|20)\d\d|['’‘]\d\d)(?![\d%])",
     re.I,
 )
