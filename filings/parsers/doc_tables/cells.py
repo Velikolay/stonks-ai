@@ -1964,6 +1964,15 @@ def _with_periods_above(
 #: change that says which sign is favorable ("% Change Favorable
 #: (Unfavorable)"), which names no basis.
 _CHANGE_BASIS = re.compile(r"\s*\([A-Za-z][A-Za-z .-]*\)$")
+
+
+def _without_marks(text: str) -> str:
+    """A header's words without its footnote marks, wherever they sit: a
+    superscript inside a parenthetical as well as one at the end."""
+    text = normalize(_SUPERSCRIPTS.sub(" ", text)).replace(" )", ")")
+    return split_footnote(text)[0]
+
+
 _PLAIN_CHANGE = re.compile(
     r"(?:%|percent(?:age)?)?\s*"
     r"(?:change|chg\.?|growth|increase\s*(?:/\s*)?\(?decrease\)?)"
@@ -2110,8 +2119,10 @@ def _year_over_year(
         # A basis in parentheses after it is the change's own: "% Change
         # (Constant Currency)" beside "% Change" (Uber's segment revenue).
         # "% Increase (Decrease)" is plain as it stands, before a
-        # parenthetical is read as a basis.
-        own_text = split_footnote(own)[0]
+        # parenthetical is read as a basis. A footnote mark inside the
+        # basis is no part of it: "% Change (Constant Currency ⁽¹⁾)" (Uber's
+        # releases and 10-Ks from 2019).
+        own_text = _without_marks(own)
         if _YEAR_ON_YEAR.fullmatch(own_text.rstrip("*† ")):
             late = _labelled_year_pair(columns, j)
             if late is not None and column.period.months in (None, late.months):

@@ -2107,7 +2107,11 @@ change columns between, is the change to the later one, its basis in
 parentheses its own (`_dated_pair_before`): Uber's segment revenue tables
 print "% Change" and "% Change (Constant Currency)" after "Three Months
 Ended September 30, | 2025 | 2026", and S&P Global's releases to 2007
-"% Change" after "Three Months | 2007 | 2006". A growth column after a
+"% Change" after "Three Months | 2007 | 2006". A footnote mark inside the
+basis is no part of it (`_without_marks`, parser 46): Uber's releases and
+10-Ks from 2019 head the column "% Change (Constant Currency ⁽¹⁾)", and
+its 162 cells, the only constant-currency growth Uber prints by segment
+and for the year, had stayed changes with no period. A growth column after a
 measure, under the same dated header group ("Three Months Ended September
 30, 2026 | GDV (Bil.) | Growth (USD) | Growth (Local) | Purchase Volume
 (Bil.) | Growth (Local)"), with only other growth columns between, is the
