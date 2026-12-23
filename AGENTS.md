@@ -2165,6 +2165,46 @@ A span printed over two lines ("Three Months Ended" over "April 30,") is
 one span line, and it heads a plain change column beside the years too:
 Walmart's first-quarter fiscal 2026 release prints its years beside the
 scale line, "(Amounts in millions ...) | 2025 | 2024 | Percent Change".
+A span line over a header that prints more than bare years heads every
+column of it too, where no column names a span, a day or a quarter of its
+own (`_under_span_line` in [cells.py](filings/parsers/doc_tables/cells.py),
+parser 47): Meta's 10-Q MD&A tables print "Three Months Ended March 31,"
+over "2026 | (in millions, except percentages)", and Microsoft's fiscal
+2026 releases over "2026 | As Reported (GAAP)", whose years had read as
+fiscal years; Microsoft's products under "Three Months Ended June 30,
+2018" had no period. A line that names its years over columns that print
+theirs gives its span and day alone, and over columns that print none
+heads them where it names one year. A column under it that prints more
+than its year and the scale (a member, a measure, a basis: "ASML excl.
+Cymer", "Effects Cymer acquisition: ...", "As Reported (GAAP)") is the
+kind `other`, as a member column beside its span and year is (issue 342).
+A table that sets a period against the year before row by row, the
+measures in the columns under a span and its day with no year ("Three
+Months Ended December 31, | Revenue") and the years in the rows ("2023 As
+Reported (GAAP)", "2024 As Reported (GAAP)", then "Percentage Change Y/Y
+(GAAP)", "Constant Currency Impact"), is dated by its rows (`_year_rows`,
+`_on_row_year`): a row that opens on a year is that year's, a row that
+opens on none the year of the row above that does, and the row's basis
+words give the kind as a column's would ("As Adjusted (non-GAAP)" and an
+impact `other`), a change row's percent cells `yoy` to the later year and
+a column naming per share its unit. Only where the rows name exactly two
+years, a year apart, and a change row follows a row of each: Tesla's
+"2018 Notes | 2019 Notes | 2021 Notes" and S&P Global's amortization by
+year to come stay undated. Microsoft's releases are the only stored
+documents that print that shape (its constant currency reconciliations
+from fiscal 2015 and the GAAP to non-GAAP highlights from 2012): of the
+reconciliations' 3,976 cells 3,431 had no period and 349 have none now,
+the change and impact columns of the tables that put the measures in the
+rows (fiscal 2015, 2026), whose headers name no year (issue 663). Measured
+on every stored document: Microsoft 4,327 cells newly placed and 128
+moved; Meta's Q1 10-Q MD&A 138 cells and Visa's 46 moved from the fiscal
+year to the quarter; Moody's 426, S&P Global's 107, Walmart's 51 and
+TSMC's 47 to the quarter or the nine months as `other`; Mastercard's 189,
+Moody's 249, S&P Global's 88 and ASML's 80 newly dated, as `other` where
+the column names a member. None was a print the KPI tables kept, and no
+mapping reads an adjustment column as the line. Cells extracted before
+parser 47 read none of this: run `make documents-extract` before the
+refresh.
 A whole span line in a header row's label cell, beside bare years, heads
 those years (`_spans_from_labels` in
 [cells.py](filings/parsers/doc_tables/cells.py), parser 28): Microsoft's

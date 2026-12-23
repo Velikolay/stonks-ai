@@ -28,7 +28,10 @@ from typing import Optional
 #: re-extracted (``make documents-extract`` compares it per document).
 #: 46: slides' amount and share pairs, two-period tables checked by their
 #: changes, headers of days, short rows skipped, hidden rows the HTML lacks.
-PARSER_VERSION = 46
+#: 47: a span line over a header of measures or bases heads its columns, and
+#: the rows of a reconciliation that name its two years date them
+#: (``cells._under_span_line``, ``cells._year_rows``; issue 663).
+PARSER_VERSION = 47
 
 
 @dataclass(frozen=True)

@@ -385,6 +385,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
     # [label, level, saw_deeper_child, row index, heads_the_table]
     sections: list[list] = []
     repeated = _labels_repeated_under_siblings(rows)
+    row_years = _year_rows(rows)
+    years = frozenset(row_years.values())
     # Whether a row of figures came before: only the table's first row can
     # head it (``_is_block_heading``).
     figures_seen = False
@@ -669,6 +671,8 @@ def grid_cells(grid: Grid) -> list[TableCell]:
                 table_currency,
                 exceptions,
                 skip,
+                row_years.get(row.index),
+                years,
             )
         )
         if (
@@ -1736,6 +1740,63 @@ def _under_span_words(
     return [{j: span_words for j in filled}, *texts]
 
 
+def _names_own_period(text: str) -> bool:
+    """A header text that names a span, a day or a quarter of its own."""
+    return (
+        months_of(text) is not None
+        or bool(_MONTH.search(text))
+        or (read_period(text).fiscal_label or "").startswith("Q")
+    )
+
+
+def _under_span_line(
+    texts: list[dict[int, str]],
+    first: int,
+    width: int,
+    span_line: str,
+    values: Sequence[str],
+) -> tuple[list[dict[int, str]], str]:
+    """A span line over a header of measures, bases or years and their
+    words heads every column of it (parser 46).
+
+    Microsoft's releases print "Three Months Ended December 31," alone in
+    the label cell over "Revenue | Operating Income | Net Income" (its
+    constant currency reconciliations, fiscal 2015 to 2022), over "2026 |
+    As Reported (GAAP)" and "Percentage Change Y/Y | GAAP" (fiscal 2026),
+    and "Three Months Ended June 30, 2018" over its products' "Percentage
+    Change Y/Y (GAAP) | Constant Currency Impact": the columns had no span
+    and the years read as fiscal years. Only where no column names a span,
+    a day or a quarter of its own. A line that names its years ("Three
+    months ended March 31, 2012 and 2011") over columns that print theirs
+    gives its span and day alone, and over columns that print none heads
+    them only where it names one year.
+    """
+    # A scale line printed between the span line and the header joined it
+    # ("Three Months Ended June 30, | ($ in millions ...)"): the table's
+    # scale, read from the header text already, heads no column.
+    span = " | ".join(p for p in span_line.split(" | ") if not scale_in(p))
+    if _YEAR_IN.search(span_line):
+        if any(_YEAR_IN.search(t) for t in values):
+            span = _without_years(span)
+        elif len(set(_YEAR_IN.findall(span_line))) != 1:
+            return texts, ""
+    return [{j: span for j in range(first, width)}, *texts], span
+
+
+def _names_member(header: str, span: str) -> bool:
+    """Whether a column under a span line (``_under_span_line``) prints
+    more than its year and the scale: a member, a measure or a basis
+    ("ASML excl. Cymer", "Effects Cymer acquisition: Amortization
+    intangible assets" under "Three months ended Dec 31, 2013", "2026 | As
+    Reported (GAAP)"). Such a column is the kind ``other``, as a member's
+    column beside its span and year is (``_measure_period``): only a
+    mapping that names it reads it, unless its rows name the years and the
+    basis (``_year_rows``)."""
+    own = header[len(span) :].strip(" |") if header.startswith(span) else ""
+    own = " | ".join(p for p in own.split(" | ") if p and not scale_in(p))
+    return bool(own) and not is_year(split_footnote(own)[0])
+
+
 def _columns(
     block: list[_Row],
     width: int,
@@ -1754,6 +1815,7 @@ def _columns(
     if span_words and not span_line:
         texts = _under_span_words(texts, first, width, span_words)
     values = [t for row_texts in texts for j, t in row_texts.items() if j >= first]
+    span_over = ""
     if (
         span_line
         and any(is_year(t) for t in values)
@@ -1774,6 +1836,8 @@ def _columns(
             # a plain change column beside them ("2025 | 2024 | Percent
             # Change").
             texts = [{j: span_line for j in range(first, width)}, *texts]
+    elif span_line and values and not any(map(_names_own_period, values)):
+        texts, span_over = _under_span_line(texts, first, width, span_line, values)
     # Bare years a year apart under a title that names no period, in a
     # document whose dated titles all name one span short of a year: that
     # span to the document's day (S&P Global's first-quarter
@@ -1822,6 +1886,10 @@ def _columns(
             # A column that names a measure or member between its span and
             # year: dated, as a column only a mapping that names it reads.
             period, kind = named, "other"
+        elif kind == "period" and span_over and _names_member(header, span_over):
+            # The same, where the span line above gives the span: Microsoft's
+            # "Three Months Ended March 31, | 2026 | As Reported (GAAP)".
+            kind = "other"
         out[j] = _Column(
             header=header,
             kind=kind,
@@ -2708,6 +2776,84 @@ def _row_period(label: str) -> Optional[Period]:
     return period
 
 
+#: A row label that opens on the year it reports: "2024 As Reported (GAAP)",
+#: "Fiscal 2025 As Adjusted"; not a range ("2022 - 2023 Program"), a date's
+#: tail ("2009, respectively)") or a figure.
+_OPENS_ON_YEAR = re.compile(
+    r"^(?:fiscal\s+(?:year\s+)?|fy\s*)?((?:19|20)\d\d)(?=$|\s+[A-Za-z(])", re.I
+)
+
+
+def _year_rows(rows: Sequence[_Row]) -> dict[int, int]:
+    """The year each row of figures reports, in a table that sets a period
+    against the year before row by row (parser 46).
+
+    Microsoft's constant currency reconciliations print the measures in the
+    columns under "Three Months Ended December 31," and the years in the
+    rows: "2023 As Reported (GAAP)", "2024 As Reported (GAAP)", then
+    "Percentage Change Y/Y (GAAP)", "Constant Currency Impact" and
+    "Percentage Change Y/Y Constant Currency", which are the later year's.
+    Only where the rows that open on a year name exactly two, a year apart,
+    and a change row follows a row of each: a schedule of years ("2018
+    Notes", "2019 Notes", "2021 Notes"; amortization by year to come) sets
+    nothing against the year before. A row that opens on no year reports
+    the year of the row above that does.
+    """
+    body = [r for r in rows if r.kind == "body"]
+    opens = {
+        r.index: int(m.group(1))
+        for r in body
+        if (m := _OPENS_ON_YEAR.match(r.label)) and not _MONTH.search(r.label)
+    }
+    years = set(opens.values())
+    if len(years) != 2 or max(years) - min(years) != 1:
+        return {}
+    # The change row compares the two: it follows a row of each year.
+    both = max(min(i for i, y in opens.items() if y == year) for year in years)
+    if not any(
+        r.index > both and column_kind(r.label, Period()) == "change" for r in body
+    ):
+        return {}
+    out: dict[int, int] = {}
+    year: Optional[int] = None
+    for r in body:
+        year = opens.get(r.index, year)
+        if year is not None:
+            out[r.index] = year
+    return out
+
+
+def _on_row_year(
+    column: _Column, label: str, unit: str, year: int, years: frozenset[int]
+) -> Optional[tuple[Period, str]]:
+    """The period and kind of a cell under a column that names a span and
+    its day but no year, in a row that names the year (``_year_rows``).
+
+    The row's basis words decide the kind as a column's would: "As
+    Reported (GAAP)" is the period, "As Adjusted (non-GAAP)" and "Constant
+    Currency Impact" ``other``, "Percentage Change Y/Y" a change, whose
+    percent cells are the change over the year where the table prints the
+    year before.
+    """
+    period = column.period
+    if (
+        column.kind not in ("period", "other")
+        or period.months is None
+        or period.period_end is not None
+        or period.fiscal_label is not None
+        or not _MONTH_DAY.search(column.header)
+    ):
+        return None
+    end = read_period(f"{column.header} | {year}").period_end
+    if end is None:
+        return None
+    dated = Period(period_end=end, months=period.months)
+    kind = column_kind(f"{column.header} | {label}", dated)
+    if kind == "change" and unit == "percent" and year - 1 in years:
+        kind = "yoy"
+    return dated, kind
+
+
 def _row_currency(row: _Row) -> Optional[str]:
     for text in row.texts.values():
         code = currency_in(text)
@@ -2780,6 +2926,8 @@ def _row_cells(
     table_currency: Optional[str],
     exceptions: dict[str, Decimal],
     skip: set[tuple[int, int]],
+    row_year: Optional[int] = None,
+    years: frozenset[int] = frozenset(),
 ) -> list[TableCell]:
     out = []
     label = row.label
@@ -2850,6 +2998,10 @@ def _row_cells(
             unit = "currency"
         elif row_unit:
             unit = row_unit
+        elif row_year is not None and _PER_SHARE.search(column.header.split(" | ")[-1]):
+            # The measure is the column's where the rows name the years:
+            # "Three Months Ended June 30, | Diluted Earnings per Share".
+            unit = "per_share"
         elif column.percent and column.kind not in ("period", "forecast"):
             unit = "percent"
         elif _AS_PERCENTAGE.search(column.header):
@@ -2878,6 +3030,10 @@ def _row_cells(
             value = Decimal(0)
         if column.yoy_percent is not None and unit == "percent":
             period, kind = column.yoy_percent, "yoy"
+        if row_year is not None and (
+            on_year := _on_row_year(column, label, unit, row_year, years)
+        ):
+            period, kind = on_year
         if kind == "other" and not period.found and row_period is not None:
             # A transposed table: the periods are the rows ("Jun 30, 2009").
             period, kind = row_period, "period"
