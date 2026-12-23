@@ -47,7 +47,10 @@ LIMIT = 15
 AXES = ("Business Segment", "Geographical", "Product")
 #: Members that are bookkeeping, not a segment a figure is stated for.
 _NOT_A_SEGMENT = re.compile(
-    r"corporate|eliminat|reconcil|unallocated|hedg|intersegment|reportable segment"
+    # "Corporate", "Corporate and Other", "Corporate/Other" are bookkeeping;
+    # Moody's "Corporate Finance" is a line of business (issue 584).
+    r"corporate(?! financ)|eliminat|reconcil|unallocated|hedg|intersegment"
+    r"|reportable segment"
     # "Other" is the rest of the segments, unless it names a region
     # (Costco's "Other International", which reports operating income).
     r"|^(all )?other\b(?! international\b)|^total\b|^net sales$|^membership and other income$"
