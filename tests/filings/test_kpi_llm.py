@@ -2793,3 +2793,84 @@ def test_an_annual_reports_fourth_quarter_is_its_year():
     assert on_year(quarter).fiscal_quarter == 4
     assert annual_report("10-K", "mdna") and annual_report("20-F", "mdna")
     assert not annual_report("10-Q", "mdna") and not annual_report("10-K", "release")
+
+
+def test_a_respectively_pair_of_days_dates_each_figure():
+    from filings.kpis.proposals import dated_by_pair
+
+    # Costco's 52- or 53-week year ends: May 11, 2008 is fiscal 2008 Q3.
+    calendar = FiscalCalendar.of(
+        [
+            FilingPeriod(1, "10-K", date(2007, 9, 2), 2007, 4),
+            FilingPeriod(2, "10-Q", date(2008, 5, 11), 2008, 3),
+            FilingPeriod(3, "10-K", date(2008, 8, 31), 2008, 4),
+        ]
+    )
+    spec = llm.KpiSpec(
+        "cash_and_marketable_securities",
+        "Cash and Marketable Securities",
+        "usd",
+        "stock",
+        pattern="short-term investments",
+    )
+    quote = (
+        "Our primary sources of liquidity are existing cash and cash equivalents and "
+        "short-term investments balances, which were $3.65 billion and $3.36 billion "
+        "at May 11, 2008 and September 2, 2007, respectively."
+    )
+
+    def balance(value):
+        return llm.Proposal(
+            spec.kpi,
+            "actual",
+            2008,
+            3,
+            None,
+            Decimal(value),
+            None,
+            None,
+            "billions",
+            quote,
+        )
+
+    assert dated_by_pair(calendar, balance("3.65"), spec) is None
+    assert "fiscal 2007 Q4" in dated_by_pair(calendar, balance("3.36"), spec)
+
+
+def test_a_bare_dollar_amount_takes_its_sections_scale():
+    from filings.kpis.proposals import _in_document_scale
+
+    spec = llm.KpiSpec(
+        "cash_and_marketable_securities",
+        "Cash and Marketable Securities",
+        "usd",
+        "stock",
+        pattern="short-term investments",
+    )
+    quote = (
+        "Future expenditures will be financed with cash and cash equivalents and "
+        "short-term investments (totaling $2,287,646 as of February 15, 2004)."
+    )
+    text = "Item 2\n(dollars in thousands, except per share data)\nResults.\n" + quote
+
+    def balance(value, scale):
+        return llm.Proposal(
+            spec.kpi, "actual", 2004, 2, None, Decimal(value), None, None, scale, quote
+        )
+
+    assert _in_document_scale(balance("2287646", "units"), spec, text).scale == (
+        "thousands"
+    )
+    # A scale the model named, or a section with no scale line, stays.
+    assert _in_document_scale(balance("2287646", "thousands"), spec, text) is None
+    assert _in_document_scale(balance("2287646", "units"), spec, quote) is None
+    # An amount printed with its own scale is read at it.
+    scaled = quote.replace("$2,287,646", "$2.3 billion")
+    assert (
+        _in_document_scale(
+            replace(balance("2.3", "units"), quote=scaled),
+            spec,
+            text.replace(quote, scaled),
+        )
+        is None
+    )

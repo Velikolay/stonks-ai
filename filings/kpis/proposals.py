@@ -49,7 +49,7 @@ from filings.fiscal_periods import FiscalCalendar
 from . import clauses, llm
 from . import names as naming
 from . import verify as verifier
-from .grounding import grounded, number_in_quote, value_in_units
+from .grounding import grounded, number_in_quote, number_spans, value_in_units
 
 #: A document reports on a quarter that ended at most this long before it.
 REPORTED_WITHIN_DAYS = 120
@@ -348,6 +348,53 @@ def dated_elsewhere(
     return f"dated to the quarter ended {day}: fiscal {year} Q{quarter}"
 
 
+_DAY = (
+    r"(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\.?"
+    r"\s+\d{1,2},?\s+\d{4}"
+)
+#: Two days a "respectively" pair gives two figures: "were $3.65 billion and
+#: $3.36 billion at May 11, 2008 and September 2, 2007, respectively".
+_DAYS_RESPECTIVELY = re.compile(
+    rf"\b(?:at|as of|on)\s+(?P<first>{_DAY}),?\s+and\s+(?P<second>{_DAY}),?"
+    r"\s+respectively\b",
+    re.I,
+)
+
+
+def dated_by_pair(
+    calendar: Optional[FiscalCalendar], proposal: llm.Proposal, spec: llm.KpiSpec
+) -> Optional[str]:
+    """Why a quarter's figure is the other day's of a "respectively" pair of
+    days, or None.
+
+    Costco's 10-Qs print the quarter's balance beside the last year end's:
+    "... balances, which were $3.65 billion and $3.36 billion at May 11, 2008
+    and September 2, 2007, respectively", and the year end's $3.36 billion
+    had been filed as the third quarter (backlog 4.7, global re-ask). The
+    two figures are the last two before the days.
+    """
+    if calendar is None or proposal.kind != "actual" or not proposal.fiscal_quarter:
+        return None
+    pair = _DAYS_RESPECTIVELY.search(proposal.quote)
+    if pair is None:
+        return None
+    at = clauses.number_at(proposal, spec)
+    if at is None or at > pair.start():
+        return None
+    figures = [start for start, _, _, _ in number_spans(proposal.quote[: pair.start()])]
+    if len(figures) < 2 or at not in figures[-2:]:
+        return None
+    day = _parse_day(pair.group("first" if at == figures[-2] else "second"))
+    placed = calendar.period_of(day) if day else None
+    if placed is None or tuple(placed) == (
+        proposal.fiscal_year,
+        proposal.fiscal_quarter,
+    ):
+        return None
+    year, quarter = placed
+    return f"the figure of {day}: fiscal {year} Q{quarter}"
+
+
 #: A calendar year named as such: "for calendar year 2026", "calendar 2026",
 #: "CY26".
 _CALENDAR_YEAR = re.compile(
@@ -614,6 +661,52 @@ def _in_mwh(proposal: llm.Proposal) -> Optional[llm.Proposal]:
     )
 
 
+#: A scale line over a section: "(dollars in thousands, except per share
+#: data)", "(in millions)".
+_SCALE_LINE = re.compile(
+    r"\((?:[^()\n]{0,30}\b)?(?:dollars|amounts|\$)?[^()\n]{0,10}\bin "
+    r"(?P<scale>thousands|millions)\b[^()\n]{0,80}\)",
+    re.I,
+)
+#: A dollar amount printed with no scale of its own: "$2,287,646".
+_BARE_DOLLARS = re.compile(
+    r"\$\s?(\d{1,3}(?:,\d{3})+|\d{4,})(?![\d,.]*\s*(?:million|billion|thousand|[MBK]\b))"
+)
+
+
+def _in_document_scale(
+    proposal: llm.Proposal, spec: llm.KpiSpec, full_text: str
+) -> Optional[llm.Proposal]:
+    """The proposal at the scale the section's scale line states, where the
+    model read a bare dollar amount as units, or None.
+
+    Costco's 10-Q and 10-K MD&A of fiscal 2004 to 2006 print "(dollars in
+    thousands, except per share data)" and then "cash and cash equivalents and
+    short-term investments (totaling $2,287,646 as of February 15, 2004)":
+    the model answered 2,287,646 units, a thousandth of the balance (backlog
+    4.7, global re-ask). Measured on every decided fact, only Costco's 25
+    rejected ones read so.
+    """
+    if spec.unit != "usd" or proposal.scale not in ("", "units") or not full_text:
+        return None
+    bare = {
+        Decimal(m.group(1).replace(",", ""))
+        for m in _BARE_DOLLARS.finditer(proposal.quote)
+    }
+    amounts = [
+        a for a in (proposal.value, proposal.low, proposal.high) if a is not None
+    ]
+    if not amounts or any(a not in bare for a in amounts):
+        return None
+    at = full_text.find(proposal.quote)
+    if at < 0:
+        return None
+    lines = list(_SCALE_LINE.finditer(full_text, max(0, at - 20000), at))
+    if not lines:
+        return None
+    return replace(proposal, scale=lines[-1].group("scale").lower())
+
+
 def check(
     proposal: llm.Proposal,
     spec: llm.KpiSpec,
@@ -633,6 +726,9 @@ def check(
         # "$0.65" per share is 0.65 whatever scale the model names, and "1.72
         # GWh" is 1.72 of a KPI counted in GWh: the G is no billions.
         proposal = replace(proposal, scale="units")
+    scaled = _in_document_scale(proposal, spec, full_text)
+    if scaled is not None:
+        proposal = scaled
     mwh = _in_mwh(proposal) if spec.unit == "gwh" else None
     if mwh is not None:
         proposal = mwh
@@ -719,6 +815,7 @@ def _sentence_problem(
     return (
         period_problem(calendar, proposal, published)
         or dated_elsewhere(calendar, proposal, spec, _lead_of(full_text, proposal))
+        or dated_by_pair(calendar, proposal, spec)
         or calendar_year(calendar, proposal)
         or clauses.half_not_stated(proposal, full_text)
         or clauses.problem(proposal, spec, company, others, where, lines, full_text)

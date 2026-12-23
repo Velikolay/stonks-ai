@@ -3163,7 +3163,19 @@ accepted facts, whose sections the heading did not reach, and is not kept
 (issue 608). Measured 2026-12-23 (backlog 4.5.8) on dev with the two
 documents that showed them labelled (`r47-span-heading`): 8 facts fixed,
 none broken, model-only and production alike (wrong 84 to 77, 45 to 38);
-test unchanged. Also
+test unchanged. A "respectively" pair of days dates each figure before it
+("were $3.65 billion and $3.36 billion at May 11, 2008 and September 2,
+2007, respectively"), and a figure filed on the other day's quarter is
+dropped (`dated_by_pair` in [proposals.py](filings/kpis/proposals.py),
+issue 616): Costco's 10-Qs print the last year end's balance beside the
+quarter's. A bare dollar amount the model gave as units takes the scale of
+the section's scale line above it ("(dollars in thousands, except per
+share data)", then "totaling $2,287,646 as of February 15, 2004";
+`_in_document_scale`, issue 617): only Costco's fiscal 2004-2006 MD&A read
+so, 25 decided facts, all rejected. Measured 2026-12-23 (backlog 4.5.9),
+with both documents labelled (`r47-dates-and-scale`): dev 2 fixed and 1 in
+production, none broken; the 2004 document, before `SINCE=2008`, scored
+alone, both of its facts right; test 1 more right fact in each mode. Also
 dropped: a result whose clause opens on a month or the days into one ("In
 April, ...", "Through October 21, ..."), a growth rate from a pro forma
 period, and the non-GAAP figure of a "GAAP and non-GAAP ..., respectively"
