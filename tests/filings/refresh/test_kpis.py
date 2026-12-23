@@ -3247,6 +3247,24 @@ def test_a_bound_margin_without_statement_lines_is_its_line_over_revenue():
                 "statement": "Income Statement",
                 "statement_label": "Operating Income",
             },
+            {
+                "company_id": 0,
+                "kpi": "income_tax",
+                "label": "Income Tax",
+                "category": "operating",
+                "unit": "usd",
+                "statement": "Income Statement",
+                "statement_label": "Income Tax Expense (Benefit)",
+            },
+            {
+                "company_id": 0,
+                "kpi": "effective_tax_rate",
+                "label": "Effective Tax Rate",
+                "category": "operating",
+                "unit": "percent",
+                "statement": "Income Statement",
+                "statement_label": "Income Tax Expense (Benefit)",
+            },
         ]
     )
     margins = periods.bound_margins(defs)
@@ -3297,3 +3315,98 @@ def test_a_bound_margin_without_statement_lines_is_its_line_over_revenue():
     assert margin["source_quote"].startswith(
         "= gross_profit 100 (https://ir.example.com/"
     )
+
+
+TAX_RATE = {
+    "company_id": 0,
+    "kpi": "effective_tax_rate",
+    "label": "Effective Tax Rate",
+    "category": "operating",
+    "unit": "percent",
+    "aggregation": "rate",
+    "statement": "Income Statement",
+    "statement_label": "Income Tax Expense (Benefit)",
+}
+
+
+def _tax_lines(quarter, filing, tax, pretax, **more):
+    """A quarter's provision, under a filer's own caption, and income
+    before it, under its global label."""
+    return [
+        {
+            "id": quarter * 10 + 1,
+            "normalized_label": "Provision for (benefit from) income taxes",
+            "concept": "us-gaap:IncomeTaxExpenseBenefit",
+            "fiscal_year": 2025,
+            "fiscal_quarter": quarter,
+            "filing_id": filing,
+            "value": tax,
+            **more,
+        },
+        {
+            "id": quarter * 10 + 2,
+            "normalized_label": "Income Before Tax from Continuing Operations",
+            "concept": "us-gaap:IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",
+            "fiscal_year": 2025,
+            "fiscal_quarter": quarter,
+            "filing_id": filing,
+            "value": pretax,
+            **more,
+        },
+    ]
+
+
+def test_the_effective_tax_rate_fills_only_the_quarters_no_document_prints():
+    """Uber's releases print no fourth quarter's tax rate before 2024: the
+    provision over income before tax fills it, and a printed rate keeps its
+    slot even where the division gives another figure."""
+    printed = _cell(1, 10, "GAAP effective tax rate", "Q3'25", 14, fiscal="Q3 2025")
+    printed["unit"] = "percent"
+    data = _data([printed])
+    data.put("filings", frame("filings", LINKED_FILINGS))
+    data.put("kpi_definitions", frame("kpi_definitions", [*DEFINITIONS, TAX_RATE]))
+    data.put(
+        "kpi_mappings",
+        frame(
+            "kpi_mappings",
+            [
+                *MAPPINGS,
+                {
+                    "id": 30,
+                    "company_id": 0,
+                    "kpi": "effective_tax_rate",
+                    "row_pattern": "gaap effective tax rate",
+                    "weight": 1,
+                },
+            ],
+        ),
+    )
+    data.put(
+        "quarterly_financials",
+        frame(
+            "quarterly_financials",
+            [
+                # Q2: a loss before tax and a provision, a negative rate.
+                *_tax_lines(2, 3, 19, -991),
+                # Q3: the release prints 14%; the division gives 14.3%.
+                *_tax_lines(3, 4, 65, 455),
+            ],
+        ),
+    )
+    out = normalized.run(data).filter(pl.col("kpi") == "effective_tax_rate")
+    kept = {
+        r["fiscal_quarter"]: (r["value"], r["source"])
+        for r in out.filter(~pl.col("is_duplicate")).iter_rows(named=True)
+    }
+    assert kept == {2: (Decimal("-1.92"), "statement"), 3: (Decimal(14), "table")}
+    q2 = out.filter(pl.col("fiscal_quarter") == 2).row(0, named=True)
+    assert q2["source_type"] == "calculated"
+    assert q2["source_quote"].startswith(
+        "us-gaap:IncomeTaxExpenseBenefit | 10-Q Q2 2025"
+    )
+    assert q2["source_quote"].endswith(" = -1.92%")
+    # The division stays beside the print, a duplicate.
+    assert out.filter(pl.col("fiscal_quarter") == 3)["is_duplicate"].to_list() == [
+        False,
+        True,
+    ]

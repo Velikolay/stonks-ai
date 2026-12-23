@@ -12,7 +12,14 @@ income from fiscal 2010, where the releases' tables name only some
 quarters' segments. A table's or the model's print of a segment fills a
 period the statements leave empty. A percent KPI bound to a line (gross
 and operating margin) is that line's share of the revenue KPI's line, a
-segment's of its own revenue. This module is the only reader of those
+segment's of its own revenue, or of the line :data:`RATE_BASES` names: the
+effective tax rate is the provision's share of income before tax. Filers
+print that rate themselves, and their own figure stands: the division only
+fills a period no document prints (``SOURCE_RANK["rate"]``), Uber's fourth
+quarters of 2019 to 2023, which no release states. It reproduces 781 of
+the 795 quarters the companies print within half a point (NVIDIA's,
+AMD's and Moody's others are their own adjusted bases or roundings). This
+module is the only reader of those
 lines for the KPI tables: :mod:`.normalized` ranks its rows before any
 document's print, and checks the prints of KPIs whose catalog row sets
 ``check_prints`` against them.
@@ -63,7 +70,11 @@ SOURCE_RANK = {
     "extracted": 4,
     "contradicted_segment": 5,
     "reprint": 6,
+    "rate": 7,
 }
+#: A percent KPI bound to one of these lines is its share of the line named
+#: here instead of revenue, and ranks after every print of the slot.
+RATE_BASES = {"income_tax": "pretax_income"}
 #: How a reprint's quote names the later filing that printed it.
 REPRINTED = ", as reprinted in the "
 #: The sources a reprint can come from: a statement figure, or a fact a
@@ -151,6 +162,12 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         tuple(r[k] for k in slot): r
         for r in bound.filter(pl.col("kpi") == REVENUE).iter_rows(named=True)
     }
+    bases = {
+        (r["line"], *(r[k] for k in slot)): r
+        for r in lines.filter(
+            pl.col("line").is_in(list(RATE_BASES.values()))
+        ).iter_rows(named=True)
+    }
 
     def cite(line: dict, unit: str) -> str:
         """The line's concept, where it was read and its amount."""
@@ -189,8 +206,13 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
         base_reprint = False
         value = Decimal(str(line["value"]))
         ratio = unit == SHARE_OF_REVENUE
+        rate = line["line"] in RATE_BASES
         if ratio:
-            base = revenue.get(tuple(line[k] for k in slot))
+            key = tuple(line[k] for k in slot)
+            if rate:
+                base = bases.get((RATE_BASES[line["line"]], *key))
+            else:
+                base = revenue.get(key)
             if kpi == REVENUE or base is None or not base["value"]:
                 continue
             if base["filing_id"] not in filings:
@@ -223,7 +245,15 @@ def statement_rows(data: CompanyData, defs: pl.DataFrame) -> pl.DataFrame:
                 "source_quote": quote,
                 "source_type": "calculated" if derived or ratio else "reported",
                 "_source_rank": SOURCE_RANK[
-                    "reprint" if line["reprint"] or base_reprint else "statement"
+                    (
+                        "rate"
+                        if rate
+                        else (
+                            "reprint"
+                            if line["reprint"] or base_reprint
+                            else "statement"
+                        )
+                    )
                 ],
                 # A quarter the statement tables derive, which every
                 # document print may contradict (.normalized).
