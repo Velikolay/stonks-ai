@@ -980,13 +980,15 @@ WHERE u.id NOT IN (SELECT id FROM ignored)
         WHERE x.company_id = o.company_id AND x.metric = o.kpi
           AND x.member = o.member AND x.axis IN ('', o.axis)
     )
+  -- A cell elsewhere names no member of the axis, or names this one.
+  -- Two hashed lookups: as NOT EXISTS for another member, the planner ran
+  -- a scan of elsewhere's 188,000 rows per row, three minutes a run.
   AND (o.member = ''
        OR (u.id, o.company_id, o.axis, o.member) IN (
             SELECT id, company_id, axis, member FROM elsewhere)
-       OR NOT EXISTS (
-            SELECT 1 FROM elsewhere e
-            WHERE e.id = u.id AND e.company_id = o.company_id AND e.axis = o.axis
-              AND e.member <> o.member))
+       OR (u.id, o.company_id, o.axis) NOT IN (
+            SELECT id, company_id, axis FROM elsewhere
+            WHERE id IS NOT NULL AND company_id IS NOT NULL AND axis IS NOT NULL))
 GROUP BY o.company_id, o.kpi, o.axis, o.member, o.row_label
 ORDER BY o.company_id, COUNT(DISTINCT (u.slot, u.n)) DESC, o.kpi, o.axis, o.member
 LIMIT 200;
