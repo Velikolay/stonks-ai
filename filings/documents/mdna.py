@@ -54,11 +54,14 @@ _STARTS = {
     ),
 }
 _ENDS = {
+    # "Qualitative and Quantitative Disclosures" too (Palantir's 2021
+    # filings).
     "10-Q": re.compile(
-        r"^item\s*(?:3|4)\s*[.:\-–—]?\s*(?:quantitative|controls)", re.I
+        r"^item\s*(?:3|4)\s*[.:\-–—]?\s*(?:qua(?:nti|li)tative|controls)", re.I
     ),
     "10-K": re.compile(
-        r"^item\s*(?:7a|8)\s*[.:\-–—]?\s*(?:quantitative|financial\s+statements)",
+        r"^item\s*(?:7a|8)\s*[.:\-–—]?\s*"
+        r"(?:qua(?:nti|li)tative|financial\s+statements)",
         re.I,
     ),
     "20-F": re.compile(
@@ -90,7 +93,9 @@ _ANNUAL_REPORT = re.compile(
     r"annual\s+report\s+to\s+(?:share|stock)holders",
     re.I,
 )
-#: Longer than that, the section holds a discussion of its own.
+#: Longer than that, the section holds a discussion of its own; no longer,
+#: it is a reference to the annual report or a table of contents' entry
+#: (:func:`is_stub`).
 _BY_REFERENCE_CHARS = 3000
 #: Elements that start a line; a heading is the text of one with no other
 #: such element inside. A table cell is not one, so a heading set in a table
@@ -104,7 +109,10 @@ _BARE_ITEM = re.compile(r"item\s*\d+[a-z]?\s*[.:]?", re.I)
 #: the company's first XBRL filing in which it found no MD&A is remembered
 #: per version, so a re-run does not download it again, and a change to the
 #: rule that could find more raises it.
-SECTION_VERSION = 2
+#: Version 3 reads an item number set in a table cell of its own before
+#: the heading (:func:`_row_item`) and "Qualitative and Quantitative"
+#: as the end of a 10-Q's or 10-K's MD&A.
+SECTION_VERSION = 3
 
 
 @dataclass(frozen=True)
@@ -173,6 +181,42 @@ def _row_text(el: Any, text: str) -> str:
     return full if full.startswith(text) and len(full) > len(text) else ""
 
 
+def _row_item(el: Any, text: str) -> Optional[tuple[Any, str]]:
+    """The table row a line sits in and the row's text, where a cell before
+    the line holds the item number alone, else None: Palantir's 2020-2021
+    10-Qs and 10-K set "ITEM 2." in a cell of its own and the title in a
+    paragraph of the next ("MANAGEMENT'S DISCUSSION AND ANALYSIS ..."), so
+    the item's heading read as its title alone and only the table of
+    contents named the item (issue 633). The row is the heading: the
+    section starts at it and ends before the next item's."""
+    row = next(
+        (
+            a
+            for a in el.iterancestors()
+            if isinstance(a.tag, str) and a.tag.lower() == "tr"
+        ),
+        None,
+    )
+    if row is None:
+        return None
+    above = set(el.iterancestors())
+    if any(
+        isinstance(d.tag, str)
+        and d.tag.lower() in BLOCKS
+        and d is not el
+        and d not in above
+        and (d.text_content() or "").strip()
+        for d in row.iterdescendants()
+    ):
+        # The number is a line of its own, which the bare item rule reads.
+        return None
+    full = re.sub(r"\s+", " ", row.text_content() or "").strip()
+    if len(full) <= len(text) or not full.endswith(text):
+        return None
+    head = full[: len(full) - len(text)].strip()
+    return (row, f"{head} {text}") if _BARE_ITEM.fullmatch(head) else None
+
+
 def bounds(
     root: Any, start_re: re.Pattern[str], end_re: re.Pattern[str]
 ) -> Optional[tuple[Any, Any]]:
@@ -180,19 +224,24 @@ def bounds(
     matches to the next line ``end_re`` matches, the longest such stretch
     (the table of contents names the same headings), or None."""
     lines = _headings(root)
-    # "ITEM 2." is often its own line, its title the next one, or the rest
-    # of its table row.
-    texts = [
-        (
-            _row_text(el, text)
-            or (f"{text} {lines[k + 1][2]}" if k + 1 < len(lines) else text)
-            if _BARE_ITEM.fullmatch(text)
-            else text
-        )
-        for k, (_, el, text) in enumerate(lines)
-    ]
-    starts = [(i, el) for (i, el, _), t in zip(lines, texts) if start_re.search(t)]
-    ends = [(i, el) for (i, el, _), t in zip(lines, texts) if end_re.search(t)]
+    order: dict[Any, int] = {}
+    entries = []
+    for k, (i, el, text) in enumerate(lines):
+        if _BARE_ITEM.fullmatch(text):
+            # "ITEM 2." is often its own line, its title the next one, or
+            # the rest of its table row.
+            following = lines[k + 1][2] if k + 1 < len(lines) else ""
+            text = _row_text(el, text) or f"{text} {following}".strip()
+        else:
+            found = _row_item(el, text)
+            if found is not None:
+                if not order:
+                    order = {e: n for n, e in enumerate(root.iter())}
+                el, text = found
+                i = order[el]
+        entries.append((i, el, text))
+    starts = [(i, el) for i, el, t in entries if start_re.search(t)]
+    ends = [(i, el) for i, el, t in entries if end_re.search(t)]
     best: Optional[tuple[int, Any, Any]] = None
     for i, el in starts:
         after = [(j, e) for j, e in ends if j > i]
@@ -274,6 +323,17 @@ def by_reference(section: bytes) -> bool:
         and bool(_BY_REFERENCE.search(text))
         and bool(_ANNUAL_REPORT.search(text))
     )
+
+
+def is_stub(section: bytes) -> bool:
+    """The section holds no discussion of its own: a reference to the annual
+    report, or a table of contents' entry the rule read where it found no
+    heading in the body (the item's heading alone, "Item 2 Management's
+    Discussion and Analysis ... 35")."""
+    root = parse_html(section)
+    if root is None:
+        return True
+    return len(" ".join((root.text_content() or "").split())) <= _BY_REFERENCE_CHARS
 
 
 def annual_report_url(doc: FilingDocument) -> Optional[str]:
