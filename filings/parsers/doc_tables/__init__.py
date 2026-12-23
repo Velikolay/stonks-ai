@@ -26,7 +26,9 @@ from typing import Optional
 
 #: Bump when a change to the parser changes its output, so stored cells are
 #: re-extracted (``make documents-extract`` compares it per document).
-PARSER_VERSION = 45
+#: 46: slides' amount and share pairs, two-period tables checked by their
+#: changes, headers of days, short rows skipped, hidden rows the HTML lacks.
+PARSER_VERSION = 46
 
 
 @dataclass(frozen=True)
@@ -327,12 +329,41 @@ def document_grids(data: bytes, content_type: str) -> list[Grid]:
     if content_type == "text" and b"<table" not in data.lower():
         return text_grids(data)
     grids = html_grids(data)
-    # A deck's slides, where its own tables give no figures: TSMC's releases
-    # print their tables and repeat them in a hidden layer.
     slides = slide_grids(data, start=len(grids))
-    if not slides or any(grid_cells(g) for g in grids):
+    if not slides:
         return grids
-    return grids + slides
+    # A deck's slides, the rows its own tables do not give: TSMC's releases
+    # print their tables and repeat them in a hidden layer, and Tesla's Q4
+    # 2016 letter prints its key metrics in that layer alone.
+    given = {
+        abs(c.value).normalize()
+        for g in grids
+        for c in grid_cells(g)
+        if c.value is not None
+    }
+    kept = [s for s in (_rows_not_given(s, given) for s in slides) if s is not None]
+    return grids + [replace(s, index=len(grids) + k) for k, s in enumerate(kept)]
+
+
+def _rows_not_given(grid: Grid, given: set[Decimal]) -> Optional[Grid]:
+    """``grid`` without the rows whose figures, half of them or more, the
+    document's own tables print; None where no row of figures is left."""
+    if not given:
+        return grid
+    figures: dict[int, list[Decimal]] = {}
+    for cell in grid_cells(grid):
+        if cell.value is not None:
+            figures.setdefault(cell.row_index, []).append(abs(cell.value).normalize())
+    printed = {
+        row
+        for row, values in figures.items()
+        if 2 * sum(v in given for v in values) >= len(values)
+    }
+    if not set(figures) - printed:
+        return None
+    if not printed:
+        return grid
+    return replace(grid, rows=[r for i, r in enumerate(grid.rows) if i not in printed])
 
 
 def dated_spans(cells: list[TableCell]) -> list[TableCell]:

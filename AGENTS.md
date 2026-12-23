@@ -2498,11 +2498,31 @@ headers and then every row's label and figures ("Q3-2023 Q4-2023 Q1-2024
 Q2-2024 Q3-2024 YoY Model 3/Y production 416,800 476,777 ..."), and
 [slides.py](filings/parsers/doc_tables/slides.py) reads it back into
 tables where nothing else can say which figure is whose: a header of three
-or more distinct periods in order, the change columns it names ("QoQ",
-"YoY"), and rows of one figure per period and at most one per change
-column. A row that prints more or fewer figures ends the table, since a
-blank cell, a guidance column or an "Amount | %" pair cannot be told apart
-in the text: ASML's "2025 2026 2025 2026" repeats a period and is left to
+or more distinct periods in order, quarters, years or days ("dec 31, 2016
+sep 30, 2016 dec 31, 2015", which take the span the text names before them,
+"three months ended"), the change columns it names ("QoQ", "YoY"), and rows
+of one figure per period and at most one per change column. Two periods
+are a header where a change column follows them and each row's change
+follows from its two figures within rounding, two rows at least
+(`_with_changes_that_follow`); a row whose change cannot be told is left
+out, since two figures fit any two columns: TSMC's fourth-quarter decks'
+"Financial Highlights" (2011-2014, 2016, 2018, 2025), where Mastercard's
+2011 deck, whose text sets "$" apart, keeps only its rows that check. A
+scale in parentheses right after the header ("(In NT$ billions unless
+otherwise noted)") is the table's, not its first row's label. A row that
+prints more figures ends the table; one that prints fewer, inside a table
+and before a whole row, is skipped, since its blank cell cannot be placed
+(Tesla's Q3 2026 "Less: Total regulatory credit revenue recognized 0.6%
+0.4%" had ended its reconciliation before the 18.1% non-GAAP automotive
+margin), unless its label is a period, a chart's series whose blank
+columns are its latest (ASML's "Q3" under 2005-2010). An "Amount | %" pair
+per period (TSMC's "Selected Items from Balance Sheets") is read for its
+amounts where one row is the total, every share 100%, and each row's
+shares are its amounts' share of the total's within a unit of the share's
+last digit, two rows besides the total at least (`_pair_tables`); its
+periods are the run right before the pairs or, where the text printed none
+there (TSMC's decks of 2009-2011 and 2023-2025), the first run of as many
+after the rows. ASML's "2025 2026 2025 2026" repeats a period and is left to
 the model, as are charts whose figures come before their periods; so is
 the tail of such a run ("3Q26 2Q26 3Q25"), which would put three figures
 under the wrong columns. TSMC's summary slide prints its headers out of
@@ -2541,9 +2561,12 @@ reconciliations had given each quarter the figure before it. A lone short
 figure after a row is the slide's page number only after a figure that
 cannot be its start: ASML's 2009 text sets "555" apart as "55 5", and that
 row is not read. A decline in parentheses with its unit ("(4) bps",
-"(5.5)ppts", "$(0.07)") is a figure. The hidden text is
-read only where the document's own tables give no figures (TSMC's releases
-repeat theirs in it), and a block printed twice once (parser 36); white
+"(5.5)ppts", "$(0.07)") is a figure. A hidden row is left out where the
+document's own tables print half of its figures or more (TSMC's releases
+repeat their tables in it), and the rest is read (parser 46: before, any
+figure in the HTML's tables kept the whole layer out, and Tesla's Q4 2016
+letter, whose key metrics table is hidden text alone, gave none), and a
+block printed twice once (parser 36); white
 type is the text's own colour, not a white background (TSMC's 20-F), or a
 `<font color="#FFFFFF">` per line (TSMC's decks before 2019, ASML's 2012-2015
 releases, whose HTML held no table and gave no cell); such lines one after
@@ -2567,7 +2590,19 @@ releases and decks (its free cash flow for 2013 and Q1 2014), and 55 in
 five Tesla letters. TSMC's pies print their figures in the image alone in
 3Q20, 4Q20, 2Q22-4Q22, 3Q23 and from 3Q25. Cells extracted before parser
 44 read these tables otherwise: run `make documents-extract` before the
-refresh.
+refresh. Parser 46, on the 1,119 HTML documents with a hidden layer, adds
+1,491 cells in 42 of TSMC's (1,254 from the balance sheet slides, 41
+documents, so cash and marketable securities has 76 quarters where it had
+22, to Q2 2010; 201 from six highlights slides; 36 rows of three 2008-2010
+management reports the HTML does not print), 210 in three of Tesla's (its
+Q4 2016 key metrics, its Q3 2019 balance sheet dated by days, the Q3 2026
+non-GAAP automotive margins), 260 in four of Visa's results releases of
+2019-2021 (quarterly expenses under "Quarter Ended" days), 9 in a
+Mastercard deck and 35 in two ASML decks (cash flow rows after a short
+row); a leading scale left six Visa and three TSMC labels. The rows are
+read, not mapped: TSMC's "Cash & Marketable Securities" and Tesla's
+"supercharger sites", "supercharger connections" and "store & service
+locations" match no mapping yet.
 
 **Counts listed by place.** A release that states a count in prose, total
 first and then each place ("Costco currently operates 416 warehouses,
