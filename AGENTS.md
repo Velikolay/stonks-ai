@@ -2112,7 +2112,12 @@ never beside bare years, which a quarter's table prints too
 fiscal year and no quarter or shorter span (`_title_fiscal_year`, parser
 45): Broadcom's "Fiscal Year 2020 Financial Highlights" over "GAAP | 2020 |
 2019 | Change" and "Fiscal Year 2016 Financial Results" over "2016 | 2015
-| Change Y/Y". A column repeating the label of the one after it is that
+| Change Y/Y". A title "2005 results" or "2005 consolidated results"
+names the year too, and a "YoY" change beside two fiscal years under
+such a title or a "Fiscal Year" one is the later year's (parser 46):
+TSMC's "TSMC’s 2005 results" to 2007, "2005 | 2004 | YoY Inc. (Dec.)%",
+whose revenue growth had no period (15 cells), and Microsoft's fiscal
+2026 results (2). A column repeating the label of the one after it is that
 period's second measure and is passed over ("Q2 20 | Q2 20 | Q2 19 | Q2
 19 | Change", Broadcom's segment amounts and shares of revenue). Both
 date only the change's percent cells, so "+$236" stays a change. A change column under no header group of its
@@ -2679,7 +2684,15 @@ operating expenses 34.7", "Net income 6.9%"; `_common_size` in
 had read as an amount; the column may open on revenue's parts instead,
 "%" on the first, where they add up to revenue at 100 below them
 (Netflix's 2002-2005 10-Qs: "Subscription 97.9%", "Sales 2.1", "Total
-revenues 100.0", then operating income's "(6.2)", parser 44), a bare date under a title that
+revenues 100.0", then operating income's "(6.2)", parser 44). A column
+of shares of sales or revenue right after a period column of its header
+group ("Q4 2004 | NTD | % of | Sales", "As a percentage of revenues", "%
+of Net Sales") takes that column's period and stays the kind `other`, so
+only a mapping that names it reads it (`_shares_of_sales` in
+[cells.py](filings/parsers/doc_tables/cells.py), parser 46): TSMC's
+2002-2005 management reports, whose gross and operating margins from the
+fourth quarter of 2001 had no period (266 cells), with 212 of Alphabet's,
+34 of ASML's and 28 of Walmart's. A bare date under a title that
 says "Quarterly" is that quarter (ASML's quarterly summary), and a lone
 "(b)" beside a figure is a footnote mark, not billions; only "(B)", "($B)"
 or "(in billions)" scale a table. A capital M, B or K in a cell of its

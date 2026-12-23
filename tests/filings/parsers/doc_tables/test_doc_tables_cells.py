@@ -805,6 +805,56 @@ def test_two_changes_under_one_pair_of_years_are_each_years_own():
     ]
 
 
+def test_a_year_over_year_change_under_a_title_naming_the_year_is_its_change():
+    """TSMC's fourth-quarter releases of 2005 to 2007 print "TSMC’s 2005
+    results :" over "2005 | Amount*", "2004 | Amount" and "YoY | Inc.
+    (Dec.)%"; the quarter's table of the same release prints bare years
+    nowhere."""
+    html = """<p><b>TSMC’s 2005 results :</b></p><table>
+    <tr><td></td><td>2005</td><td>2004</td><td>YoY</td></tr>
+    <tr><td></td><td>Amount*</td><td>Amount</td><td>Inc. (Dec.)%</td></tr>
+    <tr><td>Net sales</td><td>264,588</td><td>255,992</td><td>3.4</td></tr>
+    </table>
+    <p><b>TSMC’s 2005 fourth quarter results :</b></p><table>
+    <tr><td></td><td>2005</td><td>2004</td><td>YoY</td></tr>
+    <tr><td></td><td>Amount*</td><td>Amount</td><td>Inc. (Dec.)%</td></tr>
+    <tr><td>Net sales</td><td>81,161</td><td>63,875</td><td>27.1</td></tr>
+    </table>"""
+    year, quarter = [c for c in _cells(html) if c.column_index == 3]
+    assert (year.column_kind, year.fiscal_label, year.value) == (
+        "yoy",
+        "FY 2005",
+        Decimal("3.4"),
+    )
+    assert quarter.column_kind == "change"
+
+
+def test_a_share_of_sales_column_takes_the_period_of_the_amounts_before_it():
+    """TSMC's 2002-2005 management reports print each line's share of sales
+    beside the quarter's amounts: "Q4 2004 | NTD", "% of | Sales", "Q4 2003
+    | NTD" under "Year over Year Comparison"."""
+    cells = _cells(
+        """<table>
+        <tr><td></td><td colspan="5">Year over Year Comparison</td></tr>
+        <tr><td></td><td>Q4 2004</td><td>Q4 2004</td><td>% of</td><td>Q4 2003</td>
+            <td>YoY</td></tr>
+        <tr><td></td><td>USD</td><td>NTD</td><td>Sales</td><td>NTD</td>
+            <td>Inc.(Dec.) %</td></tr>
+        <tr><td>Net Sales</td><td>1,936</td><td>63,875</td><td>100.0</td>
+            <td>57,780</td><td>10.5</td></tr>
+        <tr><td>Gross Profit</td><td>823</td><td>27,153</td><td>42.5</td>
+            <td>22,707</td><td>19.6</td></tr>
+        </table>"""
+    )
+    share = _cell(cells, "Gross Profit", column=3)
+    assert (share.column_kind, share.fiscal_label, share.period_months) == (
+        "other",
+        "Q4 2004",
+        3,
+    )
+    assert (share.unit, share.value) == ("percent", Decimal("42.5"))
+
+
 def test_a_change_between_years_in_the_wrong_order_stays_a_change():
     cells = _cells(
         """<table>
