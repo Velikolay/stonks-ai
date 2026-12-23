@@ -351,12 +351,24 @@ winners AS MATERIALIZED (
            f.id, f.company_id, f.column_header, f.unit, d.url, m.id AS mapping_id, m.kpi,
            m.scale
     FROM read_labels r
-    JOIN docs.document_cells f
+    -- Every cell dated first, by its own date else its fiscal label's, in a
+    -- subquery the planner keeps apart (OFFSET 0). It estimates the matched
+    -- labels at one a mapping, where they are some 145,000, and joined
+    -- after them it read a company's cells once per label and the label
+    -- ends once per cell and mapping: 50 minutes for every company, where
+    -- hashed it takes about a minute.
+    JOIN (
+        SELECT f.*, coalesce(f.period_end, le.period_end) AS dated
+        FROM docs.document_cells f
+        LEFT JOIN label_ends le
+          ON le.company_id = f.company_id AND le.label = f.fiscal_label
+        WHERE f.value IS NOT NULL
+        OFFSET 0
+    ) f
       ON f.company_id = r.company_id
      AND btrim(f.row_label) = r.label
      AND f.column_kind = r.column_kind
     JOIN docs.source_documents d ON d.id = f.document_id
-    LEFT JOIN label_ends le ON le.company_id = f.company_id AND le.label = f.fiscal_label
     JOIN matched x
       ON x.company_id = r.company_id AND x.label = r.label AND x.column_kind = r.column_kind
     JOIN config.kpi_mappings m ON m.id = x.mapping_id
@@ -373,11 +385,9 @@ winners AS MATERIALIZED (
       AND (m.column_pattern IS NULL
            OR coalesce(f.column_header, '') ~* regexp_replace(m.column_pattern, '\\b', '\\y', 'g'))
       AND ((m.from_period IS NULL AND m.to_period IS NULL)
-           OR (coalesce(f.period_end, le.period_end) IS NOT NULL
-               AND (m.from_period IS NULL
-                    OR coalesce(f.period_end, le.period_end) >= m.from_period)
-               AND (m.to_period IS NULL
-                    OR coalesce(f.period_end, le.period_end) <= m.to_period)))
+           OR (f.dated IS NOT NULL
+                AND (m.from_period IS NULL OR f.dated >= m.from_period)
+                AND (m.to_period IS NULL OR f.dated <= m.to_period)))
     ORDER BY f.id,
              m.company_id <> f.company_id,
              m.path_pattern IS NULL AND m.document_type IS NULL AND m.column_pattern IS NULL,
