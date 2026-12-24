@@ -595,17 +595,36 @@ quarter_end AS (
     WHERE period_months IN (3, 12) AND period_end IS NOT NULL
     GROUP BY company_id, fiscal_year, fiscal_quarter
 ),
--- The end of the next quarter that has one: ends rise with the quarters,
--- so it is the least of the ends after the quarter.
+-- The end of the next fiscal quarter: its rows' end, else its filing's,
+-- else three months after the quarter's own end (the stage asks the fiscal
+-- calendar, which estimates a quarter before XBRL), else the next end any
+-- later quarter's rows print. A quarter of balances only (ASML's Q2 2003)
+-- is no reason to run on to the quarter after it.
 next_end AS (
     SELECT q.company_id, q.fiscal_year, q.fiscal_quarter,
-           min(e.quarter_end) OVER (
-               PARTITION BY q.company_id
-               ORDER BY q.fiscal_year, q.fiscal_quarter
-               ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING
+           coalesce(
+               n.quarter_end,
+               (SELECT min(f.fiscal_period_end) FROM core.filings f
+                WHERE f.company_id = q.company_id AND f.id > 0
+                  AND f.form_type IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A')
+                  AND f.fiscal_year = q.next_year AND f.fiscal_quarter = q.next_quarter),
+               (e.quarter_end + interval '3 months')::date,
+               min(e.quarter_end) OVER (
+                   PARTITION BY q.company_id
+                   ORDER BY q.fiscal_year, q.fiscal_quarter
+                   ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING
+               )
            ) AS next_end
-    FROM (SELECT DISTINCT company_id, fiscal_year, fiscal_quarter FROM k) q
+    FROM (
+        SELECT DISTINCT company_id, fiscal_year, fiscal_quarter,
+               CASE WHEN fiscal_quarter < 4 THEN fiscal_year ELSE fiscal_year + 1 END AS next_year,
+               CASE WHEN fiscal_quarter < 4 THEN fiscal_quarter + 1 ELSE 1 END AS next_quarter
+        FROM k
+    ) q
     LEFT JOIN quarter_end e USING (company_id, fiscal_year, fiscal_quarter)
+    LEFT JOIN quarter_end n
+      ON n.company_id = q.company_id AND n.fiscal_year = q.next_year
+     AND n.fiscal_quarter = q.next_quarter
 ),
 -- Each print with whether it is its period's own, and the value its
 -- slot's own winner holds. Windows, not joins: the scope filter leaves the
@@ -624,7 +643,8 @@ slotted AS (
     FROM placed p
 ),
 -- A document's reprints of the period 5 percent or more off its own
--- documents' figures.
+-- documents' figures. Prose has no document id, so a document is its id
+-- or, for prose, its URL.
 restating AS (
     SELECT s.*,
            jsonb_agg(jsonb_build_object(
@@ -633,10 +653,11 @@ restating AS (
                'gap', abs(s.value - s.own_value) / abs(s.own_value)))
                FILTER (WHERE s.is_duplicate AND s.own_value IS NOT NULL
                        AND abs(s.value - s.own_value) >= 0.05 * abs(s.own_value))
-               OVER (PARTITION BY s.company_id, s.document_id, s.fiscal_year,
+               OVER (PARTITION BY s.company_id,
+                     coalesce(s.document_id::text, s.source_url), s.fiscal_year,
                      s.fiscal_quarter, s.period_months) AS restated
     FROM slotted s
-    WHERE s.document_id IS NOT NULL
+    WHERE s.document_id IS NOT NULL OR s.source_url IS NOT NULL
 )
 SELECT
     r.company_id, r.kpi, r.axis, r.member, r.fiscal_year, r.fiscal_quarter,
