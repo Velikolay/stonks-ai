@@ -351,8 +351,31 @@ Check each change against every company's stored documents, raise
   where a quarter derives at zero or below. So find out first whether the
   `stock-split-overrides` pins and the per-share prints themselves give
   enough to detect one, without a statement read.
-- **The finer print wins within rounding** (`12co D5 B`).
-- **A period's own document beats a later reprint** (`12co D6 A`).
+- ~~**The finer print wins within rounding** (`12co D5 B`).~~
+- ~~**A period's own document beats a later reprint** (`12co D6 A`).~~
+  Done 2026-12-24, one change (`_finest_print`, `_with_own_period` in
+  `normalized.py`; `_adds_up` in `periods.py`), proved by a KPI refresh of
+  every company against a snapshot of main and a `SHUFFLE=` refresh:
+  statements unchanged; 774 slots at 18 companies moved to a finer print
+  (Netflix's 10-Q memberships to the thousand, ASML's statements to the
+  tenth, S&P Global's 2019 headcount to the 10-K's 22,500, which is also
+  `D7a`'s answer there), 40 at 12 to the period's own print (ASML's Q1 2003
+  backlog 870, Moody's 2007 MIS operating income 1,105.4, Costco's FY2006
+  gross margin, Visa's constant-dollar growth as first stated), 210 kept
+  their value under their own document's quote. A cell's precision is its
+  printed digits; workbook floats of more than four decimals never lead,
+  and a print of no more digits is no finer (Netflix's 2003 EPS, halved by
+  its split). `17`'s disagreeing prints gained 27 rows at Microsoft, AMD
+  and Visa: the reprints now set beside the first prints.
+  **Owner question:** the rule lets a call's loose figure beat an exact
+  later print. Visa's cards are printed a quarter late in the operating
+  supplement, so the calls' "we've got 2.2 billion", "over 2.1 billion"
+  and "access to these 3 billion cards" (fiscal 2013 Q4, 2014 Q3, 2016 Q4)
+  now beat 2,188, 2,298 and 3,121 million, and AMD's Q1 2002 net loss is
+  "$9 million" from a cash flow sentence instead of 9,163 thousand from
+  the next year's release. Reject those prose facts (they were accepted
+  when a table outranked them), or let an own print yield to a later one
+  it truncates ("over", "approximately")?
 - **A 10-K's headcount wins** (`12co D7a`).
 - **No floors beside an exact count** (`12co D7d`).
 - **One guidance issue per KPI, cut, period and range** issued within a few

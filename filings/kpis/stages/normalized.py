@@ -21,15 +21,18 @@ statement figure of a KPI the catalog binds to a statement line
    ``kpi_prose_facts`` and every row of ``kpi_manual_facts``.
 6. A document whose tables print no scale takes the one its anchors match
    the statements at (``with_unstated_scale``).
-7. Dedup per KPI, cut and period, by ``source``: the statement figure, a
+7. Dedup per KPI, cut and period: a print of the period's own documents
+   before a later document's reprint of it, whatever their sources; then by
+   ``source``: the statement figure, a
    tagged fact, a table cell, then an extracted fact (a calculated statement
    quarter every print contradicts after the tables; a tagged fact of a
    period its filing did not report on, a comparative, after every print as
    a statement reprint does); then the earliest
    document (the period's own release), then the release before letters,
    commentary, supplements and decks, then the finer scale, then position
-   in the document. Later prints are kept as duplicates, so ``17`` can
-   compare them.
+   in the document. A table or prose winner that is another print rounded
+   to its own last digit yields to the finest such print (``_finest_print``).
+   Later prints are kept as duplicates, so ``17`` can compare them.
 
 A mapping bounded by ``from_period``/``to_period`` applies only inside its
 bounds, and a cell outside them falls through to the next mapping. A mapping
@@ -41,6 +44,8 @@ an empty workbook column.
 from __future__ import annotations
 
 import re
+from bisect import bisect_right
+from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from functools import lru_cache
 from typing import Optional
@@ -488,6 +493,7 @@ def table_rows(
             comparative.alias("_comparative"),
             pl.lit("reported").alias("source_type"),
             pl.col("value").alias("_printed"),
+            _printed_decimals().alias("_decimals"),
             pl.col("id").alias("document_cell_id"),
             pl.lit(None, dtype=pl.Int32).alias("prose_fact_id"),
             # A sentence of prose read as cells (a negative table index:
@@ -521,6 +527,23 @@ def table_rows(
             .replace_strict(DOCUMENT_RANK, default=9, return_dtype=pl.Int32)
             .alias("_doc_rank"),
         )
+    )
+
+
+def _printed_decimals() -> pl.Expr:
+    """The decimal places of a cell's printed figure, None where it prints
+    none ("—", "flat"): "4,000" in millions is exact to the million, where
+    its value, 4E+9, says nothing of the zeros printed."""
+    raw = pl.col("raw_text").fill_null("")
+    return (
+        pl.when(raw.str.contains(r"\d"))
+        .then(
+            raw.str.extract(r"^[^\d]*\d[\d,]*\.(\d+)", 1)
+            .str.len_chars()
+            .fill_null(0)
+            .cast(pl.Int32)
+        )
+        .otherwise(pl.lit(None, dtype=pl.Int32))
     )
 
 
@@ -1016,69 +1039,215 @@ def _from_statement() -> pl.Expr:
     )
 
 
-def _unit(value: object) -> Decimal:
+def _unit(
+    value: object, decimals: Optional[int] = None, scale: object = None
+) -> Decimal:
     """The place of a figure's last printed digit: 3.36 billion is in
-    tens of millions, 0 in ones."""
+    tens of millions, 0 in ones. A table cell's printed decimals and scale
+    give it exactly, trailing zeros included: "4,000" in millions is in
+    millions, where its value alone, 4E+9, would say billions."""
+    if decimals is not None and scale is not None:
+        return Decimal(str(scale)).scaleb(-decimals).normalize()
     exponent = Decimal(str(value)).normalize().as_tuple().exponent
     return Decimal(1).scaleb(exponent if isinstance(exponent, int) else 0)
 
 
-def _rounds_to(finer: object, coarser: object) -> bool:
+def _rounds_to(
+    finer: object,
+    coarser: object,
+    finer_unit: Optional[Decimal] = None,
+    coarser_unit: Optional[Decimal] = None,
+) -> bool:
     """Whether ``coarser`` is ``finer`` rounded to the coarser's last digit.
 
-    A whole number's trailing zeros may be digits printed, not rounding:
-    "20%" is no rounding of 15%, nor "$3 billion" of $2.5 billion. So a
-    figure of 10 or more counts as rounded to its second significant digit
-    at the coarsest ("$2.6 trillion" of $2,601 billion), while a single
-    digit is rounded to itself ("9%" of 8.7%)."""
-    unit = _unit(coarser)
+    Each unit is the place of the figure's last printed digit, its value's
+    where not given. A whole number's trailing zeros may be digits printed,
+    not rounding: "20%" is no rounding of 15%, nor "$3 billion" of $2.5
+    billion. So a figure of 10 or more counts as rounded to its second
+    significant digit at the coarsest ("$2.6 trillion" of $2,601 billion),
+    while a single digit is rounded to itself ("9%" of 8.7%)."""
+    unit = coarser_unit if coarser_unit is not None else _unit(coarser)
     whole = Decimal(str(coarser))
     if abs(whole) >= 10:
         unit = min(unit, Decimal(1).scaleb(whole.adjusted() - 1))
-    if _unit(finer) >= unit:
+    if (finer_unit if finer_unit is not None else _unit(finer)) >= unit:
         return False
-    rounded = (Decimal(str(finer)) / unit).quantize(Decimal(1), ROUND_HALF_UP) * unit
-    return rounded == Decimal(str(coarser))
+    # A finer print shows more digits than the one it rounds to, but where
+    # that is zero: a 2-for-1 split halves -0.10 a share to -0.05, which
+    # rounds to -0.1 by coincidence.
+    fine = Decimal(str(finer))
+    if whole != 0 and _digits(fine) <= _digits(whole):
+        return False
+    rounded = (fine / unit).quantize(Decimal(1), ROUND_HALF_UP) * unit
+    return rounded == whole
 
 
-def _finest_of_the_day(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
-    """``ranked`` with a slot's prose winner yielding to a finer print of it.
+def _digits(value: Decimal) -> int:
+    """The significant digits a figure shows, trailing zeros not counted."""
+    return len(value.normalize().as_tuple().digits)
 
-    Two documents of one day state the same figure, and the release ranks
-    first (``DOCUMENT_RANK``). Where the winner's figure is another
-    same-day prose print rounded, that finer print leads: S&P Global's
-    release says "$2.6 trillion" of ETF assets where the slides of its
-    call print "$2,601 billion", and Alphabet's release "0%" for the tax
-    rate its call gives as 0.3%. A figure that is no rounding of the
-    winner's (Microsoft's call says revenue grew 15% where the release
-    prints 16% as reported) leaves the release first.
+
+#: A cell of more decimals is a workbook's stored float, not a figure
+#: printed: AMD's IR workbooks hold a gross margin of 44.9349903179732% and
+#: non-GAAP diluted EPS of 0.6299999 beside the 45% and $0.63 it reports.
+MAX_DECIMALS = 4
+#: The prints a slot's winner may yield to when they are finer: the
+#: statement figure, a tagged fact, a table cell and prose. A reprint, a
+#: calculated quarter every print contradicts and a divided rate keep their
+#: place after them.
+_PRINT_RANKS = [
+    SOURCE_RANK[s] for s in ("statement", "company_facts", "table", "extracted")
+]
+
+
+def _printed_unit(value: object, decimals: Optional[int], scale: object) -> Decimal:
+    """A print's unit: a cell's from its printed digits, else its value's."""
+    if decimals is None:
+        return _unit(value)
+    return _unit(value, decimals, scale)
+
+
+def _with_own_period(rows: pl.DataFrame) -> pl.DataFrame:
+    """``rows`` with ``_later``: 1 for a print of a later document than the
+    period's own, a reprint and a divided rate, 0 for the rest: the
+    statement figure as filed (a calculated quarter every print contradicts
+    keeps its place after the tables, .statements) and the period's own
+    prints.
+
+    A document is the period's own where the company's next fiscal quarter
+    had not ended at its publication: the quarter's release, letter, call
+    and 10-Q, and for a year its fourth quarter's and its 10-K. A later
+    document's print of the period is a reprint and ranks after them,
+    whatever its source (12co D6 A): ASML's Q1 2003 release states a backlog
+    of EUR 870 million in prose, and a 2004 table's 889 had won as a table.
+    A quarter ends on the date most of its quarter and year rows print: a
+    column placed by its fiscal label ("Q3 2019") takes the calendar's
+    estimate, a day off the date ASML's tables print (September 29), and
+    read as a quarter end it made the same day's table a later document.
+    """
+    quarter = ["fiscal_year", "fiscal_quarter"]
+    ends = (
+        rows.filter(
+            pl.col("period_months").is_in([3, 12]) & pl.col("period_end").is_not_null()
+        )
+        .group_by(quarter)
+        .agg(pl.col("period_end").cast(pl.Date).mode().min().alias("_end"))
+        .sort(quarter)
+    )
+    # A quarter no quarter or year row closes takes the next one that does.
+    keys = sorted(rows.select(quarter).unique().rows())
+    closed = ends.select(*quarter, "_end").rows()
+    following = []
+    for year, q in keys:
+        i = bisect_right(closed, (year, q, date.max))
+        following.append((year, q, closed[i][2] if i < len(closed) else None))
+    following_frame = pl.DataFrame(
+        following,
+        schema={
+            "fiscal_year": pl.Int32,
+            "fiscal_quarter": pl.Int32,
+            "_next_end": pl.Date,
+        },
+        orient="row",
+    )
+    own = pl.col("_next_end").is_null() | (
+        pl.col("_next_end") >= pl.col("published_date")
+    )
+    documented = [SOURCE_RANK[s] for s in ("company_facts", "table", "extracted")]
+    return (
+        rows.join(following_frame, on=quarter, how="left", maintain_order="left")
+        .with_columns(
+            pl.when(
+                (pl.col("_source_rank").is_in(documented) & ~own)
+                | pl.col("_source_rank").is_in(
+                    [SOURCE_RANK["reprint"], SOURCE_RANK["rate"]]
+                )
+            )
+            .then(1)
+            .otherwise(0)
+            .cast(pl.Int32)
+            .alias("_later")
+        )
+        .drop("_next_end")
+    )
+
+
+def _finest_print(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
+    """``ranked`` with a slot's winner yielding to a finer print of it.
+
+    Where the winner, a table cell or prose, is another print of the slot
+    rounded to its own last digit, the finest such print leads, whatever its
+    source or date (12co D5 B): Netflix's letters print 94.36 million paid
+    memberships where its 10-Q prints 94.363, Broadcom's 10-Q tables a gross
+    margin of 30 where the release said 30.2, and S&P Global's release "$2.6
+    trillion" of ETF assets where the slides of its call print "$2,601
+    billion". A print that is no rounding of the winner's (Microsoft's call
+    says revenue grew 15% where the release prints 16%; its fiscal 2005
+    release reprints a half year's "4,000" million as 4,026) leaves the
+    winner first. A statement figure and a tagged fact are exact and never
+    yield.
     """
     rows = ranked.with_row_index("_order")
-    prose = rows.filter(pl.col("source") == "extracted")
-    if prose.is_empty():
-        return ranked
     winners = (
         rows.group_by(slot, maintain_order=True)
         .first()
-        .filter(pl.col("source") == "extracted")
+        .filter(
+            pl.col("source").is_in(["table", "extracted"])
+            & pl.col("_source_rank").is_in(_PRINT_RANKS)
+        )
         .select(
             *slot,
             pl.col("_order").alias("_w_order"),
-            pl.col("published_date").alias("_w_date"),
             pl.col("value").alias("_w_value"),
+            pl.col("_decimals").alias("_w_decimals"),
+            pl.col("_scale").alias("_w_scale"),
         )
     )
-    rivals = prose.join(winners, on=slot, how="inner", nulls_equal=True).filter(
-        (pl.col("_order") != pl.col("_w_order"))
-        & (pl.col("published_date") == pl.col("_w_date"))
+    if winners.is_empty():
+        return ranked
+    gap = (pl.col("value") - pl.col("_w_value")).cast(pl.Float64).abs()
+    # Two significant digits miss a figure by 5% of it at most, a single
+    # digit by half a unit.
+    reach = pl.max_horizontal(
+        0.06 * pl.col("_w_value").cast(pl.Float64).abs(), pl.lit(0.5)
+    )
+    rivals = (
+        rows.filter(pl.col("_source_rank").is_in(_PRINT_RANKS))
+        .join(winners, on=slot, how="inner", nulls_equal=True)
+        .filter(
+            (pl.col("_order") != pl.col("_w_order"))
+            & (pl.col("value") != pl.col("_w_value"))
+            & (gap <= reach)
+        )
     )
     lead: dict[int, tuple[Decimal, int]] = {}
-    for order, w_order, value, w_value in rivals.select(
-        "_order", "_w_order", "value", "_w_value"
+    for (
+        order,
+        w_order,
+        value,
+        decimals,
+        scale,
+        w_value,
+        w_decimals,
+        w_scale,
+    ) in rivals.select(
+        "_order",
+        "_w_order",
+        "value",
+        "_decimals",
+        "_scale",
+        "_w_value",
+        "_w_decimals",
+        "_w_scale",
     ).iter_rows():
-        if value is None or w_value is None or not _rounds_to(value, w_value):
+        if value is None or w_value is None or (decimals or 0) > MAX_DECIMALS:
             continue
-        key = (_unit(value), order)
+        finer = _printed_unit(value, decimals, scale)
+        if not _rounds_to(
+            value, w_value, finer, _printed_unit(w_value, w_decimals, w_scale)
+        ):
+            continue
+        key = (finer, order)
         if w_order not in lead or key < lead[w_order]:
             lead[w_order] = key
     if not lead:
@@ -1110,6 +1279,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                 .alias("_source_rank"),
                 pl.lit(False).alias("_calculated"),
                 _from_statement().alias("_statement"),
+                "_decimals",
                 pl.col("table_index").alias("_table"),
                 pl.col("row_index").alias("_row"),
                 pl.col("column_index").alias("_column"),
@@ -1123,6 +1293,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                 pl.lit(SOURCE_RANK["extracted"]).alias("_source_rank"),
                 pl.lit(False).alias("_calculated"),
                 pl.lit(1).alias("_statement"),
+                pl.lit(None, dtype=pl.Int32).alias("_decimals"),
                 pl.col("prose_fact_id").alias("_table"),
                 pl.lit(0).alias("_row"),
                 pl.lit(0).alias("_column"),
@@ -1143,6 +1314,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                 "_source_rank",
                 "_calculated",
                 pl.lit(0).alias("_statement"),
+                pl.lit(None, dtype=pl.Int32).alias("_decimals"),
                 pl.lit(0).alias("_table"),
                 pl.lit(0).alias("_row"),
                 pl.lit(0).alias("_column"),
@@ -1163,6 +1335,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                     "_doc_rank": pl.Int32,
                     "_source_rank": pl.Int32,
                     "_statement": pl.Int32,
+                    "_decimals": pl.Int32,
                     "_table": pl.Int32,
                     "_row": pl.Int32,
                     "_column": pl.Int32,
@@ -1173,9 +1346,12 @@ def run(data: CompanyData) -> pl.DataFrame:
         how="vertical_relaxed",
     )
     slot = ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter", "period_months"]
-    rows = _contradicted_calculations(rows, slot)
+    rows = _with_own_period(_contradicted_calculations(rows, slot))
     ranked = rows.sort(
         [
+            # A print of the period's own documents, and the statement
+            # figure as filed, before every later reprint (12co D6 A).
+            "_later",
             # The statement tables' figure, then a document table's print,
             # then prose (.statements).
             "_source_rank",
@@ -1196,7 +1372,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             "_column",
         ]
     )
-    ranked = _finest_of_the_day(ranked, slot).with_columns(
+    ranked = _finest_print(ranked, slot).with_columns(
         (pl.int_range(pl.len()).over(slot) > 0).alias("is_duplicate"),
         abs_hash_expr(
             "kpi-fact",

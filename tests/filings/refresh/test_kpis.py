@@ -3111,6 +3111,100 @@ def test_a_release_beats_a_same_day_transcript_unless_it_rounds_its_figure():
     assert winner(1_600_000_000, 1_500_000_000)[1] == "https://sec.gov/q4.htm"
 
 
+def _q3_fact(value):
+    """Prose from the third quarter's release stating its free cash flow."""
+    return {
+        **_guidance(1, "2025-10-21", None, None),
+        "kind": "actual",
+        "fiscal_quarter": 3,
+        "value": Decimal(value),
+        "source_url": "https://sec.gov/q3.htm",
+        "quote": "Free cash flow was",
+    }
+
+
+def _q3_winner(cells, extracted=()):
+    """The third quarter's free cash flow kept, beside a fourth quarter the
+    next release prints, which makes that release a later document."""
+    q4 = _cell(99, 11, "Free cash flow", "Q4'25", 140, fiscal="Q4 2025", scale=1e6)
+    out = normalized.run(_data([*cells, q4], extracted)).filter(
+        ~pl.col("is_duplicate"), pl.col("fiscal_quarter") == 3
+    )
+    return out.select("value", "source", "source_url").row(0)
+
+
+def test_a_period_s_own_document_beats_a_later_reprint_of_any_rank():
+    # 12co D6 A: ASML's Q1 2003 release states a backlog of EUR 870 million
+    # in prose; a 2004 table reprints 889, which had won as a table.
+    reprint = _cell(1, 11, "Free cash flow", "Q3'25", 125, fiscal="Q3 2025", scale=1e6)
+    assert _q3_winner([reprint], [_q3_fact(120_000_000)]) == (
+        Decimal(120_000_000),
+        "extracted",
+        "https://sec.gov/q3.htm",
+    )
+    # With no print of its own, the reprint is the period's figure.
+    assert _q3_winner([reprint])[0] == Decimal(125_000_000)
+    # A table dated a day before the calendar's quarter end, where prose of
+    # the same release is placed, is as much the period's own (ASML's
+    # quarters end on a Sunday: "Sep 29, 2019" beside Q3's September 30).
+    dated = _cell(
+        2,
+        10,
+        "Free cash flow",
+        "Three months ended | Sep 29, 2025",
+        148,
+        end="2025-09-29",
+        months=3,
+        scale=1e6,
+    )
+    assert _q3_winner([dated], [_q3_fact(154_000_000)])[:2] == (
+        Decimal(148_000_000),
+        "table",
+    )
+
+
+def test_a_print_yields_to_a_finer_print_it_rounds_whatever_its_rank_or_date():
+    # 12co D5 B: Netflix's letter prints 94.36 million paid memberships,
+    # its 10-Q filed later 94.363.
+    def cell(id, doc, printed):
+        return _cell(
+            id,
+            doc,
+            "Free cash flow",
+            "Q3'25",
+            Decimal(printed),
+            fiscal="Q3 2025",
+            scale=1e6,
+        )
+
+    assert _q3_winner([cell(1, 10, "94.36"), cell(2, 11, "94.363")])[0] == Decimal(
+        94_363_000
+    )
+    # A table's finer print beats the period's own prose, which rounds it.
+    assert _q3_winner([cell(2, 11, "94.363")], [_q3_fact(94_400_000)])[:2] == (
+        Decimal(94_363_000),
+        "table",
+    )
+    # A workbook's stored float is no print: AMD's 44.9349903179732%.
+    assert _q3_winner([cell(1, 10, "94.36"), cell(2, 11, "94.3634903")])[0] == Decimal(
+        94_360_000
+    )
+    # "4,000" in millions is exact to the million: Microsoft's next release
+    # reprinting the half year as 4,026 restated it, and the first stays.
+    assert _q3_winner([cell(1, 10, "4000"), cell(2, 11, "4026")])[0] == Decimal(
+        4_000_000_000
+    )
+
+
+def test_a_cell_s_unit_is_its_printed_last_digit():
+    assert normalized._unit(Decimal(4e9), 0, 1e6) == Decimal(1e6)
+    assert normalized._unit(Decimal("94363000"), 3, 1e6) == Decimal(1000)
+    assert normalized._unit(Decimal(4e9)) == Decimal(1e9)
+    assert not normalized._rounds_to(
+        Decimal(4_026e6), Decimal(4e9), Decimal(1e6), Decimal(1e6)
+    )
+
+
 def test_a_figure_rounds_to_its_last_printed_digit():
     assert normalized._rounds_to(Decimal("0.3"), Decimal(0))
     assert normalized._rounds_to(Decimal("2601e9"), Decimal("2.6e12"))
@@ -3122,6 +3216,11 @@ def test_a_figure_rounds_to_its_last_printed_digit():
     assert not normalized._rounds_to(Decimal("2.5e9"), Decimal("3e9"))
     # A single digit is rounded to itself.
     assert normalized._rounds_to(Decimal("8.7"), Decimal("9"))
+    # Half up: Moody's 10-Q states 42.5% growth where its release says 43%.
+    assert normalized._rounds_to(Decimal("42.5"), Decimal("43"))
+    # A print of no more digits is no finer: Netflix's 2003 loss of $0.10 a
+    # share, halved by its 2004 split, rounds back to it by coincidence.
+    assert not normalized._rounds_to(Decimal("-0.05"), Decimal("-0.1"))
 
 
 def test_a_split_adds_up_within_half_a_rounding_unit_per_part():
@@ -3134,6 +3233,11 @@ def test_a_split_adds_up_within_half_a_rounding_unit_per_part():
     )
     assert not periods._adds_up(
         [Decimal("0.90") * m, Decimal("2.37") * m], Decimal("3.30") * m
+    )
+    # A member printed finer by a 10-Q, beside the letter's: 0.90 + 2.374
+    # misses 3.28 by 0.006 million, within the letter's rounding.
+    assert periods._adds_up(
+        [Decimal("0.90") * m, Decimal("2.374") * m], Decimal("3.28") * m
     )
     # A member left out is no rounding: the cap is 1% of the total.
     assert not periods._adds_up([Decimal(900), Decimal(2300)], Decimal(3300))

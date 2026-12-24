@@ -2826,10 +2826,13 @@ gets a calculated total when the company's own totals show how the split
 adds up: the set of one axis's members whose sum equals the printed total
 in every quarter both exist, four at least (`totals_from_splits` in
 [periods.py](filings/kpis/stages/periods.py)), within 0.1% of the total or
-half a rounding unit per member, the finest unit the members and the
-total print, up to 1% of the total (`_adds_up`): Netflix's letters print
-US and international net additions to 0.01 million, 0.90 and 2.37 beside
-a total of 3.28. Netflix printed
+half a rounding unit per figure, up to 1% of the total (`_adds_up`):
+Netflix's letters print US and international net additions to 0.01
+million, 0.90 and 2.37 beside a total of 3.28. A trailing zero is lost
+("0.90" reads as tenths), so each figure's unit is taken at most at the
+coarsest unit a figure of three significant digits shows, and with no such
+figure at the finest unit any of them shows: a member its 10-Q prints in
+thousands, 2.374 million, still adds up with the letter's. Netflix printed
 domestic and international streaming memberships from Q3 2011 and a global
 total only from Q1 2013, always their sum without DVD; ASML's systems sold
 are new plus used. The average of a count (average paid memberships) sums
@@ -2972,7 +2975,17 @@ where none were. Those readings are `standard_lines`' own.
 reader of that frame for the KPI tables, the guidance's actuals and the
 model's checks.
 
-Each print of a slot ranks by its `source`: `statement`, then
+A print of the period's own documents ranks before a later document's
+reprint of the period, whatever their sources (12co D6 A; `_with_own_period`
+in [normalized.py](filings/kpis/stages/normalized.py)): a document is the
+period's own where the company's next fiscal quarter had not ended when it
+came out, a quarter ending on the date most of its rows print. ASML's Q1
+2003 release states a backlog of EUR 870 million in prose, which a 2004
+table's 889 had beaten as a table; Moody's MIS operating income for 2007 is
+the 1,105.4 million it reported, not 955.2 recast after its 2008
+reorganization. Of 327,623 prints at 21 companies, 40 slots moved to their
+own print, at 12 companies, and 210 kept the value under their own
+document's quote. Within each, prints rank by their `source`: `statement`, then
 `company_facts` (the facts a 10-Q or 10-K tagged, EDGAR's company facts,
 document type `xbrl`), then `table` (a document's table cell), then
 `extracted` (prose), then `reprint` (a statement figure of a prior period,
@@ -3006,12 +3019,28 @@ a transcript, a deck, the MD&A (`DOCUMENT_RANK` in
 [normalized.py](filings/kpis/stages/normalized.py)), so Meta's call's
 "approximately 37,700 employees" no longer beats the release's count, and
 its capital expenditures read the release's $3.36 billion, not the call's
-$3.4 billion. A prose winner yields to a finer prose print of the same day
-that it is the rounding of (`_finest_of_the_day`): S&P Global's release
-says "$2.6 trillion" of ETF assets where its call's slides print "$2,601
-billion", and Alphabet's Q4 2019 release a tax rate of "0%" where its call
-gives 0.3%; Microsoft's call's 15% revenue growth for fiscal 2024 is no
-rounding of the release's 16%, which stays.
+$3.4 billion. A winner, a table cell or prose, yields to the finest other
+print of the slot that it is the rounding of, whatever that print's source
+or date (12co D5 B; `_finest_print`): Netflix's letters print 94.36 million
+paid memberships where its 10-Q prints 94.363, ASML's summaries 892 million
+of net sales where its statements print 892.1, S&P Global's release "$2.6
+trillion" of ETF assets where its call's slides print "$2,601 billion", and
+Alphabet's Q4 2019 release a tax rate of "0%" where its call gives 0.3%;
+Microsoft's call's 15% revenue growth for fiscal 2024 is no rounding of the
+release's 16%, which stays. A table cell's unit is its printed last digit
+times its scale, so "4,000" in millions is exact and Microsoft's fiscal
+2005 release reprinting that half year as 4,026 restated it. Prose keeps
+only its value, so a whole figure of 10 or more counts as rounded to two
+significant digits at most ("$3 billion" is no rounding of 2.5). The finer
+print shows more significant digits (a 2-for-1 split halves -0.10 a share
+to -0.05, which rounds back by coincidence), at most four decimals (AMD's IR
+workbooks store a gross margin of 44.9349903179732% beside the 45% it
+reports), and a statement figure or tagged fact never yields. 774 slots at
+18 companies moved so. A split's members then mix two precisions, so
+`totals_from_splits` allows each figure its own rounding, at most the
+coarsest unit a figure of three significant digits shows (Netflix's 10-Q's
+2.374 million international additions beside its letter's US 0.90 and
+total of 3.28).
 
 **Anchors.** A KPI whose catalog row sets `check_prints` (revenue,
 operating income and net income; it needs a binding) has its documents'

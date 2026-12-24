@@ -360,17 +360,35 @@ def _unit(value: Decimal) -> Decimal:
 
 
 def _adds_up(parts: list[Decimal], total: Decimal) -> bool:
-    """The parts add up to the total within 0.1%, or within half a rounding
-    unit per part, the unit the finest of them and the total shows, up to
-    ``ROUNDING_CAP`` of the total: Netflix's letters print net additions to
-    0.01 million, US 0.90 and International 2.37 beside a total of 3.28."""
+    """The parts add up to the total within 0.1%, or within each figure's
+    rounding, half its unit, up to ``ROUNDING_CAP`` of the total: Netflix's
+    letters print net additions to 0.01 million, US 0.90 and International
+    2.37 beside a total of 3.28.
+
+    A figure's trailing zeros are lost ("0.90" reads as tenths), so a unit
+    is believed only from a figure of three significant digits or more, and
+    every figure's is taken at most at the coarsest such unit. A split
+    printed at two precisions still adds up: Netflix's 10-Q prints 2.374
+    million international additions beside the letter's US 0.90 and total
+    of 3.28. With no such figure, every figure is taken at the finest unit
+    shown."""
     miss = abs(sum(parts, Decimal(0)) - total)
     allowed = SPLIT_TOLERANCE * max(abs(total), Decimal(1))
-    units = [_unit(v) for v in (*parts, total) if v != 0]
-    if len(parts) > 1 and units:
-        rounding = len(parts) * min(units) / 2
+    figures = [v for v in (*parts, total) if v != 0]
+    if len(parts) > 1 and figures:
+        believed = [_unit(v) for v in figures if _digits(v) >= 3]
+        if believed:
+            ceiling = max(believed)
+            rounding = sum((min(_unit(v), ceiling) for v in figures), Decimal(0)) / 2
+        else:
+            rounding = len(parts) * min(_unit(v) for v in figures) / 2
         allowed = max(allowed, min(rounding, ROUNDING_CAP * abs(total)))
     return miss <= allowed
+
+
+def _digits(value: Decimal) -> int:
+    """The significant digits a figure shows, trailing zeros not counted."""
+    return len(value.normalize().as_tuple().digits)
 
 
 Cut = dict[tuple[int, int], dict[str, dict]]
