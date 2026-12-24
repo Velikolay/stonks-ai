@@ -109,6 +109,16 @@ Work `17`'s sections in this order, since each one's fix changes the next
    print, the casebook's [Prints the statement figure
    outvotes](references/casebook.md#prints-the-statement-figure-outvotes)
    lists the causes that are not defects (rounded prints, reprints, rules).
+   **KPI slots filled from a later document that restated the period**:
+   no document of the period printed the slot, and the later document
+   that did reprints another figure of the period (the same KPI on
+   another cut, or a KPI whose key holds the slot's) 5% or more off what
+   the period's own documents printed. Look for the figure in the
+   period's own documents first: a table row no mapping reads is a
+   mapping, a sentence a manual fact (the model is not shown result
+   sentences for a quarter some table prints, a later reprint included).
+   Otherwise name the recast (a resegmentation, a new definition) and
+   leave it.
 7. **Extracted facts awaiting review**: decide them with `review-kpi-proposals`. **Guidance with
    no result** usually means the result's period hasn't been extracted yet.
 

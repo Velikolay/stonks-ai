@@ -557,6 +557,138 @@ WHERE d.is_duplicate
 ORDER BY d.company_id, d.kpi, d.fiscal_year, d.fiscal_quarter, d.published_date
 LIMIT 200;
 
+\echo '--- KPI slots filled from a later document that restated the period ---'
+-- A slot no document of the period printed takes a later document's print
+-- (_with_own_period in filings/kpis/stages/normalized.py: a document is the
+-- period's own where the company's next fiscal quarter had not ended at its
+-- publication). Where that later document also reprints another figure of
+-- the period, the same KPI on another cut or a KPI whose key holds the
+-- slot's (systems_backlog beside systems_backlog_units), 5 percent or more
+-- off the print the period's own documents gave it, it stands on another
+-- basis, and the period mixes two. Moody's fourth-quarter 2008 release
+-- recasts 2007 on its new segments: Public, Project and Infrastructure
+-- Finance, which no 2007 document printed, shows its figure, beside a
+-- Corporate Finance the release reprints at 411.5 million where the 2007
+-- 10-K printed 465.4. A smaller restatement (ASML's 2004 table reprinting
+-- the Q1 2003 backlog at EUR 889 million against 870, and giving its 93
+-- units) is mostly a revision, and is not listed. Read the later document: a
+-- recast segment or definition is explained by naming it, a figure the
+-- period's own documents print and nothing read is a mapping or a prose
+-- fact to add, a misread column a parser fix.
+WITH scope AS (
+    -- make diagnose's companies, which the runner sets
+    -- (filings/refresh/parity/diagnose.py): its filter outside the query
+    -- never reaches a materialized CTE. NULL under plain psql: every company.
+    SELECT nullif(current_setting('diagnose.companies', true), '')::int[] AS companies
+),
+k AS (
+    SELECT f.*
+    FROM derived.kpi_facts_normalized f, scope
+    WHERE scope.companies IS NULL OR f.company_id = ANY(scope.companies)
+),
+-- A quarter ends on the date most of its quarter and year rows print, the
+-- earliest of a tie, as the stage reads it.
+quarter_end AS (
+    SELECT company_id, fiscal_year, fiscal_quarter,
+           mode() WITHIN GROUP (ORDER BY period_end) AS quarter_end
+    FROM k
+    WHERE period_months IN (3, 12) AND period_end IS NOT NULL
+    GROUP BY company_id, fiscal_year, fiscal_quarter
+),
+-- The end of the next fiscal quarter: its rows' end, else its filing's,
+-- else three months after the quarter's own end (the stage asks the fiscal
+-- calendar, which estimates a quarter before XBRL), else the next end any
+-- later quarter's rows print. A quarter of balances only (ASML's Q2 2003)
+-- is no reason to run on to the quarter after it.
+next_end AS (
+    SELECT q.company_id, q.fiscal_year, q.fiscal_quarter,
+           coalesce(
+               n.quarter_end,
+               (SELECT min(f.fiscal_period_end) FROM core.filings f
+                WHERE f.company_id = q.company_id AND f.id > 0
+                  AND f.form_type IN ('10-K', '10-K/A', '10-Q', '10-Q/A', '20-F', '20-F/A')
+                  AND f.fiscal_year = q.next_year AND f.fiscal_quarter = q.next_quarter),
+               (e.quarter_end + interval '3 months')::date,
+               min(e.quarter_end) OVER (
+                   PARTITION BY q.company_id
+                   ORDER BY q.fiscal_year, q.fiscal_quarter
+                   ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING
+               )
+           ) AS next_end
+    FROM (
+        SELECT DISTINCT company_id, fiscal_year, fiscal_quarter,
+               CASE WHEN fiscal_quarter < 4 THEN fiscal_year ELSE fiscal_year + 1 END AS next_year,
+               CASE WHEN fiscal_quarter < 4 THEN fiscal_quarter + 1 ELSE 1 END AS next_quarter
+        FROM k
+    ) q
+    LEFT JOIN quarter_end e USING (company_id, fiscal_year, fiscal_quarter)
+    LEFT JOIN quarter_end n
+      ON n.company_id = q.company_id AND n.fiscal_year = q.next_year
+     AND n.fiscal_quarter = q.next_quarter
+),
+-- Each print with whether it is its period's own, and the value its
+-- slot's own winner holds. Windows, not joins: the scope filter leaves the
+-- planner no estimate of the rows, and joined it picks nested loops.
+placed AS (
+    SELECT k.*,
+           (n.next_end IS NULL OR n.next_end >= k.published_date) AS own
+    FROM k
+    JOIN next_end n USING (company_id, fiscal_year, fiscal_quarter)
+),
+slotted AS (
+    SELECT p.*,
+           max(p.value) FILTER (WHERE NOT p.is_duplicate AND p.own AND p.value <> 0)
+               OVER (PARTITION BY p.company_id, p.kpi, p.axis, p.member,
+                     p.fiscal_year, p.fiscal_quarter, p.period_months) AS own_value
+    FROM placed p
+),
+-- A document's reprints of the period 5 percent or more off its own
+-- documents' figures. Prose has no document id, so a document is its id
+-- or, for prose, its URL.
+restating AS (
+    SELECT s.*,
+           jsonb_agg(jsonb_build_object(
+               'kpi', s.kpi, 'member', s.member,
+               'own', s.own_value, 'reprinted', s.value,
+               'gap', abs(s.value - s.own_value) / abs(s.own_value)))
+               FILTER (WHERE s.is_duplicate AND s.own_value IS NOT NULL
+                       AND abs(s.value - s.own_value) >= 0.05 * abs(s.own_value))
+               OVER (PARTITION BY s.company_id,
+                     coalesce(s.document_id::text, s.source_url), s.fiscal_year,
+                     s.fiscal_quarter, s.period_months) AS restated
+    FROM slotted s
+    WHERE s.document_id IS NOT NULL OR s.source_url IS NOT NULL
+)
+SELECT
+    r.company_id, r.kpi, r.axis, r.member, r.fiscal_year, r.fiscal_quarter,
+    r.period_months, r.value AS shown_value, r.published_date AS shown_published,
+    x.sibling_kpi, x.sibling_member, x.sibling_own_value, x.sibling_reprinted,
+    round(100 * x.gap, 1) AS gap_percent, x.siblings_restated, r.source_url AS shown_url
+FROM restating r
+CROSS JOIN LATERAL (
+    -- Siblings of the slot's KPI: its own, and one whose key holds its key
+    -- or that its key holds (systems_backlog, systems_backlog_units).
+    SELECT e ->> 'kpi' AS sibling_kpi,
+           e ->> 'member' AS sibling_member,
+           (e ->> 'own')::numeric AS sibling_own_value,
+           (e ->> 'reprinted')::numeric AS sibling_reprinted,
+           (e ->> 'gap')::numeric AS gap,
+           count(*) OVER () AS siblings_restated
+    FROM jsonb_array_elements(r.restated) e
+    WHERE e ->> 'kpi' = r.kpi
+       OR e ->> 'kpi' LIKE r.kpi || '\_%'
+       OR r.kpi LIKE (e ->> 'kpi') || '\_%'
+    ORDER BY (e ->> 'gap')::numeric DESC
+    LIMIT 1
+) x
+WHERE NOT r.is_duplicate
+  AND NOT r.own
+  AND r.source IN ('table', 'company_facts', 'extracted')
+  AND r.restated IS NOT NULL
+ORDER BY r.company_id, r.kpi, r.axis, r.member, r.fiscal_year, r.fiscal_quarter,
+         r.period_months
+LIMIT 200;
+
 \echo '--- Anchor KPIs that do not tie to XBRL ---'
 -- An anchor (revenue, operating or net income: a KPI with check_prints)
 -- whose documents print it, none within 0.5 percent of the statement tables'

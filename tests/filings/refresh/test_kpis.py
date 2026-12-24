@@ -2551,6 +2551,78 @@ def test_a_calculated_quarter_every_print_contradicts_yields_to_the_print():
     assert out.select("value", "source").rows() == [(Decimal(9_870_000_000), "table")]
 
 
+def test_a_later_document_does_not_contradict_a_calculated_quarter():
+    # S&P Global's Q4 2009 operating income, 279.1 million as the 10-K less
+    # nine months, reprinted at 293.0 in 2011: a later print is as often
+    # recast or rounded, and only the period's own prints contradict.
+    filings = [
+        {
+            **f,
+            "public_url": f"https://sec.gov/{f['id']}.htm",
+            "filing_date": "2026-02-01",
+        }
+        for f in CALENDAR_FILINGS
+    ]
+    later = {**DOCUMENTS[1], "id": 12, "published_date": "2026-05-01", "sha256": "c"}
+    q4 = _cell(1, 12, "Revenue", "Q4'25", 293, fiscal="Q4 2025", scale=1_000_000)
+    q1 = _cell(2, 12, "Revenue", "Q1'26", 5_000, fiscal="Q1 2026", scale=1_000_000)
+    data = company(
+        filings=filings,
+        source_documents=[*DOCUMENTS, later],
+        document_cells=[q4, q1],
+        kpi_definitions=HEADLINE_DEFS,
+        kpi_mappings=ANCHOR_MAPPINGS,
+        kpi_prose_facts=[],
+        quarterly_financials=[
+            _statement(
+                1, "Revenue", "us-gaap:Revenues", 279_100_000, 4, 1, calculated=True
+            ),
+        ],
+    )
+    out = normalized.run(data).filter(
+        ~pl.col("is_duplicate"),
+        pl.col("kpi") == "revenue",
+        pl.col("fiscal_year") == 2025,
+    )
+    assert out.select("value", "source").rows() == [(Decimal(279_100_000), "statement")]
+
+
+def test_a_quarter_s_own_documents_end_where_the_next_quarter_ends():
+    # ASML's 2003: no quarter or year row closes Q2, and Q3's end had made
+    # the July release, a quarter late, one of Q1's own documents.
+    docs = [
+        {**DOCUMENTS[0], "id": 20, "published_date": "2025-04-25", "sha256": "d"},
+        {
+            **DOCUMENTS[0],
+            "id": 21,
+            "published_date": "2025-07-25",
+            "sha256": "e",
+            "url": "https://sec.gov/q2.htm",
+        },
+        DOCUMENTS[0],
+    ]
+    reprint = _cell(1, 21, "Free cash flow", "Q1'25", 105, fiscal="Q1 2025", scale=1e6)
+    q3 = _cell(2, 10, "Free cash flow", "Q3'25", 120, fiscal="Q3 2025", scale=1e6)
+    own = {
+        **_q3_fact(100_000_000),
+        "fiscal_quarter": 1,
+        "issued_date": "2025-04-25",
+        "source_url": DOCUMENTS[0]["url"],
+    }
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=docs,
+        document_cells=[reprint, q3],
+        kpi_definitions=DEFINITIONS,
+        kpi_mappings=MAPPINGS,
+        kpi_prose_facts=[own],
+    )
+    out = normalized.run(data).filter(
+        ~pl.col("is_duplicate"), pl.col("fiscal_quarter") == 1
+    )
+    assert out.select("value", "source").rows() == [(Decimal(100_000_000), "extracted")]
+
+
 def test_a_segments_calculated_quarter_every_print_contradicts_yields_to_prose():
     # AMD's 2022 Data Center: the 10-K less nine months filed partly on the
     # old segments is 1,161 million; the release said 444. The company's own
@@ -3111,6 +3183,100 @@ def test_a_release_beats_a_same_day_transcript_unless_it_rounds_its_figure():
     assert winner(1_600_000_000, 1_500_000_000)[1] == "https://sec.gov/q4.htm"
 
 
+def _q3_fact(value):
+    """Prose from the third quarter's release stating its free cash flow."""
+    return {
+        **_guidance(1, "2025-10-21", None, None),
+        "kind": "actual",
+        "fiscal_quarter": 3,
+        "value": Decimal(value),
+        "source_url": "https://sec.gov/q3.htm",
+        "quote": "Free cash flow was",
+    }
+
+
+def _q3_winner(cells, extracted=()):
+    """The third quarter's free cash flow kept, beside a fourth quarter the
+    next release prints, which makes that release a later document."""
+    q4 = _cell(99, 11, "Free cash flow", "Q4'25", 140, fiscal="Q4 2025", scale=1e6)
+    out = normalized.run(_data([*cells, q4], extracted)).filter(
+        ~pl.col("is_duplicate"), pl.col("fiscal_quarter") == 3
+    )
+    return out.select("value", "source", "source_url").row(0)
+
+
+def test_a_period_s_own_document_beats_a_later_reprint_of_any_rank():
+    # 12co D6 A: ASML's Q1 2003 release states a backlog of EUR 870 million
+    # in prose; a 2004 table reprints 889, which had won as a table.
+    reprint = _cell(1, 11, "Free cash flow", "Q3'25", 125, fiscal="Q3 2025", scale=1e6)
+    assert _q3_winner([reprint], [_q3_fact(120_000_000)]) == (
+        Decimal(120_000_000),
+        "extracted",
+        "https://sec.gov/q3.htm",
+    )
+    # With no print of its own, the reprint is the period's figure.
+    assert _q3_winner([reprint])[0] == Decimal(125_000_000)
+    # A table dated a day before the calendar's quarter end, where prose of
+    # the same release is placed, is as much the period's own (ASML's
+    # quarters end on a Sunday: "Sep 29, 2019" beside Q3's September 30).
+    dated = _cell(
+        2,
+        10,
+        "Free cash flow",
+        "Three months ended | Sep 29, 2025",
+        148,
+        end="2025-09-29",
+        months=3,
+        scale=1e6,
+    )
+    assert _q3_winner([dated], [_q3_fact(154_000_000)])[:2] == (
+        Decimal(148_000_000),
+        "table",
+    )
+
+
+def test_a_print_yields_to_a_finer_print_it_rounds_whatever_its_rank_or_date():
+    # 12co D5 B: Netflix's letter prints 94.36 million paid memberships,
+    # its 10-Q filed later 94.363.
+    def cell(id, doc, printed):
+        return _cell(
+            id,
+            doc,
+            "Free cash flow",
+            "Q3'25",
+            Decimal(printed),
+            fiscal="Q3 2025",
+            scale=1e6,
+        )
+
+    assert _q3_winner([cell(1, 10, "94.36"), cell(2, 11, "94.363")])[0] == Decimal(
+        94_363_000
+    )
+    # A table's finer print beats the period's own prose, which rounds it.
+    assert _q3_winner([cell(2, 11, "94.363")], [_q3_fact(94_400_000)])[:2] == (
+        Decimal(94_363_000),
+        "table",
+    )
+    # A workbook's stored float is no print: AMD's 44.9349903179732%.
+    assert _q3_winner([cell(1, 10, "94.36"), cell(2, 11, "94.3634903")])[0] == Decimal(
+        94_360_000
+    )
+    # "4,000" in millions is exact to the million: Microsoft's next release
+    # reprinting the half year as 4,026 restated it, and the first stays.
+    assert _q3_winner([cell(1, 10, "4000"), cell(2, 11, "4026")])[0] == Decimal(
+        4_000_000_000
+    )
+
+
+def test_a_cell_s_unit_is_its_printed_last_digit():
+    assert normalized._unit(Decimal(4e9), 0, 1e6) == Decimal(1e6)
+    assert normalized._unit(Decimal("94363000"), 3, 1e6) == Decimal(1000)
+    assert normalized._unit(Decimal(4e9)) == Decimal(1e9)
+    assert not normalized._rounds_to(
+        Decimal(4_026e6), Decimal(4e9), Decimal(1e6), Decimal(1e6)
+    )
+
+
 def test_a_figure_rounds_to_its_last_printed_digit():
     assert normalized._rounds_to(Decimal("0.3"), Decimal(0))
     assert normalized._rounds_to(Decimal("2601e9"), Decimal("2.6e12"))
@@ -3122,6 +3288,11 @@ def test_a_figure_rounds_to_its_last_printed_digit():
     assert not normalized._rounds_to(Decimal("2.5e9"), Decimal("3e9"))
     # A single digit is rounded to itself.
     assert normalized._rounds_to(Decimal("8.7"), Decimal("9"))
+    # Half up: Moody's 10-Q states 42.5% growth where its release says 43%.
+    assert normalized._rounds_to(Decimal("42.5"), Decimal("43"))
+    # A print of no more digits is no finer: Netflix's 2003 loss of $0.10 a
+    # share, halved by its 2004 split, rounds back to it by coincidence.
+    assert not normalized._rounds_to(Decimal("-0.05"), Decimal("-0.1"))
 
 
 def test_a_split_adds_up_within_half_a_rounding_unit_per_part():
@@ -3134,6 +3305,11 @@ def test_a_split_adds_up_within_half_a_rounding_unit_per_part():
     )
     assert not periods._adds_up(
         [Decimal("0.90") * m, Decimal("2.37") * m], Decimal("3.30") * m
+    )
+    # A member printed finer by a 10-Q, beside the letter's: 0.90 + 2.374
+    # misses 3.28 by 0.006 million, within the letter's rounding.
+    assert periods._adds_up(
+        [Decimal("0.90") * m, Decimal("2.374") * m], Decimal("3.28") * m
     )
     # A member left out is no rounding: the cap is 1% of the total.
     assert not periods._adds_up([Decimal(900), Decimal(2300)], Decimal(3300))
@@ -3410,3 +3586,75 @@ def test_the_effective_tax_rate_fills_only_the_quarters_no_document_prints():
         False,
         True,
     ]
+
+
+def test_a_hedged_figure_yields_to_an_exact_print_on_its_side():
+    # Visa's call: "We have over 2.1 billion cards outstanding", where its
+    # supplement, a quarter late, counts 2,188 million.
+    def fact(value, quote):
+        return {**_q3_fact(value), "quote": quote}
+
+    def cell(id, printed, doc=11):
+        return _cell(
+            id, doc, "Free cash flow", "Q3'25", printed, fiscal="Q3 2025", scale=1e6
+        )
+
+    over = fact(2_100_000_000, "Free cash flow was over $2.1 billion.")
+    assert _q3_winner([cell(1, 2188)], [over])[:2] == (Decimal(2_188_000_000), "table")
+    # A floor is no bound on a smaller figure, nor 5% off an estimate.
+    assert _q3_winner([cell(1, 2050)], [over])[0] == Decimal(2_100_000_000)
+    # A loss "of more than" a figure is a floor on its size.
+    loss = fact(-2_000_000_000, "Free cash flow was negative, more than $2 billion.")
+    assert _q3_winner([cell(1, -2080)], [loss])[0] == Decimal(-2_080_000_000)
+    assert _q3_winner([cell(1, -1950)], [loss])[0] == Decimal(-2_000_000_000)
+    # An estimate has no side: an exact amount within 5% replaces it.
+    about = fact(367_500_000, "Free cash flow was approximately $367,500,000.")
+    assert _q3_winner([cell(1, Decimal("367.656"))], [about])[0] == Decimal(367_656_000)
+    assert _q3_winner([cell(1, 420)], [about])[0] == Decimal(367_500_000)
+    # An estimated rate yields only to the period's own documents: a later
+    # document's rate within 5% is as often a restatement.
+    rates = [
+        {**d, "unit": "percent"} if d["kpi"] == "free_cash_flow" else d
+        for d in DEFINITIONS
+    ]
+
+    def rate_winner(doc):
+        rate = {
+            **cell(1, 59, doc=doc),
+            "unit": "percent",
+            "scale": 1,
+            "raw_text": "59%",
+        }
+        q4 = {
+            **_cell(99, 11, "Free cash flow", "Q4'25", 40, fiscal="Q4 2025"),
+            "unit": "percent",
+            "raw_text": "40%",
+        }
+        approx = {
+            **fact(61, "Free cash flow grew approximately 61%."),
+            "value": Decimal(61),
+        }
+        data = company(
+            filings=CALENDAR_FILINGS,
+            source_documents=DOCUMENTS,
+            document_cells=[rate, q4],
+            kpi_definitions=rates,
+            kpi_mappings=MAPPINGS,
+            kpi_prose_facts=[approx],
+        )
+        out = normalized.run(data).filter(
+            ~pl.col("is_duplicate"), pl.col("fiscal_quarter") == 3
+        )
+        return out.select("value", "source").row(0)
+
+    assert rate_winner(11) == (Decimal(61), "extracted")
+    assert rate_winner(10) == (Decimal(59), "table")
+    # A plain figure, or a hedge on another of the sentence's figures, stays.
+    plain = fact(120_000_000, "Free cash flow was $120 million, up over 2024.")
+    assert _q3_winner([cell(1, 125)], [plain])[0] == Decimal(120_000_000)
+    assert normalized._hedge("grew 12% over 2012", Decimal(12)) is None
+    assert normalized._hedge("more than 8,400 retail units", Decimal(8400)) == "floor"
+    assert normalized._hedge("nearly 30%", Decimal(30)) == "ceiling"
+    # A figure printed to its last digit is exact, hedged or not.
+    assert normalized._hedge("approximately $271.1 million", Decimal("271.1")) is None
+    assert normalized._hedge("approximately 17,253 employees", Decimal(17253)) is None
