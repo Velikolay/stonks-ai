@@ -796,6 +796,29 @@ def test_a_segment_s_other_name_in_the_subject_names_the_segment():
     assert verify.objection(answer, named, growth) is None
 
 
+def test_the_segment_a_line_sits_within_makes_it_no_part():
+    growth = GROWTH
+    quote = (
+        "Within MIS, global corporate finance revenue of $244.9 million in the "
+        "fourth quarter of 2012 increased 73% from the prior-year period."
+    )
+    fact = replace(
+        _fact(quote, "73", "units"), axis="Product", member="Corporate Finance"
+    )
+    answer = _answer(
+        subject="growth in global corporate finance revenue within MIS",
+        what="a change",
+    )
+    # The segment the line sits in names no part of it (issue 780).
+    assert verify.objection(answer, fact, growth) is None
+    # A region of the line stays a part.
+    answer = _answer(
+        subject="growth in U.S. corporate finance revenue within MIS",
+        what="a change",
+    )
+    assert verify.objection(answer, fact, growth)
+
+
 def test_the_segments_longest_name_in_the_subject_names_it():
     from dataclasses import replace
 

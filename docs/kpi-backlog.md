@@ -66,6 +66,11 @@ work on the same companies.
 | 4.5.5-4.5.7 forward-looking rule, cut-off, golden labels (2026-12-23) | Item 5 (`wmt 2.1`): in a Q4 document a KPI whose quarter a table prints and whose year none does keeps its year sentences, and its year result is no longer dropped as the table's (`open_years`); "exiting the year with" is the Q4 rate (`exit_rate`). Item 6 (87): a request cut off twice is asked again in halves (the 4,000-token default was already in). Item 7 (`tsla C8`): Meta's golden documents already label `total_expenses`, `non_gaap_total_expenses` and the widened `ad_impressions_growth`; Amazon prints `seller_unit_mix` in table rows only, which prose labels leave out, so no label changed. Model cost under $0.01. Dev model-only 3,395 right and 76 wrong to 3,395 and 75; production 1,252 and 37 to 1,255 and 36 (5 year facts now scored, 3 found); test (`tsla C7`) model-only 1,016 and 28 both, production 323 and 16 to 326 and 16 (4 year facts now scored). Unblocks R7 (4.7) |
 | 4.5.8 | Done 2026-12-23, from the 4.7 review: a pair of spans before its figures (issue 607) and the span heading over a sentence (606). Dev 8 fixed, 0 broken in both modes; test unchanged. The 10-K's prior-year heading stays open (608) |
 | 4.5.9 | Done 2026-12-23, from the global re-ask review: a "respectively" pair of days (issue 616) and a bare dollar amount at its section's scale (617). Dev 2 fixed, 0 broken; test +1 right in each mode |
+| 4.5.10 | Done 2026-12-23, from the Moody's re-ask (issue 584: "Corporate Finance" is a segment, f9c1197): a table's header set as a line is a span heading (issue 774). Moody's re-ask $0.28, 982 facts decided (909 accepted, 73 rejected); dev production 1 wrong fewer on the new golden set `r47-span-line`, nothing else moved. Then a line named inside a named segment ("Within MIS, global corporate finance revenue ... increased 73%") is the line's, in the checks and the verifier (issue 780): golden set `r47-named-line` 1 fixed in each mode, dev and test unchanged; only Moody's moved (169 facts, all accepted; Corporate Finance growth gains 2009-2013's fourth quarters, Structured Finance its 2002-2009 quarters). Open: 775-779 (comparative year, segment sections on the company, MA bullets as guidance, About Moody's headcount, line initials) |
+| Diagnostic 19 pass, MSFT, TSLA, UBER, NFLX, PLTR, TSM (2026-12-23, PR #112) | Six company agents (9407da6), then the owner's decisions (29fae35: cash and marketable securities without investments, Azure's "over 100%" as a floor, Roadster deliveries as Tesla's deliveries before Q4 2012, TSMC's annual report revenue note). `19` for the six fell from about 514 rows to 269; every row left is a dismissed or open issue. Manual facts: Tesla 9 to 14 rows (Roadster deliveries 2011 Q2-2012 Q3, ex-credits automotive margin 2021 Q2-Q4, issue 729), Palantir 35 to 38 (Q3 2022 net dollar retention, Q4 2020 and Q4 2022 segment growth, issue 635); 500008, 500014-500015, 1800029-1800030 freed |
+| Diagnostic 19 follow-ups (2026-12-23, PR #112) | Parser: change columns headed "Inc./(Dec.)", after each later year, "2023 to 2024 % Change", a basis with a footnote mark, TSMC's yearly "YoY" (issues 662, 691, 692); Microsoft's reconciliations dated by their rows (663); slide tables of amount/share pairs, two-period highlights, day headers, short rows; MD&A item numbers in a cell of their own (Palantir's three missing sections, 633). KPI stages (096f66c): margins from the KPI series where the statements give none (944 slots at 20 companies), inner quarters from a half year or nine months (152 quarters), a split's total within its members' rounding (Netflix, 766); a KPI refresh of all 21 companies added 1,096 slots, lost none, changed 15. Mappings: Microsoft's constant-currency growth FY2018-2023 (3845be8), Uber's 10-K segment growth (ed5898f), TSMC's deck cash and capex, Tesla's hidden key metrics (4616bec). Global patterns ("on a non-GAAP basis" gross margin, Treasury securities in cash, operating loss) and a re-ask of those two KPIs at every company and Uber's trips per MAPC: $0.10, 224 facts, 199 accepted. `19` fixes for dismissed issues and missing keys |
+| Issues 772, 773 (2026-12-23, PR #112) | 772 (f22c190): an IR report takes the quarter its headline names where the feed files it under another; of 2,386 stored IR documents only Moody's four swapped moved, and 2013's guidance no longer reads as 2012's (586, its duplicate, closed). 773 (8834437): Palantir's MD&A gross profit, 2019 Q1-Q2 |
+| Review fixes (78bed30, PR #112) | Seven findings of a code review of the KPI checks and stages, each with a regression test: an inner quarter's period end, `_rounds_to`'s cap (figures of 10 or more only), segment slots after the move onto the year, mixed-case organic words, spelled "hundred", nine months in the verifier, a moved year to date the tables print. Golden set and a KPI refresh of all 21 companies unchanged |
 | Left open | Issue 119 (Walmart's calls state the Q4 gross margin only for FY2011, FY2013 and FY2014, and the change in basis points otherwise); 120 (11 Q2 and Q3 tax rates, issue 524); 234 (the later stops, 4.6); Walmart's FY2010-FY2013 weekly customers (526) |
 
 ## 3. Decisions
@@ -445,6 +450,10 @@ first:
 6. **Done 2026-12-23.** **Token cut-off** on long candidate lists (issue 87).
 7. **Done 2026-12-23.** **Golden labels and the test split:** label Meta's and Amazon's new keys
    (`tsla C8`), then score the test split (`tsla C7`, a model run).
+8. **Done 2026-12-23** (rows 4.5.8-4.5.10). **Fixes the 4.7 reviews found:** span
+   headings and pairs (606, 607), "respectively" days and a section's scale
+   (616, 617), Moody's Corporate Finance as a segment (584), span lines (774),
+   a line inside a named segment (780). What they leave is section 4.9.
 
 ### 4.6 Data hygiene
 
@@ -487,6 +496,7 @@ first:
 | Re-asks after new segments or lines: ~~MCO lines of business~~ (done 2026-12-21, section 2), AMD Graphics, Amazon's segments, Alphabet's Other Bets, Google employees members | After their 4.1 or 4.4 item; estimate and ask at $0.20 or more |
 | Re-asks the 4.1 work of 2026-12-21 unblocked | Done 2026-12-21 except Moody's and TSMC (section 2): Alphabet, Costco, Meta, Mastercard, Palantir, Tesla, ASML and Amazon, 451 extraction requests, $0.09. Moody's whole company done 2026-12-21 (812 new extraction requests, 1,814 calls with the verifier, $0.22; section 2). TSMC whole company done 2026-12-23 (209 uncached extraction requests, 292 calls with the verifier, $0.03): 44 proposed, 2 guidance accepted by rule, 41 accepted on review (the 20-F MD&A's advanced-technology shares, NT$ capex 2018-2020, US$ capex guidance 2016-2026, customer counts, US$ revenue, wafer shipments), 1 rejected `kind` (3Q12 actual net sales filed as 4Q12 guidance, issue 619). Manual 1900167 stays: the model files the 2003 sentence on `wafer_shipments`, not `wafer_shipments_8inch`. Costco `membership_fee_growth` over the MD&A done 2026-12-21 (section 2) |
 | Whole-company re-ask after the global rows of 2026-12-21 (section 2) | Every company's prompt changed (three global KPIs, the `net_interest_income` description; Alphabet's two stock keys). Dry run with the model unreachable, extraction requests not cached: AAPL 96, GOOGL 262, AMZN 329, MSFT 380, TSLA 204, UBER 253, NFLX 425, NVDA 456, META 259, AMD 266, V 715, MA 367, SPGI 545, AVGO 82, WMT 802, MCO 804, COST 120, PLTR 85, TSM 210, ASML 354, SOFI 269: 7,283 in all, about $2.00 with the verifier at the Moody's rate ($0.22 for 812). Fold it into R1 and the 4.5 rounds rather than running it alone, since those change the same prompts **Replaced 2026-12-23 by a narrowed run** (owner: no full re-ask): the three new keys only (`--kpis cash_and_marketable_securities,advertising_revenue,free_cash_flow_margin`) at the 16 companies no whole-company run had re-asked since (all but Uber, Netflix, Palantir, Tesla and Moody's): 1,178 extraction requests, 1,948 with the verifier, $0.12, 517 new facts. Facts already decided keep their decisions under the old prompts |
+| Moody's after issue 584 (Corporate Finance as a segment) | Done 2026-12-23 and 2026-12-24, $0.33: 982 facts (909 accepted, 73 rejected), then 25 (19, 6) and, from the cache after 780, 169 (all accepted). Corporate Finance revenue growth 2002-2026, Structured Finance 2002-2009; FISR and Public Finance 2001-2007. PR #118 |
 
 ### 4.7a KPI candidates from Alphabet's calls
 
@@ -515,6 +525,78 @@ Left out, since the documents state no series:
   remarks, after AI Mode and AI Overviews were made one experience). No
   consistent measure; an `ai_mode_monthly_active_users` key would hold two
   quarters a year apart, the owner's call.
+
+### 4.9 Follow-ups from the 4.5 and 4.7 work (2026-12-24)
+
+What the extractor rounds, the 4.7 reviews and the completeness pass left.
+Each is an open issue with its cause and the fix to try in its note.
+
+**Extractor rounds** (`improve-kpi-extraction`; checks only unless said, so
+measured from the cache):
+
+- Moody's: a 10-Q sentence that names the comparison year ("from $274.4
+  million in 2006") still takes its span heading (775, about 20 rejections);
+  the MIS and MA sections of the MD&A filed on the company (776, 15); a Q4
+  release's MA bullets filed as company guidance (777); the "About Moody's"
+  headcount filed on the year of the revenue it cites (778); lines named by
+  their initials, CFG, FIG, PPIF, DS (779; production unaffected, the tables
+  print them).
+- Microsoft's 10-K prior-year sections, "Fiscal Year N-1 Compared with
+  Fiscal Year N-2" (608): the heading rule dropped accepted facts too, so it
+  needs the section's end found first.
+- A page break inside a sentence hides its dates (618, Costco): join a
+  sentence across page furniture.
+- TSMC's deck summary slide: 3Q12's actual net sales filed as 4Q12 guidance
+  (619).
+- Model misses now held by manual facts, to delete once found: Palantir's Q4
+  2022 segment growth bullets (635, 1800041-1800042); Tesla's Q1 2015
+  Supercharger locations, Q4 2017 mobile service fleet, Q4 2016 storage
+  deployed (725, 727, 728); Microsoft's 10-Q segment growth in prose
+  (666), effective tax rates FY2005-FY2009 (665) and Microsoft Cloud gross
+  margin FY2021 Q1-Q3 (667), the last two a re-ask of the MD&A.
+- Wrong measures the model files: Uber's take rate on Adjusted Net Revenue
+  (609) and segment margins of revenue (614), Netflix's total net additions
+  as paid ones (612), Microsoft's OEM channel revenue as Windows OEM (613),
+  Tesla's deliveries without leases (611) and Gigafactory contributions as
+  capex guidance (615). Netflix's ARM keys now start in 2012 (610).
+
+**Parser** (`debug-pipeline-code`): figures printed only as deck chart text
+or tiles: Palantir's customer counts and growth from 2022 (630, 632), its
+segment growth in Q4 2024 and Q4 2025 (631), Uber's segment margins from
+2025 (693). Palantir's remaining deal value by segment in every 10-K MD&A
+(634), and Microsoft's 10-K segment table years from FY2021 (664).
+
+**Re-asks** (`review-kpi-proposals`; each under the $0.50 the owner approved
+for partial re-asks, dry run first):
+
+- Netflix: issue 780's fix adds one fact, and 420 of its requests are
+  uncached since earlier rounds changed its prompts (about $0.05).
+- Twelve companies hold facts today's checks would add that were never
+  proposed, from earlier rounds' check changes: Alphabet 44, Microsoft 21,
+  Amazon 20, Costco 20, SoFi 17, S&P Global 14, NVIDIA 13, Walmart 11,
+  Netflix 6, AMD 5, Uber 3, Broadcom 2 (cached dry run, 2026-12-24).
+- `wmt` R2, R3, R5 and R8 (4.7): the re-runs after the 4.5 fixes they waited
+  for, from the cache.
+- The 4.7 re-asks after new segments or lines (AMD Graphics, Amazon's
+  segments, Alphabet's Other Bets, Google employees members).
+
+**Data gaps left** (`fix-kpis`): Moody's Corporate Finance and Structured
+Finance growth lack most fourth quarters from 2014, and FISR and Public
+Finance some 2001-2007 quarters; Netflix's segment ARM growth lacks every
+Q4, 2014-2018 (737); Microsoft's commercial bookings growth is printed in
+three quarters of 25 (670).
+
+**Owner question:** Moody's MIS revenue follows the statements, which
+include intersegment revenue until about 2017 (637.6 million in Q3 2016,
+where the release says 612.3) and give external revenue after (696 million
+in Q3 2023, beside eliminations). Keep it on the statements' basis, or read
+external revenue throughout, which needs a mapping for the years before
+2017?
+
+**Housekeeping:** the remote branch `extractor/backlog-4-5` holds the three
+commits of PR #118 after #112's merge and can be deleted once #118 merges;
+casebook entries for this session's wrong proposals (span lines, a line
+inside a named segment, initials) belong in 4.8.
 
 ### 4.8 Skills (`update-pipeline-skills`)
 

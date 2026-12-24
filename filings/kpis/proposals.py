@@ -949,8 +949,12 @@ def on_named_segment(
     name one listed segment, by its name or another name, the figure is
     that segment's, and is checked again there: the segment checks then
     hold that it is the segment's own line. A sentence naming several
-    segments stays dropped; a name inside a longer listed name ("Client" of
-    "Client and Gaming") is the longer one's.
+    segments stays dropped, unless one of them alone is named right before
+    the KPI's mention the check quotes: "Within MIS, global corporate
+    finance revenue of $244.9 million ... increased 73%" names MIS and
+    Corporate Finance, a line inside it, and "corporate finance revenue" is
+    Corporate Finance's (issue 780). A name inside a longer listed name
+    ("Client" of "Client and Gaming") is the longer one's.
     """
     if proposal.member or not why or not why.startswith(PART):
         return None
@@ -977,10 +981,40 @@ def on_named_segment(
             for other, longer in named
         )
     ]
+    if len({segment for segment, _ in named}) > 1:
+        named = _named_before_mention(named, why, proposal.quote)
     if len({segment for segment, _ in named}) != 1:
         return None
     (axis, member), _ = named[0]
     return replace(proposal, axis=axis, member=member)
+
+
+def _named_before_mention(
+    named: Sequence[tuple[llm.Segment, str]], why: str, quote: str
+) -> list[tuple[llm.Segment, str]]:
+    """The named segments whose name the quote prints right before the KPI's
+    mention, the last quoted words of the part check's reason ('a part of
+    the KPI: "MIS" ... "revenue"'), or that mention opens with ("CFG
+    revenue")."""
+    pieces = re.findall(r'"([^"]+)"', why)
+    if not pieces:
+        return []
+    mention = naming.words(pieces[-1])
+    text = naming.words(quote)
+    out = []
+    for segment, name in named:
+        wanted = naming.words(name)
+        n = len(wanted)
+        if mention[:n] == wanted and len(mention) > n:
+            out.append((segment, name))
+            continue
+        m = len(mention)
+        if any(
+            text[i : i + n] == wanted and text[i + n : i + n + m] == mention
+            for i in range(len(text) - n - m + 1)
+        ):
+            out.append((segment, name))
+    return out
 
 
 def on_own_segment(

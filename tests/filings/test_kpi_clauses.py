@@ -3391,3 +3391,33 @@ def test_a_span_heading_names_the_months_of_the_sentences_under_it():
     # A sentence's own period wins over the heading.
     own = "Azure revenue grew 60% in the third quarter."
     assert clauses.heading_months(MDNA.replace(nine, own), own) is None
+
+
+MOODYS_MDNA = """Nine months ended September 30, 2023 compared with nine months ended September 30, 2022
+GLOBAL REVENUE
+MOODY'S ANALYTICS REVENUE
+Three months ended September 30, 2023-----------------------------2022
+The 13% increase in global MA revenue reflects growth in the U.S.
+MOODY'S ANALYTICS REVENUE
+Nine months ended September 30, 2023-----------------------------2022
+______________________________________________________
+MA: Global revenue ⇑ $205 million
+The 10% increase in global MA revenue reflects growth in the U.S.
+"""
+
+
+def test_a_table_header_set_as_a_line_is_a_span_heading():
+    # Moody's 10-Q MD&A sets each section's span and years, joined by a
+    # rule, under its heading in capitals, which ends the comparison above.
+    quarter = "The 13% increase in global MA revenue reflects growth in the U.S."
+    nine = "The 10% increase in global MA revenue reflects growth in the U.S."
+    assert clauses.heading_months(MOODYS_MDNA, quarter) == 3
+    assert clauses.heading_months(MOODYS_MDNA, nine) == 9
+    assert (
+        clauses.heading_months(
+            "Nine months ended September 30, 2023 and 2022 was comprised as follows:\n"
+            + nine,
+            nine,
+        )
+        is None
+    )

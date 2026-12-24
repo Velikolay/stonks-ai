@@ -3204,7 +3204,12 @@ the figure moves to that segment and is checked again there, unless the
 model filed it there too (`on_named_segment` in
 [proposals.py](filings/kpis/proposals.py)). A segment's own line may call
 it a segment ("... segment revenue"), which no longer makes it a part
-(`part_of_segment`).
+(`part_of_segment`). Where the sentence names two listed segments, the one
+named right before the KPI's mention is the figure's, and an opening that
+names the other says where that line sits: "Within MIS, global corporate
+finance revenue of $244.9 million ... increased 73%" is Corporate Finance's
+(`_named_before_mention`, `_own_name_before` in
+[clauses.py](filings/kpis/clauses.py), issue 780).
 A call names a segment once and goes on without it ("This is the third
 consecutive year Sam's Club has been recognized. ... Membership income by
 itself grew 10.9 percent"), so a segment named in the 1,200 characters
@@ -3332,7 +3337,14 @@ gives every segment under a three-month and then a nine-month heading, and
 "Azure revenue grew 60%" under the second had been filed as the quarter, 67
 facts in the review of 2026-12-23. A flow moves onto that span, a rate is
 dropped. Measured on every decided MD&A fact, it dropped 69 the reviewers
-had rejected and none they had accepted. The same rule for a 10-K's "Fiscal
+had rejected and none they had accepted. A table's header set as a line,
+the span and day and the two years joined by a rule ("Nine months ended
+September 30, 2023-----2022"), is such a heading too: Moody's 10-Qs print
+one under each section's heading in capitals, which ended the comparison
+above, and MA's, MIS's and the lines' six- and nine-month growth from 2020
+had been filed as the quarter (issue 774; on every decided MD&A fact 19
+dropped, all rejected; golden set `r47-span-line`, dev production 1 wrong
+fact fewer, nothing else moved). The same rule for a 10-K's "Fiscal
 Year 2018 Compared with Fiscal Year 2017" dropped 7 rejected and 2 to 4
 accepted facts, whose sections the heading did not reach, and is not kept
 (issue 608). Measured 2026-12-23 (backlog 4.5.8) on dev with the two

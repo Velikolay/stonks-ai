@@ -44,6 +44,15 @@ def test_the_vocabulary_drops_bookkeeping_and_lists_the_latest_first():
     assert segments.vocabulary(
         [("Geographical", "Other International", 2000, 2026, 1)]
     ) == [("Geographical", "Other International")]
+    # Corporate bookkeeping goes; Moody's Corporate Finance is a line of
+    # business (issue 584).
+    assert segments.vocabulary(
+        [
+            ("Product", "Corporate Finance", 2000, 2026, 1),
+            ("Business Segment", "Corporate/Other", 2000, 2026, 1),
+            ("Business Segment", "Corporate G&A and Platform R&D", 2000, 2026, 1),
+        ]
+    ) == [("Product", "Corporate Finance")]
     # "Other" opens a word only: "Otherworld" is a name.
     assert segments.vocabulary([("Product", "Otherworld", 2000, 2026, 1)]) == [
         ("Product", "Otherworld")

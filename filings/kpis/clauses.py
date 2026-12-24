@@ -65,6 +65,7 @@ from functools import lru_cache
 from typing import Optional, Sequence, cast
 
 from . import grounding, llm
+from . import names as naming
 from .grounding import locate_near, number_spans
 
 #: Words that leave a mention of the KPI meaning the whole: "total revenue",
@@ -1117,7 +1118,14 @@ def _part_in_sentence(
         )
         if word:
             return f'a part of the KPI: "{word} {quote[nearest[0]:nearest[1]]}"'
-        word = _opening_part(quote[: nearest[0]], words)
+        # A segment's own name right before the mention names the figure's
+        # line; an opening that names another ("Within MIS, global corporate
+        # finance revenue") says where that line sits (issue 780).
+        word = (
+            None
+            if _own_name_before(proposal, quote[: nearest[0]])
+            else _opening_part(quote[: nearest[0]], words)
+        )
         if word:
             return f'a part of the KPI: "{word}" ... "{quote[nearest[0]:nearest[1]]}"'
         label = _RUN_IN_LABEL.match(quote)
@@ -1296,6 +1304,17 @@ def _inserted_part(quote: str, end: int, allowed: frozenset[str]) -> Optional[st
         if bare.startswith("non-") or token[:1].isupper():
             return token
     return None
+
+
+def _own_name_before(proposal: llm.Proposal, before: str) -> bool:
+    """A segment's figure whose own name, or one of its other names, ends
+    the words before the KPI's mention."""
+    have = naming.words(before)
+    for name in proposal.names():
+        wanted = naming.words(name)
+        if wanted and have[-len(wanted) :] == wanted:
+            return True
+    return False
 
 
 def _opening_part(before: str, allowed: frozenset[str]) -> Optional[str]:
@@ -2354,10 +2373,13 @@ def year_to_date(
 
 #: A heading that compares two spans of months, on a line of its own:
 #: "Six Months Ended December 31, 2019 Compared with Six Months Ended
-#: December 31, 2018".
+#: December 31, 2018", or a table's header set as a line, the two years
+#: joined by a rule: "Nine months ended September 30, 2023-----2022"
+#: (Moody's 10-Q MD&A, under each section's heading in capitals).
 _SPAN_HEADING = re.compile(
     r"^[ \t]*(?P<span>three|six|nine|twelve)\s+months\s+ended\b[^\n]{0,40}?"
-    r"(?:19|20)\d\d,?\s+(?:compared\s+(?:with|to)|vs\.?|versus)\s+[^\n]{0,60}$",
+    r"(?:19|20)\d\d(?:,?\s+(?:compared\s+(?:with|to)|vs\.?|versus)\s+[^\n]{0,60}"
+    r"|\s*[-_]{5,}\s*(?:19|20)\d\d[ \t]*)$",
     re.I | re.M,
 )
 #: A line in capitals, a section's heading ("SEGMENT RESULTS OF OPERATIONS"),
