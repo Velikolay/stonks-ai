@@ -3116,9 +3116,17 @@ leaves its measure to the one before ("This represents", "That equates
 to", "Which implies") is read with it for a KPI that sentence does not
 name alone: Netflix's "For 2026, we forecast revenue of $50.7B-$51.7B.
 This represents 12%-14% year over year growth (or 11%-13% F/X neutral
-growth)" (`referred_to` in [llm.py](filings/kpis/llm.py)). Where a table already prints a KPI for the quarter a
-document reports on, only its forward-looking sentences are shown: prose can
-add guidance there and nothing else. In a fourth quarter's document, a KPI
+growth)" (`referred_to` in [llm.py](filings/kpis/llm.py)). Where a table of the period's own documents already prints a KPI for
+the quarter a document reports on, only its forward-looking sentences are
+shown: prose can add guidance there and nothing else. A later document's
+print of the quarter, and a statement figure only a later filing reprinted,
+cover nothing, since the period's own prose outranks them (`table_values`
+in [kpi_propose.py](filings/scripts/kpi_propose.py)): ASML's Q1 2003
+release states its backlog of 87 units in a sentence, which a 2004 table's
+93 had kept from the model. 4,074 company slots at the 21 companies were
+covered so; their documents ask again only when a run re-asks them, which
+the owner left to future runs (2026-12-24), but the nine whose later
+document restated the period by 5% or more. In a fourth quarter's document, a KPI
 whose quarter a table prints and whose year none does keeps the sentences
 that name a year as well ("for the full year", "in 2013"), and its year
 result is not dropped as the table's (`open_years` in

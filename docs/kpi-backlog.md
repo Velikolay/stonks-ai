@@ -398,9 +398,14 @@ Check each change against every company's stored documents, raise
     forward-looking sentences of the period's own documents there: 3,013
     company quarters at all 21 companies, for KPIs the model is asked
     about. ASML's Q1 2003 "87 units" was never shown (a manual fact now,
-    `2000005`). Counting only the period's own prints changes those
-    documents' prompts, so it needs a re-ask, which the owner approves
-    first.
+    `2000005`). **Done 2026-12-24** (`kpi/own-prints-in-extractor`):
+    `table_values` counts only the period's own prints. Measured with the
+    model unreachable, the change makes 2,342 prompts no run made (2,261
+    uncached, about 14 million prompt tokens, $0.70-1.50 with the
+    verifier); of 196 slots of the same shape already resolved, 90% gave
+    the figure the later table printed. The owner chose no whole re-ask:
+    future runs read the sentences, and only the own documents of the nine
+    slots `17` flags at the company level were asked again.
 - **A 10-K's headcount wins** (`12co D7a`).
 - **No floors beside an exact count** (`12co D7d`).
 - **One guidance issue per KPI, cut, period and range** issued within a few
