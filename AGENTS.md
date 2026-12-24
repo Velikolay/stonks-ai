@@ -1778,7 +1778,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 | `kpi-manual-facts.csv` | `migrations/data/companies/<ticker>/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
 | `kpi_facts_normalized` | [kpis/stages/normalized.py](filings/kpis/stages/normalized.py) | Mapped and placed cells, first print kept, later prints marked duplicate |
 | `quarterly_kpis`, `half_yearly_kpis`, `yearly_kpis` | [kpis/stages/periods.py](filings/kpis/stages/periods.py) | Derived quarters, halves and years by aggregation |
-| `kpi_guidance` | [kpis/stages/guidance.py](filings/kpis/stages/guidance.py) | Every guidance issue, its actual, and the last issue before the result |
+| `kpi_guidance` | [kpis/stages/guidance.py](filings/kpis/stages/guidance.py) | Every guidance issue, its actual, and the last issue before the result. An outlook a company repeats in one report cycle (its release, call, deck, CFO commentary, the IR copies and the 10-Q's MD&A, all published while the same fiscal quarter is the last one ended) is one issue, the first published, the EDGAR copy first (`_one_per_cycle`); a day that gives other ranges than the day before is a new issue. Of 9,498 rows, 3,958 were such repeats, and the latest range of every series stayed |
 
 **Every value names its source.** Each row of the KPI tables carries
 `source_url` (the exhibit or IR document) and `source_quote`: for a table

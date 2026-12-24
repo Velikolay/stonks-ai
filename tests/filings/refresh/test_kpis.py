@@ -566,6 +566,88 @@ def test_a_forecast_column_is_guidance_and_stands_for_the_same_prose():
     assert out["is_latest"].to_list() == [False, True]
 
 
+def _document(id, type, published, url, source="edgar"):
+    return {
+        "id": id,
+        "document_type": type,
+        "published_date": published,
+        "url": url,
+        "source": source,
+        "content_type": "html",
+        "sha256": str(id),
+        "size": 1,
+        "is_image_only": False,
+    }
+
+
+def _issues(*issues):
+    """The stage's rows for guidance issues, each (date, low, high, URL,
+    document type, source) in a document of its own."""
+    documents, facts = [], []
+    for i, (issued, low, high, url, type, source) in enumerate(issues, start=1):
+        documents.append(_document(100 + i, type, issued, url.split("#")[0], source))
+        facts.append(
+            {**_guidance(i, issued, Decimal(low), Decimal(high)), "source_url": url}
+        )
+    data = company(
+        filings=CALENDAR_FILINGS,
+        source_documents=documents,
+        document_cells=[],
+        kpi_definitions=DEFINITIONS,
+        kpi_mappings=MAPPINGS,
+        kpi_prose_facts=facts,
+    )
+    return guidance.run(data).sort("issued_date", "source_url")
+
+
+def test_an_outlook_repeated_in_one_report_cycle_is_one_issue():
+    out = _issues(
+        # The Q2 release and its call state the outlook the same day, the
+        # IR copy of the release too: one issue, the EDGAR release's.
+        ("2025-07-20", 20, 24, "https://ir.example.com/call.pdf", "transcript", "ir"),
+        ("2025-07-20", 20, 24, "https://ir.example.com/q2.pdf", "release", "ir"),
+        ("2025-07-20", 20, 24, "https://sec.gov/q2.htm", "release", "edgar"),
+        # The Q2 10-Q's MD&A repeats it weeks later, before Q3 ends.
+        ("2025-08-06", 20, 24, "https://sec.gov/q2-10q.htm#mdna", "mdna", "edgar"),
+        # The Q3 release reaffirms it: a new issue, in a new cycle.
+        ("2025-10-21", 20, 24, "https://sec.gov/q3.htm", "release", "edgar"),
+    )
+    assert out["issued_date"].to_list() == [date(2025, 7, 20), date(2025, 10, 21)]
+    assert out["source_url"].to_list() == [
+        "https://sec.gov/q2.htm",
+        "https://sec.gov/q3.htm",
+    ]
+    assert out["is_latest"].to_list() == [False, True]
+
+
+def test_an_outlook_changed_and_changed_back_in_one_cycle_stays_three_issues():
+    out = _issues(
+        ("2025-07-20", 20, 24, "https://sec.gov/q2.htm", "release", "edgar"),
+        # Raised at an investor day, then cut back to the release's range.
+        ("2025-08-01", 22, 26, "https://sec.gov/day.htm", "deck", "edgar"),
+        ("2025-08-20", 20, 24, "https://sec.gov/8k.htm", "release", "edgar"),
+        # The same day as the first, another range: two issues stay two.
+        ("2025-07-20", 18, 22, "https://sec.gov/q2-call.htm", "transcript", "edgar"),
+    )
+    assert out.height == 4
+    assert out.filter(pl.col("is_latest"))["low"].to_list() == [20]
+
+
+def test_a_later_document_that_settles_one_of_two_ranges_is_an_issue():
+    out = _issues(
+        # Two copies of one pre-announcement give two ranges.
+        ("2025-10-06", 351, 357, "https://ir.example.com/pre.pdf", "release", "ir"),
+        ("2025-10-06", 353, 359, "https://sec.gov/pre.htm", "release", "edgar"),
+        # The release gives one of them: it is the latest issue.
+        ("2025-10-21", 351, 357, "https://sec.gov/q3.htm", "release", "edgar"),
+        # Its call repeats both again a day later: one issue each.
+        ("2025-10-22", 351, 357, "https://sec.gov/call.htm", "transcript", "edgar"),
+    )
+    assert out.height == 3
+    latest = out.filter(pl.col("is_latest"))
+    assert latest["source_url"].to_list() == ["https://sec.gov/q3.htm"]
+
+
 def test_the_finer_print_of_one_document_wins():
     data = _data(
         [

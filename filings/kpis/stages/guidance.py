@@ -8,12 +8,15 @@ table issue stands for the same figure read from its prose. ``actual`` is
 the result the guidance aimed at: the KPI's quarterly or yearly value, which
 for a KPI the statement tables supply (revenue, EPS) is their figure.
 ``is_latest`` marks the last issue before that result was first published,
-or the last issue of all while no result exists.
+or the last issue of all while no result exists. An outlook repeated within
+one report cycle (the release, the call, the IR copies, the 10-Q) is one
+issue (:func:`_one_per_cycle`).
 """
 
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from datetime import date
 from decimal import Decimal
 from typing import Any, Optional
@@ -22,9 +25,11 @@ import polars as pl
 
 from filings.core.ids import positive_hash
 from filings.core.inputs import CompanyData
+from filings.core.periods import calendar_of
 from filings.core.schemas import KPI_GUIDANCE
+from filings.fiscal_periods import FiscalCalendar
 from filings.kpis.stages.facts import accepted_facts
-from filings.kpis.stages.normalized import definitions, table_rows
+from filings.kpis.stages.normalized import DOCUMENT_RANK, definitions, table_rows
 from filings.kpis.stages.periods import frame_of
 from filings.parsers.doc_tables.values import plus_minus
 
@@ -237,6 +242,77 @@ def _table_issues(data: CompanyData, defs: pl.DataFrame) -> list[dict[str, Any]]
     ]
 
 
+def _cycles(calendar: Optional[FiscalCalendar], dates: list[date]) -> dict[date, Any]:
+    """Each date's report cycle: the last fiscal quarter that had ended by
+    then, as a document of the period's own is told in
+    :func:`.normalized._with_own_period`. Without a calendar, the date."""
+    if calendar is None or not dates:
+        return {d: d for d in dates}
+    ends = sorted(
+        {
+            end
+            for year in range(min(dates).year - 2, max(dates).year + 2)
+            for quarter in (1, 2, 3, 4)
+            if (end := calendar.period_end_of(year, quarter)) is not None
+        }
+    )
+    return {d: ends[i - 1] if (i := bisect_left(ends, d)) else None for d in dates}
+
+
+def _one_per_cycle(
+    rows: list[dict[str, Any]], data: CompanyData
+) -> list[dict[str, Any]]:
+    """One issue for an outlook a company repeats within one report cycle.
+
+    A quarter's outlook is stated in its release, again on the call, in the
+    deck and the CFO commentary, and again in the 10-Q's MD&A weeks later,
+    and the IR site keeps a copy of each: one issue, stated five times, read
+    as five (`tsla C6`, A25). Issues of one KPI, cut and period at one range
+    (low, high and point), published while the same fiscal quarter was the
+    last one ended, are one: the first published, the EDGAR copy before the
+    IR site's, then by document type (:data:`.normalized.DOCUMENT_RANK`).
+    A day repeats the cycle only where it gives the very ranges the last day
+    gave: a range given again after another replaced it is a new issue, and
+    so is one a later document settles on where a day gave two (Netflix's
+    October 2008 revenue outlook, 351-357 million in one copy and 353-359
+    in the other, then 351-357 in its release). A reaffirmation in the next
+    quarter's release is a new issue too.
+    """
+    documents = {
+        r["url"]: (r["source"] != "edgar", DOCUMENT_RANK.get(r["document_type"], 9))
+        for r in data.table("source_documents").iter_rows(named=True)
+    }
+
+    def rank(row: dict[str, Any]) -> tuple:
+        url = row["source_url"].split("#")[0]
+        return (
+            row["issued_date"],
+            *documents.get(url, (True, 9)),
+            row["source"] != "table",
+            row["id"],
+        )
+
+    cycles = _cycles(
+        calendar_of(data.table("filings")),
+        sorted({r["issued_date"] for r in rows}),
+    )
+    days: dict[tuple, dict[date, dict[tuple, dict[str, Any]]]] = {}
+    for row in sorted(rows, key=rank):
+        cycle = (row["_key"], cycles[row["issued_date"]])
+        given = days.setdefault(cycle, {}).setdefault(row["issued_date"], {})
+        # Copies of one figure the same day: the first ranked.
+        given.setdefault((row["low"], row["high"], row["point"]), row)
+    kept: list[dict[str, Any]] = []
+    for by_day in days.values():
+        standing: set[tuple] = set()
+        for day in sorted(by_day):
+            given = by_day[day]
+            if set(given) != standing:
+                kept.extend(given.values())
+                standing = set(given)
+    return kept
+
+
 def run(data: CompanyData) -> pl.DataFrame:
     defs = definitions(data)
     if defs.is_empty():
@@ -310,6 +386,7 @@ def run(data: CompanyData) -> pl.DataFrame:
                 "source": r["source"],
             }
         )
+    rows = _one_per_cycle(rows, data)
     latest: dict[tuple, Optional[date]] = {}
     for row in rows:
         published = row["_published"]
