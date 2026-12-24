@@ -3204,7 +3204,12 @@ the figure moves to that segment and is checked again there, unless the
 model filed it there too (`on_named_segment` in
 [proposals.py](filings/kpis/proposals.py)). A segment's own line may call
 it a segment ("... segment revenue"), which no longer makes it a part
-(`part_of_segment`).
+(`part_of_segment`). Where the sentence names two listed segments, the one
+named right before the KPI's mention is the figure's, and an opening that
+names the other says where that line sits: "Within MIS, global corporate
+finance revenue of $244.9 million ... increased 73%" is Corporate Finance's
+(`_named_before_mention`, `_own_name_before` in
+[clauses.py](filings/kpis/clauses.py), issue 780).
 A call names a segment once and goes on without it ("This is the third
 consecutive year Sam's Club has been recognized. ... Membership income by
 itself grew 10.9 percent"), so a segment named in the 1,200 characters

@@ -561,6 +561,10 @@ def _heading_names(heading: str, proposal: llm.Proposal) -> bool:
     )
 
 
+#: Where a segment's line sits, after its name: "... within MIS".
+_WITHIN = re.compile(r"\s+within\s+(?:the\s+)?[\w&'’. -]+$", re.I)
+
+
 def _without_segment(subject: str, member: str) -> Optional[str]:
     """The subject without the segment's name and the word that says it is
     one, or None when the subject does not name the segment."""
@@ -613,6 +617,10 @@ def objection(
             if rest is not None
         ]
         own = min(found, key=len) if found else None
+        if own is not None:
+            # "global corporate finance revenue within MIS": the segment the
+            # line sits in, which makes it no part (issue 780).
+            own = _WITHIN.sub("", own)
         if (
             own is None
             and _heading_names(heading, proposal)

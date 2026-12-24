@@ -15,6 +15,7 @@ from api.sources import source_link
 from filings.core import override_files
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
 from filings.kpis import llm
+from filings.kpis import proposals as proposals_module
 from filings.kpis.grounding import grounded, is_prose, number_in_quote, value_in_units
 from filings.kpis.proposals import (
     HALVES,
@@ -2312,6 +2313,64 @@ def test_a_company_figure_the_part_check_finds_a_segments_is_that_segments():
     # A part that names no listed segment stays dropped on the company.
     assert by_value[Decimal("1.0")].dropped is not None
     assert by_value[Decimal("1.0")].proposal.member == ""
+
+
+def test_a_line_named_inside_a_named_segment_is_the_lines():
+    # "Within MIS, global corporate finance revenue": MIS and Corporate
+    # Finance are both named, and the name right before "revenue" is the
+    # figure's (issue 780). Two lines named before "revenue" stay dropped.
+    calendar = FiscalCalendar.of([FilingPeriod(1, "10-K", date(2025, 12, 31), 2025, 4)])
+    text = (
+        "Within MIS, global corporate finance revenue of $244.9 million in the "
+        "third quarter increased 73% from the prior-year period."
+    )
+
+    def ask(prompt, schema):
+        return {
+            "facts": [
+                _fact(
+                    n=n,
+                    kpi="revenue",
+                    kind="actual",
+                    year=2026,
+                    period="Q3",
+                    amount=[amount],
+                    segment="",
+                )
+                for n, amount in ((1, 244.9),)
+            ]
+        }
+
+    found = candidates(
+        ask,
+        "Acme",
+        [REVENUE],
+        date(2026, 10, 28),
+        text,
+        calendar,
+        verify=False,
+        segments=[
+            ("Business Segment", "MIS"),
+            ("Product", "Corporate Finance"),
+            ("Product", "Structured Finance"),
+        ],
+    )
+    by_value = {c.proposal.value: c for c in found}
+    assert by_value[Decimal("244.9")].dropped is None
+    assert by_value[Decimal("244.9")].proposal.member == "Corporate Finance"
+    # Two lines each named right before the mention stay ambiguous.
+    both = [
+        (("Product", "Corporate Finance"), "corporate finance"),
+        (("Business Segment", "MIS"), "MIS"),
+    ]
+    assert (
+        proposals_module._named_before_mention(
+            both,
+            'a part of the KPI: "MIS" ... "revenue"',
+            "MIS revenue and corporate finance revenue rose 20%.",
+        )
+        == both
+    )
 
 
 def test_a_company_figure_on_a_segment_the_model_filed_is_no_second_fact():
