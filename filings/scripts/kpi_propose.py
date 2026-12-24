@@ -44,7 +44,7 @@ from dotenv import load_dotenv
 from filings.core import db
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
-from filings.fiscal_periods import FiscalCalendar, calendar_from_db
+from filings.fiscal_periods import PERIODIC_FORMS, FiscalCalendar, calendar_from_db
 from filings.kpis import facts_store, llm
 from filings.kpis.proposals import (
     HALVES,
@@ -116,14 +116,31 @@ async def table_values(
         "         mode() WITHIN GROUP (ORDER BY period_end) AS quarter_end "
         "  FROM k WHERE period_months IN (3, 12) AND period_end IS NOT NULL "
         "  GROUP BY fiscal_year, fiscal_quarter"
-        # The next quarter that has an end: ends rise with the quarters, so
-        # it is the least of the ends after the quarter.
+        # The next fiscal quarter's end: its rows', else its filing's, else
+        # three months after the quarter's own end (the stage asks the
+        # fiscal calendar), else the next end a later quarter's rows print.
+        # A quarter of balances only (ASML's Q2 2003) is no reason to run on.
         "), next_end AS ("
-        "  SELECT q.fiscal_year, q.fiscal_quarter, min(e.quarter_end) OVER ("
-        "    ORDER BY q.fiscal_year, q.fiscal_quarter "
-        "    ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING) AS next_end "
-        "  FROM (SELECT DISTINCT fiscal_year, fiscal_quarter FROM k) q "
-        "  LEFT JOIN quarter_end e USING (fiscal_year, fiscal_quarter)"
+        "  SELECT q.fiscal_year, q.fiscal_quarter, coalesce("
+        "    n.quarter_end, "
+        "    (SELECT min(fl.fiscal_period_end) FROM core.filings fl "
+        "     WHERE fl.company_id = $1 AND fl.id > 0 "
+        "       AND fl.form_type = ANY($4::text[]) "
+        "       AND fl.fiscal_year = q.next_year "
+        "       AND fl.fiscal_quarter = q.next_quarter), "
+        "    (e.quarter_end + interval '3 months')::date, "
+        "    min(e.quarter_end) OVER ("
+        "      ORDER BY q.fiscal_year, q.fiscal_quarter "
+        "      ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)"
+        "  ) AS next_end "
+        "  FROM (SELECT DISTINCT fiscal_year, fiscal_quarter, "
+        "    CASE WHEN fiscal_quarter < 4 THEN fiscal_year "
+        "      ELSE fiscal_year + 1 END AS next_year, "
+        "    CASE WHEN fiscal_quarter < 4 THEN fiscal_quarter + 1 "
+        "      ELSE 1 END AS next_quarter FROM k) q "
+        "  LEFT JOIN quarter_end e USING (fiscal_year, fiscal_quarter) "
+        "  LEFT JOIN quarter_end n "
+        "    ON n.fiscal_year = q.next_year AND n.fiscal_quarter = q.next_quarter"
         ") "
         "SELECT f.kpi, f.fiscal_year, f.fiscal_quarter, f.period_months, f.value "
         "FROM k f "
@@ -150,6 +167,7 @@ async def table_values(
         company_id,
         [published.LINES[line].label for line in RATE_BASES],
         REPRINTED,
+        list(PERIODIC_FORMS),
     )
     out = {}
     for r in rows:
