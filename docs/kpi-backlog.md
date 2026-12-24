@@ -464,6 +464,10 @@ Check each change against every company's stored documents, raise
   range of all 3,836 series unchanged, 334 now dated by the outlook's first
   statement, and series with several latest rows 1,395 to 75. Statements and
   KPI periods unchanged; a `SHUFFLE=` refresh compares equal.
+  `kpi-propose` read `kpi_guidance` for the guidance each document's own
+  forecast columns print, and lost 263 of those 1,331 keys in 67 documents
+  (NVIDIA 249); from 2026-12-25 it reads them from the stage's own reading
+  of the cells (`guidance.table_forecasts`), all 1,331 back.
 - **Advertising revenue from the revenue members** (owner decision
   2026-12-21, issue 605): `advertising_revenue` is the statements' revenue
   member, with documents filling the periods the statements lack: Alphabet's
