@@ -59,6 +59,7 @@ from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.schemas import KPI_FACTS_NORMALIZED
 from filings.documents.place_counts import SENTENCE_PATH
+from filings.fiscal_periods import FiscalCalendar
 from filings.kpis.stages.calendar import resolve
 from filings.kpis.stages.facts import accepted_facts
 from filings.kpis.stages.members import on_statement_names, statement_names
@@ -968,11 +969,23 @@ def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFr
     16.2 billion against the 9.9 billion printed; Uber's fourth quarter of
     2020). A print within ``AGREES`` of it, prose included, lets it stand.
     A segment's ranks after prose as well (:data:`.statements.SOURCE_RANK`).
+
+    Only where the period's own documents print the quarter (``_later`` 0,
+    :func:`_with_own_period`): a later document's print alone is as often
+    recast or rounded (Amazon's Q4 2023 International operating loss, 419
+    million, said a year later as "$0.4 billion"; S&P Global's Q4 2009
+    operating income, 279.1 million, reprinted in 2011 at 293.0), and it
+    ranks after the calculation anyway (12co D6 A). A later print that
+    agrees still lets it stand: S&P Global's 2012 quarters, restated to the
+    10-K's basis without McGraw-Hill Education, are what its 2013 10-Qs
+    reprint.
     """
     if "_calculated" not in rows.columns:
         return rows
     prints = rows.filter(pl.col("source") != "statement").select(
-        *slot, pl.col("value").cast(pl.Float64).alias("_printed")
+        *slot,
+        pl.col("value").cast(pl.Float64).alias("_printed"),
+        (pl.col("_later") == 0).alias("_own"),
     )
     if prints.is_empty():
         return rows
@@ -990,8 +1003,11 @@ def _contradicted_calculations(rows: pl.DataFrame, slot: list[str]) -> pl.DataFr
                 <= AGREES * pl.col("_printed").abs()
             )
             .any()
-            .alias("_agrees")
+            .alias("_agrees"),
+            pl.col("_own").any().alias("_own_print"),
         )
+        .with_columns(_agrees=pl.col("_agrees") | ~pl.col("_own_print"))
+        .drop("_own_print")
     )
     return (
         rows.join(verdict, on=slot, how="left")
@@ -1109,12 +1125,15 @@ def _printed_unit(value: object, decimals: Optional[int], scale: object) -> Deci
     return _unit(value, decimals, scale)
 
 
-def _with_own_period(rows: pl.DataFrame) -> pl.DataFrame:
+def _with_own_period(
+    rows: pl.DataFrame, calendar: Optional[FiscalCalendar] = None
+) -> pl.DataFrame:
     """``rows`` with ``_later``: 1 for a print of a later document than the
     period's own, a reprint and a divided rate, 0 for the rest: the
-    statement figure as filed (a calculated quarter every print contradicts
-    keeps its place after the tables, .statements) and the period's own
-    prints.
+    statement figure as filed and the period's own prints.
+
+    A calculated quarter keeps 0: only the period's own prints contradict
+    it (:func:`_contradicted_calculations`, which runs after this).
 
     A document is the period's own where the company's next fiscal quarter
     had not ended at its publication: the quarter's release, letter, call
@@ -1126,6 +1145,10 @@ def _with_own_period(rows: pl.DataFrame) -> pl.DataFrame:
     column placed by its fiscal label ("Q3 2019") takes the calendar's
     estimate, a day off the date ASML's tables print (September 29), and
     read as a quarter end it made the same day's table a later document.
+    A next quarter that no such row closes (one of balances only, a quarter
+    before XBRL with few prints) ends where the fiscal calendar puts it, not
+    at the next quarter that has an end: ASML's Q2 2003 prints only its
+    backlog, and Q3's end had made its July release Q1's own document.
     """
     quarter = ["fiscal_year", "fiscal_quarter"]
     ends = (
@@ -1136,13 +1159,22 @@ def _with_own_period(rows: pl.DataFrame) -> pl.DataFrame:
         .agg(pl.col("period_end").cast(pl.Date).mode().min().alias("_end"))
         .sort(quarter)
     )
-    # A quarter no quarter or year row closes takes the next one that does.
     keys = sorted(rows.select(quarter).unique().rows())
     closed = ends.select(*quarter, "_end").rows()
+    observed = {(y, q): end for y, q, end in closed}
     following = []
     for year, q in keys:
-        i = bisect_right(closed, (year, q, date.max))
-        following.append((year, q, closed[i][2] if i < len(closed) else None))
+        end = None
+        if year is not None and q is not None:
+            nxt = (year, q + 1) if q < 4 else (year + 1, 1)
+            end = observed.get(nxt)
+            if end is None and calendar is not None:
+                end = calendar.period_end_of(*nxt)
+        if end is None:
+            # No calendar: the next quarter a quarter or year row closes.
+            i = bisect_right(closed, (year, q, date.max))
+            end = closed[i][2] if i < len(closed) else None
+        following.append((year, q, end))
     following_frame = pl.DataFrame(
         following,
         schema={
@@ -1316,7 +1348,9 @@ def _hedge(quote: object, value: object) -> Optional[str]:
     return None
 
 
-def _exact_for_hedged(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
+def _exact_for_hedged(
+    ranked: pl.DataFrame, slot: list[str], rates: frozenset[str] = frozenset()
+) -> pl.DataFrame:
     """``ranked`` with a hedged prose winner yielding to an exact print.
 
     A figure its sentence hedges ("we have over 2.1 billion cards", "serves
@@ -1325,9 +1359,17 @@ def _exact_for_hedged(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
     bound or an estimate of it, and the finer-print rule cannot reach the
     exact one, which does not round to it. Where another print of the slot,
     not hedged itself, sits within ``HEDGE_REACH`` of it on the hedge's
-    side (above a floor, below a ceiling), the finest such print leads,
-    whatever its source or date: Visa's supplement counts 2,188 million
-    cards, Walmart's 10-K 8,459 units, Tesla's 10-K 367,656 deliveries.
+    side (above a floor, below a ceiling, in magnitude, so "a net loss of
+    more than $2 billion" is a floor under -2.3 billion), the finest such
+    print leads, whatever its source or date: Visa's supplement counts
+    2,188 million cards, Walmart's 10-K 8,459 units, Tesla's 10-K 367,656
+    deliveries. An estimate of a rate ("approximately 61%") has no side,
+    and a later document's rate within 5% of it is as often a restatement
+    (59% recast) as its exact figure, so only a print of the period's own
+    documents replaces it, which the period's own print outranks otherwise
+    (12co D6 A). An amount or a count is recast less often by so little:
+    Tesla's 2024 release reprints its 2019 deliveries, 367,656, which its
+    own documents gave only as "approximately 367,500".
     """
     rows = ranked.with_row_index("_order")
     winners = (
@@ -1339,6 +1381,7 @@ def _exact_for_hedged(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
             pl.col("_order").alias("_w_order"),
             pl.col("value").alias("_w_value"),
             pl.col("source_quote").alias("_w_quote"),
+            pl.col("_later").alias("_w_later"),
         )
     )
     hedges = {
@@ -1368,7 +1411,19 @@ def _exact_for_hedged(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
         )
     )
     lead: dict[int, tuple[Decimal, int]] = {}
-    for order, w_order, value, decimals, scale, w_value, source, quote in rivals.select(
+    for (
+        order,
+        w_order,
+        value,
+        decimals,
+        scale,
+        w_value,
+        source,
+        quote,
+        later,
+        w_later,
+        kpi,
+    ) in rivals.select(
         "_order",
         "_w_order",
         "value",
@@ -1377,15 +1432,20 @@ def _exact_for_hedged(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
         "_w_value",
         "source",
         "source_quote",
+        "_later",
+        "_w_later",
+        "kpi",
     ).iter_rows():
         if value is None or (decimals or 0) > MAX_DECIMALS:
             continue
         if source == "extracted" and _hedge(quote, value) is not None:
             continue
         hedge = hedges[w_order]
-        if (hedge == "floor" and value < w_value) or (
-            hedge == "ceiling" and value > w_value
+        if (hedge == "floor" and abs(value) < abs(w_value)) or (
+            hedge == "ceiling" and abs(value) > abs(w_value)
         ):
+            continue
+        if hedge == "about" and kpi in rates and later > w_later:
             continue
         key = (_printed_unit(value, decimals, scale), order)
         if w_order not in lead or key < lead[w_order]:
@@ -1486,7 +1546,9 @@ def run(data: CompanyData) -> pl.DataFrame:
         how="vertical_relaxed",
     )
     slot = ["kpi", "axis", "member", "fiscal_year", "fiscal_quarter", "period_months"]
-    rows = _with_own_period(_contradicted_calculations(rows, slot))
+    rows = _contradicted_calculations(
+        _with_own_period(rows, calendar_of(data.table("filings"))), slot
+    )
     ranked = rows.sort(
         [
             # A print of the period's own documents, and the statement
@@ -1512,7 +1574,8 @@ def run(data: CompanyData) -> pl.DataFrame:
             "_column",
         ]
     )
-    ranked = _exact_for_hedged(_finest_print(ranked, slot), slot).with_columns(
+    rates = frozenset(defs.filter(pl.col("unit") == "percent")["kpi"].to_list())
+    ranked = _exact_for_hedged(_finest_print(ranked, slot), slot, rates).with_columns(
         (pl.int_range(pl.len()).over(slot) > 0).alias("is_duplicate"),
         abs_hash_expr(
             "kpi-fact",

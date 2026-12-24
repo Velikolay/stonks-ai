@@ -2979,7 +2979,9 @@ A print of the period's own documents ranks before a later document's
 reprint of the period, whatever their sources (12co D6 A; `_with_own_period`
 in [normalized.py](filings/kpis/stages/normalized.py)): a document is the
 period's own where the company's next fiscal quarter had not ended when it
-came out, a quarter ending on the date most of its rows print. ASML's Q1
+came out, a quarter ending on the date most of its rows print, and one no
+quarter or year row closes (ASML's Q2 2003 prints only its backlog) where
+the fiscal calendar puts it, not at the next quarter that has an end. ASML's Q1
 2003 release states a backlog of EUR 870 million in prose, which a 2004
 table's 889 had beaten as a table; Moody's MIS operating income for 2007 is
 the 1,105.4 million it reported, not 955.2 recast after its 2008
@@ -3002,7 +3004,10 @@ joins them in a sum: Netflix's 2008 operating cash flow is the 284.0
 million its next 10-K reprinted, not 297.7 from two letters' quarters and
 two comparatives. Two exceptions: a calculated per-share quarter is no figure and
 is not used (a Q4 the year's 10-K tagged is reported, and is), and a calculated quarter that every document print of the slot
-contradicts (none within 2%) ranks after the tables, since a fourth quarter
+contradicts (none within 2%, and the period's own documents print it: a
+later print alone is as often recast or rounded, as Amazon's Q4 2023
+International operating loss of 419 million said a year later as "$0.4
+billion") ranks after the tables, since a fourth quarter
 as a restated year less nine months filed on the old basis is wrong
 (Apple's fiscal 2009 10-K/A: 16.2 billion against the 9.9 printed). A
 segment's such quarter ranks after prose too, since a mid-year
@@ -3045,8 +3050,11 @@ estimate, not the period's figure: where a round figure (two significant
 digits, or a whole number ending in zero) follows "over", "more than",
 "nearly", "approximately", "about" or the like, it yields to the finest
 print of the slot that is not hedged, within 5% of it and on the hedge's
-side (above a floor, below a ceiling), whatever its source or date
-(`_exact_for_hedged` in [normalized.py](filings/kpis/stages/normalized.py)),
+side (above a floor, below a ceiling, in size, so "a loss of more than $2
+billion" is a floor under 2.1 billion lost), whatever its source or date,
+except that an estimated rate ("approximately 61%") yields only to the
+period's own documents, since a later rate within 5% is as often a
+restatement (`_exact_for_hedged` in [normalized.py](filings/kpis/stages/normalized.py)),
 and a floor or ceiling rounds nothing for the finer-print rule. Visa's
 call's "over 2.1 billion cards" yields to its supplement's 2,188 million,
 Walmart's "more than 8,400 retail units" to its 10-K's 8,459 and 8,488,
