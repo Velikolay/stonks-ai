@@ -44,7 +44,7 @@ from dotenv import load_dotenv
 from filings.core import db
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
-from filings.fiscal_periods import FiscalCalendar, calendar_from_db
+from filings.fiscal_periods import PERIODIC_FORMS, FiscalCalendar, calendar_from_db
 from filings.kpis import facts_store, llm
 from filings.kpis.proposals import (
     HALVES,
@@ -60,7 +60,7 @@ from filings.kpis.proposals import (
     candidates,
 )
 from filings.kpis.segments import company_segments
-from filings.kpis.stages.statements import RATE_BASES
+from filings.kpis.stages.statements import RATE_BASES, REPRINTED
 from filings.refresh import published
 
 logger = logging.getLogger(__name__)
@@ -95,19 +95,70 @@ def own_specs(specs: list[llm.KpiSpec], document_type: str) -> list[llm.KpiSpec]
 async def table_values(
     conn: asyncpg.Connection, company_id: int
 ) -> dict[tuple, Decimal]:
-    """Each result a table prints, by (KPI, fiscal year, quarter or None for
-    the year), with its value."""
+    """Each result a table of the period's own documents prints, by (KPI,
+    fiscal year, quarter or None for the year), with its value.
+
+    A later document's print of the period does not count: it ranks after
+    the period's own prints (``_with_own_period`` in
+    :mod:`filings.kpis.stages.normalized`), so prose of the period's own
+    documents is still the period's figure there, and the model is shown
+    it. ASML's Q1 2003 release states its backlog of 87 units in a
+    sentence, and a 2004 table's reprint of 93 had kept the sentence from
+    the model. A document is the period's own where the company's next
+    fiscal quarter had not ended at its publication, a quarter ending on
+    the date most of its quarter and year rows print, as the stage reads
+    it."""
     rows = await conn.fetch(
+        "WITH k AS ("
+        "  SELECT * FROM derived.kpi_facts_normalized WHERE company_id = $1"
+        "), quarter_end AS ("
+        "  SELECT fiscal_year, fiscal_quarter, "
+        "         mode() WITHIN GROUP (ORDER BY period_end) AS quarter_end "
+        "  FROM k WHERE period_months IN (3, 12) AND period_end IS NOT NULL "
+        "  GROUP BY fiscal_year, fiscal_quarter"
+        # The next fiscal quarter's end: its rows', else its filing's, else
+        # three months after the quarter's own end (the stage asks the
+        # fiscal calendar), else the next end a later quarter's rows print.
+        # A quarter of balances only (ASML's Q2 2003) is no reason to run on.
+        "), next_end AS ("
+        "  SELECT q.fiscal_year, q.fiscal_quarter, coalesce("
+        "    n.quarter_end, "
+        "    (SELECT min(fl.fiscal_period_end) FROM core.filings fl "
+        "     WHERE fl.company_id = $1 AND fl.id > 0 "
+        "       AND fl.form_type = ANY($4::text[]) "
+        "       AND fl.fiscal_year = q.next_year "
+        "       AND fl.fiscal_quarter = q.next_quarter), "
+        "    (e.quarter_end + interval '3 months')::date, "
+        "    min(e.quarter_end) OVER ("
+        "      ORDER BY q.fiscal_year, q.fiscal_quarter "
+        "      ROWS BETWEEN 1 FOLLOWING AND UNBOUNDED FOLLOWING)"
+        "  ) AS next_end "
+        "  FROM (SELECT DISTINCT fiscal_year, fiscal_quarter, "
+        "    CASE WHEN fiscal_quarter < 4 THEN fiscal_year "
+        "      ELSE fiscal_year + 1 END AS next_year, "
+        "    CASE WHEN fiscal_quarter < 4 THEN fiscal_quarter + 1 "
+        "      ELSE 1 END AS next_quarter FROM k) q "
+        "  LEFT JOIN quarter_end e USING (fiscal_year, fiscal_quarter) "
+        "  LEFT JOIN quarter_end n "
+        "    ON n.fiscal_year = q.next_year AND n.fiscal_quarter = q.next_quarter"
+        ") "
         "SELECT f.kpi, f.fiscal_year, f.fiscal_quarter, f.period_months, f.value "
-        "FROM derived.kpi_facts_normalized f "
+        "FROM k f "
+        "JOIN next_end n USING (fiscal_year, fiscal_quarter) "
         "LEFT JOIN LATERAL (SELECT d.statement_label FROM config.kpi_definitions d "
         "  WHERE d.kpi = f.kpi AND d.company_id IN (0, f.company_id) "
         "  ORDER BY d.company_id DESC LIMIT 1) d ON true "
-        "WHERE f.company_id = $1 AND NOT f.is_duplicate "
+        "WHERE NOT f.is_duplicate "
         # The company's own figures: a segment's row is not the KPI's total.
         # A figure the statement tables hold wins its slot over the release's
         # table print, and covers it just the same.
         "AND f.source IN ('statement', 'company_facts', 'table') AND f.axis = '' "
+        # A print of a later document than the period's own covers nothing,
+        # nor does a statement figure only a later filing reprinted
+        # (.statements.is_reprint).
+        "AND (f.source = 'statement' OR n.next_end IS NULL "
+        "  OR n.next_end >= f.published_date) "
+        "AND strpos(coalesce(f.source_quote, ''), $3) = 0 "
         # A rate the statements divide out only fills a slot no document
         # prints, so it covers nothing: prose may still state it
         # (.statements.RATE_BASES).
@@ -115,6 +166,8 @@ async def table_values(
         "  AND coalesce(d.statement_label = ANY($2::text[]), false))",
         company_id,
         [published.LINES[line].label for line in RATE_BASES],
+        REPRINTED,
+        list(PERIODIC_FORMS),
     )
     out = {}
     for r in rows:
