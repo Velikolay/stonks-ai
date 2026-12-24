@@ -238,6 +238,47 @@ the model runs of 4.7 as each one's blocker clears. Ask before any model
 batch of $0.20 or more, and refresh without `STAGES=` after any statement
 change.
 
+### 4.0 What is left, sized on 2026-12-24
+
+Measured on the database at `9436d4d` (171 open issues; `17` and `19` run
+for all 21 companies with no row limit). In order of value for the work:
+
+| # | Item | Size | Cost |
+| --- | --- | --- | --- |
+| 1 | ~~One guidance issue per KPI, cut, period and range (4.3)~~ Done 2026-12-24 (4.3) | 3,801 of 9,498 `kpi_guidance` rows repeat an issue of the same KPI, cut, period and range issued within 7 days, at 19 companies: NVIDIA 1,658, Moody's 710, Walmart 474, SoFi 455, Visa 441, Netflix 409, S&P Global 236, Meta 228, Amazon 201, TSMC 199 | Stage code only |
+| 2 | The cached re-asks of 4.9 | 176 facts at 12 companies today's checks would add, never proposed; Netflix; `wmt` R2, R3, R5, R8 | Under $0.10; review time |
+| 3 | `17` reads dismissed `gap` issues (4.4, `tsla B2`) | 2,059 or more of the 5,393 "Missing quarters inside a KPI series" rows (38%) are in series a dismissed `gap` issue explains | A SQL change |
+| 4 | Microsoft MD&A re-asks (665, 667) | Effective tax rate FY2005-FY2009, 14 quarters; Microsoft Cloud gross margin FY2021 Q1-Q3 | One `--types mdna` run |
+| 5 | Slots filled from a later document that restated the period (4.3) | 242 rows: Mastercard 78, Moody's 50, Microsoft 23, Visa 22, Alphabet 20 | An owner rule, then stage code |
+| 6 | Deck chart tiles (4.9 parser: 630-632, 693) | Palantir's commercial customer count stops at Q4 2021 (about 19 quarters), its customer growth lacks Q1-Q3 2026 and segment growth two Q4s; Uber's segment margins from 2025 | Parser, uncertain; manual facts may be cheaper |
+| 7 | Statement anchors (4.4) | Meta's and Tesla's Q4 2016 net income (`B8`), the last anchor miss at each; Microsoft's FY2008 segment years ranked as filed from a later 10-K (8,502 against 8,140). `17`'s anchor section: 17 rows, 9 of them S&P Global's | A full refresh and `chart-audit` each |
+| 8 | Palantir's remaining deal value (634), Microsoft's 10-K segment years (664) | About 12 year ends; about 9 segment years | A mapping or re-ask each |
+
+Low value, or only as a side effect:
+
+- The about 110 open `bad_value` issues that are extractor patterns: their
+  facts were rejected, so today's tables are right, and a fix helps later
+  runs only. Choose by `19`'s "Rejected facts in slots the KPI lacks" (255
+  rows: Moody's 57, Walmart 37, S&P Global 26, AMD 21, Microsoft 19), where
+  the rejection left a hole.
+- `17`'s "KPI prints that disagree", 18,616 rows: Visa 3,822 and Mastercard
+  5,287 (Visa's organic payments volume growth alone 1,782); 4,007 are
+  prints a year or more later, kept second by design. A filter would make it
+  readable; it fixes no figure.
+- `12co D3 C`: one wrong figure, Visa's FY2015 dividends (1.20, calculated).
+- AMD Graphics, Amazon's segments to Business Segment and TSMC's operating
+  cash flow override: the series exist, on another member or axis or from
+  tables. Amazon's matters as the blocker of its product groups (A21).
+- ASML's image supplements (OCR), Amazon's Q4 2002 plain-text release,
+  Mastercard's Q3 2020 nine months, `tsla B9`: one document each.
+
+Found done or gone: `17`'s print rounding (`tsla B1`, 7619861, 2026-12-20)
+and IR copies of releases (`12co D12`, a587036); `12co D7a` (one slot left,
+Moody's, within 2%: the finer-print rule settled the rest); the
+`extractor/backlog-4-5` branch (PR #118 merged). Alphabet's Other Bets
+already has revenue and operating income for 48 quarters, 2014-2026, so
+check what `12co GOOGL-2` still lacks before working on it.
+
 ### 4.1 Mappings, definitions and manual facts (`fix-kpis`)
 
 These are cheap and touch one company each. Where an item adds a segment
@@ -257,7 +298,8 @@ member or changes a definition's words, a re-ask follows (4.7).
   - ~~warehouse openings~~ (done 2026-12-21: gross, `warehouse_openings`, table-only; was the owner question: gross openings including relocations, as the MD&A's preopening tables print them for 2006-2021, or net new warehouses; the releases' "plans to open N more" are rest-of-year plans), ~~membership fee growth and net sales growth~~;
   - ~~the U.S. & Canada renewal rate member~~;
   - ~~the `gross_margin` description~~;
-  - ingest the FY2009 Q4 release (open: neither EDGAR nor the IR feed holds it).
+  - ingest the FY2009 Q4 release (open: neither EDGAR nor the IR feed holds it;
+    dismiss issue 571 as not stored).
 - ~~**PLTR:** US commercial customer count growth.~~
 - ~~**SOFI:** lending revenue per product, GAAP and adjusted (issue 374);
   Tier 1 leverage and total capital ratios.~~
@@ -346,7 +388,8 @@ Check each change against every company's stored documents, raise
 
 ### 4.3 KPI stage code (`fix-kpis`; prove each change with `make refresh-snapshot`/`refresh-compare`)
 
-- **No per-share derivation across a split** (`12co D3 C`): the frame of
+- **No per-share derivation across a split** (`12co D3 C`; on 2026-12-24
+  Visa's FY2015 dividends still read 1.20, calculated): the frame of
   split dates comes later. Until it does, the stage can only see a split
   where a quarter derives at zero or below. So find out first whether the
   `stock-split-overrides` pins and the per-share prints themselves give
@@ -392,7 +435,8 @@ Check each change against every company's stored documents, raise
     document, which may stand on another basis than the period's other
     figures: 611 slots where that document restated a sibling of the KPI
     beyond rounding, 239 of them by 5% or more, which `17` now lists
-    ("KPI slots filled from a later document that restated the period").
+    ("KPI slots filled from a later document that restated the period";
+    242 rows on 2026-12-24, 78 of them Mastercard's, 50 Moody's).
   - The extractor counts a later document's table print as the quarter's
     print (`table_values` in `kpi_propose.py`), so it shows the model only
     forward-looking sentences of the period's own documents there: 3,013
@@ -406,10 +450,20 @@ Check each change against every company's stored documents, raise
     the figure the later table printed. The owner chose no whole re-ask:
     future runs read the sentences, and only the own documents of the nine
     slots `17` flags at the company level were asked again.
-- **A 10-K's headcount wins** (`12co D7a`).
-- **No floors beside an exact count** (`12co D7d`).
+- ~~**A 10-K's headcount wins** (`12co D7a`).~~ On 2026-12-24 one slot was
+  left where a 10-K's year-end count loses (Moody's, within 2%): the
+  finer-print rule settled the rest.
+- **No floors beside an exact count** (`12co D7d`): the hedge rule of
+  2026-12-24 covers round floors within 5%; check what is left.
 - **One guidance issue per KPI, cut, period and range** issued within a few
-  days, keeping the EDGAR copy (`tsla C6`, `A25`).
+  days, keeping the EDGAR copy (`tsla C6`, `A25`). Done 2026-12-24 on
+  `kpi/guidance-dedup` (`_one_per_cycle` in `guidance.py`): by report cycle,
+  not a fixed window, since the 10-Q's MD&A repeats the release up to 45
+  days later. 3,958 of 9,498 rows removed at 19 companies (NVIDIA 1,084,
+  Moody's 572, Netflix 397, SoFi 283, Walmart 273, Visa 264); the latest
+  range of all 3,836 series unchanged, 334 now dated by the outlook's first
+  statement, and series with several latest rows 1,395 to 75. Statements and
+  KPI periods unchanged; a `SHUFFLE=` refresh compares equal.
 - **Advertising revenue from the revenue members** (owner decision
   2026-12-21, issue 605): `advertising_revenue` is the statements' revenue
   member, with documents filling the periods the statements lack: Alphabet's
@@ -422,12 +476,13 @@ Check each change against every company's stored documents, raise
 ### 4.4 Diagnostics and statements
 
 - **`17`:**
-  - allow a print's own rounding (`tsla B1`, the cheapest item with the
-    largest effect);
-  - read dismissed `gap` issues as `19` does (`tsla B2`);
-  - count IR documents of release types (`12co D12`, `tsla B10`).
-- **`19`:** the false positives in `tsla B10`; the 41 splits that stop
-  (`tsla D4`).
+  - ~~allow a print's own rounding (`tsla B1`)~~: done 2026-12-20, 7619861;
+  - read dismissed `gap` issues as `19` does (`tsla B2`): 2,059 or more of
+    the 5,393 missing-quarter rows on 2026-12-24;
+  - ~~count IR documents of release types (`12co D12`, `tsla B10`)~~: done
+    in a587036.
+- **`19`:** the false positives in `tsla B10`; the splits that stop
+  (`tsla D4`: 41 then, 23 on 2026-12-24, Alphabet 8).
 - **Statements (`fix-segments`, `fix-statements`):**
   - AMD Graphics 2010-2014 (`12co AMD-3`);
   - Amazon's segments onto Business Segment (`tsla A23`);
@@ -435,7 +490,9 @@ Check each change against every company's stored documents, raise
   - Microsoft's fiscal 2008 segment years ranked as filed from a later
     10-K (`wmt 2.1`);
   - TSMC's operating cash flow concept override (`wmt 2.2`);
-  - Alphabet's Other Bets as a segment (`12co GOOGL-2`).
+  - Alphabet's Other Bets as a segment (`12co GOOGL-2`; its revenue and
+    operating income already run 2014-2026 on Product, so check what is
+    missing first).
 
   Each is a full refresh with `make chart-audit`, and a re-ask where
   segments change.
@@ -517,7 +574,8 @@ first:
   Palantir, Mastercard, ASML and TSMC. Dismiss each as a series-level `gap`
   issue only after naming the documents checked.
 - **The 83 issues filed before December 19** (`12co 4`): re-read each with
-  `make diagnose FILES=00`, and close the ones today's tables fix.
+  `make diagnose FILES=00`, and close the ones today's tables fix. 57 were
+  still open on 2026-12-24.
 - **Employees documents stored before the `cut()` fix:** re-download with
   `--override` (`SOURCES=mdna`).
 - ~~**The 108 manual rows that remain** and the 8 of the Tesla/Meta review:
@@ -646,9 +704,8 @@ in Q3 2023, beside eliminations). Keep it on the statements' basis, or read
 external revenue throughout, which needs a mapping for the years before
 2017?
 
-**Housekeeping:** the remote branch `extractor/backlog-4-5` holds the three
-commits of PR #118 after #112's merge and can be deleted once #118 merges;
-casebook entries for this session's wrong proposals (span lines, a line
+**Housekeeping:** ~~the remote branch `extractor/backlog-4-5`~~ (gone, PR
+#118 merged); casebook entries for this session's wrong proposals (span lines, a line
 inside a named segment, initials) belong in 4.8.
 
 ### 4.8 Skills (`update-pipeline-skills`)
