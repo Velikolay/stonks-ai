@@ -1707,7 +1707,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `14_dimension_breakdowns.sql` | Exact breakdown years that do not add up in yearly_financials, axes with years no exact breakdown covers, added overrides that never add up, years a known breakdown falls short, members the chart draws with a remainder, every breakdown with its years, axes whose members add up to a member of another axis rather than the line |
 | `15_segment_alignment.sql` | Segment members a line reports on another axis than revenue, profit and cost lines on revenue's segment axis with no breakdown, segment amounts still under an axis total, breakdowns that are earlier presentations, revenue facts cut two ways but stored on one cut only |
 | `16_chart_breaks.sql` | One period that looks wrong beside its neighbours: members covering a different share of the line than the periods around it, a member negative between positive periods, two members carrying the same values under two names, distinct members of one filing merged into one label |
-| `17_kpis.sql` | KPI quarters with no release, documents not extracted, unmapped row labels, mapped rows never placed in a period, gaps in quarterly, half-yearly and yearly KPI series, prints that disagree, anchors that do not tie to XBRL, flows whose quarters miss the year, one quarter off its neighbours, facts awaiting review, guidance with no result |
+| `17_kpis.sql` | KPI quarters with no release, documents not extracted, unmapped row labels, mapped rows never placed in a period, gaps in quarterly, half-yearly and yearly KPI series, prints that disagree, slots filled from a later document that restated the period by 5% or more, anchors that do not tie to XBRL, flows whose quarters miss the year, one quarter off its neighbours, facts awaiting review, guidance with no result |
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 
@@ -3040,7 +3040,22 @@ reports), and a statement figure or tagged fact never yields. 774 slots at
 `totals_from_splits` allows each figure its own rounding, at most the
 coarsest unit a figure of three significant digits shows (Netflix's 10-Q's
 2.374 million international additions beside its letter's US 0.90 and
-total of 3.28).
+total of 3.28). A prose figure its own sentence hedges is a bound or an
+estimate, not the period's figure: where a round figure (two significant
+digits, or a whole number ending in zero) follows "over", "more than",
+"nearly", "approximately", "about" or the like, it yields to the finest
+print of the slot that is not hedged, within 5% of it and on the hedge's
+side (above a floor, below a ceiling), whatever its source or date
+(`_exact_for_hedged` in [normalized.py](filings/kpis/stages/normalized.py)),
+and a floor or ceiling rounds nothing for the finer-print rule. Visa's
+call's "over 2.1 billion cards" yields to its supplement's 2,188 million,
+Walmart's "more than 8,400 retail units" to its 10-K's 8,459 and 8,488,
+Tesla's "approximately 367,500" deliveries in 2019 and "about 2,650" in
+2012 to 367,656 and 2,636. A figure printed to its last digit is the
+figure, hedged or not: Costco's "approximately $271.1 million" of
+repurchases stays. Five slots at three companies moved. A loose figure
+with no hedge ("we've got 2.2 billion cards") is rejected in review where
+an exact print of the slot exists.
 
 **Anchors.** A KPI whose catalog row sets `check_prints` (revenue,
 operating income and net income; it needs a binding) has its documents'

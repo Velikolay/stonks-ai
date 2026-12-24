@@ -31,8 +31,10 @@ statement figure of a KPI the catalog binds to a statement line
    document (the period's own release), then the release before letters,
    commentary, supplements and decks, then the finer scale, then position
    in the document. A table or prose winner that is another print rounded
-   to its own last digit yields to the finest such print (``_finest_print``).
-   Later prints are kept as duplicates, so ``17`` can compare them.
+   to its own last digit yields to the finest such print (``_finest_print``),
+   and a prose figure its sentence hedges ("over", "approximately") to the
+   finest exact print within 5% of it on the hedge's side
+   (``_exact_for_hedged``). Later prints are kept as duplicates, so ``17`` can compare them.
 
 A mapping bounded by ``from_period``/``to_period`` applies only inside its
 bounds, and a cell outside them falls through to the next mapping. A mapping
@@ -1185,7 +1187,8 @@ def _finest_print(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
     says revenue grew 15% where the release prints 16%; its fiscal 2005
     release reprints a half year's "4,000" million as 4,026) leaves the
     winner first. A statement figure and a tagged fact are exact and never
-    yield.
+    yield, and a bound ("over 2.1 billion") rounds nothing: it yields to an
+    exact print on its side instead (``_exact_for_hedged``).
     """
     rows = ranked.with_row_index("_order")
     winners = (
@@ -1201,8 +1204,18 @@ def _finest_print(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
             pl.col("value").alias("_w_value"),
             pl.col("_decimals").alias("_w_decimals"),
             pl.col("_scale").alias("_w_scale"),
+            pl.col("source_quote").alias("_w_quote"),
         )
     )
+    # A bound ("over $2.1 billion") is no rounding of a figure below it.
+    bounds = [
+        order
+        for order, value, quote in winners.select(
+            "_w_order", "_w_value", "_w_quote"
+        ).iter_rows()
+        if _hedge(quote, value) in ("floor", "ceiling")
+    ]
+    winners = winners.filter(~pl.col("_w_order").is_in(bounds)).drop("_w_quote")
     if winners.is_empty():
         return ranked
     gap = (pl.col("value") - pl.col("_w_value")).cast(pl.Float64).abs()
@@ -1248,6 +1261,133 @@ def _finest_print(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
         ):
             continue
         key = (finer, order)
+        if w_order not in lead or key < lead[w_order]:
+            lead[w_order] = key
+    if not lead:
+        return ranked
+    first = [order for _, order in lead.values()]
+    return (
+        rows.with_columns(
+            pl.when(pl.col("_order").is_in(first)).then(0).otherwise(1).alias("_lead")
+        )
+        .sort("_lead", maintain_order=True)
+        .drop("_order", "_lead")
+    )
+
+
+#: A hedge right before a figure says the figure is not exact: a floor
+#: ("over 2.1 billion", "more than 8,400"), a ceiling ("nearly", "under") or
+#: an approximation ("approximately 367,500", "about", "~").
+_FLOOR = r"over|more than|in excess of|at least|above|upwards of"
+_CEILING = r"nearly|almost|under|less than|just under|up to|close to"
+_ABOUT = r"approximately|approx\.|about|around|roughly|some|~"
+_HEDGE = re.compile(
+    rf"(?i)(?:(?<![\w-])({_FLOOR})|(?<![\w-])({_CEILING})|(?<![\w-])({_ABOUT})|(~))"
+    r"\s*(?:US\$|NT\$|EUR\s?|€|\$)?\s*(\d[\d,]*(?:\.\d+)?)"
+)
+#: How far an exact print may sit from the hedged figure it stands for.
+HEDGE_REACH = 0.05
+
+
+def _significant(text: str) -> str:
+    """A figure's significant digits, separators and zeros at either end
+    left out: "8,400" and 8400.0 are both "84"."""
+    return "".join(ch for ch in text if ch.isdigit()).strip("0")
+
+
+def _hedge(quote: object, value: object) -> Optional[str]:
+    """How ``quote`` hedges the figure ``value`` it states: ``floor``,
+    ``ceiling`` or ``about``, or None where it states it plainly. The
+    hedged figure is the one whose digits are the value's, so "grew 12%
+    over 2012" hedges no 12, and a round one: two significant digits at
+    most, or a whole number ending in zero ("over 2.1 billion", "more than
+    8,400", "approximately 367,500"). A figure printed to its last digit
+    is the figure, whatever the word before it: Costco's "approximately
+    $271.1 million" of repurchases is the amount it states."""
+    if not quote or value is None:
+        return None
+    digits = _significant(format(Decimal(str(value)).normalize(), "f"))
+    for floor, ceiling, about, tilde, figure in _HEDGE.findall(str(quote)):
+        if _significant(figure) != digits:
+            continue
+        whole = figure.replace(",", "")
+        if len(digits) <= 2 or ("." not in whole and whole.endswith("0")):
+            return "floor" if floor else "ceiling" if ceiling else "about"
+    return None
+
+
+def _exact_for_hedged(ranked: pl.DataFrame, slot: list[str]) -> pl.DataFrame:
+    """``ranked`` with a hedged prose winner yielding to an exact print.
+
+    A figure its sentence hedges ("we have over 2.1 billion cards", "serves
+    customers ... at more than 8,400 retail units", "we delivered
+    approximately 367,500 vehicles") is no figure of the period, only a
+    bound or an estimate of it, and the finer-print rule cannot reach the
+    exact one, which does not round to it. Where another print of the slot,
+    not hedged itself, sits within ``HEDGE_REACH`` of it on the hedge's
+    side (above a floor, below a ceiling), the finest such print leads,
+    whatever its source or date: Visa's supplement counts 2,188 million
+    cards, Walmart's 10-K 8,459 units, Tesla's 10-K 367,656 deliveries.
+    """
+    rows = ranked.with_row_index("_order")
+    winners = (
+        rows.group_by(slot, maintain_order=True)
+        .first()
+        .filter(pl.col("source") == "extracted")
+        .select(
+            *slot,
+            pl.col("_order").alias("_w_order"),
+            pl.col("value").alias("_w_value"),
+            pl.col("source_quote").alias("_w_quote"),
+        )
+    )
+    hedges = {
+        order: hedge
+        for order, value, quote in winners.select(
+            "_w_order", "_w_value", "_w_quote"
+        ).iter_rows()
+        if (hedge := _hedge(quote, value)) is not None
+    }
+    if not hedges:
+        return ranked
+    rivals = (
+        rows.filter(pl.col("_source_rank").is_in(_PRINT_RANKS))
+        .join(
+            winners.filter(pl.col("_w_order").is_in(list(hedges))),
+            on=slot,
+            how="inner",
+            nulls_equal=True,
+        )
+        .filter(
+            (pl.col("_order") != pl.col("_w_order"))
+            & (pl.col("value") != pl.col("_w_value"))
+            & (
+                (pl.col("value") - pl.col("_w_value")).cast(pl.Float64).abs()
+                <= HEDGE_REACH * pl.col("_w_value").cast(pl.Float64).abs()
+            )
+        )
+    )
+    lead: dict[int, tuple[Decimal, int]] = {}
+    for order, w_order, value, decimals, scale, w_value, source, quote in rivals.select(
+        "_order",
+        "_w_order",
+        "value",
+        "_decimals",
+        "_scale",
+        "_w_value",
+        "source",
+        "source_quote",
+    ).iter_rows():
+        if value is None or (decimals or 0) > MAX_DECIMALS:
+            continue
+        if source == "extracted" and _hedge(quote, value) is not None:
+            continue
+        hedge = hedges[w_order]
+        if (hedge == "floor" and value < w_value) or (
+            hedge == "ceiling" and value > w_value
+        ):
+            continue
+        key = (_printed_unit(value, decimals, scale), order)
         if w_order not in lead or key < lead[w_order]:
             lead[w_order] = key
     if not lead:
@@ -1372,7 +1512,7 @@ def run(data: CompanyData) -> pl.DataFrame:
             "_column",
         ]
     )
-    ranked = _finest_print(ranked, slot).with_columns(
+    ranked = _exact_for_hedged(_finest_print(ranked, slot), slot).with_columns(
         (pl.int_range(pl.len()).over(slot) > 0).alias("is_duplicate"),
         abs_hash_expr(
             "kpi-fact",

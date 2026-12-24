@@ -3514,3 +3514,32 @@ def test_the_effective_tax_rate_fills_only_the_quarters_no_document_prints():
         False,
         True,
     ]
+
+
+def test_a_hedged_figure_yields_to_an_exact_print_on_its_side():
+    # Visa's call: "We have over 2.1 billion cards outstanding", where its
+    # supplement, a quarter late, counts 2,188 million.
+    def fact(value, quote):
+        return {**_q3_fact(value), "quote": quote}
+
+    def cell(id, printed):
+        return _cell(
+            id, 11, "Free cash flow", "Q3'25", printed, fiscal="Q3 2025", scale=1e6
+        )
+
+    over = fact(2_100_000_000, "Free cash flow was over $2.1 billion.")
+    assert _q3_winner([cell(1, 2188)], [over])[:2] == (Decimal(2_188_000_000), "table")
+    # A floor is no bound on a smaller figure, nor 5% off an estimate.
+    assert _q3_winner([cell(1, 2050)], [over])[0] == Decimal(2_100_000_000)
+    about = fact(367_500_000, "Free cash flow was approximately $367,500,000.")
+    assert _q3_winner([cell(1, Decimal("367.656"))], [about])[0] == Decimal(367_656_000)
+    assert _q3_winner([cell(1, 420)], [about])[0] == Decimal(367_500_000)
+    # A plain figure, or a hedge on another of the sentence's figures, stays.
+    plain = fact(120_000_000, "Free cash flow was $120 million, up over 2024.")
+    assert _q3_winner([cell(1, 125)], [plain])[0] == Decimal(120_000_000)
+    assert normalized._hedge("grew 12% over 2012", Decimal(12)) is None
+    assert normalized._hedge("more than 8,400 retail units", Decimal(8400)) == "floor"
+    assert normalized._hedge("nearly 30%", Decimal(30)) == "ceiling"
+    # A figure printed to its last digit is exact, hedged or not.
+    assert normalized._hedge("approximately $271.1 million", Decimal("271.1")) is None
+    assert normalized._hedge("approximately 17,253 employees", Decimal(17253)) is None

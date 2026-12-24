@@ -376,6 +376,31 @@ Check each change against every company's stored documents, raise
   the next year's release. Reject those prose facts (they were accepted
   when a table outranked them), or let an own print yield to a later one
   it truncates ("over", "approximately")?
+  **Decided 2026-12-24, both:** a round prose figure its sentence hedges
+  yields to the finest unhedged print within 5% on the hedge's side
+  (`_exact_for_hedged`; Visa's 2013 cards, Walmart's two store counts,
+  Tesla's 2012 and 2019 deliveries), and the loose figures with no hedge
+  were rejected (Visa's 2014 and 2016 cards, AMD's Q1 2002 net loss,
+  Alphabet's Q3 2006 tax rate of 29% beside 29.5%). The same pass found
+  six prose facts on another basis that the later tables had hidden,
+  rejected as `other basis` with issues 781 (AMD's 2011-2012 non-GAAP
+  operating expenses under the GAAP key) and 782 (S&P Global's adjusted
+  tax rate excluding unconsolidated subsidiaries; its 2022 quarters still
+  show it, an open question).
+  **Still open:**
+  - A slot no document of its period printed is filled from a later
+    document, which may stand on another basis than the period's other
+    figures: 611 slots where that document restated a sibling of the KPI
+    beyond rounding, 239 of them by 5% or more, which `17` now lists
+    ("KPI slots filled from a later document that restated the period").
+  - The extractor counts a later document's table print as the quarter's
+    print (`table_values` in `kpi_propose.py`), so it shows the model only
+    forward-looking sentences of the period's own documents there: 3,013
+    company quarters at all 21 companies, for KPIs the model is asked
+    about. ASML's Q1 2003 "87 units" was never shown (a manual fact now,
+    `2000005`). Counting only the period's own prints changes those
+    documents' prompts, so it needs a re-ask, which the owner approves
+    first.
 - **A 10-K's headcount wins** (`12co D7a`).
 - **No floors beside an exact count** (`12co D7d`).
 - **One guidance issue per KPI, cut, period and range** issued within a few
