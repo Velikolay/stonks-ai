@@ -21,6 +21,7 @@ BIGINT = pl.Int64()
 BOOL = pl.Boolean()
 DATE = pl.Date()
 TIMESTAMP = pl.Datetime("us")
+FLOAT = pl.Float64()
 
 
 @dataclass(frozen=True)
@@ -163,6 +164,44 @@ FINANCIAL_FACT_DIMENSIONS = Table(
     scope=(
         "fact_id IN (SELECT id FROM raw.financial_facts WHERE " + NOT_SHELL_FACT + ")"
     ),
+)
+
+#: A listing's daily bars and actions, as traded (``make prices-ingest``),
+#: keyed by ticker: a company's rows are its tickers'.
+_OWN_TICKERS = "ticker_id IN (SELECT id FROM core.tickers WHERE company_id = $1)"
+
+PRICE_BARS = Table(
+    "price_bars",
+    pl.Schema(
+        {
+            "ticker_id": INT,
+            "trade_date": DATE,
+            "open": DECIMAL,
+            "high": DECIMAL,
+            "low": DECIMAL,
+            "close": DECIMAL,
+            "volume": BIGINT,
+        }
+    ),
+    company_column=None,
+    company_filter=_OWN_TICKERS,
+)
+
+PRICE_ACTIONS = Table(
+    "price_actions",
+    pl.Schema(
+        {
+            "ticker_id": INT,
+            "ex_date": DATE,
+            "kind": STR,
+            "new_shares": DECIMAL,
+            "old_shares": DECIMAL,
+            "amount": DECIMAL,
+            "origin": STR,
+        }
+    ),
+    company_column=None,
+    company_filter=_OWN_TICKERS,
 )
 
 SOURCE_DOCUMENTS = _table(
@@ -719,6 +758,19 @@ DOCUMENT_SPLITS = _table(
     quote=STR,
 )
 
+#: A listing's price factors per ex-date (:mod:`filings.market.prices.stages`):
+#: a bar before ``ex_date``, and on or after the ex-date before it, times
+#: ``split_factor`` is on today's share count, times ``total_factor`` also
+#: has every dividend since reinvested.
+PRICE_ADJUSTMENTS = _table(
+    "price_adjustments",
+    company_id=INT,
+    ticker_id=INT,
+    ex_date=DATE,
+    split_factor=FLOAT,
+    total_factor=FLOAT,
+)
+
 #: Override tables, loaded once per run and shared by every company.
 OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_FACTS_OVERRIDES,
@@ -751,6 +803,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     KPI_GUIDANCE,
     DOCUMENT_SPLITS,
     STOCK_SPLITS,
+    PRICE_ADJUSTMENTS,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -793,6 +846,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
         "month_start",
     ),
     "stock_splits": ("company_id", "effective_date", "new_shares", "old_shares"),
+    "price_adjustments": ("ticker_id", "ex_date"),
 }
 
 TABLES: dict[str, Table] = {
@@ -805,6 +859,8 @@ TABLES: dict[str, Table] = {
         SOURCE_DOCUMENTS,
         DOCUMENT_CELLS,
         DOCUMENT_SPLIT_MENTIONS,
+        PRICE_BARS,
+        PRICE_ACTIONS,
         *OVERRIDE_TABLES,
         *DERIVED_TABLES,
     )

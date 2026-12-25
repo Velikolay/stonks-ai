@@ -36,6 +36,7 @@ flowchart TD
     prose["kpi_prose_facts + review decisions"] --> kpi
     docs --> splits["splits group: document_splits, stock_splits"]
     fs --> splits
+    pricesraw["raw price_bars + price_actions (make prices-ingest)"] --> prices["prices group: price_adjustments"]
     csv["migrations/data/global + companies/&lt;ticker&gt;/*.csv"] --> overrides[config tables]
     overrides --> p1
     overrides --> p2
@@ -95,7 +96,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, and each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
-| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables | Rebuilt by `make refresh`; never hand-edited |
+| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments` | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
 `public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
@@ -117,7 +118,7 @@ between them:
 | core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, `core` (the table registry, database helpers, `CompanyData`, row ids, the fiscal calendar from `filings` rows) | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
 | sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends, and the daily prices of `market/prices`) | core, storage, sources; no cycle among source packages |
-| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`) | core, sources, their own modules, and another pipeline only through its published module |
+| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`), prices (`market/prices/stages`) | core, sources, their own modules, and another pipeline only through its published module |
 | composition | the package roots `filings` and `refresh`, `refresh/pipeline`, the CLI (`refresh/__main__`), `refresh/parity`, `scripts`, `api`, `app` | anything; the `kpi_*` scripts reach the statements only through `refresh/published` |
 
 A new module takes the layer of its package, except directly under
@@ -132,7 +133,8 @@ Each pipeline declares itself in one record, a `Pipeline` of
 [core/pipelines.py](filings/core/pipelines.py), in its own package:
 `STATEMENTS` in [refresh/stages/](filings/refresh/stages/__init__.py),
 `KPIS` in [kpis/stages/](filings/kpis/stages/__init__.py), `SPLITS` in
-[splits/stages.py](filings/splits/stages.py). A record lists the
+[splits/stages.py](filings/splits/stages.py), `PRICES` in
+[market/prices/stages.py](filings/market/prices/stages.py). A record lists the
 pipeline's stages in order, the config tables they read, what it
 publishes to the pipelines after it, and whether its failure leaves the
 others written. [pipeline.py](filings/refresh/pipeline.py) runs the
@@ -372,11 +374,11 @@ Notes other than segments (income tax, leases) are not stored.
 
 Run in this order; each stage reads the previous one.
 [pipeline.py](filings/refresh/pipeline.py) chains the nine below per company,
-then the KPI and split stages, keeps
+then the KPI, split and price stages, keeps
 each stage's output in memory for the next, and writes the company's rows of
-each group (the statements, `kpi`, `splits`) in one transaction. Several
+each group (the statements, `kpi`, `splits`, `prices`) in one transaction. Several
 companies run at once (`--jobs`, default 4). A company that fails keeps the
-rows it had, and so does a failed `kpi` or `splits` group; the others are
+rows it had, and so does a failed `kpi`, `splits` or `prices` group; the others are
 written, and the run lists every failure last and exits non-zero. A stage
 reads only the tables its `Stage.reads` declares, and its own pipeline's
 config tables: reading another raises, since run alone it would read that
@@ -481,9 +483,15 @@ After them run the KPI stages (see [KPIs](#kpis-from-untagged-documents))
 and the `splits` group ([splits/stages.py](filings/splits/stages.py)):
 `document_splits`, the splits the releases' tables
 and sentences show, and `stock_splits`, every source merged, which the KPI
-charts read. A failing KPI or split stage leaves its group's tables as they
-were and never blocks the statements. `STAGES=kpi` or `STAGES=splits` runs
-a group.
+charts read. Last runs the `prices` group
+([market/prices/stages.py](filings/market/prices/stages.py)):
+`price_adjustments`, each priced listing's split and total-return factors
+per ex-date, from the bars and actions `make prices-ingest` stores, which
+the price charts multiply a bar by ([docs/market-data.md](docs/market-data.md));
+`make prices-ingest` runs it for the companies whose prices it changed. A
+failing KPI, split or price stage leaves its group's tables as they were
+and never blocks the statements. `STAGES=kpi`, `STAGES=splits` or
+`STAGES=prices` runs a group.
 
 Rules shared by several stages (override precedence, the two conflict rules,
 rounding tolerances, unit canonicalisation, hashed row ids, sort order and

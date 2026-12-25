@@ -63,6 +63,23 @@ def test_apple_around_its_2020_split_is_as_traded():
     assert history.final_through == date(2020, 9, 4)
 
 
+def test_yahoos_adjusted_closes_come_beside_the_bars():
+    history = parse(
+        _fixture("yahoo_aapl_2020-08.json"), "AAPL", date(2020, 8, 3), date(2020, 9, 4)
+    )
+    assert set(history.adjusted_closes) == {b.day for b in history.bars}
+    # Adjusted for the split and every dividend since: below the close on
+    # today's count, 499.23 / 4.
+    assert 120 < history.adjusted_closes[date(2020, 8, 28)] < 124.8075
+    window = parse(
+        _fixture("yahoo_aapl_2020-08.json"),
+        "AAPL",
+        date(2020, 8, 24),
+        date(2020, 8, 28),
+    )
+    assert set(window.adjusted_closes) == {b.day for b in window.bars}
+
+
 def test_a_split_yahoo_does_not_list_is_applied_from_the_companys_row():
     body = _fixture("yahoo_asml_2012-11.json")
     consolidation = PriceAction(

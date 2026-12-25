@@ -3,7 +3,8 @@
 A first run downloads every listing's whole history; later runs add the
 days since and take the provider's corrections of the last ten. A run that
 finds nothing new writes nothing, so a schedule can run it as often as it
-likes (docs/market-data.md).
+likes (docs/market-data.md). The refresh's ``prices`` group then rebuilds
+the derived prices of the companies whose bars or actions changed.
 
     python -m filings.scripts.prices                       # every priced listing
     python -m filings.scripts.prices --tickers AAPL,NVDA   # or --companies 1,8
@@ -11,8 +12,9 @@ likes (docs/market-data.md).
     python -m filings.scripts.prices --force               # take the provider's
                                                            # version of a conflict
 
-Exit status: 0 when every listing is stored, 1 when one failed or
-conflicts, 2 when the arguments or the environment are wrong.
+Exit status: 0 when every listing is stored and refreshed, 1 when one
+failed, conflicts or did not refresh, 2 when the arguments or the
+environment are wrong.
 """
 
 from __future__ import annotations
@@ -35,6 +37,8 @@ from filings.market.prices.ingest import (
     resolve_listings,
     update_listings,
 )
+from filings.market.prices.stages import PRICES
+from filings.refresh.pipeline import RefreshReport, refresh_companies
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +111,28 @@ async def ingest(
     finally:
         await database.aclose()
     print(summary(outcomes))
-    return 1 if problems or any(o.status != OK for o in outcomes) else 0
+    report = await refresh_changed(outcomes, database_url, jobs)
+    bad = problems or any(o.status != OK for o in outcomes) or not report.ok
+    return 1 if bad else 0
+
+
+async def refresh_changed(
+    outcomes: Sequence[Outcome], database_url: str, jobs: int = JOBS
+) -> RefreshReport:
+    """Rebuild the derived prices of the companies whose prices changed."""
+    companies = sorted({o.listing.company_id for o in outcomes if o.changed})
+    if not companies:
+        return RefreshReport()
+    report = await refresh_companies(
+        companies, database_url, stages=[PRICES.name], jobs=jobs
+    )
+    for failure in report.failures:
+        logger.error("%s", failure)
+    print(
+        f"{PRICES.name} refreshed for {len(companies) - len(report.failures)} "
+        f"of {len(companies)} companies"
+    )
+    return report
 
 
 def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:

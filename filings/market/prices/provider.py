@@ -18,9 +18,9 @@ the one listing.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
-from typing import Optional, Protocol, Sequence
+from typing import Mapping, Optional, Protocol, Sequence
 
 from filings.models.prices import PriceAction, PriceBar
 
@@ -42,6 +42,10 @@ class History:
     bars: tuple[PriceBar, ...]
     actions: tuple[PriceAction, ...]
     final_through: Optional[date]
+    #: The provider's own close adjusted for splits and dividends, by day,
+    #: where it gives one: only to check the factors derived from the
+    #: actions against (:func:`~.adjust.disagreements`), never stored.
+    adjusted_closes: Mapping[date, float] = field(default_factory=dict)
 
 
 class PriceProvider(Protocol):

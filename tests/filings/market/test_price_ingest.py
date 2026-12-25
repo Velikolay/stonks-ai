@@ -371,3 +371,36 @@ async def test_the_cent_check_is_for_dollars_only(currency):
         store, FakeProvider({"AAPL": history}), AAPL, today=TODAY
     )
     assert outcome.warnings == []
+
+
+def _adjusted(history: History, ex_date: date, step: float) -> History:
+    """``history`` with adjusted closes that put ``step`` at ``ex_date``."""
+    adjusted = {
+        b.day: float(b.close) * (step if b.day < ex_date else 1.0) for b in history.bars
+    }
+    return replace(history, adjusted_closes=adjusted)
+
+
+async def test_a_whole_history_checks_its_factors_against_the_providers():
+    days = _days(date(2026, 12, 1), 6)
+    dividend = PriceAction(days[3], DIVIDEND, amount=Decimal("1.02"))
+    history = _history(days, actions=[dividend])
+    # The close before the ex-date is 102.00: the dividend is 1% of it.
+    agreeing = FakeProvider({"AAPL": _adjusted(history, days[3], 0.99)})
+    outcome = await update_listing(FakeStore(), agreeing, AAPL, today=TODAY)
+    assert not [w for w in outcome.warnings if "adjusted" in w]
+
+    disagreeing = FakeProvider({"AAPL": _adjusted(history, days[3], 0.95)})
+    outcome = await update_listing(FakeStore(), disagreeing, AAPL, today=TODAY)
+    (warning,) = [w for w in outcome.warnings if "adjusted" in w]
+    assert "1 ex-dates" in warning and str(days[3]) in warning
+    assert outcome.status == "ok"
+
+
+async def test_only_a_store_that_wrote_something_has_changed():
+    days = _days(date(2026, 12, 1), 6)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days)})
+    first = await update_listing(store, provider, AAPL, today=TODAY)
+    again = await update_listing(store, provider, AAPL, today=TODAY)
+    assert (first.changed, again.changed) == (True, False)
