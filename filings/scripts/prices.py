@@ -8,9 +8,16 @@ the derived prices of the companies whose bars or actions changed.
 
     python -m filings.scripts.prices                       # every priced listing
     python -m filings.scripts.prices --tickers AAPL,NVDA   # or --companies 1,8
+    python -m filings.scripts.prices --probe               # a schedule's run: one
+                                                           # request per exchange
+                                                           # until a new day is final
     python -m filings.scripts.prices --full                # whole histories again
     python -m filings.scripts.prices --force               # take the provider's
                                                            # version of a conflict
+
+A run holds the prices lock (``PRICES_LOCK``) from start to end, so a
+scheduled run that starts while another is still going stops: with exit
+status 0 under ``--probe``, since the next run catches up, and 1 otherwise.
 
 Exit status: 0 when every listing is stored and refreshed, 1 when one
 failed, conflicts or did not refresh, 2 when the arguments or the
@@ -34,9 +41,12 @@ from filings.market.prices import provider as price_provider
 from filings.market.prices.ingest import (
     JOBS,
     Outcome,
+    Probe,
+    probe_listings,
     resolve_listings,
     update_listings,
 )
+from filings.market.prices.provider import PriceProvider
 from filings.market.prices.stages import PRICES
 from filings.refresh.pipeline import RefreshReport, refresh_companies
 
@@ -80,6 +90,28 @@ def summary(outcomes: Sequence[Outcome]) -> str:
     return "\n".join(lines)
 
 
+def probe_lines(probes: Sequence[Probe]) -> str:
+    """What each exchange's probe found, and what it left alone."""
+    lines = []
+    for p in probes:
+        head = f"probe {p.exchange}: {p.listing.ticker}"
+        if p.found is None:
+            lines.append(
+                f"{head} failed; its {len(p.waiting)} other listings asked anyway"
+            )
+        elif p.news:
+            lines.append(
+                f"{head} is final through {p.found}, stored {p.stored}; "
+                f"its {len(p.waiting)} other listings asked"
+            )
+        else:
+            lines.append(
+                f"{head} has no final day after {p.stored}; "
+                f"{len(p.waiting)} listings not asked"
+            )
+    return "\n".join(lines)
+
+
 async def ingest(
     *,
     database_url: str,
@@ -89,8 +121,11 @@ async def ingest(
     force: bool,
     jobs: int,
     provider_name: Optional[str],
+    probe: bool = False,
 ) -> int:
     """Update the listings asked for. Returns the process exit code."""
+    if probe and full:
+        raise PricesError("--probe and --full do not go together")
     try:
         source = price_provider(provider_name)
     except ValueError as exc:
@@ -98,19 +133,54 @@ async def ingest(
     database = AsyncFilingsDatabase(database_url)
     await database.initialize()
     try:
-        listings, problems = await resolve_listings(
-            database.prices, tickers=tickers, companies=companies
+        async with database.prices.run_lock() as held:
+            if not held:
+                logger.warning("another prices ingest is running; this run stops")
+                return 0 if probe else 1
+            return await _ingest(
+                database,
+                source,
+                database_url=database_url,
+                tickers=tickers,
+                companies=companies,
+                full=full,
+                force=force,
+                jobs=jobs,
+                probe=probe,
+            )
+    finally:
+        await database.aclose()
+
+
+async def _ingest(
+    database: AsyncFilingsDatabase,
+    source: PriceProvider,
+    *,
+    database_url: str,
+    tickers: Sequence[str],
+    companies: Sequence[int],
+    full: bool,
+    force: bool,
+    jobs: int,
+    probe: bool,
+) -> int:
+    listings, problems = await resolve_listings(
+        database.prices, tickers=tickers, companies=companies
+    )
+    for problem in problems:
+        logger.error("%s", problem)
+    if not listings:
+        raise PricesError("no priced listing matches")
+    if probe:
+        outcomes, probes = await probe_listings(
+            database.prices, source, listings, force=force, jobs=jobs
         )
-        for problem in problems:
-            logger.error("%s", problem)
-        if not listings:
-            raise PricesError("no priced listing matches")
+        print(probe_lines(probes), flush=True)
+    else:
         outcomes = await update_listings(
             database.prices, source, listings, full=full, force=force, jobs=jobs
         )
-    finally:
-        await database.aclose()
-    print(summary(outcomes))
+    print(summary(outcomes), flush=True)
     report = await refresh_changed(outcomes, database_url, jobs)
     bad = problems or any(o.status != OK for o in outcomes) or not report.ok
     return 1 if bad else 0
@@ -130,7 +200,8 @@ async def refresh_changed(
         logger.error("%s", failure)
     print(
         f"{PRICES.name} refreshed for {len(companies) - len(report.failures)} "
-        f"of {len(companies)} companies"
+        f"of {len(companies)} companies",
+        flush=True,
     )
     return report
 
@@ -139,6 +210,11 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="Store daily price bars.")
     parser.add_argument("--tickers", help="Comma-separated tickers, e.g. AAPL,NVDA")
     parser.add_argument("--companies", help="Comma-separated company ids, e.g. 1,8")
+    parser.add_argument(
+        "--probe",
+        action="store_true",
+        help="Ask one listing per exchange first, the rest only for a new final day",
+    )
     parser.add_argument(
         "--full", action="store_true", help="Download every listing's whole history"
     )
@@ -179,6 +255,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 force=args.force,
                 jobs=args.jobs,
                 provider_name=args.provider,
+                probe=args.probe,
             )
         )
     except PricesError as exc:

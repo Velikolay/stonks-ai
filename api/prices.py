@@ -17,6 +17,9 @@ Every response carries an ``ETag``, and a repeat request that sends it
 back gets a 304: ``/prices`` and ``/latest`` tag the listing's bars,
 actions and factors, which they check before reading a bar; ``/periods``
 and ``/events``, which the company's filings move too, tag what they serve.
+
+``GET /admin/prices/status`` (:data:`admin_router`) gives every priced
+listing's series as the last run left it, for watching the schedule.
 """
 
 from __future__ import annotations
@@ -24,21 +27,23 @@ from __future__ import annotations
 import hashlib
 import json
 import math
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Callable, List, Literal, Optional, Sequence, Union
+from typing import Callable, Dict, List, Literal, Optional, Sequence, Union
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from filings.db import AsyncFilingsDatabase
-from filings.db.prices import FilingEvent, PeriodPrice, PricedListing
+from filings.db.prices import OK, FilingEvent, PeriodPrice, PricedListing
 from filings.fiscal_periods import ANNUAL_FORMS
 from filings.market.prices import periods as fiscal
 from filings.market.prices import sampling
+from filings.market.prices.ingest import resolve_listings
 from filings.models.prices import SPLIT, PriceAction
 
 router = APIRouter(prefix="/prices", tags=["prices"])
+admin_router = APIRouter(prefix="/admin/prices", tags=["admin"])
 
 filings_db: Optional[AsyncFilingsDatabase] = None
 
@@ -544,3 +549,117 @@ async def get_events(
         events=kept,
     )
     return _served(request, response, model)  # type: ignore[return-value]
+
+
+#: A priced listing ``raw.price_series`` has no row for: never fetched.
+MISSING = "missing"
+
+
+class SeriesStatus(BaseModel):
+    ticker: str
+    company_id: int
+    exchange: str
+    #: ``ok``, ``failed``, ``conflict``, or ``missing`` where never fetched.
+    status: str
+    source: Optional[str] = None
+    symbol: Optional[str] = None
+    currency: Optional[str] = None
+    first_bar_date: Optional[str] = None
+    last_bar_date: Optional[str] = None
+    final_through: Optional[str] = None
+    #: Days ``final_through`` is behind the newest of the exchange's series.
+    behind_days: Optional[int] = None
+    #: When a fetch last changed what a reader sees.
+    fetched_at: Optional[str] = None
+    #: When the listing was last asked of its provider.
+    checked_at: Optional[str] = None
+    error: Optional[str] = None
+
+
+class ExchangeStatus(BaseModel):
+    exchange: str
+    listings: int
+    #: The newest final day of the exchange's series.
+    final_through: Optional[str]
+
+
+class PricesStatus(BaseModel):
+    #: The last time any listing was asked: when a run last went.
+    checked_at: Optional[str]
+    #: Listings by status.
+    counts: Dict[str, int]
+    exchanges: List[ExchangeStatus]
+    #: Priced tickers the store cannot price (price-listings.csv, core.tickers).
+    problems: List[str]
+    series: List[SeriesStatus]
+
+
+def _iso(value: Optional[Union[date, datetime]]) -> Optional[str]:
+    return value.isoformat() if value is not None else None
+
+
+@admin_router.get("/status", response_model=PricesStatus)
+async def get_status() -> PricesStatus:
+    """Every priced listing's series as the last run left it: how fresh it
+    is, and the error of a run that failed or was refused."""
+    prices = _database().prices
+    listings, problems = await resolve_listings(prices)
+    stored = await prices.all_series()
+    states = {x.ticker_id: stored.get(x.ticker_id) for x in listings}
+    newest: Dict[str, Optional[date]] = {x.exchange: None for x in listings}
+    for listing in listings:
+        state = states[listing.ticker_id]
+        if state is not None and state.final_through is not None:
+            best = newest[listing.exchange]
+            if best is None or state.final_through > best:
+                newest[listing.exchange] = state.final_through
+
+    series = []
+    for listing in listings:
+        state = states[listing.ticker_id]
+        row = SeriesStatus(
+            ticker=listing.ticker,
+            company_id=listing.company_id,
+            exchange=listing.exchange,
+            status=state.status if state is not None else MISSING,
+        )
+        if state is not None:
+            top = newest[listing.exchange]
+            row = row.model_copy(
+                update=dict(
+                    source=state.source,
+                    symbol=state.symbol,
+                    currency=state.currency,
+                    first_bar_date=_iso(state.first_bar_date),
+                    last_bar_date=_iso(state.last_bar_date),
+                    final_through=_iso(state.final_through),
+                    behind_days=(
+                        (top - state.final_through).days
+                        if top and state.final_through
+                        else None
+                    ),
+                    fetched_at=_iso(state.fetched_at),
+                    checked_at=_iso(state.checked_at),
+                    error=state.error,
+                )
+            )
+        series.append(row)
+
+    counts: Dict[str, int] = {OK: 0}
+    for row in series:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    checked = [s.checked_at for s in states.values() if s is not None]
+    return PricesStatus(
+        checked_at=_iso(max(checked)) if checked else None,
+        counts=counts,
+        exchanges=[
+            ExchangeStatus(
+                exchange=exchange,
+                listings=sum(x.exchange == exchange for x in listings),
+                final_through=_iso(newest[exchange]),
+            )
+            for exchange in sorted(newest)
+        ],
+        problems=list(problems),
+        series=series,
+    )

@@ -19,14 +19,17 @@ One listing at a time (:func:`update_listing`):
    they step apart (:func:`~.adjust.disagreements`).
 
 :func:`update_listings` runs several listings at once and keeps a failure
-to the listing it happened in.
+to the listing it happened in. :func:`probe_listings` is the schedule's
+run (``--probe``): it updates one listing per exchange first, and the
+others of that exchange only when the provider has a final day the store
+does not, so a quiet run costs one request per exchange.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from typing import (
@@ -394,3 +397,92 @@ async def update_listings(
             return outcome
 
     return list(await asyncio.gather(*(one(listing) for listing in listings)))
+
+
+@dataclass(frozen=True)
+class Probe:
+    """What :func:`probe_listings` found on one exchange."""
+
+    exchange: str
+    #: The listing asked first: one whose final day is the exchange's newest.
+    listing: Listing
+    #: The exchange's newest final day stored before the run.
+    stored: date
+    #: The provider's final day for :attr:`listing`; None when it failed.
+    found: Optional[date]
+    #: The exchange's other up-to-date listings, asked only on :attr:`news`.
+    waiting: Tuple[Listing, ...] = ()
+
+    @property
+    def news(self) -> bool:
+        """The provider may have a final day the store lacks: it has one,
+        or the probe failed and cannot tell."""
+        return self.found is None or self.found > self.stored
+
+
+async def probe_listings(
+    store: PriceStore,
+    provider: PriceProvider,
+    listings: Sequence[Listing],
+    *,
+    force: bool = False,
+    jobs: int = JOBS,
+    today: Optional[date] = None,
+    unlisted: Optional[Mapping[Tuple[int, str], Sequence[PriceAction]]] = None,
+) -> Tuple[List[Outcome], List[Probe]]:
+    """Update the listings a schedule's run needs to (``--probe``).
+
+    Per exchange, one listing whose stored final day is the exchange's
+    newest is updated first. The exchange's other listings on that day are
+    updated only where the provider's final day for it is newer, or where
+    its update failed; otherwise they are left alone. A listing behind its
+    exchange, never fetched, failed or in conflict is updated whatever the
+    probe finds, so one bad run is caught up by the next. Returns the
+    outcomes in the order of ``listings`` and the probes.
+    """
+    splits = unlisted_splits() if unlisted is None else unlisted
+    states = {
+        listing.ticker_id: await store.series(listing.ticker_id) for listing in listings
+    }
+    exchanges: Dict[str, List[Listing]] = {}
+    for listing in listings:
+        exchanges.setdefault(listing.exchange, []).append(listing)
+
+    due: List[Listing] = []
+    asked: List[Probe] = []
+    for exchange, group in exchanges.items():
+        final = {}
+        for listing in group:
+            state = states[listing.ticker_id]
+            if state is not None and state.status == OK and state.final_through:
+                final[listing.ticker_id] = state.final_through
+        if not final:
+            due += group
+            continue
+        newest = max(final.values())
+        current = [x for x in group if final.get(x.ticker_id) == newest]
+        due += [x for x in group if final.get(x.ticker_id) != newest]
+        asked.append(Probe(exchange, current[0], newest, None, tuple(current[1:])))
+
+    async def run(chosen: Sequence[Listing]) -> List[Outcome]:
+        return await update_listings(
+            store,
+            provider,
+            chosen,
+            force=force,
+            jobs=jobs,
+            today=today,
+            unlisted=splits,
+        )
+
+    first = await run([probe.listing for probe in asked])
+    probes = []
+    for probe, outcome in zip(asked, first):
+        found = outcome.final_through if outcome.status == OK else None
+        probes.append(replace(probe, found=found))
+        if probes[-1].news:
+            due += probe.waiting
+    rest = await run(due)
+    order = {listing.ticker_id: i for i, listing in enumerate(listings)}
+    outcomes = sorted(first + rest, key=lambda o: order[o.listing.ticker_id])
+    return outcomes, probes

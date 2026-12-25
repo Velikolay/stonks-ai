@@ -16,19 +16,24 @@ per interval.
 The fiscal link reads ``derived.period_prices``, and the events a price
 chart marks: the listing's splits and dividends, the company's periodic
 filings, and the EDGAR documents its earnings releases are dated by.
+
+A run of ``make prices-ingest`` holds :meth:`PriceOperationsAsync.run_lock`,
+so two scheduled runs never write at once.
 """
 
 from __future__ import annotations
 
 import hashlib
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Dict, Optional, Sequence
+from typing import Any, AsyncIterator, Dict, Optional, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from ..core.locks import PRICES_LOCK
 from ..fiscal_periods import PERIODIC_FORMS, FiscalCalendar, calendar_from_db
 from ..models.prices import PROVIDER, PriceAction, PriceBar
 from ..pg_schemas import qualified
@@ -242,6 +247,37 @@ class PriceOperationsAsync:
             ticker_id=ticker_id,
         )
         return SeriesState(*rows[0]) if rows else None
+
+    async def all_series(self) -> dict[int, SeriesState]:
+        """Every series row, by ticker id."""
+        rows = await self._all(
+            "SELECT ticker_id, source, symbol, currency, first_bar_date, "
+            "last_bar_date, final_through, fetched_at, checked_at, status, error "
+            f"FROM {SERIES} ORDER BY ticker_id"
+        )
+        return {r.ticker_id: SeriesState(*r) for r in rows}
+
+    @asynccontextmanager
+    async def run_lock(self) -> AsyncIterator[bool]:
+        """Hold :data:`~filings.core.locks.PRICES_LOCK` for the block where no
+        other run holds it; yields whether this one does. A session lock, on
+        a connection kept for the block and unlocked before it goes back to
+        the pool."""
+        async with self.engine.connect() as conn:
+            held = bool(
+                await conn.scalar(
+                    text("SELECT pg_try_advisory_lock(:key)"), {"key": PRICES_LOCK}
+                )
+            )
+            await conn.commit()
+            try:
+                yield held
+            finally:
+                if held:
+                    await conn.execute(
+                        text("SELECT pg_advisory_unlock(:key)"), {"key": PRICES_LOCK}
+                    )
+                    await conn.commit()
 
     async def closes(
         self, ticker_id: int, start: Optional[date], end: date

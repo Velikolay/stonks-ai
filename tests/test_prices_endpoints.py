@@ -22,8 +22,10 @@ from filings.db.prices import (
     PeriodPrice,
     PricedListing,
     SampledBar,
+    SeriesState,
 )
 from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+from filings.market.prices.ingest import Listing
 from filings.models.prices import DIVIDEND, SPLIT, PriceAction
 
 AAPL = PricedListing(
@@ -606,3 +608,86 @@ def test_an_events_etag_follows_what_it_serves():
     assert again.status_code == 304
     fewer, _ = _events(kinds="split")
     assert fewer.headers["ETag"] != etag
+
+
+# GET /admin/prices/status
+
+
+def _status_client(monkeypatch, listings, problems, series):
+    async def resolve(store):
+        return list(listings), list(problems)
+
+    monkeypatch.setattr(prices, "resolve_listings", resolve)
+    db = SimpleNamespace(
+        prices=SimpleNamespace(all_series=AsyncMock(return_value=series))
+    )
+    prices.set_filings_db(db)
+    app = FastAPI()
+    app.include_router(prices.admin_router)
+    return TestClient(app)
+
+
+def _series(ticker_id, final, status="ok", error=None, checked_hour=22):
+    at = datetime(2026, 12, 24, checked_hour, tzinfo=timezone.utc)
+    return SeriesState(
+        ticker_id,
+        "yahoo",
+        "X",
+        "USD",
+        date(1980, 12, 12),
+        final,
+        final,
+        at,
+        at,
+        status,
+        error,
+    )
+
+
+def test_the_status_lists_every_priced_listing_and_how_far_behind_it_is(
+    monkeypatch,
+):
+    listings = [
+        Listing(11, 1, "AAPL", "Nasdaq"),
+        Listing(18, 8, "NVDA", "Nasdaq"),
+        Listing(30, 15, "WMT", "NYSE"),
+        Listing(40, 21, "SOFI", "Nasdaq"),
+    ]
+    series = {
+        11: _series(11, date(2026, 12, 24), checked_hour=23),
+        18: _series(18, date(2026, 12, 21), "failed", "HTTP 429"),
+        30: _series(30, date(2026, 12, 24)),
+    }
+    client = _status_client(
+        monkeypatch, listings, ["GOOGM is priced but not in core.tickers"], series
+    )
+
+    response = client.get("/admin/prices/status")
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["checked_at"] == "2026-12-24T23:00:00+00:00"
+    assert body["counts"] == {"ok": 2, "failed": 1, "missing": 1}
+    assert body["exchanges"] == [
+        {"exchange": "NYSE", "listings": 1, "final_through": "2026-12-24"},
+        {"exchange": "Nasdaq", "listings": 3, "final_through": "2026-12-24"},
+    ]
+    assert body["problems"] == ["GOOGM is priced but not in core.tickers"]
+    rows = {r["ticker"]: r for r in body["series"]}
+    assert [r["ticker"] for r in body["series"]] == ["AAPL", "NVDA", "WMT", "SOFI"]
+    assert (rows["AAPL"]["status"], rows["AAPL"]["behind_days"]) == ("ok", 0)
+    assert rows["NVDA"]["behind_days"] == 3 and rows["NVDA"]["error"] == "HTTP 429"
+    assert rows["SOFI"]["status"] == "missing"
+    assert rows["SOFI"]["final_through"] is None and rows["SOFI"]["behind_days"] is None
+
+
+def test_the_status_of_an_empty_store_has_no_last_check(monkeypatch):
+    client = _status_client(monkeypatch, [], [], {})
+    body = client.get("/admin/prices/status").json()
+    assert body == {
+        "checked_at": None,
+        "counts": {"ok": 0},
+        "exchanges": [],
+        "problems": [],
+        "series": [],
+    }

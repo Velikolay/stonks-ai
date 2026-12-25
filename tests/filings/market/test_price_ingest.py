@@ -13,6 +13,7 @@ import pytest
 from filings.db.prices import SeriesState, Stored, TickerRow
 from filings.market.prices.ingest import (
     Listing,
+    probe_listings,
     resolve_listings,
     update_listing,
     update_listings,
@@ -404,3 +405,135 @@ async def test_only_a_store_that_wrote_something_has_changed():
     first = await update_listing(store, provider, AAPL, today=TODAY)
     again = await update_listing(store, provider, AAPL, today=TODAY)
     assert (first.changed, again.changed) == (True, False)
+
+
+# --probe: one listing per exchange first, the rest only for a new final day.
+
+MSFT = Listing(ticker_id=4, company_id=4, ticker="MSFT", exchange="Nasdaq")
+META = Listing(ticker_id=9, company_id=9, ticker="META", exchange="Nasdaq")
+GOOGL = Listing(ticker_id=2, company_id=2, ticker="GOOGL", exchange="Nasdaq")
+WMT = Listing(ticker_id=15, company_id=15, ticker="WMT", exchange="NYSE")
+V = Listing(ticker_id=11, company_id=11, ticker="V", exchange="NYSE")
+#: Eighteen weekdays from December 1 to Thursday, December 24.
+PROBE_DAYS = _days(date(2026, 12, 1), 18)
+STORED_FINAL = date(2026, 12, 23)
+
+
+def _stored(store: FakeStore, listing: Listing, final=STORED_FINAL, status="ok"):
+    """``listing`` as a run on ``final`` left it."""
+    at = datetime(2026, 12, 23, 22, tzinfo=timezone.utc)
+    store.series_rows[listing.ticker_id] = SeriesState(
+        listing.ticker_id,
+        "fake",
+        listing.ticker,
+        "USD",
+        PROBE_DAYS[0],
+        final,
+        final,
+        at,
+        at,
+        status,
+        None if status == "ok" else "boom",
+    )
+
+
+def _provider(final: date, *listings: Listing) -> FakeProvider:
+    return FakeProvider({x.ticker: _history(PROBE_DAYS, final=final) for x in listings})
+
+
+def _asked(provider: FakeProvider) -> List[str]:
+    return sorted(call[0] for call in provider.calls)
+
+
+async def test_a_probe_with_no_new_final_day_asks_one_listing_per_exchange():
+    store = FakeStore()
+    for listing in (AAPL, NVDA, GOOGL, WMT, V):
+        _stored(store, listing)
+    provider = _provider(STORED_FINAL, AAPL, NVDA, GOOGL, WMT, V)
+
+    outcomes, probes = await probe_listings(
+        store, provider, [AAPL, GOOGL, NVDA, V, WMT], today=TODAY, unlisted={}
+    )
+
+    assert _asked(provider) == ["AAPL", "V"]
+    assert [o.listing.ticker for o in outcomes] == ["AAPL", "V"]
+    assert [(p.exchange, p.listing.ticker, p.news) for p in probes] == [
+        ("Nasdaq", "AAPL", False),
+        ("NYSE", "V", False),
+    ]
+    assert [x.ticker for x in probes[0].waiting] == ["GOOGL", "NVDA"]
+    assert all(o.status == "ok" for o in outcomes)
+
+
+async def test_a_new_final_day_updates_every_listing_of_its_exchange_only():
+    store = FakeStore()
+    for listing in (AAPL, NVDA, WMT, V):
+        _stored(store, listing)
+    friday = PROBE_DAYS[-1]
+    provider = FakeProvider(
+        {
+            "AAPL": _history(PROBE_DAYS, final=friday),
+            "NVDA": _history(PROBE_DAYS, final=friday),
+            "WMT": _history(PROBE_DAYS, final=STORED_FINAL),
+            "V": _history(PROBE_DAYS, final=STORED_FINAL),
+        }
+    )
+
+    outcomes, probes = await probe_listings(
+        store, provider, [AAPL, NVDA, WMT, V], today=TODAY, unlisted={}
+    )
+
+    assert _asked(provider) == ["AAPL", "NVDA", "WMT"]
+    assert [o.listing.ticker for o in outcomes] == ["AAPL", "NVDA", "WMT"]
+    assert [p.news for p in probes] == [True, False]
+    assert probes[0].found == friday and probes[0].stored == STORED_FINAL
+    assert [o.last for o in outcomes[:2]] == [friday, friday]
+
+
+async def test_a_listing_behind_failed_or_never_fetched_is_asked_anyway():
+    store = FakeStore()
+    _stored(store, AAPL)
+    _stored(store, NVDA)
+    _stored(store, MSFT, final=date(2026, 12, 18))
+    _stored(store, META, status="failed")
+    provider = _provider(STORED_FINAL, AAPL, NVDA, MSFT, META, GOOGL)
+
+    outcomes, probes = await probe_listings(
+        store, provider, [AAPL, GOOGL, MSFT, NVDA, META], today=TODAY, unlisted={}
+    )
+
+    assert _asked(provider) == ["AAPL", "GOOGL", "META", "MSFT"]
+    assert [o.listing.ticker for o in outcomes] == ["AAPL", "GOOGL", "MSFT", "META"]
+    assert [x.ticker for x in probes[0].waiting] == ["NVDA"]
+    assert not probes[0].news
+
+
+async def test_a_failed_probe_asks_the_rest_of_its_exchange():
+    store = FakeStore()
+    for listing in (AAPL, NVDA):
+        _stored(store, listing)
+    provider = _provider(STORED_FINAL, NVDA)
+    provider.answers["AAPL"] = UnknownSymbol("AAPL: no result")
+
+    outcomes, probes = await probe_listings(
+        store, provider, [AAPL, NVDA], today=TODAY, unlisted={}
+    )
+
+    assert _asked(provider) == ["AAPL", "NVDA"]
+    assert [o.status for o in outcomes] == ["failed", "ok"]
+    assert probes[0].found is None and probes[0].news
+
+
+async def test_an_exchange_with_nothing_stored_is_updated_whole():
+    store = FakeStore()
+    provider = _provider(STORED_FINAL, WMT, V)
+
+    outcomes, probes = await probe_listings(
+        store, provider, [WMT, V], today=TODAY, unlisted={}
+    )
+
+    assert probes == []
+    assert [(o.listing.ticker, o.full) for o in outcomes] == [
+        ("WMT", True),
+        ("V", True),
+    ]
