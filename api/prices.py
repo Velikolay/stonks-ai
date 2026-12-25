@@ -8,23 +8,35 @@ gives the last close of several tickers. A ticker with no bars of its own
 (GOOGM) is served its company's first listing that has some; ``ticker``
 says which, ``requested`` what was asked.
 
-Every response carries an ``ETag`` that changes with the listing's bars,
-actions and factors, and a repeat request that sends it back gets a 304.
+The fiscal link: ``GET /prices/periods`` gives the prices of each closed
+fiscal quarter or year, on the keys ``/kpis`` and ``/financials`` use, and
+``GET /prices/events`` the dates a price chart marks: splits, dividends,
+earnings releases and periodic filings, each in its fiscal quarter.
+
+Every response carries an ``ETag``, and a repeat request that sends it
+back gets a 304: ``/prices`` and ``/latest`` tag the listing's bars,
+actions and factors, which they check before reading a bar; ``/periods``
+and ``/events``, which the company's filings move too, tag what they serve.
 """
 
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 from datetime import date
-from typing import List, Literal, Optional, Sequence, Union
+from decimal import Decimal
+from typing import Callable, List, Literal, Optional, Sequence, Union
 
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from filings.db import AsyncFilingsDatabase
-from filings.db.prices import PricedListing
+from filings.db.prices import FilingEvent, PeriodPrice, PricedListing
+from filings.fiscal_periods import ANNUAL_FORMS
+from filings.market.prices import periods as fiscal
 from filings.market.prices import sampling
+from filings.models.prices import SPLIT, PriceAction
 
 router = APIRouter(prefix="/prices", tags=["prices"])
 
@@ -48,6 +60,9 @@ Range = Literal["1w", "1m", "3m", "6m", "ytd", "1y", "5y", "all"]
 Interval = Literal["auto", "1d", "1w", "1mo", "3mo", "1y"]
 Adjustment = Literal["split", "total", "none"]
 Fields = Literal["ohlcv", "close"]
+Granularity = Literal["quarterly", "yearly"]
+#: What ``/prices/events`` marks, in the order one day's events come in.
+EVENT_KINDS = ("earnings", "filing", "split", "dividend")
 
 _COLUMNS = {
     "ohlcv": ["date", "open", "high", "low", "close", "volume"],
@@ -93,6 +108,59 @@ class LatestPrice(BaseModel):
     provisional: bool
 
 
+class PeriodRow(BaseModel):
+    fiscal_year: int
+    #: None for a year.
+    fiscal_quarter: Optional[int]
+    period_start: str
+    period_end: str
+    #: The period's last trading day, whose close ``close`` is.
+    close_date: str
+    close: float
+    average_close: float
+    high: float
+    low: float
+    volume: int
+    trading_days: int
+
+
+class PeriodPrices(BaseModel):
+    ticker: str
+    requested: str
+    company_id: int
+    currency: Optional[str]
+    granularity: str
+    adjustment: str
+    periods: List[PeriodRow]
+
+
+class PriceEvent(BaseModel):
+    date: str
+    kind: str
+    #: The fiscal period the event belongs to: the quarter a release or a
+    #: 10-Q reports on (an annual report's year alone, with no quarter),
+    #: the quarter an ex-date falls in.
+    fiscal_year: Optional[int]
+    fiscal_quarter: Optional[int]
+    label: str
+    form_type: Optional[str] = None
+    new_shares: Optional[float] = None
+    old_shares: Optional[float] = None
+    #: A dividend per share as paid, in the listing's currency.
+    amount: Optional[float] = None
+    url: Optional[str] = None
+
+
+class PriceEvents(BaseModel):
+    ticker: str
+    requested: str
+    company_id: int
+    currency: Optional[str]
+    start: Optional[str]
+    end: Optional[str]
+    events: List[PriceEvent]
+
+
 def _database() -> AsyncFilingsDatabase:
     if not filings_db:
         raise HTTPException(status_code=500, detail="Database not available")
@@ -134,6 +202,29 @@ async def _listings(names: Sequence[str]) -> dict[str, PricedListing]:
     return await _database().prices.listings(names)
 
 
+async def _listing(ticker: str) -> tuple[str, PricedListing]:
+    requested = ticker.strip().upper()
+    listing = (await _listings([requested])).get(requested)
+    if listing is None:
+        raise HTTPException(status_code=404, detail=f"No prices for {ticker}")
+    return requested, listing
+
+
+def _content_tag(model: BaseModel) -> str:
+    body = json.dumps(model.model_dump(mode="json"), sort_keys=True)
+    return _etag(body)
+
+
+def _served(
+    request: Request, response: Response, model: BaseModel
+) -> Union[BaseModel, Response]:
+    etag = _content_tag(model)
+    if _not_modified(request, etag):
+        return _not_modified_response(etag)
+    _cached(response, etag)
+    return model
+
+
 @router.get("/", response_model=PriceSeries)
 async def get_prices(
     request: Request,
@@ -148,10 +239,7 @@ async def get_prices(
     fields: Fields = Query("ohlcv", description="All of a bar, or its close"),
 ) -> Union[PriceSeries, Response]:
     """A listing's bars over a window, sampled for a chart."""
-    requested = ticker.strip().upper()
-    listing = (await _listings([requested])).get(requested)
-    if listing is None:
-        raise HTTPException(status_code=404, detail=f"No prices for {ticker}")
+    requested, listing = await _listing(ticker)
     try:
         first, last = sampling.window(
             period, listing.first_bar_date, listing.last_bar_date, start, end
@@ -267,3 +355,192 @@ async def get_latest(
         )
     _cached(response, etag)
     return out
+
+
+def _period_row(row: PeriodPrice, adjustment: str, yearly: bool) -> PeriodRow:
+    factor = {"none": 1.0, "split": row.split_factor, "total": row.total_factor}[
+        adjustment
+    ]
+    # Volume is on today's share count on either adjusted basis.
+    count = 1.0 if adjustment == "none" else row.split_factor
+    return PeriodRow(
+        fiscal_year=row.fiscal_year,
+        fiscal_quarter=None if yearly else row.fiscal_quarter,
+        period_start=row.period_start.isoformat(),
+        period_end=row.period_end.isoformat(),
+        close_date=row.close_date.isoformat(),
+        close=price(float(row.close) * factor),
+        average_close=price(row.average_close * factor),
+        high=price(row.high * factor),
+        low=price(row.low * factor),
+        volume=round(row.volume / count),
+        trading_days=row.trading_days,
+    )
+
+
+@router.get("/periods", response_model=PeriodPrices)
+async def get_periods(
+    request: Request,
+    response: Response,
+    ticker: str = Query(..., description="Ticker symbol, e.g. AAPL"),
+    granularity: Granularity = Query("quarterly", description="Quarters or years"),
+    adjustment: Adjustment = Query("split", description="Price basis"),
+) -> Union[PeriodPrices, Response]:
+    """A listing's prices per closed fiscal quarter or year: the close on
+    the period's last trading day, and its average close, high, low and
+    volume. As traded (``none``), the average, high, low and volume are on
+    the share count of the period's last day."""
+    requested, listing = await _listing(ticker)
+    yearly = granularity == "yearly"
+    rows = await _database().prices.periods(listing.ticker_id, yearly)
+    model = PeriodPrices(
+        ticker=listing.ticker,
+        requested=requested,
+        company_id=listing.company_id,
+        currency=listing.currency,
+        granularity=granularity,
+        adjustment=adjustment,
+        periods=[_period_row(r, adjustment, yearly) for r in rows],
+    )
+    return _served(request, response, model)  # type: ignore[return-value]
+
+
+def _shares(value: Optional[Decimal]) -> str:
+    """A ratio or an amount without its trailing zeros: 4, 0.82, 100."""
+    return "" if value is None else format(value.normalize(), "f")
+
+
+def _kinds(text: Optional[str]) -> list[str]:
+    if text is None:
+        return list(EVENT_KINDS)
+    kinds = [k.strip().lower() for k in text.split(",") if k.strip()]
+    unknown = [k for k in kinds if k not in EVENT_KINDS]
+    if unknown or not kinds:
+        raise HTTPException(
+            status_code=422,
+            detail=f"kinds must name some of {', '.join(EVENT_KINDS)}",
+        )
+    return kinds
+
+
+def _filing_event(filing: FilingEvent) -> PriceEvent:
+    # An annual report reports on the year, so it has no quarter.
+    annual = filing.form_type in ANNUAL_FORMS
+    quarter = None if annual else filing.fiscal_quarter
+    period = (
+        f"FY{filing.fiscal_year}"
+        if quarter is None
+        else (f"Q{quarter} FY{filing.fiscal_year}")
+    )
+    return PriceEvent(
+        date=filing.filing_date.isoformat(),
+        kind="filing",
+        fiscal_year=filing.fiscal_year,
+        fiscal_quarter=quarter,
+        label=f"{filing.form_type} {period}",
+        form_type=filing.form_type,
+        url=filing.url,
+    )
+
+
+def _action_event(
+    action: PriceAction,
+    currency: Optional[str],
+    placed: Callable[[date], tuple[Optional[int], Optional[int]]],
+) -> PriceEvent:
+    year, quarter = placed(action.ex_date)
+    if action.kind == SPLIT:
+        return PriceEvent(
+            date=action.ex_date.isoformat(),
+            kind=action.kind,
+            fiscal_year=year,
+            fiscal_quarter=quarter,
+            label=f"{_shares(action.new_shares)}-for-{_shares(action.old_shares)} split",
+            new_shares=float(action.new_shares or 0),
+            old_shares=float(action.old_shares or 0),
+        )
+    return PriceEvent(
+        date=action.ex_date.isoformat(),
+        kind=action.kind,
+        fiscal_year=year,
+        fiscal_quarter=quarter,
+        label=f"Dividend {_shares(action.amount)} {currency or ''}".strip(),
+        amount=float(action.amount or 0),
+    )
+
+
+@router.get("/events", response_model=PriceEvents)
+async def get_events(
+    request: Request,
+    response: Response,
+    ticker: str = Query(..., description="Ticker symbol, e.g. AAPL"),
+    start: Optional[date] = Query(None, description="First day"),
+    end: Optional[date] = Query(None, description="Last day"),
+    kinds: Optional[str] = Query(
+        None, description="Comma-separated: earnings, filing, split, dividend"
+    ),
+) -> Union[PriceEvents, Response]:
+    """The dates a price chart marks, by day: earnings releases (the first
+    EDGAR 8-K or 6-K within 100 days after a quarter's end), the 10-Ks,
+    10-Qs and 20-Fs filed, and the listing's splits and dividends."""
+    if start is not None and end is not None and start > end:
+        raise HTTPException(status_code=422, detail=f"start {start} is after end {end}")
+    wanted = _kinds(kinds)
+    requested, listing = await _listing(ticker)
+    prices = _database().prices
+    calendar = await prices.calendar(listing.company_id)
+    quarters = [
+        p
+        for p in (fiscal.fiscal_periods(calendar) if calendar else [])
+        if p.fiscal_quarter != fiscal.YEAR
+    ]
+
+    def placed(day: date) -> tuple[Optional[int], Optional[int]]:
+        quarter = fiscal.quarter_of(day, quarters)
+        return (
+            (quarter.fiscal_year, quarter.fiscal_quarter) if quarter else (None, None)
+        )
+
+    events: list[PriceEvent] = []
+    if "earnings" in wanted:
+        published = await prices.release_documents(listing.company_id)
+        for (year, quarter), (day, url) in fiscal.releases(quarters, published).items():
+            events.append(
+                PriceEvent(
+                    date=day.isoformat(),
+                    kind="earnings",
+                    fiscal_year=year,
+                    fiscal_quarter=quarter,
+                    label=f"Q{quarter} FY{year} results",
+                    url=url,
+                )
+            )
+    if "filing" in wanted:
+        events.extend(
+            _filing_event(f) for f in await prices.filings(listing.company_id)
+        )
+    if "split" in wanted or "dividend" in wanted:
+        for action in await prices.actions(listing.ticker_id):
+            if action.kind in wanted:
+                events.append(_action_event(action, listing.currency, placed))
+    first, last = (start.isoformat() if start else None), (
+        end.isoformat() if end else None
+    )
+    kept = sorted(
+        (
+            e
+            for e in events
+            if (first is None or e.date >= first) and (last is None or e.date <= last)
+        ),
+        key=lambda e: (e.date, EVENT_KINDS.index(e.kind)),
+    )
+    model = PriceEvents(
+        ticker=listing.ticker,
+        requested=requested,
+        company_id=listing.company_id,
+        currency=listing.currency,
+        start=first,
+        end=last,
+        events=kept,
+    )
+    return _served(request, response, model)  # type: ignore[return-value]

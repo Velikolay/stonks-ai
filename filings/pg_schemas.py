@@ -65,6 +65,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "document_splits",
         "stock_splits",
         "price_adjustments",
+        "period_prices",
     ),
     "review": ("kpi_fact_decisions", "data_issues"),
 }

@@ -90,13 +90,14 @@ New code follows the existing layers ([tests/test_architecture.py](tests/test_ar
 | `filings/market/prices/adjust.py` | sources | Pure rules: the later splits' factor that un-adjusts a split-adjusted series, the split rows a provider now lists itself; each ex-date's step and the cumulative factors, and where a provider's adjusted closes step otherwise |
 | `filings/market/prices/listings.py` | sources | Which tickers are priced, and the `price-splits.csv` rows |
 | `filings/market/prices/sampling.py` | sources | Pure rules: preset to dates, window to interval |
+| `filings/market/prices/periods.py` | sources | Pure rules: a fiscal calendar's quarters and years as runs of days, the quarter a day falls in, each quarter's earnings release |
 | `filings/market/prices/ingest.py` | sources | The update of one listing and of many (the counterpart of [market/store.py](filings/market/store.py)) |
-| `filings/market/prices/stages.py` | pipelines, new layer `prices` | The `PRICES` pipeline record: `price_adjustments`; `period_prices` in phase 3 |
+| `filings/market/prices/stages.py` | pipelines, new layer `prices` | The `PRICES` pipeline record: `price_adjustments`, then `period_prices` |
 | `filings/db/prices.py` | storage | `PriceOperationsAsync`: bulk upsert, series state, the read queries |
 | `filings/scripts/prices.py` | composition | CLI behind `make prices-ingest`, which then refreshes the `prices` group of the companies it changed; `make prices-verify` in phase 4 |
-| `api/prices.py` | composition | The `/prices` router, wired in [app.py](app.py) like `api/splits.py`: `/prices/` and `/prices/latest`; `/periods` and `/events` in phase 3 |
+| `api/prices.py` | composition | The `/prices` router, wired in [app.py](app.py) like `api/splits.py`: `/prices/`, `/prices/latest`, `/prices/periods`, `/prices/events` |
 
-Registrations: tables in [pg_schemas.py](filings/pg_schemas.py) and [core/schemas.py](filings/core/schemas.py) (`TABLES`; the raw tables with `company_filter`, `price_adjustments` in `DERIVED_TABLES`), `PRICES` appended to `PIPELINES` in [refresh/pipeline.py](filings/refresh/pipeline.py) after `SPLITS`, `filings.market.prices.stages` in `LAYERS`, `PIPELINES` and `PUBLISHED` (nothing yet) of the architecture test, the operations class in [filings/db/\_\_init\_\_.py](filings/db/__init__.py).
+Registrations: tables in [pg_schemas.py](filings/pg_schemas.py) and [core/schemas.py](filings/core/schemas.py) (`TABLES`; the raw tables with `company_filter`, `price_adjustments` and `period_prices` in `DERIVED_TABLES`), `PRICES` appended to `PIPELINES` in [refresh/pipeline.py](filings/refresh/pipeline.py) after `SPLITS`, `filings.market.prices.stages` in `LAYERS`, `PIPELINES` and `PUBLISHED` (nothing yet) of the architecture test, the operations class in [filings/db/\_\_init\_\_.py](filings/db/__init__.py).
 
 ## 5. The provider interface
 
@@ -196,7 +197,7 @@ derived.price_adjustments   factors for bars dated before ex_date (and on or aft
   total_factor  double precision   -- splits and reinvested dividends
   PRIMARY KEY (ticker_id, ex_date)
 
-derived.period_prices       price per fiscal quarter and year (section 10; phase 3)
+derived.period_prices       price per closed fiscal quarter and year (section 10)
   company_id, ticker_id, fiscal_year, fiscal_quarter (0 = the year),
   period_start, period_end, close_date, close, average_close, high, low,
   volume, trading_days, split_factor, total_factor
@@ -316,7 +317,19 @@ Because sampling is a query, a bar is on the chart the moment its transaction co
 | Price to fiscal period | `derived.period_prices`, built by the `period_prices` stage from the company's fiscal calendar (`calendar_of` in [core/periods.py](filings/core/periods.py), the calendar the KPI periods use, so 52/53-week years and quarters before the first XBRL filing are placed the same way) |
 | Fundamental events to the price timeline | `GET /prices/events`: 10-K and 10-Q filing dates (`core.filings`), earnings release dates (the first EDGAR 8-K after a period end, as [db/splits.py](filings/db/splits.py) dates them), splits and dividends (`raw.price_actions`) |
 
-`period_prices` has one row per closed fiscal quarter and one per year (`fiscal_quarter` 0): `close` is the as-traded close on the last trading day on or before the period end; `average_close`, `high`, `low` and `volume` cover the period on the share count of that day, so a split inside the period does not distort them; `split_factor` and `total_factor` convert all of them to today's basis with one multiplication. The keys `(fiscal_year, fiscal_quarter, period_end)` are those of `quarterly_kpis` and `quarterly_financials`, so the UI can draw price on a KPI or statement chart with no date logic of its own.
+`period_prices` has one row per listing and closed fiscal quarter, and one per year (`fiscal_quarter` 0), built by the `period_prices` stage from the bars, the factors and the company's `filings` ([periods.py](filings/market/prices/periods.py), [stages.py](filings/market/prices/stages.py)):
+
+- **Periods.** Each quarter the calendar names ends where `FiscalCalendar.period_end_of` puts it: the end its filing declared, else an estimate from the year ends, before the first filing and after the latest. These are the ends the KPI tables give the quarters they place, so the keys `(fiscal_year, fiscal_quarter)` and `period_end` are those of `quarterly_kpis` and `quarterly_financials`, and the UI draws price on a KPI or statement chart with no date logic of its own. A quarter runs from the day after the quarter before it ends, so every day the calendar spans is in one quarter, whatever a 53-week year (Apple's fiscal 2023, 371 days, its first quarter 14 weeks) or a 12-12-12-16-week calendar (Costco) makes of their lengths. The first quarter runs back three months, and one after a gap (a filing that declares the quarter before's end) at most four. A year is its quarters, where the calendar names its fourth.
+- **Closed.** A period is written once the listing has a bar on or after its end, so a quarter ending on a Saturday waits for Monday's bar; a quarter in progress has no row. The calendar reaches back 12 years before the first annual report and at least to 2000, so Apple's prices are placed from fiscal 1997, TSMC's from 2000.
+- **Values.** `close` is the as-traded close of `close_date`, the last bar on or before the period end. `average_close`, `high`, `low` and `volume` cover the period's bars on the share count of `close_date`, each bar put on it by its split factor over the last bar's, so a split inside the period moves none of them: Apple's fourth quarter of fiscal 2020, which holds the 4-for-1 split, reads a high of 137.98 and a volume of 10.9 billion on the new count. `split_factor` and `total_factor` are `close_date`'s, and put all of them on today's basis with one multiplication. `trading_days` counts the bars.
+- **Estimates.** A quarter no filing declared takes the calendar's estimate, as a KPI's does: Apple's fiscal 2008, before its first XBRL 10-K, ends on Thursday 2008-09-25 where Apple's year ended on Saturday 2008-09-27, so Friday 2008-09-26 sits in fiscal 2009. The stage keeps the calendar's ends rather than its own, so price and KPI agree on every period.
+- **A SPAC's bars.** A filing whose cover declares a shell is no period of the calendar (`NOT is_shell`), but the provider serves a de-SPAC's bars under the operating company's ticker: SOFI's history starts on 2021-01-04 with IPOE's closes, and SoFi began trading as SOFI on 2021-06-01. Those bars stay, and the quarters that hold them (SoFi's first quarter of 2021 and its 2021 year) are priced; diagnostic `20` lists them. Dropping them would be a cut of the series per company, which no rule decides yet.
+
+The events the price chart marks (`GET /prices/events`) are placed the same way:
+
+- **Earnings:** a quarter's release is the first EDGAR 8-K or 6-K document published within 100 days after its end (`releases`), as the document ingest and the stock splits date releases. A day's release or letter is its URL before the day's other exhibits. The 8-Ks stored are the earnings exhibits (see AGENTS.md, Sources on EDGAR), so a company with no documents ingested has no earnings events.
+- **Filings:** every 10-K, 10-Q and 20-F and their amendments in `core.filings`, a shell's left out, with the filing's index URL. A 10-Q is in the quarter it reports on; an annual report in its year, with no quarter.
+- **Splits and dividends:** `raw.price_actions`, in the quarter of their ex-date: Apple's 2020 split in the fourth quarter of fiscal 2020, a dividend going ex in October in the first of the next year.
 
 Kept for the later ratios pipeline, which gets its own `Pipeline` record and reads published frames from the statements and from prices, never their tables:
 
@@ -355,24 +368,35 @@ Kept for the later ratios pipeline, which gets its own `Pipeline` record and rea
 | Endpoint | Returns |
 | --- | --- |
 | `GET /prices/latest?tickers=AAPL,MSFT` | Per ticker, in the order asked: date, close, previous close (on the last bar's share count), change, percent, currency, provisional. Up to 100 tickers; one with no prices is left out. One query for a watchlist or a page header |
-| `GET /prices/periods?ticker=&granularity=quarterly\|yearly&adjustment=` | Phase 3: `derived.period_prices` rows on the fiscal keys of `/kpis` and `/financials` |
-| `GET /prices/events?ticker=&start=&end=&kinds=` | Phase 3: typed markers, `split`, `dividend`, `earnings`, `filing`, each with its date, fiscal period and source link where it has one |
+| `GET /prices/periods?ticker=&granularity=quarterly\|yearly&adjustment=split\|total\|none` | `derived.period_prices` rows on the fiscal keys of `/kpis` and `/financials`, oldest first: `fiscal_year`, `fiscal_quarter` (null for a year), `period_start`, `period_end`, `close_date`, `close`, `average_close`, `high`, `low`, `volume`, `trading_days`. Prices on the basis asked (the default is split-adjusted), volume on today's share count except as traded. Defaults: `quarterly`, `split` |
+| `GET /prices/events?ticker=&start=&end=&kinds=earnings,filing,split,dividend` | Typed markers by date: each with `date`, `kind`, `fiscal_year`, `fiscal_quarter`, `label` ("Q3 FY2020 results", "10-K FY2020", "4-for-1 split", "Dividend 0.82 USD"), and where it has one `form_type`, `new_shares` and `old_shares`, `amount` (as paid) and `url`. One day's events come earnings, filing, split, dividend. Every kind by default; `start` and `end` bound the dates |
 | `GET /admin/prices/status` | Phase 4: every series, with source, first and last bar, `final_through`, last fetch, status and error |
 
-Errors follow the existing routers: 404 for an unknown ticker or a company with no series; 422 for a bad range, interval, basis or `max_points`, `start` after `end`, a window that holds none of the listing's days, and for `/latest` no ticker or more than 100. Responses carry an `ETag` and `Cache-Control: max-age=60`; a request whose `If-None-Match` names the tag (weak or not, or `*`) gets a 304 with no body before any bar is read. The tag is built from the listing's version (its ticker id, `fetched_at`, last bar, `final_through` and a digest of its factors, so a refresh that rewrites them changes it) and the request's resolved window, interval, basis and fields.
+Errors follow the existing routers: 404 for an unknown ticker or a company with no series; 422 for a bad range, interval, basis or `max_points`, `start` after `end`, a window that holds none of the listing's days, and for `/latest` no ticker or more than 100. Responses carry an `ETag` and `Cache-Control: max-age=60`; a request whose `If-None-Match` names the tag (weak or not, or `*`) gets a 304 with no body before any bar is read. The tag is built from the listing's version (its ticker id, `fetched_at`, last bar, `final_through` and a digest of its factors, so a refresh that rewrites them changes it) and the request's resolved window, interval, basis and fields. `/periods` and `/events` also move with the company's filings and documents, which the version does not see, so their tag is a digest of the response itself: they are read in full (3 to 5 ms and 12 to 17 ms for Apple, warm), and a 304 saves the transfer. `/events` refuses a kind it does not know with a 422.
 
 stonks-ui (separate repo and PR): `src/lib/services/prices.ts`, a `PriceChart` component on ECharts (line by default, candlesticks optional, volume bars, range buttons, event markers), fed by `/prices`; price as an optional line on KPI and statement charts from `/prices/periods`.
 
 ## 12. Diagnostics and monitoring
 
-New `sql/diagnostics/20_prices.sql`, every section with `company_id` (the existing test holds that):
+[sql/diagnostics/20_prices.sql](sql/diagnostics/20_prices.sql), every section with `company_id` (the existing test holds that). On the 21 stored listings, 2026-12-25, it runs in 0.7 s and prints three sections:
 
-- priced listings with no series, or with status `failed` or `conflict`;
-- stale series: last bar more than 3 days behind the newest bar of any listing on that exchange;
-- missing days: dates most listings of the exchange have and this one lacks, inside its span;
-- a close that moves more than 40% in a day with no action on that date (a split the provider missed);
-- provisional bars older than 2 days;
-- splits in `raw.price_actions` with no match in `derived.stock_splits` within 30 days, and the reverse, from the first XBRL filing on.
+| Section | Lists | On 2026-12-25 |
+| --- | --- | --- |
+| Companies with filings and no priced listing | A company added since the last run, a first ticker the provider does not know, one a `price-listings.csv` row turned off | none |
+| Series whose last run failed or was refused | `status` `failed` or `conflict`, with its error | none |
+| Series behind the other listings of their exchange | Last bar more than 3 days behind the exchange's newest, or not checked for 3 days | none |
+| Trading days a listing lacks that most listings of its exchange have | Per listing: the days inside its span on which more than half of the exchange's other listings that traded have a bar, with the first ten | none; two Apple bars hidden from the query were found |
+| Closes that move more than 40% in a day on the same share count | The as-traded close against the bar before, every split dated after that bar and up to this one taken out: a move that happened, or a split of 2-for-1 or more that the provider neither lists nor applies | six, all moves that happened: Apple 2000-09-29 (−51.9%), Netflix 2004-10-15 and 2013-01-24, NVIDIA 2000-03-07, AMD 2016-04-22, SoFi 2021-01-07 (IPOE's merger news). At 25% it would list 45, all real |
+| Splits the price provider and `derived.stock_splits` disagree on | From the company's first period end its filings report on, a split of one source that no split of the same ratio in the other matches, by its window or within 30 days | four rows, below |
+| Prices in a period the company filed as a shell | Bars on or before the last shell filing's period end, and the periods that hold them | SOFI: 61 bars through 2021-03-31, its first quarter of 2021 and its 2021 year |
+
+The split rows of 2026-12-25 are three findings and one known case:
+
+- **S&P Global 2026-07-01, 1057:1000, provider only.** Yahoo lists the spin-off of Mobility as a split, by the value it took out of the share. That adjusts the prices rightly; the filings show no split, rightly.
+- **ASML 2012-11-29, 77:100, provider only, origin `override`.** The `price-splits.csv` row. ASML's capital repayment came with a share consolidation, after its first 20-F (fiscal 2009), and `stock_splits` holds no split of ASML's at all. Whether its filings or releases show the consolidation, and whether the statements should apply it (a pin in `stock-split-overrides.csv`), is a question for the splits pipeline, open.
+- **Alphabet 2014, filings only at 2:1 on 2014-04-02 and provider only at 1998:1000 on 2014-04-03.** One event, the Class C dividend: the filings count shares, the provider adjusts GOOGL by the price its two classes traded at. Not a defect.
+
+A split the provider applies to its prices without listing it leaves no move in the stored bars, since the provider's prices are smooth across it; only the split section shows it, against the filings. A provider can date a split on a day with no bar: NVIDIA's of September 2001 on the 12th, when the market was closed. The factors hold for every bar before an ex-date, so that changes nothing; the move section takes every split after the bar before out, for that reason.
 
 ## 13. Implementation phases
 
@@ -380,12 +404,12 @@ Each phase is one PR, green on `make all` (format, lint, mypy, tests).
 
 1. **Store and ingest.** Done (2026-12-25). Migration 0011, the tables in `pg_schemas.py`, `provider.py`, `http.py` (moved out of `rates.py`), `yahoo.py`, `adjust.py`, `listings.py`, the `db/prices.py` write path, `ingest.py`, `scripts/prices.py`, `make prices-ingest`, `price-listings.csv` and `price-splits.csv` validation. All 21 listings backfilled. The raw tables get `Table` records in `core/schemas.py` with the first stage that reads them (phase 2).
 2. **Adjustments and the chart API.** Done (2026-12-25). `adjust.steps`, `factors` and `disagreements`, the provider's adjusted closes in `History` and the check at a whole fetch, `derived.price_adjustments` (added to migration 0011, which is not on main yet; the live `rag_db` was given the table from `alembic upgrade 0010:0011 --sql`), the `price_adjustments` stage and the `PRICES` record, the ingest's refresh of changed companies with `fetched_at` moving only on a change, `sampling.py`, the read queries in `db/prices.py`, `GET /prices/` and `/prices/latest` with the ETag.
-3. **Fiscal link.** The `period_prices` stage, `/prices/periods`, `/prices/events`, diagnostic `20`.
+3. **Fiscal link.** Done (2026-12-25). `periods.py`, `derived.period_prices` (added to migration 0011; the live `rag_db` was given the table from `alembic upgrade 0010:0011 --sql`), the `period_prices` stage, the period, calendar, filing and release reads in `db/prices.py`, `GET /prices/periods` and `/prices/events`, diagnostic `20`. 2,363 rows for the 21 listings in under a second.
 4. **Second provider and operations.** `tiingo.py`, `prices-verify`, `--probe` and `--full`, the cron lines, `/admin/prices/status`.
 5. **Docs.** `docs/market-data.md` (this design, kept current), a Prices section and the new pipeline, tables, make targets and guardrails in `AGENTS.md`, endpoints in `README.md`, a step in the onboard-company skill and diagnostic `20` in review-company.
 6. **UI** in `~/Git/stonks-ui`.
 
-Guardrails that apply: the refresh snapshot of every company must compare equal before and after for all existing tables (`make refresh-snapshot`, `make refresh-compare`), and a `SHUFFLE=` refresh must equal a plain one for the two new tables. Phase 2: a full refresh of Apple, every group, left all 17 derived tables equal, and a shuffled prices refresh of every company equals a plain one. Per the repo's migration practice, the live `rag_db` is brought to 0011 with `alembic upgrade head`; nothing in existing revisions changes.
+Guardrails that apply: the refresh snapshot of every company must compare equal before and after for all existing tables (`make refresh-snapshot`, `make refresh-compare`), and a `SHUFFLE=` refresh must equal a plain one for the two new tables. Phase 2: a full refresh of Apple, every group, left all 17 derived tables equal, and a shuffled prices refresh of every company equals a plain one. Phase 3: the same for the 18 tables with `period_prices`, and a shuffled prices refresh equal to a plain one on both price tables. Per the repo's migration practice, the live `rag_db` is brought to 0011 with `alembic upgrade head`; nothing in existing revisions changes.
 
 ## 14. Test plan
 
@@ -432,6 +456,17 @@ Built with phase 2 (all passing, no network):
 | `tests/filings/scripts/test_prices.py` | Only companies whose prices changed are refreshed, a failure reported; nothing changed refreshes nothing |
 | `tests/filings/db/test_table_registry.py` | `price_adjustments` against its migrated columns (floats as `double precision`) |
 
+Built with phase 3 (all passing, no network):
+
+| File | Holds |
+| --- | --- |
+| `tests/filings/market/test_price_periods.py` | A calendar-year filer and Apple's 52/53-week years: quarters cover every day once; a 53-week year and its 14-week quarter; estimates back to 2000; a quarter that ends before the one before left out, and the four-month cap after the gap; `quarter_of` on the boundaries; a release as the first document within 100 days, the 100th day in and the 101st out |
+| `tests/filings/market/test_price_stages.py` | `period_prices` on Apple's fiscal 2020: a quarter ending on a Saturday closes on Friday's bar; the split inside the fourth quarter on its last day's count; the quarter before on its own count and factors; the year; a quarter before the first filing on the calendar's estimate, a prior filing closing nothing; a period left out until a bar on or after its end; two listings; rows in any order; no calendar, no bars, no factors; the record's reads |
+| `tests/filings/db/test_prices.py` | `periods` by quarters or years in order; `calendar` and `filings` leaving a shell's report and other forms out; `release_documents` taking a day's release over its deck and leaving IR and MD&A documents out |
+| `tests/test_prices_endpoints.py` | `/periods` on each basis, volume on today's count, years with no quarter, 404 and 422, the content tag and 304; `/events` by date and kind with labels, fiscal places and an annual report's year, the window, the kinds asked (no filing or release read), no calendar, 404 and 422, the tag |
+
+The two-listing test found a bug the live data could not: the stage joined bars sorted by listing to the periods, which an as-of join needs sorted by date, so a company with two priced listings (GOOGL and an opt-in GOOG) would have failed the whole `prices` group. Migration 0011 was run up, down to 0010 and up again on a scratch database.
+
 The `EXPLAIN` check of the plan is not a test: on the test database's few rows Postgres scans whole tables whatever the index. The timings above were measured on the stored listings instead.
 
 ## 15. Verification, end to end
@@ -449,7 +484,8 @@ make refresh-snapshot OUT=after && make refresh-compare BASE=before NEW=after   
 make run
 curl 'localhost:8000/prices/?ticker=AAPL&range=all'            # monthly bars, split-adjusted
 curl 'localhost:8000/prices/?ticker=AAPL&start=2020-08-24&end=2020-09-04&adjustment=none'  # 499.23 then 129.04
-curl 'localhost:8000/prices/periods?ticker=AAPL&granularity=quarterly'
+curl 'localhost:8000/prices/periods?ticker=AAPL&granularity=quarterly'     # FY2020 Q4: 112.28 on 2020-09-25
+curl 'localhost:8000/prices/events?ticker=AAPL&start=2020-07-01&end=2020-12-31'   # release, 10-Q, dividend, split, release, 10-K
 ```
 
 Then compare three charts by eye with the provider's own site (AAPL across its 2020 split, NVDA across its 2024 split, a `5y` and an `all`), and time `GET /prices?range=all` (target under 50 ms end to end locally).
