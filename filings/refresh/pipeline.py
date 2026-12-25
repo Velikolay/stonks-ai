@@ -244,6 +244,30 @@ def run_stages(
     return results
 
 
+async def load_inputs(
+    conn: asyncpg.Connection,
+    data: CompanyData,
+    stages: Sequence[Stage],
+    overrides: dict[str, pl.DataFrame],
+) -> None:
+    """Put in ``data`` what ``stages`` read for its company: ``overrides``,
+    the global config rows, with the company's own beside them, and each
+    stored table a stage reads that no stage of them before it produces.
+
+    A reader outside a refresh (``kpi-propose``) loads a stage's inputs as
+    a refresh does, so it reads what that stage would compute.
+    """
+    produced = {stage.output.name for stage in stages}
+    own = await load_overrides(conn, stages, data.company_id)
+    for name, frame in _with_own_overrides(overrides, own).items():
+        data.put(name, frame)
+    for stage in stages:
+        for name in _tables_read(stage):
+            if name not in data and name not in produced:
+                data.put(name, await db.load(conn, TABLES[name], data.company_id))
+        produced.discard(stage.output.name)
+
+
 async def refresh_company(
     pool: asyncpg.Pool,
     company_id: int,
@@ -266,7 +290,6 @@ async def refresh_company(
         shuffle_seed=shuffle_seed,
         views=VIEWS,
     )
-    produced = {stage.output.name for stage in stages}
     async with pool.acquire() as conn, db.company_lock(
         conn,
         company_id,
@@ -276,14 +299,7 @@ async def refresh_company(
     ):
         # The company's own rows are read under its lock, so a load of them
         # that committed before this company's turn is the one it reads.
-        own = await load_overrides(conn, stages, company_id)
-        for name, frame in _with_own_overrides(overrides, own).items():
-            data.put(name, frame)
-        for stage in stages:
-            for name in _tables_read(stage):
-                if name not in data and name not in produced:
-                    data.put(name, await db.load(conn, TABLES[name], company_id))
-            produced.discard(stage.output.name)
+        await load_inputs(conn, data, stages, overrides)
 
         failures: list[RefreshFailure] = []
         results = await asyncio.to_thread(run_stages, data, stages, failures)

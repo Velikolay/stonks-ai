@@ -633,6 +633,25 @@ def test_an_outlook_changed_and_changed_back_in_one_cycle_stays_three_issues():
     assert out.filter(pl.col("is_latest"))["low"].to_list() == [20]
 
 
+def test_a_table_that_repeats_an_outlook_still_prints_it_for_kpi_propose():
+    forecast = {
+        **_flow(1, 10, "Q4'25 Forecast", 30, "Q4 2025", 3),
+        "column_kind": "forecast",
+    }
+    # A day earlier in the cycle, another document gave the same outlook.
+    earlier = {**_guidance(1, "2025-10-20", None, None), "value": Decimal(30)}
+    data = _data([forecast], extracted=[earlier])
+    data.put("kpi_facts_normalized", normalized.run(data))
+    # The table's issue is the earlier one's repeat in kpi_guidance ...
+    assert guidance.run(data)["source_url"].to_list() == [
+        "https://ir.example.com/1.pdf"
+    ]
+    # ... and still the guidance its own document prints.
+    assert guidance.table_forecasts(data) == {
+        "https://sec.gov/q3.htm": frozenset({("free_cash_flow", 2025, 4)})
+    }
+
+
 def test_a_later_document_that_settles_one_of_two_ranges_is_an_issue():
     out = _issues(
         # Two copies of one pre-announcement give two ranges.

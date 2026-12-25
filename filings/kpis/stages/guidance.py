@@ -242,6 +242,30 @@ def _table_issues(data: CompanyData, defs: pl.DataFrame) -> list[dict[str, Any]]
     ]
 
 
+def table_forecasts(
+    data: CompanyData,
+) -> dict[str, frozenset[tuple[str, int, Optional[int]]]]:
+    """Per document URL, the guidance its forecast columns print, as (KPI,
+    fiscal year, quarter or None), undimensioned.
+
+    Read from the cells, before an outlook repeated in one report cycle is
+    one issue (:func:`_one_per_cycle`): ``kpi-propose`` drops the model's
+    copy of a figure the document's own table prints, and a table that
+    repeats an earlier document's outlook still prints it. Read from
+    ``kpi_guidance``, NVIDIA's CFO commentaries lost 249 such figures.
+    """
+    defs = definitions(data)
+    if defs.is_empty():
+        return {}
+    out: dict[str, set[tuple[str, int, Optional[int]]]] = {}
+    for issue in _table_issues(data, defs):
+        if not issue["axis"]:
+            out.setdefault(issue["source_url"], set()).add(
+                (issue["kpi"], issue["fiscal_year"], issue["fiscal_quarter"])
+            )
+    return {url: frozenset(keys) for url, keys in out.items()}
+
+
 def _cycles(calendar: Optional[FiscalCalendar], dates: list[date]) -> dict[date, Any]:
     """Each date's report cycle: the last fiscal quarter that had ended by
     then, as a document of the period's own is told in

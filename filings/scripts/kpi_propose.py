@@ -42,6 +42,7 @@ import asyncpg
 from dotenv import load_dotenv
 
 from filings.core import db
+from filings.core.inputs import CompanyData
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
 from filings.fiscal_periods import PERIODIC_FORMS, FiscalCalendar, calendar_from_db
@@ -60,8 +61,9 @@ from filings.kpis.proposals import (
     candidates,
 )
 from filings.kpis.segments import company_segments
+from filings.kpis.stages import KPIS, guidance
 from filings.kpis.stages.statements import RATE_BASES, REPRINTED
-from filings.refresh import published
+from filings.refresh import pipeline, published
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +86,9 @@ PROSE_TYPES = (
 #: section (:mod:`filings.documents.employees`) states the headcount and
 #: little else a KPI could take.
 TYPE_KPIS = {"employees": frozenset({"employees"})}
+#: The guidance stage, whose reading of the forecast columns says which
+#: guidance a document's own table prints (:func:`table_forecasts`).
+GUIDANCE = next(stage for stage in KPIS.stages if stage.name == "kpi_guidance")
 
 
 def own_specs(specs: list[llm.KpiSpec], document_type: str) -> list[llm.KpiSpec]:
@@ -179,18 +184,17 @@ async def table_values(
 async def table_forecasts(
     conn: asyncpg.Connection, company_id: int
 ) -> dict[str, frozenset[tuple[str, int, Optional[int]]]]:
-    """Per document URL, the guidance its forecast columns print."""
-    rows = await conn.fetch(
-        "SELECT source_url, kpi, fiscal_year, fiscal_quarter FROM derived.kpi_guidance "
-        "WHERE company_id = $1 AND source = 'table' AND axis = ''",
-        company_id,
+    """Per document URL, the guidance its forecast columns print: the
+    guidance stage's own reading of the cells, from the inputs a refresh
+    would give it (:func:`.guidance.table_forecasts`). ``kpi_guidance``
+    keeps one issue of an outlook repeated in a report cycle, so it no
+    longer says every document whose table prints one."""
+    data = CompanyData(company_id, views=published.VIEWS)
+    stages = [GUIDANCE]
+    await pipeline.load_inputs(
+        conn, data, stages, await pipeline.load_overrides(conn, stages)
     )
-    out: dict[str, set] = {}
-    for r in rows:
-        out.setdefault(r["source_url"], set()).add(
-            (r["kpi"], r["fiscal_year"], r["fiscal_quarter"])
-        )
-    return {url: frozenset(keys) for url, keys in out.items()}
+    return guidance.table_forecasts(data)
 
 
 async def series_of(conn: asyncpg.Connection, company_id: int) -> Series:
