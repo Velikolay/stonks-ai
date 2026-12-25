@@ -855,6 +855,111 @@ def ir_source_errors(
     return errors
 
 
+def _listed_ticker_errors(
+    where: str,
+    row: Dict[str, str],
+    companies: AbstractSet[int],
+    owner: Optional[int],
+) -> List[str]:
+    """A price file's row names a pinned company, in its own folder, and
+    one of the tickers ``company-ids.csv`` lists for it."""
+    from filings.company_ids import company_id_by_ticker
+
+    company = (row.get("company_id") or "").strip()
+    if not company.isdigit():
+        return [f"{where}: company_id {company!r} is not a number"]
+    errors = []
+    if companies and int(company) not in companies:
+        errors.append(f"{where}: company_id {company} is not in company-ids.csv")
+    if owner is not None and int(company) != owner:
+        errors.append(f"{where}: company_id {company} in the folder of company {owner}")
+    ticker = (row.get("ticker") or "").strip().upper()
+    if company_id_by_ticker().get(ticker) != int(company):
+        errors.append(
+            f"{where}: ticker {ticker!r} is not one company-ids.csv lists for "
+            f"company {company}"
+        )
+    return errors
+
+
+def price_listing_errors(
+    path: Optional[Path] = None,
+    companies: AbstractSet[int] = frozenset(),
+    scope: Optional[Iterable[int]] = None,
+) -> List[str]:
+    """What is wrong with ``price-listings.csv``, read by ``make
+    prices-ingest``. ``path`` reads one file, else every company's
+    (``scope``'s when given)."""
+    from filings.market.prices.listings import FALSE, LISTINGS_CSV, TRUE
+
+    errors: List[str] = []
+    seen: Set[tuple] = set()
+    for row_num, row in _source_rows(path, LISTINGS_CSV, scope, comments=True):
+        where = str(row_num)
+        errors += _listed_ticker_errors(
+            where, row, companies, getattr(row_num, "owner", None)
+        )
+        priced = (row.get("priced") or "").strip().lower()
+        if priced not in (TRUE, FALSE):
+            errors.append(f"{where}: priced {priced!r} is not true or false")
+        key = ((row.get("company_id") or "").strip(), (row.get("ticker") or "").upper())
+        if key in seen:
+            errors.append(f"{where}: ticker {key[1]} is listed twice")
+        seen.add(key)
+    return errors
+
+
+def _positive(text: str) -> bool:
+    try:
+        return Decimal(text) > 0
+    except InvalidOperation:
+        return False
+
+
+def price_split_errors(
+    path: Optional[Path] = None,
+    companies: AbstractSet[int] = frozenset(),
+    scope: Optional[Iterable[int]] = None,
+) -> List[str]:
+    """What is wrong with ``price-splits.csv``: a split the price provider
+    applies without listing it moves every price before it, so it must be
+    dated, sized and sourced."""
+    from filings.market.prices.listings import SPLITS_CSV
+
+    errors: List[str] = []
+    seen: Set[tuple] = set()
+    for row_num, row in _source_rows(path, SPLITS_CSV, scope, comments=True):
+        where = str(row_num)
+        errors += _listed_ticker_errors(
+            where, row, companies, getattr(row_num, "owner", None)
+        )
+        ex_date = (row.get("ex_date") or "").strip()
+        try:
+            date.fromisoformat(ex_date)
+        except ValueError:
+            errors.append(f"{where}: ex_date {ex_date!r} is not a date (YYYY-MM-DD)")
+        new, old = ((row.get(k) or "").strip() for k in ("new_shares", "old_shares"))
+        if not (_positive(new) and _positive(old)):
+            errors.append(
+                f"{where}: new_shares {new!r} and old_shares {old!r} must be "
+                "positive numbers"
+            )
+        elif Decimal(new) == Decimal(old):
+            errors.append(f"{where}: {new} for {old} changes no share count")
+        for column in ("source_url", "quote"):
+            if not (row.get(column) or "").strip():
+                errors.append(f"{where}: {column} is blank; name the document")
+        key = (
+            (row.get("company_id") or "").strip(),
+            (row.get("ticker") or "").strip().upper(),
+            ex_date,
+        )
+        if key in seen:
+            errors.append(f"{where}: a second split of {key[1]} on {ex_date}")
+        seen.add(key)
+    return errors
+
+
 #: Tables whose CSV carries ``id``: each company takes ids from its own block
 #: (:func:`filings.core.override_files.id_block`).
 _ID_TABLES = ("facts", "kpi_mappings", "kpi_manual_facts", "stock_split_overrides")
@@ -1028,6 +1133,8 @@ def check(
             check_kpis = lookup is not None
     errors = validate(parsed, pinned, lookup, check_kpis)
     errors += ir_source_errors(companies=pinned, scope=companies)
+    errors += price_listing_errors(companies=pinned, scope=companies)
+    errors += price_split_errors(companies=pinned, scope=companies)
     if errors:
         raise SeedError(
             f"{len(errors)} problem(s) in the override CSVs:\n  " + "\n  ".join(errors)

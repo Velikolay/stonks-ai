@@ -1,0 +1,354 @@
+"""Updating listings against an in-memory store and a provider that answers
+from a script: what is fetched, what is written, and what is refused."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+from typing import Dict, List, Optional, Sequence
+
+import pytest
+
+from filings.db.prices import SeriesState, Stored, TickerRow
+from filings.market.prices.ingest import (
+    Listing,
+    resolve_listings,
+    update_listing,
+    update_listings,
+)
+from filings.market.prices.provider import History, UnknownSymbol
+from filings.models.prices import DIVIDEND, OVERRIDE, SPLIT, PriceAction, PriceBar
+
+AAPL = Listing(ticker_id=1, company_id=1, ticker="AAPL", exchange="Nasdaq")
+NVDA = Listing(ticker_id=8, company_id=8, ticker="NVDA", exchange="Nasdaq")
+TODAY = date(2026, 12, 24)
+
+
+def _bar(day: date, close: str, volume: int = 1000) -> PriceBar:
+    price = Decimal(close)
+    return PriceBar(day, price, price, price, price, volume)
+
+
+def _days(start: date, count: int) -> List[date]:
+    days, day = [], start
+    while len(days) < count:
+        if day.weekday() < 5:
+            days.append(day)
+        day += timedelta(days=1)
+    return days
+
+
+class FakeStore:
+    def __init__(self, tickers: Sequence[TickerRow] = ()) -> None:
+        self.rows = list(tickers)
+        self.series_rows: Dict[int, SeriesState] = {}
+        self.bars: Dict[int, Dict[date, PriceBar]] = {}
+        self.stored_actions: Dict[int, List[PriceAction]] = {}
+        self.stores: List[dict] = []
+        self.marks: List[dict] = []
+
+    async def tickers(self) -> list[TickerRow]:
+        return self.rows
+
+    async def series(self, ticker_id: int) -> Optional[SeriesState]:
+        return self.series_rows.get(ticker_id)
+
+    async def closes(self, ticker_id, start, end):
+        return {
+            d: b.close
+            for d, b in self.bars.get(ticker_id, {}).items()
+            if (start is None or d >= start) and d <= end
+        }
+
+    async def actions(self, ticker_id: int) -> list[PriceAction]:
+        return list(self.stored_actions.get(ticker_id, []))
+
+    async def store(self, ticker_id, *, bars, actions, since, **series) -> Stored:
+        self.stores.append(
+            dict(ticker_id=ticker_id, bars=bars, actions=actions, since=since, **series)
+        )
+        stored = self.bars.setdefault(ticker_id, {})
+        inserted = sum(b.day not in stored for b in bars)
+        updated = sum(b.day in stored and stored[b.day] != b for b in bars)
+        stored.update({b.day: b for b in bars})
+        kept = [
+            a
+            for a in self.stored_actions.get(ticker_id, [])
+            if since is not None
+            and not (a.origin == "provider" and a.ex_date >= since)
+            and (a.ex_date, a.kind) not in {(x.ex_date, x.kind) for x in actions}
+        ]
+        self.stored_actions[ticker_id] = sorted(
+            kept + list(actions), key=lambda a: (a.ex_date, a.kind)
+        )
+        self.series_rows[ticker_id] = SeriesState(
+            ticker_id,
+            series["source"],
+            series["symbol"],
+            series["currency"],
+            min(stored) if stored else None,
+            max(stored) if stored else None,
+            series["final_through"],
+            datetime(2026, 12, 24, tzinfo=timezone.utc),
+            datetime(2026, 12, 24, tzinfo=timezone.utc),
+            "ok",
+            None,
+        )
+        return Stored(inserted, updated, len(actions), min(stored), max(stored))
+
+    async def mark(self, ticker_id, *, source, symbol, status, error) -> None:
+        self.marks.append(dict(ticker_id=ticker_id, status=status, error=error))
+
+
+class FakeProvider:
+    name = "fake"
+
+    def __init__(self, answers: Dict[str, object]) -> None:
+        self.answers = answers
+        self.calls: List[tuple] = []
+
+    def symbol_for(self, ticker: str) -> str:
+        return ticker.upper()
+
+    def history(self, symbol, start, end, unlisted=()):
+        self.calls.append((symbol, start, end, tuple(unlisted)))
+        answer = self.answers[symbol]
+        if isinstance(answer, Exception):
+            raise answer
+        assert isinstance(answer, History)
+        bars = tuple(
+            b for b in answer.bars if (start is None or b.day >= start) and b.day <= end
+        )
+        return replace(answer, bars=bars)
+
+
+SPLIT_2020 = PriceAction(
+    date(2020, 8, 31), SPLIT, new_shares=Decimal(4), old_shares=Decimal(1)
+)
+DIVIDEND_2020 = PriceAction(date(2020, 8, 7), DIVIDEND, amount=Decimal("0.82"))
+
+
+def _history(
+    days: Sequence[date],
+    closes: Optional[Sequence[str]] = None,
+    final: Optional[date] = None,
+    actions: Sequence[PriceAction] = (),
+    currency: str = "USD",
+) -> History:
+    closes = closes or [f"{100 + i}.00" for i in range(len(days))]
+    return History(
+        symbol="AAPL",
+        currency=currency,
+        bars=tuple(_bar(d, c) for d, c in zip(days, closes)),
+        actions=tuple(actions),
+        final_through=final if final is not None else days[-1],
+    )
+
+
+async def test_a_listing_never_stored_is_fetched_whole():
+    days = _days(date(2026, 12, 1), 10)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days, actions=[DIVIDEND_2020])})
+
+    outcome = await update_listing(store, provider, AAPL, today=TODAY)
+
+    assert provider.calls == [("AAPL", None, TODAY, ())]
+    assert (outcome.status, outcome.full, outcome.inserted) == ("ok", True, 10)
+    assert store.stores[0]["since"] is None
+    assert store.stores[0]["actions"] == [DIVIDEND_2020]
+    assert (outcome.first, outcome.last) == (days[0], days[-1])
+
+
+async def test_an_update_starts_ten_days_before_the_last_bar_and_writes_only_news():
+    days = _days(date(2026, 12, 1), 16)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days[:12])})
+    await update_listing(store, provider, AAPL, today=TODAY)
+
+    provider.answers["AAPL"] = _history(days)
+    outcome = await update_listing(store, provider, AAPL, today=TODAY)
+
+    start = days[11] - timedelta(days=10)
+    assert provider.calls[-1][1] == start
+    assert store.stores[-1]["since"] == start
+    assert (outcome.full, outcome.inserted, outcome.updated) == (False, 4, 0)
+
+    again = await update_listing(store, provider, AAPL, today=TODAY)
+    assert (again.inserted, again.updated) == (0, 0)
+
+
+async def test_a_bar_after_the_final_day_waits_for_the_next_run():
+    days = _days(date(2026, 12, 1), 5)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days, final=days[3])})
+
+    outcome = await update_listing(store, provider, AAPL, today=TODAY)
+
+    assert [b.day for b in store.stores[0]["bars"]] == days[:4]
+    assert outcome.final_through == days[3]
+
+
+async def test_a_stored_close_that_moves_is_a_conflict_until_forced():
+    days = _days(date(2026, 12, 1), 5)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days)})
+    await update_listing(store, provider, AAPL, today=TODAY)
+
+    moved = ["100.00", "101.00", "102.80", "103.00", "104.00"]  # 102 -> 102.80
+    provider.answers["AAPL"] = _history(days, moved)
+    outcome = await update_listing(store, provider, AAPL, today=TODAY)
+
+    assert outcome.status == "conflict"
+    assert "1 stored closes would move" in outcome.message
+    assert len(store.stores) == 1
+    assert store.marks == [dict(ticker_id=1, status="conflict", error=outcome.message)]
+
+    forced = await update_listing(store, provider, AAPL, force=True, today=TODAY)
+    assert (forced.status, forced.updated) == ("ok", 1)
+    assert store.bars[1][days[2]].close == Decimal("102.80")
+
+
+async def test_a_close_within_the_guard_is_a_correction_and_is_stored():
+    days = _days(date(2026, 12, 1), 3)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days)})
+    await update_listing(store, provider, AAPL, today=TODAY)
+
+    provider.answers["AAPL"] = _history(days, ["100.00", "101.30", "102.00"])
+    outcome = await update_listing(store, provider, AAPL, today=TODAY)
+    assert (outcome.status, outcome.updated) == ("ok", 1)
+
+
+CONSOLIDATION = PriceAction(
+    date(2012, 11, 29),
+    SPLIT,
+    new_shares=Decimal(77),
+    old_shares=Decimal(100),
+    origin=OVERRIDE,
+)
+
+
+async def test_a_new_split_row_fetches_the_history_again_and_moves_its_prices():
+    days = _days(date(2012, 11, 26), 5)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days)})
+    await update_listing(store, provider, AAPL, today=TODAY)
+
+    provider.answers["AAPL"] = _history(
+        days, ["77.00", "78.00", "80.00", "81.00", "82.00"]
+    )
+    outcome = await update_listing(store, provider, AAPL, [CONSOLIDATION], today=TODAY)
+
+    assert outcome.full and outcome.status == "ok"
+    assert provider.calls[-1] == ("AAPL", None, TODAY, (CONSOLIDATION,))
+    assert store.stored_actions[1] == [CONSOLIDATION]
+    assert "price-splits.csv changed" in outcome.warnings[0]
+
+    # The next run finds the row stored and fetches the recent days only.
+    again = await update_listing(store, provider, AAPL, [CONSOLIDATION], today=TODAY)
+    assert not again.full
+    assert store.stored_actions[1] == [CONSOLIDATION]
+
+
+async def test_a_split_row_the_provider_lists_itself_is_dropped_with_a_warning():
+    days = _days(date(2020, 8, 27), 4)
+    listed = replace(CONSOLIDATION, ex_date=date(2020, 8, 31), origin="provider")
+    row = replace(CONSOLIDATION, ex_date=date(2020, 8, 31))
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days, actions=[listed])})
+
+    outcome = await update_listing(store, provider, AAPL, [row], today=TODAY)
+
+    assert store.stored_actions[1] == [listed]
+    assert any("delete the row" in w for w in outcome.warnings)
+    again = await update_listing(store, provider, AAPL, [row], today=TODAY)
+    assert not again.full
+
+
+async def test_another_provider_or_symbol_fetches_the_history_again():
+    days = _days(date(2026, 12, 1), 3)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": _history(days)})
+    await update_listing(store, provider, AAPL, today=TODAY)
+
+    provider.name = "other"
+    outcome = await update_listing(store, provider, AAPL, today=TODAY)
+    assert outcome.full and provider.calls[-1][1] is None
+
+
+async def test_bars_with_the_low_above_the_close_are_left_out():
+    days = _days(date(2026, 12, 1), 2)
+    broken = PriceBar(
+        days[1], Decimal(10), Decimal(11), Decimal("10.5"), Decimal(10), 1
+    )
+    history = replace(_history(days), bars=(_bar(days[0], "10"), broken))
+    store = FakeStore()
+    outcome = await update_listing(
+        store, FakeProvider({"AAPL": history}), AAPL, today=TODAY
+    )
+    assert [b.day for b in store.stores[0]["bars"]] == days[:1]
+    assert "1 bars left out" in outcome.warnings[0]
+
+
+async def test_closes_off_the_cent_suggest_a_missing_split():
+    days = _days(date(2026, 12, 1), 3)
+    history = _history(days, ["76.948052", "77.00", "77.005"])
+    store = FakeStore()
+    outcome = await update_listing(
+        store, FakeProvider({"AAPL": history}), AAPL, today=TODAY
+    )
+    assert any(w.startswith("1 closes off the cent") for w in outcome.warnings)
+
+
+async def test_a_failing_listing_is_marked_and_the_others_are_stored():
+    days = _days(date(2026, 12, 1), 3)
+    store = FakeStore()
+    provider = FakeProvider({"AAPL": UnknownSymbol("AAPL"), "NVDA": _history(days)})
+
+    outcomes = await update_listings(
+        store, provider, [AAPL, NVDA], today=TODAY, unlisted={}
+    )
+
+    assert [o.status for o in outcomes] == ["failed", "ok"]
+    assert outcomes[0].message.startswith("UnknownSymbol")
+    assert store.marks[0]["ticker_id"] == 1 and store.marks[0]["status"] == "failed"
+    assert set(store.bars) == {8}
+
+
+async def test_listings_are_the_priced_tickers_core_tickers_holds():
+    store = FakeStore(
+        [
+            TickerRow(1, 1, "AAPL", "Nasdaq"),
+            TickerRow(3, 2, "GOOGL", "Nasdaq"),
+            TickerRow(4, 2, "GOOG", "Nasdaq"),
+        ]
+    )
+    priced = {1: ["AAPL"], 2: ["GOOGL"], 3: ["AMZN"]}
+
+    listings, problems = await resolve_listings(store, priced=priced)
+    assert [x.ticker for x in listings] == ["AAPL", "GOOGL"]
+    assert problems == []
+
+    listings, problems = await resolve_listings(
+        store, tickers=["googl", "GOOG", "AMZN"], priced=priced
+    )
+    assert [x.ticker_id for x in listings] == [3]
+    assert problems == [
+        "GOOG is not priced: price-listings.csv can add it",
+        "AMZN is priced but not in core.tickers",
+    ]
+
+    listings, _ = await resolve_listings(store, companies=[2], priced=priced)
+    assert [x.ticker for x in listings] == ["GOOGL"]
+
+
+@pytest.mark.parametrize("currency", ["EUR", None])
+async def test_the_cent_check_is_for_dollars_only(currency):
+    days = _days(date(2026, 12, 1), 1)
+    history = _history(days, ["1.0001"], currency=currency)  # type: ignore[arg-type]
+    store = FakeStore()
+    outcome = await update_listing(
+        store, FakeProvider({"AAPL": history}), AAPL, today=TODAY
+    )
+    assert outcome.warnings == []

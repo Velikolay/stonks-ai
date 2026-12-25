@@ -1,6 +1,7 @@
 .PHONY: help install format lint test clean db-init db-reset db-status \
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
-	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables
+	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
+	prices-ingest
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -61,6 +62,9 @@ help:
 	@echo "  kpi-grid          - A company's KPI coverage, one character per series and fiscal year (COMPANY_ID=, KPIS=, SINCE=)"
 	@echo "  doc-tables        - Print one document's parsed tables (DOC=url-or-path)"
 	@echo "  psql            - Open an interactive psql shell"
+	@echo ""
+	@echo "Market data commands (see docs/market-data.md):"
+	@echo "  prices-ingest     - Store daily price bars of every priced listing (TICKERS=, COMPANY_IDS=, FULL=1 whole histories, FORCE=1 take the provider's bars over a conflict)"
 	@echo ""
 	@echo "Docker commands:"
 	@echo "  docker-up          - Start services"
@@ -166,6 +170,14 @@ ingest:
 		$(if $(TICKERS),--tickers $(TICKERS)) \
 		$(if $(TICKERS_FILE),--tickers-file $(TICKERS_FILE)) \
 		--forms $(FORMS) --limit $(LIMIT)
+
+prices-ingest:
+	@echo "📈 Ingesting daily prices..."
+	python -m filings.scripts.prices \
+		$(if $(TICKERS),--tickers $(TICKERS)) \
+		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
+		$(if $(FULL),--full) \
+		$(if $(FORCE),--force)
 
 refresh:
 	@echo "🔄 Refreshing financials..."

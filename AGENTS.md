@@ -92,7 +92,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | Schema | Tables | Rule |
 | --- | --- | --- |
 | `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends ([filings/market/](filings/market/)); `exchange_rates` converts by them |
-| `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts` | Facts as read from the sources, never edited: XBRL, and the figures the model read from prose |
+| `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, and each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
 | `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables | Rebuilt by `make refresh`; never hand-edited |
@@ -116,7 +116,7 @@ between them:
 | --- | --- | --- |
 | core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, `core` (the table registry, database helpers, `CompanyData`, row ids, the fiscal calendar from `filings` rows) | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
-| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends) | core, storage, sources; no cycle among source packages |
+| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends, and the daily prices of `market/prices`) | core, storage, sources; no cycle among source packages |
 | pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`) | core, sources, their own modules, and another pipeline only through its published module |
 | composition | the package roots `filings` and `refresh`, `refresh/pipeline`, the CLI (`refresh/__main__`), `refresh/parity`, `scripts`, `api`, `app` | anything; the `kpi_*` scripts reach the statements only through `refresh/published` |
 
@@ -1303,9 +1303,13 @@ them): `concept-normalization-overrides.csv` (`concept`),
 `dimension-breakdown-overrides.csv` (`breakdowns`),
 `financial-rewrites.csv` (`rewrites`), `kpi-definitions.csv`,
 `kpi-mappings.csv`, `kpi-manual-facts.csv` and `stock-split-overrides.csv`.
-Two more are read where they are used and checked by the same loader:
-`company-ids.csv` (migration 0002 and ingest) and `ir-sources.csv`
-(`make documents-ingest SOURCES=ir`). This section covers the first five;
+Four more are read where they are used and checked by the same loader:
+`company-ids.csv` (migration 0002 and ingest), `ir-sources.csv`
+(`make documents-ingest SOURCES=ir`), and `price-listings.csv` and
+`price-splits.csv` (`make prices-ingest`: a listing priced beside or
+instead of the company's first ticker, and a split the price provider
+applies without listing it, with its source; see
+[docs/market-data.md](docs/market-data.md)). This section covers the first five;
 the KPI files are in [fix-kpis](.claude/skills/fix-kpis/SKILL.md) and the
 split overrides under Stock splits above. `make overrides-load` replaces the
 table contents with the CSVs, so deleting a line removes the override.

@@ -15,6 +15,8 @@ import requests
 
 from filings.exchange_rates import LOOKBACK_DAYS
 
+from .http import session as new_session
+
 logger = logging.getLogger(__name__)
 
 #: One stored rate: currency, the rate's own date, units per one US dollar.
@@ -23,14 +25,6 @@ RateRow = Tuple[str, date, Decimal]
 
 class _UnsupportedCurrency(Exception):
     """Frankfurter does not publish this currency."""
-
-
-def _session() -> requests.Session:
-    """Return an HTTP session that identifies this load."""
-    session = requests.Session()
-    session.headers["User-Agent"] = "Mozilla/5.0"
-    session.headers["Cache-Control"] = "no-cache"
-    return session
 
 
 def _frankfurter_date(
@@ -128,7 +122,7 @@ def download_rates(
     dates = sorted({day for day in period_ends if day <= date.today()})
     if not dates:
         return []
-    http = session or _session()
+    http = session or new_session()
     rows: List[RateRow] = []
     use_close = False
     for day in dates:

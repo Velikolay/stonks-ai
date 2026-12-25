@@ -15,6 +15,7 @@ from .financial_fact import (
     FinancialFactCreate,
     PeriodType,
 )
+from .prices import PriceAction, PriceBar
 from .quarterly_financials import QuarterlyFinancial, QuarterlyFinancialsFilter
 from .ticker import Ticker, TickerCreate, TickerUpdate
 from .yearly_financials import YearlyFinancial, YearlyFinancialsFilter
@@ -42,6 +43,8 @@ __all__ = [
     "FinancialFactCreate",
     "FinancialFact",
     "PeriodType",
+    "PriceAction",
+    "PriceBar",
     "QuarterlyFinancial",
     "QuarterlyFinancialsFilter",
     "YearlyFinancial",
