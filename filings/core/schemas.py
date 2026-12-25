@@ -771,6 +771,29 @@ PRICE_ADJUSTMENTS = _table(
     total_factor=FLOAT,
 )
 
+#: A listing's prices per closed fiscal quarter (1-4) and year (0): the
+#: close as traded on the period's last trading day, and the average close,
+#: high, low and volume on that day's share count; the factors put them on
+#: today's.
+PERIOD_PRICES = _table(
+    "period_prices",
+    company_id=INT,
+    ticker_id=INT,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    period_start=DATE,
+    period_end=DATE,
+    close_date=DATE,
+    close=DECIMAL,
+    average_close=FLOAT,
+    high=FLOAT,
+    low=FLOAT,
+    volume=BIGINT,
+    trading_days=INT,
+    split_factor=FLOAT,
+    total_factor=FLOAT,
+)
+
 #: Override tables, loaded once per run and shared by every company.
 OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_FACTS_OVERRIDES,
@@ -804,6 +827,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     DOCUMENT_SPLITS,
     STOCK_SPLITS,
     PRICE_ADJUSTMENTS,
+    PERIOD_PRICES,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -847,6 +871,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     ),
     "stock_splits": ("company_id", "effective_date", "new_shares", "old_shares"),
     "price_adjustments": ("ticker_id", "ex_date"),
+    "period_prices": ("ticker_id", "fiscal_year", "fiscal_quarter"),
 }
 
 TABLES: dict[str, Table] = {

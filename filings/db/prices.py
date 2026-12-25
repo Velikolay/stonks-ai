@@ -12,6 +12,10 @@ factor from the listing's adjustments, found by binary search over their
 ex-dates, and the bars are rolled up by week, month, quarter or year. So a
 bar is on the chart once its transaction commits, and nothing is stored
 per interval.
+
+The fiscal link reads ``derived.period_prices``, and the events a price
+chart marks: the listing's splits and dividends, the company's periodic
+filings, and the EDGAR documents its earnings releases are dated by.
 """
 
 from __future__ import annotations
@@ -25,6 +29,7 @@ from typing import Any, Dict, Optional, Sequence
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from ..fiscal_periods import PERIODIC_FORMS, FiscalCalendar, calendar_from_db
 from ..models.prices import PROVIDER, PriceAction, PriceBar
 from ..pg_schemas import qualified
 
@@ -32,7 +37,10 @@ SERIES = qualified("price_series")
 BARS = qualified("price_bars")
 ACTIONS = qualified("price_actions")
 ADJUSTMENTS = qualified("price_adjustments")
+PERIOD_PRICES = qualified("period_prices")
 TICKERS = qualified("tickers")
+FILINGS = qualified("filings")
+DOCUMENTS = qualified("source_documents")
 
 #: The bases a price is served on: as traded, on today's share count, and
 #: with every dividend since reinvested too.
@@ -158,6 +166,38 @@ class LatestClose:
     close: float
     previous_day: Optional[date]
     previous_close: Optional[float]
+
+
+@dataclass(frozen=True)
+class PeriodPrice:
+    """A ``derived.period_prices`` row: a fiscal quarter, or a year
+    (``fiscal_quarter`` 0)."""
+
+    fiscal_year: int
+    fiscal_quarter: int
+    period_start: date
+    period_end: date
+    close_date: date
+    close: Decimal
+    average_close: float
+    high: float
+    low: float
+    volume: int
+    trading_days: int
+    split_factor: float
+    total_factor: float
+
+
+@dataclass(frozen=True)
+class FilingEvent:
+    """A periodic report the company filed, as ``core.filings`` holds it."""
+
+    form_type: str
+    filing_date: date
+    fiscal_period_end: date
+    fiscal_year: int
+    fiscal_quarter: Optional[int]
+    url: Optional[str]
 
 
 def _factor_column(basis: str) -> Optional[str]:
@@ -498,3 +538,49 @@ class PriceOperationsAsync:
             ids=ids,
         )
         return {r[0]: LatestClose(*r) for r in rows}
+
+    # --- The fiscal link ---------------------------------------------------
+
+    async def periods(self, ticker_id: int, yearly: bool) -> list[PeriodPrice]:
+        """The listing's prices per closed fiscal quarter, or per year."""
+        rows = await self._all(
+            "SELECT fiscal_year, fiscal_quarter, period_start, period_end, "
+            "close_date, close, average_close, high, low, volume, trading_days, "
+            f"split_factor, total_factor FROM {PERIOD_PRICES} "
+            "WHERE ticker_id = :ticker_id AND (fiscal_quarter = 0) = :yearly "
+            "ORDER BY fiscal_year, fiscal_quarter",
+            ticker_id=ticker_id,
+            yearly=yearly,
+        )
+        return [PeriodPrice(*r) for r in rows]
+
+    async def calendar(self, company_id: int) -> Optional[FiscalCalendar]:
+        """The company's fiscal calendar, from its periodic reports."""
+        async with self.engine.connect() as conn:
+            pg: Any = (await conn.get_raw_connection()).driver_connection
+            return await calendar_from_db(pg, company_id)
+
+    async def filings(self, company_id: int) -> list[FilingEvent]:
+        """The company's periodic reports, a shell's left out, by date."""
+        rows = await self._all(
+            "SELECT form_type, filing_date, fiscal_period_end, fiscal_year, "
+            f"fiscal_quarter, public_url FROM {FILINGS} "
+            "WHERE company_id = :company_id AND NOT is_shell "
+            "AND form_type = ANY(:forms) ORDER BY filing_date, id",
+            company_id=company_id,
+            forms=list(PERIODIC_FORMS),
+        )
+        return [FilingEvent(*r) for r in rows]
+
+    async def release_documents(self, company_id: int) -> dict[date, str]:
+        """The URL of the company's first EDGAR 8-K or 6-K document of each
+        day, a release or letter before its exhibits: what its earnings
+        releases are dated by."""
+        rows = await self._all(
+            "SELECT DISTINCT ON (published_date) published_date, url "
+            f"FROM {DOCUMENTS} WHERE company_id = :company_id AND source = 'edgar' "
+            "AND (form_type LIKE '8-K%' OR form_type LIKE '6-K%') "
+            "ORDER BY published_date, document_type NOT IN ('release', 'letter'), id",
+            company_id=company_id,
+        )
+        return {r.published_date: r.url for r in rows}

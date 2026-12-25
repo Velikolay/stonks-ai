@@ -36,7 +36,8 @@ flowchart TD
     prose["kpi_prose_facts + review decisions"] --> kpi
     docs --> splits["splits group: document_splits, stock_splits"]
     fs --> splits
-    pricesraw["raw price_bars + price_actions (make prices-ingest)"] --> prices["prices group: price_adjustments"]
+    pricesraw["raw price_bars + price_actions (make prices-ingest)"] --> prices["prices group: price_adjustments, period_prices"]
+    raw --> prices
     csv["migrations/data/global + companies/&lt;ticker&gt;/*.csv"] --> overrides[config tables]
     overrides --> p1
     overrides --> p2
@@ -96,7 +97,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, and each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
-| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments` | Rebuilt by `make refresh`; never hand-edited |
+| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices` | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
 `public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
@@ -487,8 +488,12 @@ charts read. Last runs the `prices` group
 ([market/prices/stages.py](filings/market/prices/stages.py)):
 `price_adjustments`, each priced listing's split and total-return factors
 per ex-date, from the bars and actions `make prices-ingest` stores, which
-the price charts multiply a bar by ([docs/market-data.md](docs/market-data.md));
-`make prices-ingest` runs it for the companies whose prices it changed. A
+the price charts multiply a bar by ([docs/market-data.md](docs/market-data.md)),
+then `period_prices`, each listing's close, average, high, low and volume
+per closed fiscal quarter and year of the company's calendar (the period
+ends the KPI tables use), which `GET /prices/periods` serves and
+`GET /prices/events` places splits, dividends, releases and filings by;
+`make prices-ingest` runs the group for the companies whose prices it changed. A
 failing KPI, split or price stage leaves its group's tables as they were
 and never blocks the statements. `STAGES=kpi`, `STAGES=splits` or
 `STAGES=prices` runs a group.
@@ -1722,12 +1727,14 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `17_kpis.sql` | KPI quarters with no release, documents not extracted, unmapped row labels, mapped rows never placed in a period, gaps in quarterly, half-yearly and yearly KPI series, prints that disagree, slots filled from a later document that restated the period by 5% or more, anchors that do not tie to XBRL, flows whose quarters miss the year, one quarter off its neighbours, facts awaiting review, guidance with no result |
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
+| `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
 [fix-statements](.claude/skills/fix-statements/references/reading-diagnostics.md),
 `13`-`16` in [fix-segments](.claude/skills/fix-segments/references/reading-diagnostics.md),
-`17` and `19` in [fix-kpis](.claude/skills/fix-kpis/SKILL.md).
+`17` and `19` in [fix-kpis](.claude/skills/fix-kpis/SKILL.md), `20` in
+[docs/market-data.md](docs/market-data.md) (Diagnostics and monitoring).
 
 ## Balance Sheet structure
 

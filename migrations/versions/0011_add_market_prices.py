@@ -1,4 +1,4 @@
-"""Add daily market prices: bars as traded, actions, adjustment factors.
+"""Add daily market prices: bars as traded, actions, factors, fiscal periods.
 
 Raw, written by ``make prices-ingest`` only (filings/market/prices/):
 ``price_series``, one row per priced listing of ``core.tickers`` with its
@@ -10,7 +10,8 @@ downloaded (docs/market-data.md).
 
 Derived, rebuilt by the refresh's ``prices`` group: ``price_adjustments``,
 the factors per ex-date that put a bar on today's share count, with or
-without the dividends since reinvested.
+without the dividends since reinvested; ``period_prices``, each listing's
+prices per closed fiscal quarter and year.
 
 Revision ID: 0011
 Revises: 0010
@@ -141,8 +142,43 @@ def upgrade() -> None:
         schema="derived",
     )
 
+    # fiscal_quarter 0 is the year. close is as traded on close_date, the
+    # period's last trading day; average_close, high, low and volume cover
+    # the period on close_date's share count, and the factors are
+    # close_date's.
+    op.create_table(
+        "period_prices",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        sa.Column("fiscal_year", sa.Integer(), nullable=False),
+        sa.Column("fiscal_quarter", sa.Integer(), nullable=False),
+        sa.Column("period_start", sa.Date(), nullable=False),
+        sa.Column("period_end", sa.Date(), nullable=False),
+        sa.Column("close_date", sa.Date(), nullable=False),
+        sa.Column("close", PRICE, nullable=False),
+        sa.Column("average_close", sa.Float(), nullable=False),
+        sa.Column("high", sa.Float(), nullable=False),
+        sa.Column("low", sa.Float(), nullable=False),
+        sa.Column("volume", sa.BigInteger(), nullable=False),
+        sa.Column("trading_days", sa.Integer(), nullable=False),
+        sa.Column("split_factor", sa.Float(), nullable=False),
+        sa.Column("total_factor", sa.Float(), nullable=False),
+        sa.PrimaryKeyConstraint("ticker_id", "fiscal_year", "fiscal_quarter"),
+        sa.CheckConstraint(
+            "fiscal_quarter BETWEEN 0 AND 4", name="ck_period_prices_quarter"
+        ),
+        schema="derived",
+    )
+    op.create_index(
+        "ix_period_prices_company_id",
+        "period_prices",
+        ["company_id"],
+        schema="derived",
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("period_prices", schema="derived")
     op.drop_table("price_adjustments", schema="derived")
     for table in ("price_actions", "price_bars", "price_series"):
         op.drop_table(table, schema="raw")

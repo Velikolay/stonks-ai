@@ -1,11 +1,13 @@
 """Price endpoints: the window and interval a request resolves to, the
-listing it is served from, the response's layout, its cache headers, and
-the latest closes of several tickers."""
+listing it is served from, the response's layout, its cache headers, the
+latest closes of several tickers, and the fiscal link: prices per fiscal
+period and the events a chart marks."""
 
 from __future__ import annotations
 
 from dataclasses import replace
 from datetime import date, datetime, timezone
+from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -14,7 +16,15 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import prices
-from filings.db.prices import LatestClose, PricedListing, SampledBar
+from filings.db.prices import (
+    FilingEvent,
+    LatestClose,
+    PeriodPrice,
+    PricedListing,
+    SampledBar,
+)
+from filings.fiscal_periods import FilingPeriod, FiscalCalendar
+from filings.models.prices import DIVIDEND, SPLIT, PriceAction
 
 AAPL = PricedListing(
     requested="AAPL",
@@ -40,7 +50,17 @@ BARS = [
 ]
 
 
-def _client(listings=None, bars=BARS, previous=123.456789012, latest=None):
+def _client(
+    listings=None,
+    bars=BARS,
+    previous=123.456789012,
+    latest=None,
+    periods=(),
+    calendar=None,
+    filings=(),
+    releases=None,
+    actions=(),
+):
     known = {"AAPL": AAPL, "MSFT": MSFT, "GOOGM": GOOGL}
     if listings is not None:
         known = listings
@@ -58,6 +78,11 @@ def _client(listings=None, bars=BARS, previous=123.456789012, latest=None):
             bars=AsyncMock(return_value=bars),
             previous_close=AsyncMock(return_value=previous),
             latest=AsyncMock(return_value=latest or {}),
+            periods=AsyncMock(return_value=list(periods)),
+            calendar=AsyncMock(return_value=calendar),
+            filings=AsyncMock(return_value=list(filings)),
+            release_documents=AsyncMock(return_value=releases or {}),
+            actions=AsyncMock(return_value=list(actions)),
         )
     )
     prices.set_filings_db(db)
@@ -330,3 +355,254 @@ def test_latest_refuses_no_tickers_and_too_many():
 
     response = client.get("/prices/latest", params={"tickers": "XYZ"})
     assert (response.status_code, response.json()) == (200, [])
+
+
+# --- /prices/periods ----------------------------------------------------------
+
+#: Apple's fourth quarter of fiscal 2020 holds its 4-for-1 split, so its
+#: factors are 1; the third is on the count before it.
+Q3 = PeriodPrice(
+    2020,
+    3,
+    date(2020, 3, 29),
+    date(2020, 6, 27),
+    date(2020, 6, 26),
+    Decimal("353.630000"),
+    306.5,
+    372.38,
+    236.9,
+    2_352_180_000,
+    63,
+    0.25,
+    0.24,
+)
+Q4 = PeriodPrice(
+    2020,
+    4,
+    date(2020, 6, 28),
+    date(2020, 9, 26),
+    date(2020, 9, 25),
+    Decimal("112.280000"),
+    108.25663,
+    137.98,
+    87.82,
+    10_866_728_800,
+    63,
+    1.0,
+    0.99,
+)
+FY2020 = replace(Q4, fiscal_quarter=0, period_start=date(2019, 9, 29))
+
+
+def test_periods_are_quarters_on_todays_share_count_by_default():
+    client, db = _client(periods=[Q3, Q4])
+    response = client.get("/prices/periods", params={"ticker": "aapl"})
+    assert response.status_code == 200
+    db.prices.periods.assert_awaited_once_with(11, False)
+    body = response.json()
+    assert {
+        k: body[k] for k in ("ticker", "company_id", "granularity", "adjustment")
+    } == {
+        "ticker": "AAPL",
+        "company_id": 1,
+        "granularity": "quarterly",
+        "adjustment": "split",
+    }
+    q3, q4 = body["periods"]
+    assert q3 == {
+        "fiscal_year": 2020,
+        "fiscal_quarter": 3,
+        "period_start": "2020-03-29",
+        "period_end": "2020-06-27",
+        "close_date": "2020-06-26",
+        "close": 88.4075,
+        "average_close": 76.625,
+        "high": 93.095,
+        "low": 59.225,
+        "volume": 9_408_720_000,
+        "trading_days": 63,
+    }
+    assert (q4["close"], q4["volume"]) == (112.28, 10_866_728_800)
+    assert response.headers["Cache-Control"] == "max-age=60"
+
+
+def test_periods_as_traded_and_with_dividends_reinvested():
+    client, _ = _client(periods=[Q3])
+    (traded,) = client.get(
+        "/prices/periods", params={"ticker": "AAPL", "adjustment": "none"}
+    ).json()["periods"]
+    assert (traded["close"], traded["high"], traded["volume"]) == (
+        353.63,
+        372.38,
+        2_352_180_000,
+    )
+    (total,) = client.get(
+        "/prices/periods", params={"ticker": "AAPL", "adjustment": "total"}
+    ).json()["periods"]
+    # Prices take the total factor, volume the split factor alone.
+    assert (total["close"], total["volume"]) == (84.8712, 9_408_720_000)
+
+
+def test_yearly_periods_have_no_quarter():
+    client, db = _client(periods=[FY2020])
+    body = client.get(
+        "/prices/periods", params={"ticker": "AAPL", "granularity": "yearly"}
+    ).json()
+    db.prices.periods.assert_awaited_once_with(11, True)
+    (year,) = body["periods"]
+    assert (year["fiscal_year"], year["fiscal_quarter"]) == (2020, None)
+    assert year["period_start"] == "2019-09-29"
+
+
+def test_periods_refuse_an_unknown_ticker_or_granularity():
+    client, _ = _client(periods=[Q3])
+    assert client.get("/prices/periods", params={"ticker": "XYZ"}).status_code == 404
+    bad = client.get(
+        "/prices/periods", params={"ticker": "AAPL", "granularity": "monthly"}
+    )
+    assert bad.status_code == 422
+
+
+def test_a_periods_etag_follows_what_it_serves():
+    client, _ = _client(periods=[Q3, Q4])
+    first = client.get("/prices/periods", params={"ticker": "AAPL"})
+    etag = first.headers["ETag"]
+    again = client.get(
+        "/prices/periods", params={"ticker": "AAPL"}, headers={"If-None-Match": etag}
+    )
+    assert again.status_code == 304 and again.headers["ETag"] == etag
+    other = client.get(
+        "/prices/periods", params={"ticker": "AAPL", "adjustment": "none"}
+    )
+    assert other.headers["ETag"] != etag
+
+    moved, _ = _client(periods=[Q3, replace(Q4, close=Decimal("112.29"))])
+    assert (
+        moved.get("/prices/periods", params={"ticker": "AAPL"}).headers["ETag"] != etag
+    )
+
+
+# --- /prices/events -----------------------------------------------------------
+
+CALENDAR = FiscalCalendar.of(
+    [
+        FilingPeriod(1, "10-K", date(2019, 9, 28), 2019, 4),
+        FilingPeriod(2, "10-Q", date(2019, 12, 28), 2020, 1),
+        FilingPeriod(3, "10-Q", date(2020, 3, 28), 2020, 2),
+        FilingPeriod(4, "10-Q", date(2020, 6, 27), 2020, 3),
+        FilingPeriod(5, "10-K", date(2020, 9, 26), 2020, 4),
+    ]
+)
+FILED = [
+    FilingEvent("10-Q", date(2020, 7, 31), date(2020, 6, 27), 2020, 3, "https://q3"),
+    FilingEvent("10-K", date(2020, 10, 30), date(2020, 9, 26), 2020, 4, "https://k"),
+]
+RELEASES = {
+    date(2020, 7, 30): "https://q3-release",
+    date(2020, 10, 29): "https://q4-release",
+}
+ACTIONS = [
+    PriceAction(date(2020, 8, 7), DIVIDEND, amount=Decimal("0.820000")),
+    PriceAction(date(2020, 8, 31), SPLIT, Decimal("4"), Decimal("1")),
+    PriceAction(date(2020, 10, 29), DIVIDEND, amount=Decimal("0.205000")),
+]
+
+
+def _events(**params):
+    client, db = _client(
+        calendar=CALENDAR, filings=FILED, releases=RELEASES, actions=ACTIONS
+    )
+    response = client.get("/prices/events", params={"ticker": "AAPL", **params})
+    return response, db
+
+
+def test_events_are_every_kind_by_date_each_in_its_fiscal_quarter():
+    response, db = _events()
+    assert response.status_code == 200
+    events = response.json()["events"]
+    assert [(e["date"], e["kind"], e["label"]) for e in events] == [
+        ("2020-07-30", "earnings", "Q3 FY2020 results"),
+        ("2020-07-31", "filing", "10-Q Q3 FY2020"),
+        ("2020-08-07", "dividend", "Dividend 0.82 USD"),
+        ("2020-08-31", "split", "4-for-1 split"),
+        # One day's events come earnings, filing, split, dividend.
+        ("2020-10-29", "earnings", "Q4 FY2020 results"),
+        ("2020-10-29", "dividend", "Dividend 0.205 USD"),
+        ("2020-10-30", "filing", "10-K FY2020"),
+    ]
+    by_label = {e["label"]: e for e in events}
+    assert by_label["4-for-1 split"]["fiscal_quarter"] == 4
+    assert (
+        by_label["4-for-1 split"]["new_shares"],
+        by_label["4-for-1 split"]["old_shares"],
+    ) == (4.0, 1.0)
+    assert by_label["Dividend 0.82 USD"]["amount"] == 0.82
+    # A dividend after the year end is in the next year's first quarter.
+    assert (
+        by_label["Dividend 0.205 USD"]["fiscal_year"],
+        by_label["Dividend 0.205 USD"]["fiscal_quarter"],
+    ) == (2021, 1)
+    assert by_label["Q4 FY2020 results"]["url"] == "https://q4-release"
+    annual = by_label["10-K FY2020"]
+    assert (annual["fiscal_year"], annual["fiscal_quarter"], annual["form_type"]) == (
+        2020,
+        None,
+        "10-K",
+    )
+    db.prices.calendar.assert_awaited_once_with(1)
+    db.prices.actions.assert_awaited_once_with(11)
+
+
+def test_events_keep_to_the_window_and_the_kinds_asked():
+    response, _ = _events(start="2020-08-01", end="2020-10-29")
+    body = response.json()
+    assert (body["start"], body["end"]) == ("2020-08-01", "2020-10-29")
+    assert [e["date"] for e in body["events"]] == [
+        "2020-08-07",
+        "2020-08-31",
+        "2020-10-29",
+        "2020-10-29",
+    ]
+
+    response, db = _events(kinds="split, Dividend")
+    assert {e["kind"] for e in response.json()["events"]} == {"split", "dividend"}
+    db.prices.filings.assert_not_awaited()
+    db.prices.release_documents.assert_not_awaited()
+
+
+def test_events_with_no_calendar_have_no_fiscal_period_and_no_releases():
+    client, _ = _client(releases=RELEASES, actions=ACTIONS[1:2])
+    (split,) = client.get("/prices/events", params={"ticker": "AAPL"}).json()["events"]
+    assert (split["kind"], split["fiscal_year"], split["fiscal_quarter"]) == (
+        "split",
+        None,
+        None,
+    )
+
+
+@pytest.mark.parametrize(
+    "params, status",
+    [
+        ({"ticker": "XYZ"}, 404),
+        ({"ticker": "AAPL", "kinds": "split,news"}, 422),
+        ({"ticker": "AAPL", "kinds": ","}, 422),
+        ({"ticker": "AAPL", "start": "2020-09-01", "end": "2020-08-01"}, 422),
+    ],
+)
+def test_events_refuse_what_they_cannot_answer(params, status):
+    client, _ = _client(calendar=CALENDAR)
+    assert client.get("/prices/events", params=params).status_code == status
+
+
+def test_an_events_etag_follows_what_it_serves():
+    first, _ = _events()
+    etag = first.headers["ETag"]
+    client, _ = _client(
+        calendar=CALENDAR, filings=FILED, releases=RELEASES, actions=ACTIONS
+    )
+    again = client.get(
+        "/prices/events", params={"ticker": "AAPL"}, headers={"If-None-Match": etag}
+    )
+    assert again.status_code == 304
+    fewer, _ = _events(kinds="split")
+    assert fewer.headers["ETag"] != etag

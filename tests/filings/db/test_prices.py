@@ -1,6 +1,7 @@
 """The price store against the migrated test database: bars upserted only
 where they changed, actions replaced by window, failures recorded without
-touching stored bars, and the charts' reads on each basis."""
+touching stored bars, the charts' reads on each basis, and the fiscal
+link's reads: prices per period, the calendar, filings and releases."""
 
 from __future__ import annotations
 
@@ -19,7 +20,7 @@ def ticker(test_engine) -> int:
     with test_engine.begin() as conn:
         conn.execute(text("TRUNCATE core.companies RESTART IDENTITY CASCADE"))
         # Derived rows carry no foreign key, so the cascade leaves them.
-        conn.execute(text("TRUNCATE derived.price_adjustments"))
+        conn.execute(text("TRUNCATE derived.price_adjustments, derived.period_prices"))
         company = conn.execute(
             text("INSERT INTO core.companies (name) VALUES ('Apple Inc.') RETURNING id")
         ).scalar_one()
@@ -390,3 +391,155 @@ async def test_a_listings_version_follows_its_bars_and_factors(db, ticker, test_
     changed = await version()
     await _store(db, ticker, bars=BARS + [SEPTEMBER])
     assert await version() != changed
+
+
+# --- The fiscal link's reads -------------------------------------------------
+
+
+def _company(test_engine, ticker: int) -> int:
+    with test_engine.begin() as conn:
+        return conn.execute(
+            text("SELECT company_id FROM core.tickers WHERE id = :id"), {"id": ticker}
+        ).scalar_one()
+
+
+def _file(test_engine, company: int, *filings: tuple) -> None:
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO core.filing_entities (id, registry, number, status, "
+                "company_id) VALUES (1, 'SEC', '320193', 'active', :c)"
+            ),
+            {"c": company},
+        )
+        for i, (form, filed, end, year, quarter, shell) in enumerate(filings, 1):
+            conn.execute(
+                text(
+                    "INSERT INTO core.filings (id, company_id, filing_entity_id, "
+                    "registry, number, form_type, filing_date, fiscal_period_end, "
+                    "fiscal_year, fiscal_quarter, public_url, is_shell) VALUES "
+                    "(:id, :c, 1, 'SEC', :number, :form, :filed, :end, :year, "
+                    ":quarter, :url, :shell)"
+                ),
+                {
+                    "id": i,
+                    "c": company,
+                    "number": f"0000320193-{i}",
+                    "form": form,
+                    "filed": filed,
+                    "end": end,
+                    "year": year,
+                    "quarter": quarter,
+                    "url": f"https://www.sec.gov/{i}-index.html",
+                    "shell": shell,
+                },
+            )
+
+
+FILINGS_2020 = (
+    ("10-K", date(2019, 10, 31), date(2019, 9, 28), 2019, 4, False),
+    ("10-Q", date(2020, 7, 31), date(2020, 6, 27), 2020, 3, False),
+    ("10-K", date(2020, 10, 30), date(2020, 9, 26), 2020, 4, False),
+    # A shell's report and a form that reports no period are neither read.
+    ("10-Q", date(2019, 8, 1), date(2019, 6, 29), 2019, 3, True),
+    ("8-K", date(2020, 10, 29), date(2020, 9, 26), 2020, 4, False),
+)
+
+
+async def test_the_calendar_and_filings_leave_a_shell_and_other_forms_out(
+    db, ticker, test_engine
+):
+    company = _company(test_engine, ticker)
+    assert await db.prices.calendar(company) is None
+    assert await db.prices.filings(company) == []
+
+    _file(test_engine, company, *FILINGS_2020)
+    calendar = await db.prices.calendar(company)
+    assert calendar is not None
+    assert calendar.period_end_of(2020, 3) == date(2020, 6, 27)
+    assert calendar.period_end_of(2020, 4) == date(2020, 9, 26)
+    # The shell's 10-Q declared none of the company's quarters.
+    assert calendar.period_end_of(2019, 3) != date(2019, 6, 29)
+
+    filed = await db.prices.filings(company)
+    assert [(f.form_type, f.filing_date, f.fiscal_quarter) for f in filed] == [
+        ("10-K", date(2019, 10, 31), 4),
+        ("10-Q", date(2020, 7, 31), 3),
+        ("10-K", date(2020, 10, 30), 4),
+    ]
+    assert filed[1].url == "https://www.sec.gov/2-index.html"
+    assert filed[1].fiscal_period_end == date(2020, 6, 27)
+
+
+async def test_a_days_release_is_its_first_edgar_release_or_letter(
+    db, ticker, test_engine
+):
+    company = _company(test_engine, ticker)
+    documents = [
+        # Two exhibits of one 8-K: the release wins over the deck.
+        ("edgar", "8-K", "presentation", "2020-10-29", "https://e/deck.pdf"),
+        ("edgar", "8-K", "release", "2020-10-29", "https://e/release.htm"),
+        ("edgar", "6-K", "letter", "2020-07-30", "https://e/letter.htm"),
+        # Neither an IR copy nor a 10-Q's MD&A dates a release.
+        ("ir", None, "release", "2020-04-30", "https://ir/release.pdf"),
+        ("edgar", "10-Q", "mdna", "2020-05-01", "https://e/mdna.htm"),
+    ]
+    with test_engine.begin() as conn:
+        for source, form, kind, day, url in documents:
+            conn.execute(
+                text(
+                    "INSERT INTO docs.source_documents (company_id, source, "
+                    "form_type, document_type, published_date, url, sha256, size, "
+                    "content_type) VALUES (:c, :source, :form, :kind, :day, :url, "
+                    ":url, 1, 'html')"
+                ),
+                {
+                    "c": company,
+                    "source": source,
+                    "form": form,
+                    "kind": kind,
+                    "day": date.fromisoformat(day),
+                    "url": url,
+                },
+            )
+    assert await db.prices.release_documents(company) == {
+        date(2020, 7, 30): "https://e/letter.htm",
+        date(2020, 10, 29): "https://e/release.htm",
+    }
+    assert await db.prices.release_documents(company + 1) == {}
+
+
+async def test_periods_are_a_listings_quarters_or_its_years_in_order(
+    db, ticker, test_engine
+):
+    rows = [(2020, 4), (2020, 0), (2019, 4), (2020, 3), (2019, 0)]
+    with test_engine.begin() as conn:
+        for year, quarter in rows:
+            conn.execute(
+                text(
+                    "INSERT INTO derived.period_prices (company_id, ticker_id, "
+                    "fiscal_year, fiscal_quarter, period_start, period_end, "
+                    "close_date, close, average_close, high, low, volume, "
+                    "trading_days, split_factor, total_factor) SELECT company_id, "
+                    "id, :year, :quarter, '2020-01-01', '2020-03-31', "
+                    "'2020-03-31', 112.28, 110.5, 120, 100, 5000, 63, 1, 0.97 "
+                    "FROM core.tickers WHERE id = :id"
+                ),
+                {"id": ticker, "year": year, "quarter": quarter},
+            )
+    quarters = await db.prices.periods(ticker, yearly=False)
+    assert [(p.fiscal_year, p.fiscal_quarter) for p in quarters] == [
+        (2019, 4),
+        (2020, 3),
+        (2020, 4),
+    ]
+    years = await db.prices.periods(ticker, yearly=True)
+    assert [(p.fiscal_year, p.fiscal_quarter) for p in years] == [(2019, 0), (2020, 0)]
+    first = quarters[0]
+    assert (first.close, first.volume, first.trading_days) == (
+        Decimal("112.280000"),
+        5000,
+        63,
+    )
+    assert (first.split_factor, first.total_factor) == (1.0, 0.97)
+    assert await db.prices.periods(ticker + 1, yearly=False) == []
