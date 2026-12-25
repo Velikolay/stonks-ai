@@ -1,6 +1,6 @@
 ---
 name: review-company
-description: Find and fix everything wrong with a company's financial data in this SEC filings pipeline (statements, segment charts, KPIs), and decide when it is clean. Use it whenever a user reports a number, quarter, chart or KPI that looks wrong ("Alphabet's Q4 2018 cloud revenue is off", "the NVDA segment chart has a gap", "Netflix's churn is missing for 2015"), asks to check, review, audit or clean up one company or all of them, or after an override or code change that needs re-checking. It runs the diagnostics, sends each finding to the specialist skill that fixes it (fix-statements, fix-segments, fix-kpis, debug-pipeline-code) and holds the stop condition. Use it even when the question names one period only.
+description: Find and fix everything wrong with a company's financial data in this SEC filings pipeline (statements, segment charts, KPIs, daily prices), and decide when it is clean. Use it whenever a user reports a number, quarter, chart or KPI that looks wrong ("Alphabet's Q4 2018 cloud revenue is off", "the NVDA segment chart has a gap", "Netflix's churn is missing for 2015"), asks to check, review, audit or clean up one company or all of them, or after an override or code change that needs re-checking. It runs the diagnostics, sends each finding to the specialist skill that fixes it (fix-statements, fix-segments, fix-kpis, debug-pipeline-code) and holds the stop condition. Use it even when the question names one period only.
 ---
 
 # Review a company
@@ -71,11 +71,13 @@ fixing anything:
 | Proposed KPI rows to review (`raw.kpi_prose_facts` with no decision) | `review-kpi-proposals` |
 | Extraction precision or recall, `make kpi-eval` | `improve-kpi-extraction` |
 | A raw fact that is right but normalized wrong in a way no override can express; a fact in the filing's XBRL that is missing from `financial_facts`; one override that behaves differently for two companies | `debug-pipeline-code` |
+| `20`: daily prices (no priced listing, a series failed or refused, a listing behind its exchange, days it lacks, a close moving more than 40%, a split the provider and the filings disagree on, prices in a shell period) | No specialist: each row's shape and fix is in `onboard-company` phase 1 step 6; how to read the rows is docs/market-data.md section 12; `failed` and `conflict` in AGENTS.md, Daily prices |
 
 Work in this order: statements, then segments, then KPIs. Coverage gaps and
 raw labels cause most of what the later sections report, and fixing them
 clears those rows for free. KPI anchors are checked against the statements,
-so they come last.
+so they come last. Prices read only the ticker and the filings' fiscal
+calendar, so `20` can be settled at any point.
 
 **Work one class of problem at a time.** Inside genuinely unmapped concepts,
 fix the most frequent one, refresh, and re-diagnose. A single concept
@@ -141,7 +143,10 @@ lists no member the chart draws with a remainder, the first three queries of
 the breaks, nor the axes that do not add up that `make chart-audit` prints
 list a period you have not explained, its KPI page lists no page bug for
 the company (a cut wider than the palette is a finding to report), and `18` lists no override row of the
-company you have not explained. Explain each remaining rollup,
+company you have not explained, and `20` lists nothing for the company
+but explained rows (docs/market-data.md section 12 holds the ones known: a
+real move over 40%, a split the provider lists with a documented reason, a
+de-SPAC's SPAC bars). Explain each remaining rollup,
 sign-flip, conflicting-fact, value-anomaly, and remainder row as a
 source-data artifact. Segments get their own pass once the rest holds (the
 `fix-segments` skill). For KPIs, the `fix-kpis` skill has its own stop
