@@ -24,6 +24,7 @@ from .financial_facts import FinancialFactOperationsAsync
 from .financial_facts_overrides import FinancialFactsOverridesOperationsAsync
 from .issues import IssueOperationsAsync
 from .kpis import KpiReviewOperationsAsync, KpisOperationsAsync
+from .prices import PriceOperationsAsync
 from .quarterly_financials import QuarterlyFinancialsOperationsAsync
 from .splits import SplitsOperationsAsync
 from .yearly_financials import YearlyFinancialsOperationsAsync
@@ -86,6 +87,7 @@ class AsyncFilingsDatabase:
         self.kpis = KpisOperationsAsync(self._engine, self._tables)
         self.kpi_review = KpiReviewOperationsAsync(self._engine)
         self.splits = SplitsOperationsAsync(self._engine)
+        self.prices = PriceOperationsAsync(self._engine)
         self.issues = IssueOperationsAsync(self._engine)
 
     async def store_filing(
@@ -145,6 +147,7 @@ __all__ = [
     "KpiReviewOperationsAsync",
     "IssueOperationsAsync",
     "KpisOperationsAsync",
+    "PriceOperationsAsync",
     "QuarterlyFinancialsOperationsAsync",
     "YearlyFinancialsOperationsAsync",
 ]

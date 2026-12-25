@@ -1,0 +1,123 @@
+"""Add daily market prices: each listing's bars as traded, and its actions.
+
+Raw, written by ``make prices-ingest`` only (filings/market/prices/):
+``price_series``, one row per priced listing of ``core.tickers`` with its
+source and how fresh it is; ``price_bars``, a bar per trading day at the
+prices and volume printed that day; ``price_actions``, the splits and cash
+dividends the provider lists, and the splits a company's
+``price-splits.csv`` adds. Adjusted prices are derived from these, never
+stored (docs/market-data.md).
+
+Revision ID: 0011
+Revises: 0010
+Create Date: 2026-12-25 00:00:00.000000
+"""
+
+from __future__ import annotations
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0011"
+down_revision = "0010"
+branch_labels = None
+depends_on = None
+
+PRICE = sa.Numeric(precision=18, scale=6)
+
+
+def upgrade() -> None:
+    op.create_table(
+        "price_series",
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        # One series, one provider: 'yahoo', and the symbol it was asked for.
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("symbol", sa.String(), nullable=False),
+        sa.Column("currency", sa.String(length=3), nullable=True),
+        sa.Column("first_bar_date", sa.Date(), nullable=True),
+        sa.Column("last_bar_date", sa.Date(), nullable=True),
+        # The last day whose bar is final; none after it is stored.
+        sa.Column("final_through", sa.Date(), nullable=True),
+        # The last fetch that stored bars, and the last attempt.
+        sa.Column("fetched_at", sa.DateTime(timezone=True), nullable=True),
+        sa.Column(
+            "checked_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("CURRENT_TIMESTAMP"),
+        ),
+        sa.Column("status", sa.String(), nullable=False),
+        sa.Column("error", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("ticker_id"),
+        # A ticker deleted takes its prices: the provider gives them again.
+        sa.ForeignKeyConstraint(
+            ["ticker_id"],
+            ["core.tickers.id"],
+            name="fk_price_series_ticker_id",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint(
+            "status IN ('ok', 'failed', 'conflict')", name="ck_price_series_status"
+        ),
+        schema="raw",
+    )
+
+    op.create_table(
+        "price_bars",
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        sa.Column("trade_date", sa.Date(), nullable=False),
+        sa.Column("open", PRICE, nullable=False),
+        sa.Column("high", PRICE, nullable=False),
+        sa.Column("low", PRICE, nullable=False),
+        sa.Column("close", PRICE, nullable=False),
+        sa.Column("volume", sa.BigInteger(), nullable=False),
+        sa.PrimaryKeyConstraint("ticker_id", "trade_date"),
+        sa.ForeignKeyConstraint(
+            ["ticker_id"],
+            ["raw.price_series.ticker_id"],
+            name="fk_price_bars_ticker_id",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint(
+            "low > 0 AND low <= open AND low <= close "
+            "AND high >= open AND high >= close AND volume >= 0",
+            name="ck_price_bars_range",
+        ),
+        schema="raw",
+    )
+
+    op.create_table(
+        "price_actions",
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        # Effective from the open of this day.
+        sa.Column("ex_date", sa.Date(), nullable=False),
+        sa.Column("kind", sa.String(), nullable=False),
+        # A split: new_shares for every old_shares (4 for 1, 77 for 100).
+        sa.Column("new_shares", sa.Numeric(), nullable=True),
+        sa.Column("old_shares", sa.Numeric(), nullable=True),
+        # A dividend per share, on the count of the day before ex_date.
+        sa.Column("amount", PRICE, nullable=True),
+        sa.Column("origin", sa.String(), nullable=False),
+        sa.PrimaryKeyConstraint("ticker_id", "ex_date", "kind"),
+        sa.ForeignKeyConstraint(
+            ["ticker_id"],
+            ["raw.price_series.ticker_id"],
+            name="fk_price_actions_ticker_id",
+            ondelete="CASCADE",
+        ),
+        sa.CheckConstraint(
+            "(kind = 'split' AND new_shares > 0 AND old_shares > 0 "
+            "AND amount IS NULL) OR (kind = 'dividend' AND amount IS NOT NULL "
+            "AND new_shares IS NULL AND old_shares IS NULL AND origin = 'provider')",
+            name="ck_price_actions_kind",
+        ),
+        sa.CheckConstraint(
+            "origin IN ('provider', 'override')", name="ck_price_actions_origin"
+        ),
+        schema="raw",
+    )
+
+
+def downgrade() -> None:
+    for table in ("price_actions", "price_bars", "price_series"):
+        op.drop_table(table, schema="raw")

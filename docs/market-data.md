@@ -1,0 +1,435 @@
+# Market prices (daily OHLCV): design and implementation plan
+
+Status (2026-12-25): phase 1, store and ingest, is built, and all 21 listings are stored (147,924 bars). Phases 2 to 6 are the design below. Section 13 lists the build order, and section 14 the tests.
+
+## 1. Context
+
+The database holds fundamentals (statements, segments) and KPIs per company, and no market prices. The only market data today is the USD exchange rates `make ingest` stores for foreign filers ([filings/market/rates.py](filings/market/rates.py), `core.usd_exchange_rates`). This adds daily price bars (open, high, low, close, volume) from a free provider, so that:
+
+- stonks-ui can draw a price chart for any period, with presets 1w, 1m, 6m, ytd, 1y, 5y and all;
+- prices can be joined to the fiscal periods the statements and KPIs use (the base for market cap and valuation ratios later);
+- the provider can be replaced without touching storage, the refresh or the API.
+
+The code base already expects this: [core/pipelines.py](filings/core/pipelines.py) says "a new one (market data, ratios) is one more record", and [filings/market/\_\_init\_\_.py](filings/market/__init__.py) says "Prices and other market series join here".
+
+Decisions taken by the owner (2026-12-25): personal or internal use only; daily bars only; the primary ticker of each company is priced, other listings opt-in; cron or launchd runs a make target.
+
+## 2. The design in one page
+
+| Question | Decision |
+| --- | --- |
+| What is stored | Daily bars **as traded** (the prices and volume printed on the day, never adjusted) plus the corporate actions (splits, cash dividends) the provider lists. Both in `raw`, full history. |
+| Adjusted prices | Derived, never downloaded. One small table of cumulative factors per ex-date gives split-adjusted and total-return-adjusted prices for any bar. All three bases are served. |
+| Why not store the provider's adjusted series | A provider rewrites its whole adjusted history at every split and dividend. A stored copy is stale after the next dividend unless all history is downloaded again. As-traded bars never change, so a daily update appends one row. |
+| Provider | An interface with one method. Default implementation: Yahoo's chart endpoint called directly (as `rates.py` already does for FX). Second implementation: Tiingo (free key), also the cross-check. |
+| Security model | `core.tickers` is the security, unchanged. Price tables key on `ticker_id`, and `tickers.company_id` links to everything else. |
+| Sampling | At query time in SQL: daily bars bucketed to week, month, quarter or year, the interval chosen from the range so a chart gets at most `max_points` bars. No rollup tables, so nothing to re-sample after an ingest. |
+| Refresh | `make prices-ingest`, idempotent. Cron runs it every 30 minutes; a run costs one probe request until the provider has a new final bar. |
+| Link to fundamentals | A derived table of price per fiscal quarter and year, on the keys `/kpis` and `/financials` use, plus an events endpoint (earnings, filings, splits, dividends) for the daily chart. |
+
+```mermaid
+flowchart TD
+    prov["PriceProvider: Yahoo chart, Tiingo"] --> ing["prices-ingest"]
+    csv["company-ids.csv first ticker + price-listings.csv"] --> ing
+    ing --> series["raw.price_series"]
+    ing --> bars["raw.price_bars (as traded)"]
+    ing --> actions["raw.price_actions (splits, dividends)"]
+    bars --> adj["derived.price_adjustments"]
+    actions --> adj
+    bars --> per["derived.period_prices"]
+    filings["core.filings (fiscal calendar)"] --> per
+    adj --> per
+    bars --> api["GET /prices: range, interval, adjustment"]
+    adj --> api
+    per --> apip["GET /prices/periods"]
+    actions --> apie["GET /prices/events"]
+    api --> ui["stonks-ui price chart (ECharts)"]
+    apip --> ui
+```
+
+## 3. Provider analysis
+
+Rows marked "checked" were tested by request on 2026-12-25. The rest comes from the providers' documentation and third-party comparisons, so confirm it on each provider's pricing page before relying on it.
+
+| Provider | Free access | History | Gives | Verdict |
+| --- | --- | --- | --- | --- |
+| **Yahoo chart endpoint** (`query1.finance.yahoo.com/v8/finance/chart`) | No key. Checked: answers a plain `requests` call. Unofficial, no published limit; bursts get HTTP 429, more often from cloud IPs | Checked: AAPL from 1980-12-12, 11,602 daily bars, 93 dividends and 5 splits in one 1.3 MB response in 1.7 s | OHLCV adjusted for splits, `adjclose` adjusted for dividends too, dividends and splits with ex-dates, currency, exchange time zone, the session's open and close times | **Default.** One request per ticker for all history, and the repo already depends on this endpoint for FX |
+| yfinance (library over the same endpoint) | Same service. 0.2.66 is installed in `./venv` but not in `requirements.txt`; current releases require `curl_cffi` 0.15+ | Same | pandas frames; `auto_adjust` defaults to adjusted prices and has changed default across versions | Not a dependency. Keep as the fallback implementation if Yahoo starts demanding cookies or a browser TLS fingerprint, which the library works around |
+| **Tiingo** EOD | Free key. About 50 requests an hour, 1,000 a day, 500 symbols a month. Checked: refuses without a token | US equities and ETFs back to the 1960s | As-traded OHLCV, adjusted OHLCV, `divCash` and `splitFactor` per day: exactly this design's model | **Second implementation** and the cross-check. Enough for about 40 tickers per run on the free tier |
+| Alpaca market data | Free account and key, about 200 requests a minute | From 2016 only | Bars with `adjustment=raw/split/dividend/all`; free real-time feed is IEX only | No: "all" would start in 2016 |
+| Massive (formerly Polygon.io) | Free key, 5 calls a minute | About 2 years on the free plan | As-traded or adjusted bars, splits and dividends endpoints | No: history too short |
+| Twelve Data | Free key, about 800 credits a day, 8 a minute | Long | OHLCV, adjusted on request | Possible third option; no advantage over Tiingo |
+| Alpha Vantage | Free key, 25 requests a day | Adjusted series and full history are premium | | No |
+| EODHD / FMP / Marketstack | 20 calls a day and 1 year / 250 calls a day and about 5 years / 100 calls a month | Short | | No |
+| Stooq CSV | Checked: the download URL now returns a JavaScript proof-of-work page | | | No: not scriptable |
+
+Three facts about Yahoo's data shape the design, all checked on AAPL around its 4-for-1 split of 2020-08-31:
+
+1. Its "unadjusted" prices are split-adjusted: the close of 2020-08-28 comes back as 124.8075, and the stock traded at 499.23. Volume is adjusted the other way, and dividends too (0.205 for the 0.82 paid in August 2020).
+2. Values are 32-bit floats (192.89999389648438), so they need rounding.
+3. The response's `meta` gives the session window (`currentTradingPeriod.regular`) and `regularMarketTime`, including half days (2026-12-24 closed at 13:00), so the provider itself says whether the last bar is final. No trading calendar dependency is needed.
+
+Two more, found on the 21 full histories while building phase 1:
+
+4. A split can be applied to the prices without being listed. Yahoo applies ASML's 77-for-100 consolidation of November 2012 to every Nasdaq bar before 29 November 2012 and lists no split; it lists the capital repayment paid with it as a dividend of 11.87 on that day. Un-adjusted with the listed splits alone, the close of 2012-11-28 reads 45.62; it traded at 59.25, and 62.46 the next day. Such a split is a row of the company's `price-splits.csv`, with the release that states it, and the adapter applies it with the listed ones (section 6).
+5. A bar with no close is not final. Each of the 21 listings had one null close: the half day of 2026-12-24, still empty on the 25th. The adapter leaves such a bar out, and the final day before it stands.
+
+Yahoo's terms allow personal use only. That fits the decision above; a public or commercial product swaps the implementation (Tiingo's paid tier or another licensed feed) behind the same interface.
+
+## 4. Code layout
+
+New code follows the existing layers ([tests/test_architecture.py](tests/test_architecture.py)):
+
+| Module | Layer | Holds |
+| --- | --- | --- |
+| `filings/models/prices.py` | core | `PriceBar`, `PriceAction`: what the adapters return and the store writes |
+| `filings/market/prices/provider.py` | sources | `PriceProvider` protocol, `History`, `ProviderError`, `UnknownSymbol` |
+| `filings/market/prices/__init__.py` | sources | `provider(name)`: the registry, by name or `PRICE_PROVIDER` |
+| `filings/market/prices/yahoo.py`, `tiingo.py` | sources | The two implementations (Tiingo in phase 4) |
+| `filings/market/http.py` | sources | The session, pacing, retry and host fallback `rates.py` had to itself, shared |
+| `filings/market/prices/adjust.py` | sources | Pure rules: the later splits' factor that un-adjusts a split-adjusted series, the split rows a provider now lists itself; cumulative factors from actions (phase 2) |
+| `filings/market/prices/listings.py` | sources | Which tickers are priced, and the `price-splits.csv` rows |
+| `filings/market/prices/sampling.py` | sources | Pure rules: preset to dates, range to interval |
+| `filings/market/prices/ingest.py` | sources | The update of one listing and of many (the counterpart of [market/store.py](filings/market/store.py)) |
+| `filings/market/prices/stages.py` | pipelines, new layer `prices` | The `PRICES` pipeline record: `price_adjustments`, `period_prices` |
+| `filings/db/prices.py` | storage | `PriceOperationsAsync`: bulk upsert, series state, the read queries |
+| `filings/scripts/prices.py` | composition | CLI behind `make prices-ingest` and `make prices-verify` |
+| `api/prices.py` | composition | The `/prices` router, wired in [app.py](app.py) like `api/splits.py` |
+
+Registrations: tables in [pg_schemas.py](filings/pg_schemas.py) and [core/schemas.py](filings/core/schemas.py) (`TABLES`), `PRICES` appended to `PIPELINES` in [refresh/pipeline.py](filings/refresh/pipeline.py), `filings.market.prices.stages` in `LAYERS` and `PIPELINES` of the architecture test, the operations class in [filings/db/\_\_init\_\_.py](filings/db/__init__.py).
+
+## 5. The provider interface
+
+```python
+@dataclass(frozen=True)
+class PriceBar:            # one trading day, as traded (filings/models/prices.py)
+    day: date
+    open: Decimal; high: Decimal; low: Decimal; close: Decimal
+    volume: int
+
+@dataclass(frozen=True)
+class PriceAction:         # effective from the open of its ex-date
+    ex_date: date
+    kind: Literal["split", "dividend"]
+    new_shares: Decimal | None = None   # split: 4 new for
+    old_shares: Decimal | None = None   #        1 old
+    amount: Decimal | None = None       # dividend per share, as paid
+    origin: Literal["provider", "override"] = "provider"
+
+@dataclass(frozen=True)
+class History:
+    symbol: str                    # what the provider was asked for
+    currency: str | None
+    bars: tuple[PriceBar, ...]     # ascending, one per day
+    actions: tuple[PriceAction, ...]   # the provider's, start <= ex_date <= end
+    final_through: date | None     # last day whose bar is final
+
+class PriceProvider(Protocol):
+    name: str
+    def symbol_for(self, ticker: str) -> str: ...
+    def history(self, symbol: str, start: date | None, end: date,
+                unlisted: Sequence[PriceAction] = ()) -> History: ...
+```
+
+`unlisted` are the company's `price-splits.csv` rows: splits the provider applies to its prices without listing them. A provider whose prices are as traded has no use for them, and they are never among the returned actions. The provider's adjusted close, for the 0.2% check of section 7, joins `History` in phase 2 with the factors it checks.
+
+The contract every implementation must meet, held by one parametrised test suite:
+
+- Bars are **as traded**. A provider that serves split-adjusted prices un-adjusts them inside its adapter with the splits of the same response and `unlisted` (`adjust.later_split_factors`): price times the product of the ratios (new shares per old) of the splits after its day, volume divided by it, dividends likewise. For any window `[start, today]` every split after a bar of the window is inside the window, so the response is self-contained. An `unlisted` split on a day the provider lists one is left out (`adjust.with_unlisted`), so a split the provider starts listing is not applied twice.
+- Dates are the exchange's local dates (from the provider's time zone, not UTC).
+- `start=None` means the whole history.
+- A network or provider error raises; the caller retries and isolates it per ticker.
+
+Yahoo adapter specifics ([yahoo.py](filings/market/prices/yahoo.py)):
+
+- `period1/period2` with `interval=1d&events=div,splits`; `period1` of the whole history is 1900-01-01 (zero stops at 1970); hosts `query1` then `query2`.
+- Precision. Yahoo rounds its adjusted prices to six decimals and sends them as 32-bit floats, and un-adjusting multiplies both errors by the factor. A bar keeps the decimals its error allows, `floor(-log10(2 x factor x (5e-7 + |price| x 2^-24)))`, at most six, computed once per bar from its highest price so the rounded low and high still bracket the open and close: 124.8075 x 4 keeps four, 499.2300. On all 21 histories every close of a dollar or more since US decimal trading then lands on a whole cent, but for SoFi's and Palantir's genuine half cents (5.925, 155.745).
+- `final_through`: the last bar before the current session's day; the session's own bar once `regularMarketTime` has reached the session's end and 30 minutes have passed (the closing print settles); else the bar before. A bar with a null open, high, low or close is left out.
+- Bars are dated by the exchange's local date (`exchangeTimezoneName`). Two dividends of one day are summed into one action.
+- `symbol_for` maps `BRK.B` to `BRK-B`. A 404 is `UnknownSymbol`.
+
+The provider is chosen by `PRICE_PROVIDER` (default `yahoo`, in `env.example`); Tiingo will read `TIINGO_API_KEY`.
+
+## 6. Data model
+
+Migration `0011_add_market_prices.py` (a new domain gets its own revision). No change to `core.companies` or `core.tickers`.
+
+```
+raw.price_series            one row per priced listing: what is stored and how fresh
+  ticker_id       int   PK, FK core.tickers.id ON DELETE CASCADE
+  source          text  not null          -- 'yahoo', 'tiingo': one series, one source
+  symbol          text  not null          -- as asked of the provider
+  currency        text                    -- null until a fetch says
+  first_bar_date  date
+  last_bar_date   date
+  final_through   date                    -- the last final day; none later is stored
+  fetched_at      timestamptz             -- the last fetch that stored bars
+  checked_at      timestamptz not null    -- the last attempt
+  status          text  not null          -- 'ok', 'failed', 'conflict'
+  error           text
+
+raw.price_bars              as traded, append-mostly
+  ticker_id   int   FK raw.price_series ON DELETE CASCADE
+  trade_date  date
+  open, high, low, close  numeric(18,6) not null
+  volume      bigint not null
+  PRIMARY KEY (ticker_id, trade_date)
+  CHECK (low > 0 AND low <= open AND low <= close AND high >= open AND high >= close
+         AND volume >= 0)
+
+raw.price_actions           splits and cash dividends, effective from the open of ex_date
+  ticker_id   int   FK raw.price_series ON DELETE CASCADE
+  ex_date     date
+  kind        text                             -- 'split' or 'dividend'
+  new_shares  numeric, old_shares numeric      -- split, both > 0
+  amount      numeric(18,6)                    -- dividend, as paid
+  origin      text                             -- 'provider', or 'override' for a
+                                               -- price-splits.csv row (splits only)
+  PRIMARY KEY (ticker_id, ex_date, kind)
+
+derived.price_adjustments   factors for bars dated before ex_date (and on or after the row before)
+  company_id    int
+  ticker_id     int
+  ex_date       date
+  split_factor  double precision   -- as traded x factor = on today's share count
+  total_factor  double precision   -- splits and reinvested dividends
+  PRIMARY KEY (ticker_id, ex_date)
+
+derived.period_prices       price per fiscal quarter and year (section 10)
+  company_id, ticker_id, fiscal_year, fiscal_quarter (0 = the year),
+  period_start, period_end, close_date, close, average_close, high, low,
+  volume, trading_days, split_factor, total_factor
+  PRIMARY KEY (ticker_id, fiscal_year, fiscal_quarter)
+```
+
+Notes:
+
+- **Size.** About 12,000 rows for AAPL since 1980; roughly 250,000 for today's 21 listings, about 25 MB. Four million rows at 500 companies still needs no partitioning. The primary key is the only index: every read is one ticker and a date range.
+- **Types.** Prices are exact `numeric` like the rest of the repo, so an as-traded close divides an as-printed EPS without float noise. Factors are ratios and are floats. Both column types were timed, and they aggregate equally fast.
+- **`raw` means written by the ingest only.** A bar is replaced while provisional, and when the provider corrects it within the re-fetch window. A final bar whose close would move by more than 0.5% is refused (section 8).
+- **Company scope.** The raw tables have no `company_id`; their `Table` records use `company_filter` (`ticker_id IN (SELECT id FROM core.tickers WHERE company_id = $1)`), which [core/db.py](filings/core/db.py) `load` already supports. The derived tables carry `company_id`, which `replace_company_rows` needs.
+- **Deleting a ticker** (`DELETE /admin/companies/{id}/tickers/{ticker_id}`) takes its prices with it: the provider gives them again in one request.
+- **Which listings are priced.** The first ticker `company-ids.csv` lists per company (`company_ids.first_tickers()`, the convention that already names the override folders). Exceptions live in an optional `migrations/data/companies/<ticker>/price-listings.csv`, header `company_id,ticker,priced,note`: `true` adds a listing (GOOG), `false` drops the primary. A new company is priced by the next scheduled run with no extra step; a priced ticker that `core.tickers` does not hold yet is passed over with a warning.
+- **Splits the provider leaves out.** An optional `price-splits.csv` beside it, header `company_id,ticker,ex_date,new_shares,old_shares,source_url,quote,note`, one row per split the provider applies to its prices without listing it, with the document that states it. ASML's file holds the 2012 consolidation. A row is stored as an action with origin `override`; when its rows change, the next run fetches the history again, since they move every price before them. A row the provider now lists itself is dropped with a warning to delete it. These are the price store's own: `stock-split-overrides.csv` speaks for the statements, which read no price.
+- Both files are read where they are used ([listings.py](filings/market/prices/listings.py)) and checked by `make overrides-check` and CI (`price_listing_errors`, `price_split_errors` in [seed_overrides.py](filings/scripts/seed_overrides.py)), as `ir-sources.csv` is: a pinned company in its own folder, a ticker `company-ids.csv` lists for it, `priced` true or false; a date, two positive share counts that differ, a source URL and a quote.
+
+## 7. Adjustment rules (`adjust.py`, pure functions)
+
+For a bar on day `t`, with actions sorted by ex-date:
+
+- `split_factor(t)` = product of `old_shares / new_shares` over splits with `ex_date > t`.
+- `total_factor(t)` = `split_factor(t)` times the product of `1 - amount / previous_close` over dividends with `ex_date > t`, where `previous_close` is the as-traded close of the last bar before the ex-date. Amount and close are on the same share count, so no split enters the ratio.
+- Adjusted price = as-traded price x factor. Adjusted volume = volume / `split_factor`.
+
+`derived.price_adjustments` stores one row per distinct ex-date, about 100 rows for AAPL. A bar on or after the last ex-date has factor 1, so **a new bar needs no derived write**; only a new split or dividend rewrites that listing's rows.
+
+Check at every full fetch: `close x total_factor` must agree with the provider's own adjusted close within 0.2%, or the run reports the listing.
+
+Which basis is for what:
+
+| Basis | Use |
+| --- | --- |
+| As traded (`none`) | Joining to per-share figures, which this pipeline keeps "as first printed"; market cap at a date |
+| Split-adjusted (`split`) | The default price chart: comparable across splits, equals the traded price since the last split |
+| Total return (`total`) | Performance comparisons |
+
+## 8. Ingest and refresh
+
+```bash
+make prices-ingest                       # every priced listing: backfill or update
+make prices-ingest TICKERS=AAPL,NVDA     # some (or COMPANY_IDS=1,8)
+make prices-ingest PROBE=1               # one request; stops unless a new final bar exists
+make prices-ingest FULL=1                # download all history again, report what differs
+make prices-verify TICKERS=AAPL AGAINST=tiingo   # compare stored closes with another provider, store nothing
+make refresh COMPANY_IDS=1 STAGES=prices # rebuild the derived price tables from raw
+```
+
+One listing's update (`ingest.update_listing`):
+
+1. The whole history in one request (`history(symbol, None, today, unlisted)`) when no bar is stored, with `FULL=1`, when the series' provider or symbol differs from the one asked, or when the company's `price-splits.csv` rows differ from those stored. Otherwise from `last_bar_date - 10 days`, so the provider's late corrections of recent bars are picked up.
+2. Only bars up to `final_through` are kept; a bar whose high and low do not bracket its open and close is left out with a warning.
+3. Guard: a stored close that the response moves by more than 0.5% means the provider's basis and its split list disagree (a split applied to prices before it is listed, or the reverse), or it rewrote history. Nothing is written, the series is marked `conflict`, and the run exits non-zero. `FORCE=1` accepts the provider's version; changed `price-splits.csv` rows do so too, since moving those prices is their purpose.
+4. In one transaction ([db/prices.py](filings/db/prices.py)): the series row first, bars copied to a temporary table with asyncpg `COPY`, then `INSERT ... ON CONFLICT (ticker_id, trade_date) DO UPDATE ... WHERE` the row differs, so a bar that did not change is not rewritten; then the actions: a whole history replaces every action, a window the provider's from its first day on (and a `price-splits.csv` row on the day of a split the provider now lists). The same path serves one new bar and 12,000.
+5. Warnings, not failures: closes since US decimal trading, of a dollar or more, off the half-cent grid (the sign of a split applied without being listed, or the reverse), stored days a whole history no longer has (they stay), and redundant `price-splits.csv` rows.
+6. Phase 2: the `prices` pipeline group runs for the companies that received rows (`refresh_companies(ids, stages=["prices"])`), under the per-company advisory lock the refresh already takes.
+
+A run fetches four listings at a time with a shared limit of two requests a second, and retries a 429, a 5xx or a timeout with backoff. A failed listing is logged, the others continue, the summary lists every listing with rows written, and the exit code is non-zero if any failed, as `make ingest` does.
+
+**Schedule.** One cron line, no time zone or holiday logic:
+
+```
+*/30 * * * *  cd ~/Git/stonks-ai && ./venv/bin/python -m filings.scripts.prices --probe >> logs/prices.log 2>&1
+0 9 * * 6     cd ~/Git/stonks-ai && ./venv/bin/python -m filings.scripts.prices --full  >> logs/prices.log 2>&1
+```
+
+`--probe` asks the provider for one listing per exchange. If its `final_through` is not newer than the stored one, the run ends after that request. Otherwise it updates every listing. So a day's bar lands within 30 minutes of the close, on half days too, and weekends and holidays cost one request per run. Volume a provider corrects in the evening arrives with the next day's run through the 10-day window; the weekly full run catches anything older and reports how many rows changed, which should be none. A launchd plist with `StartInterval` 1800 is the macOS equivalent. `--provisional` also stores the running session's bar, for a mid-day refresh; such a bar is after `final_through` and the API marks it.
+
+**Cost, measured on 2026-12-25.** Backfill of the 21 listings: 21 requests and 147,924 bars (14 MB with the key), 11 seconds. An update that finds nothing new: 21 requests, nothing written, 11 seconds, the half second the client spaces requests by. At 500 listings an update is about 4 minutes at two requests a second. `PROBE=1`, `prices-verify` and the cron lines come with phase 4; phase 1 has `TICKERS=`, `COMPANY_IDS=`, `FULL=1` and `FORCE=1`.
+
+## 9. Sampling and the read path
+
+`sampling.py` turns a request into dates and an interval:
+
+- A preset is anchored at the listing's last bar, not at today: `1w` = 7 days, `1m`, `3m`, `6m`, `1y`, `5y` calendar spans, `ytd` from January 1 of the last bar's year, `all` from the first bar. `start` and `end` replace a preset, so any period works.
+- `interval=auto` picks the finest of `1d`, `1w`, `1mo`, `3mo`, `1y` whose estimated bar count is at most `max_points` (default 750). The presets up to `1y` come out daily (at most about 252 points), `5y` weekly (about 261), `all` monthly for AAPL (553). The UI can pass its pixel width as `max_points`.
+- A bucket's bar is the standard OHLCV roll-up: first open, highest high, lowest low, last close, summed volume, dated by its last trading day so a partial current week or month is honest.
+
+One SQL statement does it (`PriceOperationsAsync.bars`); the factor is computed once per row and looked up by binary search over the listing's ex-dates:
+
+```sql
+WITH f AS (
+  SELECT array_agg(ex_date ORDER BY ex_date) AS bounds,
+         array_agg(split_factor ORDER BY ex_date) AS factors    -- or total_factor
+  FROM derived.price_adjustments WHERE ticker_id = :id),
+b AS MATERIALIZED (
+  SELECT trade_date, date_trunc(:unit, trade_date) AS bucket, open, high, low, close, volume,
+         coalesce(f.factors[width_bucket(trade_date, f.bounds) + 1], 1) AS k
+  FROM raw.price_bars, f
+  WHERE ticker_id = :id AND trade_date BETWEEN :start AND :end)
+SELECT max(trade_date) AS date,
+       (array_agg(open * k ORDER BY trade_date))[1] AS open,
+       max(high * k) AS high, min(low * k) AS low,
+       (array_agg(close * k ORDER BY trade_date DESC))[1] AS close,
+       sum(volume / k)::bigint AS volume           -- volume uses the split factor
+FROM b GROUP BY bucket ORDER BY bucket;
+```
+
+Timed on this Postgres 17 with 12,009 generated rows and 158 ex-dates: about 10 ms for all history bucketed by month (13 ms by week) once the factor CTE is materialised, and under 1 ms for a year of daily bars. Without `MATERIALIZED` the factor is recomputed per aggregate and the same query takes about 45 ms, so the keyword matters. Budget to hold on the real table: any request under 25 ms in the database.
+
+Because sampling is a query, a bar is on the chart the moment its transaction commits, and a bulk backfill needs no second pass. Rollup tables would only pay off for requests across many listings at once; that is left out until such an endpoint exists.
+
+## 10. Linking prices to fundamentals and KPIs
+
+| Link | How |
+| --- | --- |
+| Price to company | `raw.price_bars.ticker_id` to `core.tickers.company_id`. The API takes `ticker` like every other endpoint; a ticker with no series of its own (GOOGM) is served the company's primary listing, and the response says which |
+| Price to fiscal period | `derived.period_prices`, built by the `period_prices` stage from the company's fiscal calendar (`calendar_of` in [core/periods.py](filings/core/periods.py), the calendar the KPI periods use, so 52/53-week years and quarters before the first XBRL filing are placed the same way) |
+| Fundamental events to the price timeline | `GET /prices/events`: 10-K and 10-Q filing dates (`core.filings`), earnings release dates (the first EDGAR 8-K after a period end, as [db/splits.py](filings/db/splits.py) dates them), splits and dividends (`raw.price_actions`) |
+
+`period_prices` has one row per closed fiscal quarter and one per year (`fiscal_quarter` 0): `close` is the as-traded close on the last trading day on or before the period end; `average_close`, `high`, `low` and `volume` cover the period on the share count of that day, so a split inside the period does not distort them; `split_factor` and `total_factor` convert all of them to today's basis with one multiplication. The keys `(fiscal_year, fiscal_quarter, period_end)` are those of `quarterly_kpis` and `quarterly_financials`, so the UI can draw price on a KPI or statement chart with no date logic of its own.
+
+Kept for the later ratios pipeline, which gets its own `Pipeline` record and reads published frames from the statements and from prices, never their tables:
+
+- Per-share figures stay as first printed, so P/E at a date is the as-traded close over the EPS as printed. `GET /splits` already says from which fiscal period figures are on the new share count.
+- TSM and ASML trade in USD while their statements are in TWD and EUR, and one TSM ADR is five ordinary shares. `core.usd_exchange_rates` holds rates for period ends only. A valuation ratio for them needs the ADR ratio as config and daily rates.
+- The provider's split list is a fourth, independent witness for `derived.stock_splits`. Version one only compares them in a diagnostic; feeding it into `splits/resolve.py` is a separate decision, since today no split source reads another's data.
+
+## 11. API (`api/prices.py`)
+
+`GET /prices/?ticker=AAPL&range=1y`
+
+| Parameter | Values | Default |
+| --- | --- | --- |
+| `ticker` | required | |
+| `range` | `1w`, `1m`, `3m`, `6m`, `ytd`, `1y`, `5y`, `all` | `1y` |
+| `start`, `end` | ISO dates; either replaces `range` | |
+| `interval` | `auto`, `1d`, `1w`, `1mo`, `3mo`, `1y` | `auto` |
+| `max_points` | 50 to 5000 | 750 |
+| `adjustment` | `split`, `total`, `none` | `split` |
+| `fields` | `ohlcv`, `close` | `ohlcv` |
+
+```json
+{
+  "ticker": "AAPL", "company_id": 1, "exchange": "Nasdaq", "currency": "USD", "source": "yahoo",
+  "range": "1y", "start": "2025-12-24", "end": "2026-12-24",
+  "interval": "1d", "adjustment": "split",
+  "previous_close": 0.0, "final_through": "2026-12-24",
+  "columns": ["date", "open", "high", "low", "close", "volume"],
+  "bars": [["2025-12-26", 0.0, 0.0, 0.0, 0.0, 0]]
+}
+```
+
+(Values shown as zeros are placeholders.) Rows are arrays under a `columns` header: about a third the size of objects, and ECharts takes it as a `dataset` directly. `previous_close` is the close of the last bar before `start`, so the UI can show the change over the range. A last bar after `final_through` is provisional.
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /prices/latest?tickers=AAPL,MSFT` | Per ticker: date, close, previous close, change, percent, currency, provisional. One query for a watchlist or a page header |
+| `GET /prices/periods?ticker=&granularity=quarterly\|yearly&adjustment=` | `derived.period_prices` rows on the fiscal keys of `/kpis` and `/financials` |
+| `GET /prices/events?ticker=&start=&end=&kinds=` | Typed markers: `split`, `dividend`, `earnings`, `filing`, each with its date, fiscal period and source link where it has one |
+| `GET /admin/prices/status` | Every series: source, first and last bar, `final_through`, last fetch, status and error |
+
+Errors follow the existing routers: 404 for an unknown ticker or a company with no series, 422 for a bad range or `start` after `end`. Responses carry an `ETag` built from the series' `fetched_at` and the parameters, with `Cache-Control: max-age=60`, so a repeat request is a 304.
+
+stonks-ui (separate repo and PR): `src/lib/services/prices.ts`, a `PriceChart` component on ECharts (line by default, candlesticks optional, volume bars, range buttons, event markers), fed by `/prices`; price as an optional line on KPI and statement charts from `/prices/periods`.
+
+## 12. Diagnostics and monitoring
+
+New `sql/diagnostics/20_prices.sql`, every section with `company_id` (the existing test holds that):
+
+- priced listings with no series, or with status `failed` or `conflict`;
+- stale series: last bar more than 3 days behind the newest bar of any listing on that exchange;
+- missing days: dates most listings of the exchange have and this one lacks, inside its span;
+- a close that moves more than 40% in a day with no action on that date (a split the provider missed);
+- provisional bars older than 2 days;
+- splits in `raw.price_actions` with no match in `derived.stock_splits` within 30 days, and the reverse, from the first XBRL filing on.
+
+## 13. Implementation phases
+
+Each phase is one PR, green on `make all` (format, lint, mypy, tests).
+
+1. **Store and ingest.** Done (2026-12-25). Migration 0011, the tables in `pg_schemas.py`, `provider.py`, `http.py` (moved out of `rates.py`), `yahoo.py`, `adjust.py`, `listings.py`, the `db/prices.py` write path, `ingest.py`, `scripts/prices.py`, `make prices-ingest`, `price-listings.csv` and `price-splits.csv` validation. All 21 listings backfilled. The raw tables get `Table` records in `core/schemas.py` with the first stage that reads them (phase 2).
+2. **Adjustments and the chart API.** `adjust.factors`, the `price_adjustments` stage and `PRICES` record, `sampling.py`, read queries, `GET /prices` and `/prices/latest`, ETag.
+3. **Fiscal link.** The `period_prices` stage, `/prices/periods`, `/prices/events`, diagnostic `20`.
+4. **Second provider and operations.** `tiingo.py`, `prices-verify`, `--probe` and `--full`, the cron lines, `/admin/prices/status`.
+5. **Docs.** `docs/market-data.md` (this design, kept current), a Prices section and the new pipeline, tables, make targets and guardrails in `AGENTS.md`, endpoints in `README.md`, a step in the onboard-company skill and diagnostic `20` in review-company.
+6. **UI** in `~/Git/stonks-ui`.
+
+Guardrails that apply: the refresh snapshot of every company must compare equal before and after for all existing tables (`make refresh-snapshot`, `make refresh-compare`), and a `SHUFFLE=` refresh must equal a plain one for the two new tables. Per the repo's migration practice, the live `rag_db` is brought to 0011 with `alembic upgrade head`; nothing in existing revisions changes.
+
+## 14. Test plan
+
+No test touches the network; providers are tested on recorded responses in `tests/filings/market/fixtures/`.
+
+| Level | File | What it holds |
+| --- | --- | --- |
+| Provider contract | `tests/filings/market/test_providers.py` (phase 4, with Tiingo) | One suite parametrised over Yahoo and Tiingo fixtures: bars ascending and unique, `low <= open, close <= high`, exchange-local dates, actions inside the window, currency set |
+| Yahoo adapter | same | AAPL August 2020: the close of 2020-08-28 is 499.23 and of 2020-08-31 is 129.04; volume un-adjusted; the August 2020 dividend is 0.82; a 4:1 split on 2020-08-31; `final_through` before, at and after the session end, and on a half day; 429 then success; `query2` after `query1` fails |
+| Adjustment rules | `test_price_adjust.py` | No actions; one split; a reverse split; a dividend; split and dividend on one day; an action before the first bar. Round trips on the fixture: as-traded x `split_factor` equals Yahoo's split-adjusted close to 4 decimals, x `total_factor` equals its `adjclose` within 0.2% |
+| Sampling rules | `test_price_sampling.py` | Every preset anchored at the last bar; `ytd` on January 2; `1m` back from March 31; February 29; `start` after `end` rejected; the interval at each `max_points` boundary |
+| Ingest | `test_price_ingest.py` | Fake provider and fake database, in the style of [test_market_store.py](tests/filings/test_market_store.py): backfill when no series; the 10-day window; a second run writes nothing; the 0.5% guard refuses and marks `conflict`, `force` accepts; one failing listing leaves the others written and the exit code non-zero; the probe stops after one request when nothing is new; the listing universe from first tickers plus the CSV |
+| Stages | `tests/filings/refresh/test_price_stages.py` | `price_adjustments` and `period_prices` on small frames: a period end on a weekend, a split inside a quarter, a 53-week year, a quarter before the first filing, an open period left out; shuffled inputs give the same output |
+| Database | `tests/filings/db/test_prices.py` | Against the migrated test database: 0011 up and down; the registry test covers the new tables; the upsert is idempotent and updates a changed bar; weekly and monthly buckets (first open, max high, min low, last close, summed volume) on each adjustment; a bucket that spans a split; `previous_close`; `EXPLAIN` shows the primary key, not a sequential scan |
+| API | `tests/test_prices_endpoints.py` | Mocked operations as in [test_splits_endpoints.py](tests/test_splits_endpoints.py): defaults; `start`/`end` over `range`; 422 and 404 cases; fallback to the primary listing; the column layout; `ETag` and 304; `/latest` with several tickers; `/periods` keys; `/events` kinds |
+| Architecture | existing tests | The new modules have layers, the stages read only declared tables, diagnostic `20` has `company_id` |
+| Live smoke | `tests/filings/market/test_yahoo_live.py`, skipped unless `PRICES_LIVE=1` | AAPL around its 2020 split is as traded and final; run by hand and after a provider failure |
+
+Built with phase 1 (all passing, no network):
+
+| File | Holds |
+| --- | --- |
+| `tests/filings/market/test_yahoo.py` | The recorded AAPL response of August 2020 (499.23 on 2020-08-28, 129.04 on 2020-08-31, volume un-adjusted, the 0.82 dividend, the 4:1 split) and ASML's of November 2012 with and without its `price-splits.csv` row (59.25 and 62.46); a row on a day Yahoo lists a split applied once; two dividends of one day summed; the precision rule; the request URL; `final_through` after the close and before it settles, with the close not yet published, on a half day, with a null close, before the session, with no session; the window; error answers, granularity, 404 |
+| `tests/filings/market/test_http.py` | A 429 falls back to the next host at once; a failed round backs off; the last failure raised; a 404 not retried; the throttle's spacing |
+| `tests/filings/market/test_price_adjust.py` | Later-split factors: none, one, several with a reverse split, one before the first day; redundant rows |
+| `tests/filings/market/test_price_listings.py` | First tickers, rows that add and drop listings, comments; the repository's ASML row |
+| `tests/filings/market/test_price_ingest.py` | Backfill, the 10-day window, a second run writing nothing, provisional bars waiting, the guard and `force`, a correction inside the guard, changed split rows fetching the whole history once, a redundant row, another provider, broken bars, the off-cent warning (dollars only), a failing listing kept to itself, the listing universe |
+| `tests/filings/db/test_prices.py` | The write path on the migrated test database: idempotent upsert and a changed bar, `closes`, the series row; actions by window, a provider split replacing the company's row, a whole history replacing all; `mark` keeping bars; the CHECK constraint; a deleted ticker cascading |
+| `tests/filings/scripts/test_prices.py`, `test_seed_overrides.py` | The summary and exit codes; the two CSVs' checks |
+
+Migration 0011 was run down to 0010 and up again on the test database by hand.
+
+## 15. Verification, end to end
+
+```bash
+alembic upgrade head
+make prices-ingest TICKERS=AAPL,NVDA,TSM          # backfill three; summary lists rows per listing
+make prices-ingest TICKERS=AAPL,NVDA,TSM          # again: 0 rows written
+psql "$DATABASE_URL" -c "SELECT close FROM raw.price_bars b JOIN core.tickers t ON t.id = b.ticker_id
+  WHERE t.ticker = 'AAPL' AND trade_date = '2020-08-28'"   # 499.23
+make prices-ingest                                 # all 21
+make prices-verify TICKERS=AAPL,NVDA AGAINST=tiingo   # needs TIINGO_API_KEY; expects no differences
+make refresh COMPANY_IDS=1 STAGES=prices && make diagnose COMPANY_IDS=1 FILES=20
+make refresh-snapshot OUT=after && make refresh-compare BASE=before NEW=after   # existing tables equal
+make run
+curl 'localhost:8000/prices/?ticker=AAPL&range=all'            # monthly bars, split-adjusted
+curl 'localhost:8000/prices/?ticker=AAPL&start=2020-08-24&end=2020-09-04&adjustment=none'  # 499.23 then 129.04
+curl 'localhost:8000/prices/periods?ticker=AAPL&granularity=quarterly'
+```
+
+Then compare three charts by eye with the provider's own site (AAPL across its 2020 split, NVDA across its 2024 split, a `5y` and an `all`), and time `GET /prices?range=all` (target under 50 ms end to end locally).
+
+## 16. Risks and what is left out
+
+- **Yahoo is unofficial.** It can change or throttle without notice. Mitigations: the Tiingo implementation, the yfinance fallback, the 0.5% guard, and the weekly full comparison. Stored history is not lost when a provider is.
+- **32-bit floats** limit Yahoo to about seven significant digits: exact to the cent below about 100,000 a share, which covers every listing here.
+- **Dividend adjustment methods differ** slightly between providers; the 0.2% check will show it. As-traded bars and split factors do not depend on it.
+- **Left out of version one:** intraday bars (a second table keyed by timestamp, same provider interface with an interval argument), benchmarks and indices (they have no company, so `core.tickers.company_id` would become nullable), valuation ratios, per-bar manual overrides, daily FX for foreign filers.

@@ -1,8 +1,8 @@
 """The Postgres schema each table lives in, by layer.
 
 - ``core``: reference data both pipelines share (companies, filings, rates).
-- ``raw``: facts as read from the sources, never edited: XBRL facts and the
-  figures the model read from prose.
+- ``raw``: facts as read from the sources, never edited: XBRL facts, the
+  figures the model read from prose, and daily prices as traded.
 - ``docs``: raw documents and the cells of their tables.
 - ``config``: what ``make overrides-load`` replaces from ``migrations/data``.
 - ``derived``: everything ``make refresh`` rebuilds.
@@ -26,7 +26,14 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "filings",
         "usd_exchange_rates",
     ),
-    "raw": ("financial_facts", "financial_fact_dimensions", "kpi_prose_facts"),
+    "raw": (
+        "financial_facts",
+        "financial_fact_dimensions",
+        "kpi_prose_facts",
+        "price_series",
+        "price_bars",
+        "price_actions",
+    ),
     "docs": ("source_documents", "document_cells", "document_split_mentions"),
     "config": (
         "concept_normalization_overrides",

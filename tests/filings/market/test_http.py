@@ -1,0 +1,100 @@
+"""The market data client: paced, retried, and falling back to the next host."""
+
+from __future__ import annotations
+
+import pytest
+import requests
+
+from filings.market.http import Client, NotFound, Throttle
+
+
+class _Response:
+    def __init__(self, status: int, body: object = None) -> None:
+        self.status_code = status
+        self._body = body
+
+    def json(self) -> object:
+        return self._body
+
+    def raise_for_status(self) -> None:
+        if self.status_code >= 400:
+            raise requests.HTTPError(str(self.status_code), response=self)  # type: ignore[arg-type]
+
+
+class _Session:
+    """Answers each GET with the next of ``answers``: a status, or an
+    exception to raise."""
+
+    def __init__(self, answers: list) -> None:
+        self.answers = answers
+        self.urls: list[str] = []
+
+    def get(self, url: str, timeout: float) -> _Response:
+        self.urls.append(url)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return _Response(answer, {"from": url})
+
+
+def _client(answers: list, rounds: int = 3):
+    session = _Session(answers)
+    sleeps: list[float] = []
+    client = Client(
+        rounds=rounds,
+        backoff=2.0,
+        make_session=lambda: session,
+        sleep=sleeps.append,
+        throttle=Throttle(0.0, sleep=sleeps.append),
+    )
+    return client, session, sleeps
+
+
+def test_a_429_falls_back_to_the_next_host_at_once():
+    client, session, sleeps = _client([429, 200])
+    assert client.get_json(["https://a/x", "https://b/x"]) == {"from": "https://b/x"}
+    assert session.urls == ["https://a/x", "https://b/x"]
+    assert sleeps == []
+
+
+def test_a_round_of_failures_waits_and_tries_again():
+    client, session, sleeps = _client([503, requests.ConnectionError("reset"), 200])
+    assert client.get_json(["https://a/x", "https://b/x"]) == {"from": "https://a/x"}
+    assert session.urls == ["https://a/x", "https://b/x", "https://a/x"]
+    assert sleeps == [2.0]
+
+
+def test_the_last_failure_is_raised_after_every_round():
+    client, _, sleeps = _client([429, 429, 429], rounds=3)
+    with pytest.raises(requests.HTTPError, match="429"):
+        client.get_json(["https://a/x"])
+    assert sleeps == [2.0, 4.0]
+
+
+def test_a_404_is_not_retried():
+    client, session, _ = _client([404, 200])
+    with pytest.raises(NotFound):
+        client.get_json(["https://a/x", "https://b/x"])
+    assert session.urls == ["https://a/x"]
+
+
+def test_another_client_error_is_raised_at_once():
+    client, _, _ = _client([403])
+    with pytest.raises(requests.HTTPError, match="403"):
+        client.get_json(["https://a/x", "https://b/x"])
+
+
+def test_the_throttle_spaces_request_starts():
+    now = [100.0]
+    slept: list[float] = []
+
+    def sleep(seconds: float) -> None:
+        slept.append(seconds)
+        now[0] += seconds
+
+    throttle = Throttle(0.5, clock=lambda: now[0], sleep=sleep)
+    throttle.wait()
+    throttle.wait()
+    now[0] += 2.0
+    throttle.wait()
+    assert slept == [0.5]

@@ -279,6 +279,46 @@ def test_an_ir_source_of_an_unknown_kind_is_reported(tmp_path):
     assert len(errors) == 1 and "row 3: kind 'feed'" in errors[0]
 
 
+def test_a_price_listing_names_a_ticker_of_its_company_and_says_priced(tmp_path):
+    path = tmp_path / "price-listings.csv"
+    path.write_text(
+        "company_id,ticker,priced,note\n"
+        "2,GOOG,true,the class C shares\n"
+        "2,AAPL,true,\n"
+        "2,GOOGL,maybe,\n"
+        "2,goog,false,\n"
+        "#2,NOPE,true,commented out, with a comma\n",
+        encoding="utf-8",
+    )
+    errors = seed_overrides.price_listing_errors(path, {0, 1, 2})
+    assert [e.removeprefix("price-listings.csv ") for e in errors] == [
+        "row 3: ticker 'AAPL' is not one company-ids.csv lists for company 2",
+        "row 4: priced 'maybe' is not true or false",
+        "row 5: ticker GOOG is listed twice",
+    ]
+
+
+def test_a_price_split_is_dated_sized_and_sourced(tmp_path):
+    path = tmp_path / "price-splits.csv"
+    path.write_text(
+        "company_id,ticker,ex_date,new_shares,old_shares,source_url,quote,note\n"
+        "20,ASML,2012-11-29,77,100,https://www.sec.gov/x.htm,a quote,\n"
+        "20,ASML,29/11/2012,0,100,,a quote,\n"
+        "20,ASML,2013-01-02,5,5,https://www.sec.gov/x.htm,,\n"
+        "20,ASML,2012-11-29,77,100,https://www.sec.gov/x.htm,a quote,\n",
+        encoding="utf-8",
+    )
+    errors = seed_overrides.price_split_errors(path, {0, 20})
+    assert [e.removeprefix("price-splits.csv ") for e in errors] == [
+        "row 3: ex_date '29/11/2012' is not a date (YYYY-MM-DD)",
+        "row 3: new_shares '0' and old_shares '100' must be positive numbers",
+        "row 3: source_url is blank; name the document",
+        "row 4: 5 for 5 changes no share count",
+        "row 4: quote is blank; name the document",
+        "row 5: a second split of ASML on 2012-11-29",
+    ]
+
+
 def test_the_repository_csvs_are_valid():
     """What CI runs: ``seed_overrides --validate-only``."""
     seed_overrides.check(list(seed_overrides.TABLE_CHOICES))
