@@ -209,6 +209,25 @@ async def test_a_stored_close_that_moves_is_a_conflict_until_forced():
     assert store.bars[1][days[2]].close == Decimal("102.80")
 
 
+async def test_a_fetch_with_no_final_bar_over_stored_days_writes_nothing():
+    days = _days(date(2020, 8, 3), 25)
+    store = FakeStore()
+    provider = FakeProvider(
+        {"AAPL": _history(days, actions=[DIVIDEND_2020, SPLIT_2020])}
+    )
+    await update_listing(store, provider, AAPL, today=TODAY)
+
+    provider.answers["AAPL"] = History("AAPL", "USD", (), (), None)
+    for full in (True, False):
+        outcome = await update_listing(store, provider, AAPL, full=full, today=TODAY)
+
+        assert outcome.status == "failed"
+        assert "no final bar" in outcome.message
+        assert len(store.stores) == 1
+        assert store.stored_actions[1] == [DIVIDEND_2020, SPLIT_2020]
+    assert [m["status"] for m in store.marks] == ["failed", "failed"]
+
+
 async def test_a_close_within_the_guard_is_a_correction_and_is_stored():
     days = _days(date(2026, 12, 1), 3)
     store = FakeStore()

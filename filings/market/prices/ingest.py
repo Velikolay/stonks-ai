@@ -250,6 +250,24 @@ async def update_listing(
         )
         bars = [b for b in bars if b.is_consistent]
 
+    if series is not None and series.last_bar_date is not None and not bars:
+        # A window over stored days that gives no final bar is a bad answer,
+        # not an empty history: storing it would replace the actions of the
+        # window (of the whole history, with ``since`` None) with its own.
+        outcome.status = FAILED
+        outcome.message = (
+            f"the provider gave no final bar from {start or 'the first day'} "
+            f"through {today}; nothing written"
+        )
+        await store.mark(
+            listing.ticker_id,
+            source=provider.name,
+            symbol=symbol,
+            status=FAILED,
+            error=outcome.message,
+        )
+        return outcome
+
     if series is not None and bars:
         stored = await store.closes(listing.ticker_id, start, bars[-1].day)
         moved = [] if force or overrides_changed else _moved(bars, stored)
