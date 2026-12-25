@@ -187,7 +187,11 @@ def parse(
     columns = {
         k: quotes.get(k) or [] for k in ("open", "high", "low", "close", "volume")
     }
+    adjusted_column = (
+        ((result.get("indicators") or {}).get("adjclose") or [{}])[0] or {}
+    ).get("adjclose") or []
     rows: dict[date, tuple[float, float, float, float, int]] = {}
+    adjusted: dict[date, float] = {}
     for i, stamp in enumerate(result.get("timestamp") or []):
         o, h, low, c, v = (
             columns[k][i] if i < len(columns[k]) else None
@@ -195,7 +199,10 @@ def parse(
         )
         if o is None or h is None or low is None or c is None:
             continue  # no trade printed, or a close not yet published
-        rows[_day(int(stamp), zone)] = (o, h, low, c, int(v or 0))
+        day = _day(int(stamp), zone)
+        rows[day] = (o, h, low, c, int(v or 0))
+        if i < len(adjusted_column) and adjusted_column[i] is not None:
+            adjusted[day] = float(adjusted_column[i])
     days = sorted(rows)
 
     bars = []
@@ -237,6 +244,7 @@ def parse(
         bars=window,
         actions=actions,
         final_through=final,
+        adjusted_closes={b.day: adjusted[b.day] for b in window if b.day in adjusted},
     )
 
 

@@ -90,8 +90,8 @@ def test_a_narrow_refresh_loads_only_its_pipelines_config():
 def test_each_pipeline_names_its_stages_group():
     for record in pipeline.PIPELINES:
         assert {stage.group for stage in record.stages} == {record.name}
-    assert pipeline.STAGE_GROUPS == ("financials", "kpi", "splits")
-    assert pipeline.ISOLATED_GROUPS == ("kpi", "splits")
+    assert pipeline.STAGE_GROUPS == ("financials", "kpi", "splits", "prices")
+    assert pipeline.ISOLATED_GROUPS == ("kpi", "splits", "prices")
 
 
 def test_every_stage_declares_the_tables_it_is_given():

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 
 from filings.market.prices.ingest import Listing, Outcome
+from filings.refresh.pipeline import RefreshFailure, RefreshReport
 from filings.scripts import prices
 
 AAPL = Listing(1, 1, "AAPL", "Nasdaq")
 NVDA = Listing(8, 8, "NVDA", "Nasdaq")
+GOOG = Listing(3, 2, "GOOG", "Nasdaq")
+GOOGL = Listing(2, 2, "GOOGL", "Nasdaq")
 
 
 def test_the_summary_lists_each_listing_and_the_totals():
@@ -55,3 +59,32 @@ def test_an_unknown_provider_exits_2(monkeypatch):
     monkeypatch.setattr(prices, "load_dotenv", lambda: None)
     monkeypatch.setenv("DATABASE_URL", "postgresql://nowhere/none")
     assert prices.main(["--provider", "stooq"]) == 2
+
+
+def test_only_the_companies_whose_prices_changed_are_refreshed(monkeypatch, capsys):
+    calls = []
+
+    async def refresh(companies, database_url, *, stages, jobs):
+        calls.append((companies, database_url, stages, jobs))
+        return RefreshReport(failures=[RefreshFailure(8, "prices", None, "boom")])
+
+    monkeypatch.setattr(prices, "refresh_companies", refresh)
+    outcomes = [
+        Outcome(AAPL, "ok"),
+        Outcome(NVDA, "ok", inserted=1, changed=True),
+        Outcome(GOOG, "ok", changed=True),
+        Outcome(GOOGL, "ok", actions=1, changed=True),
+    ]
+    report = asyncio.run(prices.refresh_changed(outcomes, "postgresql://db", jobs=3))
+    assert calls == [([2, 8], "postgresql://db", ["prices"], 3)]
+    assert not report.ok
+    assert capsys.readouterr().out.strip() == "prices refreshed for 1 of 2 companies"
+
+
+def test_nothing_changed_refreshes_nothing(monkeypatch):
+    async def refresh(*args, **kwargs):
+        raise AssertionError("no company changed")
+
+    monkeypatch.setattr(prices, "refresh_companies", refresh)
+    report = asyncio.run(prices.refresh_changed([Outcome(AAPL, "ok")], "db"))
+    assert report.ok

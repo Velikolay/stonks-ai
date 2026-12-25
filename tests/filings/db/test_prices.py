@@ -1,6 +1,6 @@
 """The price store against the migrated test database: bars upserted only
-where they changed, actions replaced by window, and failures recorded
-without touching stored bars."""
+where they changed, actions replaced by window, failures recorded without
+touching stored bars, and the charts' reads on each basis."""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from decimal import Decimal
 import pytest
 from sqlalchemy import text
 
+from filings.db.prices import NONE, SPLIT_BASIS, TOTAL
 from filings.models.prices import DIVIDEND, OVERRIDE, SPLIT, PriceAction, PriceBar
 
 
@@ -17,6 +18,8 @@ from filings.models.prices import DIVIDEND, OVERRIDE, SPLIT, PriceAction, PriceB
 def ticker(test_engine) -> int:
     with test_engine.begin() as conn:
         conn.execute(text("TRUNCATE core.companies RESTART IDENTITY CASCADE"))
+        # Derived rows carry no foreign key, so the cascade leaves them.
+        conn.execute(text("TRUNCATE derived.price_adjustments"))
         company = conn.execute(
             text("INSERT INTO core.companies (name) VALUES ('Apple Inc.') RETURNING id")
         ).scalar_one()
@@ -159,3 +162,231 @@ async def test_tickers_lists_core_tickers_and_a_deleted_ticker_takes_its_prices(
             )
         ).scalar_one()
     assert left == 0
+
+
+async def test_fetched_at_moves_only_when_a_reader_would_see_a_change(db, ticker):
+    first = await _store(db, ticker, actions=[SPLIT_2020])
+    assert first.changed
+    before = await db.prices.series(ticker)
+
+    same = await _store(db, ticker, actions=[SPLIT_2020])
+    assert not same.changed
+    after = await db.prices.series(ticker)
+    assert after.fetched_at == before.fetched_at
+    assert after.checked_at > before.checked_at
+
+    # A new action alone, or a later final day alone, is a change.
+    dividend = await _store(db, ticker, actions=[DIVIDEND_2020, SPLIT_2020])
+    assert (dividend.inserted, dividend.updated) == (0, 0)
+    assert dividend.others_changed and dividend.changed
+    moved = await db.prices.series(ticker)
+    assert moved.fetched_at > after.fetched_at
+
+    final = await _store(
+        db, ticker, actions=[DIVIDEND_2020, SPLIT_2020], final=date(2020, 8, 28)
+    )
+    assert final.changed
+    assert (await db.prices.series(ticker)).final_through == date(2020, 8, 28)
+
+
+# --- The charts' reads -------------------------------------------------------
+
+SEPTEMBER = _bar(date(2020, 9, 1), "130.00")
+#: The 4-for-1 split of 2020-08-31, and a dividend of a fifth of the price
+#: going ex on 2020-09-01, as the price_adjustments stage writes them: a
+#: row's factors hold for the bars before its ex-date.
+FACTORS = [(date(2020, 8, 31), 0.25, 0.2), (date(2020, 9, 1), 1.0, 0.8)]
+
+
+def _adjust(test_engine, ticker, factors=FACTORS) -> None:
+    with test_engine.begin() as conn:
+        conn.execute(text("DELETE FROM derived.price_adjustments"))
+        for ex_date, split, total in factors:
+            conn.execute(
+                text(
+                    "INSERT INTO derived.price_adjustments (company_id, ticker_id, "
+                    "ex_date, split_factor, total_factor) SELECT company_id, id, "
+                    ":ex_date, :split, :total FROM core.tickers WHERE id = :id"
+                ),
+                {"id": ticker, "ex_date": ex_date, "split": split, "total": total},
+            )
+
+
+def _add_ticker(test_engine, symbol: str, company: str | None = None) -> int:
+    with test_engine.begin() as conn:
+        if company is not None:
+            company_id = conn.execute(
+                text("INSERT INTO core.companies (name) VALUES (:n) RETURNING id"),
+                {"n": company},
+            ).scalar_one()
+        else:
+            company_id = conn.execute(
+                text("SELECT id FROM core.companies WHERE name = 'Apple Inc.'")
+            ).scalar_one()
+        return conn.execute(
+            text(
+                "INSERT INTO core.tickers (ticker, exchange, status, company_id) "
+                "VALUES (:t, 'Nasdaq', 'active', :c) RETURNING id"
+            ),
+            {"t": symbol, "c": company_id},
+        ).scalar_one()
+
+
+def _rows(bars):
+    return [(b.day, b.open, b.high, b.low, b.close, b.volume) for b in bars]
+
+
+@pytest.fixture
+async def priced(db, ticker, test_engine) -> int:
+    await _store(db, ticker, bars=BARS + [SEPTEMBER], actions=[SPLIT_2020])
+    _adjust(test_engine, ticker)
+    return ticker
+
+
+START, END = date(2020, 1, 1), date(2020, 12, 31)
+
+
+async def test_daily_bars_on_each_basis(db, priced):
+    traded = await db.prices.bars(priced, START, END, "day", NONE)
+    assert [(b.day, b.close, b.volume) for b in traded] == [
+        (date(2020, 8, 27), 500.04, 1000),
+        (date(2020, 8, 28), 499.23, 1000),
+        (date(2020, 8, 31), 129.04, 1000),
+        (date(2020, 9, 1), 130.0, 1000),
+    ]
+
+    split = await db.prices.bars(priced, START, END, "day", SPLIT_BASIS)
+    assert _rows(split)[0] == pytest.approx(
+        (date(2020, 8, 27), 125.01, 125.26, 124.76, 125.01, 4000)
+    )
+    assert [b.close for b in split] == pytest.approx([125.01, 124.8075, 129.04, 130])
+    assert [b.volume for b in split] == [4000, 4000, 1000, 1000]
+
+    total = await db.prices.bars(priced, START, END, "day", TOTAL)
+    assert [b.close for b in total] == pytest.approx([100.008, 99.846, 103.232, 130])
+    # Volume is on today's share count whatever the price's basis.
+    assert [b.volume for b in total] == [4000, 4000, 1000, 1000]
+
+
+async def test_a_bucket_rolls_up_its_days_across_a_split(db, priced):
+    weeks = await db.prices.bars(priced, START, END, "week", SPLIT_BASIS)
+    assert [_rows([b])[0] for b in weeks] == [
+        pytest.approx((date(2020, 8, 28), 125.01, 125.26, 124.5575, 124.8075, 8000)),
+        pytest.approx((date(2020, 9, 1), 129.04, 131, 128.04, 130, 2000)),
+    ]
+
+    # August holds two days before the split and the split's day.
+    (august, september) = await db.prices.bars(priced, START, END, "month", SPLIT_BASIS)
+    assert _rows([august])[0] == pytest.approx(
+        (date(2020, 8, 31), 125.01, 130.04, 124.5575, 129.04, 9000)
+    )
+    assert _rows([september])[0] == pytest.approx(
+        (date(2020, 9, 1), 130, 131, 129, 130, 1000)
+    )
+
+    (year,) = await db.prices.bars(priced, START, END, "year", NONE)
+    assert _rows([year])[0] == pytest.approx(
+        (date(2020, 9, 1), 500.04, 501.04, 128.04, 130, 4000)
+    )
+
+
+async def test_bars_keep_to_the_window_and_refuse_an_unknown_unit(db, priced):
+    window = await db.prices.bars(
+        priced, date(2020, 8, 28), date(2020, 8, 31), "day", NONE
+    )
+    assert [b.day for b in window] == [date(2020, 8, 28), date(2020, 8, 31)]
+    assert await db.prices.bars(priced, date(2021, 1, 1), END, "day", NONE) == []
+    with pytest.raises(ValueError, match="unit"):
+        await db.prices.bars(priced, START, END, "hour", NONE)
+    with pytest.raises(ValueError, match="basis"):
+        await db.prices.bars(priced, START, END, "day", "adjusted")
+
+
+async def test_previous_close_is_the_last_bar_before_on_the_basis(db, priced):
+    before = date(2020, 8, 31)
+    assert await db.prices.previous_close(priced, before, NONE) == 499.23
+    assert await db.prices.previous_close(priced, before, SPLIT_BASIS) == (
+        pytest.approx(124.8075)
+    )
+    assert await db.prices.previous_close(priced, before, TOTAL) == (
+        pytest.approx(99.846)
+    )
+    assert await db.prices.previous_close(priced, date(2020, 8, 27), NONE) is None
+
+
+async def test_latest_puts_the_close_before_on_the_last_ones_share_count(
+    db, ticker, test_engine
+):
+    await _store(db, ticker)
+    _adjust(test_engine, ticker)
+    other = _add_ticker(test_engine, "MSFT", company="Microsoft Corp.")
+    await _store(db, other, bars=[SEPTEMBER])
+    unpriced = _add_ticker(test_engine, "TSLA", company="Tesla, Inc.")
+
+    latest = await db.prices.latest([ticker, other, unpriced, ticker])
+    assert set(latest) == {ticker, other}
+    last = latest[ticker]
+    assert (last.day, last.close, last.previous_day) == (
+        date(2020, 8, 31),
+        129.04,
+        date(2020, 8, 28),
+    )
+    # 499.23 traded before the 4-for-1 split is 124.8075 after it.
+    assert last.previous_close == pytest.approx(124.8075)
+    lone = latest[other]
+    assert (lone.close, lone.previous_day, lone.previous_close) == (130.0, None, None)
+    assert await db.prices.latest([]) == {}
+
+
+async def test_listings_serve_a_ticker_from_its_own_series_or_its_companys(
+    db, ticker, test_engine
+):
+    assert await db.prices.listings(["AAPL"]) == {}
+
+    await _store(db, ticker)
+    own = _add_ticker(test_engine, "AAPL.B")
+    await _store(db, own, bars=[SEPTEMBER])
+    _add_ticker(test_engine, "AAPLX")
+    _add_ticker(test_engine, "EMPTY", company="No Bars Inc.")
+
+    found = await db.prices.listings([" aapl ", "AAPL.B", "aaplx", "EMPTY", "XYZ", ""])
+    assert list(found) == ["AAPL", "AAPL.B", "AAPLX"]
+    assert (found["AAPL"].ticker_id, found["AAPL"].ticker) == (ticker, "AAPL")
+    assert found["AAPL.B"].ticker_id == own
+    fallback = found["AAPLX"]
+    assert (fallback.requested, fallback.ticker_id, fallback.ticker) == (
+        "AAPLX",
+        ticker,
+        "AAPL",
+    )
+    assert (fallback.first_bar_date, fallback.last_bar_date) == (
+        date(2020, 8, 27),
+        date(2020, 8, 31),
+    )
+    assert (fallback.source, fallback.currency, fallback.exchange) == (
+        "yahoo",
+        "USD",
+        "Nasdaq",
+    )
+    assert fallback.adjustments is None
+
+
+async def test_a_listings_version_follows_its_bars_and_factors(db, ticker, test_engine):
+    await _store(db, ticker)
+
+    async def version() -> str:
+        return (await db.prices.listings(["AAPL"]))["AAPL"].version
+
+    first = await version()
+    await _store(db, ticker)
+    assert await version() == first
+
+    _adjust(test_engine, ticker)
+    with_factors = await version()
+    assert with_factors != first
+    _adjust(test_engine, ticker, factors=[(date(2020, 8, 31), 0.25, 0.24)])
+    assert await version() not in (first, with_factors)
+
+    changed = await version()
+    await _store(db, ticker, bars=BARS + [SEPTEMBER])
+    assert await version() != changed

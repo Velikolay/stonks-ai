@@ -1,4 +1,4 @@
-"""Add daily market prices: each listing's bars as traded, and its actions.
+"""Add daily market prices: bars as traded, actions, adjustment factors.
 
 Raw, written by ``make prices-ingest`` only (filings/market/prices/):
 ``price_series``, one row per priced listing of ``core.tickers`` with its
@@ -6,7 +6,11 @@ source and how fresh it is; ``price_bars``, a bar per trading day at the
 prices and volume printed that day; ``price_actions``, the splits and cash
 dividends the provider lists, and the splits a company's
 ``price-splits.csv`` adds. Adjusted prices are derived from these, never
-stored (docs/market-data.md).
+downloaded (docs/market-data.md).
+
+Derived, rebuilt by the refresh's ``prices`` group: ``price_adjustments``,
+the factors per ex-date that put a bar on today's share count, with or
+without the dividends since reinvested.
 
 Revision ID: 0011
 Revises: 0010
@@ -117,7 +121,28 @@ def upgrade() -> None:
         schema="raw",
     )
 
+    # A bar dated before ex_date, and on or after the ex-date before it,
+    # times split_factor is on today's share count; times total_factor it
+    # also has every dividend since reinvested.
+    op.create_table(
+        "price_adjustments",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        sa.Column("ex_date", sa.Date(), nullable=False),
+        sa.Column("split_factor", sa.Float(), nullable=False),
+        sa.Column("total_factor", sa.Float(), nullable=False),
+        sa.PrimaryKeyConstraint("ticker_id", "ex_date"),
+        schema="derived",
+    )
+    op.create_index(
+        "ix_price_adjustments_company_id",
+        "price_adjustments",
+        ["company_id"],
+        schema="derived",
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("price_adjustments", schema="derived")
     for table in ("price_actions", "price_bars", "price_series"):
         op.drop_table(table, schema="raw")

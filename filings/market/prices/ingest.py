@@ -14,6 +14,9 @@ One listing at a time (:func:`update_listing`):
    rewrote history. Nothing is written and the series says ``conflict``
    until a run with ``force`` takes the provider's version.
 4. Bars, actions and the series row in one transaction.
+5. A whole history checks the factors its actions give against the
+   provider's own adjusted closes, one ex-date at a time, and warns where
+   they step apart (:func:`~.adjust.disagreements`).
 
 :func:`update_listings` runs several listings at once and keeps a failure
 to the listing it happened in.
@@ -47,7 +50,7 @@ from filings.db.prices import (
 )
 from filings.models.prices import OVERRIDE, PROVIDER, SPLIT, PriceAction, PriceBar
 
-from .adjust import with_unlisted
+from .adjust import disagreements, steps, with_unlisted
 from .listings import priced_tickers, unlisted_splits
 from .provider import History, PriceProvider
 
@@ -118,6 +121,8 @@ class Outcome:
     first: Optional[date] = None
     last: Optional[date] = None
     final_through: Optional[date] = None
+    #: The store changed what a reader of the listing's prices sees.
+    changed: bool = False
     message: str = ""
     warnings: List[str] = field(default_factory=list)
 
@@ -305,6 +310,16 @@ async def update_listing(
     actions = list(history.actions)
     if whole:
         actions += [o for o in unlisted if o not in redundant]
+    if whole and history.adjusted_closes:
+        closes = [(b.day, b.close) for b in bars]
+        apart = disagreements(closes, steps(closes, actions), history.adjusted_closes)
+        if apart:
+            day, ours, theirs = apart[0]
+            outcome.warnings.append(
+                f"{len(apart)} ex-dates where the provider's adjusted closes "
+                f"step otherwise than its actions (first {day}: {ours:.6f}, "
+                f"provider {theirs:.6f})"
+            )
     odd = off_cent(bars, history.currency)
     if odd:
         outcome.warnings.append(
@@ -328,6 +343,7 @@ async def update_listing(
     outcome.first = stored_now.first_bar_date
     outcome.last = stored_now.last_bar_date
     outcome.final_through = final
+    outcome.changed = stored_now.changed
     return outcome
 
 

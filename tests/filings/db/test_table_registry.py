@@ -23,6 +23,7 @@ COMPATIBLE = {
     pl.Boolean: {"boolean"},
     pl.Date: {"date"},
     pl.Datetime: {"timestamp without time zone", "timestamp with time zone"},
+    pl.Float64: {"double precision"},
     pl.List: {"ARRAY"},
 }
 

@@ -1,18 +1,26 @@
 """The price store: ``raw.price_series``, ``raw.price_bars`` and
-``raw.price_actions`` (docs/market-data.md).
+``raw.price_actions``, and the charts' reads of them with
+``derived.price_adjustments`` (docs/market-data.md).
 
 A listing's bars and actions are written in one transaction with its
 series row: a bar copied into a temporary table and upserted, so the same
 statement stores twelve thousand bars or one, and a bar that did not
 change is not rewritten.
+
+A chart's bars are sampled in one statement: each daily bar takes its
+factor from the listing's adjustments, found by binary search over their
+ex-dates, and the bars are rolled up by week, month, quarter or year. So a
+bar is on the chart once its transaction commits, and nothing is stored
+per interval.
 """
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Optional, Sequence
+from typing import Any, Dict, Optional, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -23,7 +31,19 @@ from ..pg_schemas import qualified
 SERIES = qualified("price_series")
 BARS = qualified("price_bars")
 ACTIONS = qualified("price_actions")
+ADJUSTMENTS = qualified("price_adjustments")
 TICKERS = qualified("tickers")
+
+#: The bases a price is served on: as traded, on today's share count, and
+#: with every dividend since reinvested too.
+NONE = "none"
+SPLIT_BASIS = "split"
+TOTAL = "total"
+BASES = (SPLIT_BASIS, TOTAL, NONE)
+_FACTOR_COLUMN = {SPLIT_BASIS: "split_factor", TOTAL: "total_factor"}
+
+#: What a chart's bars roll up by (``date_trunc``'s units).
+UNITS = ("day", "week", "month", "quarter", "year")
 
 #: A series' state after its last fetch.
 OK = "ok"
@@ -70,6 +90,89 @@ class Stored:
     actions: int
     first_bar_date: Optional[date]
     last_bar_date: Optional[date]
+    #: The stored actions, or the series' source, symbol, currency or last
+    #: final day, are not what they were.
+    others_changed: bool = False
+
+    @property
+    def changed(self) -> bool:
+        """Anything a reader of the listing's prices sees is new."""
+        return bool(self.inserted or self.updated or self.others_changed)
+
+
+@dataclass(frozen=True)
+class PricedListing:
+    """The listing a ticker's prices are served from: its own, or, for a
+    ticker with no bars of its own (GOOGM), its company's first listing
+    that has some."""
+
+    requested: str
+    ticker_id: int
+    company_id: int
+    ticker: str
+    exchange: str
+    source: str
+    currency: Optional[str]
+    first_bar_date: date
+    last_bar_date: date
+    final_through: Optional[date]
+    fetched_at: Optional[datetime]
+    #: A digest of the listing's factors, which the refresh rewrites after
+    #: the fetch that brought a split or a dividend.
+    adjustments: Optional[str]
+
+    @property
+    def version(self) -> str:
+        """Changes whenever a bar, an action or a factor of the listing
+        does: what a response built from it can be cached by."""
+        parts = (
+            self.ticker_id,
+            self.fetched_at.isoformat() if self.fetched_at else "",
+            self.last_bar_date,
+            self.final_through,
+            self.adjustments or "",
+        )
+        return hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest()[:16]
+
+
+@dataclass(frozen=True)
+class SampledBar:
+    """A chart's bar: one trading day, or a week, month, quarter or year
+    of them dated by its last trading day."""
+
+    day: date
+    open: float
+    high: float
+    low: float
+    close: float
+    volume: int
+
+
+@dataclass(frozen=True)
+class LatestClose:
+    """A listing's last close, and the one before it on the same share
+    count."""
+
+    ticker_id: int
+    day: date
+    close: float
+    previous_day: Optional[date]
+    previous_close: Optional[float]
+
+
+def _factor_column(basis: str) -> Optional[str]:
+    if basis not in BASES:
+        raise ValueError(f"unknown basis {basis!r}; choose from {BASES}")
+    return _FACTOR_COLUMN.get(basis)
+
+
+def _factor_after(column: str, ticker: str, day: str) -> str:
+    """SQL for the factor of a bar on ``day``: the first adjustment of the
+    listing dated after it, else 1."""
+    return (
+        f"coalesce((SELECT a.{column} FROM {ADJUSTMENTS} a WHERE a.ticker_id = "
+        f"{ticker} AND a.ex_date > {day} ORDER BY a.ex_date LIMIT 1), 1)"
+    )
 
 
 class PriceOperationsAsync:
@@ -141,20 +244,33 @@ class PriceOperationsAsync:
         action, the overrides too. A date replaces the provider's actions
         from that day on and keeps the overrides, except one on the day and
         kind of an action written, which the provider now lists itself.
+
+        ``fetched_at`` moves only when the store changed something a reader
+        sees (:attr:`Stored.changed`), so it versions the listing's prices;
+        ``checked_at`` moves every time.
         """
         async with self.engine.connect() as conn:
             pg: Any = (await conn.get_raw_connection()).driver_connection
             async with pg.transaction():
+                state = (
+                    "SELECT source, symbol, currency, final_through "
+                    f"FROM {SERIES} WHERE ticker_id = $1"
+                )
+                listed = (
+                    "SELECT ex_date, kind, new_shares, old_shares, amount, origin "
+                    f"FROM {ACTIONS} WHERE ticker_id = $1"
+                )
+                state_before = await pg.fetchrow(state, ticker_id)
+                actions_before = {tuple(r) for r in await pg.fetch(listed, ticker_id)}
                 await pg.execute(
                     f"INSERT INTO {SERIES} AS s (ticker_id, source, symbol, currency, "
-                    "final_through, fetched_at, checked_at, status, error) "
-                    "VALUES ($1, $2, $3, $4, $5, now(), now(), $6, NULL) "
+                    "final_through, checked_at, status, error) "
+                    "VALUES ($1, $2, $3, $4, $5, now(), $6, NULL) "
                     "ON CONFLICT (ticker_id) DO UPDATE SET source = EXCLUDED.source, "
                     "symbol = EXCLUDED.symbol, "
                     "currency = coalesce(EXCLUDED.currency, s.currency), "
                     "final_through = coalesce(EXCLUDED.final_through, s.final_through), "
-                    "fetched_at = now(), checked_at = now(), "
-                    "status = EXCLUDED.status, error = NULL",
+                    "checked_at = now(), status = EXCLUDED.status, error = NULL",
                     ticker_id,
                     source,
                     symbol,
@@ -225,15 +341,25 @@ class PriceOperationsAsync:
                             for a in actions
                         ],
                     )
+                others_changed = state_before is None or tuple(state_before) != tuple(
+                    await pg.fetchrow(state, ticker_id)
+                )
+                others_changed |= actions_before != {
+                    tuple(r) for r in await pg.fetch(listed, ticker_id)
+                }
+                changed = bool(inserted or updated or others_changed)
                 span = await pg.fetchrow(
                     f"UPDATE {SERIES} s SET first_bar_date = b.first, "
-                    "last_bar_date = b.last FROM (SELECT min(trade_date) AS first, "
+                    "last_bar_date = b.last, "
+                    "fetched_at = CASE WHEN $2 THEN now() ELSE s.fetched_at END "
+                    "FROM (SELECT min(trade_date) AS first, "
                     f"max(trade_date) AS last FROM {BARS} WHERE ticker_id = $1) b "
                     "WHERE s.ticker_id = $1 "
                     "RETURNING s.first_bar_date, s.last_bar_date",
                     ticker_id,
+                    changed,
                 )
-        return Stored(inserted, updated, len(actions), span[0], span[1])
+        return Stored(inserted, updated, len(actions), span[0], span[1], others_changed)
 
     async def mark(
         self, ticker_id: int, *, source: str, symbol: str, status: str, error: str
@@ -257,3 +383,118 @@ class PriceOperationsAsync:
                     error=error,
                 ),
             )
+
+    # --- The charts' reads -------------------------------------------------
+
+    async def listings(self, tickers: Sequence[str]) -> Dict[str, PricedListing]:
+        """The listing each of ``tickers`` is served from, by the ticker as
+        asked (in capitals); a ticker no company lists, or whose company
+        has no bars, is left out."""
+        wanted = list(dict.fromkeys(t.strip().upper() for t in tickers if t.strip()))
+        if not wanted:
+            return {}
+        rows = await self._all(
+            "SELECT q.requested, l.* FROM unnest(CAST(:tickers AS text[])) "
+            "AS q(requested) CROSS JOIN LATERAL (SELECT t.id AS ticker_id, "
+            "t.company_id, t.ticker, t.exchange, s.source, s.currency, "
+            "s.first_bar_date, s.last_bar_date, s.final_through, s.fetched_at, "
+            "(SELECT md5(string_agg(concat_ws(':', a.ex_date, a.split_factor, "
+            "a.total_factor), ',' ORDER BY a.ex_date)) "
+            f"FROM {ADJUSTMENTS} a WHERE a.ticker_id = t.id) AS adjustments "
+            f"FROM {TICKERS} t JOIN {SERIES} s ON s.ticker_id = t.id "
+            "WHERE s.last_bar_date IS NOT NULL AND t.company_id = "
+            f"(SELECT company_id FROM {TICKERS} WHERE upper(ticker) = q.requested "
+            "ORDER BY id LIMIT 1) "
+            "ORDER BY upper(t.ticker) = q.requested DESC, t.id LIMIT 1) l",
+            tickers=wanted,
+        )
+        return {r.requested: PricedListing(*r) for r in rows}
+
+    async def bars(
+        self, ticker_id: int, start: date, end: date, unit: str, basis: str
+    ) -> list[SampledBar]:
+        """The listing's bars from ``start`` through ``end`` on ``basis``,
+        one per ``unit``: a day's bar as traded times its factor, rolled up
+        to the first open, the highest high, the lowest low, the last close
+        and the volume summed, the volume on today's share count."""
+        if unit not in UNITS:
+            raise ValueError(f"unknown unit {unit!r}; choose from {UNITS}")
+        column = _factor_column(basis)
+        if column is None:
+            factor = split = "1::float8"
+        else:
+            # Each bar's factor is looked up once, by binary search over the
+            # ex-dates; materialized, so the roll-up does not repeat it.
+            at = "[width_bucket(b.trade_date, f.bounds) + 1], 1)"
+            factor, split = f"coalesce(f.k{at}", f"coalesce(f.s{at}"
+        rows = await self._all(
+            "WITH f AS MATERIALIZED (SELECT array_agg(ex_date ORDER BY ex_date) "
+            "AS bounds, array_agg(split_factor ORDER BY ex_date) AS s, "
+            f"array_agg({column or 'split_factor'} ORDER BY ex_date) AS k "
+            f"FROM {ADJUSTMENTS} WHERE ticker_id = :ticker_id), "
+            "b AS MATERIALIZED (SELECT b.trade_date, "
+            "date_trunc(CAST(:unit AS text), b.trade_date::timestamp)::date "
+            "AS bucket, b.open::float8 AS open, b.high::float8 AS high, "
+            "b.low::float8 AS low, b.close::float8 AS close, b.volume, "
+            f"{factor} AS k, {split} AS s FROM {BARS} b, f "
+            "WHERE b.ticker_id = :ticker_id "
+            "AND b.trade_date BETWEEN :start AND :end) "
+            + (
+                "SELECT trade_date, open * k, high * k, low * k, close * k, "
+                "round(volume / s)::bigint FROM b ORDER BY trade_date"
+                if unit == "day"
+                else "SELECT max(trade_date), "
+                "(array_agg(open * k ORDER BY trade_date))[1], max(high * k), "
+                "min(low * k), (array_agg(close * k ORDER BY trade_date DESC))[1], "
+                "round(sum(volume / s))::bigint FROM b GROUP BY bucket "
+                "ORDER BY bucket"
+            ),
+            ticker_id=ticker_id,
+            start=start,
+            end=end,
+            unit=unit,
+        )
+        return [SampledBar(*r) for r in rows]
+
+    async def previous_close(
+        self, ticker_id: int, before: date, basis: str
+    ) -> Optional[float]:
+        """The close of the listing's last bar before ``before``, on
+        ``basis``: what a chart's change over its window is measured from."""
+        column = _factor_column(basis)
+        factor = (
+            "1"
+            if column is None
+            else _factor_after(column, "b.ticker_id", "b.trade_date")
+        )
+        rows = await self._all(
+            f"SELECT b.close::float8 * {factor} FROM {BARS} b "
+            "WHERE b.ticker_id = :ticker_id AND b.trade_date < :before "
+            "ORDER BY b.trade_date DESC LIMIT 1",
+            ticker_id=ticker_id,
+            before=before,
+        )
+        return rows[0][0] if rows else None
+
+    async def latest(self, ticker_ids: Sequence[int]) -> Dict[int, LatestClose]:
+        """Each listing's last close as traded, and the close before it on
+        the last one's share count, so a split between them is no change."""
+        ids = list(dict.fromkeys(ticker_ids))
+        if not ids:
+            return {}
+        previous = _factor_after("split_factor", "l.ticker_id", "prev.trade_date")
+        last = _factor_after("split_factor", "l.ticker_id", "last.trade_date")
+        rows = await self._all(
+            "SELECT l.ticker_id, last.trade_date, last.close::float8, "
+            f"prev.trade_date, prev.close::float8 * {previous} / {last} "
+            "FROM unnest(CAST(:ids AS int[])) AS l(ticker_id) "
+            "CROSS JOIN LATERAL (SELECT trade_date, close "
+            f"FROM {BARS} b WHERE b.ticker_id = l.ticker_id "
+            "ORDER BY trade_date DESC LIMIT 1) last "
+            "LEFT JOIN LATERAL (SELECT trade_date, close "
+            f"FROM {BARS} b WHERE b.ticker_id = l.ticker_id "
+            "AND b.trade_date < last.trade_date "
+            "ORDER BY trade_date DESC LIMIT 1) prev ON true",
+            ids=ids,
+        )
+        return {r[0]: LatestClose(*r) for r in rows}

@@ -11,8 +11,9 @@ Every module of ``filings/`` belongs to one layer:
   parsers, the documents layer, the XBRL loader, the stock-split
   library, market data). Core, storage and other sources, with no cycle between two
   source packages.
-- pipelines: the statements, the KPIs and the splits. Core, sources and
-  their own modules; another pipeline only through its published module.
+- pipelines: the statements, the KPIs, the splits and the prices. Core,
+  sources and their own modules; another pipeline only through its
+  published module.
 - composition: what runs the pipelines or serves them (the refresh
   pipeline and CLI, the scripts, the API). Anything.
 
@@ -44,7 +45,8 @@ COMPOSITION = "composition"
 STATEMENTS = "statements"
 KPIS = "kpis"
 SPLITS = "splits"
-PIPELINES = (STATEMENTS, KPIS, SPLITS)
+PRICES = "prices"
+PIPELINES = (STATEMENTS, KPIS, SPLITS, PRICES)
 
 #: Module prefix -> layer; the longest prefix that matches wins.
 LAYERS: dict[str, str] = {
@@ -55,6 +57,7 @@ LAYERS: dict[str, str] = {
     "filings.models": CORE,
     "filings.exchange_rates": CORE,
     "filings.market": SOURCES,
+    "filings.market.prices.stages": PRICES,
     "filings.fx": CORE,
     "filings.db": STORAGE,
     "filings.kpis.facts_store": STORAGE,
@@ -89,6 +92,7 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     STATEMENTS: ("filings.refresh.published",),
     KPIS: (),
     SPLITS: (),
+    PRICES: (),
 }
 
 ALLOWED_FROM: dict[str, frozenset[str]] = {

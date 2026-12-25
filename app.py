@@ -1,4 +1,5 @@
-"""FastAPI application serving the SEC filings data: statements, KPIs, splits."""
+"""FastAPI application serving the SEC filings data: statements, KPIs, splits
+and daily prices."""
 
 import logging
 import os
@@ -21,6 +22,8 @@ from api.kpi_review import router as kpi_review_router
 from api.kpi_review import set_filings_db as set_kpi_review_filings_db
 from api.kpis import router as kpis_router
 from api.kpis import set_filings_db as set_kpis_filings_db
+from api.prices import router as prices_router
+from api.prices import set_filings_db as set_prices_filings_db
 from api.splits import router as splits_router
 from api.splits import set_filings_db as set_splits_filings_db
 from filings.db import AsyncFilingsDatabase
@@ -53,6 +56,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_companies_filings_db,
         set_kpis_filings_db,
         set_splits_filings_db,
+        set_prices_filings_db,
         set_kpi_review_filings_db,
         set_issues_filings_db,
     ):
@@ -67,7 +71,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
 app = FastAPI(
     title="Stonks AI filings API",
-    description="Statements, segments, KPIs and stock splits from SEC filings",
+    description=(
+        "Statements, segments, KPIs and stock splits from SEC filings, "
+        "and daily prices"
+    ),
     version="1.0.0",
     lifespan=lifespan,
 )
@@ -99,5 +106,6 @@ app.include_router(admin_router)
 app.include_router(companies_router)
 app.include_router(kpis_router)
 app.include_router(splits_router)
+app.include_router(prices_router)
 app.include_router(kpi_review_router)
 app.include_router(issues_router)
