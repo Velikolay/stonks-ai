@@ -543,3 +543,23 @@ async def test_periods_are_a_listings_quarters_or_its_years_in_order(
     )
     assert (first.split_factor, first.total_factor) == (1.0, 0.97)
     assert await db.prices.periods(ticker + 1, yearly=False) == []
+
+
+async def test_all_series_gives_each_series_row_by_ticker(db, ticker):
+    assert await db.prices.all_series() == {}
+    await _store(db, ticker)
+    (state,) = (await db.prices.all_series()).values()
+    assert (state.ticker_id, state.status, state.final_through) == (
+        ticker,
+        "ok",
+        date(2020, 8, 31),
+    )
+
+
+async def test_one_run_at_a_time_holds_the_prices_lock(db):
+    async with db.prices.run_lock() as first:
+        assert first
+        async with db.prices.run_lock() as second:
+            assert not second
+    async with db.prices.run_lock() as again:
+        assert again

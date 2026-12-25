@@ -22,6 +22,7 @@ from api.kpi_review import router as kpi_review_router
 from api.kpi_review import set_filings_db as set_kpi_review_filings_db
 from api.kpis import router as kpis_router
 from api.kpis import set_filings_db as set_kpis_filings_db
+from api.prices import admin_router as prices_admin_router
 from api.prices import router as prices_router
 from api.prices import set_filings_db as set_prices_filings_db
 from api.splits import router as splits_router
@@ -107,5 +108,6 @@ app.include_router(companies_router)
 app.include_router(kpis_router)
 app.include_router(splits_router)
 app.include_router(prices_router)
+app.include_router(prices_admin_router)
 app.include_router(kpi_review_router)
 app.include_router(issues_router)

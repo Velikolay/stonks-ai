@@ -15,9 +15,15 @@ refresh, which takes minutes.
 loads of several companies share: moving its id sequence, or creating or
 reshaping ``config.override_loads``.
 
+``pg_try_advisory_lock(PRICES_LOCK)``: held by ``make prices-ingest`` for
+its whole run (:meth:`filings.db.prices.PriceOperationsAsync.run_lock`),
+so a scheduled run that starts while another is still going stops instead
+of fetching and writing the same listings at once.
+
 Kept apart from :mod:`.db` so the database layer takes them without polars.
 """
 
 COMPANY_LOCK = 20_261_218
 OVERRIDE_LOCK = 20_261_219
 TABLE_LOCK = 20_261_220
+PRICES_LOCK = 20_261_226

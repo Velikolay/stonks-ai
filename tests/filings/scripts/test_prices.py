@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 from datetime import date
+from types import SimpleNamespace
 
-from filings.market.prices.ingest import Listing, Outcome
+import pytest
+
+from filings.market.prices.ingest import Listing, Outcome, Probe
 from filings.refresh.pipeline import RefreshFailure, RefreshReport
 from filings.scripts import prices
 
@@ -88,3 +92,63 @@ def test_nothing_changed_refreshes_nothing(monkeypatch):
     monkeypatch.setattr(prices, "refresh_companies", refresh)
     report = asyncio.run(prices.refresh_changed([Outcome(AAPL, "ok")], "db"))
     assert report.ok
+
+
+def test_probe_and_full_do_not_go_together(monkeypatch):
+    monkeypatch.setattr(prices, "load_dotenv", lambda: None)
+    monkeypatch.setenv("DATABASE_URL", "postgresql://nowhere/none")
+    assert prices.main(["--probe", "--full"]) == 2
+
+
+def test_each_probe_says_what_it_found_and_what_it_left():
+    friday, thursday = date(2026, 12, 24), date(2026, 12, 23)
+    text = prices.probe_lines(
+        [
+            Probe("Nasdaq", AAPL, thursday, thursday, (NVDA, GOOG)),
+            Probe("NYSE", GOOGL, thursday, friday, (NVDA,)),
+            Probe("Other", NVDA, thursday, None, ()),
+        ]
+    )
+    assert text.splitlines() == [
+        "probe Nasdaq: AAPL has no final day after 2026-12-23; 2 listings not asked",
+        "probe NYSE: GOOGL is final through 2026-12-24, stored 2026-12-23; "
+        "its 1 other listings asked",
+        "probe Other: NVDA failed; its 0 other listings asked anyway",
+    ]
+
+
+class _HeldElsewhere:
+    """A database whose prices lock another run holds."""
+
+    def __init__(self, url):
+        self.closed = False
+
+        @contextlib.asynccontextmanager
+        async def run_lock():
+            yield False
+
+        self.prices = SimpleNamespace(run_lock=run_lock)
+
+    async def initialize(self):
+        pass
+
+    async def aclose(self):
+        self.closed = True
+
+
+@pytest.mark.parametrize("probe, code", [(True, 0), (False, 1)])
+def test_a_run_that_finds_another_going_stops(monkeypatch, probe, code):
+    monkeypatch.setattr(prices, "AsyncFilingsDatabase", _HeldElsewhere)
+    exit_code = asyncio.run(
+        prices.ingest(
+            database_url="postgresql://db",
+            tickers=[],
+            companies=[],
+            full=False,
+            force=False,
+            jobs=1,
+            provider_name="yahoo",
+            probe=probe,
+        )
+    )
+    assert exit_code == code

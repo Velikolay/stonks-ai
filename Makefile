@@ -1,7 +1,7 @@
 .PHONY: help install format lint test clean db-init db-reset db-status \
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
-	prices-ingest
+	prices-ingest prices-schedule
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -64,7 +64,8 @@ help:
 	@echo "  psql            - Open an interactive psql shell"
 	@echo ""
 	@echo "Market data commands (see docs/market-data.md):"
-	@echo "  prices-ingest     - Store daily price bars of every priced listing (TICKERS=, COMPANY_IDS=, FULL=1 whole histories, FORCE=1 take the provider's bars over a conflict)"
+	@echo "  prices-ingest     - Store daily price bars of every priced listing (TICKERS=, COMPANY_IDS=, PROBE=1 one request per exchange until a new day is final, FULL=1 whole histories, FORCE=1 take the provider's bars over a conflict)"
+	@echo "  prices-schedule   - Print the crontab lines that keep the prices up to date from this checkout (add them with crontab -e)"
 	@echo ""
 	@echo "Docker commands:"
 	@echo "  docker-up          - Start services"
@@ -176,8 +177,18 @@ prices-ingest:
 	python -m filings.scripts.prices \
 		$(if $(TICKERS),--tickers $(TICKERS)) \
 		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
+		$(if $(PROBE),--probe) \
 		$(if $(FULL),--full) \
 		$(if $(FORCE),--force)
+
+# The schedule of docs/market-data.md, section 8: a probe every 30 minutes,
+# whole histories every Saturday at 09:15, off the probe's half hours.
+# cron runs with a bare PATH, so the venv's python goes first.
+PRICES_CRON = cd $(CURDIR) && mkdir -p logs && PATH=$(CURDIR)/venv/bin:/usr/bin:/bin make -s prices-ingest
+prices-schedule:
+	@echo '# Daily prices (docs/market-data.md, section 8); add with crontab -e'
+	@echo '*/30 * * * * $(PRICES_CRON) PROBE=1 >> logs/prices.log 2>&1'
+	@echo '15 9 * * 6 $(PRICES_CRON) FULL=1 >> logs/prices.log 2>&1'
 
 refresh:
 	@echo "🔄 Refreshing financials..."
