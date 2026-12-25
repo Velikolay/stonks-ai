@@ -98,14 +98,21 @@ def releases(
     quarters: Sequence[FiscalPeriod], published: Mapping[date, T]
 ) -> dict[tuple[int, int], tuple[date, T]]:
     """Each quarter's earnings release: the first of ``published`` (a
-    document per day) dated within :data:`RELEASE_DAYS` after its end."""
+    document per day) dated within :data:`RELEASE_DAYS` after its end, and
+    no later than the end of the quarter after it: a document published
+    after that reports the later quarter, so a quarter whose release is
+    missing does not take the next one's (NVIDIA's fourth quarter of fiscal
+    2003 and the first quarter release of May 8, 2003)."""
     days = sorted(published)
     found = {}
-    for quarter in quarters:
+    for n, quarter in enumerate(quarters):
         i = bisect_right(days, quarter.end)
-        if i < len(days) and days[i] <= quarter.end + timedelta(days=RELEASE_DAYS):
-            found[(quarter.fiscal_year, quarter.fiscal_quarter)] = (
-                days[i],
-                published[days[i]],
-            )
+        if i == len(days) or days[i] > quarter.end + timedelta(days=RELEASE_DAYS):
+            continue
+        if n + 1 < len(quarters) and days[i] > quarters[n + 1].end:
+            continue
+        found[(quarter.fiscal_year, quarter.fiscal_quarter)] = (
+            days[i],
+            published[days[i]],
+        )
     return found

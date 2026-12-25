@@ -327,7 +327,7 @@ Because sampling is a query, a bar is on the chart the moment its transaction co
 
 The events the price chart marks (`GET /prices/events`) are placed the same way:
 
-- **Earnings:** a quarter's release is the first EDGAR 8-K or 6-K document published within 100 days after its end (`releases`), as the document ingest and the stock splits date releases. A day's release or letter is its URL before the day's other exhibits. The 8-Ks stored are the earnings exhibits (see AGENTS.md, Sources on EDGAR), so a company with no documents ingested has no earnings events.
+- **Earnings:** a quarter's release is the first EDGAR 8-K or 6-K document published within 100 days after its end (`releases`), as the document ingest and the stock splits date releases, and no later than the end of the quarter after it: a quarter whose release is not stored does not take the next quarter's (NVIDIA's fourth quarter of fiscal 2003 had read the first quarter's release of May 8, 2003). A day's release or letter is its URL before the day's other exhibits. The 8-Ks stored are the earnings exhibits (see AGENTS.md, Sources on EDGAR), so a company with no documents ingested has no earnings events.
 - **Filings:** every 10-K, 10-Q and 20-F and their amendments in `core.filings`, a shell's left out, with the filing's index URL. A 10-Q is in the quarter it reports on; an annual report in its year, with no quarter.
 - **Splits and dividends:** `raw.price_actions`, in the quarter of their ex-date: Apple's 2020 split in the fourth quarter of fiscal 2020, a dividend going ex in October in the first of the next year.
 

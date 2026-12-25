@@ -147,6 +147,17 @@ def test_a_quarters_release_is_the_first_document_within_100_days():
     assert releases(quarters, {}) == {}
 
 
+def test_a_quarter_with_no_release_does_not_take_the_next_quarters():
+    q1, q2 = [q for q in _quarters(CALENDAR_YEAR) if q.fiscal_year == 2025][:2]
+    # Q1 has no release of its own; Q2's comes 8 days after June 30, still
+    # within 100 days of March 31, and is Q2's alone.
+    q2_release = q2.end + timedelta(days=8)
+    assert q2_release <= q1.end + timedelta(days=100)
+    assert releases([q1, q2], {q2_release: "q2 release"}) == {
+        (2025, 2): (q2_release, "q2 release")
+    }
+
+
 def test_the_hundredth_day_is_the_last_a_release_is_read_on():
     (q1,) = [
         q
