@@ -3535,7 +3535,7 @@ make refresh COMPANY_IDS=7 STAGES=prices   # the derived price tables, from what
   and 1 otherwise.
 - A new company is priced by the first run after `make ingest` gives it a
   `core.tickers` row. A priced ticker the table lacks is passed over with
-  a warning.
+  a warning, and `GET /admin/prices/status` lists it under `problems`.
 - Each series has a status in `raw.price_series`. `failed`: the request
   raised, the provider does not know the symbol, or it answered with no
   final bar over days already stored. Nothing was written, and the next

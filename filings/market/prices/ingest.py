@@ -135,12 +135,17 @@ async def resolve_listings(
     tickers: Optional[Collection[str]] = None,
     companies: Optional[Collection[int]] = None,
     priced: Optional[Mapping[int, Sequence[str]]] = None,
+    *,
+    report_unstored: bool = False,
 ) -> Tuple[List[Listing], List[str]]:
     """The priced listings ``core.tickers`` holds, narrowed to ``tickers``
     or ``companies``, and the problems with what was asked.
 
     A priced ticker of a company not ingested yet is passed over with a
-    warning, as the override loader passes over its rows.
+    warning, as the override loader passes over its rows, and is a problem
+    only where ``tickers`` names it. With ``report_unstored`` every such
+    ticker is a problem instead of a warning: what the status endpoint
+    lists.
     """
     priced = priced_tickers() if priced is None else priced
     rows: Dict[Tuple[int, str], TickerRow] = {}
@@ -155,6 +160,7 @@ async def resolve_listings(
 
     listings: List[Listing] = []
     found = set()
+    unstored = set()
     for company_id in sorted(priced):
         if companies and company_id not in companies:
             continue
@@ -163,12 +169,15 @@ async def resolve_listings(
                 continue
             stored = rows.get((company_id, ticker))
             if stored is None:
-                logger.warning(
-                    "%s (company %s) is priced but not in core.tickers; "
-                    "ingest the company first",
-                    ticker,
-                    company_id,
-                )
+                if report_unstored:
+                    unstored.add(ticker)
+                else:
+                    logger.warning(
+                        "%s (company %s) is priced but not in core.tickers; "
+                        "ingest the company first",
+                        ticker,
+                        company_id,
+                    )
                 continue
             found.add(ticker)
             listings.append(
@@ -176,7 +185,7 @@ async def resolve_listings(
             )
     problems += [
         f"{t} is priced but not in core.tickers"
-        for t in sorted((wanted & pricing) - found)
+        for t in sorted(((wanted & pricing) - found) | unstored)
     ]
     return listings, problems
 
@@ -186,6 +195,18 @@ def _same(a: Sequence[PriceAction], b: Sequence[PriceAction]) -> bool:
         return (x.ex_date, x.kind, x.new_shares, x.old_shares, x.amount)
 
     return sorted(map(key, a)) == sorted(map(key, b))
+
+
+def _overrides_changed(
+    stored_actions: Sequence[PriceAction], unlisted: Sequence[PriceAction]
+) -> bool:
+    """The listing's ``price-splits.csv`` rows are not the override rows
+    stored, leaving out a row on the day of a split the provider lists."""
+    listed_days = {
+        a.ex_date for a in stored_actions if a.origin == PROVIDER and a.kind == SPLIT
+    }
+    expected = [o for o in unlisted if o.ex_date not in listed_days]
+    return not _same(expected, [a for a in stored_actions if a.origin == OVERRIDE])
 
 
 def _moved(
@@ -228,12 +249,8 @@ async def update_listing(
     symbol = provider.symbol_for(listing.ticker)
     series = await store.series(listing.ticker_id)
     stored_actions = await store.actions(listing.ticker_id) if series else []
-    listed_days = {
-        a.ex_date for a in stored_actions if a.origin == PROVIDER and a.kind == SPLIT
-    }
-    expected = [o for o in unlisted if o.ex_date not in listed_days]
-    overrides_changed = series is not None and not _same(
-        expected, [a for a in stored_actions if a.origin == OVERRIDE]
+    overrides_changed = series is not None and _overrides_changed(
+        stored_actions, unlisted
     )
     source_changed = series is not None and (
         series.source != provider.name or series.symbol != symbol
@@ -404,7 +421,8 @@ class Probe:
     """What :func:`probe_listings` found on one exchange."""
 
     exchange: str
-    #: The listing asked first: one whose final day is the exchange's newest.
+    #: The listing asked first: of those whose final day is the exchange's
+    #: newest, the one asked longest ago.
     listing: Listing
     #: The exchange's newest final day stored before the run.
     stored: date
@@ -433,11 +451,15 @@ async def probe_listings(
     """Update the listings a schedule's run needs to (``--probe``).
 
     Per exchange, one listing whose stored final day is the exchange's
-    newest is updated first. The exchange's other listings on that day are
+    newest is updated first: of those, the one asked longest ago, so a
+    listing that stops trading or lags its exchange holds the others back
+    for one run at most. The exchange's other listings on that day are
     updated only where the provider's final day for it is newer, or where
     its update failed; otherwise they are left alone. A listing behind its
     exchange, never fetched, failed or in conflict is updated whatever the
-    probe finds, so one bad run is caught up by the next. Returns the
+    probe finds, so one bad run is caught up by the next, and so is one
+    whose update fetches the whole history again (its provider, symbol or
+    ``price-splits.csv`` rows are not the ones stored). Returns the
     outcomes in the order of ``listings`` and the probes.
     """
     splits = unlisted_splits() if unlisted is None else unlisted
@@ -448,19 +470,40 @@ async def probe_listings(
     for listing in listings:
         exchanges.setdefault(listing.exchange, []).append(listing)
 
+    async def refetched(listing: Listing, state: SeriesState) -> bool:
+        if state.source != provider.name or state.symbol != provider.symbol_for(
+            listing.ticker
+        ):
+            return True
+        rows = splits.get((listing.company_id, listing.ticker.upper()), ())
+        return _overrides_changed(await store.actions(listing.ticker_id), rows)
+
     due: List[Listing] = []
     asked: List[Probe] = []
     for exchange, group in exchanges.items():
-        final = {}
+        final: Dict[int, date] = {}
+        checked: Dict[int, datetime] = {}
         for listing in group:
             state = states[listing.ticker_id]
-            if state is not None and state.status == OK and state.final_through:
-                final[listing.ticker_id] = state.final_through
+            if state is None or state.status != OK or not state.final_through:
+                continue
+            if await refetched(listing, state):
+                continue
+            final[listing.ticker_id] = state.final_through
+            checked[listing.ticker_id] = state.checked_at
         if not final:
             due += group
             continue
         newest = max(final.values())
-        current = [x for x in group if final.get(x.ticker_id) == newest]
+        by_id = {x.ticker_id: x for x in group}
+        # Asked longest ago first; a tie keeps the order of ``listings``.
+        current = [
+            by_id[t]
+            for t in sorted(
+                (t for t, day in final.items() if day == newest),
+                key=checked.__getitem__,
+            )
+        ]
         due += [x for x in group if final.get(x.ticker_id) != newest]
         asked.append(Probe(exchange, current[0], newest, None, tuple(current[1:])))
 
