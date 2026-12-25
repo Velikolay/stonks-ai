@@ -69,6 +69,36 @@ and each refresh stage do. Paths are relative to the repository root.
    announcement's date and quote, a `delete` row vetoes one; then `make
    overrides-load COMPANY_IDS=<id>` and a full `make refresh COMPANY_IDS=<id>`, since
    `STAGES=splits` does not rebuild the statements' `filing_splits`.
+6. Price it. Prices read only the ticker and the filings' fiscal calendar,
+   so they need none of the later phases. `make prices-ingest
+   COMPANY_IDS=<id>` stores the first ticker's whole daily history in one
+   request and refreshes the company's `prices` group. The schedule does
+   the same on its next run, since a listing never fetched is always
+   asked. Then read `make diagnose COMPANY_IDS=<id> FILES=20`
+   (docs/market-data.md, section 12) and settle each row:
+   - **No priced listing**: the provider does not know the first ticker
+     (a foreign listing, a class suffix). Add the ticker that trades to
+     `company-ids.csv` under the same id, and a `price-listings.csv` row
+     in the company's folder pricing it (`priced` true), with the first
+     ticker's row at `priced` false. A second listing to price beside the
+     first (another share class) is a `priced` true row alone.
+   - **A split only the filings show**, with no move in the bars: the
+     provider applies it to its prices without listing it. Add a
+     `price-splits.csv` row quoting the document that states it (ASML's
+     77-for-100 of 2012); the next run fetches the history again.
+   - **A split only the provider shows**: explained when the company's
+     documents say why (S&P Global's 2026 spin-off, which Yahoo lists as a
+     1057:1000 split; Alphabet's 2014 class distribution at 1998:1000).
+   - **A close that moves more than 40%**: check the date against the
+     company's releases and the news. A real move is explained. A split the
+     provider neither lists nor applies has no override shape yet (a
+     `price-splits.csv` row would convert prices that are already as
+     traded): report it to the user.
+   - **Prices in a shell period**: a de-SPAC's bars before the merger are
+     the SPAC's (SoFi's through March 2021). They are explained for now;
+     whether such prices should start at the company's first own period is
+     still an open decision for the user.
+   - **`failed` or `conflict`**: AGENTS.md, Daily prices.
 
 ## Phase 2: Statements
 

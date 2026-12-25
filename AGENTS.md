@@ -3510,11 +3510,67 @@ is a measured loop on the golden set: the
 [improve-kpi-extraction](.claude/skills/improve-kpi-extraction/SKILL.md)
 skill.
 
+## Daily prices
+
+Each company's first ticker in `company-ids.csv` is priced: its daily bars
+as traded, with the splits and cash dividends the provider lists, from
+Yahoo's chart endpoint (personal use only; the provider is one interface,
+chosen by `PRICE_PROVIDER`). The design, its rules and the measured costs
+are in [docs/market-data.md](docs/market-data.md); this is how to run it.
+
+```bash
+make prices-ingest                         # every priced listing: whole history first, then from 10 days before its last bar
+make prices-ingest COMPANY_IDS=7           # some listings (or TICKERS=NFLX)
+make prices-ingest PROBE=1                 # what the schedule runs: one listing per exchange, the others only for a new final day
+make prices-ingest FULL=1                  # every history again; a stored close that moved is refused
+make prices-ingest TICKERS=NFLX FORCE=1    # take the provider's version over a refused one
+make prices-schedule                       # print the two crontab lines for this checkout
+make refresh COMPANY_IDS=7 STAGES=prices   # the derived price tables, from what is stored
+```
+
+- A run refreshes the `prices` group of every company whose store it
+  changed, and a plain `make refresh` runs the group after the splits. A
+  run holds `PRICES_LOCK` from start to end; one that finds it held stops,
+  with exit status 0 under `PROBE=1` (the next scheduled run catches up)
+  and 1 otherwise.
+- A new company is priced by the first run after `make ingest` gives it a
+  `core.tickers` row. A priced ticker the table lacks is passed over with
+  a warning.
+- Each series has a status in `raw.price_series`. `failed`: the request
+  raised, the provider does not know the symbol, or it answered with no
+  final bar over days already stored. Nothing was written, and the next
+  run asks again. `conflict`: the response moves a stored close by more
+  than 0.5%. Nothing was written, and every run reports it until it is
+  settled. The cause is a split the provider applies to its prices before
+  it lists it, one it lists and does not apply, or a rewrite of its own
+  history: read the provider's splits and the move section of `20` first.
+  A split applied and not listed goes in `price-splits.csv`; a provider's
+  correction of its own history is taken with `FORCE=1` for that ticker.
+- Two CSVs in the company's folder, read by the ingest when it runs and
+  checked by `make overrides-check` and CI, never loaded by
+  `overrides-load`: `price-listings.csv` (`company_id,ticker,priced,note`)
+  prices another listing beside the first ticker, or stops pricing the
+  first; `price-splits.csv`
+  (`company_id,ticker,ex_date,new_shares,old_shares,source_url,quote,note`)
+  holds a split the provider applies without listing it, with the
+  document that states it (ASML's 77-for-100 consolidation of 2012). A
+  changed `price-splits.csv` makes the next run fetch that listing's whole
+  history and replace its stored override rows. Both speak for prices
+  alone: the statements read `stock-split-overrides.csv`, and no price.
+- `GET /admin/prices/status` lists every listing with its last final
+  day, `behind_days` against the newest of its exchange, and the status
+  and error of its last run: what to read when a schedule seems stopped.
+  Diagnostic `20` (`make diagnose COMPANY_IDS=<id> FILES=20`) checks the
+  stored bars themselves; how to read its rows is in docs/market-data.md,
+  section 12.
+
 ## Guardrails
 
 - Never ingest a new company with a `LIMIT`. Load its full XBRL history first; a partial history breaks comparative-value chaining and fabricates gaps and disjoint series.
 - A change to a refresh stage or rule is proven by snapshots of every company: before and after must compare equal except for the rows the change means to move, and a `SHUFFLE=` refresh must compare equal to a plain one.
 - Never `UPDATE` or `DELETE` in `financial_facts`. It is the raw record; corrections go in `financial-facts-overrides.csv`.
+- Never `UPDATE` or `DELETE` in `raw.price_series`, `raw.price_bars` or `raw.price_actions`: `make prices-ingest` alone writes them. A split the provider applies without listing it goes in `price-splits.csv`, a listing in `price-listings.csv`, and a history the provider has corrected is fetched again with `FULL=1`.
+- `make prices-ingest FORCE=1` only once the cause of a `conflict` is known, and for that ticker alone: it takes whatever the provider sends over the stored closes, a split it applies and does not list included.
 - Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
 - Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
 - Never hand-edit `financial_facts_normalized`, `quarterly_financials`, `yearly_financials`, or any `*_normalization` table. They are rebuilt on every refresh and your edit will vanish.

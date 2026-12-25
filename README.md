@@ -4,7 +4,8 @@ A pipeline that ingests companies' 10-K, 10-Q and 20-F filings from EDGAR,
 normalizes their statements until `yearly_financials` and
 `quarterly_financials` are clean, continuous and comparable, extracts
 operating KPIs and guidance from their earnings releases and other
-documents, and serves all of it through a FastAPI API.
+documents, stores each company's daily share prices, and serves all of it
+through a FastAPI API.
 
 - **How the pipeline works** (stages, rules, override files, diagnostics):
   [AGENTS.md](AGENTS.md)
@@ -12,6 +13,8 @@ documents, and serves all of it through a FastAPI API.
   it): the skills in [.claude/skills/](.claude/skills/), indexed in AGENTS.md
 - **KPI design notes**: [docs/kpi-pipeline.md](docs/kpi-pipeline.md),
   [docs/restatements.md](docs/restatements.md)
+- **Daily prices** (provider, storage, adjustments, schedule, API):
+  [docs/market-data.md](docs/market-data.md)
 
 ## Setup
 
@@ -35,6 +38,15 @@ make ingest TICKERS=AAPL,MSFT     # ingests, then refreshes those companies
 make diagnose COMPANY_IDS=1,4     # data-quality checks for them
 ```
 
+Store their daily prices, and keep them up to date (each company's first
+ticker in `migrations/data/company-ids.csv` is priced, from Yahoo's chart
+endpoint; personal use only):
+
+```bash
+make prices-ingest                # every priced listing: whole history first, then what is new
+make prices-schedule              # prints the crontab lines; add them with crontab -e
+```
+
 Start the API on `http://localhost:8000` (interactive docs at `/docs`):
 
 ```bash
@@ -53,6 +65,7 @@ make run
 | `make diagnose COMPANY_IDS= FILES=` | Run the data-quality queries in `sql/diagnostics/` |
 | `make refresh-snapshot OUT=`, `make refresh-compare BASE= NEW=` | Diff every derived table before and after a change |
 | `make documents-ingest`, `make documents-extract`, `make kpi-propose` | The KPI pipeline (see AGENTS.md) |
+| `make prices-ingest TICKERS= COMPANY_IDS= PROBE=1 FULL=1`, `make prices-schedule` | Daily prices: store new bars, the schedule's cheap run, whole histories again, the crontab lines |
 | `make review-backup DEST=` | Dump the review decisions and reported issues, which nothing rebuilds |
 | `make test`, `make lint`, `make format`, `make typecheck` | Development checks |
 
@@ -68,7 +81,9 @@ never touch `rag_db`.
 | `GET /companies?ticker=`, `GET /companies/search` | One company by ticker, and a search by name or ticker |
 | `GET /kpis/`, `GET /kpis/guidance` | KPI series and guidance, each value with its source |
 | `GET /splits/` | Stock splits, placed in the fiscal calendar |
-| `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues |
+| `GET /prices/`, `GET /prices/latest` | Daily prices for a chart over any range, and the last close of several tickers (below) |
+| `GET /prices/periods`, `GET /prices/events` | Prices per fiscal quarter or year, and the dates a price chart marks (releases, filings, splits, dividends) |
+| `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues, price status (`/admin/prices/status`) |
 
 #### Get Financial Metrics
 ```
@@ -186,3 +201,96 @@ GET /financials/normalized-labels?ticker=AAPL&granularity=quarterly
   }
 ]
 ```
+
+#### Get Prices
+```
+GET /prices/?ticker=AAPL&range=1y
+```
+
+**Parameters:**
+- `ticker` (required): a ticker; one with no prices of its own is served its
+  company's first priced listing, and `ticker` in the response says which
+- `range` (optional): `1w`, `1m`, `3m`, `6m`, `ytd`, `1y` (default), `5y` or
+  `all`, back from the listing's last bar
+- `start`, `end` (optional): ISO dates; either replaces `range`
+- `interval` (optional): `auto` (default), `1d`, `1w`, `1mo`, `3mo` or `1y`;
+  `auto` picks the finest that keeps the range within `max_points`
+- `max_points` (optional): 50 to 5,000, default 750
+- `adjustment` (optional): `split` (default, on today's share count),
+  `total` (dividends reinvested too) or `none` (as traded)
+- `fields` (optional): `ohlcv` (default) or `close`
+
+Bars are rows under `columns`, each dated by its last trading day.
+`previous_close` is the close before `start`, on the same basis. Apple
+across its 4-for-1 split, as traded:
+
+```json
+{
+  "ticker": "AAPL", "requested": "AAPL", "company_id": 1, "exchange": "Nasdaq",
+  "currency": "USD", "source": "yahoo", "range": null,
+  "start": "2020-08-27", "end": "2020-09-01", "interval": "1d",
+  "adjustment": "none", "previous_close": 506.09, "final_through": "2026-12-24",
+  "columns": ["date", "open", "high", "low", "close", "volume"],
+  "bars": [
+    ["2020-08-27", 508.57, 509.94, 495.33, 500.04, 38888100],
+    ["2020-08-28", 504.05, 505.77, 498.31, 499.23, 46907500],
+    ["2020-08-31", 127.58, 131.0, 126.0, 129.04, 225702700],
+    ["2020-09-01", 132.76, 134.8, 130.53, 134.18, 151948100]
+  ]
+}
+```
+
+With the default `adjustment=split`, August 28 closes at 124.8075 on 187,630,000
+shares. Every response carries an `ETag`; a repeat request that sends it back
+in `If-None-Match` gets a 304.
+
+#### Get Latest Prices
+```
+GET /prices/latest?tickers=AAPL,MSFT
+```
+
+Up to 100 tickers. Each one's last close, the close before it on the same
+share count, and the change:
+
+```json
+[
+  {"ticker": "AAPL", "requested": "AAPL", "company_id": 1, "currency": "USD",
+   "date": "2026-12-24", "close": 345.67, "previous_date": "2026-12-23",
+   "previous_close": 342.43, "change": 3.24, "change_percent": 0.9462,
+   "provisional": false}
+]
+```
+
+#### Get Prices per Fiscal Period
+```
+GET /prices/periods?ticker=AAPL&granularity=quarterly
+```
+
+`granularity` is `quarterly` (default) or `yearly`; `adjustment` as above.
+One row per closed fiscal quarter or year, on the period ends `/kpis/` and
+`/financials/` use, so price lines up with their charts:
+
+```json
+{"fiscal_year": 2020, "fiscal_quarter": 4, "period_start": "2020-06-28",
+ "period_end": "2020-09-26", "close_date": "2020-09-25", "close": 112.28,
+ "average_close": 108.25663, "high": 137.98, "low": 87.82,
+ "volume": 10866728800, "trading_days": 63}
+```
+
+#### Get Price Events
+```
+GET /prices/events?ticker=AAPL&start=2020-08-01&end=2020-09-30
+```
+
+`kinds` (optional, comma-separated) narrows to `earnings`, `filing`, `split`
+and `dividend`. Each event has its date, fiscal period, a label and, where
+it has one, a URL:
+
+```json
+{"date": "2020-08-31", "kind": "split", "fiscal_year": 2020, "fiscal_quarter": 4,
+ "label": "4-for-1 split", "new_shares": 4.0, "old_shares": 1.0}
+```
+
+`GET /admin/prices/status` lists every priced listing with its last bar,
+how far it is behind its exchange, and the error of a run that failed or was
+refused: the place to see whether the schedule is running.
