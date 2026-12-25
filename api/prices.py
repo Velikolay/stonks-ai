@@ -603,7 +603,7 @@ async def get_status() -> PricesStatus:
     """Every priced listing's series as the last run left it: how fresh it
     is, and the error of a run that failed or was refused."""
     prices = _database().prices
-    listings, problems = await resolve_listings(prices)
+    listings, problems = await resolve_listings(prices, report_unstored=True)
     stored = await prices.all_series()
     states = {x.ticker_id: stored.get(x.ticker_id) for x in listings}
     newest: Dict[str, Optional[date]] = {x.exchange: None for x in listings}

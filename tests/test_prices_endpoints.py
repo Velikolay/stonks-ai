@@ -614,7 +614,9 @@ def test_an_events_etag_follows_what_it_serves():
 
 
 def _status_client(monkeypatch, listings, problems, series):
-    async def resolve(store):
+    async def resolve(store, *, report_unstored=False):
+        # The status lists every priced ticker core.tickers lacks, asked or not.
+        assert report_unstored
         return list(listings), list(problems)
 
     monkeypatch.setattr(prices, "resolve_listings", resolve)

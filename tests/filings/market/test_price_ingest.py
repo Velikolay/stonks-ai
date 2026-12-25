@@ -363,6 +363,25 @@ async def test_listings_are_the_priced_tickers_core_tickers_holds():
     assert [x.ticker for x in listings] == ["GOOGL"]
 
 
+async def test_the_status_reports_every_priced_ticker_core_tickers_lacks():
+    store = FakeStore([TickerRow(1, 1, "AAPL", "Nasdaq")])
+    priced = {1: ["AAPL"], 3: ["AMZN"], 7: ["NFLX"]}
+
+    listings, problems = await resolve_listings(
+        store, priced=priced, report_unstored=True
+    )
+    assert [x.ticker for x in listings] == ["AAPL"]
+    assert problems == [
+        "AMZN is priced but not in core.tickers",
+        "NFLX is priced but not in core.tickers",
+    ]
+
+    _, problems = await resolve_listings(
+        store, tickers=["AMZN"], priced=priced, report_unstored=True
+    )
+    assert problems == ["AMZN is priced but not in core.tickers"]
+
+
 @pytest.mark.parametrize("currency", ["EUR", None])
 async def test_the_cent_check_is_for_dollars_only(currency):
     days = _days(date(2026, 12, 1), 1)
@@ -419,12 +438,19 @@ PROBE_DAYS = _days(date(2026, 12, 1), 18)
 STORED_FINAL = date(2026, 12, 23)
 
 
-def _stored(store: FakeStore, listing: Listing, final=STORED_FINAL, status="ok"):
-    """``listing`` as a run on ``final`` left it."""
-    at = datetime(2026, 12, 23, 22, tzinfo=timezone.utc)
+def _stored(
+    store: FakeStore,
+    listing: Listing,
+    final=STORED_FINAL,
+    status="ok",
+    hour=22,
+    source="fake",
+):
+    """``listing`` as a run on ``final`` left it, asked at ``hour``."""
+    at = datetime(2026, 12, 23, hour, tzinfo=timezone.utc)
     store.series_rows[listing.ticker_id] = SeriesState(
         listing.ticker_id,
-        "fake",
+        source,
         listing.ticker,
         "USD",
         PROBE_DAYS[0],
@@ -537,3 +563,59 @@ async def test_an_exchange_with_nothing_stored_is_updated_whole():
         ("WMT", True),
         ("V", True),
     ]
+
+
+async def test_a_probe_that_lags_its_exchange_holds_it_back_one_run_only():
+    store = FakeStore()
+    _stored(store, AAPL, hour=21)
+    _stored(store, GOOGL, hour=22)
+    _stored(store, NVDA, hour=23)
+    friday = PROBE_DAYS[-1]
+    provider = FakeProvider(
+        {
+            # Halted: no final day after the one stored.
+            "AAPL": _history(PROBE_DAYS, final=STORED_FINAL),
+            "GOOGL": _history(PROBE_DAYS, final=friday),
+            "NVDA": _history(PROBE_DAYS, final=friday),
+        }
+    )
+
+    _, probes = await probe_listings(
+        store, provider, [AAPL, GOOGL, NVDA], today=TODAY, unlisted={}
+    )
+    assert _asked(provider) == ["AAPL"]
+    assert (probes[0].listing.ticker, probes[0].news) == ("AAPL", False)
+
+    # AAPL was asked last now, so the next run asks the one asked longest ago.
+    provider.calls.clear()
+    outcomes, probes = await probe_listings(
+        store, provider, [AAPL, GOOGL, NVDA], today=TODAY, unlisted={}
+    )
+    assert (probes[0].listing.ticker, probes[0].news) == ("GOOGL", True)
+    assert _asked(provider) == ["AAPL", "GOOGL", "NVDA"]
+    assert [o.last for o in outcomes] == [STORED_FINAL, friday, friday]
+
+
+async def test_a_listing_whose_history_is_fetched_again_is_asked_anyway():
+    store = FakeStore()
+    _stored(store, AAPL)
+    _stored(store, MSFT, source="other provider")
+    _stored(store, NVDA)
+    provider = _provider(STORED_FINAL, AAPL, MSFT, NVDA)
+
+    outcomes, probes = await probe_listings(
+        store,
+        provider,
+        [AAPL, MSFT, NVDA],
+        today=TODAY,
+        unlisted={(8, "NVDA"): [CONSOLIDATION]},
+    )
+
+    assert _asked(provider) == ["AAPL", "MSFT", "NVDA"]
+    assert [(o.listing.ticker, o.full) for o in outcomes] == [
+        ("AAPL", False),
+        ("MSFT", True),
+        ("NVDA", True),
+    ]
+    assert (probes[0].listing.ticker, probes[0].waiting) == ("AAPL", ())
+    assert store.stored_actions[8] == [CONSOLIDATION]
