@@ -100,6 +100,17 @@ again: the catalog's labels and descriptions, the examples, and the
 company's segment list and names (Moody's prompts were all asked again
 after its members were renamed).
 
+**Cached answers only.** To write what the cache holds without asking the
+rest (the owner ruled out a full re-ask after catalog edits), run the
+propose for real against the dead URL of the dry run: it writes the facts
+from cached answers and reports the rest as failed. A verifier request
+that fails counts as no objection (`verify.py`), so a fact whose
+extraction was cached and whose verifier question was not is written
+unverified: skip `kpi_accept` for such a run and decide every new fact,
+guidance included, in review. On 2026-12-25 eleven companies' cached
+answers gave 158 facts this way at no cost, while their uncached prompts
+(changed since 12-20) would have asked about 7,000 requests.
+
 ## 2. Triage: evidence for every fact
 
 ```bash
@@ -136,10 +147,19 @@ prints (`part`, `other basis`, `period`, `second value`, `another kpi`,
 name a later presentation reuses), which `19` counts as met where another
 member of the axis holds the slot.
 
-A figure is a floor, not a value, when the sentence says "over", "more
-than" or "crossed" (Netflix's "crossed the 325M paid memberships
-milestone"): accept it only where the KPI has no exact print for the
-period, and say so in the decision.
+A figure is a floor or an estimate, not a value, when the sentence hedges
+it ("over", "more than", "nearly", "approximately", "crossed": Netflix's
+"crossed the 325M paid memberships milestone"). Accept it, and say so in
+the decision: the refresh ranks a hedged round figure after the finest
+unhedged print of the slot within 5% on the hedge's side
+(`_exact_for_hedged`), so it only fills a slot nothing exact holds (owner,
+2026-12-24). A loose round figure with no hedge ("we've got 2.2 billion
+cards") is rejected where an exact print of the slot exists. Put this in
+the reviewer brief: on 2026-12-25 a brief that said "accept a floor only
+where no exact print exists" had 17 of Netflix's hedged memberships
+rejected, and they were flipped before applying. A floor still fills a
+slot whose exact figure is only a calculated total (Netflix's 2012
+memberships, issue 785).
 
 ## 3. Group the claims and split the work
 
