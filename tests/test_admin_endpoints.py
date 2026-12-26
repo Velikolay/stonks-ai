@@ -202,6 +202,20 @@ class TestAdminEndpoints:
         assert response.status_code == 204
 
     @patch("api.admin.filings_db")
+    def test_a_ticker_with_estimates_is_not_deleted(self, mock_filings_db, client):
+        """A ticker whose analyst estimates are stored answers 409."""
+        from filings.db.companies import TickerInUse
+
+        mock_filings_db.companies.delete_ticker = AsyncMock(
+            side_effect=TickerInUse("ticker 10 has analyst estimates stored")
+        )
+
+        response = client.delete("/admin/companies/1/tickers/10")
+
+        assert response.status_code == 409
+        assert "estimates" in response.json()["detail"]
+
+    @patch("api.admin.filings_db")
     def test_add_company_filing_entity(self, mock_filings_db, client):
         """Test adding a filing entity to a company."""
         mock_filings_db.companies.get_company_by_id = AsyncMock(

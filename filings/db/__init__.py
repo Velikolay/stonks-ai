@@ -18,6 +18,7 @@ from .dimension_breakdowns import DimensionBreakdownsOperationsAsync
 from .dimension_normalization_overrides import (
     DimensionNormalizationOverridesOperationsAsync,
 )
+from .estimates import EstimateOperationsAsync
 from .exchange_rates import ExchangeRateOperationsAsync
 from .filings import FilingOperationsAsync
 from .financial_facts import FinancialFactOperationsAsync
@@ -90,6 +91,7 @@ class AsyncFilingsDatabase:
         self.splits = SplitsOperationsAsync(self._engine)
         self.prices = PriceOperationsAsync(self._engine)
         self.ratios = RatiosOperationsAsync(self._engine)
+        self.estimates = EstimateOperationsAsync(self._engine)
         self.issues = IssueOperationsAsync(self._engine)
 
     async def store_filing(
@@ -143,6 +145,7 @@ __all__ = [
     "ConceptNormalizationOverridesOperationsAsync",
     "DimensionBreakdownsOperationsAsync",
     "DimensionNormalizationOverridesOperationsAsync",
+    "EstimateOperationsAsync",
     "FilingOperationsAsync",
     "FinancialFactOperationsAsync",
     "FinancialFactsOverridesOperationsAsync",

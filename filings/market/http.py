@@ -6,7 +6,10 @@ request of a :class:`Client` waits its turn behind the one before
 (:class:`Throttle`), across the threads a run fetches listings in. A 429,
 a server error, a timeout or a dropped connection is retried on the next
 URL first (another host of the same service), and after a round of all of
-them, with backoff.
+them, with backoff. A 404 raises :class:`NotFound` and a 401 or 403
+:class:`Unauthorized` at once: neither is "not now", and a service that
+wants a session token (Yahoo's crumb) asks for a new one on the second.
+Query parameters are appended to the URL and never logged.
 """
 
 from __future__ import annotations
@@ -14,7 +17,8 @@ from __future__ import annotations
 import logging
 import threading
 import time
-from typing import Any, Callable, Optional, Sequence
+from typing import Any, Callable, Mapping, Optional, Sequence
+from urllib.parse import urlencode
 
 import requests
 
@@ -37,6 +41,11 @@ def session() -> requests.Session:
 
 class NotFound(Exception):
     """The service has nothing at that URL: an unknown symbol, say."""
+
+
+class Unauthorized(requests.HTTPError):
+    """The service refused the session (401 or 403): an expired token. An
+    HTTP error still, for callers that catch those."""
 
 
 class Throttle:
@@ -91,14 +100,45 @@ class Client:
             http = self._local.session = self._make_session()
         return http
 
-    def get_json(self, urls: Sequence[str]) -> Any:
+    def get_json(
+        self, urls: Sequence[str], params: Optional[Mapping[str, str]] = None
+    ) -> Any:
         """The JSON of the first of ``urls`` that answers.
 
         Raises:
             NotFound: A URL answered 404.
+            Unauthorized: A URL answered 401 or 403.
             requests.RequestException: Every round of every URL failed; the
                 last failure.
         """
+        return self._get(urls, params).json()
+
+    def get_text(
+        self, urls: Sequence[str], params: Optional[Mapping[str, str]] = None
+    ) -> str:
+        """The body of the first of ``urls`` that answers, as text; raises as
+        :meth:`get_json` does."""
+        return str(self._get(urls, params).text)
+
+    def visit(self, url: str) -> int:
+        """GET ``url`` for what it sets on the session (a cookie) and return
+        its status, whatever it is; a dropped connection is retried as
+        :meth:`get_json` retries it."""
+        last: Optional[BaseException] = None
+        for attempt in range(self.rounds):
+            if attempt:
+                self._sleep(self.backoff * 2 ** (attempt - 1))
+            self._throttle.wait()
+            try:
+                return int(self._session().get(url, timeout=self.timeout).status_code)
+            except (requests.ConnectionError, requests.Timeout) as exc:
+                logger.warning("GET %s failed: %s", url, exc)
+                last = exc
+        assert last is not None
+        raise last
+
+    def _get(self, urls: Sequence[str], params: Optional[Mapping[str, str]]) -> Any:
+        query = f"?{urlencode(params)}" if params else ""
         last: Optional[BaseException] = None
         for attempt in range(self.rounds):
             if attempt:
@@ -106,13 +146,17 @@ class Client:
             for url in urls:
                 self._throttle.wait()
                 try:
-                    response = self._session().get(url, timeout=self.timeout)
+                    response = self._session().get(url + query, timeout=self.timeout)
                 except (requests.ConnectionError, requests.Timeout) as exc:
                     logger.warning("GET %s failed: %s", url, exc)
                     last = exc
                     continue
                 if response.status_code == 404:
                     raise NotFound(url)
+                if response.status_code in (401, 403):
+                    raise Unauthorized(
+                        f"{response.status_code} for {url}", response=response
+                    )
                 if response.status_code in RETRY_STATUSES:
                     logger.warning("GET %s answered %s", url, response.status_code)
                     last = requests.HTTPError(
@@ -120,6 +164,6 @@ class Client:
                     )
                     continue
                 response.raise_for_status()
-                return response.json()
+                return response
         assert last is not None
         raise last

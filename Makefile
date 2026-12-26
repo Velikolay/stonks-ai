@@ -1,7 +1,7 @@
 .PHONY: help install format lint test clean db-init db-reset db-status \
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
-	prices-ingest prices-schedule
+	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -66,6 +66,10 @@ help:
 	@echo "Market data commands (see docs/market-data.md):"
 	@echo "  prices-ingest     - Store daily price bars of every priced listing (TICKERS=, COMPANY_IDS=, PROBE=1 one request per exchange until a new day is final, FULL=1 whole histories, FORCE=1 take the provider's bars over a conflict)"
 	@echo "  prices-schedule   - Print the crontab lines that keep the prices up to date from this checkout (add them with crontab -e)"
+	@echo "  estimates-ingest  - Store today's analyst consensus of every priced listing (TICKERS=, COMPANY_IDS=; docs/estimates.md)"
+	@echo "  estimates-schedule - Print the crontab line that stores the consensus once a day from this checkout"
+	@echo "  estimates-backup  - Write every stored consensus snapshot to DEST= (nothing can fetch a past day again)"
+	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored"
 	@echo ""
 	@echo "Docker commands:"
 	@echo "  docker-up          - Start services"
@@ -147,11 +151,13 @@ db-init:
 	alembic upgrade head
 	python -m filings.scripts.seed_overrides
 
-# Dropping every table loses the review schema, which nothing rebuilds: the
-# reset dumps it to backups/ first and says how to put it back.
+# Dropping every table loses the review schema and the analyst consensus,
+# which nothing rebuilds: the reset dumps both to backups/ first and says
+# how to put them back.
 db-reset:
 	@echo "🔄 Resetting database..."
 	$(MAKE) review-backup DEST=backups
+	$(MAKE) estimates-backup DEST=backups
 	alembic downgrade base
 	alembic upgrade head
 	python -m filings.scripts.seed_overrides
@@ -189,6 +195,29 @@ prices-schedule:
 	@echo '# Daily prices (docs/market-data.md, section 8); add with crontab -e'
 	@echo '*/30 * * * * $(PRICES_CRON) PROBE=1 >> logs/prices.log 2>&1'
 	@echo '15 9 * * 6 $(PRICES_CRON) FULL=1 >> logs/prices.log 2>&1'
+
+# Analyst consensus (docs/estimates.md). A past day's consensus cannot be
+# fetched again: run it every day, and back it up before a reset.
+estimates-ingest:
+	@echo "🔭 Ingesting analyst consensus..."
+	python -m filings.scripts.estimates ingest \
+		$(if $(TICKERS),--tickers $(TICKERS)) \
+		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
+		$(if $(JOBS),--jobs $(JOBS))
+
+ESTIMATES_CRON = cd $(CURDIR) && mkdir -p logs && PATH=$(CURDIR)/venv/bin:/usr/bin:/bin make -s estimates-ingest
+estimates-schedule:
+	@echo '# Daily analyst consensus (docs/estimates.md, section 8); add with crontab -e.'
+	@echo '# Any fixed hour works: a run is dated by the day in New York.'
+	@echo '15 6 * * * $(ESTIMATES_CRON) >> logs/estimates.log 2>&1'
+
+estimates-backup:
+	@test -n "$(DEST)" || (echo "Set DEST=a directory" && exit 2)
+	python -m filings.scripts.estimates backup "$(DEST)"
+
+estimates-restore:
+	@test -n "$(SRC)" || (echo "Set SRC=a file estimates-backup wrote" && exit 2)
+	python -m filings.scripts.estimates restore "$(SRC)"
 
 refresh:
 	@echo "🔄 Refreshing financials..."

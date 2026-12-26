@@ -98,7 +98,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | Schema | Tables | Rule |
 | --- | --- | --- |
 | `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends ([filings/market/](filings/market/)); `exchange_rates` converts by them |
-| `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, and each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)) |
+| `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions`, `estimate_series`, `estimate_snapshots`, `estimate_actuals`, `estimate_payloads` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)), and the analysts' consensus as it stood each day, written by `make estimates-ingest` alone ([docs/estimates.md](docs/estimates.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
 | `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `ratio_inputs`, `period_ratios` | Rebuilt by `make refresh`; never hand-edited |
@@ -122,7 +122,7 @@ between them:
 | --- | --- | --- |
 | core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, `core` (the table registry, database helpers, `CompanyData`, row ids, the fiscal calendar from `filings` rows) | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
-| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends, and the daily prices of `market/prices`) | core, storage, sources; no cycle among source packages |
+| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends, the daily prices of `market/prices`, and the analyst consensus of `market/estimates`) | core, storage, sources; no cycle among source packages |
 | pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`), prices (`market/prices/stages`), ratios (`ratios`) | core, sources, their own modules, and another pipeline only through its published module |
 | composition | the package roots `filings` and `refresh`, `refresh/pipeline`, the CLI (`refresh/__main__`), `refresh/parity`, `scripts`, `api`, `app` | anything; the `kpi_*` scripts reach the statements only through `refresh/published` |
 
@@ -3597,6 +3597,41 @@ make refresh COMPANY_IDS=7 STAGES=prices   # the derived price tables, from what
   stored bars themselves; how to read its rows is in docs/market-data.md,
   section 12.
 
+## Analyst estimates
+
+Each priced listing's analyst consensus is stored as it stood on each
+day: EPS and revenue for the next two quarters and fiscal years, with
+range, analyst count and currency, from Yahoo (personal use only; the
+provider is one interface, chosen by `ESTIMATES_PROVIDER`). The forward
+ratios (forward P/E, PEG) will divide by it. The design, the phases still
+to build (placement on fiscal periods, history from the Internet Archive,
+the agent tier for fiscal years three to five, the ratios) and the
+owner's decisions are in [docs/estimates.md](docs/estimates.md). Phase 1,
+the store and the daily ingest, is built.
+
+```bash
+make estimates-ingest                  # every priced listing's consensus today
+make estimates-ingest TICKERS=AAPL     # some listings (or COMPANY_IDS=1)
+make estimates-schedule                # print the daily crontab line for this checkout
+make estimates-backup DEST=backups     # dump raw.estimate_* by ticker; make db-reset does so first
+make estimates-restore SRC=<file>      # merge a dump back, in one transaction
+```
+
+- A day's consensus cannot be fetched again later, so the store is the
+  only copy: back it up before anything that could touch it.
+- A snapshot row holds one period's figures from the day first seen
+  (`as_of`) to the last day seen unchanged (`seen_through`); a run that
+  sees nothing new only extends `seen_through`. Yahoo's EPS consensus 7,
+  30, 60 and 90 days ago fills earlier days as origin `trend`.
+- Each response is kept gzipped in the blob store, its hash in
+  `raw.estimate_payloads`, so a parser change re-reads them.
+- A listing the provider fails for is marked `failed` in
+  `raw.estimate_series` with its error, and the others are written. A
+  mean that moves more than 40% in a day is stored and warned about: a
+  split the provider applied, or a wrong figure.
+- A ticker with estimates stored cannot be deleted (`409` from the admin
+  API).
+
 ## Ratio inputs
 
 The ratios pipeline computes ratios from the statements, the KPIs and,
@@ -3676,6 +3711,7 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
 - Never `UPDATE` or `DELETE` in `financial_facts`. It is the raw record; corrections go in `financial-facts-overrides.csv`.
 - Never `UPDATE` or `DELETE` in `raw.price_series`, `raw.price_bars` or `raw.price_actions`: `make prices-ingest` alone writes them. A split the provider applies without listing it goes in `price-splits.csv`, a listing in `price-listings.csv`, and a history the provider has corrected is fetched again with `FULL=1`.
 - `make prices-ingest FORCE=1` only once the cause of a `conflict` is known, and for that ticker alone: it takes whatever the provider sends over the stored closes, a split it applies and does not list included.
+- Never `UPDATE` or `DELETE` in `raw.estimate_series`, `raw.estimate_snapshots`, `raw.estimate_actuals` or `raw.estimate_payloads`: `make estimates-ingest` (and `make estimates-restore`) alone write them, and nothing can fetch a past day's consensus again. `make estimates-backup DEST=<dir>` before anything that could touch them; `make db-reset` does so itself.
 - Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
 - Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
 - Never hand-edit `financial_facts_normalized`, `quarterly_financials`, `yearly_financials`, or any `*_normalization` table. They are rebuilt on every refresh and your edit will vanish.

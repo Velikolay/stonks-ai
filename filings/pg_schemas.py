@@ -2,7 +2,8 @@
 
 - ``core``: reference data both pipelines share (companies, filings, rates).
 - ``raw``: facts as read from the sources, never edited: XBRL facts, the
-  figures the model read from prose, and daily prices as traded.
+  figures the model read from prose, daily prices as traded, and analyst
+  consensus as it stood each day.
 - ``docs``: raw documents and the cells of their tables.
 - ``config``: what ``make overrides-load`` replaces from ``migrations/data``.
 - ``derived``: everything ``make refresh`` rebuilds.
@@ -33,6 +34,10 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "price_series",
         "price_bars",
         "price_actions",
+        "estimate_series",
+        "estimate_snapshots",
+        "estimate_actuals",
+        "estimate_payloads",
     ),
     "docs": ("source_documents", "document_cells", "document_split_mentions"),
     "config": (

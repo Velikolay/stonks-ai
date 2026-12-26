@@ -1,5 +1,6 @@
 """Pytest configuration for database tests."""
 
+import os
 from datetime import date
 from decimal import Decimal
 from typing import Callable, Optional, Sequence
@@ -12,6 +13,10 @@ from filings import CompanyCreate, FilingCreate, FinancialFact, PeriodType
 from filings.db import AsyncFilingsDatabase
 from filings.refresh import refresh_companies_sync
 
+#: The database the tests drop and rebuild: ``TEST_DATABASE_NAME`` lets two
+#: checkouts (git worktrees) run their tests at once.
+TEST_DATABASE_NAME = os.getenv("TEST_DATABASE_NAME", "rag_db_test")
+
 
 def recreate_test_database() -> None:
     """Drop and recreate the test database so migrations run from the base.
@@ -20,7 +25,7 @@ def recreate_test_database() -> None:
     version, which leaves tables such as ``financial_rewrites`` missing.
     """
     default_db_url = "postgresql://rag_user:rag_password@localhost:5432/postgres"
-    test_db_name = "rag_db_test"
+    test_db_name = TEST_DATABASE_NAME
     default_engine = create_engine(default_db_url, isolation_level="AUTOCOMMIT")
     try:
         with default_engine.connect() as conn:
@@ -55,7 +60,7 @@ def setup_test_database():
 def test_db_url() -> str:
     """Test database URL."""
     # Use a separate test database to avoid conflicts with main database
-    return "postgresql://rag_user:rag_password@localhost:5432/rag_db_test"
+    return f"postgresql://rag_user:rag_password@localhost:5432/{TEST_DATABASE_NAME}"
 
 
 @pytest.fixture(scope="session")
