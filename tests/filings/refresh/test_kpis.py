@@ -1825,6 +1825,7 @@ def test_a_failing_kpi_stage_skips_its_group_and_never_the_statements():
         "yearly_kpis",
         "kpi_guidance",
         "ratio_inputs",
+        "period_ratios",
     ]
 
 

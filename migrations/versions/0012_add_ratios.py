@@ -1,4 +1,4 @@
-"""Add ratios: which line is which input, and each input per period.
+"""Add ratios: which line is which input, each input per period, and the ratios.
 
 Config, replaced from ``ratio-input-sources.csv`` (``migrations/data/global/``
 and each company's folder) by ``make overrides-load``:
@@ -9,7 +9,9 @@ Derived, rebuilt by the refresh's ``ratios`` group (filings/ratios/):
 ``ratio_inputs``, one figure per company, input and period (quarter,
 trailing twelve months, fiscal year), on the basis the statement tables
 show and as first printed, with the filing or document it comes from and
-the day the period's results were published (docs/ratios.md).
+the day the period's results were published; and ``period_ratios``, each
+ratio of the catalog (filings/ratios/catalog.py) per company and period, on
+both bases, with the two figures it divides (docs/ratios.md).
 
 Revision ID: 0012
 Revises: 0011
@@ -137,12 +139,48 @@ def upgrade() -> None:
         schema="derived",
     )
 
+    op.create_table(
+        "period_ratios",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("ratio", sa.String(), nullable=False),
+        sa.Column("granularity", sa.String(), nullable=False),
+        sa.Column("fiscal_year", sa.Integer(), nullable=False),
+        # 0 for a year; a trailing twelve months is its last quarter's.
+        sa.Column("fiscal_quarter", sa.Integer(), nullable=False),
+        sa.Column("period_end", sa.Date(), nullable=True),
+        # From the inputs as the statement tables show them, and from the
+        # inputs as first printed; either may be missing where the other is
+        # not. A percent is stored as one (45.3 is 45.3%).
+        sa.Column("value", sa.Float(), nullable=True),
+        sa.Column("original_value", sa.Float(), nullable=True),
+        # The two figures each basis divides: for a growth rate the span
+        # and the same span a year before; an amount has no denominator.
+        sa.Column("numerator", sa.Numeric(), nullable=True),
+        sa.Column("denominator", sa.Numeric(), nullable=True),
+        sa.Column("original_numerator", sa.Numeric(), nullable=True),
+        sa.Column("original_denominator", sa.Numeric(), nullable=True),
+        # ISO code of a ratio that is an amount, else null.
+        sa.Column("currency", sa.String(length=3), nullable=True),
+        sa.PrimaryKeyConstraint(
+            "company_id", "ratio", "granularity", "fiscal_year", "fiscal_quarter"
+        ),
+        sa.CheckConstraint(
+            "granularity IN ('quarterly', 'ttm', 'yearly')",
+            name="ck_period_ratios_granularity",
+        ),
+        sa.CheckConstraint(
+            "fiscal_quarter BETWEEN 0 AND 4", name="ck_period_ratios_fiscal_quarter"
+        ),
+        schema="derived",
+    )
+
     # Rows come from migrations/data/{global,companies/*}/ratio-input-sources.csv,
     # loaded by ``make db-init`` / ``make overrides-load``
     # (filings.scripts.seed_overrides), which validates them.
 
 
 def downgrade() -> None:
+    op.drop_table("period_ratios", schema="derived")
     op.drop_table("ratio_inputs", schema="derived")
     op.drop_index(
         "ix_ratio_input_sources_company",

@@ -1,0 +1,413 @@
+"""The period ratios on input frames built by hand: each kind of formula,
+the denominators that give no value, the two bases, the span's days, and
+the catalog's own consistency."""
+
+from __future__ import annotations
+
+import csv
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from typing import Any, Optional
+
+import polars as pl
+import pytest
+
+from filings.core.inputs import CompanyData
+from filings.core.schemas import PERIOD_RATIOS, RATIO_INPUTS
+from filings.ratios import formulas
+from filings.ratios.catalog import (
+    EXPRESSIONS,
+    INPUTS,
+    RATIO_LIST,
+    RATIOS,
+    ratio_inputs_of,
+)
+from filings.ratios.formulas import (
+    GRANULARITIES,
+    QUARTERLY,
+    TTM,
+    YEARLY,
+    Combination,
+    references,
+)
+from filings.ratios.period_ratios import compute
+from filings.ratios.stages import RATIOS as RATIOS_PIPELINE
+from filings.ratios.stages import run_period_ratios
+
+COMPANY = 1
+GLOBAL_SOURCES = (
+    Path(__file__).parents[3] / "migrations/data/global/ratio-input-sources.csv"
+)
+
+
+def _row(
+    key: str,
+    granularity: str,
+    year: int,
+    quarter: int,
+    value: Optional[str],
+    *,
+    original: Optional[str] = "same",
+    currency: Optional[str] = "USD",
+    period_end: Optional[date] = None,
+) -> dict[str, Any]:
+    amount = None if value is None else Decimal(value)
+    return {
+        "company_id": COMPANY,
+        "input": key,
+        "granularity": granularity,
+        "fiscal_year": year,
+        "fiscal_quarter": quarter,
+        "period_end": period_end,
+        "value": amount,
+        "original_value": (
+            amount
+            if original == "same"
+            else (None if original is None else Decimal(original))
+        ),
+        "currency": currency,
+        "source": "statement",
+        "alternative": 1,
+        "original_source": "statement",
+        "original_alternative": 1,
+        "concept": None,
+        "filing_id": None,
+        "original_filing_id": None,
+        "source_url": None,
+        "source_quote": None,
+        "printed_on": None,
+        "published_on": None,
+    }
+
+
+def _year(key: str, year: int, value: Optional[str], **kw: Any) -> dict[str, Any]:
+    return _row(key, YEARLY, year, 0, value, **kw)
+
+
+def _ratios(*rows: dict[str, Any]) -> pl.DataFrame:
+    frame = pl.DataFrame(list(rows), schema=RATIO_INPUTS.schema, orient="row")
+    return compute(COMPANY, frame, PERIOD_RATIOS.schema)
+
+
+def _value(
+    out: pl.DataFrame,
+    ratio: str,
+    granularity: str = YEARLY,
+    year: int = 2024,
+    quarter: int = 0,
+    column: str = "value",
+) -> Optional[float]:
+    found = out.filter(
+        (pl.col("ratio") == ratio)
+        & (pl.col("granularity") == granularity)
+        & (pl.col("fiscal_year") == year)
+        & (pl.col("fiscal_quarter") == quarter)
+    )
+    assert found.height <= 1
+    return found[column][0] if found.height else None
+
+
+def test_a_margin_is_a_percent_of_revenue_on_each_span():
+    out = _ratios(
+        _year("revenue", 2024, "391035"),
+        _year("gross_profit", 2024, "180683"),
+        _row("revenue", QUARTERLY, 2024, 1, "200"),
+        _row("gross_profit", QUARTERLY, 2024, 1, "90"),
+        _row("revenue", TTM, 2024, 1, "800"),
+        _row("gross_profit", TTM, 2024, 1, "360"),
+    )
+    assert _value(out, "gross_margin") == pytest.approx(46.2063498)
+    assert _value(out, "gross_margin", QUARTERLY, 2024, 1) == pytest.approx(45.0)
+    assert _value(out, "gross_margin", TTM, 2024, 1) == pytest.approx(45.0)
+    row = out.filter(
+        (pl.col("ratio") == "gross_margin") & (pl.col("granularity") == YEARLY)
+    ).row(0, named=True)
+    assert (row["numerator"], row["denominator"]) == (Decimal(180683), Decimal(391035))
+
+
+def test_no_revenue_or_a_missing_input_gives_no_margin():
+    out = _ratios(
+        _year("revenue", 2024, "0"),
+        _year("gross_profit", 2024, "10"),
+        _year("revenue", 2023, "100"),
+    )
+    assert _value(out, "gross_margin") is None
+    assert _value(out, "gross_margin", year=2023) is None
+
+
+def test_each_basis_is_computed_alone():
+    """A first print missing (a reprint) leaves the value as the statements
+    show it, and the ratio has no first print."""
+    out = _ratios(
+        _year("revenue", 2024, "100", original="90"),
+        _year("operating_income", 2024, "30", original=None),
+    )
+    assert _value(out, "operating_margin") == pytest.approx(30.0)
+    assert _value(out, "operating_margin", column="original_value") is None
+    out = _ratios(
+        _year("revenue", 2024, "100", original="80"),
+        _year("operating_income", 2024, "30", original="20"),
+    )
+    assert _value(out, "operating_margin", column="original_value") == pytest.approx(
+        25.0
+    )
+
+
+def test_a_return_divides_by_the_average_of_the_opening_and_closing_balances():
+    out = _ratios(
+        _year("net_income", 2024, "93736"),
+        _year("equity", 2024, "56950"),
+        _year("equity", 2023, "62146"),
+        _row("net_income", TTM, 2024, 2, "50"),
+        _row("equity", QUARTERLY, 2024, 2, "300"),
+        _row("equity", QUARTERLY, 2023, 2, "200"),
+    )
+    assert _value(out, "roe") == pytest.approx(157.4125, rel=1e-6)
+    # A trailing twelve months opens at the same quarter a year before.
+    assert _value(out, "roe", TTM, 2024, 2) == pytest.approx(20.0)
+    # No opening balance, no average.
+    assert _value(out, "roe", year=2023) is None
+
+
+def test_a_negative_average_equity_gives_no_return():
+    out = _ratios(
+        _year("net_income", 2024, "10"),
+        _year("equity", 2024, "-5"),
+        _year("equity", 2023, "-3"),
+    )
+    assert _value(out, "roe") is None
+
+
+def test_net_debt_to_ebitda_keeps_net_cash_and_reads_a_quarter_over_its_ttm():
+    out = _ratios(
+        _row("total_debt", QUARTERLY, 2024, 3, "100"),
+        _row("cash", QUARTERLY, 2024, 3, "250"),
+        _row("short_term_investments", QUARTERLY, 2024, 3, "50"),
+        _row("operating_income", TTM, 2024, 3, "80"),
+        _row("depreciation_amortization", TTM, 2024, 3, "20"),
+        _row("operating_income", QUARTERLY, 2024, 3, "20"),
+        _row("depreciation_amortization", QUARTERLY, 2024, 3, "5"),
+    )
+    assert _value(out, "net_debt_to_ebitda", QUARTERLY, 2024, 3) == pytest.approx(-2.0)
+    out = _ratios(
+        _year("total_debt", 2024, "100"),
+        _year("cash", 2024, "10"),
+        _year("short_term_investments", 2024, "0"),
+        _year("operating_income", 2024, "-5"),
+        _year("depreciation_amortization", 2024, "2"),
+    )
+    assert _value(out, "net_debt_to_ebitda") is None
+
+
+def test_days_count_the_span_from_one_period_end_to_the_next():
+    """A 53-week year has 371 days; an undated span 365."""
+    out = _ratios(
+        _year("revenue", 2024, "371", period_end=date(2024, 9, 1)),
+        _year("receivables", 2024, "40", period_end=date(2024, 9, 1)),
+        _year("receivables", 2023, "60", period_end=date(2023, 8, 27)),
+    )
+    assert _value(out, "days_sales_outstanding") == pytest.approx(50.0)
+    out = _ratios(
+        _year("revenue", 2024, "365"),
+        _year("receivables", 2024, "40"),
+        _year("receivables", 2023, "60"),
+    )
+    assert _value(out, "days_sales_outstanding") == pytest.approx(50.0)
+
+
+def test_the_cash_conversion_cycle_needs_all_three_parts():
+    rows = [
+        _year("revenue", 2024, "365"),
+        _year("cost_of_revenue", 2024, "365"),
+        _year("receivables", 2024, "30"),
+        _year("receivables", 2023, "30"),
+        _year("inventory", 2024, "20"),
+        _year("inventory", 2023, "20"),
+        _year("payables", 2024, "60"),
+        _year("payables", 2023, "60"),
+    ]
+    out = _ratios(*rows)
+    assert _value(out, "cash_conversion_cycle") == pytest.approx(30 + 20 - 60)
+    out = _ratios(*[r for r in rows if r["input"] != "inventory"])
+    assert _value(out, "days_sales_outstanding") == pytest.approx(30.0)
+    assert _value(out, "cash_conversion_cycle") is None
+
+
+def test_growth_needs_a_positive_base_a_year_before():
+    out = _ratios(
+        _year("revenue", 2024, "120"),
+        _year("revenue", 2023, "100"),
+        _year("net_income", 2024, "10"),
+        _year("net_income", 2023, "-5"),
+        _row("revenue", QUARTERLY, 2024, 2, "33"),
+        _row("revenue", QUARTERLY, 2023, 2, "30"),
+    )
+    assert _value(out, "revenue_growth") == pytest.approx(20.0)
+    assert _value(out, "revenue_growth", QUARTERLY, 2024, 2) == pytest.approx(10.0)
+    assert _value(out, "net_income_growth") is None
+    row = out.filter(
+        (pl.col("ratio") == "revenue_growth") & (pl.col("granularity") == YEARLY)
+    ).row(0, named=True)
+    assert (row["numerator"], row["denominator"]) == (Decimal(120), Decimal(100))
+
+
+def test_a_cagr_compounds_over_its_years():
+    out = _ratios(
+        _year("revenue", 2024, "133.1"),
+        _year("revenue", 2021, "100"),
+        _year("revenue", 2019, "100"),
+    )
+    assert _value(out, "revenue_cagr_3y") == pytest.approx(10.0)
+    assert _value(out, "revenue_cagr_5y") == pytest.approx(5.8853, rel=1e-4)
+
+
+def test_roic_taxes_operating_income_at_the_effective_rate_held_to_50_percent():
+    rows = [
+        _year("operating_income", 2024, "100"),
+        _year("income_tax", 2024, "25"),
+        _year("pretax_income", 2024, "100"),
+    ] + [
+        _year(key, year, value)
+        for year in (2023, 2024)
+        for key, value in (
+            ("total_debt", "100"),
+            ("equity_incl_nci", "450"),
+            ("cash", "40"),
+            ("short_term_investments", "10"),
+        )
+    ]
+    out = _ratios(*rows)
+    assert _value(out, "roic") == pytest.approx(15.0)
+    taxed = [
+        r if r["input"] != "income_tax" else _year("income_tax", 2024, "60")
+        for r in rows
+    ]
+    assert _value(_ratios(*taxed), "roic") is None
+    lost = [
+        r if r["input"] != "pretax_income" else _year("pretax_income", 2024, "-1")
+        for r in rows
+    ]
+    assert _value(_ratios(*lost), "roic") is None
+
+
+def test_free_cash_flow_is_an_amount_in_its_currency():
+    out = _ratios(
+        _year("operating_cash_flow", 2024, "118254", currency="EUR"),
+        _year("capital_expenditures", 2024, "9447", currency="EUR"),
+    )
+    assert _value(out, "free_cash_flow") == pytest.approx(108807)
+    assert _value(out, "free_cash_flow", column="currency") == "EUR"
+    assert _value(out, "free_cash_flow", column="denominator") is None
+
+
+def test_inputs_in_two_currencies_give_no_ratio():
+    out = _ratios(
+        _year("revenue", 2024, "100", currency="USD"),
+        _year("gross_profit", 2024, "40", currency="TWD"),
+    )
+    assert _value(out, "gross_margin") is None
+
+
+def test_a_count_has_no_currency_beside_an_amount():
+    out = _ratios(
+        _year("revenue", 2024, "391035000000"),
+        _year("employees", 2024, "164000", currency=None),
+    )
+    assert _value(out, "revenue_per_employee") == pytest.approx(2384359.756)
+    assert _value(out, "revenue_per_employee", column="currency") == "USD"
+
+
+def test_the_period_end_is_that_of_the_period_itself():
+    out = _ratios(
+        _year("net_income", 2024, "10", period_end=date(2024, 9, 28)),
+        _year("equity", 2024, "50", period_end=date(2024, 9, 28)),
+        _year("equity", 2023, "50", period_end=date(2023, 9, 30)),
+    )
+    assert _value(out, "roe", column="period_end") == date(2024, 9, 28)
+
+
+def test_references_list_every_row_a_value_reads_once():
+    period = (TTM, 2024, 2)
+    assert references(RATIOS["roe"].expression, period, EXPRESSIONS) == [
+        ("net_income", TTM, 2024, 2),
+        ("equity", QUARTERLY, 2023, 2),
+        ("equity", QUARTERLY, 2024, 2),
+    ]
+    ccc = references(
+        RATIOS["cash_conversion_cycle"].expression, (YEARLY, 2024, 0), EXPRESSIONS
+    )
+    assert ("revenue", YEARLY, 2024, 0) in ccc
+    assert ("cost_of_revenue", YEARLY, 2024, 0) in ccc
+    assert len(ccc) == len(set(ccc))
+
+
+def test_the_stage_writes_its_schema_and_the_record_runs_it_after_the_inputs():
+    data = CompanyData(
+        COMPANY,
+        {
+            "ratio_inputs": pl.DataFrame(
+                [_year("revenue", 2024, "10"), _year("gross_profit", 2024, "4")],
+                schema=RATIO_INPUTS.schema,
+                orient="row",
+            )
+        },
+    )
+    out = run_period_ratios(data)
+    assert out.schema == PERIOD_RATIOS.schema
+    assert out["ratio"].to_list() == ["gross_margin"]
+    assert [s.name for s in RATIOS_PIPELINE.stages] == ["ratio_inputs", "period_ratios"]
+    assert RATIOS_PIPELINE.stages[1].reads == ("ratio_inputs",)
+    empty = run_period_ratios(
+        CompanyData(COMPANY, {"ratio_inputs": RATIO_INPUTS.empty()})
+    )
+    assert empty.is_empty() and empty.schema == PERIOD_RATIOS.schema
+
+
+def test_every_ratio_reads_inputs_the_catalog_and_the_global_config_know():
+    with GLOBAL_SOURCES.open() as f:
+        configured = {row["input"] for row in csv.DictReader(f)}
+    keys = [r.key for r in RATIO_LIST]
+    assert len(keys) == len(set(keys))
+    for ratio in RATIO_LIST:
+        assert ratio.granularities and set(ratio.granularities) <= set(GRANULARITIES)
+        for key in ratio_inputs_of(ratio):
+            assert key in INPUTS, (ratio.key, key)
+            assert key in configured, (ratio.key, key)
+        if isinstance(ratio.expression, Combination):
+            for part, _ in ratio.expression.parts:
+                assert set(ratio.granularities) <= set(RATIOS[part].granularities)
+
+
+def test_a_balance_ratio_reads_balances_and_a_span_ratio_flows():
+    """A flow read as a balance (or the reverse) would read a row the inputs
+    never hold: no trailing twelve months of a balance."""
+    for ratio in RATIO_LIST:
+        for granularity in ratio.granularities:
+            period = (granularity, 2024, 0 if granularity == YEARLY else 2)
+            for key, row_granularity, _, _ in references(
+                ratio.expression, period, EXPRESSIONS
+            ):
+                if row_granularity == TTM:
+                    assert INPUTS[key].has_ttm, (ratio.key, key)
+
+
+def test_formulas_round_stored_figures_to_the_columns_places():
+    out = _ratios(
+        _year("operating_income", 2024, "100"),
+        _year("income_tax", 2024, "1"),
+        _year("pretax_income", 2024, "3"),
+        *[
+            _year(key, year, value)
+            for year in (2023, 2024)
+            for key, value in (
+                ("total_debt", "1"),
+                ("equity_incl_nci", "2"),
+                ("cash", "0"),
+                ("short_term_investments", "0"),
+            )
+        ],
+    )
+    numerator = _value(out, "roic", column="numerator")
+    assert numerator == Decimal("66.6666666667")
+    assert formulas.DAYS_IN_YEAR == 365

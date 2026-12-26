@@ -115,6 +115,7 @@ def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
     assert [s.name for s in pipeline.select_stages(["quarterly_financials"])] == [
         "quarterly_financials",
         "ratio_inputs",
+        "period_ratios",
     ]
     assert _groups(["splits"]) == ["splits"]
     assert _groups(["prices"]) == ["prices"]

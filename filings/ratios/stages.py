@@ -1,5 +1,6 @@
 """The ``ratios`` pipeline's record: its stages, in order, and the config
-they read (docs/ratios.md, section 8).
+they read (docs/ratios.md, section 8): the inputs, then the ratios
+computed from them.
 
 It follows the statements and the KPIs: a refresh that selects a stage of
 either runs this group after them (``Pipeline.follows``), so its tables
@@ -13,7 +14,7 @@ import polars as pl
 from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.pipelines import Pipeline, Stage
-from filings.core.schemas import RATIO_INPUT_SOURCES, RATIO_INPUTS
+from filings.core.schemas import PERIOD_RATIOS, RATIO_INPUT_SOURCES, RATIO_INPUTS
 from filings.market.prices.periods import YEAR, fiscal_periods, releases
 
 from .inputs import (
@@ -25,6 +26,7 @@ from .inputs import (
     resolve,
     sources_of,
 )
+from .period_ratios import compute
 
 
 def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
@@ -64,6 +66,12 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
     )
 
 
+def run_period_ratios(data: CompanyData) -> pl.DataFrame:
+    """Every ratio of the catalog per quarter, trailing twelve months and
+    year, on both bases, from the company's inputs."""
+    return compute(data.company_id, data.table("ratio_inputs"), PERIOD_RATIOS.schema)
+
+
 RATIOS = Pipeline(
     "ratios",
     (
@@ -79,6 +87,7 @@ RATIOS = Pipeline(
             ),
             run_ratio_inputs,
         ),
+        Stage("period_ratios", PERIOD_RATIOS, ("ratio_inputs",), run_period_ratios),
     ),
     config=(RATIO_INPUT_SOURCES,),
     follows=("financials", "kpi"),

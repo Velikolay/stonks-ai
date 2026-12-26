@@ -1,5 +1,5 @@
-"""FastAPI application serving the SEC filings data: statements, KPIs, splits
-and daily prices."""
+"""FastAPI application serving the SEC filings data: statements, KPIs, splits,
+daily prices and ratios."""
 
 import logging
 import os
@@ -25,6 +25,8 @@ from api.kpis import set_filings_db as set_kpis_filings_db
 from api.prices import admin_router as prices_admin_router
 from api.prices import router as prices_router
 from api.prices import set_filings_db as set_prices_filings_db
+from api.ratios import router as ratios_router
+from api.ratios import set_filings_db as set_ratios_filings_db
 from api.splits import router as splits_router
 from api.splits import set_filings_db as set_splits_filings_db
 from filings.db import AsyncFilingsDatabase
@@ -58,6 +60,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_kpis_filings_db,
         set_splits_filings_db,
         set_prices_filings_db,
+        set_ratios_filings_db,
         set_kpi_review_filings_db,
         set_issues_filings_db,
     ):
@@ -109,5 +112,6 @@ app.include_router(kpis_router)
 app.include_router(splits_router)
 app.include_router(prices_router)
 app.include_router(prices_admin_router)
+app.include_router(ratios_router)
 app.include_router(kpi_review_router)
 app.include_router(issues_router)
