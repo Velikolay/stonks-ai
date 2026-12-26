@@ -17,13 +17,34 @@ A row reads one of:
   ``net_income``), read as the KPI tables read them;
 - ``kpi``: the company's undimensioned series of a KPI key, which reach
   back before the first XBRL filing and give a 20-F filer its quarters;
+- ``tagged``: a figure the filings tag in their notes, a KPI of category
+  ``input`` read from the tagged facts (Amazon's current portion of
+  long-term debt, which its balance sheet folds into accrued expenses),
+  read only in a period the row's ``statement`` prints, and left out
+  where it already prints a line at that amount, under whatever concept:
+  NVIDIA tags its "Short-term debt" line again as the current portion of
+  long-term debt, and a 10-Q tags the quarter a year back, whose balance
+  sheet no filing printed, beside the other half of its debt (Walmart's
+  commercial paper of fiscal 2009);
 - ``input``: another input, already resolved (gross profit as revenue less
   cost of revenue);
 - ``none``: nothing, and the input does not apply to the company (Visa
   prints no cost of revenue): its ratios are absent, by nature.
 
 A company's rows for an input replace the global rows for it. A row's
-``from_year`` and ``to_year`` bound the fiscal years it is read in.
+``from_year`` and ``to_year`` bound the fiscal years it is read in. A
+``none`` row bounded by years says the input does not apply in those years
+alone, and leaves the other rows in place: Tesla's balance sheet prints its
+finance leases inside its debt lines from 2015.
+
+An alternative whose rows name ``agrees_with`` applies to a period only
+where its figure is within 1% of that input's figure on the same basis
+(:data:`AGREEMENT`): long-term debt read with a part from the notes must
+agree with the debt note's maturity table. A quarter, whose filing prints
+no maturity table, takes such an alternative where the year ends on both
+sides of it took it, the last year end alone after the company's last
+annual report. An input whose :attr:`Input.magnitude` is set is stored
+without its sign.
 
 Each figure is on two bases: ``value`` as the statement tables show it
 (restated in a year that moved onto the next year's filings) and
@@ -60,8 +81,22 @@ YEARLY = "yearly"
 YEAR = 0
 
 #: Where a row is read from.
-LINE, STATEMENT, KPI, INPUT, NONE = "line", "statement", "kpi", "input", "none"
-SOURCES = (LINE, STATEMENT, KPI, INPUT, NONE)
+LINE, STATEMENT, KPI, TAGGED, INPUT, NONE = (
+    "line",
+    "statement",
+    "kpi",
+    "tagged",
+    "input",
+    "none",
+)
+SOURCES = (LINE, STATEMENT, KPI, TAGGED, INPUT, NONE)
+
+#: How close an alternative's figure must be to the input it names in
+#: ``agrees_with``, as a share of that input's figure.
+AGREEMENT = Decimal("0.01")
+#: A part of a sum is material in a quarter where it is this share of the
+#: sum at the year ends around it, or more (:func:`_short_of_a_part`).
+MATERIAL_PART = Decimal("0.05")
 
 #: A period: granularity, fiscal year and quarter (:data:`YEAR` for a year).
 Period = tuple[str, int, int]
@@ -85,10 +120,20 @@ class Source:
     from_year: Optional[int]
     to_year: Optional[int]
     note: Optional[str]
+    #: An input the alternative's figure must agree with (:data:`AGREEMENT`).
+    agrees_with: Optional[str] = None
 
     def reads(self, fiscal_year: int) -> bool:
         return (self.from_year is None or fiscal_year >= self.from_year) and (
             self.to_year is None or fiscal_year <= self.to_year
+        )
+
+    @property
+    def masks_years(self) -> bool:
+        """A ``none`` row bounded by years: the input does not apply in
+        those years, and its other rows stay."""
+        return self.source == NONE and (
+            self.from_year is not None or self.to_year is not None
         )
 
 
@@ -125,8 +170,9 @@ class Figure:
 
 def sources_of(config: pl.DataFrame, company_id: int) -> dict[str, list[Source]]:
     """The rows each input of the company is read by: its own rows for an
-    input where it has any, else the global ones (company 0). An input
-    with a ``none`` row is left out, and so is one no row names."""
+    input where it has any, else the global ones (company 0), with its
+    ``none`` rows bounded by years beside them. An input with an unbounded
+    ``none`` row is left out, and so is one no row names."""
     rows = [
         Source(
             id=r["id"],
@@ -141,6 +187,7 @@ def sources_of(config: pl.DataFrame, company_id: int) -> dict[str, list[Source]]
             from_year=r["from_year"],
             to_year=r["to_year"],
             note=r["note"],
+            agrees_with=r.get("agrees_with"),
         )
         for r in config.filter(pl.col("company_id").is_in([0, company_id]))
         .sort("id")
@@ -150,16 +197,20 @@ def sources_of(config: pl.DataFrame, company_id: int) -> dict[str, list[Source]]
     for owner in (0, company_id):
         own: dict[str, list[Source]] = {}
         for row in rows:
-            if row.company_id == owner:
+            if row.company_id == owner and not row.masks_years:
                 own.setdefault(row.input, []).append(row)
         by_input.update(own)
+    for row in rows:
+        if row.company_id == company_id and row.masks_years:
+            by_input.setdefault(row.input, []).append(row)
     unknown = sorted(set(by_input) - set(INPUTS))
     if unknown:
         raise KeyError(f"ratio_input_sources names inputs no catalog has: {unknown}")
+    # A none row is no alternative, and may name none.
     return {
-        key: sorted(found, key=lambda s: (s.alternative, s.id))
+        key: sorted(found, key=lambda s: (s.alternative or 0, s.id))
         for key, found in by_input.items()
-        if not any(s.source == NONE for s in found)
+        if not any(s.source == NONE and not s.masks_years for s in found)
     }
 
 
@@ -180,12 +231,12 @@ def in_order(sources: Mapping[str, Sequence[Source]]) -> list[str]:
             )
         state[key] = "visiting"
         for row in sources.get(key, ()):
-            if (
-                row.source == INPUT
-                and row.concept is not None
-                and row.concept in sources
+            for read in (
+                row.concept if row.source == INPUT else None,
+                row.agrees_with,
             ):
-                visit(row.concept, (*path, key))
+                if read is not None and read in sources:
+                    visit(read, (*path, key))
         state[key] = "done"
         order.append(key)
 
@@ -243,6 +294,12 @@ class Readers:
     #: one (a periodic report's sections, most IR documents), by id and URL.
     document_periods: Mapping[int, tuple[int, int]] = field(default_factory=dict)
     document_period_by_url: Mapping[str, tuple[int, int]] = field(default_factory=dict)
+    #: The amounts each statement prints in each period, on either basis:
+    #: the periods a ``tagged`` row is read in, and what it must not repeat
+    #: (:func:`statement_amounts`).
+    printed_amounts: Mapping[tuple[str, Period], frozenset[Decimal]] = field(
+        default_factory=dict
+    )
 
     def filing(self, filing_id: Optional[int]) -> Optional[dict]:
         if filing_id is None:
@@ -296,6 +353,7 @@ def readers(
         )
     return Readers(
         lines=lines,
+        printed_amounts=statement_amounts(lines),
         quarterly_kpis=quarterly_kpis,
         yearly_kpis=yearly_kpis,
         filings=filing_rows,
@@ -306,6 +364,51 @@ def readers(
         next_quarter_ends=dict(next_ends or {}),
         document_periods=document_periods,
         document_period_by_url=document_period_by_url,
+    )
+
+
+def statement_amounts(
+    lines: pl.DataFrame,
+) -> dict[tuple[str, Period], frozenset[Decimal]]:
+    """Every amount each statement prints in a quarter or a year, on its
+    undimensioned lines, as shown and as first printed."""
+    rows = lines.filter(
+        pl.col("line").is_null() & pl.col("period_months").is_in([3, 12])
+    ).select(
+        "statement",
+        "fiscal_year",
+        "fiscal_quarter",
+        "period_months",
+        "value",
+        "original_value",
+    )
+    found: dict[tuple[str, Period], set[Decimal]] = {}
+    for r in rows.iter_rows(named=True):
+        period: Period = (
+            (YEARLY, r["fiscal_year"], YEAR)
+            if r["period_months"] == 12
+            else (QUARTERLY, r["fiscal_year"], r["fiscal_quarter"])
+        )
+        amounts = found.setdefault((r["statement"], period), set())
+        for amount in (r["value"], r["original_value"]):
+            if amount is not None:
+                amounts.add(Decimal(str(amount)))
+    return {key: frozenset(v) for key, v in found.items()}
+
+
+def _beside_statement(figure: "Figure", statement: str, readers: Readers) -> bool:
+    """A tagged figure of a period the statement prints, at an amount none
+    of its lines shows there: a part the statement folds into a wider line,
+    not a second tag of a line it shows (zero aside), nor a comparative of
+    a period whose statement the tables do not hold."""
+    printed = readers.printed_amounts.get((statement, figure.period))
+    if printed is None:
+        return False
+    return not any(
+        amount is not None
+        and Decimal(str(amount)) != 0
+        and Decimal(str(amount)) in printed
+        for amount in (figure.value, figure.original_value)
     )
 
 
@@ -514,6 +617,12 @@ def _read(
         )
     elif row.source == KPI:
         found = _kpi_figures(row.concept or "", readers, spec)
+    elif row.source == TAGGED:
+        found = {
+            p: f
+            for p, f in _kpi_figures(row.concept or "", readers, spec).items()
+            if _beside_statement(f, row.statement or "", readers)
+        }
     elif row.source == INPUT:
         found = {
             p: f for p, f in resolved.get(row.concept or "", {}).items() if p[0] != TTM
@@ -643,6 +752,155 @@ def _on_both_bases(shown: Optional[Figure], first: Optional[Figure]) -> Figure:
     )
 
 
+def _agrees(amount: Decimal, reference: Decimal) -> bool:
+    return reference > 0 and abs(amount - reference) <= AGREEMENT * reference
+
+
+def _following_year_ends(
+    period: Period,
+    basis: str,
+    alternative: int,
+    taken: Mapping[Period, Figure],
+    last_year: Optional[int],
+) -> bool:
+    """A quarter with no reference of its own takes an alternative that
+    must agree where the year ends on both sides of it took it on that
+    basis (a fourth quarter's year end is its own), and after the last
+    year end the input has where that one did."""
+    _, year, quarter = period
+
+    def took(year_end: int) -> bool:
+        figure = taken.get((YEARLY, year_end, YEAR))
+        if figure is None:
+            return False
+        chosen = figure.alternative if basis == "value" else figure.original_alternative
+        return chosen == alternative
+
+    if last_year is not None and year > last_year:
+        return took(year - 1)
+    return took(year) and (quarter == 4 or took(year - 1))
+
+
+def _within_agreement(
+    figure: Figure,
+    reference: Mapping[Period, Figure],
+    alternative: int,
+    shown: Mapping[Period, Figure],
+    first: Mapping[Period, Figure],
+    last_year: Optional[int],
+) -> Figure:
+    """The figure with each basis on which it does not agree with the
+    reference left out (:data:`AGREEMENT`)."""
+    ref = reference.get(figure.period)
+    for basis, taken in (("value", shown), ("original_value", first)):
+        amount = getattr(figure, basis)
+        if amount is None:
+            continue
+        ref_amount = getattr(ref, basis) if ref is not None else None
+        if ref_amount is not None:
+            ok = _agrees(Decimal(str(amount)), Decimal(str(ref_amount)))
+        elif figure.period[0] == QUARTERLY:
+            ok = _following_year_ends(
+                figure.period, basis, alternative, taken, last_year
+            )
+        else:
+            ok = False
+        if not ok and basis == "value":
+            figure = replace(figure, value=None)
+        elif not ok:
+            figure = replace(figure, original_value=None)
+    if figure.original_value is None:
+        figure = replace(figure, original_source=None, original_alternative=None)
+    return figure
+
+
+def _parts(alternatives: Mapping[int, Sequence[Source]]) -> list[tuple[str, Decimal]]:
+    """The inputs a sum of inputs takes where they have a figure, not
+    requiring them, with their weights: total debt's three blocks, and the
+    discount debt principal is net of."""
+    return [
+        (row.concept or "", row.weight)
+        for members in alternatives.values()
+        if all(row.source == INPUT for row in members)
+        for row in members
+        if not row.required and row.weight != 0
+    ]
+
+
+def _short_of_a_part(
+    period: Period,
+    basis: str,
+    taken: Mapping[Period, Figure],
+    other: Mapping[Period, Figure],
+    parts: Sequence[tuple[str, Decimal]],
+    resolved: Mapping[str, Mapping[Period, Figure]],
+) -> bool:
+    """A quarter, Q4 aside, that lacks a part of the sum that the year ends
+    around it, before and after (the one there is, before the first or after
+    the last), each give at :data:`MATERIAL_PART` of their sum or more, and
+    whose sum falls short of each of theirs by more than half that part. The
+    part is then folded into another line in the 10-Qs, or tagged in the
+    10-K's notes alone (Costco's and Amazon's finance leases, Amazon's
+    long-term debt in "Long-term liabilities" in 2011 and 2012), and the
+    quarter's sum, or the zero a condition gives it, is the rest only. A
+    sum that keeps its size took the part into another block: AMD's FY2025
+    10-K tags the current portion of its debt as short-term borrowings, and
+    its 2026 10-Qs as long-term debt.
+
+    A year end the basis has no figure for (a year known only as the next
+    10-K's comparative has no first print) is read on the other basis
+    (``other``): it still says whether the part was there, and a quarter
+    judged on the year after alone takes a block issued during the year
+    for one it lacks (Apple's commercial paper, first issued in the third
+    quarter of fiscal 2014)."""
+    kind, year, quarter = period
+    if kind != QUARTERLY or quarter == 4:
+        return False
+    on_other = "original_value" if basis == "value" else "value"
+    ends: list[tuple[Period, Figure, str]] = []
+    for y in (year - 1, year):
+        end: Period = (YEARLY, y, YEAR)
+        if end in taken:
+            ends.append((end, taken[end], basis))
+        elif end in other:
+            ends.append((end, other[end], on_other))
+    if not ends:
+        return False
+    for key, weight in parts:
+        found = resolved.get(key, {})
+        own = found.get(period)
+        if own is not None and getattr(own, basis) is not None:
+            continue
+        rest = Decimal(str(getattr(taken[period], basis)))
+        if all(
+            _missed(found.get(end), weight, total, rest, end_basis)
+            for end, total, end_basis in ends
+        ):
+            return True
+    return False
+
+
+def _missed(
+    part: Optional[Figure],
+    weight: Decimal,
+    total: Figure,
+    rest: Decimal,
+    basis: str,
+) -> bool:
+    """A part material to the year end's sum that a quarter's sum, ``rest``,
+    lacks: nearer the year end's sum less the part, as weighted in the sum,
+    than the whole."""
+    amount = getattr(part, basis) if part is not None else None
+    whole = getattr(total, basis)
+    if amount is None or whole is None or Decimal(str(whole)) == 0:
+        return False
+    amount, whole = weight * Decimal(str(amount)), Decimal(str(whole))
+    return bool(
+        abs(amount) >= MATERIAL_PART * abs(whole)
+        and abs(rest - (whole - amount)) < abs(rest - whole)
+    )
+
+
 def resolve_input(
     spec: Input,
     rows: Sequence[Source],
@@ -651,18 +909,37 @@ def resolve_input(
 ) -> dict[Period, Figure]:
     """One input's figures for every period some alternative applies to,
     each basis from the first alternative that applies to it on that basis
-    (:func:`_on_both_bases`)."""
+    (:func:`_on_both_bases`). An alternative that must agree with another
+    input is decided at the year ends first, so its quarters can follow
+    them (:func:`_following_year_ends`). A quarter short of a material part
+    of a sum of inputs has no figure (:func:`_short_of_a_part`)."""
     alternatives: dict[int, list[Source]] = {}
     for row in rows:
-        alternatives.setdefault(row.alternative, []).append(row)
+        if row.source != NONE:
+            alternatives.setdefault(row.alternative, []).append(row)
+    reads = {
+        alternative: [(row, _read(row, readers, spec, resolved)) for row in members]
+        for alternative, members in alternatives.items()
+    }
+    years = [
+        p[1]
+        for read in reads.values()
+        for _, found in read
+        for p in found
+        if p[0] == YEARLY
+    ]
+    last_year = max(years) if years else None
     shown: dict[Period, Figure] = {}
     first: dict[Period, Figure] = {}
     for alternative in sorted(alternatives):
         members = alternatives[alternative]
-        read = [(row, _read(row, readers, spec, resolved)) for row in members]
+        read = reads[alternative]
         notes = list(dict.fromkeys(r.note for r in members if r.note))
+        agrees = next((r.agrees_with for r in members if r.agrees_with), None)
+        reference = resolved.get(agrees, {}) if agrees else None
         periods = sorted(
-            {p for _, found in read for p in found} - (set(shown) & set(first))
+            {p for _, found in read for p in found} - (set(shown) & set(first)),
+            key=lambda p: (p[0] != YEARLY, p[1], p[2]),
         )
         for period in periods:
             if any(row.required and period not in found for row, found in read):
@@ -677,14 +954,61 @@ def resolve_input(
                 # earlier alternative read one on the other basis.
                 continue
             figure = _combined(period, parts, alternative, notes)
+            if reference is not None:
+                figure = _within_agreement(
+                    figure, reference, alternative, shown, first, last_year
+                )
             if figure.value is not None and period not in shown:
                 shown[period] = figure
             if figure.original_value is not None and period not in first:
                 first[period] = figure
-    return {
+    # Only a balance is a level a quarter shares with its year ends: a
+    # flow's quarter is a fraction of its year, and a part it leaves out
+    # was none that quarter.
+    sum_parts = _parts(alternatives) if spec.kind == "balance" else []
+    short = {
+        basis: [
+            p
+            for p in taken
+            if _short_of_a_part(p, basis, taken, other, sum_parts, resolved)
+        ]
+        for basis, taken, other in (
+            ("value", shown, first),
+            ("original_value", first, shown),
+        )
+    }
+    # One figure carries both bases, so a quarter short on one basis alone
+    # loses that basis on the figure the other basis keeps too, or the
+    # basis left out comes back with it (:func:`_on_both_bases`).
+    for period in short["value"]:
+        del shown[period]
+        if period in first:
+            first[period] = replace(first[period], value=None)
+    for period in short["original_value"]:
+        del first[period]
+        if period in shown:
+            shown[period] = replace(
+                shown[period],
+                original_value=None,
+                original_source=None,
+                original_alternative=None,
+            )
+    figures = {
         period: _on_both_bases(shown.get(period), first.get(period))
         for period in sorted(set(shown) | set(first))
     }
+    if spec.magnitude:
+        figures = {
+            period: replace(
+                f,
+                value=abs(f.value) if f.value is not None else None,
+                original_value=(
+                    abs(f.original_value) if f.original_value is not None else None
+                ),
+            )
+            for period, f in figures.items()
+        }
+    return figures
 
 
 def _next_quarter(year: int, quarter: int) -> tuple[int, int]:
@@ -761,6 +1085,13 @@ def resolve(
     for key in in_order(sources):
         spec = INPUTS[key]
         figures = resolve_input(spec, sources[key], readers, resolved)
+        masked = [row for row in sources[key] if row.masks_years]
+        if masked:
+            figures = {
+                p: f
+                for p, f in figures.items()
+                if not any(row.reads(p[1]) for row in masked)
+            }
         if spec.has_ttm:
             figures.update(trailing_twelve_months(spec, figures))
         resolved[key] = figures

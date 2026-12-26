@@ -174,6 +174,7 @@ class Config:
         company: int = 0,
         from_year: Optional[int] = None,
         to_year: Optional[int] = None,
+        agrees_with: Optional[str] = None,
         note: Optional[str] = None,
     ) -> "Config":
         self.rows.append(
@@ -189,6 +190,7 @@ class Config:
                 "required": required,
                 "from_year": from_year,
                 "to_year": to_year,
+                "agrees_with": agrees_with,
                 "note": note,
             }
         )
@@ -198,11 +200,40 @@ class Config:
         return pl.DataFrame(self.rows, schema=RATIO_INPUT_SOURCES.schema)
 
 
+def _yearly_kpis(*rows: tuple[str, int, str]) -> pl.DataFrame:
+    """(kpi, year, value) of yearly KPIs, as a 10-K's tagged facts give them."""
+    return pl.DataFrame(
+        [
+            {
+                "id": n,
+                "company_id": COMPANY,
+                "kpi": kpi,
+                "label": kpi,
+                "category": "input",
+                "unit": "usd",
+                "axis": "",
+                "member": "",
+                "value": Decimal(value),
+                "period_end": _end(year, 4),
+                "fiscal_year": year,
+                "source": "company_facts",
+                "source_type": "reported",
+                "document_id": None,
+                "source_url": f"https://sec.example/{_filing_id(year, 4)}",
+                "source_quote": f"{kpi} | FY {year} | {value}",
+            }
+            for n, (kpi, year, value) in enumerate(rows, 1)
+        ],
+        schema=TABLES["yearly_kpis"].schema,
+    )
+
+
 def _resolve(
     config: Config,
     lines: pl.DataFrame,
     *,
     kpis: Optional[pl.DataFrame] = None,
+    yearly_kpis: Optional[pl.DataFrame] = None,
     documents: Optional[pl.DataFrame] = None,
     years: range = range(2020, 2023),
 ) -> dict[str, dict[inputs.Period, inputs.Figure]]:
@@ -211,7 +242,7 @@ def _resolve(
         inputs.readers(
             lines,
             kpis if kpis is not None else TABLES["quarterly_kpis"].empty(),
-            TABLES["yearly_kpis"].empty(),
+            yearly_kpis if yearly_kpis is not None else TABLES["yearly_kpis"].empty(),
             _filings(years),
             documents if documents is not None else TABLES["source_documents"].empty(),
             inputs.next_quarter_ends(
@@ -468,6 +499,369 @@ def test_a_row_is_read_only_within_its_years():
     assert _values(_resolve(config, lines)["interest_expense"]) == {
         (QUARTERLY, 2020, 1): Decimal(12),
         (QUARTERLY, 2021, 1): Decimal(13),
+    }
+
+
+def test_a_tagged_figure_is_read_where_the_statement_prints_no_line_at_its_amount():
+    # 2019's balance sheet is in no table: its tag is a 10-Q's comparative,
+    # and alone it would be a part of the debt read as the whole.
+    config = (
+        Config()
+        .add(
+            "long_term_debt",
+            1,
+            "statement",
+            "us-gaap:LongTermDebtNoncurrent",
+            statement=BS,
+        )
+        .add(
+            "long_term_debt",
+            1,
+            "tagged",
+            "tagged_long_term_debt_current",
+            statement=BS,
+        )
+    )
+    lines = _lines(
+        _year("us-gaap:LongTermDebtNoncurrent", 2020, "900", statement=BS),
+        _year("us-gaap:LongTermDebtNoncurrent", 2021, "800", statement=BS),
+        # AMD's: the balance sheet prints the current portion as its
+        # short-term borrowings, and the notes tag it as the current portion.
+        _year("us-gaap:ShortTermBorrowings", 2021, "75", statement=BS),
+    )
+    tagged = _yearly_kpis(
+        ("tagged_long_term_debt_current", 2019, "120"),
+        ("tagged_long_term_debt_current", 2020, "100"),
+        ("tagged_long_term_debt_current", 2021, "75"),
+    )
+    debt = _resolve(config, lines, yearly_kpis=tagged)["long_term_debt"]
+    assert _values(debt) == {
+        (YEARLY, 2020, YEAR): Decimal(1000),
+        (YEARLY, 2021, YEAR): Decimal(800),
+    }
+    assert debt[(YEARLY, 2020, YEAR)].source == "calculated"
+    assert debt[(YEARLY, 2021, YEAR)].source == "statement"
+
+
+def test_a_quarter_short_of_a_material_part_of_a_sum_has_no_sum():
+    config = (
+        Config()
+        .add(
+            "long_term_debt",
+            1,
+            "statement",
+            "us-gaap:LongTermDebtNoncurrent",
+            statement=BS,
+        )
+        .add("short_term_debt", 1, "statement", "us-gaap:CommercialPaper", statement=BS)
+        .add(
+            "finance_lease_liabilities",
+            1,
+            "statement",
+            "us-gaap:FinanceLeaseLiability",
+            statement=BS,
+        )
+        .add("total_assets", 1, "statement", "us-gaap:Assets", statement=BS)
+        .add("total_debt", 1, "input", "long_term_debt")
+        .add("total_debt", 1, "input", "short_term_debt")
+        .add("total_debt", 1, "input", "finance_lease_liabilities")
+        .add("total_debt", 2, "input", "total_assets", weight="0", required=True)
+    )
+    years = [
+        _year(concept, year, value, statement=BS)
+        for year in (2020, 2021)
+        for concept, value in (
+            ("us-gaap:LongTermDebtNoncurrent", "800"),
+            ("us-gaap:CommercialPaper", "10"),
+            ("us-gaap:FinanceLeaseLiability", "200"),
+            ("us-gaap:Assets", "5000"),
+        )
+    ]
+    lines = _lines(
+        *years,
+        # The 10-Q folds the leases into other liabilities: a fifth of the
+        # debt, so the quarter has no total.
+        _line("us-gaap:LongTermDebtNoncurrent", 2021, 1, "790", statement=BS),
+        _line("us-gaap:CommercialPaper", 2021, 1, "10", statement=BS),
+        # Commercial paper is 1% of the year ends' debt: the quarter keeps
+        # its total without it.
+        _line("us-gaap:LongTermDebtNoncurrent", 2021, 2, "780", statement=BS),
+        _line("us-gaap:FinanceLeaseLiability", 2021, 2, "190", statement=BS),
+        # No block at all: the condition's zero is no total either.
+        _line("us-gaap:Assets", 2021, 3, "5000", statement=BS),
+        # After the last year end, that year alone says what is material.
+        _line("us-gaap:LongTermDebtNoncurrent", 2022, 1, "770", statement=BS),
+        _line("us-gaap:CommercialPaper", 2022, 1, "10", statement=BS),
+    )
+    debt = _resolve(config, lines)["total_debt"]
+    assert _values(debt) == {
+        (YEARLY, 2020, YEAR): Decimal(1010),
+        (YEARLY, 2021, YEAR): Decimal(1010),
+        (QUARTERLY, 2021, 2): Decimal(970),
+    }
+
+
+def test_a_part_subtracted_from_a_sum_is_missed_by_its_weight():
+    config = (
+        Config()
+        .add("debt_principal", 1, "statement", "us-gaap:DebtPrincipal", statement=BS)
+        .add("debt_discount", 1, "statement", "us-gaap:DebtDiscount", statement=BS)
+        .add("debt_principal_net", 1, "input", "debt_principal", required=True)
+        .add("debt_principal_net", 1, "input", "debt_discount", weight="-1")
+    )
+    years = [
+        _year(concept, year, value, statement=BS)
+        for year in (2020, 2021)
+        for concept, value in (
+            ("us-gaap:DebtPrincipal", "1000"),
+            ("us-gaap:DebtDiscount", "100"),
+        )
+    ]
+    lines = _lines(
+        *years,
+        # No discount: the principal alone is the year ends' net plus the
+        # discount, so the quarter has no net principal.
+        _line("us-gaap:DebtPrincipal", 2021, 1, "1000", statement=BS),
+        _line("us-gaap:DebtPrincipal", 2021, 2, "1000", statement=BS),
+        _line("us-gaap:DebtDiscount", 2021, 2, "98", statement=BS),
+    )
+    net = _resolve(config, lines)["debt_principal_net"]
+    assert _values(net) == {
+        (YEARLY, 2020, YEAR): Decimal(900),
+        (YEARLY, 2021, YEAR): Decimal(900),
+        (QUARTERLY, 2021, 2): Decimal(902),
+    }
+
+
+def _debt_and_leases() -> Config:
+    return (
+        Config()
+        .add(
+            "long_term_debt",
+            1,
+            "statement",
+            "us-gaap:LongTermDebtNoncurrent",
+            statement=BS,
+        )
+        .add(
+            "finance_lease_liabilities",
+            1,
+            "statement",
+            "us-gaap:FinanceLeaseLiability",
+            statement=BS,
+        )
+        .add("total_debt", 1, "input", "long_term_debt")
+        .add("total_debt", 1, "input", "finance_lease_liabilities")
+    )
+
+
+def test_a_quarter_short_on_one_basis_alone_loses_that_basis():
+    lines = _lines(
+        # The next 10-K restated the leases to a sliver: as shown the
+        # quarter lacks nothing material, as first printed it lacks a fifth.
+        _year("us-gaap:LongTermDebtNoncurrent", 2021, "800", statement=BS),
+        _year(
+            "us-gaap:FinanceLeaseLiability", 2021, "10", original="200", statement=BS
+        ),
+        _line("us-gaap:LongTermDebtNoncurrent", 2021, 1, "800", statement=BS),
+    )
+    quarter = _resolve(_debt_and_leases(), lines)["total_debt"][(QUARTERLY, 2021, 1)]
+    assert quarter.value == Decimal(800)
+    assert quarter.original_value is None
+    assert quarter.original_alternative is None
+
+
+def test_a_year_end_known_on_one_basis_is_read_on_the_other():
+    lines = _lines(
+        # The year before is known only as the next 10-K's comparative, with
+        # no leases: the leases came during the year, and the quarter before
+        # them lacks nothing, as first printed too.
+        _year(
+            "us-gaap:LongTermDebtNoncurrent",
+            2020,
+            "800",
+            statement=BS,
+            original=None,
+            reprint=True,
+        ),
+        _year("us-gaap:LongTermDebtNoncurrent", 2021, "800", statement=BS),
+        _year("us-gaap:FinanceLeaseLiability", 2021, "200", statement=BS),
+        _line("us-gaap:LongTermDebtNoncurrent", 2021, 1, "800", statement=BS),
+    )
+    quarter = _resolve(_debt_and_leases(), lines)["total_debt"][(QUARTERLY, 2021, 1)]
+    assert quarter.value == Decimal(800)
+    assert quarter.original_value == Decimal(800)
+
+
+def test_a_flow_quarter_without_a_part_keeps_its_sum():
+    config = (
+        Config()
+        .add("net_income", 1, "statement", "us-gaap:NetIncomeLoss", statement=IS)
+        .add(
+            "depreciation_amortization",
+            1,
+            "statement",
+            "us-gaap:DepreciationDepletionAndAmortization",
+            statement=CF,
+        )
+        .add("operating_cash_flow", 1, "input", "net_income")
+        .add("operating_cash_flow", 1, "input", "depreciation_amortization")
+    )
+    lines = _lines(
+        _year("us-gaap:NetIncomeLoss", 2020, "800"),
+        _year(
+            "us-gaap:DepreciationDepletionAndAmortization", 2020, "200", statement=CF
+        ),
+        # A quarter is a fraction of its year, so a part it lacks is none
+        # that quarter, not one it folded away.
+        _line("us-gaap:NetIncomeLoss", 2021, 1, "200"),
+    )
+    flow = _resolve(config, lines)["operating_cash_flow"]
+    assert flow[(QUARTERLY, 2021, 1)].value == Decimal(200)
+
+
+def test_an_alternative_that_must_agree_is_taken_where_it_does_and_quarters_follow():
+    config = (
+        Config()
+        .add(
+            "long_term_debt",
+            1,
+            "statement",
+            "us-gaap:LongTermDebtNoncurrent",
+            statement=BS,
+            agrees_with="debt_principal_net",
+        )
+        .add(
+            "long_term_debt",
+            1,
+            "tagged",
+            "tagged_long_term_debt_current",
+            statement=BS,
+            agrees_with="debt_principal_net",
+        )
+        .add(
+            "long_term_debt",
+            2,
+            "statement",
+            "us-gaap:LongTermDebtNoncurrent",
+            statement=BS,
+        )
+        .add("debt_principal_net", 1, "kpi", "tagged_debt_principal")
+    )
+    lines = _lines(
+        _year("us-gaap:LongTermDebtNoncurrent", 2019, "700", statement=BS),
+        _year("us-gaap:LongTermDebtNoncurrent", 2020, "900", statement=BS),
+        _year("us-gaap:LongTermDebtNoncurrent", 2021, "990", statement=BS),
+        _line("us-gaap:LongTermDebtNoncurrent", 2020, 2, "950", statement=BS),
+        _line("us-gaap:LongTermDebtNoncurrent", 2021, 2, "1000", statement=BS),
+        _line("us-gaap:LongTermDebtNoncurrent", 2022, 1, "1010", statement=BS),
+    )
+    years = _yearly_kpis(
+        ("tagged_long_term_debt_current", 2019, "100"),
+        ("tagged_long_term_debt_current", 2020, "100"),
+        ("tagged_long_term_debt_current", 2021, "100"),
+        # The maturity table less the discount: 800 is 11% short of 2019's
+        # 900, 1,000 and 1,090 agree with 2020's and 2021's.
+        ("tagged_debt_principal", 2019, "900"),
+        ("tagged_debt_principal", 2020, "1000"),
+        ("tagged_debt_principal", 2021, "1095"),
+    )
+    quarters = _kpis(
+        (
+            "tagged_long_term_debt_current",
+            2020,
+            2,
+            "100",
+            None,
+            "https://sec.example/20202",
+        ),
+        (
+            "tagged_long_term_debt_current",
+            2021,
+            2,
+            "100",
+            None,
+            "https://sec.example/20212",
+        ),
+        (
+            "tagged_long_term_debt_current",
+            2022,
+            1,
+            "100",
+            None,
+            "https://sec.example/20221",
+        ),
+    )
+    debt = _resolve(
+        config, lines, kpis=quarters, yearly_kpis=years, years=range(2019, 2023)
+    )["long_term_debt"]
+    assert _values(debt) == {
+        (YEARLY, 2019, YEAR): Decimal(700),
+        (YEARLY, 2020, YEAR): Decimal(1000),
+        (YEARLY, 2021, YEAR): Decimal(1090),
+        # 2019's year end refused the notes, so the quarter after it does too.
+        (QUARTERLY, 2020, 2): Decimal(950),
+        (QUARTERLY, 2021, 2): Decimal(1100),
+        # After the last year end, the quarter follows that one.
+        (QUARTERLY, 2022, 1): Decimal(1110),
+    }
+    assert {p: f.alternative for p, f in debt.items()} == {
+        (YEARLY, 2019, YEAR): 2,
+        (YEARLY, 2020, YEAR): 1,
+        (YEARLY, 2021, YEAR): 1,
+        (QUARTERLY, 2020, 2): 2,
+        (QUARTERLY, 2021, 2): 1,
+        (QUARTERLY, 2022, 1): 1,
+    }
+
+
+def test_a_none_row_bounded_by_years_drops_the_input_there_beside_the_global_rows():
+    config = (
+        Config()
+        .add(
+            "finance_lease_liabilities",
+            1,
+            "statement",
+            "us-gaap:FinanceLeaseLiability",
+            statement=BS,
+        )
+        .add(
+            "finance_lease_liabilities",
+            None,
+            "none",
+            company=COMPANY,
+            from_year=2021,
+            to_year=2021,
+            note="Inside long-term debt in 2021",
+        )
+    )
+    sources = inputs.sources_of(config.frame(), COMPANY)
+    assert [(s.company_id, s.source) for s in sources["finance_lease_liabilities"]] == [
+        (COMPANY, "none"),
+        (0, "statement"),
+    ]
+    lines = _lines(
+        *(
+            _year("us-gaap:FinanceLeaseLiability", year, str(year - 2010), statement=BS)
+            for year in (2020, 2021, 2022)
+        )
+    )
+    assert _values(_resolve(config, lines)["finance_lease_liabilities"]) == {
+        (YEARLY, 2020, YEAR): Decimal(10),
+        (YEARLY, 2022, YEAR): Decimal(12),
+    }
+
+
+def test_a_magnitude_is_read_without_the_sign_its_filer_gave_it():
+    config = Config().add("debt_discount", 1, "kpi", "tagged_debt_discount_net")
+    tagged = _yearly_kpis(
+        ("tagged_debt_discount_net", 2020, "-118"),
+        ("tagged_debt_discount_net", 2021, "156"),
+    )
+    found = _resolve(config, _lines(), yearly_kpis=tagged)["debt_discount"]
+    assert {p: (f.value, f.original_value) for p, f in found.items()} == {
+        (YEARLY, 2020, YEAR): (Decimal(118), Decimal(118)),
+        (YEARLY, 2021, YEAR): (Decimal(156), Decimal(156)),
     }
 
 

@@ -1,6 +1,6 @@
-company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
-17,research_development,,none,,,,,,,Costco prints no research and development line
-17,gross_profit,1,line,,gross_profit,,,,,"The statements' definition, revenue less cost of revenue with membership fees in (owner, 2026-12-26). The global KPI alternative is left out: Costco's own gross margin leaves membership fees out, so years before its statements have no gross profit"
-17,gross_profit,2,statement,Income Statement,us-gaap:GrossProfit,,,,,
-17,gross_profit,3,input,,revenue,,True,,,Revenue less cost of revenue where no gross profit is printed
-17,gross_profit,3,input,,cost_of_revenue,-1,True,,,
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note
+17,research_development,,none,,,,,,,,Costco prints no research and development line
+17,gross_profit,1,line,,gross_profit,,,,,,"The statements' definition, revenue less cost of revenue with membership fees in (owner, 2026-12-26). The global KPI alternative is left out: Costco's own gross margin leaves membership fees out, so years before its statements have no gross profit"
+17,gross_profit,2,statement,Income Statement,us-gaap:GrossProfit,,,,,,
+17,gross_profit,3,input,,revenue,,True,,,,Revenue less cost of revenue where no gross profit is printed
+17,gross_profit,3,input,,cost_of_revenue,-1,True,,,,

@@ -2,6 +2,9 @@
 -- disagree, anchors that do not tie to XBRL, and model output awaiting review.
 -- A row here is fixed (a mapping, a document, a parser rule) or explained by
 -- naming the document. See docs/kpi-pipeline.md.
+-- The KPIs of category input, the notes' debt figures the ratios read
+-- (docs/ratios.md), are left out of the series and print sections: no KPI
+-- page draws them, and diagnostic 21 checks them as inputs.
 
 \echo '--- KPI quarters with no stored earnings release ---'
 -- Every fiscal quarter a 10-Q or 10-K closes from the first stored release on,
@@ -427,6 +430,7 @@ WITH series AS (
         MIN(fiscal_year * 4 + fiscal_quarter - 1) AS first_q,
         MAX(fiscal_year * 4 + fiscal_quarter - 1) AS last_q
     FROM derived.quarterly_kpis
+    WHERE category <> 'input'
     GROUP BY company_id, kpi, axis, member
 )
 SELECT
@@ -488,6 +492,7 @@ WITH series AS (
     SELECT company_id, kpi, axis, member,
            MIN(fiscal_year) AS first_year, MAX(fiscal_year) AS last_year
     FROM derived.yearly_kpis
+    WHERE category <> 'input'
     GROUP BY company_id, kpi, axis, member
 )
 SELECT s.company_id, s.kpi, s.axis, s.member, y.fiscal_year
@@ -536,6 +541,7 @@ JOIN derived.kpi_facts_normalized k
  AND k.period_months = d.period_months
  AND NOT k.is_duplicate
 WHERE d.is_duplicate
+  AND d.category <> 'input'
   AND abs(d.value - k.value) > 0.005 * greatest(abs(k.value), 1)
   AND NOT EXISTS (
       SELECT 1
@@ -584,7 +590,8 @@ WITH scope AS (
 k AS (
     SELECT f.*
     FROM derived.kpi_facts_normalized f, scope
-    WHERE scope.companies IS NULL OR f.company_id = ANY(scope.companies)
+    WHERE (scope.companies IS NULL OR f.company_id = ANY(scope.companies))
+      AND f.category <> 'input'
 ),
 -- A quarter ends on the date most of its quarter and year rows print, the
 -- earliest of a tie, as the stage reads it.
@@ -779,6 +786,7 @@ WITH ordered AS (
         LAG(value) OVER w AS previous_value,
         LEAD(value) OVER w AS next_value
     FROM derived.quarterly_kpis
+    WHERE category <> 'input'
     WINDOW w AS (
         PARTITION BY company_id, kpi, axis, member
         ORDER BY fiscal_year, fiscal_quarter

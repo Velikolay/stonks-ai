@@ -60,7 +60,9 @@ class KpisOperationsAsync:
         table = qualified(f"{granularity}_kpis")
         period = _PERIOD_OF[granularity]
         quarter = f"k.{period}," if period else ""
-        clauses = ["k.company_id = :company_id"]
+        # A KPI of category ``input`` is a ratio input's tagged figure, which
+        # the KPI page does not draw (docs/ratios.md, decision 6).
+        clauses = ["k.company_id = :company_id", "k.category <> 'input'"]
         params: dict[str, Any] = {"company_id": company_id}
         if kpi:
             clauses.append("k.kpi = :kpi")

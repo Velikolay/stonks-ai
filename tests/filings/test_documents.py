@@ -582,6 +582,36 @@ def test_kpis_refuse_an_unknown_granularity_before_formatting_sql():
         asyncio.run(ops.get_kpis(1, "quarterly_kpis; DROP TABLE x; --"))
 
 
+def test_kpis_leave_out_the_figures_only_the_ratios_read():
+    import asyncio
+
+    from filings.db.kpis import KpisOperationsAsync
+
+    statements: list[str] = []
+
+    class Connection:
+        async def execute(self, sql, params):
+            statements.append(str(sql))
+            return []
+
+    class Connected:
+        async def __aenter__(self):
+            return Connection()
+
+        async def __aexit__(self, *exc):
+            return False
+
+    class Engine:
+        def connect(self):
+            return Connected()
+
+    ops = KpisOperationsAsync(engine=Engine(), metadata=None)  # type: ignore[arg-type]
+    asyncio.run(ops.get_kpis(1, "quarterly"))
+    # The notes' debt figures are KPIs of category input, which no KPI page
+    # draws (docs/ratios.md).
+    assert "k.category <> 'input'" in statements[0]
+
+
 class _Conn:
     """An asyncpg connection that answers every statement with ``status``."""
 

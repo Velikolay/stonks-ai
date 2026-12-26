@@ -166,7 +166,7 @@ ORDER BY r.company_id, r.granularity, r.period_end;
 \echo '--- Ratio input rows whose concept or KPI no line of the company carries ---'
 -- ratio-input-sources.csv: a statement row whose concept no undimensioned
 -- line of the statement tables carries on its statement, within its years,
--- or a kpi row whose key no undimensioned KPI series has. A global row is
+-- or a kpi or tagged row whose key no undimensioned KPI series has. A global row is
 -- listed when no company has a match. A company row that repeats a global
 -- row is not listed: a company's rows replace the global ones for an input,
 -- so restating the global concepts beside its own is how it keeps them. An
@@ -197,7 +197,7 @@ SELECT o.company_id,
        o.from_year,
        o.to_year
 FROM config.ratio_input_sources o
-WHERE o.source IN ('statement', 'kpi')
+WHERE o.source IN ('statement', 'kpi', 'tagged')
   AND (o.company_id = 0
        OR EXISTS (SELECT 1 FROM core.filings f WHERE f.company_id = o.company_id))
   AND NOT EXISTS (
@@ -217,7 +217,7 @@ WHERE o.source IN ('statement', 'kpi')
   )
   AND NOT EXISTS (
       SELECT 1 FROM kpis k
-      WHERE o.source = 'kpi' AND k.kpi = o.concept
+      WHERE o.source IN ('kpi', 'tagged') AND k.kpi = o.concept
         AND (o.company_id = 0 OR k.company_id = o.company_id)
   )
 ORDER BY o.company_id, o.input, o.alternative, o.concept;

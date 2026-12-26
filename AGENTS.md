@@ -1759,7 +1759,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer, ratio input rows whose concept or KPI the company never prints. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell |
-| `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses, ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, and every input's coverage per company |
+| `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses, ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, and every input's coverage per company |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -1824,7 +1824,7 @@ make diagnose COMPANY_IDS=7 FILES=17
 | --- | --- | --- |
 | `source_documents` | [filings/documents/](filings/documents/) | One row per stored exhibit, MD&A section, filing's tagged facts or IR document; bytes in the blob store (`DOCUMENT_STORE`, default `~/.edgar/_documents`), keyed by SHA-256 |
 | `document_cells` | [filings/parsers/doc_tables/](filings/parsers/doc_tables/) | Every numeric table cell of HTML, workbooks and plain-text exhibits whose tables are aligned with spaces ([text.py](filings/parsers/doc_tables/text.py): Moody's, S&P Global and ASML before 2008; a header centred over a rule of dashes, on the line above it or a header line higher, heads every column the rule spans where no other header of its line sits over that rule (a line of years heads one column a year), `_ruled`, so McGraw-Hill's "Three Months" reaches both years and Moody's "December 31, 2005" all three of its reconciliation's columns, and a day named for two years, "Periods ended March 31, 2004 and 2003", takes the year its column prints, parser 45): row label and section path, column header, printed period or fiscal label, value, unit, scale. Rebuilt from the blob store; `PARSER_VERSION` decides what is stale. PDFs are read as prose, except the operational data supplements (`document_type` `supplement`), whose tables are read from where their glyphs sit ([pdf.py](filings/parsers/doc_tables/pdf.py): lines by baseline, words by the gaps between glyphs, columns from the figures' right edges, section rows left of them, white text and page numbers left out); a supplement's cells are read only by mappings that name its `document_type` (`matching_mappings` in [normalized.py](filings/kpis/stages/normalized.py)), so a company's other mappings never see them. Visa's supplements are the only copy of its operating data from fiscal 2018. Every other PDF letter and release since 2004 has an HTML twin on EDGAR whose tables are parsed. A document marked `is_image_only` is neither extracted nor shown to the model: a PDF with no text, or HTML with eight or more images whose text prints fewer than 30 numbers. Slides that carry their figures as a text layer (Mastercard's 2006-2016 decks, TSMC's presentations) are read. A glyph whose font maps it to no character comes out of pypdf as its name ("$25/zero.tf", "2/one.tf deals", "Palan/t_ir"), and a name with a variant suffix, a ligature of names or a `uniXXXX` code point is read as its character (`with_glyph_characters` in [text.py](filings/documents/text.py)): Palantir's 2020-2022 decks |
-| `kpi-definitions.csv` | `migrations/data/{global,companies/<ticker>}/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there), the statement line the value is read from (`statement`, `statement_label`), whether a document's print is checked against it (`check_prints`) and its place among the KPI page's GAAP results (`display_order`). Company 0 is global |
+| `kpi-definitions.csv` | `migrations/data/{global,companies/<ticker>}/` | The catalog: key, label, category (`operating`, `engagement`, `retention`, `non_gaap`, `anchor`, or `input`: a note's figure only the ratio inputs read, which the KPI page, `17` and `19` leave out), unit, aggregation (`flow`, `stock`, `rate`, `average`), and optionally the fiscal years the key stands for (`from_year`, `to_year`: Netflix's `subscribers` end in 2011, its `paid_memberships` begin there), the statement line the value is read from (`statement`, `statement_label`), whether a document's print is checked against it (`check_prints`) and its place among the KPI page's GAAP results (`display_order`). Company 0 is global |
 | `kpi-mappings.csv` | `migrations/data/{global,companies/<ticker>}/` | Row label (and optionally section path, document type or column header) to KPI, cut, scale, sign, period bounds. `column_pattern` reads a table that puts the region or the basis in the row and the measure in the column: Visa's operating data ("Visa Inc." under "Total Volume ($ billions)", 2005-2017, with credit, debit and regions) and the reconciliations laid out across ("As adjusted" under "Diluted Earnings per Share") |
 | `kpi_prose_facts` | `raw` schema | Figures and guidance the model read from prose, each with its source URL and verbatim quote, written once by `make kpi-propose` and never edited. A fact is a proposal until `review.kpi_fact_decisions` holds its decision, keyed by its `fact_key` (KPI, cut, kind, period, issue date, source and amounts), so the same figure proposed again keeps its decision and another value is decided again. Only accepted facts reach the refresh: `make kpi-accept` accepts guidance by rule (`decided_by` `rule:kpi-accept`), and `/<ticker>/kpis?review=1` in the UI reviews the rest, drawing proposals on the charts and asking why on Reject. `make kpi-propose REPLACE=1` deletes the undecided facts of its scope first, so a run after a prompt change does not leave the old run's proposals beside its own. A run where a request failed or a document was missing from the store writes what it found and skips `REPLACE`. A failed request exits non-zero, and re-running asks only what failed, the rest is cached; a missing document is a warning, fixed by `make documents-ingest` |
 | `kpi-manual-facts.csv` | `migrations/data/companies/<ticker>/` | Figures entered by hand or read by a one-off pattern, with source and quote; no run regenerates them, so they live in git and every one is used |
@@ -3637,12 +3637,12 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction
 The ratios pipeline computes ratios from the statements, the KPIs and,
 in later phases, the prices. Its design, the ratio catalog, the coverage
 measured per input, the data gaps and the build phases are in
-[docs/ratios.md](docs/ratios.md). Phases 1 and 2 are built: the inputs,
-and the period ratios computed from them.
+[docs/ratios.md](docs/ratios.md). Phases 1 to 3 are built: the inputs,
+the period ratios computed from them, and debt read as three blocks.
 
 ```bash
 make refresh COMPANY_IDS=7 STAGES=ratios   # the ratio inputs and period ratios, from the statements and KPIs as stored
-make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, quarters off their year, ratios off their KPI, coverage
+make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, quarters off their year, the debt checks, ratios off their KPI, coverage
 ```
 
 - A ratio is a key of the catalog in [catalog.py](filings/ratios/catalog.py):
@@ -3661,12 +3661,29 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   (`flow`, `balance`, `average`) and unit (`currency`, `per_share`,
   `shares`, `count`). Which line, concept or KPI it is read from is
   `ratio-input-sources.csv`, in `global/` and each company's folder:
-  `company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note`.
+  `company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note`.
 - `source` is `line` (a key of `standard_lines`), `statement` (a concept on
   the statement `statement` names), `kpi` (a KPI key, the company's
-  undimensioned series), `input` (another input) or `none` (the input does
-  not apply to the company, and the note says why: SoFi's unclassified
-  balance sheet).
+  undimensioned series), `tagged` (a KPI of category `input`, below), `input`
+  (another input) or `none` (the input does not apply to the company, and
+  the note says why: SoFi's unclassified balance sheet). A `none` row
+  bounded by `from_year` and `to_year` applies in those years only, beside
+  the global rows: Tesla's finance leases are inside its long-term debt
+  lines from fiscal 2015.
+- The notes' figures the face statements leave out (the current portion of
+  debt inside accrued expenses, finance leases, the maturity table) are
+  global KPIs of category `input`, mapped from the `xbrl` documents; the
+  KPI page and `17` and `19` leave them out. A `tagged` row reads one only
+  in a period whose statement, named in `statement`, the tables hold, and
+  only where none of its lines prints the amount, so a second tag of a
+  printed line is never added. `agrees_with` names an input the
+  alternative's figure must be within 1% of (`long_term_debt` with the
+  notes' current portion against `debt_principal_net`, the maturity table
+  less the discount), else the next alternative applies; a quarter with no
+  reference of its own follows the year ends around it. A quarter of a
+  sum that lacks a part the year ends around it give at 5% or more, and
+  falls short by it, has no sum (Amazon's and Costco's 10-Qs, which fold
+  their finance leases).
 - A period takes the first `alternative` that applies to it: every
   `required` row has a figure there, at least one row has one, and all are
   in one currency. Its figure is the sum of its rows times `weight`. A
