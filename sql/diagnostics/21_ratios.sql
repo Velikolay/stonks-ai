@@ -207,6 +207,123 @@ WHERE l.input = 'long_term_debt'
   AND abs(l.value - r.value) > 0.01 * r.value
 ORDER BY l.company_id, l.fiscal_year;
 
+\echo '--- Leases inside long-term debt that total debt adds again ---'
+-- Long-term debt above its maturity table less discount (debt_principal_net)
+-- by the finance leases, or by the current or noncurrent part the lease
+-- note tags, within a million or 0.5%, in a period whose total debt adds
+-- the leases beside it: a debt line holds them, and they are counted twice.
+-- Broadcom's fiscal 2025 10-Qs tag LongTermDebtAndCapitalLeaseObligations
+-- with the noncurrent leases in it (11, 7 and 7 million over the table),
+-- which its company rows subtract. A company row subtracts the part from
+-- long-term debt, or a none row masks the leases where every filing of the
+-- years holds them all (Broadcom's fiscal 2020-2024, Tesla's from 2015).
+-- Only a period whose notes tag a maturity table is compared: a filer that
+-- tags one in its 10-Ks alone is checked at its year ends.
+WITH i AS (
+    SELECT company_id, granularity, fiscal_year, fiscal_quarter,
+           max(value) FILTER (WHERE input = 'long_term_debt') AS long_term_debt,
+           max(value) FILTER (WHERE input = 'debt_principal_net') AS maturity_table,
+           max(value) FILTER (WHERE input = 'short_term_debt') AS short_term_debt,
+           max(value) FILTER (WHERE input = 'finance_lease_liabilities') AS leases,
+           max(value) FILTER (WHERE input = 'total_debt') AS total_debt
+    FROM derived.ratio_inputs
+    WHERE granularity IN ('quarterly', 'yearly')
+      AND input IN ('long_term_debt', 'debt_principal_net', 'short_term_debt',
+                    'finance_lease_liabilities', 'total_debt')
+    GROUP BY company_id, granularity, fiscal_year, fiscal_quarter
+),
+parts AS (
+    SELECT company_id, fiscal_year, fiscal_quarter,
+           max(value) FILTER (WHERE kpi = 'tagged_finance_lease_liability_current') AS current_part,
+           max(value) FILTER (WHERE kpi = 'tagged_finance_lease_liability_noncurrent') AS noncurrent_part
+    FROM derived.quarterly_kpis
+    WHERE kpi IN ('tagged_finance_lease_liability_current',
+                  'tagged_finance_lease_liability_noncurrent')
+      AND coalesce(axis, '') = '' AND coalesce(member, '') = ''
+    GROUP BY company_id, fiscal_year, fiscal_quarter
+),
+compared AS (
+    SELECT i.*, p.current_part, p.noncurrent_part,
+           i.long_term_debt - i.maturity_table AS over_table
+    FROM i
+    LEFT JOIN parts p
+      ON p.company_id = i.company_id AND p.fiscal_year = i.fiscal_year
+     AND p.fiscal_quarter = CASE WHEN i.granularity = 'yearly' THEN 4
+                                 ELSE i.fiscal_quarter END
+    WHERE i.maturity_table > 0 AND i.leases > 0
+      AND i.long_term_debt > i.maturity_table
+      AND abs(i.total_debt - i.long_term_debt - coalesce(i.short_term_debt, 0) - i.leases)
+          <= 1000000
+)
+SELECT company_id,
+       granularity,
+       fiscal_year,
+       fiscal_quarter,
+       long_term_debt,
+       maturity_table,
+       over_table,
+       leases,
+       current_part,
+       noncurrent_part,
+       CASE WHEN abs(over_table - leases) <= greatest(1000000, 0.005 * leases) THEN 'all'
+            WHEN abs(over_table - noncurrent_part) <= greatest(1000000, 0.005 * noncurrent_part)
+                 THEN 'noncurrent'
+            ELSE 'current' END AS leases_inside
+FROM compared
+WHERE abs(over_table - leases) <= greatest(1000000, 0.005 * leases)
+   OR (noncurrent_part > 0
+       AND abs(over_table - noncurrent_part) <= greatest(1000000, 0.005 * noncurrent_part))
+   OR (current_part > 0
+       AND abs(over_table - current_part) <= greatest(1000000, 0.005 * current_part))
+ORDER BY company_id, granularity, fiscal_year, fiscal_quarter;
+
+\echo '--- Total debt against the debt and lease total the notes tag ---'
+-- Where the debt note tags its own total of long-term debt and finance
+-- leases with their current maturities (tagged_long_term_debt_and_finance_leases,
+-- us-gaap:LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities:
+-- Alphabet's Q4 2019 and Q3 2020 to Q3 2024), total debt less short-term
+-- debt off that total by more than 1% and a million. A period there whose
+-- long-term debt read a balance sheet line holding the noncurrent leases,
+-- and whose total debt added the notes' leases beside it, counted those
+-- twice: Alphabet's 2024 10-Qs, 1,228, 1,238 and 297 million over, until
+-- its company rows read the total wherever it is tagged.
+WITH k AS (
+    SELECT company_id, 'quarterly' AS granularity, fiscal_year, fiscal_quarter,
+           value
+    FROM derived.quarterly_kpis
+    WHERE kpi = 'tagged_long_term_debt_and_finance_leases'
+      AND coalesce(axis, '') = '' AND coalesce(member, '') = ''
+    UNION ALL
+    SELECT company_id, 'yearly', fiscal_year, 0, value
+    FROM derived.yearly_kpis
+    WHERE kpi = 'tagged_long_term_debt_and_finance_leases'
+      AND coalesce(axis, '') = '' AND coalesce(member, '') = ''
+),
+debt AS (
+    SELECT company_id, granularity, fiscal_year, fiscal_quarter,
+           max(value) FILTER (WHERE input = 'total_debt') AS total_debt,
+           max(value) FILTER (WHERE input = 'short_term_debt') AS short_term_debt
+    FROM derived.ratio_inputs
+    WHERE granularity IN ('quarterly', 'yearly')
+      AND input IN ('total_debt', 'short_term_debt')
+    GROUP BY company_id, granularity, fiscal_year, fiscal_quarter
+)
+SELECT d.company_id,
+       d.granularity,
+       d.fiscal_year,
+       d.fiscal_quarter,
+       d.total_debt,
+       d.short_term_debt,
+       k.value AS tagged_debt_and_leases,
+       d.total_debt - coalesce(d.short_term_debt, 0) - k.value AS difference
+FROM debt d
+JOIN k ON k.company_id = d.company_id AND k.granularity = d.granularity
+      AND k.fiscal_year = d.fiscal_year AND k.fiscal_quarter = d.fiscal_quarter
+WHERE k.value > 0
+  AND abs(d.total_debt - coalesce(d.short_term_debt, 0) - k.value)
+      > greatest(0.01 * k.value, 1000000)
+ORDER BY d.company_id, d.granularity, d.fiscal_year, d.fiscal_quarter;
+
 \echo '--- Debt that moved unlike the debt issued less repaid ---'
 -- The change in long- and short-term debt over a quarter or a year against
 -- the cash flow statement's debt issued less debt repaid (debt_net_issuance),
@@ -214,7 +331,9 @@ ORDER BY l.company_id, l.fiscal_year;
 -- 500 million. Debt an acquisition assumed (AMD's 2022 Xilinx notes, S&P
 -- Global's 2022 IHS Markit notes, Broadcom's VMware), notes converted to
 -- stock (Uber's at its 2019 listing), leases inside a long-term debt line
--- (Tesla's from 2019, Alphabet's 2019-2023) and currency moves are
+-- (Tesla's from 2019, Alphabet's 2019 to Q3 2024, whose fourth quarter of
+-- 2024 shows its 2,785 million of leases leaving long-term debt as the
+-- FY2024 10-K reports them apart) and currency moves are
 -- differences that are right. A part of the debt that drops out of the
 -- blocks for a period, or a debt line the cash flow statement tags under a
 -- concept the rows lack (a company row), is not: Walmart's fiscal 2019

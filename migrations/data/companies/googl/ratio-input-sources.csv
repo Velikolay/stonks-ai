@@ -7,7 +7,7 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 2,depreciation_amortization,1,statement,Cash Flow Statement,goog:AmortizationandImpairmentofIntangibleandOtherAssets,,,,,,
 2,depreciation_amortization,1,statement,Cash Flow Statement,goog:AmortizationandImpairmentofIntangibleAssets,,,,,,
 2,depreciation_amortization,1,statement,Cash Flow Statement,goog:AmortizationAndImpairmentOfIntangibleAssets,,,,,,
-2,long_term_debt,1,tagged,Balance Sheet,tagged_long_term_debt_and_finance_leases,,True,2019,2023,,"Alphabet's own total of notes and finance leases with their current maturities, 2019-2023: the balance sheet line holds the noncurrent leases and the current parts sit in accrued expenses"
+2,long_term_debt,1,tagged,Balance Sheet,tagged_long_term_debt_and_finance_leases,,True,,,,"Alphabet's own total of notes and finance leases with their current maturities, the notes at face value, wherever its notes tag it (Q4 2019, Q3 2020 to Q3 2024): the balance sheet line holds the noncurrent leases and the current parts sit in accrued expenses. Total debt adds no leases beside it"
 2,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,debt_principal_net,"The balance sheet's lines with the current portion the notes tag where the balance sheet prints none at its amount (Amazon's, inside accrued expenses), where the sum agrees with the maturity table"
 2,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,debt_principal_net,
 2,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,debt_principal_net,
@@ -43,4 +43,11 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 2,long_term_debt,3,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,,
 2,long_term_debt,3,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,,
 2,long_term_debt,3,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,,
-2,finance_lease_liabilities,1,none,,,,,2013,2023,,"Inside long-term debt to 2023: the balance sheet's LongTermDebtAndCapitalLeaseObligations holds the noncurrent capital and finance leases (2017: 3,969 million against 3,943 of notes and 26 of leases), and 2019-2023 read Alphabet's total of both"
+2,finance_lease_liabilities,1,none,,,,,2013,2023,,"Inside long-term debt to 2023: the balance sheet's LongTermDebtAndCapitalLeaseObligations holds the noncurrent capital and finance leases (2017: 3,969 million against 3,943 of notes and 26 of leases), and from Q4 2019 long-term debt reads Alphabet's total of both where tagged. The 2024 10-Qs, which tag that total too, are total debt's first alternative"
+2,total_debt,1,input,,long_term_debt,,,,,,"Where Alphabet's notes tag their total of notes and finance leases, long-term debt reads it and the leases are inside: the 2024 10-Qs print LongTermDebtAndCapitalLeaseObligations with the noncurrent leases in it (Q1: 13,228 million, 1,355 of them leases) and tag the total (13,672, 1,672 of leases), and the FY2024 10-K reports the leases apart, so years cannot say which filings hold them"
+2,total_debt,1,input,,short_term_debt,,,,,,
+2,total_debt,1,tagged,Balance Sheet,tagged_long_term_debt_and_finance_leases,0,True,,,,
+2,total_debt,2,input,,long_term_debt,,,,,,"Long-term debt, short-term debt and finance leases, each read once; operating leases left out"
+2,total_debt,2,input,,short_term_debt,,,,,,
+2,total_debt,2,input,,finance_lease_liabilities,,,,,,
+2,total_debt,3,input,,total_assets,0,True,,,,No debt line printed on a balance sheet that prints total assets

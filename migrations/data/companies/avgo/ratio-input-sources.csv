@@ -22,6 +22,7 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 14,long_term_debt,1,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,debt_principal_net,
 14,long_term_debt,1,tagged,Balance Sheet,tagged_long_term_debt_current,,,,,debt_principal_net,
 14,long_term_debt,1,statement,Balance Sheet,avgo:Convertiblenotespayabletorelatedpartynoncurrent,,,,,debt_principal_net,"Convertible notes payable to a related party, 2014-2015"
+14,long_term_debt,1,tagged,Balance Sheet,tagged_finance_lease_liability_noncurrent,-1,,2025,,debt_principal_net,"Less the noncurrent finance leases from fiscal 2025: the 10-Qs' LongTermDebtAndCapitalLeaseObligations exceeds the maturity table less discount by exactly them (11, 7 and 7 million), and total debt adds the leases on their own"
 14,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,,"The balance sheet's notes, bonds and term loans, current portion included, at carrying amount"
 14,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,,
 14,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,,
@@ -40,4 +41,5 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 14,long_term_debt,2,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,,
 14,long_term_debt,2,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,,
 14,long_term_debt,2,statement,Balance Sheet,avgo:Convertiblenotespayabletorelatedpartynoncurrent,,,,,,"Convertible notes payable to a related party, 2014-2015"
+14,long_term_debt,2,tagged,Balance Sheet,tagged_finance_lease_liability_noncurrent,-1,,2025,,,"Less the noncurrent finance leases from fiscal 2025: the 10-Qs' LongTermDebtAndCapitalLeaseObligations exceeds the maturity table less discount by exactly them (11, 7 and 7 million), and total debt adds the leases on their own"
 14,finance_lease_liabilities,1,none,,,,,2020,2024,,"Inside long-term debt in fiscal 2020-2024: the debt lines exceed the maturity table less discount by exactly the finance leases the lease note tags (68, 65, 59, 49 and 39 million)"
