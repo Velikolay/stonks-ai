@@ -2,9 +2,10 @@
 
 Each pipeline declares its record in its own package (the statements in
 ``filings.refresh.stages``, the KPIs in ``filings.kpis.stages``, the splits
-in ``filings.splits.stages``); ``filings.refresh.pipeline`` runs them in
-order. A record says everything the refresh needs to load and isolate a
-pipeline, so a new one (market data, ratios) is one more record.
+in ``filings.splits.stages``, the prices in ``filings.market.prices.stages``,
+the ratios in ``filings.ratios.stages``); ``filings.refresh.pipeline`` runs
+them in order. A record says everything the refresh needs to load and
+isolate a pipeline, so a new one is one more record.
 """
 
 from __future__ import annotations
@@ -54,6 +55,12 @@ class Pipeline:
     #: the other pipelines' tables written. One that is not isolated is
     #: read by the others, so its failure writes nothing for the company.
     isolated: bool = True
+    #: The pipelines it derives from that bring it along: a refresh that
+    #: selects any stage of one of them runs every stage of this one too,
+    #: after them, so its tables never lag what they are computed from
+    #: (``STAGES=kpi`` runs the ratios as well). Each must be a pipeline
+    #: whose published tables its stages read.
+    follows: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(

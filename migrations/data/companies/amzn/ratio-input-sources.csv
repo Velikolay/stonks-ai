@@ -1,0 +1,4 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+3,research_development,1,statement,Income Statement,amzn:TechnologyAndContentExpense,,,,,"Technology and content, Amazon's research and development line"
+3,research_development,2,statement,Income Statement,amzn:TechnologyAndInfrastructureExpense,,,,,Renamed technology and infrastructure from 2023
+3,dividends_paid,1,input,,operating_cash_flow,0,True,,,Has never paid a dividend on its common stock

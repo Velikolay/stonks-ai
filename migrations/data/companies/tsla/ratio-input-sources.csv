@@ -1,0 +1,43 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+5,depreciation_amortization,1,statement,Cash Flow Statement,tsla:DepreciationAmortizationAndImpairment,,,,,"Depreciation, amortization and impairment"
+5,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:DepreciationAndAmortization,,,,,
+5,diluted_shares,1,statement,Income Statement,us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding,,,,,
+5,diluted_shares,2,statement,Income Statement,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted,,,,,
+5,diluted_shares,4,statement,Income Statement,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDilutedOne,,,,,"Basic and diluted, one count while Tesla had losses"
+5,diluted_shares,5,statement,Income Statement,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDiluted1,,,,,
+5,basic_shares,1,statement,Income Statement,us-gaap:WeightedAverageNumberOfSharesOutstandingBasic,,,,,
+5,basic_shares,2,statement,Income Statement,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted,,,,,
+5,basic_shares,4,statement,Income Statement,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDilutedOne,,,,,"Basic and diluted, one count while Tesla had losses"
+5,basic_shares,5,statement,Income Statement,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDiluted1,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:CommercialPaper,,,,,"The parts the balance sheet prints: borrowings, notes, finance and capital leases; operating leases left out"
+5,total_debt,1,statement,Balance Sheet,us-gaap:ShortTermBorrowings,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:OtherShortTermBorrowings,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:LinesOfCreditCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:NotesPayableCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:DebtCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtNoncurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:SeniorLongTermNotes,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtNoncurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleNotesPayableCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleLongTermNotesPayable,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligations,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:CapitalLeaseObligationsCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:CapitalLeaseObligationsNoncurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:FinanceLeaseLiabilityCurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:FinanceLeaseLiabilityNoncurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,us-gaap:DebtLongtermAndShorttermCombinedAmount,,,,,
+5,total_debt,1,statement,Balance Sheet,ifrs-full:ShorttermBorrowings,,,,,
+5,total_debt,1,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,
+5,total_debt,1,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,
+5,total_debt,1,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,
+5,total_debt,1,statement,Balance Sheet,tsla:LongTermDebtAndFinanceLeasesCurrent,,,,,Tesla's own debt and finance lease lines
+5,total_debt,1,statement,Balance Sheet,tsla:LongTermDebtAndFinanceLeasesNoncurrent,,,,,
+5,total_debt,1,statement,Balance Sheet,tsla:ConvertibleSeniorNotesIssueToRelatedPartiesNonCurrent,,,,,
+5,total_debt,2,input,,total_assets,0,True,,,No debt line printed on a balance sheet that prints total assets
+5,dividends_paid,1,input,,operating_cash_flow,0,True,,,Has never paid a dividend on its common stock

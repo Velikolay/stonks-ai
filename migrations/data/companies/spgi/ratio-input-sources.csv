@@ -1,0 +1,13 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+13,research_development,,none,,,,,,,S&P Global prints no research and development line
+13,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:Depreciation,,,,,"Depreciation, tagged under two concepts, and the amortization of intangibles, under five; every period prints one of each"
+13,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:DepreciationAmortizationAndAccretionNet,,,,,
+13,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:AmortizationOfIntangibleAssets,,,,,
+13,depreciation_amortization,1,statement,Cash Flow Statement,mhp:AmortizationOfIntangibleAssetsIncludingDiscontinuedOperation,,,,,
+13,depreciation_amortization,1,statement,Cash Flow Statement,mhfi:AmortizationOfIntangibleAssetsIncludingDiscontinuedOperation,,,,,
+13,depreciation_amortization,1,statement,Cash Flow Statement,mhfi:AmortizationofIntangibleAssetsIncludingDiscontinuedOperation,,,,,
+13,depreciation_amortization,1,statement,Cash Flow Statement,spgi:AmortizationofIntangibleAssetsIncludingDiscontinuedOperation,,,,,
+13,interest_expense,1,statement,Income Statement,us-gaap:InterestExpense,,,,,
+13,interest_expense,2,statement,Income Statement,us-gaap:InterestExpenseNonoperating,,,,,
+13,interest_expense,3,statement,Income Statement,us-gaap:InterestExpenseDebt,,,,,
+13,interest_expense,4,statement,Income Statement,us-gaap:InterestIncomeExpenseNet,,,2018,2022,"The 2018-2022 10-Qs tag ""Interest expense, net"" as the net line, positive"

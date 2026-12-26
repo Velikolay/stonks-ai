@@ -7,7 +7,8 @@ the edit-override / refresh loop repeatable without a full ``make db-reset``.
 Usage:
     python -m filings.scripts.seed_overrides
         [--tables concept,dimension,facts,breakdowns,rewrites,
-                  kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides]
+                  kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides,
+                  ratio_input_sources]
         [--dry-run | --validate-only] [--force]
 
 Every CSV is read whole before anything is written, and checked across its
@@ -67,7 +68,9 @@ from filings.core.locks import COMPANY_LOCK, OVERRIDE_LOCK, TABLE_LOCK
 from filings.core.override_files import COMPANY_IDS_CSV, ID_BLOCK, OverrideFile
 from filings.db import _to_async_url
 from filings.pg_schemas import qualified, reflect
-from filings.refresh.published import LINES, line_key
+from filings.ratios import inputs as ratio_inputs
+from filings.ratios.catalog import INPUTS
+from filings.refresh.published import LINES, STATEMENT_NAMES, line_key
 from filings.splits.resolve import DELETE, PIN
 
 logger = logging.getLogger(__name__)
@@ -84,6 +87,7 @@ KPI_MAPPINGS_CSV = "kpi-mappings.csv"
 KPI_MANUAL_FACTS_CSV = "kpi-manual-facts.csv"
 STOCK_SPLIT_OVERRIDES_CSV = "stock-split-overrides.csv"
 IR_SOURCES_CSV = "ir-sources.csv"
+RATIO_INPUT_SOURCES_CSV = "ratio-input-sources.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
@@ -94,6 +98,7 @@ KPI_DEFINITIONS_TABLE = "kpi_definitions"
 KPI_MAPPINGS_TABLE = "kpi_mappings"
 KPI_MANUAL_FACTS_TABLE = "kpi_manual_facts"
 STOCK_SPLIT_OVERRIDES_TABLE = "stock_split_overrides"
+RATIO_INPUT_SOURCES_TABLE = "ratio_input_sources"
 #: One row per table a load wrote: the hash of its rows just after.
 LOADS_TABLE = "override_loads"
 
@@ -107,6 +112,7 @@ TABLE_CHOICES = {
     "kpi_mappings": (KPI_MAPPINGS_TABLE, KPI_MAPPINGS_CSV),
     "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, KPI_MANUAL_FACTS_CSV),
     "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, STOCK_SPLIT_OVERRIDES_CSV),
+    "ratio_input_sources": (RATIO_INPUT_SOURCES_TABLE, RATIO_INPUT_SOURCES_CSV),
 }
 
 _KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
@@ -774,6 +780,80 @@ def parse_kpi_manual_fact_rows(
     return parsed
 
 
+def _optional_year(value: Optional[str], row_num: int, column: str) -> Optional[int]:
+    return _parse_int(value, row_num, column) if _optional(value) else None
+
+
+def parse_ratio_input_source_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
+    """Parse the lines, concepts and KPIs each ratio input is read from.
+
+    ``source`` is ``statement`` (``concept`` on ``statement``), ``line`` (a
+    key of the statements' standard lines), ``kpi`` (a KPI key), ``input``
+    (another input's key) or ``none`` (the input does not apply to the
+    company, which names nothing else). ``alternative`` and ``weight``
+    default to 1, and a ``required`` row must have a figure for its
+    alternative to apply (:mod:`filings.ratios.inputs`).
+    """
+    parsed: List[dict] = []
+    for row_num, row in _source_rows(path, RATIO_INPUT_SOURCES_CSV, companies):
+        _require(row, ["company_id", "input", "source"], row_num)
+        source = row["source"].strip().lower()
+        if source not in ratio_inputs.SOURCES:
+            raise SeedError(
+                f"{row_num}: source must be one of "
+                f"{', '.join(ratio_inputs.SOURCES)}, not {source!r}"
+            )
+        statement = _optional(row.get("statement"))
+        concept = _optional(row.get("concept"))
+        if source == ratio_inputs.NONE:
+            if statement or concept or _optional(row.get("weight")):
+                raise SeedError(
+                    f"{row_num}: a none row names no statement, concept or weight"
+                )
+        else:
+            _require(row, ["concept"], row_num)
+        if source == ratio_inputs.STATEMENT:
+            if statement not in STATEMENT_NAMES:
+                raise SeedError(
+                    f"{row_num}: statement must be one of "
+                    f"{', '.join(STATEMENT_NAMES)}, not {statement!r}"
+                )
+        elif statement is not None:
+            raise SeedError(f"{row_num}: only a statement row names a statement")
+        alternative = (
+            _parse_int(row["alternative"], row_num, "alternative")
+            if _optional(row.get("alternative"))
+            else 1
+        )
+        if alternative < 1:
+            raise SeedError(f"{row_num}: alternative counts from 1")
+        from_year = _optional_year(row.get("from_year"), row_num, "from_year")
+        to_year = _optional_year(row.get("to_year"), row_num, "to_year")
+        if from_year is not None and to_year is not None and from_year > to_year:
+            raise SeedError(f"{row_num}: from_year is after to_year")
+        weight = _parse_decimal(row.get("weight"), row_num, "weight")
+        _append(
+            parsed,
+            row_num,
+            {
+                "company_id": _parse_int(row["company_id"], row_num, "company_id"),
+                "input": row["input"].strip(),
+                "alternative": alternative,
+                "source": source,
+                "statement": statement,
+                "concept": concept,
+                "weight": Decimal(1) if weight is None else weight,
+                "required": _parse_bool(row.get("required"), row_num, "required"),
+                "from_year": from_year,
+                "to_year": to_year,
+                "note": _optional(row.get("note")),
+            },
+        )
+    return parsed
+
+
 # --- Checks across rows and files -----------------------------------------------
 
 #: Each table's key: two rows on one key are one override written twice, and
@@ -807,6 +887,15 @@ _KEYS: Dict[str, Callable[[dict], tuple]] = {
     "kpi_mappings": lambda r: (r["id"],),
     "kpi_manual_facts": lambda r: (r["id"],),
     "stock_split_overrides": lambda r: (r["id"],),
+    "ratio_input_sources": lambda r: (
+        r["company_id"],
+        r["input"],
+        r["alternative"],
+        r["source"],
+        r["statement"],
+        r["concept"],
+        r["from_year"],
+    ),
 }
 #: Tables whose ``is_global`` flag must say ``company_id = 0``: the stages
 #: read one or the other, so the two must agree.
@@ -1022,6 +1111,8 @@ def validate(
                 seen[key] = row["_row"]
         if name == "concept":
             errors.extend(_concept_link_errors(rows, label))
+        if name == "ratio_input_sources":
+            errors.extend(_ratio_input_errors(rows, label))
     if "kpi_definitions" in parsed or catalog is not None:
         catalog = set(catalog or ()) | {
             (r["company_id"], r["kpi"]) for r in parsed.get("kpi_definitions", ())
@@ -1037,10 +1128,15 @@ def validate(
                     f"statements publish no line {bound!r} on {statement!r}. "
                     f"They publish: {lines} (filings/refresh/published.py)"
                 )
-        for name in ("kpi_mappings", "kpi_manual_facts") if check_kpis else ():
+        for name in _KPI_NAMING if check_kpis else ():
             label = TABLE_CHOICES[name][1]
             for row in parsed.get(name, ()):
-                kpi = row["kpi"]
+                if name == "ratio_input_sources":
+                    if row["source"] != ratio_inputs.KPI:
+                        continue
+                    kpi = row["concept"]
+                else:
+                    kpi = row["kpi"]
                 if kpi == _IGNORE_KPI and name == "kpi_mappings":
                     continue
                 if (0, kpi) not in catalog and (row["company_id"], kpi) not in catalog:
@@ -1048,6 +1144,81 @@ def validate(
                         f"{_where(row, label)}: KPI {kpi!r} is not in "
                         f"kpi-definitions.csv for company {row['company_id']} or 0"
                     )
+    return errors
+
+
+#: Tables whose rows name a KPI of the catalog.
+_KPI_NAMING = ("kpi_mappings", "kpi_manual_facts", "ratio_input_sources")
+
+
+def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
+    """An input the catalog has, a line the statements publish, an input
+    read by another that exists, a ``none`` row alone for its company and
+    input, and no company whose inputs read each other round a cycle."""
+    errors = []
+    for row in rows:
+        where = _where(row, label)
+        if row["input"] not in INPUTS:
+            errors.append(
+                f"{where}: input {row['input']!r} is not in the catalog "
+                "(filings/ratios/catalog.py)"
+            )
+        if row["source"] == ratio_inputs.LINE and row["concept"] not in LINES:
+            errors.append(
+                f"{where}: the statements publish no line {row['concept']!r}; "
+                f"they publish {', '.join(LINES)}"
+            )
+        if row["source"] == ratio_inputs.INPUT and row["concept"] not in INPUTS:
+            errors.append(
+                f"{where}: reads input {row['concept']!r}, which no catalog has"
+            )
+        if row["source"] == ratio_inputs.NONE and row["company_id"] == 0:
+            errors.append(f"{where}: a none row is a company's, never global")
+    by_owner: Dict[tuple, List[dict]] = {}
+    for row in rows:
+        by_owner.setdefault((row["company_id"], row["input"]), []).append(row)
+    for (company, key), found in by_owner.items():
+        if len(found) > 1 and any(r["source"] == ratio_inputs.NONE for r in found):
+            errors.append(
+                f"{_where(found[0], label)}: company {company} marks {key!r} none "
+                "and reads it too; keep one"
+            )
+    # Each company's inputs as its refresh reads them: its own rows of an
+    # input in place of the global ones.
+    owners = sorted({r["company_id"] for r in rows})
+    for company in owners:
+        effective: Dict[str, List[dict]] = {}
+        for owner in (0, company):
+            own: Dict[str, List[dict]] = {}
+            for row in rows:
+                if row["company_id"] == owner:
+                    own.setdefault(row["input"], []).append(row)
+            effective.update(own)
+        sources = {
+            key: [
+                ratio_inputs.Source(
+                    id=0,
+                    company_id=company,
+                    input=key,
+                    alternative=r["alternative"],
+                    source=r["source"],
+                    statement=r["statement"],
+                    concept=r["concept"],
+                    weight=r["weight"],
+                    required=r["required"],
+                    from_year=r["from_year"],
+                    to_year=r["to_year"],
+                    note=r["note"],
+                )
+                for r in found
+            ]
+            for key, found in effective.items()
+            if not any(r["source"] == ratio_inputs.NONE for r in found)
+        }
+        try:
+            ratio_inputs.in_order(sources)
+        except ValueError as e:
+            errors.append(f"{label}: company {company}: {e}")
     return errors
 
 
@@ -1123,7 +1294,7 @@ def check(
     # loaded, the global one when it is loaded for some companies only.
     lookup: Optional[Set[tuple]] = None
     check_kpis = True
-    if {"kpi_mappings", "kpi_manual_facts"} & set(tables):
+    if set(_KPI_NAMING) & set(tables):
         if "kpi_definitions" not in parsed:
             others = None if companies is None else sorted({0, *companies})
         else:
@@ -1265,6 +1436,10 @@ _PARSERS = {
     "kpi_mappings": (KPI_MAPPINGS_TABLE, parse_kpi_mapping_rows),
     "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, parse_kpi_manual_fact_rows),
     "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, parse_stock_split_rows),
+    "ratio_input_sources": (
+        RATIO_INPUT_SOURCES_TABLE,
+        parse_ratio_input_source_rows,
+    ),
 }
 #: The CSVs the admin API exports in the repo's own format.
 _EXPORTED = {

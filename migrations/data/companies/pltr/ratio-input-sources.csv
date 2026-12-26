@@ -1,0 +1,3 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+18,inventory,,none,,,,,,,Palantir holds no inventory
+18,dividends_paid,1,input,,operating_cash_flow,0,True,,,Has never paid a dividend on its common stock

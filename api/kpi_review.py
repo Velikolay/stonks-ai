@@ -163,10 +163,16 @@ async def apply(
     report = await refresh_companies(
         [company_id], database_url=filings_db.database_url, stages=["kpi"], jobs=1
     )
-    if report.failures:
+    # The ratios follow the KPIs and run in the same refresh, but are written
+    # apart: their failure leaves the KPI tables rebuilt and the decisions
+    # shown, so only a KPI (or loading) failure fails the request.
+    failed = [f for f in report.failures if f.group in ("financials", "kpi")]
+    if failed:
         # The KPI tables keep the rows they had: the decisions are not shown.
         raise HTTPException(
             status_code=500,
-            detail="; ".join(str(failure) for failure in report.failures),
+            detail="; ".join(str(failure) for failure in failed),
         )
+    for failure in report.failures:
+        logger.error("KPI apply for %s: %s", ticker, failure)
     return ApplyResult(rows={r.stage: r.rows for r in report.results})

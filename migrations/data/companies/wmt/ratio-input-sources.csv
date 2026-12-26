@@ -1,0 +1,6 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+15,interest_expense,1,statement,Income Statement,us-gaap:InterestExpenseDebt,,True,,,Interest on debt and on capital and finance lease obligations
+15,interest_expense,1,statement,Income Statement,us-gaap:InterestExpenseLesseeAssetsUnderCapitalLease,,,,,
+15,interest_expense,1,statement,Income Statement,wmt:FinanceLeaseAndFinancingObligationInterestExpense,,,,,
+15,interest_expense,1,statement,Income Statement,us-gaap:FinanceLeaseInterestExpense,,,,,The 10-Qs' tag of the finance lease interest the 10-Ks tag as wmt:
+15,research_development,,none,,,,,,,Walmart prints no research and development line

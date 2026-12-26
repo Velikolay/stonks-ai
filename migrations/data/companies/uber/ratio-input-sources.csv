@@ -1,0 +1,5 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+6,depreciation_amortization,1,statement,Cash Flow Statement,uber:DepreciationAndAmortizationIncludingAmountFromOtherIncomeExpense,,,,,"Depreciation and amortization, as printed from 2024"
+6,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:DepreciationDepletionAndAmortization,,,,,
+6,inventory,,none,,,,,,,Uber holds no inventory
+6,dividends_paid,1,input,,operating_cash_flow,0,True,,,Has never paid a dividend on its common stock

@@ -1,0 +1,7 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+12,cost_of_revenue,,none,,,,,,,"Mastercard prints operating expenses, no cost of revenue"
+12,gross_profit,,none,,,,,,,Mastercard prints no cost of revenue
+12,inventory,,none,,,,,,,Mastercard holds no inventory
+12,research_development,,none,,,,,,,Mastercard prints no research and development line
+12,stock_based_compensation,1,statement,Cash Flow Statement,us-gaap:ShareBasedCompensation,,,,2012,"The 2013-2016 filings tag a net figure (63, -15, 22 and 50 million) that later 10-Ks reprint as the expense (122 and 149 for 2015 and 2016)"
+12,stock_based_compensation,1,statement,Cash Flow Statement,us-gaap:ShareBasedCompensation,,,2017,,

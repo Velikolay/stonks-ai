@@ -46,7 +46,8 @@ STATEMENTS = "statements"
 KPIS = "kpis"
 SPLITS = "splits"
 PRICES = "prices"
-PIPELINES = (STATEMENTS, KPIS, SPLITS, PRICES)
+RATIOS = "ratios"
+PIPELINES = (STATEMENTS, KPIS, SPLITS, PRICES, RATIOS)
 
 #: Module prefix -> layer; the longest prefix that matches wins.
 LAYERS: dict[str, str] = {
@@ -71,6 +72,7 @@ LAYERS: dict[str, str] = {
     "filings.refresh.published": STATEMENTS,
     "filings.kpis": KPIS,
     "filings.splits.stages": SPLITS,
+    "filings.ratios": RATIOS,
     # Composition, each module or package named: a new module elsewhere in
     # filings/ or filings/refresh/ has no layer until it is given one.
     "filings": COMPOSITION,
@@ -93,6 +95,7 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     KPIS: (),
     SPLITS: (),
     PRICES: (),
+    RATIOS: (),
 }
 
 ALLOWED_FROM: dict[str, frozenset[str]] = {
@@ -456,6 +459,19 @@ def test_a_pipeline_publishes_its_own_tables_or_frames():
         assert set(pipeline.publishes) <= outputs | frames, pipeline.name
     statements = next(p for p in _pipelines() if p.name == "financials")
     assert set(VIEWS) <= set(statements.publishes)
+
+
+def test_a_pipeline_follows_only_what_it_reads():
+    """``follows`` names earlier pipelines whose published tables or frames
+    its stages read, so a refresh that changes them brings it along."""
+    pipelines = _pipelines()
+    names = [p.name for p in pipelines]
+    for n, pipeline in enumerate(pipelines):
+        reads = {name for stage in pipeline.stages for name in stage.reads}
+        for followed in pipeline.follows:
+            assert followed in names[:n], (pipeline.name, followed)
+            upstream = pipelines[names.index(followed)]
+            assert reads & set(upstream.publishes), (pipeline.name, followed)
 
 
 def test_each_config_table_is_a_pipeline_input():

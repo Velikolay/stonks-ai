@@ -440,6 +440,27 @@ STOCK_SPLIT_OVERRIDES = _table(
     quote=STR,
 )
 
+#: Where each ratio input is read from (``ratio-input-sources.csv``,
+#: :mod:`filings.ratios.inputs`): an input is its first ``alternative`` with
+#: a value in the period, the sum of its rows times ``weight``. A company's
+#: rows for an input replace the global ones.
+RATIO_INPUT_SOURCES = _table(
+    "ratio_input_sources",
+    company_column=None,
+    id=INT,
+    company_id=INT,
+    input=STR,
+    alternative=INT,
+    source=STR,
+    statement=STR,
+    concept=STR,
+    weight=DECIMAL,
+    required=BOOL,
+    from_year=INT,
+    to_year=INT,
+    note=STR,
+)
+
 # --- Derived tables, in pipeline order --------------------------------------
 
 FINANCIAL_FACTS_OVERRIDDEN = _table(
@@ -794,6 +815,36 @@ PERIOD_PRICES = _table(
     total_factor=FLOAT,
 )
 
+#: Each ratio input of a company per fiscal quarter (1-4), trailing twelve
+#: months to a quarter (``ttm``) and year (0), on both bases: ``value`` as
+#: the statement tables show it, ``original_value`` as first printed
+#: (:mod:`filings.ratios.inputs`). ``printed_on`` is the date of the
+#: document that printed the first print, ``published_on`` the day the
+#: period's results came out: its earnings release, else its filing.
+RATIO_INPUTS = _table(
+    "ratio_inputs",
+    company_id=INT,
+    input=STR,
+    granularity=STR,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    period_end=DATE,
+    value=DECIMAL,
+    original_value=DECIMAL,
+    currency=STR,
+    source=STR,
+    alternative=INT,
+    original_source=STR,
+    original_alternative=INT,
+    concept=STR,
+    filing_id=INT,
+    original_filing_id=INT,
+    source_url=STR,
+    source_quote=STR,
+    printed_on=DATE,
+    published_on=DATE,
+)
+
 #: Override tables, loaded once per run and shared by every company.
 OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_FACTS_OVERRIDES,
@@ -806,6 +857,7 @@ OVERRIDE_TABLES: tuple[Table, ...] = (
     KPI_PROSE_FACTS,
     KPI_MANUAL_FACTS,
     STOCK_SPLIT_OVERRIDES,
+    RATIO_INPUT_SOURCES,
 )
 
 #: Tables the refresh writes, in pipeline order.
@@ -828,6 +880,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     STOCK_SPLITS,
     PRICE_ADJUSTMENTS,
     PERIOD_PRICES,
+    RATIO_INPUTS,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -872,6 +925,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "stock_splits": ("company_id", "effective_date", "new_shares", "old_shares"),
     "price_adjustments": ("ticker_id", "ex_date"),
     "period_prices": ("ticker_id", "fiscal_year", "fiscal_quarter"),
+    "ratio_inputs": (
+        "company_id",
+        "input",
+        "granularity",
+        "fiscal_year",
+        "fiscal_quarter",
+    ),
 }
 
 TABLES: dict[str, Table] = {

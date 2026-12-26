@@ -3,8 +3,9 @@
 Another pipeline never reads a statement table. The KPI pipeline needs the
 company's headline figures (to rank a document's print, to read the scale a
 table leaves unsaid, to check the model) and its members' names (so a
-segment's KPI sits on the cut its revenue does). It gets them here, as
-four frames with fixed columns:
+segment's KPI sits on the cut its revenue does); the ratios pipeline needs
+every line of the five statements. They get them here, as frames with
+fixed columns:
 
 - :func:`standard_lines`: eight lines by key and period, as first printed.
 - :func:`segment_members`: the members the yearly statements split a line
@@ -14,6 +15,9 @@ four frames with fixed columns:
 - :func:`segment_lines`: revenue and operating income by reporting
   segment, read like the eight lines: by axis, member and period, as first
   printed.
+- :func:`statement_lines`: every undimensioned line of the five
+  statements by concept, and the eight lines by key, each as first
+  printed and as the tables show it (the ratios' inputs).
 
 Each is a function of the statement tables and nothing else, so what a
 column of ``quarterly_financials`` means is known in this module only. A
@@ -101,6 +105,17 @@ LINES: dict[str, Line] = {
 RATE_PARTS = frozenset({"income_tax", "pretax_income"})
 
 
+#: The statements ``statement_lines`` holds the lines of, as its
+#: ``statement`` column names them.
+STATEMENT_NAMES = (
+    "Income Statement",
+    "Balance Sheet",
+    "Cash Flow Statement",
+    "Comprehensive Income",
+    "Statement of Equity",
+)
+
+
 def line_key(statement: Optional[str], label: Optional[str]) -> Optional[str]:
     """The key of the published line shown as ``label`` on ``statement``."""
     for key, line in LINES.items():
@@ -162,6 +177,34 @@ SEGMENT_MEMBERS = pl.Schema(
 MEMBER_RENAMES = pl.Schema(
     {"axis": pl.String, "filed_label": pl.String, "member": pl.String}
 )
+#: One row per undimensioned statement line and period, on both bases: by
+#: statement, concept and label, and for the lines of :data:`LINES` also by
+#: their key (``line``), read as :func:`standard_lines` reads them.
+STATEMENT_LINES = pl.Schema(
+    {
+        # The key of LINES this row reads, else null: a line by concept.
+        "line": pl.String(),
+        "statement": pl.String(),
+        "concept": pl.String(),
+        "label": pl.String(),
+        "unit": pl.String(),
+        # As the statement tables show it, restated in a year that moved.
+        "value": DECIMAL,
+        # As first printed (standard_lines' value for a keyed row).
+        "original_value": DECIMAL,
+        # Of the first print: the statement tables derived it, or a later
+        # filing's comparative is the only print.
+        "calculated": pl.Boolean(),
+        "reprint": pl.Boolean(),
+        # The filing of value, and of original_value.
+        "filing_id": pl.Int32(),
+        "original_filing_id": pl.Int32(),
+        "period_end": pl.Date(),
+        "fiscal_year": pl.Int64(),
+        "fiscal_quarter": pl.Int64(),
+        "period_months": pl.Int64(),
+    }
+)
 
 #: A line's period: a year closes the fourth quarter.
 PERIOD = ["fiscal_year", "fiscal_quarter", "period_months"]
@@ -218,12 +261,16 @@ def _years_off_their_quarters(quarters: pl.DataFrame, labels: set[str]) -> list:
 
 
 def _first_printed(
-    quarterly: pl.DataFrame, yearly: pl.DataFrame, cut: bool = False
+    quarterly: pl.DataFrame,
+    yearly: pl.DataFrame,
+    cut: bool = False,
+    shown: bool = False,
 ) -> pl.DataFrame:
     """Every undimensioned statement line, by period: statement, label,
-    axis, member, concept, value, calculated, reprint, filing and period.
-    With ``cut``, every member row instead, read on the same basis as its
-    line."""
+    axis, member, concept, unit, value, calculated, reprint, filing and
+    period. With ``cut``, every member row instead, read on the same basis
+    as its line. With ``shown``, every line as the tables show it, restated
+    in a year that moved, instead of as first printed."""
     labels = {line.label for key, line in LINES.items() if key not in RATE_PARTS}
     parts = []
     for lines, months in ((quarterly, 3), (yearly, 12)):
@@ -238,7 +285,9 @@ def _first_printed(
         # tables show it, so its four quarters stay on the 10-K's basis, and
         # so do its members.
         filed = pl.col("original_value").is_not_null()
-        if months == 3:
+        if shown:
+            filed = pl.lit(False)
+        elif months == 3:
             off = _years_off_their_quarters(lines.filter(pl.col("axis") == ""), labels)
             filed = filed & ~pl.col("fiscal_year").is_in(off)
         if cut:
@@ -253,6 +302,7 @@ def _first_printed(
                 "axis",
                 "member",
                 "concept",
+                "unit",
                 pl.when(filed)
                 .then(pl.col("original_value"))
                 .otherwise(pl.col("value"))
@@ -382,6 +432,16 @@ def standard_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFram
     printed = _first_printed(quarterly, yearly)
     if printed.is_empty():
         return pl.DataFrame(schema=STANDARD_LINES)
+    return (
+        _readings(printed)
+        .select(STANDARD_LINES.names())
+        .cast(dtypes_of(STANDARD_LINES))
+    )
+
+
+def _readings(printed: pl.DataFrame) -> pl.DataFrame:
+    """Each line of :data:`LINES` in ``printed``, one row per period, with
+    every column of ``printed`` and the line's key as ``line``."""
     parts = []
     for key, line in LINES.items():
         by_label = printed.filter(
@@ -399,15 +459,82 @@ def standard_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFram
             how="diagonal_relaxed",
         )
         parts.append(
-            _one_per_period(rows, first=["_reading"]).with_columns(
-                pl.lit(key).alias("line")
-            )
+            _one_per_period(rows, first=["_reading"])
+            .drop("_reading")
+            .with_columns(pl.lit(key).alias("line"))
         )
-    return (
-        pl.concat(parts, how="diagonal_relaxed")
-        .select(STANDARD_LINES.names())
-        .cast(dtypes_of(STANDARD_LINES))
+    return pl.concat(parts, how="diagonal_relaxed")
+
+
+def statement_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame:
+    """Every undimensioned line of the five statements, one row per period
+    (:data:`STATEMENT_LINES`), on both bases: ``value`` as the statement
+    tables show it, restated in a year that moved, and ``original_value``
+    as first printed, the reading of :func:`standard_lines`.
+
+    A line is known by its statement, concept and label (a cash flow
+    statement prints its cash's concept twice, as the opening and the
+    closing balance). The lines of :data:`LINES` are also given by their
+    key, ``line``, read as :func:`standard_lines` reads them: net income
+    the parent's, operating cash flow the continuing operations'. A row
+    with a key is that reading, and its ``original_value`` is that frame's
+    ``value``; a row by concept has no key. A balance sheet line is the
+    balance at the period's end. Synthetic subtotals the overrides created
+    are lines like any other.
+    """
+    first = _first_printed(quarterly, yearly)
+    if first.is_empty():
+        return pl.DataFrame(schema=STATEMENT_LINES)
+    shown = _first_printed(quarterly, yearly, shown=True)
+    by = ["statement", "concept", "normalized_label"]
+    period = [*PERIOD, "period_end"]
+
+    def shown_side(rows: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+        return rows.select(
+            *keys,
+            *PERIOD,
+            pl.col("value").alias("_shown"),
+            pl.col("filing_id").alias("_shown_filing_id"),
+        )
+
+    def both(first: pl.DataFrame, shown: pl.DataFrame, keys: list[str]) -> pl.DataFrame:
+        # One row of each basis per line and period: both come from the
+        # same rows, so a period of one is a period of the other.
+        return first.join(
+            shown_side(shown, keys), on=[*keys, *PERIOD], how="left", nulls_equal=True
+        ).select(
+            *keys,
+            "unit",
+            pl.coalesce("_shown", "value").alias("value"),
+            pl.col("value").alias("original_value"),
+            "calculated",
+            "reprint",
+            pl.coalesce("_shown_filing_id", "filing_id").alias("filing_id"),
+            pl.col("filing_id").alias("original_filing_id"),
+            *period,
+        )
+
+    by_concept = both(
+        _one_per_period(first, by=by), _one_per_period(shown, by=by), by
+    ).with_columns(pl.lit(None, dtype=pl.String).alias("line"))
+    by_key = both(_readings(first), _readings(shown), ["line"])
+    # A key's row names the line it read: its concept (or the arithmetic,
+    # "... less noncontrolling interests") and label, as first printed.
+    read = _readings(first).select("line", *PERIOD, *by)
+    by_key = by_key.join(read, on=["line", *PERIOD], how="left")
+    lines = pl.concat([by_key, by_concept], how="diagonal_relaxed").filter(
+        pl.col("value").is_not_null() | pl.col("original_value").is_not_null()
     )
+    return ordering.sort(
+        lines.rename({"normalized_label": "label"}).select(STATEMENT_LINES.names()),
+        [
+            ordering.by_text("line"),
+            "statement",
+            ordering.by_text("concept"),
+            ordering.by_text("label"),
+            *PERIOD,
+        ],
+    ).cast(dtypes_of(STATEMENT_LINES))
 
 
 def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame:
@@ -610,6 +737,12 @@ VIEWS: dict[str, View] = {
             ("dimension_normalization",),
             member_renames,
             MEMBER_RENAMES,
+        ),
+        View(
+            "statement_lines",
+            ("quarterly_financials", "yearly_financials"),
+            statement_lines,
+            STATEMENT_LINES,
         ),
     )
 }

@@ -1,0 +1,10 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+21,current_assets,,none,,,,,,,SoFi's balance sheet is unclassified
+21,current_liabilities,,none,,,,,,,SoFi's balance sheet is unclassified
+21,inventory,,none,,,,,,,SoFi holds no inventory
+21,receivables,,none,,,,,,,SoFi's balance sheet is unclassified
+21,payables,,none,,,,,,,SoFi's balance sheet is unclassified
+21,cost_of_revenue,,none,,,,,,,A bank prints no cost of revenue
+21,gross_profit,,none,,,,,,,A bank prints no cost of revenue
+21,operating_income,,none,,,,,,,SoFi prints no operating income line
+21,dividends_paid,1,input,,operating_cash_flow,0,True,,,Has never paid a dividend on its common stock

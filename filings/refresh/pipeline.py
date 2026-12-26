@@ -2,8 +2,8 @@
 
 Per company: load the tables the selected stages read, run the stages in
 order in memory (each one's output feeds the next), then replace the
-company's rows in each group's tables (financials, kpi, splits, prices), one
-transaction per group. A stage run on its own reads its upstream tables from
+company's rows in each group's tables (financials, kpi, splits, prices,
+ratios), one transaction per group. A stage run on its own reads its upstream tables from
 the database instead, which is how a single stage is rerun or debugged.
 Companies never read each other's rows, so several run at once, and one
 company's failure never stops another's: every failure is returned in the
@@ -28,6 +28,7 @@ from filings.core.pipelines import Pipeline, Stage
 from filings.core.schemas import TABLES
 from filings.kpis.stages import KPIS
 from filings.market.prices.stages import PRICES
+from filings.ratios.stages import RATIOS
 from filings.splits.stages import SPLITS
 
 from .published import VIEWS
@@ -40,7 +41,7 @@ ERRORS = (Exception, pl.exceptions.PanicException)
 logger = logging.getLogger(__name__)
 
 #: Every pipeline, in the order they run: each reads only the ones before.
-PIPELINES: tuple[Pipeline, ...] = (STATEMENTS, KPIS, SPLITS, PRICES)
+PIPELINES: tuple[Pipeline, ...] = (STATEMENTS, KPIS, SPLITS, PRICES, RATIOS)
 PIPELINE_OF = {pipeline.name: pipeline for pipeline in PIPELINES}
 
 #: Every stage, in the order they must run.
@@ -116,7 +117,12 @@ def _error(exc: BaseException) -> str:
 
 
 def select_stages(names: Optional[Sequence[str]]) -> list[Stage]:
-    """The named stages (or groups) in pipeline order, or all of them."""
+    """The named stages (or groups) in pipeline order, or all of them.
+
+    A pipeline that follows a group with a stage selected comes along
+    whole (``Pipeline.follows``): ``STAGES=kpi`` runs the ratios after the
+    KPIs, so the ratios are never built on tables older than the run.
+    """
     if not names:
         return list(STAGES)
     unknown = set(names) - set(STAGE_NAMES) - set(STAGE_GROUPS)
@@ -125,7 +131,14 @@ def select_stages(names: Optional[Sequence[str]]) -> list[Stage]:
             f"Unknown stages {sorted(unknown)}; choose from "
             f"{STAGE_NAMES} or a group of {STAGE_GROUPS}"
         )
-    return [stage for stage in STAGES if stage.name in names or stage.group in names]
+    chosen = {s.name for s in STAGES if s.name in names or s.group in names}
+    groups = {s.group for s in STAGES if s.name in chosen}
+    # In run order, so a pipeline following one that came along comes too.
+    for pipeline in PIPELINES:
+        if pipeline.name not in groups and groups & set(pipeline.follows):
+            groups.add(pipeline.name)
+            chosen.update(s.name for s in pipeline.stages)
+    return [stage for stage in STAGES if stage.name in chosen]
 
 
 def config_tables(stages: Sequence[Stage]) -> list[str]:
@@ -188,6 +201,19 @@ def readable(stage: Stage) -> frozenset[str]:
     return owner.config_names | frozenset(stage.reads)
 
 
+def _unbuilt(
+    stage: Stage, stages: Sequence[Stage], failures: Sequence[RefreshFailure]
+) -> Optional[tuple[str, str]]:
+    """A table ``stage`` reads that a stage of a failed group was to build
+    in this run, and that group."""
+    failed = {f.group for f in failures}
+    built = {s.output.name: s.group for s in stages if s.group in failed}
+    for name in _tables_read(stage):
+        if name in built:
+            return name, built[name]
+    return None
+
+
 class StageFailed(Exception):
     """A stage of a group that is not isolated raised; ``__cause__`` says why."""
 
@@ -212,6 +238,29 @@ def run_stages(
     failures = failures if failures is not None else []
     for stage in stages:
         if any(f.group == stage.group for f in failures):
+            continue
+        lost = _unbuilt(stage, stages, failures)
+        if lost is not None:
+            # What the failed group should have built is not in ``data``:
+            # read as empty, it would overwrite this group's rows with less.
+            table, group = lost
+            logger.error(
+                "company %s: stage %s not run: it reads %s, which the %s group "
+                "failed to build; %s tables left as they were",
+                data.company_id,
+                stage.name,
+                table,
+                group,
+                stage.group,
+            )
+            failures.append(
+                RefreshFailure(
+                    data.company_id,
+                    stage.group,
+                    stage.name,
+                    f"not run: reads {table}, which the {group} group failed to build",
+                )
+            )
             continue
         data.stage = stage.name
         data.readable = readable(stage)
@@ -307,6 +356,40 @@ async def refresh_company(
 
         for group in dict.fromkeys(stage.group for stage in stages):
             if any(f.group == group for f in failures):
+                continue
+            # A group computed from tables an earlier group then failed to
+            # write is not written either: its rows would describe tables
+            # that keep their old rows (the ratios over a KPI write that
+            # rolled back).
+            lost = next(
+                (
+                    (stage, found)
+                    for stage in stages
+                    if stage.group == group
+                    and (found := _unbuilt(stage, stages, failures)) is not None
+                ),
+                None,
+            )
+            if lost is not None:
+                stage, (table, failed) = lost
+                logger.error(
+                    "company %s: %s tables not written: stage %s reads %s, which "
+                    "the %s group did not write; left as they were",
+                    company_id,
+                    group,
+                    stage.name,
+                    table,
+                    failed,
+                )
+                failures.append(
+                    RefreshFailure(
+                        company_id,
+                        group,
+                        stage.name,
+                        f"not written: reads {table}, which the {failed} group "
+                        "did not write",
+                    )
+                )
                 continue
             try:
                 async with conn.transaction():

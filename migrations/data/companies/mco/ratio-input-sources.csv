@@ -1,0 +1,5 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+16,cost_of_revenue,1,statement,Income Statement,us-gaap:CostOfRevenue,,,,,"Operating expense, Moody's cost of revenue"
+16,cost_of_revenue,2,statement,Income Statement,us-gaap:DirectOperatingCosts,,,,,Tagged as direct operating costs to 2018
+16,inventory,,none,,,,,,,Moody's holds no inventory
+16,research_development,,none,,,,,,,Moody's prints no research and development line

@@ -1,0 +1,3 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+4,depreciation_amortization,1,statement,Cash Flow Statement,msft:DepreciationAmortizationAndOther,,,,,"Depreciation, amortization, and other: Microsoft prints no line without the other noncash items"
+4,depreciation_amortization,2,statement,Cash Flow Statement,msft:DepreciationAmortizationAndOtherNoncashItems,,,,,
