@@ -1,9 +1,12 @@
--- Ratio inputs (docs/ratios.md): each input per company and period, which
--- the ratios refresh group reads from the statements' published lines and
--- the KPI series by the rows of ratio-input-sources.csv (config.
--- ratio_input_sources: global, with company rows replacing them per input).
--- A source = none row says an input does not apply to a company (Visa's
--- cost of revenue, SoFi's current assets): it is left out of every section.
+-- Ratio inputs and period ratios (docs/ratios.md). The inputs are each
+-- figure per company and period, which the ratios refresh group reads from
+-- the statements' published lines and the KPI series by the rows of
+-- ratio-input-sources.csv (config.ratio_input_sources: global, with company
+-- rows replacing them per input). A source = none row says an input does
+-- not apply to a company (Visa's cost of revenue, SoFi's current assets):
+-- it is left out of every section. The period ratios are computed from the
+-- inputs by the formulas of filings/ratios/catalog.py, on each basis alone:
+-- a ratio wrong where its inputs are right is a formula to fix there.
 
 \echo '--- Inputs a company resolves in no period ---'
 -- No row of ratio_inputs for the input and no none row for the company: its
@@ -179,6 +182,132 @@ WHERE k.kpi = 'revenue'
   )
 GROUP BY k.company_id
 ORDER BY k.company_id;
+
+\echo '--- Companies whose inputs have no period ratios ---'
+-- Inputs in derived.ratio_inputs and no row in derived.period_ratios: the
+-- period_ratios stage failed or did not run (a database from before it).
+-- Run make refresh COMPANY_IDS=<id> STAGES=ratios.
+SELECT i.company_id, count(*) AS input_rows
+FROM derived.ratio_inputs i
+WHERE NOT EXISTS (
+    SELECT 1 FROM derived.period_ratios r WHERE r.company_id = i.company_id
+)
+GROUP BY i.company_id
+ORDER BY i.company_id;
+
+\echo '--- Period ratios outside a plausible range ---'
+-- Bounds that only a wrong scale or a misread input crosses: a share of
+-- revenue below -1000% or above 300%, a current or quick ratio above 100,
+-- days below zero or above 1,000, an asset turnover above 20, liabilities
+-- above ten times the assets. A small denominator gives large values that
+-- are right (Tesla's 2012 capital expenditures at 218% of revenue,
+-- Palantir's 2024 ROIC on almost no invested capital), so returns, growth
+-- and coverage are left out. Read the row's numerator and denominator,
+-- then the inputs of that period.
+SELECT company_id,
+       ratio,
+       granularity,
+       fiscal_year,
+       fiscal_quarter,
+       round(value::numeric, 2) AS value,
+       round(original_value::numeric, 2) AS original_value,
+       numerator,
+       denominator
+FROM derived.period_ratios r
+CROSS JOIN LATERAL (VALUES (value), (original_value)) AS b(x)
+WHERE b.x IS NOT NULL
+  AND ((ratio IN ('gross_margin', 'operating_margin', 'net_margin',
+                  'ebitda_margin', 'fcf_margin', 'rd_to_revenue',
+                  'sbc_to_revenue', 'capex_to_revenue')
+        AND (b.x < -1000 OR b.x > 300))
+    OR (ratio IN ('current_ratio', 'quick_ratio') AND b.x > 100)
+    OR (ratio IN ('days_sales_outstanding', 'days_inventory', 'days_payable')
+        AND (b.x < 0 OR b.x > 1000))
+    OR (ratio = 'cash_conversion_cycle' AND abs(b.x) > 1000)
+    OR (ratio = 'asset_turnover' AND b.x > 20)
+    OR (ratio = 'liabilities_to_assets' AND (b.x < 0 OR b.x > 1000)))
+GROUP BY company_id, ratio, granularity, fiscal_year, fiscal_quarter, value,
+         original_value, numerator, denominator
+ORDER BY company_id, ratio, granularity, fiscal_year, fiscal_quarter;
+
+\echo '--- Period ratios that differ from the KPI of the same key ---'
+-- The ratio as first printed against the company's own figure for it
+-- (gross_margin, operating_margin, effective_tax_rate, revenue_growth,
+-- free_cash_flow in the KPI tables), per company, ratio and granularity:
+-- the periods compared, those off by more than half a point (1% for free
+-- cash flow), and the mean and spread of the difference where off. A steady
+-- offset in every period is a definition: Costco's gross margin leaves its
+-- membership fees out where the statements' gross profit has them in (the
+-- owner's choice, 2026-12-26), Walmart's is on net sales, and most
+-- companies define free cash flow their own way. A few periods off, or a
+-- spread as large as the mean, is a figure to read: a quarter the
+-- statements derive wrong, a KPI read from the wrong column, a growth rate
+-- the company states on a recast prior year (S&P Global's after 2012).
+WITH k AS (
+    SELECT company_id, kpi, 'quarterly' AS granularity, fiscal_year,
+           fiscal_quarter, value::float8 AS kpi_value
+    FROM derived.quarterly_kpis
+    WHERE axis = '' AND member = ''
+      AND kpi IN ('gross_margin', 'operating_margin', 'effective_tax_rate',
+                  'revenue_growth', 'free_cash_flow')
+    UNION ALL
+    SELECT company_id, kpi, 'yearly', fiscal_year, 0, value::float8
+    FROM derived.yearly_kpis
+    WHERE axis = '' AND member = ''
+      AND kpi IN ('gross_margin', 'operating_margin', 'effective_tax_rate',
+                  'revenue_growth', 'free_cash_flow')
+),
+compared AS (
+    SELECT r.company_id, r.ratio, r.granularity, r.fiscal_year,
+           r.original_value - k.kpi_value AS difference,
+           CASE WHEN r.ratio = 'free_cash_flow'
+                THEN abs(r.original_value - k.kpi_value) > 0.01 * abs(k.kpi_value)
+                ELSE abs(r.original_value - k.kpi_value) > 0.5 END AS off
+    FROM derived.period_ratios r
+    JOIN k ON k.company_id = r.company_id AND k.kpi = r.ratio
+          AND k.granularity = r.granularity AND k.fiscal_year = r.fiscal_year
+          AND k.fiscal_quarter = r.fiscal_quarter
+    WHERE r.original_value IS NOT NULL
+)
+SELECT company_id,
+       ratio,
+       granularity,
+       count(*) AS compared,
+       count(*) FILTER (WHERE off) AS off,
+       round(avg(difference) FILTER (WHERE off)::numeric, 2) AS mean_difference,
+       round(stddev_samp(difference) FILTER (WHERE off)::numeric, 2) AS spread,
+       min(fiscal_year) FILTER (WHERE off) AS first_year_off,
+       max(fiscal_year) FILTER (WHERE off) AS last_year_off
+FROM compared
+GROUP BY company_id, ratio, granularity
+HAVING count(*) FILTER (WHERE off) > 0
+ORDER BY company_id, ratio, granularity;
+
+\echo '--- Ratios a company has in no period ---'
+-- A ratio of the catalog with no value at any granularity for a company
+-- that has period ratios: an input it reads is missing (see the first
+-- section, or a none row: Visa's gross margin, Moody's days inventory and
+-- so its cash conversion cycle), or never positive where it divides
+-- (interest expense a company prints net).
+WITH computed AS (
+    SELECT DISTINCT company_id, ratio FROM derived.period_ratios
+),
+companies AS (
+    SELECT DISTINCT company_id FROM derived.period_ratios
+),
+catalog AS (
+    SELECT DISTINCT ratio FROM derived.period_ratios
+)
+SELECT c.company_id,
+       count(*) AS ratios,
+       string_agg(k.ratio, ', ' ORDER BY k.ratio) AS missing
+FROM companies c
+CROSS JOIN catalog k
+WHERE NOT EXISTS (
+    SELECT 1 FROM computed x WHERE x.company_id = c.company_id AND x.ratio = k.ratio
+)
+GROUP BY c.company_id
+ORDER BY c.company_id;
 
 \echo '--- Coverage of each input, by company ---'
 -- Every company and input: its quarters and years, the first and last, the

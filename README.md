@@ -83,6 +83,7 @@ never touch `rag_db`.
 | `GET /splits/` | Stock splits, placed in the fiscal calendar |
 | `GET /prices/`, `GET /prices/latest` | Daily prices for a chart over any range, and the last close of several tickers (below) |
 | `GET /prices/periods`, `GET /prices/events` | Prices per fiscal quarter or year, and the dates a price chart marks (releases, filings, splits, dividends) |
+| `GET /ratios/catalog`, `GET /ratios/periods` | The ratios computed (margins, returns, leverage, liquidity, efficiency, cash flow, growth, payout) and their series per fiscal quarter, trailing twelve months or year, on both bases (below) |
 | `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues, price status (`/admin/prices/status`) |
 
 #### Get Financial Metrics
@@ -289,6 +290,26 @@ it has one, a URL:
 ```json
 {"date": "2020-08-31", "kind": "split", "fiscal_year": 2020, "fiscal_quarter": 4,
  "label": "4-for-1 split", "new_shares": 4.0, "old_shares": 1.0}
+```
+
+#### Get Ratios per Fiscal Period
+```
+GET /ratios/periods?ticker=AAPL&granularity=yearly&ratios=roe,gross_margin
+```
+
+`granularity` is `quarterly`, `ttm` (trailing twelve months, keyed by its
+last quarter) or `yearly`, and every ratio of it is returned when `ratios`
+is left out; `GET /ratios/catalog` lists them with their formulas, inputs
+and granularities. `basis=original` computes every period from the inputs
+as first printed. `components=true` adds the two figures each value
+divides and every input row it read, with its source:
+
+```json
+{"ratio": "roe", "label": "Return on equity", "category": "returns",
+ "unit": "percent", "granularity": "yearly", "basis": "restated",
+ "values": [{"fiscal_year": 2024, "fiscal_quarter": 0,
+             "period_end": "2024-09-28", "value": 157.41,
+             "original_value": 157.41, "currency": null}]}
 ```
 
 `GET /admin/prices/status` lists every priced listing with its last bar,

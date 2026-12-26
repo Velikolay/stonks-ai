@@ -1036,5 +1036,5 @@ def test_the_stage_gives_the_same_rows_whatever_order_its_inputs_come_in():
 
 def test_the_ratios_record_follows_the_statements_and_the_kpis():
     assert RATIOS.follows == ("financials", "kpi")
-    assert [s.name for s in RATIOS.stages] == ["ratio_inputs"]
+    assert [s.name for s in RATIOS.stages] == ["ratio_inputs", "period_ratios"]
     assert [t.name for t in RATIOS.config] == ["ratio_input_sources"]

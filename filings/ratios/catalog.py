@@ -1,15 +1,35 @@
-"""The inputs ratios are computed from: one figure per company and period
-under one key (docs/ratios.md, section 4).
+"""The inputs ratios are computed from, and the ratios (docs/ratios.md,
+sections 3 and 4).
 
-Which line, concept or KPI an input is read from is config
-(``ratio-input-sources.csv``); what an input is, its kind and its unit, is
-here, and the loader refuses a row that names an input this catalog lacks.
+An input is one figure per company and period under one key. Which line,
+concept or KPI it is read from is config (``ratio-input-sources.csv``);
+what an input is, its kind and its unit, is here, and the loader refuses a
+row that names an input this catalog lacks.
+
+A ratio is a formula over the inputs (:mod:`filings.ratios.formulas`), the
+spans it is computed for, and how the API labels it. A formula is code, so
+a new ratio is a row here and a refresh, and the API serves this registry
+so the UI holds no list of its own.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Literal
+
+from .formulas import (
+    QUARTERLY,
+    TTM,
+    YEARLY,
+    AfterTax,
+    Amount,
+    Combination,
+    Expression,
+    Growth,
+    Quotient,
+    inputs_of,
+    of,
+)
 
 #: A flow covers a span and adds up over quarters; a balance is at the
 #: period's end; an average (a weighted share count) is over the span and
@@ -178,3 +198,434 @@ INPUTS: dict[str, Input] = {
         ),
     )
 }
+
+
+#: How a ratio reads: a percent (45.3 is 45.3%), a multiple (1.8x), days,
+#: or an amount in the company's reporting currency.
+RatioUnit = Literal["percent", "multiple", "days", "currency"]
+
+CATEGORIES = (
+    "profitability",
+    "returns",
+    "leverage",
+    "liquidity",
+    "efficiency",
+    "cash_flow",
+    "growth",
+    "payout",
+)
+
+ALL_SPANS = (QUARTERLY, TTM, YEARLY)
+LONG_SPANS = (TTM, YEARLY)
+BALANCE_SPANS = (QUARTERLY, YEARLY)
+
+
+@dataclass(frozen=True)
+class Ratio:
+    key: str
+    label: str
+    category: str
+    unit: RatioUnit
+    #: The granularities it is computed for: a return over an average
+    #: balance needs a year's span, a balance ratio is at a quarter's end.
+    granularities: tuple[str, ...]
+    #: The formula as a reader sees it, over the input keys.
+    formula: str
+    expression: Expression
+    description: str
+
+    @property
+    def family(self) -> str:
+        """``period``: computed per fiscal period from fundamentals alone.
+        Phase 5 adds ``market`` ratios, which hold a price."""
+        return "period"
+
+
+def _ratio(
+    key: str,
+    label: str,
+    category: str,
+    unit: RatioUnit,
+    granularities: tuple[str, ...],
+    formula: str,
+    expression: Expression,
+    description: str,
+) -> Ratio:
+    return Ratio(
+        key, label, category, unit, granularities, formula, expression, description
+    )
+
+
+def _of_revenue(key: str, label: str, *numerator: str, formula: str) -> Ratio:
+    return _ratio(
+        key,
+        label,
+        "profitability",
+        "percent",
+        ALL_SPANS,
+        formula,
+        Quotient(of("span", *numerator), of("span", "revenue"), "percent"),
+        f"{label}: {formula}, over the span",
+    )
+
+
+def _growth(key: str, label: str, *keys: str, formula: str) -> Ratio:
+    return _ratio(
+        key,
+        label,
+        "growth",
+        "percent",
+        ALL_SPANS,
+        formula,
+        Growth(of("span", *keys)),
+        f"{label}: the span against the same span a year before",
+    )
+
+
+#: Every ratio, in the order the API lists them. Per-share ratios, EPS
+#: growth and the net buyback rate need every per-share figure on one share
+#: count across splits, and wait for phase 4 (docs/ratios.md, section 12).
+RATIO_LIST: tuple[Ratio, ...] = (
+    _of_revenue(
+        "gross_margin", "Gross margin", "gross_profit", formula="gross_profit / revenue"
+    ),
+    _of_revenue(
+        "operating_margin",
+        "Operating margin",
+        "operating_income",
+        formula="operating_income / revenue",
+    ),
+    _of_revenue(
+        "net_margin", "Net margin", "net_income", formula="net_income / revenue"
+    ),
+    _of_revenue(
+        "ebitda_margin",
+        "EBITDA margin",
+        "operating_income",
+        "depreciation_amortization",
+        formula="(operating_income + depreciation_amortization) / revenue",
+    ),
+    _of_revenue(
+        "fcf_margin",
+        "Free cash flow margin",
+        "operating_cash_flow",
+        "-capital_expenditures",
+        formula="(operating_cash_flow - capital_expenditures) / revenue",
+    ),
+    _ratio(
+        "effective_tax_rate",
+        "Effective tax rate",
+        "profitability",
+        "percent",
+        ALL_SPANS,
+        "income_tax / pretax_income",
+        Quotient(of("span", "income_tax"), of("span", "pretax_income"), "percent"),
+        "Income tax over income before tax; none where income before tax "
+        "is not positive",
+    ),
+    _of_revenue(
+        "rd_to_revenue",
+        "R&D to revenue",
+        "research_development",
+        formula="research_development / revenue",
+    ),
+    _of_revenue(
+        "sbc_to_revenue",
+        "Stock-based compensation to revenue",
+        "stock_based_compensation",
+        formula="stock_based_compensation / revenue",
+    ),
+    _of_revenue(
+        "capex_to_revenue",
+        "Capital expenditures to revenue",
+        "capital_expenditures",
+        formula="capital_expenditures / revenue",
+    ),
+    _ratio(
+        "roe",
+        "Return on equity",
+        "returns",
+        "percent",
+        LONG_SPANS,
+        "net_income / avg equity",
+        Quotient(of("span", "net_income"), of("avg", "equity"), "percent"),
+        "Net income over the parent's equity, averaged over the span's start "
+        "and end; none where that average is not positive",
+    ),
+    _ratio(
+        "roa",
+        "Return on assets",
+        "returns",
+        "percent",
+        LONG_SPANS,
+        "net_income / avg total_assets",
+        Quotient(of("span", "net_income"), of("avg", "total_assets"), "percent"),
+        "Net income over total assets, averaged over the span's start and end",
+    ),
+    _ratio(
+        "roic",
+        "Return on invested capital",
+        "returns",
+        "percent",
+        LONG_SPANS,
+        "operating_income x (1 - income_tax / pretax_income) / "
+        "avg (total_debt + equity_incl_nci - cash - short_term_investments)",
+        AfterTax(
+            of("span", "operating_income"),
+            of(
+                "avg",
+                "total_debt",
+                "equity_incl_nci",
+                "-cash",
+                "-short_term_investments",
+            ),
+            of("span", "income_tax"),
+            of("span", "pretax_income"),
+        ),
+        "Operating income after tax at the span's effective rate, over debt "
+        "and equity less cash; none where the rate is outside 0% to 50%",
+    ),
+    _ratio(
+        "roce",
+        "Return on capital employed",
+        "returns",
+        "percent",
+        LONG_SPANS,
+        "operating_income / avg (total_assets - current_liabilities)",
+        Quotient(
+            of("span", "operating_income"),
+            of("avg", "total_assets", "-current_liabilities"),
+            "percent",
+        ),
+        "Operating income over total assets less current liabilities, "
+        "averaged over the span's start and end",
+    ),
+    _ratio(
+        "debt_to_equity",
+        "Debt to equity",
+        "leverage",
+        "multiple",
+        BALANCE_SPANS,
+        "total_debt / equity_incl_nci",
+        Quotient(of("close", "total_debt"), of("close", "equity_incl_nci"), "multiple"),
+        "Total debt over total equity at the period's end; none where equity "
+        "is not positive",
+    ),
+    _ratio(
+        "net_debt_to_ebitda",
+        "Net debt to EBITDA",
+        "leverage",
+        "multiple",
+        BALANCE_SPANS,
+        "(total_debt - cash - short_term_investments) / "
+        "(operating_income + depreciation_amortization) (TTM)",
+        Quotient(
+            of("close", "total_debt", "-cash", "-short_term_investments"),
+            of("ttm", "operating_income", "depreciation_amortization"),
+            "multiple",
+        ),
+        "Net debt at the period's end over the trailing twelve months' EBITDA "
+        "(a year's own for a year); negative means net cash and is kept",
+    ),
+    _ratio(
+        "interest_coverage",
+        "Interest coverage",
+        "leverage",
+        "multiple",
+        LONG_SPANS,
+        "operating_income / interest_expense",
+        Quotient(
+            of("span", "operating_income"), of("span", "interest_expense"), "multiple"
+        ),
+        "Operating income over gross interest expense",
+    ),
+    _ratio(
+        "liabilities_to_assets",
+        "Liabilities to assets",
+        "leverage",
+        "percent",
+        BALANCE_SPANS,
+        "total_liabilities / total_assets",
+        Quotient(
+            of("close", "total_liabilities"), of("close", "total_assets"), "percent"
+        ),
+        "Total liabilities over total assets at the period's end",
+    ),
+    _ratio(
+        "current_ratio",
+        "Current ratio",
+        "liquidity",
+        "multiple",
+        BALANCE_SPANS,
+        "current_assets / current_liabilities",
+        Quotient(
+            of("close", "current_assets"),
+            of("close", "current_liabilities"),
+            "multiple",
+        ),
+        "Current assets over current liabilities at the period's end",
+    ),
+    _ratio(
+        "quick_ratio",
+        "Quick ratio",
+        "liquidity",
+        "multiple",
+        BALANCE_SPANS,
+        "(cash + short_term_investments + receivables) / current_liabilities",
+        Quotient(
+            of("close", "cash", "short_term_investments", "receivables"),
+            of("close", "current_liabilities"),
+            "multiple",
+        ),
+        "Cash, short-term investments and receivables over current liabilities",
+    ),
+    _ratio(
+        "asset_turnover",
+        "Asset turnover",
+        "efficiency",
+        "multiple",
+        LONG_SPANS,
+        "revenue / avg total_assets",
+        Quotient(of("span", "revenue"), of("avg", "total_assets"), "multiple"),
+        "Revenue over total assets, averaged over the span's start and end",
+    ),
+    _ratio(
+        "days_sales_outstanding",
+        "Days sales outstanding",
+        "efficiency",
+        "days",
+        LONG_SPANS,
+        "avg receivables / revenue x days",
+        Quotient(of("avg", "receivables"), of("span", "revenue"), "days"),
+        "Average receivables over revenue, times the span's days",
+    ),
+    _ratio(
+        "days_inventory",
+        "Days inventory",
+        "efficiency",
+        "days",
+        LONG_SPANS,
+        "avg inventory / cost_of_revenue x days",
+        Quotient(of("avg", "inventory"), of("span", "cost_of_revenue"), "days"),
+        "Average inventory over cost of revenue, times the span's days",
+    ),
+    _ratio(
+        "days_payable",
+        "Days payable",
+        "efficiency",
+        "days",
+        LONG_SPANS,
+        "avg payables / cost_of_revenue x days",
+        Quotient(of("avg", "payables"), of("span", "cost_of_revenue"), "days"),
+        "Average payables over cost of revenue, times the span's days",
+    ),
+    _ratio(
+        "cash_conversion_cycle",
+        "Cash conversion cycle",
+        "efficiency",
+        "days",
+        LONG_SPANS,
+        "days_sales_outstanding + days_inventory - days_payable",
+        Combination(
+            (
+                ("days_sales_outstanding", 1),
+                ("days_inventory", 1),
+                ("days_payable", -1),
+            )
+        ),
+        "Days sales outstanding plus days inventory less days payable; none "
+        "where a company holds no inventory",
+    ),
+    _ratio(
+        "revenue_per_employee",
+        "Revenue per employee",
+        "efficiency",
+        "currency",
+        (YEARLY,),
+        "revenue / employees",
+        Quotient(of("span", "revenue"), of("close", "employees"), "multiple"),
+        "The year's revenue over employees at the year's end",
+    ),
+    _ratio(
+        "free_cash_flow",
+        "Free cash flow",
+        "cash_flow",
+        "currency",
+        ALL_SPANS,
+        "operating_cash_flow - capital_expenditures",
+        Amount(of("span", "operating_cash_flow", "-capital_expenditures")),
+        "Operating cash flow less capital expenditures, on one definition for "
+        "every company",
+    ),
+    _ratio(
+        "fcf_conversion",
+        "Free cash flow conversion",
+        "cash_flow",
+        "percent",
+        LONG_SPANS,
+        "(operating_cash_flow - capital_expenditures) / net_income",
+        Quotient(
+            of("span", "operating_cash_flow", "-capital_expenditures"),
+            of("span", "net_income"),
+            "percent",
+        ),
+        "Free cash flow over net income; none where net income is not positive",
+    ),
+    _growth("revenue_growth", "Revenue growth", "revenue", formula="revenue"),
+    _growth(
+        "operating_income_growth",
+        "Operating income growth",
+        "operating_income",
+        formula="operating_income",
+    ),
+    _growth(
+        "net_income_growth", "Net income growth", "net_income", formula="net_income"
+    ),
+    _growth(
+        "fcf_growth",
+        "Free cash flow growth",
+        "operating_cash_flow",
+        "-capital_expenditures",
+        formula="operating_cash_flow - capital_expenditures",
+    ),
+    _ratio(
+        "revenue_cagr_3y",
+        "Revenue growth, 3-year CAGR",
+        "growth",
+        "percent",
+        (YEARLY,),
+        "(revenue / revenue three years before) ^ (1/3) - 1",
+        Growth(of("span", "revenue"), years=3),
+        "The compound annual growth of revenue over three fiscal years",
+    ),
+    _ratio(
+        "revenue_cagr_5y",
+        "Revenue growth, 5-year CAGR",
+        "growth",
+        "percent",
+        (YEARLY,),
+        "(revenue / revenue five years before) ^ (1/5) - 1",
+        Growth(of("span", "revenue"), years=5),
+        "The compound annual growth of revenue over five fiscal years",
+    ),
+    _ratio(
+        "payout_ratio",
+        "Payout ratio",
+        "payout",
+        "percent",
+        LONG_SPANS,
+        "dividends_paid / net_income",
+        Quotient(of("span", "dividends_paid"), of("span", "net_income"), "percent"),
+        "Dividends paid over net income; none where net income is not positive",
+    ),
+)
+
+RATIOS: dict[str, Ratio] = {r.key: r for r in RATIO_LIST}
+
+#: Each ratio's expression by key, which a combination reads its parts from.
+EXPRESSIONS: dict[str, Expression] = {r.key: r.expression for r in RATIO_LIST}
+
+
+def ratio_inputs_of(ratio: Ratio) -> tuple[str, ...]:
+    """The input keys a ratio reads."""
+    return inputs_of(ratio.expression, EXPRESSIONS)

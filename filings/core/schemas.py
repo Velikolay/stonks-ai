@@ -845,6 +845,28 @@ RATIO_INPUTS = _table(
     published_on=DATE,
 )
 
+#: Each ratio of a company per fiscal quarter, trailing twelve months and
+#: year, on both bases (:mod:`filings.ratios.period_ratios`): ``value`` from
+#: the inputs as the statement tables show them, ``original_value`` from the
+#: inputs as first printed, each with the two figures it divides.
+#: ``currency`` is the amounts' (null where no input is an amount).
+PERIOD_RATIOS = _table(
+    "period_ratios",
+    company_id=INT,
+    ratio=STR,
+    granularity=STR,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    period_end=DATE,
+    value=FLOAT,
+    original_value=FLOAT,
+    numerator=DECIMAL,
+    denominator=DECIMAL,
+    original_numerator=DECIMAL,
+    original_denominator=DECIMAL,
+    currency=STR,
+)
+
 #: Override tables, loaded once per run and shared by every company.
 OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_FACTS_OVERRIDES,
@@ -881,6 +903,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     PRICE_ADJUSTMENTS,
     PERIOD_PRICES,
     RATIO_INPUTS,
+    PERIOD_RATIOS,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -928,6 +951,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "ratio_inputs": (
         "company_id",
         "input",
+        "granularity",
+        "fiscal_year",
+        "fiscal_quarter",
+    ),
+    "period_ratios": (
+        "company_id",
+        "ratio",
         "granularity",
         "fiscal_year",
         "fiscal_quarter",
