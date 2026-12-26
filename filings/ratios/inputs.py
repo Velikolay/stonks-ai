@@ -656,10 +656,24 @@ def published_on(
     """The day the period's results were published: its quarter's earnings
     release, else its own report's filing, else the day its figure was
     printed. A year is its fourth quarter's, a trailing twelve months its
-    last quarter's."""
+    last quarter's.
+
+    A release is dated by the calendar's end of the quarter, which before
+    the first filing is an estimate: in a 53-week year it can fall a week
+    before the figure's own period end (Costco's fiscal 2006, which ended
+    September 3, and a document of August 30). A document dated on or
+    before the figure's period end reports none of it, and is passed over.
+    """
     _, year, quarter = period
     key = (year, 4 if quarter == YEAR else quarter)
-    return releases.get(key) or filed.get(key) or figure.printed_on
+    release = releases.get(key)
+    if (
+        release is not None
+        and figure.period_end is not None
+        and release <= figure.period_end
+    ):
+        release = None
+    return release or filed.get(key) or figure.printed_on
 
 
 def frame(

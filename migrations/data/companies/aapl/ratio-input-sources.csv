@@ -1,0 +1,6 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+1,dividends_paid,1,statement,Cash Flow Statement,us-gaap:PaymentsOfDividends,,,,,
+1,dividends_paid,2,statement,Cash Flow Statement,us-gaap:PaymentsOfDividendsCommonStock,,,,,
+1,dividends_paid,3,statement,Cash Flow Statement,us-gaap:PaymentsOfOrdinaryDividends,,,,,
+1,dividends_paid,4,statement,Cash Flow Statement,ifrs-full:DividendsPaidClassifiedAsFinancingActivities,,,,,
+1,dividends_paid,5,statement,Cash Flow Statement,aapl:PaymentsOfDividendsAndDividendEquivalentsOnCommonStockAndRestrictedStockUnits,,,,,"Payments for dividends and dividend equivalents, as Apple tagged them for fiscal 2012-2016"

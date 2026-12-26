@@ -357,6 +357,40 @@ async def refresh_company(
         for group in dict.fromkeys(stage.group for stage in stages):
             if any(f.group == group for f in failures):
                 continue
+            # A group computed from tables an earlier group then failed to
+            # write is not written either: its rows would describe tables
+            # that keep their old rows (the ratios over a KPI write that
+            # rolled back).
+            lost = next(
+                (
+                    (stage, found)
+                    for stage in stages
+                    if stage.group == group
+                    and (found := _unbuilt(stage, stages, failures)) is not None
+                ),
+                None,
+            )
+            if lost is not None:
+                stage, (table, failed) = lost
+                logger.error(
+                    "company %s: %s tables not written: stage %s reads %s, which "
+                    "the %s group did not write; left as they were",
+                    company_id,
+                    group,
+                    stage.name,
+                    table,
+                    failed,
+                )
+                failures.append(
+                    RefreshFailure(
+                        company_id,
+                        group,
+                        stage.name,
+                        f"not written: reads {table}, which the {failed} group "
+                        "did not write",
+                    )
+                )
+                continue
             try:
                 async with conn.transaction():
                     for stage in stages:

@@ -5,6 +5,7 @@ the day each period's figures were published."""
 from __future__ import annotations
 
 import calendar
+from dataclasses import replace
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any, Optional
@@ -727,6 +728,12 @@ def test_published_on_is_the_release_else_the_filing_else_the_print():
     )
     assert inputs.published_on((TTM, 2020, 2), figure, releases, filed) == date(
         2020, 7, 30
+    )
+    # A release the calendar's estimated quarter end placed before the
+    # figure's own period end (a 53-week year) reports none of it.
+    late = replace(figure, period_end=date(2020, 4, 25))
+    assert inputs.published_on((QUARTERLY, 2020, 1), late, releases, filed) == date(
+        2020, 4, 30
     )
 
 
