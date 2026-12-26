@@ -15,6 +15,8 @@ through a FastAPI API.
   [docs/restatements.md](docs/restatements.md)
 - **Daily prices** (provider, storage, adjustments, schedule, API):
   [docs/market-data.md](docs/market-data.md)
+- **Analyst consensus** (forward estimates kept day by day, for forward
+  ratios): [docs/estimates.md](docs/estimates.md)
 
 ## Setup
 
@@ -47,6 +49,16 @@ make prices-ingest                # every priced listing: whole history first, t
 make prices-schedule              # prints the crontab lines; add them with crontab -e
 ```
 
+Keep their analyst consensus day by day (Yahoo's EPS and revenue
+estimates; a past day cannot be fetched again, so schedule it and back it
+up):
+
+```bash
+make estimates-ingest             # today's consensus of every priced listing
+make estimates-schedule           # prints the crontab line; add it with crontab -e
+make estimates-backup DEST=backups
+```
+
 Start the API on `http://localhost:8000` (interactive docs at `/docs`):
 
 ```bash
@@ -66,11 +78,13 @@ make run
 | `make refresh-snapshot OUT=`, `make refresh-compare BASE= NEW=` | Diff every derived table before and after a change |
 | `make documents-ingest`, `make documents-extract`, `make kpi-propose` | The KPI pipeline (see AGENTS.md) |
 | `make prices-ingest TICKERS= COMPANY_IDS= PROBE=1 FULL=1`, `make prices-schedule` | Daily prices: store new bars, the schedule's cheap run, whole histories again, the crontab lines |
-| `make review-backup DEST=` | Dump the review decisions and reported issues, which nothing rebuilds |
+| `make estimates-ingest TICKERS= COMPANY_IDS=`, `make estimates-schedule` | Analyst consensus: today's snapshot, the daily crontab line |
+| `make review-backup DEST=`, `make estimates-backup DEST=` | Dump what nothing rebuilds: the review decisions and reported issues; the consensus snapshots |
 | `make test`, `make lint`, `make format`, `make typecheck` | Development checks |
 
-The database tests create and use their own database, `rag_db_test`; they
-never touch `rag_db`.
+The database tests create and use their own database, `rag_db_test`
+(`TEST_DATABASE_NAME=` names another, so two checkouts can run their tests
+at once); they never touch `rag_db`.
 
 ## API
 

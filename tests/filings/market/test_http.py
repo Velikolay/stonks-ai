@@ -98,3 +98,55 @@ def test_the_throttle_spaces_request_starts():
     now[0] += 2.0
     throttle.wait()
     assert slept == [0.5]
+
+
+class _TextResponse(_Response):
+    text = "the-crumb"
+
+
+class _RecordingSession(_Session):
+    def get(self, url: str, timeout: float) -> _Response:
+        self.urls.append(url)
+        answer = self.answers.pop(0)
+        if isinstance(answer, Exception):
+            raise answer
+        return _TextResponse(answer, {"from": url})
+
+
+def _recording(answers: list):
+    session = _RecordingSession(answers)
+    client = Client(
+        rounds=2,
+        make_session=lambda: session,
+        sleep=lambda _: None,
+        throttle=Throttle(0.0, sleep=lambda _: None),
+    )
+    return client, session
+
+
+def test_parameters_are_appended_to_every_url_tried():
+    client, session = _recording([503, 200])
+    client.get_json(["https://a/x", "https://b/x"], {"modules": "a,b", "crumb": "c/d"})
+    assert session.urls == [
+        "https://a/x?modules=a%2Cb&crumb=c%2Fd",
+        "https://b/x?modules=a%2Cb&crumb=c%2Fd",
+    ]
+
+
+def test_a_401_or_403_is_unauthorized_at_once_and_an_http_error_still():
+    from filings.market.http import Unauthorized
+
+    for status in (401, 403):
+        client, session = _recording([status, 200])
+        with pytest.raises(Unauthorized):
+            client.get_text(["https://a/x", "https://b/x"])
+        assert session.urls == ["https://a/x"]
+    assert issubclass(Unauthorized, requests.HTTPError)
+
+
+def test_text_and_a_visit_whatever_it_answers():
+    client, session = _recording([200, 404, requests.ConnectionError("reset"), 200])
+    assert client.get_text(["https://a/crumb"]) == "the-crumb"
+    assert client.visit("https://cookie") == 404
+    assert client.visit("https://cookie") == 200
+    assert session.urls == ["https://a/crumb"] + ["https://cookie"] * 3

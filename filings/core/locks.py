@@ -20,6 +20,11 @@ its whole run (:meth:`filings.db.prices.PriceOperationsAsync.run_lock`),
 so a scheduled run that starts while another is still going stops instead
 of fetching and writing the same listings at once.
 
+``pg_try_advisory_lock(ESTIMATES_LOCK)``: held by ``make estimates-ingest``
+and ``make estimates-restore`` for their whole run
+(:meth:`filings.db.estimates.EstimateOperationsAsync.run_lock`), for the
+same reason.
+
 Kept apart from :mod:`.db` so the database layer takes them without polars.
 """
 
@@ -27,3 +32,4 @@ COMPANY_LOCK = 20_261_218
 OVERRIDE_LOCK = 20_261_219
 TABLE_LOCK = 20_261_220
 PRICES_LOCK = 20_261_226
+ESTIMATES_LOCK = 20_261_227

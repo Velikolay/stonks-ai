@@ -4,7 +4,7 @@ import logging
 from typing import List, Optional
 
 from sqlalchemy import delete, func, insert, literal, select, text, update
-from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncEngine
 from sqlalchemy.sql import union_all
 
@@ -24,6 +24,11 @@ from filings.models import (
 from ..pg_schemas import Reflected
 
 logger = logging.getLogger(__name__)
+
+
+class TickerInUse(Exception):
+    """A ticker that stored rows refer to and that cannot be deleted with
+    them: its analyst consensus, which no provider gives again."""
 
 
 class CompanyOperationsAsync:
@@ -513,7 +518,12 @@ class CompanyOperationsAsync:
             return None
 
     async def delete_ticker(self, *, company_id: int, ticker_id: int) -> bool:
-        """Delete a ticker mapping for a company."""
+        """Delete a ticker mapping for a company.
+
+        Raises:
+            TickerInUse: Rows that are not deleted with the ticker refer to
+                it (``raw.estimate_series``).
+        """
         try:
             async with self.engine.connect() as conn:
                 res = await conn.execute(
@@ -527,6 +537,11 @@ class CompanyOperationsAsync:
                     return False
                 await conn.commit()
                 return True
+        except IntegrityError as e:
+            raise TickerInUse(
+                f"ticker {ticker_id} has analyst estimates stored; back them up "
+                "(make estimates-backup) and delete them first"
+            ) from e
         except SQLAlchemyError as e:
             logger.error(
                 "Error deleting ticker_id=%s for company_id=%s: %s",

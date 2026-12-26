@@ -12,6 +12,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 
 from filings.db import AsyncFilingsDatabase
+from filings.db.companies import TickerInUse
 from filings.models import (
     CompanyUpdate,
     FilingEntityCreate,
@@ -350,9 +351,12 @@ async def delete_company_ticker(
     if not filings_db:
         raise HTTPException(status_code=500, detail="FilingsDatabase not initialized")
 
-    deleted = await filings_db.companies.delete_ticker(
-        company_id=company_id, ticker_id=ticker_id
-    )
+    try:
+        deleted = await filings_db.companies.delete_ticker(
+            company_id=company_id, ticker_id=ticker_id
+        )
+    except TickerInUse as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not deleted:
         raise HTTPException(status_code=404, detail="Ticker not found")
 
