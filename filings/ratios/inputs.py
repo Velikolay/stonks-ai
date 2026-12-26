@@ -814,11 +814,12 @@ def _within_agreement(
     return figure
 
 
-def _parts(alternatives: Mapping[int, Sequence[Source]]) -> list[str]:
+def _parts(alternatives: Mapping[int, Sequence[Source]]) -> list[tuple[str, Decimal]]:
     """The inputs a sum of inputs takes where they have a figure, not
-    requiring them: total debt's three blocks."""
+    requiring them, with their weights: total debt's three blocks, and the
+    discount debt principal is net of."""
     return [
-        row.concept or ""
+        (row.concept or "", row.weight)
         for members in alternatives.values()
         if all(row.source == INPUT for row in members)
         for row in members
@@ -830,7 +831,8 @@ def _short_of_a_part(
     period: Period,
     basis: str,
     taken: Mapping[Period, Figure],
-    parts: Sequence[str],
+    other: Mapping[Period, Figure],
+    parts: Sequence[tuple[str, Decimal]],
     resolved: Mapping[str, Mapping[Period, Figure]],
 ) -> bool:
     """A quarter, Q4 aside, that lacks a part of the sum that the year ends
@@ -843,32 +845,56 @@ def _short_of_a_part(
     quarter's sum, or the zero a condition gives it, is the rest only. A
     sum that keeps its size took the part into another block: AMD's FY2025
     10-K tags the current portion of its debt as short-term borrowings, and
-    its 2026 10-Qs as long-term debt."""
+    its 2026 10-Qs as long-term debt.
+
+    A year end the basis has no figure for (a year known only as the next
+    10-K's comparative has no first print) is read on the other basis
+    (``other``): it still says whether the part was there, and a quarter
+    judged on the year after alone takes a block issued during the year
+    for one it lacks (Apple's commercial paper, first issued in the third
+    quarter of fiscal 2014)."""
     kind, year, quarter = period
     if kind != QUARTERLY or quarter == 4:
         return False
-    ends = [(YEARLY, y, YEAR) for y in (year - 1, year) if (YEARLY, y, YEAR) in taken]
+    on_other = "original_value" if basis == "value" else "value"
+    ends: list[tuple[Period, Figure, str]] = []
+    for y in (year - 1, year):
+        end: Period = (YEARLY, y, YEAR)
+        if end in taken:
+            ends.append((end, taken[end], basis))
+        elif end in other:
+            ends.append((end, other[end], on_other))
     if not ends:
         return False
-    for key in parts:
+    for key, weight in parts:
         found = resolved.get(key, {})
         own = found.get(period)
         if own is not None and getattr(own, basis) is not None:
             continue
         rest = Decimal(str(getattr(taken[period], basis)))
-        if all(_missed(found.get(end), taken[end], rest, basis) for end in ends):
+        if all(
+            _missed(found.get(end), weight, total, rest, end_basis)
+            for end, total, end_basis in ends
+        ):
             return True
     return False
 
 
-def _missed(part: Optional[Figure], total: Figure, rest: Decimal, basis: str) -> bool:
+def _missed(
+    part: Optional[Figure],
+    weight: Decimal,
+    total: Figure,
+    rest: Decimal,
+    basis: str,
+) -> bool:
     """A part material to the year end's sum that a quarter's sum, ``rest``,
-    lacks: nearer the year end's sum less the part than the whole."""
+    lacks: nearer the year end's sum less the part, as weighted in the sum,
+    than the whole."""
     amount = getattr(part, basis) if part is not None else None
     whole = getattr(total, basis)
     if amount is None or whole is None or Decimal(str(whole)) == 0:
         return False
-    amount, whole = Decimal(str(amount)), Decimal(str(whole))
+    amount, whole = weight * Decimal(str(amount)), Decimal(str(whole))
     return bool(
         abs(amount) >= MATERIAL_PART * abs(whole)
         and abs(rest - (whole - amount)) < abs(rest - whole)
@@ -936,13 +962,37 @@ def resolve_input(
                 shown[period] = figure
             if figure.original_value is not None and period not in first:
                 first[period] = figure
-    sum_parts = _parts(alternatives)
-    for basis, taken in (("value", shown), ("original_value", first)):
-        short = [
-            p for p in taken if _short_of_a_part(p, basis, taken, sum_parts, resolved)
+    # Only a balance is a level a quarter shares with its year ends: a
+    # flow's quarter is a fraction of its year, and a part it leaves out
+    # was none that quarter.
+    sum_parts = _parts(alternatives) if spec.kind == "balance" else []
+    short = {
+        basis: [
+            p
+            for p in taken
+            if _short_of_a_part(p, basis, taken, other, sum_parts, resolved)
         ]
-        for period in short:
-            del taken[period]
+        for basis, taken, other in (
+            ("value", shown, first),
+            ("original_value", first, shown),
+        )
+    }
+    # One figure carries both bases, so a quarter short on one basis alone
+    # loses that basis on the figure the other basis keeps too, or the
+    # basis left out comes back with it (:func:`_on_both_bases`).
+    for period in short["value"]:
+        del shown[period]
+        if period in first:
+            first[period] = replace(first[period], value=None)
+    for period in short["original_value"]:
+        del first[period]
+        if period in shown:
+            shown[period] = replace(
+                shown[period],
+                original_value=None,
+                original_source=None,
+                original_alternative=None,
+            )
     figures = {
         period: _on_both_bases(shown.get(period), first.get(period))
         for period in sorted(set(shown) | set(first))

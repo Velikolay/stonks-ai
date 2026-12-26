@@ -55,7 +55,7 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 5,long_term_debt,2,statement,Balance Sheet,tsla:ConvertibleSeniorNotesIssueToRelatedPartiesNonCurrent,,,,,,Convertible notes issued to related parties
 5,long_term_debt,2,statement,Balance Sheet,tsla:ConvertibleLongTermAndOtherDebtNotesPayable,,,,,,
 5,long_term_debt,2,statement,Balance Sheet,tsla:ConvertibleNotesAndOtherDebtPayableCurrent,,,,,,
-5,finance_lease_liabilities,1,none,,,,,2015,2025,,"Inside the long-term debt lines from fiscal 2015: LongTermDebtAndCapitalLeaseObligations to 2018, Tesla's own LongTermDebtAndFinanceLeases lines from 2019"
+5,finance_lease_liabilities,1,none,,,,,2015,,,"Inside the long-term debt lines from fiscal 2015: LongTermDebtAndCapitalLeaseObligations to 2018, Tesla's own LongTermDebtAndFinanceLeases lines from 2019"
 5,debt_net_issuance,1,statement,Cash Flow Statement,us-gaap:ProceedsFromIssuanceOfLongTermDebt,,,,,,Tesla's 10-Ks of 2015-2022 tag its debt issued and repaid as tsla:ProceedsFromConvertibleAndOtherDebt and tsla:RepaymentsOfConvertibleAndOtherDebt; the global concepts beside them
 5,debt_net_issuance,1,statement,Cash Flow Statement,us-gaap:ProceedsFromIssuanceOfDebt,,,,,,
 5,debt_net_issuance,1,statement,Cash Flow Statement,us-gaap:ProceedsFromIssuanceOfSeniorLongTermDebt,,,,,,

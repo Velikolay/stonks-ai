@@ -601,6 +601,125 @@ def test_a_quarter_short_of_a_material_part_of_a_sum_has_no_sum():
     }
 
 
+def test_a_part_subtracted_from_a_sum_is_missed_by_its_weight():
+    config = (
+        Config()
+        .add("debt_principal", 1, "statement", "us-gaap:DebtPrincipal", statement=BS)
+        .add("debt_discount", 1, "statement", "us-gaap:DebtDiscount", statement=BS)
+        .add("debt_principal_net", 1, "input", "debt_principal", required=True)
+        .add("debt_principal_net", 1, "input", "debt_discount", weight="-1")
+    )
+    years = [
+        _year(concept, year, value, statement=BS)
+        for year in (2020, 2021)
+        for concept, value in (
+            ("us-gaap:DebtPrincipal", "1000"),
+            ("us-gaap:DebtDiscount", "100"),
+        )
+    ]
+    lines = _lines(
+        *years,
+        # No discount: the principal alone is the year ends' net plus the
+        # discount, so the quarter has no net principal.
+        _line("us-gaap:DebtPrincipal", 2021, 1, "1000", statement=BS),
+        _line("us-gaap:DebtPrincipal", 2021, 2, "1000", statement=BS),
+        _line("us-gaap:DebtDiscount", 2021, 2, "98", statement=BS),
+    )
+    net = _resolve(config, lines)["debt_principal_net"]
+    assert _values(net) == {
+        (YEARLY, 2020, YEAR): Decimal(900),
+        (YEARLY, 2021, YEAR): Decimal(900),
+        (QUARTERLY, 2021, 2): Decimal(902),
+    }
+
+
+def _debt_and_leases() -> Config:
+    return (
+        Config()
+        .add(
+            "long_term_debt",
+            1,
+            "statement",
+            "us-gaap:LongTermDebtNoncurrent",
+            statement=BS,
+        )
+        .add(
+            "finance_lease_liabilities",
+            1,
+            "statement",
+            "us-gaap:FinanceLeaseLiability",
+            statement=BS,
+        )
+        .add("total_debt", 1, "input", "long_term_debt")
+        .add("total_debt", 1, "input", "finance_lease_liabilities")
+    )
+
+
+def test_a_quarter_short_on_one_basis_alone_loses_that_basis():
+    lines = _lines(
+        # The next 10-K restated the leases to a sliver: as shown the
+        # quarter lacks nothing material, as first printed it lacks a fifth.
+        _year("us-gaap:LongTermDebtNoncurrent", 2021, "800", statement=BS),
+        _year(
+            "us-gaap:FinanceLeaseLiability", 2021, "10", original="200", statement=BS
+        ),
+        _line("us-gaap:LongTermDebtNoncurrent", 2021, 1, "800", statement=BS),
+    )
+    quarter = _resolve(_debt_and_leases(), lines)["total_debt"][(QUARTERLY, 2021, 1)]
+    assert quarter.value == Decimal(800)
+    assert quarter.original_value is None
+    assert quarter.original_alternative is None
+
+
+def test_a_year_end_known_on_one_basis_is_read_on_the_other():
+    lines = _lines(
+        # The year before is known only as the next 10-K's comparative, with
+        # no leases: the leases came during the year, and the quarter before
+        # them lacks nothing, as first printed too.
+        _year(
+            "us-gaap:LongTermDebtNoncurrent",
+            2020,
+            "800",
+            statement=BS,
+            original=None,
+            reprint=True,
+        ),
+        _year("us-gaap:LongTermDebtNoncurrent", 2021, "800", statement=BS),
+        _year("us-gaap:FinanceLeaseLiability", 2021, "200", statement=BS),
+        _line("us-gaap:LongTermDebtNoncurrent", 2021, 1, "800", statement=BS),
+    )
+    quarter = _resolve(_debt_and_leases(), lines)["total_debt"][(QUARTERLY, 2021, 1)]
+    assert quarter.value == Decimal(800)
+    assert quarter.original_value == Decimal(800)
+
+
+def test_a_flow_quarter_without_a_part_keeps_its_sum():
+    config = (
+        Config()
+        .add("net_income", 1, "statement", "us-gaap:NetIncomeLoss", statement=IS)
+        .add(
+            "depreciation_amortization",
+            1,
+            "statement",
+            "us-gaap:DepreciationDepletionAndAmortization",
+            statement=CF,
+        )
+        .add("operating_cash_flow", 1, "input", "net_income")
+        .add("operating_cash_flow", 1, "input", "depreciation_amortization")
+    )
+    lines = _lines(
+        _year("us-gaap:NetIncomeLoss", 2020, "800"),
+        _year(
+            "us-gaap:DepreciationDepletionAndAmortization", 2020, "200", statement=CF
+        ),
+        # A quarter is a fraction of its year, so a part it lacks is none
+        # that quarter, not one it folded away.
+        _line("us-gaap:NetIncomeLoss", 2021, 1, "200"),
+    )
+    flow = _resolve(config, lines)["operating_cash_flow"]
+    assert flow[(QUARTERLY, 2021, 1)].value == Decimal(200)
+
+
 def test_an_alternative_that_must_agree_is_taken_where_it_does_and_quarters_follow():
     config = (
         Config()
