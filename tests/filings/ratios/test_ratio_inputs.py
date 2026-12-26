@@ -47,6 +47,7 @@ def _line(
     label: Optional[str] = None,
     filing: Optional[int] = None,
     calculated: bool = False,
+    reprint: bool = False,
 ) -> dict[str, Any]:
     filing_id = filing if filing is not None else _filing_id(year, quarter)
     return {
@@ -62,7 +63,7 @@ def _line(
             else (None if original is None else Decimal(original))
         ),
         "calculated": calculated,
-        "reprint": False,
+        "reprint": reprint,
         "filing_id": filing_id,
         "original_filing_id": filing_id,
         "period_end": _end(year, quarter),
@@ -213,6 +214,9 @@ def _resolve(
             TABLES["yearly_kpis"].empty(),
             _filings(years),
             documents if documents is not None else TABLES["source_documents"].empty(),
+            inputs.next_quarter_ends(
+                [(y, q, _end(y, q)) for y in years for q in (1, 2, 3, 4)]
+            ),
         ),
     )
 
@@ -481,6 +485,184 @@ def test_each_figure_keeps_both_bases_and_quotes_the_restatement():
     assert first.source_quote.startswith("us-gaap:NetIncomeLoss | 10-Q Q1 2020 | 100")
     assert "restated as 110" in first.source_quote
     assert found[(QUARTERLY, 2020, 2)].original_value is None
+
+
+def _reprint(concept: str, year: int, quarter: int, value: str, **kw: Any) -> dict:
+    """A period the statements know only from the next year's 10-Q, which
+    published.py gives as first printed with the ``reprint`` flag."""
+    return _line(
+        concept,
+        year,
+        quarter,
+        value,
+        reprint=True,
+        filing=_filing_id(year + 1, quarter),
+        **kw,
+    )
+
+
+def test_a_reprint_takes_its_first_print_from_the_kpi_the_period_printed():
+    # Apple's first quarter of fiscal 2009: 11,880 million as its fiscal
+    # 2010 10-Q reprinted it, restated; 10,167 as its release printed it.
+    config = (
+        Config()
+        .add("revenue", 1, "line", "revenue")
+        .add("revenue", 2, "kpi", "revenue")
+    )
+    lines = _lines(
+        _reprint("us-gaap:SalesRevenueNet", 2020, 1, "11880", line="revenue"),
+        _reprint("us-gaap:SalesRevenueNet", 2020, 2, "9084", line="revenue"),
+    )
+    kpis = _kpis(("revenue", 2020, 1, "10167", 7, "https://ir.example/q1"))
+    documents = _documents((7, date(2020, 4, 22), "https://ir.example/q1", "release"))
+    found = _resolve(config, lines, kpis=kpis, documents=documents)["revenue"]
+
+    first = found[(QUARTERLY, 2020, 1)]
+    assert (first.value, first.original_value) == (Decimal(11880), Decimal(10167))
+    assert (first.source, first.alternative, first.concept) == (
+        "statement",
+        1,
+        "us-gaap:SalesRevenueNet",
+    )
+    assert (first.original_source, first.original_alternative) == ("kpi", 2)
+    assert first.filing_id == _filing_id(2021, 1)
+    assert first.original_filing_id is None
+    assert (first.source_url, first.printed_on) == (
+        "https://ir.example/q1",
+        date(2020, 4, 22),
+    )
+    assert first.source_quote == (
+        "revenue | Q1 2020 | 10167; as the statements show it: "
+        "us-gaap:SalesRevenueNet | Q1 2020, as reprinted in the 10-Q filed "
+        "2021-04-30 | 11,880"
+    )
+
+    # No document printed the second quarter: it has no first print.
+    second = found[(QUARTERLY, 2020, 2)]
+    assert (second.value, second.original_value) == (Decimal(9084), None)
+    assert (second.original_source, second.original_alternative) == (None, None)
+    assert second.original_filing_id is None
+    assert second.printed_on == date(2021, 7, 30)
+
+
+def test_a_figure_printed_as_first_printed_keeps_both_bases_on_one_alternative():
+    config = (
+        Config()
+        .add("revenue", 1, "line", "revenue")
+        .add("revenue", 2, "kpi", "revenue")
+    )
+    lines = _lines(
+        _line("us-gaap:Revenues", 2020, 1, "110", original="100", line="revenue")
+    )
+    kpis = _kpis(("revenue", 2020, 1, "99", 7, "https://ir.example/q1"))
+    figure = _resolve(config, lines, kpis=kpis)["revenue"][(QUARTERLY, 2020, 1)]
+    assert (figure.value, figure.original_value) == (Decimal(110), Decimal(100))
+    assert (figure.alternative, figure.original_alternative) == (1, 1)
+    assert figure.original_source == "statement"
+
+
+def test_a_kpi_printed_after_the_next_quarter_ended_has_no_first_print():
+    # Costco's fourth quarter of fiscal 2009 is read from its fiscal 2010
+    # release, a comparative printed a year later: as first printed it is
+    # not known, on the statements' basis it is.
+    config = (
+        Config()
+        .add("revenue", 1, "line", "revenue")
+        .add("revenue", 2, "kpi", "revenue")
+    )
+    lines = _lines(
+        _reprint("us-gaap:Revenues", 2020, 4, "22378", line="revenue"),
+    )
+    kpis = _kpis(
+        ("revenue", 2020, 4, "22378", 7, "https://ir.example/q4-2021"),
+        ("revenue", 2021, 1, "16000", 8, "https://ir.example/q1-2021"),
+    )
+    documents = _documents(
+        (7, date(2021, 4, 1), "https://ir.example/q4-2021", "release"),
+        (8, date(2021, 6, 30), "https://ir.example/q1-2021", "release"),
+    )
+    found = _resolve(config, lines, kpis=kpis, documents=documents)["revenue"]
+    fourth = found[(QUARTERLY, 2020, 4)]
+    assert (fourth.value, fourth.original_value) == (Decimal(22378), None)
+    assert fourth.source == "statement"
+    # Published on the last day of the quarter after it: the period's own.
+    first = found[(QUARTERLY, 2021, 1)]
+    assert (first.value, first.original_value) == (Decimal(16000), Decimal(16000))
+
+
+def test_a_document_that_names_its_period_is_its_own_whenever_it_came_out():
+    # TSMC's 20-F reports on the year and is filed in April, after the next
+    # first quarter ended; a document of the next quarter printing this one
+    # as a comparative is no first print, however soon it came out.
+    config = Config().add("capital_expenditures", 1, "kpi", "capital_expenditures")
+    kpis = _kpis(
+        ("capital_expenditures", 2020, 4, "30", 7, "https://sec.example/20-f"),
+        ("capital_expenditures", 2021, 1, "12", 8, "https://ir.example/q2-deck"),
+    )
+    documents = _documents(
+        (7, date(2021, 4, 20), "https://sec.example/20-f", "mdna"),
+        (8, date(2021, 5, 1), "https://ir.example/q2-deck", "deck"),
+    ).with_columns(
+        pl.Series("fiscal_year", [2020, 2021], dtype=pl.Int32),
+        pl.Series("fiscal_quarter", [4, 2], dtype=pl.Int32),
+    )
+    found = _resolve(config, _lines(), kpis=kpis, documents=documents)[
+        "capital_expenditures"
+    ]
+    assert found[(QUARTERLY, 2020, 4)].original_value == Decimal(30)
+    assert found[(QUARTERLY, 2021, 1)].original_value is None
+
+
+def test_a_kpi_reprint_has_no_first_print():
+    config = Config().add("eps_diluted", 1, "kpi", "eps_diluted")
+    kpis = _kpis(("eps_diluted", 2020, 1, "0.96", None, "https://sec.example/20211"))
+    kpis = kpis.with_columns(pl.lit("reprint").alias("source"))
+    figure = _resolve(config, _lines(), kpis=kpis)["eps_diluted"][(QUARTERLY, 2020, 1)]
+    assert (figure.value, figure.original_value) == (Decimal("0.96"), None)
+
+
+def test_a_sum_with_a_reprinted_part_has_no_first_print():
+    # The current portion was first printed as the next year's comparative:
+    # as first printed the sum is not known, and the condition that a
+    # balance sheet prints no debt line does not make it zero.
+    config = (
+        Config()
+        .add(
+            "total_debt", 1, "statement", "us-gaap:LongTermDebtNoncurrent", statement=BS
+        )
+        .add("total_debt", 1, "statement", "us-gaap:LongTermDebtCurrent", statement=BS)
+        .add("total_debt", 2, "input", "total_assets", weight="0", required=True)
+        .add("total_assets", 1, "statement", "us-gaap:Assets", statement=BS)
+    )
+    lines = _lines(
+        _line("us-gaap:LongTermDebtNoncurrent", 2020, 1, "900", statement=BS),
+        _reprint("us-gaap:LongTermDebtCurrent", 2020, 1, "100", statement=BS),
+        _line("us-gaap:Assets", 2020, 1, "5000", statement=BS),
+    )
+    figure = _resolve(config, lines)["total_debt"][(QUARTERLY, 2020, 1)]
+    assert (figure.value, figure.original_value) == (Decimal(1000), None)
+    assert (figure.alternative, figure.original_alternative) == (1, None)
+
+
+def test_a_first_print_in_another_currency_is_not_taken():
+    config = (
+        Config()
+        .add("revenue", 1, "line", "revenue")
+        .add("revenue", 2, "kpi", "revenue")
+    )
+    lines = _lines(
+        # The company reports in dollars, so its KPIs are in dollars.
+        _reprint("us-gaap:Revenues", 2020, 1, "500", line="revenue", unit="eur"),
+        _line("us-gaap:Revenues", 2020, 2, "510", line="revenue", unit="usd"),
+        _line("us-gaap:Revenues", 2020, 3, "520", line="revenue", unit="usd"),
+    )
+    kpis = _kpis(("revenue", 2020, 1, "480", 7, "https://ir.example/q1"))
+    figure = _resolve(config, lines, kpis=kpis)["revenue"][(QUARTERLY, 2020, 1)]
+    assert (figure.value, figure.currency, figure.original_value) == (
+        Decimal(500),
+        "EUR",
+        None,
+    )
 
 
 def test_a_sum_is_on_each_basis_alone():

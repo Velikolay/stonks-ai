@@ -95,6 +95,8 @@ def upgrade() -> None:
         sa.Column("period_end", sa.Date(), nullable=True),
         # As the statement tables show it (restated where a year moved),
         # and as first printed; either may be missing where the other is not.
+        # A reprint (a period known only from a later filing's comparative)
+        # has no first print.
         sa.Column("value", sa.Numeric(), nullable=True),
         sa.Column("original_value", sa.Numeric(), nullable=True),
         # ISO code of an amount, null for a count.
@@ -102,6 +104,12 @@ def upgrade() -> None:
         # 'statement', 'kpi', or 'calculated' (a sum of rows, a TTM).
         sa.Column("source", sa.String(), nullable=False),
         sa.Column("alternative", sa.Integer(), nullable=True),
+        # Where original_value comes from: each basis takes the first
+        # alternative that applies to it, so a reprinted value's first print
+        # can come from a later alternative (a KPI the period's own
+        # documents printed). Null where there is no first print.
+        sa.Column("original_source", sa.String(), nullable=True),
+        sa.Column("original_alternative", sa.Integer(), nullable=True),
         sa.Column("concept", sa.String(), nullable=True),
         sa.Column("filing_id", sa.Integer(), nullable=True),
         sa.Column("original_filing_id", sa.Integer(), nullable=True),

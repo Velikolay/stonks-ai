@@ -18,6 +18,7 @@ from filings.market.prices.periods import YEAR, fiscal_periods, releases
 
 from .inputs import (
     frame,
+    next_quarter_ends,
     own_filing_days,
     readers,
     release_days,
@@ -31,6 +32,12 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
     fiscal year, on both bases, with the day its period was published."""
     filings = data.table("filings")
     documents = data.table("source_documents")
+    calendar = calendar_of(filings)
+    quarters = [
+        p
+        for p in (fiscal_periods(calendar) if calendar is not None else [])
+        if p.fiscal_quarter != YEAR
+    ]
     resolved = resolve(
         sources_of(data.table("ratio_input_sources"), data.company_id),
         readers(
@@ -39,14 +46,11 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
             data.table("yearly_kpis"),
             filings,
             documents,
+            next_quarter_ends(
+                [(p.fiscal_year, p.fiscal_quarter, p.end) for p in quarters]
+            ),
         ),
     )
-    calendar = calendar_of(filings)
-    quarters = [
-        p
-        for p in (fiscal_periods(calendar) if calendar is not None else [])
-        if p.fiscal_quarter != YEAR
-    ]
     released = {
         key: day
         for key, (day, _) in releases(quarters, release_days(documents)).items()

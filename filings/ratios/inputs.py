@@ -28,15 +28,23 @@ A company's rows for an input replace the global rows for it. A row's
 Each figure is on two bases: ``value`` as the statement tables show it
 (restated in a year that moved onto the next year's filings) and
 ``original_value`` as first printed. A KPI is a first print, the same on
-both. A trailing twelve months is the sum of four consecutive fiscal
-quarters on each basis, for amounts (:attr:`Input.has_ttm`).
+both. A reprint, a figure known only from a later filing's comparative (a
+period before the company's first XBRL filing, or a statement figure the
+KPI tables took where no document printed the slot), is no first print:
+it has a ``value`` and no ``original_value``. Each basis takes the first
+alternative that applies to it on that basis, so a period the statements
+know only as a reprint takes its first print from a KPI the period's own
+documents printed, where the input reads one (``original_source``,
+``original_alternative``). A trailing twelve months is the sum of four
+consecutive fiscal quarters on each basis, for amounts
+(:attr:`Input.has_ttm`).
 """
 
 from __future__ import annotations
 
 import re
 from collections import Counter
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import date
 from decimal import Decimal
 from typing import Mapping, Optional, Sequence
@@ -103,6 +111,11 @@ class Figure:
     source_quote: str
     printed_on: Optional[date]
     alternative: Optional[int] = None
+    #: Where ``original_value`` comes from: its source and alternative,
+    #: another than ``value``'s where the value is a reprint. None where the
+    #: figure has no first print.
+    original_source: Optional[str] = None
+    original_alternative: Optional[int] = None
 
     @property
     def shown(self) -> Optional[Decimal]:
@@ -223,6 +236,13 @@ class Readers:
     document_dates: Mapping[int, date]
     document_by_url: Mapping[str, date]
     currency: Optional[str]
+    #: The end of the fiscal quarter after each quarter: a document
+    #: published later is not the period's own (:func:`next_quarter_ends`).
+    next_quarter_ends: Mapping[tuple[int, int], date] = field(default_factory=dict)
+    #: The fiscal year and quarter a document reports on, where it names
+    #: one (a periodic report's sections, most IR documents), by id and URL.
+    document_periods: Mapping[int, tuple[int, int]] = field(default_factory=dict)
+    document_period_by_url: Mapping[str, tuple[int, int]] = field(default_factory=dict)
 
     def filing(self, filing_id: Optional[int]) -> Optional[dict]:
         if filing_id is None:
@@ -237,6 +257,7 @@ def readers(
     yearly_kpis: pl.DataFrame,
     filings: pl.DataFrame,
     documents: pl.DataFrame,
+    next_ends: Optional[Mapping[tuple[int, int], date]] = None,
 ) -> Readers:
     filing_rows = {
         r["id"]: r
@@ -259,6 +280,20 @@ def readers(
         .iter_rows(named=True)
     ):
         document_by_url.setdefault(r["url"], r["published_date"])
+    document_periods: dict[int, tuple[int, int]] = {}
+    document_period_by_url: dict[str, tuple[int, int]] = {}
+    for r in (
+        documents.filter(
+            pl.col("fiscal_year").is_not_null() & pl.col("fiscal_quarter").is_not_null()
+        )
+        .select("id", "url", "published_date", "fiscal_year", "fiscal_quarter")
+        .sort("published_date", "url", "id")
+        .iter_rows(named=True)
+    ):
+        document_periods[r["id"]] = (r["fiscal_year"], r["fiscal_quarter"])
+        document_period_by_url.setdefault(
+            r["url"], (r["fiscal_year"], r["fiscal_quarter"])
+        )
     return Readers(
         lines=lines,
         quarterly_kpis=quarterly_kpis,
@@ -268,7 +303,24 @@ def readers(
         document_dates=document_dates,
         document_by_url=document_by_url,
         currency=reporting_currency(lines),
+        next_quarter_ends=dict(next_ends or {}),
+        document_periods=document_periods,
+        document_period_by_url=document_period_by_url,
     )
+
+
+def next_quarter_ends(
+    quarters: Sequence[tuple[int, int, date]],
+) -> dict[tuple[int, int], date]:
+    """For each fiscal quarter (year, quarter, end), the end of the quarter
+    after it, where the calendar names that one."""
+    ends = {(year, quarter): end for year, quarter, end in quarters}
+    out: dict[tuple[int, int], date] = {}
+    for year, quarter in ends:
+        following = (year, quarter + 1) if quarter < 4 else (year + 1, 1)
+        if following in ends:
+            out[(year, quarter)] = ends[following]
+    return out
 
 
 def _statement_figures(
@@ -305,30 +357,42 @@ def _statement_figures(
         currency = None
         if spec.unit in ("currency", "per_share"):
             currency = currency_of(r["unit"]) or readers.currency
-        first = readers.filing(r["original_filing_id"])
+        # A reprint is no first print: the period's own filing never
+        # printed it, so it has no figure as first printed.
+        reprint = bool(r["reprint"])
+        original = None if reprint else r["original_value"]
+        original_filing_id = None if reprint else r["original_filing_id"]
+        first = readers.filing(original_filing_id)
         shown = readers.filing(r["filing_id"])
         cited = first or shown
         out[period] = Figure(
             period=period,
             period_end=r["period_end"],
             value=r["value"],
-            original_value=r["original_value"],
+            original_value=original,
             currency=currency,
             source="statement",
             concept=r["concept"],
             filing_id=r["filing_id"],
-            original_filing_id=r["original_filing_id"],
+            original_filing_id=original_filing_id,
             source_url=cited["public_url"] if cited else None,
-            source_quote=_cite(r, first, shown, spec),
+            source_quote=_cite(r, original, first, shown, spec),
             printed_on=cited["filing_date"] if cited else None,
         )
     return out
 
 
-def _cite(row: dict, first: Optional[dict], shown: Optional[dict], spec: Input) -> str:
+def _cite(
+    row: dict,
+    original: Optional[Decimal],
+    first: Optional[dict],
+    shown: Optional[dict],
+    spec: Input,
+) -> str:
     """A statement figure as the KPI tables quote one: its concept, the
-    filing and period it was first printed in, and its amount; with the
-    restated figure and its filing where the two bases differ."""
+    filing and period it was first printed in, or the later filing it was
+    reprinted in, and its amount; with the restated figure and its filing
+    where the two bases differ."""
     year, quarter = row["fiscal_year"], row["fiscal_quarter"]
     if row["period_months"] == 12:
         period = f"FY {year}"
@@ -338,12 +402,13 @@ def _cite(row: dict, first: Optional[dict], shown: Optional[dict], spec: Input) 
         period = f"FY {year} less nine months (Q4)"
     else:
         period = f"Q{quarter} {year}, as restated"
-    form = first["form_type"] if first else "filing"
-    if row["reprint"] and first is not None:
-        where = f"{period}, as reprinted in the {form} filed {first['filing_date']}"
+    cited = first or shown
+    form = cited["form_type"] if cited else "filing"
+    if row["reprint"] and cited is not None:
+        where = f"{period}, as reprinted in the {form} filed {cited['filing_date']}"
     else:
         where = f"{form} {period}"
-    original, value = row["original_value"], row["value"]
+    value = row["value"]
     amount = _amount(original if original is not None else value, spec.unit)
     quote = f"{row['concept']} | {where} | {amount}"
     if original is not None and value is not None and value != original:
@@ -358,7 +423,19 @@ def _cite(row: dict, first: Optional[dict], shown: Optional[dict], spec: Input) 
 
 def _kpi_figures(key: str, readers: Readers, spec: Input) -> dict[Period, Figure]:
     """The company's undimensioned series of KPI ``key``, its quarters and
-    years. A KPI is its first print, so both bases are its value."""
+    years. A KPI is its first print, so both bases are its value, except a
+    reprint, which has no first print: source ``reprint`` (a statement
+    figure printed only as a later filing's comparative, a tagged fact of a
+    period its filing did not report on), and a print in a later document
+    than the period's own. A document that names the fiscal period it
+    reports on (a periodic report's sections, most IR documents) is the
+    period's own where it reports on that period, a year's being its fourth
+    quarter's, whenever it came out: TSMC's 20-F, filed in April. One that
+    names none (an EDGAR 8-K or 6-K) is the period's own where the fiscal
+    quarter after the period had not ended when it came out, the KPI
+    tables' own test: Costco's fourth quarter of fiscal 2009 is read from
+    its fiscal 2010 release, which printed it as a comparative a year
+    later."""
     out: dict[Period, Figure] = {}
     currency = readers.currency if spec.unit in ("currency", "per_share") else None
     for frame, granularity in (
@@ -383,11 +460,25 @@ def _kpi_figures(key: str, readers: Readers, spec: Input) -> dict[Period, Figure
                 filing = readers.filing_by_url.get(url)
                 if printed is None and filing is not None:
                     printed = filing["filing_date"]
+            own = (r["fiscal_year"], 4 if quarter == YEAR else quarter)
+            reports_on = readers.document_periods.get(r["document_id"])
+            if reports_on is None and url:
+                reports_on = readers.document_period_by_url.get(url)
+            if reports_on is not None:
+                later = reports_on != own
+            else:
+                following = readers.next_quarter_ends.get(own)
+                later = (
+                    printed is not None
+                    and following is not None
+                    and printed > following
+                )
+            first_print = r["source"] != "reprint" and not later
             out[period] = Figure(
                 period=period,
                 period_end=r["period_end"],
                 value=r["value"],
-                original_value=r["value"],
+                original_value=r["value"] if first_print else None,
                 currency=currency,
                 source="kpi",
                 concept=None,
@@ -434,13 +525,16 @@ def _read(
 
 def _sum(parts: Sequence[tuple[Source, Figure]], basis: str) -> Optional[Decimal]:
     """Σ weight × figure on one basis; None where no part has a figure on
-    it, or a required part has none."""
+    it, a required part has none, or a part has a figure on the other basis
+    only: a part printed and not first printed (a reprint) is not known as
+    first printed, so it does not count as zero there."""
+    other = "value" if basis == "original_value" else "original_value"
     total = Decimal(0)
     seen = False
     for row, figure in parts:
         amount = getattr(figure, basis)
         if amount is None:
-            if row.required:
+            if row.required or getattr(figure, other) is not None:
                 return None
             continue
         seen = True
@@ -469,11 +563,20 @@ def _combined(
     """An alternative's figure for one period from the figures of its rows."""
     value = _sum(parts, "value")
     original = _sum(parts, "original_value")
+    first = alternative if original is not None else None
     counted = [(row, f) for row, f in parts if row.weight != 0]
     if len(counted) == 1 and counted[0][0].weight == 1:
         # One row read as it is: the figure is that print.
+        read = counted[0][1]
         return replace(
-            counted[0][1], value=value, original_value=original, alternative=alternative
+            read,
+            value=value,
+            original_value=original,
+            alternative=alternative,
+            original_source=(
+                (read.original_source or read.source) if original is not None else None
+            ),
+            original_alternative=first,
         )
     currencies = {f.currency for _, f in parts if f.currency}
     ends = sorted({f.period_end for _, f in parts if f.period_end is not None})
@@ -503,6 +606,40 @@ def _combined(
         source_quote=quote,
         printed_on=max(printed) if printed else None,
         alternative=alternative,
+        original_source="calculated" if original is not None else None,
+        original_alternative=first,
+    )
+
+
+def _on_both_bases(shown: Optional[Figure], first: Optional[Figure]) -> Figure:
+    """A period's figure from the alternative that gives its value and the
+    one that gives its first print, where the two differ: the statements
+    know Apple's first quarter of fiscal 2009 only as its fiscal 2010 10-Q
+    reprinted it (11,880 million, restated), and its first print is the
+    10,167 million its release printed, a KPI. The row names the value's
+    source, concept and filing, and the first print's source, document and
+    date; its quote both. A first print in another currency than the value
+    is not taken."""
+    if shown is None:
+        # No alternative gives a value, so the first print's has none.
+        assert first is not None
+        return first
+    if first is None or first is shown:
+        return shown
+    if first.currency and shown.currency and first.currency != shown.currency:
+        return shown
+    return replace(
+        shown,
+        period_end=shown.period_end or first.period_end,
+        original_value=first.original_value,
+        original_filing_id=first.original_filing_id,
+        original_source=first.original_source,
+        original_alternative=first.original_alternative,
+        source_url=first.source_url,
+        source_quote=(
+            f"{first.source_quote}; as the statements show it: {shown.source_quote}"
+        ),
+        printed_on=first.printed_on,
     )
 
 
@@ -512,28 +649,42 @@ def resolve_input(
     readers: Readers,
     resolved: Mapping[str, Mapping[Period, Figure]],
 ) -> dict[Period, Figure]:
-    """One input's figures for every period some alternative applies to:
-    each period from the first that does."""
+    """One input's figures for every period some alternative applies to,
+    each basis from the first alternative that applies to it on that basis
+    (:func:`_on_both_bases`)."""
     alternatives: dict[int, list[Source]] = {}
     for row in rows:
         alternatives.setdefault(row.alternative, []).append(row)
-    out: dict[Period, Figure] = {}
+    shown: dict[Period, Figure] = {}
+    first: dict[Period, Figure] = {}
     for alternative in sorted(alternatives):
         members = alternatives[alternative]
         read = [(row, _read(row, readers, spec, resolved)) for row in members]
         notes = list(dict.fromkeys(r.note for r in members if r.note))
-        periods = sorted({p for _, found in read for p in found} - set(out))
+        periods = sorted(
+            {p for _, found in read for p in found} - (set(shown) & set(first))
+        )
         for period in periods:
             if any(row.required and period not in found for row, found in read):
                 continue
             parts = [(row, found[period]) for row, found in read if period in found]
             if len({f.currency for _, f in parts if f.currency}) > 1:
                 continue
-            figure = _combined(period, parts, alternative, notes)
-            if figure.value is None and figure.original_value is None:
+            if all(row.weight == 0 for row, _ in parts) and (
+                period in shown or period in first
+            ):
+                # A condition says the company prints no such line; an
+                # earlier alternative read one on the other basis.
                 continue
-            out[period] = figure
-    return out
+            figure = _combined(period, parts, alternative, notes)
+            if figure.value is not None and period not in shown:
+                shown[period] = figure
+            if figure.original_value is not None and period not in first:
+                first[period] = figure
+    return {
+        period: _on_both_bases(shown.get(period), first.get(period))
+        for period in sorted(set(shown) | set(first))
+    }
 
 
 def _next_quarter(year: int, quarter: int) -> tuple[int, int]:
@@ -594,6 +745,9 @@ def trailing_twelve_months(
             source_quote=quote,
             printed_on=max(printed) if printed else None,
             alternative=None,
+            original_source=(
+                "calculated" if sums["original_value"] is not None else None
+            ),
         )
     return out
 
@@ -702,6 +856,8 @@ def frame(
                     "currency": f.currency,
                     "source": f.source,
                     "alternative": f.alternative,
+                    "original_source": f.original_source,
+                    "original_alternative": f.original_alternative,
                     "concept": f.concept,
                     "filing_id": f.filing_id,
                     "original_filing_id": f.original_filing_id,

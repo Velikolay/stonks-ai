@@ -181,9 +181,12 @@ GROUP BY k.company_id
 ORDER BY k.company_id;
 
 \echo '--- Coverage of each input, by company ---'
--- Every company and input: its quarters and years, the first and last, and
--- the alternatives its figures came from. The table docs/ratios.md section
--- 4 gives is this one, counted from 2010.
+-- Every company and input: its quarters and years, the first and last, the
+-- alternatives its figures came from, and the periods with no figure as
+-- first printed (a reprint: known only from a later filing's comparative
+-- or a later document, and no KPI the period's own documents printed), of
+-- which first_from_another the first print a later alternative gave. The
+-- table docs/ratios.md section 4 gives is this one, counted from 2010.
 SELECT company_id,
        input,
        count(*) FILTER (WHERE granularity = 'quarterly') AS quarters,
@@ -191,7 +194,12 @@ SELECT company_id,
        min(fiscal_year) AS first_year,
        max(fiscal_year) AS last_year,
        string_agg(DISTINCT source, ', ') AS sources,
-       string_agg(DISTINCT alternative::text, ', ') AS alternatives
+       string_agg(DISTINCT alternative::text, ', ') AS alternatives,
+       count(*) FILTER (WHERE original_value IS NULL) AS no_first_print,
+       count(*) FILTER (
+           WHERE original_alternative IS DISTINCT FROM alternative
+             AND original_value IS NOT NULL
+       ) AS first_from_another
 FROM derived.ratio_inputs
 WHERE granularity IN ('quarterly', 'yearly')
 GROUP BY company_id, input

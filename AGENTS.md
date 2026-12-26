@@ -3635,6 +3635,18 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   consecutive quarters on each basis, for currency flows only until
   per-share figures are put on one share count. `published_on` is the
   period's earnings release, else its own filing's date.
+- A reprint is no first print: a statement figure first printed as a
+  later filing's comparative (`reprint` in `statement_lines`), a KPI
+  taken from one (source `reprint`), and a KPI printed in a later
+  document than the period's own have no `original_value`. A document
+  that names its fiscal period is the period's own where it reports on
+  it, whenever it came out (TSMC's 20-F); one that names none, where the
+  next fiscal quarter had not ended when it came out. Each basis takes
+  the first alternative that applies to it, so a reprinted period takes
+  its first print from a KPI where one is the period's own (Apple's first
+  quarter of fiscal 2009: 11,880 million shown, 10,167 as first printed),
+  and `original_source` and `original_alternative` say where it came
+  from. A sum with a part printed only as a reprint has no first print.
 - After editing the file: `make overrides-load COMPANY_IDS=<ids>`, then
   `make refresh COMPANY_IDS=<ids> STAGES=ratios`, then `21` and `18`.
 - Statement or KPI figures that are wrong are fixed there, not here: `21`
