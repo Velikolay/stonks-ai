@@ -1,6 +1,6 @@
 # Ratios and derived metrics: design and implementation plan
 
-Status (2026-12-26): phase 1 is built: the inputs (section 4, measured there), the `ratios` group and its record, diagnostic `21`. Phases 2 to 8 are a plan. It builds on the statements and KPI pipelines and on the market prices of [market-data.md](market-data.md), whose phases 1 to 5 are merged. The owner took every default of section 13 (2026-12-26), then changed decision 5 the same day: finance leases always count as debt. Phase 3, debt, was added after measuring `total_debt` against the notes. Section 12 lists the build order.
+Status (2026-12-26): phase 1 is built: the inputs (section 4, measured there), the `ratios` group and its record, diagnostic `21`. Phases 2 to 8 are a plan. It builds on the statements and KPI pipelines and on the market prices of [market-data.md](market-data.md), whose phases 1 to 5 are merged. The owner took every default of section 13 (2026-12-26), then changed two the same day: finance leases always count as debt (decision 5), and daily ratios use the figures as known each day (decision 2). Phase 3, debt, was added after measuring `total_debt` against the notes. Section 12 lists the build order.
 
 ## 1. Context
 
@@ -23,7 +23,7 @@ The database holds fundamentals per company (statements, segments, KPIs) and dai
 | Sampling | The `/prices` rules unchanged ([sampling.py](../filings/market/prices/sampling.py)): range presets, `interval=auto` under `max_points`, a bucket's value is that of its last trading day. |
 | Inputs | Read from what the pipelines publish, never from their tables: the statements' frames, the KPI tables, `stock_splits`, `price_adjustments`, `period_prices`. Which concept is which input is config: `ratio-input-sources.csv`, global with company rows. |
 | Formulas | Code, one registry ([catalog.py](../filings/ratios/catalog.py), which holds the inputs now and the ratios from phase 2). A formula is logic, and the API serves the registry so the UI holds no list. |
-| Point in time | A daily ratio uses the figures as first printed, from the first trading day after they were published. No day's P/E knows a quarter that had not been reported. |
+| Point in time | A daily ratio uses the figures as known that day: a trailing twelve months is the last fiscal year plus this year to date less last year's year to date as the latest filing reprints it, from the first trading day after the period was published. A restatement counts from the day it is filed, and no day's P/E knows a quarter that had not been reported (section 8). `basis=restated` reads every period as the statement tables show it instead, restatements read back, as most providers' charts do. |
 | Refresh | A `Pipeline` record after `PRICES`. Every refresh that runs a group it reads from runs it too, so `make ingest`, `make refresh`, `STAGES=kpi` and `make prices-ingest` all leave ratios current. |
 
 ```mermaid
@@ -46,7 +46,7 @@ flowchart TD
 
 ## 3. The ratios
 
-Formulas use the input keys of section 4. "avg" is the mean of the balance at the start and at the end of the span; a ratio that needs it has no value where either is missing. TTM flows are the sum of four consecutive fiscal quarters, all four present. A ratio with a zero or negative denominator has no value (a P/E on a loss is null, not negative), except where the table says otherwise.
+Formulas use the input keys of section 4. "avg" is the mean of the balance at the start and at the end of the span; a ratio that needs it has no value where either is missing. In period ratios TTM flows are the sum of four consecutive fiscal quarters, all four present; the daily ratios' trailing twelve months are taken as known (section 8). A ratio with a zero or negative denominator has no value (a P/E on a loss is null, not negative), except where the table says otherwise.
 
 ### Period ratios
 
@@ -85,7 +85,7 @@ Formulas use the input keys of section 4. "avg" is the mean of the balance at th
 
 ### Market ratios (daily)
 
-`P` is the close on today's share count (as traded times `split_factor`), and every per-share base is on today's count too, so no ratio moves at a split.
+`P` is the close on today's share count (as traded times `split_factor`), and every per-share base is on today's count too, so no ratio moves at a split. The bases a day divides by are those known that day (section 8).
 
 | Ratio | Formula |
 | --- | --- |
@@ -170,7 +170,9 @@ Each row of `derived.ratio_inputs` quotes where its figure is from, as the KPI t
 
 **What the statements publish for this.** A ratios stage may not read `quarterly_financials`. [published.py](../filings/refresh/published.py) has one more frame, `statement_lines`: every undimensioned line of the five statements per quarter and year, with fixed columns: `line`, `statement`, `concept`, `label`, `unit`, `value` (as the tables show it), `original_value` (as first printed), `calculated`, `reprint`, `filing_id`, `original_filing_id`, `period_end`, the fiscal keys and `period_months`. The lines of `standard_lines` are also given by their key in `line`, read as that frame reads them (net income the parent's, operating cash flow the continuing operations'), so `source=line` reads the same figure the KPI tables bind to. A balance sheet line is the balance at the period end. What a column of the statement tables means stays in that module; which concept is which input is the ratios' config.
 
-**Two bases.** Each input row carries `value` (as the statement tables show it, restated in a year that moved, else the figure filed) and `original_value` (as first printed; a KPI is a first print, the same on both). A sum and a trailing twelve months are taken on each basis alone, and are absent on a basis a part lacks. `period_ratios` is computed on both, like `/financials` serves both. `valuation_bases` uses the figures as first printed only.
+Phase 5 adds a second frame, `year_to_date_lines`: per filing, for the flows a trailing twelve months reads, its year-to-date figure with its months and period end (a first quarter's is the quarter, a 10-K's the year) and the prior-year comparative the same filing prints beside it, with its period end, dated by the filing. `financial_facts_normalized` holds both already, the `value` and `comparative_value` of each year-to-date fact: S&P Global's third-quarter 2013 10-Q prints 3,625 million of revenue for the nine months beside 3,224 for 2012's, both without McGraw-Hill Education.
+
+**Two bases.** Each input row carries `value` (as the statement tables show it, restated in a year that moved, else the figure filed) and `original_value` (as first printed; a KPI is a first print, the same on both). A sum and a trailing twelve months are taken on each basis alone, and are absent on a basis a part lacks. `period_ratios` is computed on both, like `/financials` serves both. `valuation_bases` uses neither alone: its trailing twelve months are taken as known each day from the filings' years to date (section 8), with every period as shown as a second basis.
 
 **Trailing twelve months** are the sum of four consecutive fiscal quarters in one currency, for currency flows only until phase 4 puts per-share figures and share counts on one share count (section 5).
 
@@ -182,7 +184,7 @@ Each row of `derived.ratio_inputs` quotes where its figure is from, as the KPI t
 
 Three rules make every per-share ratio continuous across splits.
 
-1. **A per-share input is put on today's share count.** The statements and KPIs keep per-share figures as first printed. A figure printed in a document dated `D` is multiplied by `old/new` of every applied split in `stock_splits` whose first print on the new count (`by_date`) is after `D`. Apple's fiscal 2013 diluted EPS of 39.75 becomes 39.75 / 7 / 4 = 1.42. A share count is multiplied by the inverse. TTM EPS is the sum of four quarters after that step, so a year that straddles a split adds like to like.
+1. **A per-share input is put on today's share count.** The statements and KPIs keep per-share figures as first printed. A figure printed in a document dated `D` is multiplied by `old/new` of every applied split in `stock_splits` whose first print on the new count (`by_date`) is after `D`. Apple's fiscal 2013 diluted EPS of 39.75 becomes 39.75 / 7 / 4 = 1.42. A share count is multiplied by the inverse. TTM EPS (four quarters in period ratios; the last year plus the year to date less the year before's in the daily bases) is taken after that step, so a year that straddles a split adds like to like.
 2. **The price is put on today's count by `price_adjustments.split_factor`,** which the price chart already uses.
 
 Phase 1 stores per-share figures and share counts as first printed, with `printed_on`, and gives them no trailing twelve months: rule 1 comes with phase 4, and `Input.has_ttm` in [catalog.py](../filings/ratios/catalog.py) then admits them.
@@ -274,6 +276,7 @@ derived.period_ratios       one value per ratio and period (phase 2)
 derived.valuation_bases     what a bar on or after effective_date is divided by (phase 5)
   company_id      int
   ticker_id       int
+  basis           text             -- 'as_known', or 'restated' (every period as shown)
   effective_date  date
   fiscal_year, fiscal_quarter      -- the latest period known on that day
   currency        text             -- of the amounts below
@@ -281,14 +284,14 @@ derived.valuation_bases     what a bar on or after effective_date is divided by 
   revenue_ttm, net_income_ttm, ebit_ttm, ebitda_ttm, fcf_ttm, ocf_ttm, repurchases_ttm
   equity, tangible_equity, total_debt, cash_and_investments, noncontrolling_interest
   approximate     bool
-  PRIMARY KEY (ticker_id, effective_date)
+  PRIMARY KEY (ticker_id, basis, effective_date)
 
 core.usd_exchange_rates     existing; gains daily rows (gap 2, phase 6)
 ```
 
 Notes:
 
-- **Size.** Measured: 34 inputs, 70,412 input rows for 21 companies (3,350 a company), built in about 13 seconds; about 1.7 million at 500. Ratio rows will be of the same order. `valuation_bases`: about 70 quarters plus two rows per dividend (the ex-date and the day it leaves the trailing year), 300 rows a company.
+- **Size.** Measured: 34 inputs, 70,412 input rows for 21 companies (3,350 a company), built in about 13 seconds; about 1.7 million at 500. Ratio rows will be of the same order. `valuation_bases`: about 70 quarters plus two rows per dividend (the ex-date and the day it leaves the trailing year), about 300 rows a company and basis.
 - **Why `ratio_inputs` is stored.** It is the audit trail: a ratio's API response names its inputs and their documents from it, and the diagnostic reads coverage from it. Ratios are a few divisions away, and storing them keeps the API a plain read like `/kpis`.
 - **Why `valuation_bases` is wide.** One row holds every base of a day, so the query looks the row up once per bar. A new market ratio from existing bases is a formula and no migration; a new base is a column, added to this revision while it is unmerged.
 - **Values.** Inputs are exact `numeric` like the tables they come from. Ratios are floats, as the price factors are.
@@ -302,11 +305,25 @@ The package `filings/ratios/` (a pipeline in [test_architecture.py](../tests/tes
 | --- | --- | --- |
 | `ratio_inputs` (built) | `statement_lines`, `quarterly_kpis`, `yearly_kpis`, `filings`, `source_documents`; config `ratio_input_sources`. Phase 4 adds `stock_splits` | Resolves each input per quarter and year by the config's alternatives, on both bases; derives TTM rows; dates each period's publication (`published_on`). Phase 4 puts per-share figures and share counts on today's count |
 | `period_ratios` (phase 2) | `ratio_inputs`; phase 5 adds `period_prices` | Applies the catalog's formulas per granularity and basis; the market ratios at each period's last close |
-| `valuation_bases` (phase 5) | `ratio_inputs`, `price_actions`, `price_adjustments`, `price_bars` (dates only), `stock_splits` | One row per listing and day a base changes: the first bar after each period's `published_on`, each dividend's ex-date and the day 365 days after it |
+| `valuation_bases` (phase 5) | `ratio_inputs`, `year_to_date_lines`, `filings`, `price_actions`, `price_adjustments`, `price_bars` (dates only), `stock_splits` | One row per listing, basis and day a base changes: the first bar after each period's `published_on`, after each amendment (10-K/A, 10-Q/A) that changes a figure a base holds, each dividend's ex-date and the day 365 days after it |
 
-For this `STATEMENTS` publishes `statement_lines`; phase 5 makes `PRICES` declare `publishes=("price_adjustments", "period_prices")`. `KPIS` and `SPLITS` already publish what is read. `raw`, `core` and `docs` tables are sources any stage may read.
+For this `STATEMENTS` publishes `statement_lines`, and `year_to_date_lines` from phase 5; phase 5 makes `PRICES` declare `publishes=("price_adjustments", "period_prices")`. `KPIS` and `SPLITS` already publish what is read. `raw`, `core` and `docs` tables are sources any stage may read.
 
-**When a period's figures take effect.** `published_on` is the date of the period's earnings release (the first EDGAR 8-K or 6-K within 100 days after the period end, `releases` in [periods.py](../filings/market/prices/periods.py)), else the date its 10-Q, 10-K or 20-F was filed. The base takes effect on the listing's first bar after that day, not on it, because most releases come out after the close and the stored date has no time.
+**When a period's figures take effect.** `published_on` is the date of the period's earnings release (the first EDGAR 8-K or 6-K within 100 days after the period end, `releases` in [periods.py](../filings/market/prices/periods.py)), else the date its 10-Q, 10-K or 20-F was filed. The base takes effect on the listing's first bar after that day, not on it, because most releases come out after the close and the stored date has no time. An amendment, which has no release, takes effect after its own filing date.
+
+**Trailing twelve months as known.** On each day a daily base's trailing twelve months are the last fiscal year plus this year to date less the prior year's year to date as the latest filing prints it (`year_to_date_lines`), the usual definition in financial analysis; after a 10-K, the year itself. Only filings published by that day are read:
+
+- No day knows a figure that was not public.
+- A restatement counts from the day the filing that prints it is published. A 10-Q that reprints last year on a new basis puts last year's year to date on it, and a 10-K/A or 10-Q/A replaces what it amends.
+- Each filing prints both years to date on its own basis, so the two never mix, and no calculated fourth quarter is read.
+
+Summing four quarters as first printed does mix them. S&P Global's 2012 quarters were filed with McGraw-Hill Education and its 10-K without (4,450 million), so its fourth quarter as first printed is -380 million: the third quarter of 2013's trailing revenue is 3,245 million summed, and 4,450 + 3,625 - 3,224 = 4,851 as known. Uber's 2020 is the same shape.
+
+Measured on the 74 quarters of revenue, net income and diluted EPS a later filing restated (of 3,158 at the 21 companies): 65 were restated by next year's 10-Q, the day the quarter leaves the trailing twelve months; the other nine are fourth quarters, three restated by amendments (Apple's fiscal 2009 10-K/A, S&P Global's 2012 10-K/A) and six in years that moved, whose restated figure needs next year's 10-Qs. So a later restatement reaches a daily base through an amendment or a reprinted year to date, and both are read as filed.
+
+What it cannot fix: a business discontinued in the middle of a year, which the 10-Qs take out of last year's year to date while the 10-K's year keeps it, until a recast 8-K or a 10-K/A is filed; providers' trailing twelve months have the same seam. Per-share figures follow the same arithmetic after the split step of section 5, and balances are the latest filing's. A period before the company's first XBRL filing, read from the KPI tables, and a 20-F filer's quarters (KPI quarters, no 10-Q) take the sum of four quarters as first printed.
+
+`basis=restated` builds the same rows from every period as the statement tables show it (`value`: restated where the year moved onto later filings), dated where the period was first published, so it reads later restatements back into earlier days, as most providers' charts do. The statement tables hold one later version of a period (next year's reprint), so a recast made two years or more later is not in it.
 
 **Every change reaches the ratios.** The group is cheap (frames in memory, no network, no model), so the rule is that it always runs last:
 
@@ -336,7 +353,7 @@ v AS MATERIALIZED (
   SELECT array_agg(effective_date ORDER BY effective_date) AS bounds,
          array_agg(eps_ttm ORDER BY effective_date) AS eps,
          array_agg(shares ORDER BY effective_date) AS shares, ...
-  FROM derived.valuation_bases WHERE ticker_id = :id),
+  FROM derived.valuation_bases WHERE ticker_id = :id AND basis = :basis),
 d AS MATERIALIZED (
   SELECT b.trade_date, date_trunc(:unit, b.trade_date::timestamp)::date AS bucket,
          b.close::float8 * coalesce(f.s[width_bucket(b.trade_date, f.bounds) + 1], 1) AS p,
@@ -358,11 +375,11 @@ Only the ratios asked for are selected, each from an SQL expression the catalog 
 | `GET /ratios/periods?ticker=&granularity=` | Period ratios on the fiscal keys of `/kpis` and `/financials` |
 | `GET /ratios/latest?tickers=` | Per ticker: the latest value of each market ratio and of each TTM period ratio. One query for a header or a watchlist, up to 100 tickers |
 
-`GET /ratios/` takes the `/prices` parameters with the same meaning and defaults: `range` (`1w` to `all`, default `1y`), `start`, `end`, `interval` (`auto`, `1d`, `1w`, `1mo`, `3mo`, `1y`), `max_points`. `ratios` is required, up to 10 keys. `stats=true` adds each ratio's minimum, maximum, mean and median over the window and the latest value's percentile in it.
+`GET /ratios/` takes the `/prices` parameters with the same meaning and defaults: `range` (`1w` to `all`, default `1y`), `start`, `end`, `interval` (`auto`, `1d`, `1w`, `1mo`, `3mo`, `1y`), `max_points`. `ratios` is required, up to 10 keys. `basis` is `as_known` (the default: the figures known each day) or `restated` (every period as shown, restatements read back). `stats=true` adds each ratio's minimum, maximum, mean and median over the window and the latest value's percentile in it.
 
 ```json
 {
-  "ticker": "AAPL", "requested": "AAPL", "company_id": 1, "currency": "USD",
+  "ticker": "AAPL", "requested": "AAPL", "company_id": 1, "currency": "USD", "basis": "as_known",
   "range": "5y", "start": "2021-12-27", "end": "2026-12-23", "interval": "1w",
   "columns": ["date", "pe", "ev_ebitda"],
   "rows": [["2021-12-31", 0.0, 0.0]],
@@ -399,6 +416,7 @@ Later phases add:
 - a computed ratio more than half a point off the KPI of the same key in that period;
 - ratios outside a plausible range (a margin above 100% or below -500%, a P/E above 1,000), which usually means a wrong scale or share count;
 - a ratio that changes by more than a factor of three between neighbouring periods with no split or acquisition in its inputs;
+- a daily base whose trailing twelve months as known differ from its four quarters' sum by more than 5% (a basis mixed in the quarters, or a year to date misread);
 - listings whose applied splits differ from their price actions (the refusal of section 5);
 - `approximate` values, counted per company.
 
@@ -411,7 +429,7 @@ No test touches the network. By level, in the style of the price tests:
 | Catalog | Every ratio has a formula, a unit, its inputs exist in the global config, its SQL expression parses; keys unique |
 | Input rules | Alternatives in order; a sum with a missing part; company rows replacing global; `none`; both bases; TTM needs four consecutive quarters, also across a 53-week year; the share-count step across one and two splits; a debt part from the notes used only where `agrees_with` holds, in the quarters between two year ends that held, never for a concept the balance sheet prints; a concept spanning two debt blocks counted once; leases before and after ASC 842 |
 | Ratio rules | Each formula on a small frame; averages with a missing opening balance; zero and negative denominators |
-| Valuation bases | A base effective the day after a release, after a filing where no release exists; a dividend entering and leaving the trailing year; a split changing nothing; differing split lists refused; shuffled inputs give the same rows |
+| Valuation bases | A base effective the day after a release, after a filing where no release exists; trailing twelve months as known (S&P Global's third quarter of 2013: 4,851 million of revenue, not the 3,245 four quarters give), after a first quarter and after a 10-K; an amendment effective from its filing day; the restated basis reading a later restatement back; a dividend entering and leaving the trailing year; a split changing nothing; differing split lists refused; shuffled inputs give the same rows |
 | Database | 0012 up and down; the daily query by day, week and month; a bucket that spans a new base; a day before the first base is null; a loss gives a null P/E |
 | API | Defaults, the `/prices` parameters, 404 and 422 cases, `components`, `basis`, `stats`, `ETag` and 304 |
 | Architecture | The new layer; `statement_lines` keeps its columns; no ratios stage declares a statement table; `follows` selection |
@@ -432,7 +450,7 @@ Each phase is one PR, green on `make all`.
 
    Each block reads the balance sheet first, then the period's own filing's tagged facts for a concept the balance sheet does not print: global KPIs of a new category `input`, which the KPI page does not draw, mapped from the `xbrl` documents (decision 6), so the KPI pipeline places, ranks and quotes them. An alternative that takes a part from the notes names `agrees_with`: it applies only where its figure is within 1% of the reference, else the balance sheet's alternative applies and `21` lists the period. The reference is new input `debt_principal`, the maturity table's sum (`LongTermDebtMaturitiesRepaymentsOfPrincipal...`, at 18 companies' year ends; Netflix's two-year buckets too), plus `debt_discount` (`DebtInstrumentUnamortizedDiscountPremiumAndDebtIssuanceCostsNet`, 13 companies, negative). Quarters print no maturity table, so a part is used in a quarter where the year ends on both sides of it accepted the same concept. Measured: Amazon's 2023 (58,314 + 8,494 = 66,808 against 67,182 of face value) and Alphabet's 2024 (10,883 + 999 = 11,882, the 12,000 less 118) pass; NVIDIA's, AMD's, Tesla's and Microsoft's second tags of a balance sheet amount fail, by 13 to 29%. A concept that spans two blocks (Tesla's `tsla:LongTermDebtAndFinanceLeasesCurrent`) is read in one and makes the other a `none` row for its years; a spanning concept the filer does not name as one shows in `21` as long-term debt over the maturity table by about its leases. Further inputs for the checks alone: `debt_fair_value` (`LongTermDebtFairValue`, 13-14 companies), `debt_issued` and `debt_repaid` (the cash flow statement's lines). A global KPI `total_debt` reads the company's own printed total debt, from releases and MD&A tables, as one more check. Phase 2's leverage ratios, net debt and ROIC are computed on phase 1's total debt until this phase and then follow it.
 4. **Share counts.** `dei` kept by both tagged-fact readers and the instance documents fetched again, the `shares_outstanding` and `interest_expense` KPIs and mappings, the split step of section 5, per-share period ratios. The KPI category `input` exists from phase 3.
-5. **Valuation.** `PRICES.publishes`, the `valuation_bases` stage, the daily query, `GET /ratios/` and `/ratios/latest`, the period-end market ratios, the ingest's narrowed trigger. The 19 USD filers.
+5. **Valuation.** `PRICES.publishes`, `year_to_date_lines` in `published.py`, the `valuation_bases` stage on both bases (as known, restated), the daily query with `basis`, `GET /ratios/` and `/ratios/latest`, the period-end market ratios, the ingest's narrowed trigger. The 19 USD filers.
 6. **Foreign filers.** Daily exchange rates, `ordinary_per_unit`, the conversion in the query. TSM and ASML.
 7. **Docs and skills.** The ratios section of `AGENTS.md` completed; endpoints in `README.md`; diagnostic `21` in review-company; a step in onboard-company.
 8. **UI** in `~/Git/stonks-ui`.
@@ -441,12 +459,12 @@ Phases 1 and 2 need nothing that is missing today. Phase 3 comes before valuatio
 
 ## 13. Decisions for the owner
 
-Each with the plan's default. The owner took every default on 2026-12-26 and changed decision 5 the same day.
+Each with the plan's default. The owner took every default on 2026-12-26 and changed decisions 2 and 5 the same day.
 
 | # | Decision | Default | Alternative |
 | --- | --- | --- | --- |
 | 1 | When a period's figures take effect on the daily series | The first trading day after the earnings release, else after the filing | The filing date always: stricter for balance sheet inputs a release may omit, later by days to weeks |
-| 2 | Basis | Period ratios on both (shown and as first printed); daily ratios as first printed | One basis everywhere |
+| 2 | Basis | **Changed by the owner (2026-12-26): daily ratios as known that day** (the last fiscal year plus the year to date less the prior year's as the latest filing reprints it; a restatement counts from its filing day), `basis=restated` as an option; period ratios on both bases (shown and as first printed) | The plan's first default: daily ratios as first printed, which sums quarters filed on two bases (S&P Global's 2013). Or as restated only, which reads restatements into days that did not know them |
 | 3 | Share count for market cap | Shares outstanding, every class at the priced listing's close | The weighted diluted count: needs no new data, overstates by the dilution and lags buybacks |
 | 4 | Cash in EV and net debt | Cash and current marketable securities | Add long-term marketable securities (Apple's net cash is mostly there) |
 | 5 | Leases in debt | **Changed by the owner (2026-12-26): finance leases always count, wherever the balance sheet prints them**; operating lease liabilities left out. An IFRS filer's lease liabilities count, since IFRS 16 has no operating leases (TSMC) | The plan's first default: finance leases only where printed inside debt, which left out Microsoft's 66.6 billion and Amazon's 12.3 billion while counting Tesla's and Walmart's. Or operating leases too |
@@ -459,5 +477,5 @@ Each with the plan's default. The owner took every default on 2026-12-26 and cha
 - **Total debt** is the input most likely to be wrong per company. The maturity table, which US GAAP requires of every filer with long-term debt, checks the long-term block where no total is tagged, and the cash flow roll-forward checks every quarter with no total at all. A filer with no maturity table (Palantir, SoFi, TSMC at year ends) keeps the balance sheet's reading, checked only by the roll-forward and its printed total, if any.
 - **A wrong split list** moves every P/E before it by the split's ratio. The stage refuses rather than writes, so the symptom is a missing series and a named cause.
 - **Release dates** are the first 8-K after a period end. An 8-K for another event filed before the earnings one would take effect a few days early; the documents ingest already keeps only 8-Ks that read like results.
-- **Restated history.** A daily P/E uses EPS as first printed. A reader comparing it with a vendor that restates history will see differences in restated years; the period ratios' two bases show both.
+- **Restated history.** The daily series is as known. A reader comparing it with a provider that reads restatements back sees differences on the days before a restatement, which `basis=restated` reproduces. A business discontinued in the middle of a year leaves a seam in the trailing twelve months until the company recasts its year (section 8).
 - **Left out of version one:** estimates and forward ratios, segment ratios, scores, sector-specific ratios, cross-company screens (one query per ratio over `period_ratios` is enough until a screen exists), calendar-quarter alignment across companies with different fiscal years, intraday ratios, benchmarks and relative valuation.
