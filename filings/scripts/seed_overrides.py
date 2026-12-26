@@ -116,7 +116,16 @@ TABLE_CHOICES = {
 }
 
 _KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
-_KPI_CATEGORIES = ("operating", "engagement", "retention", "non_gaap", "anchor")
+#: ``input`` is a figure a ratio input reads from the filings' tagged facts
+#: (docs/ratios.md, decision 6): the KPI page does not draw it.
+_KPI_CATEGORIES = (
+    "operating",
+    "engagement",
+    "retention",
+    "non_gaap",
+    "anchor",
+    "input",
+)
 
 # CSV encoding (must match api/admin.py): empty -> None, __EMPTY__ -> ''
 _CSV_EMPTY = "__EMPTY__"
@@ -790,11 +799,14 @@ def parse_ratio_input_source_rows(
     """Parse the lines, concepts and KPIs each ratio input is read from.
 
     ``source`` is ``statement`` (``concept`` on ``statement``), ``line`` (a
-    key of the statements' standard lines), ``kpi`` (a KPI key), ``input``
-    (another input's key) or ``none`` (the input does not apply to the
-    company, which names nothing else). ``alternative`` and ``weight``
-    default to 1, and a ``required`` row must have a figure for its
-    alternative to apply (:mod:`filings.ratios.inputs`).
+    key of the statements' standard lines), ``kpi`` (a KPI key), ``tagged``
+    (a KPI of the notes' tagged facts, left out where ``statement`` prints
+    its amount), ``input`` (another input's key) or ``none`` (the input does
+    not apply to the company, in the row's years where it names any, which
+    names nothing else). ``alternative`` and ``weight`` default to 1, a
+    ``required`` row must have a figure for its alternative to apply, and
+    ``agrees_with`` names an input the alternative's figure must agree with
+    (:mod:`filings.ratios.inputs`).
     """
     parsed: List[dict] = []
     for row_num, row in _source_rows(path, RATIO_INPUT_SOURCES_CSV, companies):
@@ -814,14 +826,16 @@ def parse_ratio_input_source_rows(
                 )
         else:
             _require(row, ["concept"], row_num)
-        if source == ratio_inputs.STATEMENT:
+        if source in (ratio_inputs.STATEMENT, ratio_inputs.TAGGED):
             if statement not in STATEMENT_NAMES:
                 raise SeedError(
                     f"{row_num}: statement must be one of "
                     f"{', '.join(STATEMENT_NAMES)}, not {statement!r}"
                 )
         elif statement is not None:
-            raise SeedError(f"{row_num}: only a statement row names a statement")
+            raise SeedError(
+                f"{row_num}: only a statement or tagged row names a statement"
+            )
         alternative = (
             _parse_int(row["alternative"], row_num, "alternative")
             if _optional(row.get("alternative"))
@@ -848,6 +862,7 @@ def parse_ratio_input_source_rows(
                 "required": _parse_bool(row.get("required"), row_num, "required"),
                 "from_year": from_year,
                 "to_year": to_year,
+                "agrees_with": _optional(row.get("agrees_with")),
                 "note": _optional(row.get("note")),
             },
         )
@@ -1132,7 +1147,7 @@ def validate(
             label = TABLE_CHOICES[name][1]
             for row in parsed.get(name, ()):
                 if name == "ratio_input_sources":
-                    if row["source"] != ratio_inputs.KPI:
+                    if row["source"] not in (ratio_inputs.KPI, ratio_inputs.TAGGED):
                         continue
                     kpi = row["concept"]
                 else:
@@ -1153,8 +1168,9 @@ _KPI_NAMING = ("kpi_mappings", "kpi_manual_facts", "ratio_input_sources")
 
 def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
     """An input the catalog has, a line the statements publish, an input
-    read by another that exists, a ``none`` row alone for its company and
-    input, and no company whose inputs read each other round a cycle."""
+    read or agreed with by another that exists, one ``agrees_with`` per
+    alternative, an unbounded ``none`` row alone for its company and input,
+    and no company whose inputs read each other round a cycle."""
     errors = []
     for row in rows:
         where = _where(row, label)
@@ -1163,6 +1179,13 @@ def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
                 f"{where}: input {row['input']!r} is not in the catalog "
                 "(filings/ratios/catalog.py)"
             )
+        agrees = row.get("agrees_with")
+        if agrees is not None and agrees not in INPUTS:
+            errors.append(
+                f"{where}: agrees with input {agrees!r}, which no catalog has"
+            )
+        if agrees is not None and row["source"] == ratio_inputs.NONE:
+            errors.append(f"{where}: a none row agrees with nothing")
         if row["source"] == ratio_inputs.LINE and row["concept"] not in LINES:
             errors.append(
                 f"{where}: the statements publish no line {row['concept']!r}; "
@@ -1177,12 +1200,31 @@ def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
     by_owner: Dict[tuple, List[dict]] = {}
     for row in rows:
         by_owner.setdefault((row["company_id"], row["input"]), []).append(row)
+
+    def unbounded_none(r: dict) -> bool:
+        return (
+            r["source"] == ratio_inputs.NONE
+            and r["from_year"] is None
+            and r["to_year"] is None
+        )
+
     for (company, key), found in by_owner.items():
-        if len(found) > 1 and any(r["source"] == ratio_inputs.NONE for r in found):
+        if len(found) > 1 and any(unbounded_none(r) for r in found):
             errors.append(
                 f"{_where(found[0], label)}: company {company} marks {key!r} none "
-                "and reads it too; keep one"
+                "and reads it too; keep one, or bound the none row by years"
             )
+        named: Dict[int, set] = {}
+        for r in found:
+            if r["source"] != ratio_inputs.NONE:
+                named.setdefault(r["alternative"], set()).add(r.get("agrees_with"))
+        for alternative, agrees in sorted(named.items()):
+            if len(agrees) > 1:
+                errors.append(
+                    f"{_where(found[0], label)}: company {company}'s {key!r} "
+                    f"alternative {alternative} names agrees_with on some rows "
+                    "and not others, or two inputs; name one on every row"
+                )
     # Each company's inputs as its refresh reads them: its own rows of an
     # input in place of the global ones.
     owners = sorted({r["company_id"] for r in rows})
@@ -1191,7 +1233,9 @@ def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
         for owner in (0, company):
             own: Dict[str, List[dict]] = {}
             for row in rows:
-                if row["company_id"] == owner:
+                if row["company_id"] == owner and not (
+                    row["source"] == ratio_inputs.NONE and not unbounded_none(row)
+                ):
                     own.setdefault(row["input"], []).append(row)
             effective.update(own)
         sources = {
@@ -1209,11 +1253,12 @@ def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
                     from_year=r["from_year"],
                     to_year=r["to_year"],
                     note=r["note"],
+                    agrees_with=r.get("agrees_with"),
                 )
                 for r in found
             ]
             for key, found in effective.items()
-            if not any(r["source"] == ratio_inputs.NONE for r in found)
+            if not any(unbounded_none(r) for r in found)
         }
         try:
             ratio_inputs.in_order(sources)

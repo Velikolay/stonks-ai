@@ -1,34 +1,43 @@
-company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
-7,total_debt,1,statement,Balance Sheet,us-gaap:CommercialPaper,,,,,"The parts the balance sheet prints: borrowings, notes, finance and capital leases; operating leases left out"
-7,total_debt,1,statement,Balance Sheet,us-gaap:ShortTermBorrowings,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:OtherShortTermBorrowings,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:LinesOfCreditCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:NotesPayableCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:DebtCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtNoncurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:SeniorLongTermNotes,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtNoncurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleNotesPayableCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleLongTermNotesPayable,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligations,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:CapitalLeaseObligationsCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:CapitalLeaseObligationsNoncurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:FinanceLeaseLiabilityCurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:FinanceLeaseLiabilityNoncurrent,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:DebtLongtermAndShorttermCombinedAmount,,,,,
-7,total_debt,1,statement,Balance Sheet,ifrs-full:ShorttermBorrowings,,,,,
-7,total_debt,1,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,
-7,total_debt,1,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,
-7,total_debt,1,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,
-7,total_debt,1,statement,Balance Sheet,us-gaap:RelatedPartyTransactionDueFromToRelatedParty,-1,,2011,2012,"Long-term debt due to related party (the TCV convertible notes), printed as a negative amount"
-7,total_debt,2,input,,total_assets,0,True,,,No debt line printed on a balance sheet that prints total assets
-7,research_development,1,statement,Income Statement,us-gaap:ResearchAndDevelopmentExpense,,,,,Technology and development
-7,research_development,2,statement,Income Statement,nflx:TechnologyandDevelopmentExpense,,,,,
-7,inventory,,none,,,,,,,Netflix holds no inventory
-7,dividends_paid,1,input,,operating_cash_flow,0,True,,,Has never paid a dividend on its common stock
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note
+7,research_development,1,statement,Income Statement,us-gaap:ResearchAndDevelopmentExpense,,,,,,Technology and development
+7,research_development,2,statement,Income Statement,nflx:TechnologyandDevelopmentExpense,,,,,,
+7,inventory,,none,,,,,,,,Netflix holds no inventory
+7,dividends_paid,1,input,,operating_cash_flow,0,True,,,,Has never paid a dividend on its common stock
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,debt_principal_net,"The balance sheet's lines with the current portion the notes tag where the balance sheet prints none at its amount (Amazon's, inside accrued expenses), where the sum agrees with the maturity table"
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtCurrent,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtNoncurrent,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:SeniorLongTermNotes,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtCurrent,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtNoncurrent,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:ConvertibleNotesPayableCurrent,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:ConvertibleLongTermNotesPayable,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:NotesPayableCurrent,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligations,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:DebtLongtermAndShorttermCombinedAmount,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,debt_principal_net,
+7,long_term_debt,1,tagged,Balance Sheet,tagged_long_term_debt_current,,,,,debt_principal_net,
+7,long_term_debt,1,statement,Balance Sheet,us-gaap:RelatedPartyTransactionDueFromToRelatedParty,-1,,2011,2012,debt_principal_net,"Long-term debt due to related party (the TCV convertible notes), printed as a negative amount"
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,,"The balance sheet's notes, bonds and term loans, current portion included, at carrying amount"
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:OtherLongTermDebtCurrent,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:OtherLongTermDebtNoncurrent,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:SeniorLongTermNotes,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:ConvertibleDebtCurrent,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:ConvertibleDebtNoncurrent,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:ConvertibleNotesPayableCurrent,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:ConvertibleLongTermNotesPayable,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:NotesPayableCurrent,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligations,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:DebtLongtermAndShorttermCombinedAmount,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,,
+7,long_term_debt,2,statement,Balance Sheet,us-gaap:RelatedPartyTransactionDueFromToRelatedParty,-1,,2011,2012,,"Long-term debt due to related party (the TCV convertible notes), printed as a negative amount"
+7,debt_principal,1,none,,,,,,,,"Netflix's maturity tags hold interest beside principal (2019's buckets add to 20,723 million against 14,873 of notes at face) and from 2019 use the rolling-window concepts; its debt has no reference"

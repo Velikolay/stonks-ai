@@ -458,6 +458,7 @@ RATIO_INPUT_SOURCES = _table(
     required=BOOL,
     from_year=INT,
     to_year=INT,
+    agrees_with=STR,
     note=STR,
 )
 

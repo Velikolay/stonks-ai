@@ -206,7 +206,7 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "category IN ('operating', 'engagement', 'retention', 'non_gaap', "
-            "'anchor')",
+            "'anchor', 'input')",
             name="ck_kpi_definitions_category",
         ),
         schema="config",

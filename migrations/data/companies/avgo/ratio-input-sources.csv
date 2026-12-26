@@ -1,34 +1,43 @@
-company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
-14,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:DepreciationDepletionAndAmortization,,,,,"Depreciation and amortization, as printed to fiscal 2017"
-14,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:Depreciation,,True,,,"Depreciation and the amortization of intangibles (and right-of-use assets), printed apart"
-14,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:AmortizationOfIntangibleAssets,,,,,
-14,depreciation_amortization,2,statement,Cash Flow Statement,avgo:Amortizationofintangibleandrightofuseassets,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:CommercialPaper,,,,,"The parts the balance sheet prints: borrowings, notes, finance and capital leases; operating leases left out"
-14,total_debt,1,statement,Balance Sheet,us-gaap:ShortTermBorrowings,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:OtherShortTermBorrowings,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:LinesOfCreditCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:NotesPayableCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:DebtCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtNoncurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:SeniorLongTermNotes,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtNoncurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleNotesPayableCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleLongTermNotesPayable,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligations,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:CapitalLeaseObligationsCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:CapitalLeaseObligationsNoncurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:FinanceLeaseLiabilityCurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:FinanceLeaseLiabilityNoncurrent,,,,,
-14,total_debt,1,statement,Balance Sheet,us-gaap:DebtLongtermAndShorttermCombinedAmount,,,,,
-14,total_debt,1,statement,Balance Sheet,ifrs-full:ShorttermBorrowings,,,,,
-14,total_debt,1,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,
-14,total_debt,1,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,
-14,total_debt,1,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,
-14,total_debt,1,statement,Balance Sheet,avgo:Convertiblenotespayabletorelatedpartynoncurrent,,,,,"Convertible notes payable to a related party, 2014-2015"
-14,total_debt,2,input,,total_assets,0,True,,,No debt line printed on a balance sheet that prints total assets
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note
+14,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:DepreciationDepletionAndAmortization,,,,,,"Depreciation and amortization, as printed to fiscal 2017"
+14,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:Depreciation,,True,,,,"Depreciation and the amortization of intangibles (and right-of-use assets), printed apart"
+14,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:AmortizationOfIntangibleAssets,,,,,,
+14,depreciation_amortization,2,statement,Cash Flow Statement,avgo:Amortizationofintangibleandrightofuseassets,,,,,,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,debt_principal_net,"The balance sheet's lines with the current portion the notes tag where the balance sheet prints none at its amount (Amazon's, inside accrued expenses), where the sum agrees with the maturity table"
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtCurrent,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtNoncurrent,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:SeniorLongTermNotes,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtCurrent,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtNoncurrent,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:ConvertibleNotesPayableCurrent,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:ConvertibleLongTermNotesPayable,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:NotesPayableCurrent,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligations,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,us-gaap:DebtLongtermAndShorttermCombinedAmount,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,debt_principal_net,
+14,long_term_debt,1,tagged,Balance Sheet,tagged_long_term_debt_current,,,,,debt_principal_net,
+14,long_term_debt,1,statement,Balance Sheet,avgo:Convertiblenotespayabletorelatedpartynoncurrent,,,,,debt_principal_net,"Convertible notes payable to a related party, 2014-2015"
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,,"The balance sheet's notes, bonds and term loans, current portion included, at carrying amount"
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:OtherLongTermDebtCurrent,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:OtherLongTermDebtNoncurrent,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:SeniorLongTermNotes,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:ConvertibleDebtCurrent,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:ConvertibleDebtNoncurrent,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:ConvertibleNotesPayableCurrent,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:ConvertibleLongTermNotesPayable,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:NotesPayableCurrent,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligations,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,us-gaap:DebtLongtermAndShorttermCombinedAmount,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,,
+14,long_term_debt,2,statement,Balance Sheet,avgo:Convertiblenotespayabletorelatedpartynoncurrent,,,,,,"Convertible notes payable to a related party, 2014-2015"
+14,finance_lease_liabilities,1,none,,,,,2020,2024,,"Inside long-term debt in fiscal 2020-2024: the debt lines exceed the maturity table less discount by exactly the finance leases the lease note tags (68, 65, 59, 49 and 39 million)"

@@ -47,6 +47,10 @@ class Input:
     kind: Kind
     unit: Unit
     description: str
+    #: Stored without its sign: filers tag it either way (an unamortized
+    #: debt discount, which Alphabet's FY2024 10-K tags as -118 million and
+    #: its FY2021 10-K as 156).
+    magnitude: bool = False
 
     @property
     def has_ttm(self) -> bool:
@@ -186,8 +190,57 @@ INPUTS: dict[str, Input] = {
         _balance(
             "total_debt",
             "Total debt",
-            "Short- and long-term borrowings, finance leases included where "
-            "printed with the debt; operating leases left out",
+            "Long-term debt, short-term debt and finance leases; operating "
+            "leases left out",
+        ),
+        _balance(
+            "long_term_debt",
+            "Long-term debt",
+            "Notes, bonds and term loans, the current portion included, at "
+            "carrying amount",
+        ),
+        _balance(
+            "short_term_debt",
+            "Short-term debt",
+            "Commercial paper, bank borrowings and lines of credit",
+        ),
+        _balance(
+            "finance_lease_liabilities",
+            "Finance lease liabilities",
+            "Finance lease liabilities, capital leases before ASC 842, and an "
+            "IFRS filer's lease liabilities",
+        ),
+        _balance(
+            "debt_principal",
+            "Debt principal",
+            "Principal of long-term debt: the maturity table's sum, else the "
+            "gross amount the debt note tags",
+        ),
+        Input(
+            "debt_discount",
+            "Unamortized debt discount",
+            "balance",
+            "currency",
+            "Unamortized discount, premium and issuance costs of long-term "
+            "debt, net, without its sign",
+            magnitude=True,
+        ),
+        _balance(
+            "debt_principal_net",
+            "Debt principal less discount",
+            "Debt principal less the unamortized discount and costs: what "
+            "long-term debt's carrying amount should be",
+        ),
+        _balance(
+            "debt_fair_value",
+            "Fair value of debt",
+            "Fair value of long-term debt, as the notes tag it",
+        ),
+        _flow(
+            "debt_net_issuance",
+            "Net debt issuance",
+            "Debt issued less debt repaid, from the cash flow statement; "
+            "finance lease payments left out",
         ),
         Input(
             "employees",

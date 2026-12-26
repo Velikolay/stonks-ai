@@ -40,7 +40,9 @@ def upgrade() -> None:
         sa.Column("alternative", sa.Integer(), nullable=False),
         # 'line' (a key of the statements' published lines), 'statement' (a
         # concept on a statement), 'kpi' (the company's undimensioned KPI
-        # series), 'input' (another input) or 'none' (no such input here).
+        # series), 'tagged' (a KPI of the notes' tagged facts, left out where
+        # the statement prints its amount), 'input' (another input) or 'none'
+        # (no such input here, in the row's years where it names any).
         sa.Column("source", sa.String(), nullable=False),
         sa.Column("statement", sa.String(), nullable=True),
         # The concept, line key, KPI key or input key the row reads.
@@ -50,6 +52,8 @@ def upgrade() -> None:
         sa.Column("required", sa.Boolean(), nullable=False, server_default="false"),
         sa.Column("from_year", sa.Integer(), nullable=True),
         sa.Column("to_year", sa.Integer(), nullable=True),
+        # An input the alternative's figure must agree with, within 1%.
+        sa.Column("agrees_with", sa.String(), nullable=True),
         sa.Column("note", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
@@ -58,7 +62,7 @@ def upgrade() -> None:
             name="fk_ratio_input_sources_company_id",
         ),
         sa.CheckConstraint(
-            "source IN ('line', 'statement', 'kpi', 'input', 'none')",
+            "source IN ('line', 'statement', 'kpi', 'tagged', 'input', 'none')",
             name="ck_ratio_input_sources_source",
         ),
         sa.CheckConstraint(
@@ -69,7 +73,7 @@ def upgrade() -> None:
             name="ck_ratio_input_sources_concept",
         ),
         sa.CheckConstraint(
-            "(source = 'statement') = (statement IS NOT NULL)",
+            "(source IN ('statement', 'tagged')) = (statement IS NOT NULL)",
             name="ck_ratio_input_sources_statement",
         ),
         sa.CheckConstraint(

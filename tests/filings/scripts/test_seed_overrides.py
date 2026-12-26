@@ -528,7 +528,7 @@ def test_a_company_id_not_pinned_is_refused(data_dir):
 
 RATIO_HEADER = (
     "company_id,input,alternative,source,statement,concept,weight,required,"
-    "from_year,to_year,note\n"
+    "from_year,to_year,agrees_with,note\n"
 )
 
 
@@ -541,10 +541,10 @@ def _ratio_sources(tmp_path, body: str):
 def test_parse_ratio_input_sources_fills_the_defaults(tmp_path):
     rows = _ratio_sources(
         tmp_path,
-        "0,revenue,1,line,,revenue,,,,,\n"
-        "0,gross_profit,2,input,,cost_of_revenue,-1,True,,,\n"
-        "7,inventory,,none,,,,,,,Holds no inventory\n"
-        "11,interest_expense,,statement,Income Statement,us-gaap:InterestExpense,-1,,,2011,\n",
+        "0,revenue,1,line,,revenue,,,,,,\n"
+        "0,gross_profit,2,input,,cost_of_revenue,-1,True,,,,\n"
+        "7,inventory,,none,,,,,,,,Holds no inventory\n"
+        "11,interest_expense,,statement,Income Statement,us-gaap:InterestExpense,-1,,,2011,,\n",
     )
     assert [(r["alternative"], r["weight"], r["required"]) for r in rows] == [
         (1, Decimal(1), False),
@@ -559,20 +559,24 @@ def test_parse_ratio_input_sources_fills_the_defaults(tmp_path):
 @pytest.mark.parametrize(
     "body, message",
     [
-        ("0,revenue,1,table,,revenue,,,,,\n", "source must be one of"),
-        ("7,inventory,,none,,us-gaap:InventoryNet,,,,,\n", "a none row names no"),
-        ("0,revenue,1,line,,,,,,,\n", "concept"),
+        ("0,revenue,1,table,,revenue,,,,,,\n", "source must be one of"),
+        ("7,inventory,,none,,us-gaap:InventoryNet,,,,,,\n", "a none row names no"),
+        ("0,revenue,1,line,,,,,,,,\n", "concept"),
         (
-            "0,cash,1,statement,Balance sheet,us-gaap:Cash,,,,,\n",
+            "0,cash,1,statement,Balance sheet,us-gaap:Cash,,,,,,\n",
             "statement must be one of",
         ),
         (
-            "0,revenue,1,line,Income Statement,revenue,,,,,\n",
-            "only a statement row names a statement",
+            "0,revenue,1,line,Income Statement,revenue,,,,,,\n",
+            "only a statement or tagged row names a statement",
         ),
-        ("0,revenue,0,line,,revenue,,,,,\n", "alternative counts from 1"),
-        ("0,revenue,1,line,,revenue,,,2020,2019,\n", "from_year is after to_year"),
-        ("0,revenue,1,line,,revenue,,maybe,,,\n", "required"),
+        (
+            "0,long_term_debt,1,tagged,,tagged_long_term_debt_current,,,,,,\n",
+            "statement must be one of",
+        ),
+        ("0,revenue,0,line,,revenue,,,,,,\n", "alternative counts from 1"),
+        ("0,revenue,1,line,,revenue,,,2020,2019,,\n", "from_year is after to_year"),
+        ("0,revenue,1,line,,revenue,,maybe,,,,\n", "required"),
     ],
 )
 def test_parse_ratio_input_sources_refuses_a_malformed_row(tmp_path, body, message):
@@ -583,16 +587,16 @@ def test_parse_ratio_input_sources_refuses_a_malformed_row(tmp_path, body, messa
 def test_ratio_input_rows_are_checked_against_the_catalogs_and_each_other(tmp_path):
     rows = _ratio_sources(
         tmp_path,
-        "0,revenue,1,line,,revenue,,,,,\n"
-        "0,ebitda,1,line,,operating_income,,,,,\n"
-        "0,net_income,1,line,,net_profit,,,,,\n"
-        "0,gross_profit,1,input,,gross_margin,,,,,\n"
-        "0,inventory,,none,,,,,,,\n"
-        "7,research_development,,none,,,,,,,\n"
-        "7,research_development,1,statement,Income Statement,us-gaap:ResearchAndDevelopmentExpense,,,,,\n"
-        "0,employees,1,kpi,,headcount,,,,,\n"
-        "7,equity,1,input,,equity_incl_nci,,,,,\n"
-        "7,equity_incl_nci,1,input,,equity,,,,,\n",
+        "0,revenue,1,line,,revenue,,,,,,\n"
+        "0,ebitda,1,line,,operating_income,,,,,,\n"
+        "0,net_income,1,line,,net_profit,,,,,,\n"
+        "0,gross_profit,1,input,,gross_margin,,,,,,\n"
+        "0,inventory,,none,,,,,,,,\n"
+        "7,research_development,,none,,,,,,,,\n"
+        "7,research_development,1,statement,Income Statement,us-gaap:ResearchAndDevelopmentExpense,,,,,,\n"
+        "0,employees,1,kpi,,headcount,,,,,,\n"
+        "7,equity,1,input,,equity_incl_nci,,,,,,\n"
+        "7,equity_incl_nci,1,input,,equity,,,,,,\n",
     )
     catalog = [{"company_id": 0, "kpi": "employees", "_row": 2}]
     errors = seed_overrides.validate(
@@ -625,12 +629,64 @@ def test_ratio_input_rows_are_checked_against_the_catalogs_and_each_other(tmp_pa
     assert len(errors) == 7
 
 
+def test_a_tagged_row_names_its_statement_and_an_alternative_what_it_agrees_with(
+    tmp_path,
+):
+    rows = _ratio_sources(
+        tmp_path,
+        "0,long_term_debt,1,tagged,Balance Sheet,tagged_long_term_debt_current,,,,,"
+        "debt_principal_net,\n",
+    )
+    assert (rows[0]["source"], rows[0]["statement"], rows[0]["agrees_with"]) == (
+        "tagged",
+        "Balance Sheet",
+        "debt_principal_net",
+    )
+
+
+def test_ratio_input_rows_that_agree_and_none_rows_are_checked(tmp_path):
+    rows = _ratio_sources(
+        tmp_path,
+        # An input agreed with that no catalog has.
+        "0,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,"
+        "debt_maturities,\n"
+        # One alternative, two rows: one agrees, the other names nothing.
+        "0,short_term_debt,1,statement,Balance Sheet,us-gaap:CommercialPaper,,,,,"
+        "debt_principal_net,\n"
+        "0,short_term_debt,1,statement,Balance Sheet,us-gaap:ShortTermBorrowings,,,,,,\n"
+        # A none row agrees with nothing.
+        "7,finance_lease_liabilities,,none,,,,,,,debt_principal_net,\n"
+        # A none row bounded by years sits beside the global rows and the
+        # company's own reads: it drops the input in those years only.
+        "0,debt_fair_value,1,kpi,,tagged_debt_fair_value,,,,,,\n"
+        "7,debt_fair_value,,none,,,,,2011,2012,,Its notes tag interest in the table\n"
+        "7,debt_fair_value,1,kpi,,tagged_debt_fair_value,,,,,,\n",
+    )
+    catalog = [{"company_id": 0, "kpi": "tagged_debt_fair_value", "_row": 2}]
+    errors = seed_overrides.validate(
+        {"ratio_input_sources": rows, "kpi_definitions": catalog}, {0, 7}
+    )
+    messages = [e.removeprefix("ratio-input-sources.csv ") for e in errors]
+    assert (
+        "row 2: agrees with input 'debt_maturities', which no catalog has" in messages
+    )
+    assert any(
+        m.startswith(
+            "row 3: company 0's 'short_term_debt' alternative 1 names agrees_with "
+            "on some rows and not others"
+        )
+        for m in messages
+    )
+    assert "row 5: a none row agrees with nothing" in messages
+    assert len(errors) == 3
+
+
 def test_a_ratio_input_row_repeated_on_its_key_is_reported(tmp_path):
     rows = _ratio_sources(
         tmp_path,
-        "0,cash,1,statement,Balance Sheet,us-gaap:CashAndCashEquivalentsAtCarryingValue,,,,,\n"
-        "0,cash,1,statement,Balance Sheet,us-gaap:CashAndCashEquivalentsAtCarryingValue,,,,,\n"
-        "0,cash,1,statement,Balance Sheet,us-gaap:CashAndCashEquivalentsAtCarryingValue,,,2020,,\n",
+        "0,cash,1,statement,Balance Sheet,us-gaap:CashAndCashEquivalentsAtCarryingValue,,,,,,\n"
+        "0,cash,1,statement,Balance Sheet,us-gaap:CashAndCashEquivalentsAtCarryingValue,,,,,,\n"
+        "0,cash,1,statement,Balance Sheet,us-gaap:CashAndCashEquivalentsAtCarryingValue,,,2020,,,\n",
     )
     errors = seed_overrides.validate({"ratio_input_sources": rows}, {0})
     assert len(errors) == 1 and "row 3: repeats the key of row 2" in errors[0]

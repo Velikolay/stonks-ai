@@ -14,6 +14,9 @@
 -- issue to see its series here again. A KPI bounded by from_year and
 -- to_year (Netflix's subscribers to 2011, its paid memberships from then)
 -- is looked for in its own years only, in every section.
+-- The KPIs of category input (the debt figures the notes tag, read from
+-- the tagged facts for the ratios: docs/ratios.md) are on no KPI page and
+-- are left out of every section; diagnostic 21 checks them as inputs.
 -- Procedure: the fix-kpis skill, "Completeness pass".
 
 \echo '--- KPI series short of their span ---'
@@ -42,7 +45,7 @@ q AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, source,
            fiscal_year * 4 + fiscal_quarter - 1 AS n
     FROM derived.quarterly_kpis, scope
-    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+    WHERE category <> 'input' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- The company's latest KPI quarter, and the earliest: how far back its
 -- documents give KPIs at all (Walmart's releases, to FY2003). Company
@@ -177,7 +180,7 @@ WITH scope AS (
 q AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, fiscal_year * 4 + fiscal_quarter - 1 AS n
     FROM derived.quarterly_kpis, scope
-    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+    WHERE category <> 'input' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 splits AS (
     SELECT company_id, kpi, axis,
@@ -352,6 +355,7 @@ catalog AS MATERIALIZED (
     FROM (SELECT DISTINCT company_id FROM labels) c
     JOIN config.kpi_definitions d ON d.company_id IN (0, c.company_id)
     LEFT JOIN config.kpi_definitions g ON g.company_id = 0 AND g.kpi = d.kpi
+    WHERE d.category <> 'input'
     ORDER BY c.company_id, d.kpi, d.company_id DESC
 ),
 -- A change column ("% Change" beside the line, column kind yoy) on a
@@ -413,7 +417,7 @@ named AS MATERIALIZED (
 members AS MATERIALIZED (
     SELECT DISTINCT company_id, member
     FROM derived.kpi_facts_normalized, scope
-    WHERE member <> ''
+    WHERE category <> 'input' AND member <> ''
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- The line's own figures, to check a change column against: a company's
@@ -423,11 +427,11 @@ levels AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, 'quarter' AS slot,
            fiscal_year * 4 + fiscal_quarter - 1 AS n, value
     FROM derived.quarterly_kpis, scope
-    WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    WHERE category <> 'input' AND value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     UNION ALL
     SELECT company_id, kpi, axis, member, 'year', fiscal_year * 4 + 3, value
     FROM derived.yearly_kpis, scope
-    WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    WHERE category <> 'input' AND value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- The line's own growth where it has the year before, a year back being
 -- four on the index: a window, not a self-join per cell.
@@ -447,7 +451,7 @@ growth AS MATERIALIZED (
 read AS MATERIALIZED (
     SELECT k.company_id, k.kpi, k.source, k.document_cell_id
     FROM derived.kpi_facts_normalized k, scope
-    WHERE k.document_cell_id IS NOT NULL
+    WHERE k.category <> 'input' AND k.document_cell_id IS NOT NULL
       AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
 ),
 own AS MATERIALIZED (
@@ -549,11 +553,11 @@ contradicted AS MATERIALIZED (
 held AS MATERIALIZED (
     SELECT company_id, kpi, 'quarter' AS slot, fiscal_year * 4 + fiscal_quarter - 1 AS n
     FROM derived.quarterly_kpis, scope
-    WHERE member = '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    WHERE category <> 'input' AND member = '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     UNION ALL
     SELECT company_id, kpi, 'year', fiscal_year * 4 + 3
     FROM derived.yearly_kpis, scope
-    WHERE member = '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    WHERE category <> 'input' AND member = '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 explained AS (
     SELECT company_id, metric, axis, member
@@ -715,7 +719,7 @@ calendar AS MATERIALIZED (
 members AS MATERIALIZED (
     SELECT DISTINCT company_id, member
     FROM derived.kpi_facts_normalized, scope
-    WHERE member <> ''
+    WHERE category <> 'input' AND member <> ''
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- The line's own figures, to check a change column against: a company's
@@ -725,16 +729,16 @@ levels AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, 'quarter' AS slot,
            fiscal_year * 4 + fiscal_quarter - 1 AS n, value
     FROM derived.quarterly_kpis, scope
-    WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    WHERE category <> 'input' AND value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     UNION ALL
     SELECT company_id, kpi, axis, member, 'year', fiscal_year * 4 + 3, value
     FROM derived.yearly_kpis, scope
-    WHERE value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    WHERE category <> 'input' AND value IS NOT NULL AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 read AS MATERIALIZED (
     SELECT k.company_id, k.kpi, k.axis, k.member, k.source, k.document_cell_id
     FROM derived.kpi_facts_normalized k, scope
-    WHERE k.document_cell_id IS NOT NULL
+    WHERE k.category <> 'input' AND k.document_cell_id IS NOT NULL
       AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
 ),
 own_cells AS MATERIALIZED (
@@ -863,11 +867,11 @@ held AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, value, 'quarter' AS slot,
            fiscal_year * 4 + fiscal_quarter - 1 AS n
     FROM derived.quarterly_kpis, scope
-    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+    WHERE category <> 'input' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     UNION ALL
     SELECT company_id, kpi, axis, member, value, 'year', fiscal_year * 4 + 3
     FROM derived.yearly_kpis, scope
-    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+    WHERE category <> 'input' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- The line's own growth where it has the year before, a year back being
 -- four on the index: a window, not a self-join per cell.
@@ -914,7 +918,7 @@ axis_members AS MATERIALIZED (
            '(^|\W)' || regexp_replace(member, '([.^$*+?()\[\]{}|\\])', '\\\1', 'g')
                || '(\W|$)' AS pattern
     FROM derived.kpi_facts_normalized, scope
-    WHERE member <> ''
+    WHERE category <> 'input' AND member <> ''
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- A cell under a path that names another member of a segment series'
@@ -1081,7 +1085,7 @@ calendar AS MATERIALIZED (
 members AS MATERIALIZED (
     SELECT DISTINCT company_id, member
     FROM derived.quarterly_kpis, scope
-    WHERE member <> ''
+    WHERE category <> 'input' AND member <> ''
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- A growth KPI is split by reporting segments only: the members another
@@ -1101,7 +1105,7 @@ segments AS MATERIALIZED (
     UNION
     SELECT DISTINCT company_id, kpi, member
     FROM derived.kpi_facts_normalized, scope
-    WHERE member <> '' AND kpi ~ '_growth$'
+    WHERE category <> 'input' AND member <> '' AND kpi ~ '_growth$'
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- The company's definition, else the global one. Its words are its
@@ -1122,6 +1126,7 @@ catalog AS MATERIALIZED (
     FROM (SELECT DISTINCT company_id FROM members) c
     JOIN config.kpi_definitions d ON d.company_id IN (0, c.company_id)
     LEFT JOIN config.kpi_definitions g ON g.company_id = 0 AND g.kpi = d.kpi
+    WHERE d.category <> 'input'
     ORDER BY c.company_id, d.kpi, d.company_id DESC
 ),
 -- A change column ("% Change" beside the line, column kind yoy) on a
@@ -1149,7 +1154,7 @@ definitions AS MATERIALIZED (
 read AS MATERIALIZED (
     SELECT k.document_cell_id
     FROM derived.kpi_facts_normalized k, scope
-    WHERE k.document_cell_id IS NOT NULL
+    WHERE k.category <> 'input' AND k.document_cell_id IS NOT NULL
       AND (scope.companies IS NULL OR k.company_id = ANY(scope.companies))
 ),
 -- One row per member, unit and table path first, matched once per KPI.
@@ -1279,11 +1284,11 @@ ignored AS MATERIALIZED (
 held AS MATERIALIZED (
     SELECT company_id, kpi, member, 'quarter' AS slot, fiscal_year * 4 + fiscal_quarter - 1 AS n
     FROM derived.quarterly_kpis, scope
-    WHERE member <> '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    WHERE category <> 'input' AND member <> '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     UNION ALL
     SELECT company_id, kpi, member, 'year', fiscal_year * 4 + 3
     FROM derived.yearly_kpis, scope
-    WHERE member <> '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
+    WHERE category <> 'input' AND member <> '' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 explained AS (
     SELECT company_id, metric, member
@@ -1396,11 +1401,11 @@ held AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, 'quarter' AS slot,
            fiscal_year * 4 + fiscal_quarter - 1 AS n
     FROM derived.quarterly_kpis, scope
-    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+    WHERE category <> 'input' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     UNION ALL
     SELECT company_id, kpi, axis, member, 'year', fiscal_year * 4 + 3
     FROM derived.yearly_kpis, scope
-    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+    WHERE category <> 'input' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
 ),
 -- The company's segments, as in "Segments a split KPI lacks" below.
 s AS (
@@ -1521,7 +1526,7 @@ s AS MATERIALIZED (
            MIN(fiscal_year * 4 + fiscal_quarter - 1) AS first_q,
            MAX(fiscal_year * 4 + fiscal_quarter - 1) AS last_q
     FROM derived.quarterly_kpis, scope
-    WHERE member <> ''
+    WHERE category <> 'input' AND member <> ''
       AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     GROUP BY company_id, kpi, axis, member
 ),
@@ -1601,7 +1606,7 @@ WITH scope AS (
 q AS MATERIALIZED (
     SELECT company_id, kpi, axis, member, fiscal_year, COUNT(*) AS quarters
     FROM derived.quarterly_kpis, scope
-    WHERE scope.companies IS NULL OR company_id = ANY(scope.companies)
+    WHERE category <> 'input' AND (scope.companies IS NULL OR company_id = ANY(scope.companies))
     GROUP BY company_id, kpi, axis, member, fiscal_year
 ),
 explained AS (
