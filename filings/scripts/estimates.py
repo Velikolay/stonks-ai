@@ -8,16 +8,19 @@
     python -m filings.scripts.estimates restore backups/estimates-20261226-221500.jsonl.gz
 
 A consensus cannot be fetched again for a past day, so a run that finds
-nothing new still extends the rows it saw, and a missed day stays missed
-(the EPS trend fills it back for up to a week). The responses go into the
-blob store (``DOCUMENT_STORE``, default ``~/.edgar/_documents``).
+nothing new still extends the rows it saw, over a missed day too where the
+consensus did not change. The responses go into the blob store
+(``DOCUMENT_STORE``, default ``~/.edgar/_documents``). The refresh's
+``estimates`` group then rebuilds the placed consensus of every company
+whose estimates changed.
 
 An ingest or a restore holds the estimates lock (``ESTIMATES_LOCK``) from
 start to end. An ingest that finds it held stops with exit status 0, since
 the next scheduled run catches up; a restore stops with 1.
 
-Exit status: 0 when every listing was stored, 1 when one failed or a
-restore could not load, 2 when the arguments or the environment are wrong.
+Exit status: 0 when every listing was stored and refreshed, 1 when one
+failed or did not refresh, or a restore could not load, 2 when the
+arguments or the environment are wrong.
 """
 
 from __future__ import annotations
@@ -40,7 +43,9 @@ from filings.db.estimates import OK, TABLE_ORDER, from_json, to_json
 from filings.documents.store import BlobStore
 from filings.market.estimates import provider as estimates_provider
 from filings.market.estimates.ingest import JOBS, Outcome, update_listings
+from filings.market.estimates.stages import ESTIMATES
 from filings.market.prices.ingest import resolve_listings
+from filings.refresh.pipeline import RefreshReport, refresh_companies
 
 logger = logging.getLogger(__name__)
 
@@ -120,9 +125,32 @@ async def ingest(
                 jobs=jobs,
             )
             print(summary(outcomes), flush=True)
-            return 1 if problems or any(o.status != OK for o in outcomes) else 0
+            report = await refresh_changed(outcomes, database_url, jobs)
+            bad = problems or any(o.status != OK for o in outcomes)
+            return 1 if bad or not report.ok else 0
     finally:
         await database.aclose()
+
+
+async def refresh_changed(
+    outcomes: Sequence[Outcome], database_url: str, jobs: int = JOBS
+) -> RefreshReport:
+    """Rebuild the placed consensus of the companies whose estimates
+    changed."""
+    companies = sorted({o.listing.company_id for o in outcomes if o.changed})
+    if not companies:
+        return RefreshReport()
+    report = await refresh_companies(
+        companies, database_url, stages=[ESTIMATES.name], jobs=jobs
+    )
+    for failure in report.failures:
+        logger.error("%s", failure)
+    print(
+        f"{ESTIMATES.name} refreshed for {len(companies) - len(report.failures)} "
+        f"of {len(companies)} companies",
+        flush=True,
+    )
+    return report
 
 
 async def backup(*, database_url: str, dest: Path) -> int:

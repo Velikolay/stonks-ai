@@ -98,9 +98,16 @@ def test_each_pipeline_names_its_stages_group():
         "kpi",
         "splits",
         "prices",
+        "estimates",
         "ratios",
     )
-    assert pipeline.ISOLATED_GROUPS == ("kpi", "splits", "prices", "ratios")
+    assert pipeline.ISOLATED_GROUPS == (
+        "kpi",
+        "splits",
+        "prices",
+        "estimates",
+        "ratios",
+    )
 
 
 def _groups(names):
@@ -109,7 +116,8 @@ def _groups(names):
 
 def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
     """The ratios follow the statements and the KPIs: one stage of either
-    brings the whole group, after them; the splits and prices do not."""
+    brings the whole group, after them; the splits, prices and estimates do
+    not."""
     assert _groups(["kpi"]) == ["kpi", "ratios"]
     assert _groups(["quarterly_financials"]) == ["financials", "ratios"]
     assert [s.name for s in pipeline.select_stages(["quarterly_financials"])] == [
@@ -119,6 +127,7 @@ def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
     ]
     assert _groups(["splits"]) == ["splits"]
     assert _groups(["prices"]) == ["prices"]
+    assert _groups(["estimates"]) == ["estimates"]
     assert _groups(["ratios"]) == ["ratios"]
     assert _groups(["ratios", "kpi"]) == ["kpi", "ratios"]
 

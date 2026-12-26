@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from decimal import Decimal
 from typing import Any, AsyncIterator, Iterable, Mapping, Optional, Sequence
 
@@ -40,6 +40,20 @@ SNAPSHOTS = qualified("estimate_snapshots")
 ACTUALS = qualified("estimate_actuals")
 PAYLOADS = qualified("estimate_payloads")
 TICKERS = qualified("tickers")
+CONSENSUS = qualified("consensus_estimates")
+
+#: A snapshot is read for a day up to this many days after the last day it
+#: was seen; after that the period has no consensus that day
+#: (docs/estimates.md, section 9).
+STALE_DAYS = 120
+
+#: What the API serves of a placed snapshot.
+_CONSENSUS_COLUMNS = (
+    "metric, period, fiscal_year, fiscal_quarter, period_end, "
+    "provider_period_end, as_of, seen_through, mean, low, high, analysts, "
+    "year_ago, currency, origin, source, split_factor, reported_on, "
+    "source_url, quote"
+)
 
 #: A series' state after its last fetch.
 OK = "ok"
@@ -173,6 +187,15 @@ class SeriesState:
 
 
 @dataclass(frozen=True)
+class Listed:
+    """The listing a ticker's estimates are read from."""
+
+    ticker_id: int
+    company_id: int
+    ticker: str
+
+
+@dataclass(frozen=True)
 class Written:
     """What one store wrote."""
 
@@ -226,6 +249,60 @@ class EstimateOperationsAsync:
         """Every series row."""
         rows = await self._all(f"SELECT * FROM {SERIES} ORDER BY ticker_id, source")
         return [SeriesState(**r) for r in rows]
+
+    async def listing_of(self, ticker: str) -> Optional[Listed]:
+        """The listing a ticker's estimates are read from: the ticker's own
+        where it has a series, else its company's first that has one."""
+        rows = await self._all(
+            f"SELECT t.id AS ticker_id, t.company_id, t.ticker FROM {TICKERS} t "
+            f"JOIN {TICKERS} r ON r.company_id = t.company_id "
+            "WHERE upper(r.ticker) = upper(:ticker) "
+            f"AND EXISTS (SELECT 1 FROM {SERIES} s WHERE s.ticker_id = t.id) "
+            "ORDER BY t.id = r.id DESC, t.id LIMIT 1",
+            ticker=ticker,
+        )
+        return Listed(**rows[0]) if rows else None
+
+    async def consensus(self, ticker_id: int, day: date) -> list[dict[str, Any]]:
+        """Each fiscal period's consensus as it stood on ``day``: its latest
+        placed snapshot from that day or before, seen within
+        :data:`STALE_DAYS` of it, of a period not yet reported on it; and
+        the latest long-term rate the same way."""
+        rows = await self._all(
+            f"SELECT DISTINCT ON (metric, period, fiscal_year, fiscal_quarter) "
+            f"{_CONSENSUS_COLUMNS} FROM {CONSENSUS} "
+            "WHERE ticker_id = :t AND as_of <= :d "
+            "AND seen_through >= :since "
+            "AND (reported_on IS NULL OR reported_on > :d) "
+            "ORDER BY metric, period, fiscal_year, fiscal_quarter, "
+            "as_of DESC, snapshot_id DESC",
+            t=ticker_id,
+            d=day,
+            since=day - timedelta(days=STALE_DAYS),
+        )
+        return [dict(r) for r in rows]
+
+    async def history(
+        self,
+        ticker_id: int,
+        metric: str,
+        fiscal_year: Optional[int],
+        fiscal_quarter: Optional[int],
+    ) -> list[dict[str, Any]]:
+        """Every placed snapshot of one period, by day: a long-term rate's
+        with no fiscal year or quarter."""
+        rows = await self._all(
+            f"SELECT {_CONSENSUS_COLUMNS} FROM {CONSENSUS} "
+            "WHERE ticker_id = :t AND metric = :m "
+            "AND fiscal_year IS NOT DISTINCT FROM CAST(:y AS integer) "
+            "AND fiscal_quarter IS NOT DISTINCT FROM CAST(:q AS integer) "
+            "ORDER BY as_of, snapshot_id",
+            t=ticker_id,
+            m=metric,
+            y=fiscal_year,
+            q=fiscal_quarter,
+        )
+        return [dict(r) for r in rows]
 
     async def snapshots(self, ticker_id: int, source: str) -> list[StoredRow]:
         """The listing's stored snapshots of ``source``, every origin."""

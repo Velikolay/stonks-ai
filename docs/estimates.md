@@ -1,6 +1,6 @@
 # Analyst consensus estimates: design and implementation plan
 
-Status (2026-12-26): phase 1 is built: the raw store, Yahoo's consensus behind an `EstimatesProvider` interface, the payloads in the blob store, `make estimates-ingest`, `make estimates-backup` and `estimates-restore`, and the schedule lines. From its first run every priced listing's consensus is kept day by day, which is the part nothing can make up later. Phases 2 to 7 are the design below: placing the snapshots on fiscal periods, history from the Internet Archive and Yahoo's quarterly record, the agent tier for fiscal years three to five, the forward ratios, the docs and the UI. Section 14 lists the build order, and section 15 the owner's decisions.
+Status (2026-12-26): phases 1 and 2 are built. Phase 1 is the raw store, Yahoo's consensus behind an `EstimatesProvider` interface, the payloads in the blob store, `make estimates-ingest`, `make estimates-backup` and `estimates-restore`, and the schedule lines: from its first run every priced listing's consensus is kept day by day, which is the part nothing can make up later. Phase 2 is the `estimates` refresh group, which places each snapshot on the company's fiscal quarter or year on today's share count, the `/estimates` endpoints and diagnostic `22`. Phases 3 to 7 are the design below: history from the Internet Archive and Yahoo's quarterly record, the agent tier for fiscal years three to five, the forward ratios, the docs and the UI. Section 14 lists the build order, and section 15 the owner's decisions.
 
 ## 1. Context
 
@@ -29,7 +29,7 @@ Decisions taken by the owner (2026-12-26):
 | Agent tier | `consensus-estimates.csv` in the company's folder, in git, each row with its URL, as-of day and quote. A config table loaded by `make overrides-load`, as `kpi-manual-facts.csv` is. Written only by the skill `source-consensus-estimates` (phase 4) |
 | Origins | `provider` (the live response), `trend` (Yahoo's EPS mean 7, 30, 60 and 90 days ago, which seeds the 90 days before the first run and fills missed runs), `history` (Yahoo's per-quarter record), `archive` (the Internet Archive's captures), and `manual` (the CSV). Where two give one period and day, the first in that order wins |
 | Derived | Pipeline `estimates`, after `prices` and before `ratios`. It places each snapshot on its fiscal period and today's share count, pairs each quarter's final consensus with its actual, and builds the forward bases a daily ratio divides by |
-| Refresh | `make estimates-ingest`, run daily from the schedule. From phase 2 it refreshes the `estimates` group of the companies it changed, and `RATIOS.follows` brings the ratios after it |
+| Refresh | `make estimates-ingest`, run daily from the schedule, refreshes the `estimates` group of the companies it changed. From phase 5 `RATIOS.follows` brings the ratios after it |
 | Durability | `make estimates-backup` and `estimates-restore` keep the raw tables keyed by ticker, not by `ticker_id`. `make db-reset` dumps them first. Deleting a ticker that has estimates is refused, never cascaded |
 
 ```mermaid
@@ -61,11 +61,11 @@ Checked by request on 2026-12-26.
 
 What shapes the rules:
 
-- **Period ends.** Yahoo dates a period by its month end: Apple's quarter ending 2026-12-26 is "2026-12-31", Costco's ending 2026-11-23 is "2026-11-30". The raw rows keep Yahoo's date, and phase 2 places it on the company's fiscal calendar.
+- **Period ends.** Yahoo dates a period by its month end: Apple's quarter ending 2026-12-26 is "2026-12-31", Costco's ending 2026-11-23 is "2026-11-30". The raw rows keep Yahoo's date, and the refresh places it on the company's fiscal calendar (section 9).
 - **Currency per metric.** TSM's EPS is in USD per ADR and its revenue in TWD. ASML's are both EUR.
-- **Yahoo's periods roll late and skip.** Costco's `0q` still names the quarter it reported on 2026-12-10, at the final consensus of 4.94 against the 5.66 reported, and its `+1q` is the third quarter (2027-05-31), skipping the second. The raw rows keep what was served; phase 2 drops a period already reported by its `as_of`.
+- **Yahoo's periods roll late and skip.** Costco's `0q` still names the quarter it reported on 2026-12-10, at the final consensus of 4.94 against the 5.66 reported, and its `+1q` is the third quarter (2027-05-31), skipping the second. The raw rows keep what was served; the refresh dates each period's results, and a read on a day leaves out a period already reported by then (section 9).
 - **The street's basis.** Consensus EPS is on the analysts' basis, often non-GAAP. The statements' EPS is GAAP. Yahoo's `earnings.defaultMethodology` names a default per company ("gaap" for Apple); phase 3 checks each quarter's actual against both of our EPS series.
-- **Fiscal years ahead.** `FiscalCalendar` reaches two years past the last annual report (`EXTRAPOLATED_YEARS`). Years +3 to +5 need the helper of phase 2.
+- **Fiscal years ahead.** `FiscalCalendar` reaches two years past the last annual report (`EXTRAPOLATED_YEARS`). Years +3 to +5 are placed on `FiscalCalendar.extended` (section 9).
 
 ## 4. Code layout
 
@@ -79,12 +79,14 @@ What shapes the rules:
 | [filings/market/http.py](../filings/market/http.py) | sources | Extended: query parameters, text, a visit for cookies, `Unauthorized` | 1 |
 | [filings/db/estimates.py](../filings/db/estimates.py) | storage | The store, the run lock, backup and restore | 1 |
 | [filings/scripts/estimates.py](../filings/scripts/estimates.py) | composition | `make estimates-ingest`, `-backup`, `-restore` | 1 |
-| `filings/market/estimates/periods.py`, `forward.py` | sources | Placing a period, fiscal years ahead, the split switch, staleness, the NTM blend | 2, 5 |
-| `filings/market/estimates/stages.py` | pipelines, new layer `estimates` | The `ESTIMATES` record: `consensus_estimates`, `estimate_surprises`, `forward_bases` | 2, 3, 5 |
+| [filings/market/estimates/placement.py](../filings/market/estimates/placement.py) | sources | Placing a period, the years ahead, the day a period's results came out, the split switch, pure | 2 |
+| [filings/splits/counts.py](../filings/splits/counts.py) | sources | `per_share_factor`: a per-share figure onto today's count across the splits after its day, for any pipeline | 2 |
+| [filings/market/estimates/stages.py](../filings/market/estimates/stages.py) | pipelines, layer `estimates` | The `ESTIMATES` record: `consensus_estimates`; `estimate_surprises` (3), `forward_bases` (5) | 2, 3, 5 |
+| `filings/market/estimates/forward.py` | sources | Staleness and the NTM blend of the forward bases | 5 |
 | `filings/market/estimates/yahoo_history.py`, `yahoo_archive.py` | sources | Yahoo's quarterly record; the archive's captures (CDX listing paced and retried as [documents/ir.py](../filings/documents/ir.py) does, at most one capture a week) | 3 |
-| `api/estimates.py` | composition | `/estimates` endpoints | 2 |
+| [api/estimates.py](../api/estimates.py) | composition | `/estimates` endpoints | 2 |
 
-Reused as they are: `Client` and `Throttle`, `priced_tickers()` and `resolve_listings` of the prices, the run-lock pattern of [db/prices.py](../filings/db/prices.py), `refresh_companies`, `Pipeline.follows`, `calendar_of` and the release rule of [prices/periods.py](../filings/market/prices/periods.py).
+Reused as they are: `Client` and `Throttle`, `priced_tickers()` and `resolve_listings` of the prices, `calendar_of` with `FiscalCalendar.period_of` and `period_end_of`, the own filing days of the ratios, the run-lock pattern of [db/prices.py](../filings/db/prices.py), `refresh_companies`, `Pipeline.follows`, and (phase 5) the release rule of [prices/periods.py](../filings/market/prices/periods.py).
 
 ## 5. The provider interface
 
@@ -108,7 +110,7 @@ Yahoo's adapter ([yahoo.py](../filings/market/estimates/yahoo.py)):
 
 ## 6. Data model
 
-Migration [0013_add_estimates.py](../migrations/versions/0013_add_estimates.py), a new domain. Phase 1 creates the raw tables. Phase 2 adds the derived ones, and phase 4 the config table.
+Migration [0013_add_estimates.py](../migrations/versions/0013_add_estimates.py), a new domain. Phase 1 creates the raw tables, phase 2 the first derived one; phases 3 and 5 add the other derived ones, and phase 4 the config table.
 
 ```
 raw.estimate_series     PK (ticker_id, source)
@@ -129,15 +131,19 @@ raw.estimate_payloads   PK (ticker_id, source, kind, observed_on)
     kind ('quote_summary'; phase 3: 'history', 'archive'), fetched_at, url, sha256
 ```
 
-Phase 2 adds:
+Derived, rebuilt by the `estimates` refresh group:
 
 ```
-derived.consensus_estimates  company_id, ticker_id, metric, fiscal_year, fiscal_quarter (0: the year),
-    period_end, as_of, seen_through, mean, low, high, analysts, currency, origin,
-    split_factor (per-share rows on today's count), source_url, quote
-derived.estimate_surprises   per fiscal quarter: final consensus, provider actual, surprise, and
+derived.consensus_estimates  PK snapshot_id (the raw snapshot's id)   phase 2
+    company_id, ticker_id, source, origin, metric, period,
+    fiscal_year, fiscal_quarter (0: the year; null for long_term),
+    period_end (the calendar's), provider_period_end (the provider's month end),
+    as_of, seen_through, mean, low, high, analysts, year_ago, currency (per-share figures on today's count),
+    split_factor (what they were multiplied by), reported_on (the day the period's results came out),
+    source_url, quote
+derived.estimate_surprises   per fiscal quarter: final consensus, provider actual, surprise, and   phase 3
     basis ('gaap', 'adjusted', 'unknown': which of our EPS series the actual follows)
-derived.forward_bases        per listing and effective_date: eps_fy1, eps_fy2, eps_ntm, revenue_fy1,
+derived.forward_bases        per listing and effective_date: eps_fy1, eps_fy2, eps_ntm, revenue_fy1,   phase 5
     revenue_fy2, revenue_ntm, eps_growth_long_term, as_of, origin, approximate
 ```
 
@@ -163,7 +169,7 @@ Each run brings the points of four lags. Over a listing's first 90 days they fil
 
 **An actual** follows the provider rules, its values being the reported day, the actual, the final consensus and the currency. Yahoo restates per-share actuals at a split, which then shows as a new row.
 
-**No refusal.** The prices refuse a response that moves a stored close, since it would overwrite good history. A consensus overwrites nothing: a jump is one more row. It is kept, the run warns where a per-share mean moves more than 40% in a day (`JUMP`), and phase 2's diagnostic lists it beside the splits. Refusing would lose the day for good. So unlike the prices there is no `conflict` status and no `FORCE`.
+**No refusal.** The prices refuse a response that moves a stored close, since it would overwrite good history. A consensus overwrites nothing: a jump is one more row. It is kept, the run warns where a per-share mean moves more than 40% in a day (`JUMP`), and diagnostic `22` lists a placed mean that moves more than 25%, on today's share count, away from a release. Refusing would lose the day for good. So unlike the prices there is no `conflict` status and no `FORCE`.
 
 ## 8. Ingest, schedule and durability
 
@@ -188,11 +194,14 @@ The schedule: `make estimates-schedule` prints the line that runs the ingest onc
 
 ## 9. Placement and the derived tables (phase 2)
 
-- **Placing a period.** The provider's month end is the fiscal period whose calendar end is within 20 days of it. A year beyond the calendar's reach is the last year end shifted by whole years: a helper beside `FiscalCalendar` extends its 52- and 53-week years by the rule its filings follow. A row no period takes is listed by the diagnostic, never guessed.
-- **A period already reported** by its `as_of` (the release rule of `releases`, then ratios.md decision 10) is dropped from the forward bases. It stays in `consensus_estimates` as the period's final consensus.
-- **Share count.** A per-share estimate is on the count of its `as_of`. It is put on today's count by every split after it (ratios.md section 5, rule 1), with the pure step in the splits library so both pipelines use it. Yahoo moves its estimates to a new count some days around the ex-date, so the switch is the first snapshot whose mean steps by the split's ratio, else the ex-date.
-- **Origins.** One period and day takes `manual` over `provider` over `trend`, then `history` and `archive`. A manual figure a later provider snapshot covers (the same fiscal year, now `fy2` at Yahoo) yields to it.
-- **Staleness.** A day uses a snapshot for 120 days after its `seen_through`, else it has no forward base: the archive's gaps stay gaps.
+The `estimates` pipeline ([stages.py](../filings/market/estimates/stages.py), the `ESTIMATES` record) runs after the prices and before the ratios. Its one stage so far, `consensus_estimates`, reads `raw.estimate_snapshots`, `raw.estimate_actuals`, the provider's split list in `raw.price_actions` and `core.filings`, and writes one row per snapshot a fiscal period takes. `make estimates-ingest` refreshes the group for every company whose estimates it changed, and a plain `make refresh` runs it after the prices, so a new filing that moves a quarter's end moves its estimates with it. `make refresh COMPANY_IDS= STAGES=estimates` rebuilds it alone. The rules are pure, in [placement.py](../filings/market/estimates/placement.py):
+
+- **Placing a period.** The provider's month end is placed by the company's fiscal calendar (`calendar_of`, from its filings), on the quarter grid an untagged document's column is placed by (`FiscalCalendar.period_of`), and kept where the period it names ends within 31 days of the provider's date (`PLACE_DAYS`): Costco's third quarter ends about May 10 and Yahoo dates it May 31, 21 days later. A year must land on a fourth quarter. The row keeps both ends: `period_end`, the calendar's (Apple's fiscal 2027 ends 2027-09-26), and `provider_period_end` (2027-09-30). A row no period takes is left out and listed by `22`, never guessed. On the first run all 485 snapshots of the 21 listings were placed.
+- **Years ahead.** A forecast may name a fiscal year past the calendar's reach, which ends two years after the last annual report. `FiscalCalendar.extended(6)` adds six year ends after its last, each that one shifted by whole years to the same date, so fiscal years +3 to +5 have ends; a 52- or 53-week year end drifts a day a year from its true date, well within the 31 days. An unfiled quarter's end is the calendar's estimate, which for a 52- or 53-week filer can be a few days off (`period_end_of`): Apple's first quarter of fiscal 2027 reads 2026-12-28, thirteen weeks after the candidate year end 2026-09-28 (fiscal 2024's shifted two years), where it ends 2026-12-26. Only the displayed end and, from phase 5, the share of a year still ahead read it.
+- **One row per period and day.** Two snapshots of one listing, metric and fiscal period first seen on one day keep one: the first origin (`provider`, `trend`, then phase 3's `history` and `archive`; phase 4 puts `manual` first), then the provider date nearest the period's end, then the first stored.
+- **Reported.** `reported_on` is the day the period's results came out: the provider's actual's reported day, else the day the period's own 10-Q, or for a year or a fourth quarter its 10-K or 20-F, was first filed (the ratios' rule). A snapshot before that day is a forecast; one from it on is the period's final consensus, which Yahoo keeps serving for a while (Costco's first quarter of fiscal 2027, reported on 2026-12-10). The rows stay in the table; a read on a day leaves out the periods already reported by then.
+- **Share count.** A per-share figure (EPS, its range and year-ago figure) stands on the count of its day and is put on today's by every split after it (`per_share_factor` in [splits/counts.py](../filings/splits/counts.py), ratios.md section 5, rule 1), with the factor kept in `split_factor`. The splits are the provider's own list, `raw.price_actions` (decision E). Yahoo moves its estimates onto a split's new count some days around the ex-date, and not every period on the same day, so each period's switch is read from its own means (`switch_day`): within 30 days of the ex-date a snapshot is on the count whose level it is nearer, the last mean before the window being on the old count and the first after it on the new (one side missing is the other moved by the ratio); the switch is the first snapshot in the window from which every later one is on the new count. With none in the window it is the ex-date, with none moved the window's end.
+- **Staleness.** A read on day D takes, per period, the latest snapshot first seen by D and seen within the 120 days before it (`STALE_DAYS`): the archive's gaps stay gaps, and a period the provider stopped serving drops out.
 
 ## 10. History (phase 3)
 
@@ -255,18 +264,22 @@ Read from `forward_bases`, which the estimates pipeline publishes, with one more
 
 ## 13. API and diagnostics (phase 2 on)
 
-- `GET /estimates/?ticker=`: the current consensus per fiscal quarter and year, far years included, each with its range, analysts, `as_of`, origin and source.
-- `GET /estimates/history?ticker=&metric=&fiscal_year=&fiscal_quarter=`: how one period's consensus moved, ending at its actual.
-- `GET /estimates/surprises?ticker=`: consensus against actual per quarter, with the basis.
-- `GET /admin/estimates/status`: every series as the last run left it, and the due list.
-- `sql/diagnostics/22_estimates.sql`, every section with `company_id`:
-  - priced listings with no series, and failed or unchecked series;
-  - rows the calendar could not place;
-  - a missing `fy1`, `fy2` or next quarter, and far years due;
-  - manual rows off their anchor;
-  - a consensus that moves more than 25% between snapshots with no split or release;
-  - quarters whose actual follows neither EPS series;
-  - history coverage per company and origin by year.
+Built in phase 2 ([api/estimates.py](../api/estimates.py)):
+
+- `GET /estimates/?ticker=&as_of=`: the consensus as known on a day, by default the series' last day: per fiscal quarter, year and the long-term rate, the latest snapshot seen within 120 days whose results were not out, each with its range, analysts, year-ago figure, currency, `as_of`, `seen_through`, origin, source, both period ends and `split_factor`, and the next earnings date. A ticker resolves to its own series, else its company's first listing that has one (GOOG reads GOOGL's).
+- `GET /estimates/history?ticker=&metric=&fiscal_year=&fiscal_quarter=`: every snapshot of one period, by day, with the day its results came out. The long-term rate takes no fiscal period; every other metric needs both. Phase 3 adds the actual at its end.
+- `GET /admin/estimates/status`: every priced listing's series as the last run left it, `missing` for one never stored, the days each is behind the newest, and the counts by status.
+
+Diagnostic `22` ([22_estimates.sql](../sql/diagnostics/22_estimates.sql)), every section with `company_id`:
+
+- priced listings with no series;
+- series whose last run failed, or that no run checked for three days;
+- provider dates no fiscal period takes;
+- listings whose last day lacks a quarter ahead or two fiscal years ahead, for EPS or revenue (on 2026-12-26, Broadcom: Yahoo still served fiscal 2026, reported on 2026-12-09, and fiscal 2027 alone);
+- a consensus that moves more than 25% from one snapshot to the next, on today's share count, with no release in the ten days before;
+- coverage by company, origin and year.
+
+Phase 3 adds `GET /estimates/surprises?ticker=` (consensus against actual per quarter, with the basis) and the section of quarters whose actual follows neither EPS series; phase 4 the due list on the status, far years due and manual rows off their anchor.
 
 ## 14. Implementation phases
 
@@ -274,7 +287,7 @@ Each is one PR, green on `make all`.
 
 0. **Design doc** (built, 2026-12-26): this document. Ratios.md's gap 7 points here.
 1. **Store and live ingest** (built, 2026-12-26), shipped with phase 0: migration 0013's raw tables, the models, the protocol, the Yahoo adapter with its crumb, payloads in the blob store, the merge rules, the lock, `make estimates-ingest`, backup and restore, the schedule line.
-2. **Placement and API.** The `ESTIMATES` record with `consensus_estimates`, the fiscal years ahead, the split step, the `/estimates` endpoints, diagnostic `22`.
+2. **Placement and API** (built, 2026-12-26). The `ESTIMATES` record with `consensus_estimates`, the fiscal years ahead, the split step, the `/estimates` endpoints, diagnostic `22`, and the refresh after each ingest.
 3. **History.** Yahoo's quarterly record and `estimate_surprises`; the archive and `BACKFILL=1`; coverage measured per company.
 4. **Agent tier.** The CSV and its checks, `make estimates-due`, the skill with its references and evals, the onboarding and review edits. Then the skill is run for the 21 companies, once the owner agrees.
 5. **Forward ratios.** `forward_bases`, the catalog's ratios, `follows`, sequenced with ratios phase 5.
@@ -285,7 +298,7 @@ Each is one PR, green on `make all`.
 
 Taken by the owner (2026-12-26): the agent skill for years +2 to +5, and history from the archive and Yahoo's quarterly record with honest gaps (section 1).
 
-Taken while building phase 1, and open to the owner's change:
+Taken while building phases 1 and 2, and open to the owner's change:
 
 | # | Decision | Taken | Why |
 | --- | --- | --- | --- |
@@ -293,6 +306,9 @@ Taken while building phase 1, and open to the owner's change:
 | B | Deleting a ticker with estimates | Refused (`ON DELETE RESTRICT`) | The provider cannot give them back |
 | C | Where the agent's rows live | A config table loaded from the CSV, not `raw` | The raw tables hold what the ingest observed. The CSV is in git and reproducible, as the KPI manual facts are |
 | D | How long a gap a row spans | Seven days (`MAX_GAP`) | The EPS trend can confirm a week; a longer outage starts a new row, so a span means seen |
+| E | The splits the estimates are put on today's count by | The provider's own list (`raw.price_actions`), not `derived.stock_splits` | Yahoo moves its estimates on the splits it lists, and the price charts apply the same list, so a forward P/E divides a price and an EPS on one count. The pipeline then follows no other, and a refresh of the estimates alone needs nothing rebuilt first |
+| F | How far a placed period's end may sit from the provider's date | 31 days, not the plan's 20 | Costco's third quarter ends 21 days before the month end Yahoo gives it; the calendar's quarter grid allows 30 |
+| G | The day a period's results came out | The provider's reported day, else the period's own 10-Q, 10-K or 20-F filing day | Both are stored inputs of the pipeline; the earnings release date the prices read is decision 10's rule, used from phase 5 for the day a forward base takes effect |
 
 Left to the owner, with the plan's defaults:
 

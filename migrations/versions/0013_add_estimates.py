@@ -16,6 +16,11 @@ A consensus cannot be fetched again for a past day, so these tables refer
 to ``core.tickers`` on delete restrict: a ticker that has estimates is not
 deleted with them.
 
+Derived, rebuilt by the ``estimates`` refresh group:
+
+- ``consensus_estimates``: each snapshot placed on the company's fiscal
+  quarter or year, its per-share figures on today's share count.
+
 Revision ID: 0013
 Revises: 0012
 Create Date: 2026-12-26 00:00:00.000000
@@ -194,8 +199,58 @@ def upgrade() -> None:
         schema="raw",
     )
 
+    op.create_table(
+        "consensus_estimates",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        sa.Column("snapshot_id", sa.BigInteger(), autoincrement=False, nullable=False),
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("origin", sa.String(), nullable=False),
+        sa.Column("metric", sa.String(), nullable=False),
+        sa.Column("period", sa.String(), nullable=False),
+        # The fiscal quarter (1-4) or year (0); none for a long-term rate.
+        sa.Column("fiscal_year", sa.Integer(), nullable=True),
+        sa.Column("fiscal_quarter", sa.Integer(), nullable=True),
+        # The calendar's end of the period, and the provider's date for it.
+        sa.Column("period_end", sa.Date(), nullable=True),
+        sa.Column("provider_period_end", sa.Date(), nullable=True),
+        sa.Column("as_of", sa.Date(), nullable=False),
+        sa.Column("seen_through", sa.Date(), nullable=False),
+        # On today's share count: the provider's figure times split_factor.
+        sa.Column("mean", FIGURE, nullable=False),
+        sa.Column("low", FIGURE, nullable=True),
+        sa.Column("high", FIGURE, nullable=True),
+        sa.Column("analysts", sa.Integer(), nullable=True),
+        sa.Column("year_ago", FIGURE, nullable=True),
+        sa.Column("currency", sa.String(length=3), nullable=True),
+        sa.Column("split_factor", sa.Float(), nullable=False),
+        # The day the period's results came out, where they have.
+        sa.Column("reported_on", sa.Date(), nullable=True),
+        sa.Column("source_url", sa.String(), nullable=True),
+        sa.Column("quote", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("snapshot_id"),
+        sa.CheckConstraint(
+            "fiscal_quarter IS NULL OR fiscal_quarter BETWEEN 0 AND 4",
+            name="ck_consensus_estimates_quarter",
+        ),
+        schema="derived",
+    )
+    op.create_index(
+        "ix_consensus_estimates_company_id",
+        "consensus_estimates",
+        ["company_id"],
+        schema="derived",
+    )
+    op.create_index(
+        "ix_consensus_estimates_period",
+        "consensus_estimates",
+        ["ticker_id", "metric", "fiscal_year", "fiscal_quarter", "as_of"],
+        schema="derived",
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("consensus_estimates", schema="derived")
     for table in (
         "estimate_payloads",
         "estimate_actuals",

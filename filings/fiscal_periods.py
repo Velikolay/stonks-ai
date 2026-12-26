@@ -20,7 +20,7 @@ from __future__ import annotations
 
 from calendar import monthrange
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, timedelta
 from typing import Any, Iterable, Optional, Sequence
 
@@ -192,6 +192,19 @@ class FiscalCalendar:
             tuple(sorted(known.items())),
             quarter_weeks(year_ends, known),
         )
+
+    def extended(self, years: int) -> "FiscalCalendar":
+        """The calendar with ``years`` more year ends after its last one,
+        each the last shifted by whole years.
+
+        A forecast names fiscal years up to five ahead of the latest annual
+        report, past the :data:`EXTRAPOLATED_YEARS` the calendar reaches on
+        its own. A 52/53-week year end drifts a day a year from its true
+        date, well within the tolerance a period end is placed by.
+        """
+        last = self.year_ends[-1]
+        more = tuple(_shift_years(last, n) for n in range(1, years + 1))
+        return replace(self, year_ends=self.year_ends + more)
 
     def filed_period_of(self, period_end: date) -> Optional[Period]:
         """The fiscal period a filing of the company closed on ``period_end``.

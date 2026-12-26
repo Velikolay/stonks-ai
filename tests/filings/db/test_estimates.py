@@ -208,3 +208,86 @@ async def test_a_backup_of_no_tables_writes_nothing(
     monkeypatch.setattr(type(db.estimates), "exists", missing)
     assert await script.backup(database_url=test_db_url, dest=tmp_path) == 0
     assert list(tmp_path.iterdir()) == []
+
+
+# --- Placed on the calendar (phase 2) ------------------------------------------
+
+#: Apple's fiscal 2025 and 2026, as its filings declare them.
+APPLE_FILINGS = (
+    ("10-K", date(2025, 10, 31), date(2025, 9, 27), 2025, 4),
+    ("10-Q", date(2026, 1, 30), date(2025, 12, 27), 2026, 1),
+    ("10-Q", date(2026, 5, 1), date(2026, 3, 28), 2026, 2),
+    ("10-Q", date(2026, 7, 31), date(2026, 6, 27), 2026, 3),
+    ("10-K", date(2026, 10, 30), date(2026, 9, 26), 2026, 4),
+)
+
+
+def _file(test_engine, company: int) -> None:
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO core.filing_entities (id, registry, number, status, "
+                "company_id) VALUES (1, 'SEC', '320193', 'active', :c)"
+            ),
+            {"c": company},
+        )
+        for i, (form, filed, end, year, quarter) in enumerate(APPLE_FILINGS, 1):
+            conn.execute(
+                text(
+                    "INSERT INTO core.filings (id, company_id, filing_entity_id, "
+                    "registry, number, form_type, filing_date, fiscal_period_end, "
+                    "fiscal_year, fiscal_quarter) VALUES (:id, :c, 1, 'SEC', "
+                    ":number, :form, :filed, :end, :year, :quarter)"
+                ),
+                {
+                    "id": i,
+                    "c": company,
+                    "number": f"0000320193-{i}",
+                    "form": form,
+                    "filed": filed,
+                    "end": end,
+                    "year": year,
+                    "quarter": quarter,
+                },
+            )
+
+
+async def test_the_refresh_places_the_consensus_and_the_api_reads_it(
+    db, listing, test_engine, test_db_url
+):
+    _file(test_engine, listing.company_id)
+    await update_listing(db.estimates, _Provider(_consensus()), listing, _Blobs())
+    report = await script.refresh_changed(
+        [script.Outcome(listing, OK, changed=True)], test_db_url, jobs=1
+    )
+    assert report.ok
+
+    found = await db.estimates.listing_of("aapl")
+    assert found is not None and found.ticker_id == listing.ticker_id
+    assert await db.estimates.listing_of("MSFT") is None
+
+    current = await db.estimates.consensus(listing.ticker_id, DAY)
+    keyed = {(r["metric"], r["fiscal_year"], r["fiscal_quarter"]): r for r in current}
+    assert set(keyed) == {
+        (metric, year, quarter)
+        for metric in ("eps", "revenue")
+        for year, quarter in ((2027, 1), (2027, 2), (2027, 0), (2028, 0))
+    }
+    year = keyed[("eps", 2027, 0)]
+    assert year["mean"] == Decimal("9.43394") and year["analysts"] == 40
+    assert year["period_end"] == date(2027, 9, 26)
+    assert year["provider_period_end"] == date(2027, 9, 30)
+    assert year["origin"] == "provider" and year["reported_on"] is None
+
+    # A day before the first run reads the EPS trend alone; 121 days after
+    # the last one, nothing.
+    earlier = await db.estimates.consensus(listing.ticker_id, DAY - timedelta(30))
+    assert {r["origin"] for r in earlier} == {"trend"}
+    assert {r["metric"] for r in earlier} == {"eps"}
+    assert await db.estimates.consensus(listing.ticker_id, DAY + timedelta(121)) == []
+    assert await db.estimates.consensus(listing.ticker_id, DAY + timedelta(120))
+
+    history = await db.estimates.history(listing.ticker_id, "eps", 2027, 0)
+    assert [r["origin"] for r in history] == ["trend"] * 4 + ["provider"]
+    assert history[-1]["mean"] == Decimal("9.43394")
+    assert [r["as_of"] for r in history] == sorted(r["as_of"] for r in history)
