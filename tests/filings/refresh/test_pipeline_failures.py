@@ -74,11 +74,14 @@ def test_a_stage_cannot_read_another_pipelines_config():
 
 
 def test_a_narrow_refresh_loads_only_its_pipelines_config():
+    """``STAGES=kpi`` brings the ratios, which follow the KPIs, and their
+    config; no statement override."""
     assert pipeline.config_tables(pipeline.select_stages(["kpi"])) == [
         "kpi_definitions",
         "kpi_mappings",
         "kpi_prose_facts",
         "kpi_manual_facts",
+        "ratio_input_sources",
     ]
     assert pipeline.config_tables(pipeline.select_stages(["splits"])) == [
         "stock_split_overrides"
@@ -90,8 +93,65 @@ def test_a_narrow_refresh_loads_only_its_pipelines_config():
 def test_each_pipeline_names_its_stages_group():
     for record in pipeline.PIPELINES:
         assert {stage.group for stage in record.stages} == {record.name}
-    assert pipeline.STAGE_GROUPS == ("financials", "kpi", "splits", "prices")
-    assert pipeline.ISOLATED_GROUPS == ("kpi", "splits", "prices")
+    assert pipeline.STAGE_GROUPS == (
+        "financials",
+        "kpi",
+        "splits",
+        "prices",
+        "ratios",
+    )
+    assert pipeline.ISOLATED_GROUPS == ("kpi", "splits", "prices", "ratios")
+
+
+def _groups(names):
+    return list(dict.fromkeys(s.group for s in pipeline.select_stages(names)))
+
+
+def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
+    """The ratios follow the statements and the KPIs: one stage of either
+    brings the whole group, after them; the splits and prices do not."""
+    assert _groups(["kpi"]) == ["kpi", "ratios"]
+    assert _groups(["quarterly_financials"]) == ["financials", "ratios"]
+    assert [s.name for s in pipeline.select_stages(["quarterly_financials"])] == [
+        "quarterly_financials",
+        "ratio_inputs",
+    ]
+    assert _groups(["splits"]) == ["splits"]
+    assert _groups(["prices"]) == ["prices"]
+    assert _groups(["ratios"]) == ["ratios"]
+    assert _groups(["ratios", "kpi"]) == ["kpi", "ratios"]
+
+
+def test_a_stage_whose_input_a_failed_group_was_to_build_is_not_run():
+    """A failed KPI group leaves its tables unbuilt in memory: the ratios
+    would read them as empty and write fewer rows over good ones."""
+    ran = []
+
+    def broken(data):
+        raise ValueError("a KPI bug")
+
+    def ratios(data):
+        ran.append(data.table("quarterly_kpis").height)
+        return schemas.RATIO_INPUTS.empty()
+
+    stages = [
+        _stage("quarterly_kpis", schemas.QUARTERLY_KPIS, (), broken, "kpi"),
+        _stage(
+            "ratio_inputs",
+            schemas.RATIO_INPUTS,
+            ("quarterly_kpis",),
+            ratios,
+            "ratios",
+        ),
+    ]
+    failures: list = []
+    assert pipeline.run_stages(CompanyData(1), stages, failures) == []
+    assert ran == []
+    assert [(f.group, f.stage) for f in failures] == [
+        ("kpi", "quarterly_kpis"),
+        ("ratios", "ratio_inputs"),
+    ]
+    assert "quarterly_kpis, which the kpi group failed" in failures[1].error
 
 
 def test_every_stage_declares_the_tables_it_is_given():

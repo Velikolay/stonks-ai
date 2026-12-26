@@ -1,0 +1,9 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+2,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:Depreciation,,,,,"Depreciation and impairment of property and equipment, and the amortization of intangibles until 2023 folded it in"
+2,depreciation_amortization,1,statement,Cash Flow Statement,goog:DepreciationandLossonDispositionofPropertyPlantandEquipment,,,,,
+2,depreciation_amortization,1,statement,Cash Flow Statement,goog:DepreciationandImpairmentonDispositionofPropertyandEquipment,,,,,
+2,depreciation_amortization,1,statement,Cash Flow Statement,goog:DepreciationAndImpairmentOnDispositionOfPropertyAndEquipment,,,,,
+2,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:AmortizationOfIntangibleAssets,,,,,
+2,depreciation_amortization,1,statement,Cash Flow Statement,goog:AmortizationandImpairmentofIntangibleandOtherAssets,,,,,
+2,depreciation_amortization,1,statement,Cash Flow Statement,goog:AmortizationandImpairmentofIntangibleAssets,,,,,
+2,depreciation_amortization,1,statement,Cash Flow Statement,goog:AmortizationAndImpairmentOfIntangibleAssets,,,,,

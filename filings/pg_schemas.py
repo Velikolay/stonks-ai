@@ -45,6 +45,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "kpi_mappings",
         "kpi_manual_facts",
         "stock_split_overrides",
+        "ratio_input_sources",
         "override_loads",
     ),
     "derived": (
@@ -66,6 +67,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "stock_splits",
         "price_adjustments",
         "period_prices",
+        "ratio_inputs",
     ),
     "review": ("kpi_fact_decisions", "data_issues"),
 }

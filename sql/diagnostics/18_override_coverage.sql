@@ -162,3 +162,62 @@ WHERE EXISTS (SELECT 1 FROM core.filings f WHERE f.company_id = r.company_id)
       )
   END
 ORDER BY r.company_id, r.granularity, r.period_end;
+
+\echo '--- Ratio input rows whose concept or KPI no line of the company carries ---'
+-- ratio-input-sources.csv: a statement row whose concept no undimensioned
+-- line of the statement tables carries on its statement, within its years,
+-- or a kpi row whose key no undimensioned KPI series has. A global row is
+-- listed when no company has a match. A company row that repeats a global
+-- row is not listed: a company's rows replace the global ones for an input,
+-- so restating the global concepts beside its own is how it keeps them. An
+-- input read by another input, a line of the published lines and a none row
+-- match nothing to check.
+WITH lines AS (
+    SELECT DISTINCT company_id, statement, concept, fiscal_year
+    FROM derived.yearly_financials
+    WHERE coalesce(axis, '') = '' AND NOT is_abstract
+    UNION
+    SELECT DISTINCT company_id, statement, concept, fiscal_year
+    FROM derived.quarterly_financials
+    WHERE coalesce(axis, '') = '' AND NOT is_abstract
+),
+kpis AS (
+    SELECT DISTINCT company_id, kpi FROM derived.quarterly_kpis
+    WHERE coalesce(axis, '') = '' AND coalesce(member, '') = ''
+    UNION
+    SELECT DISTINCT company_id, kpi FROM derived.yearly_kpis
+    WHERE coalesce(axis, '') = '' AND coalesce(member, '') = ''
+)
+SELECT o.company_id,
+       o.input,
+       o.alternative,
+       o.source,
+       o.statement,
+       o.concept,
+       o.from_year,
+       o.to_year
+FROM config.ratio_input_sources o
+WHERE o.source IN ('statement', 'kpi')
+  AND (o.company_id = 0
+       OR EXISTS (SELECT 1 FROM core.filings f WHERE f.company_id = o.company_id))
+  AND NOT EXISTS (
+      SELECT 1 FROM config.ratio_input_sources g
+      WHERE o.company_id <> 0 AND g.company_id = 0
+        AND g.input = o.input AND g.source = o.source
+        AND g.statement IS NOT DISTINCT FROM o.statement
+        AND g.concept = o.concept
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM lines l
+      WHERE o.source = 'statement'
+        AND l.statement = o.statement AND l.concept = o.concept
+        AND (o.company_id = 0 OR l.company_id = o.company_id)
+        AND l.fiscal_year BETWEEN coalesce(o.from_year, l.fiscal_year)
+                              AND coalesce(o.to_year, l.fiscal_year)
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM kpis k
+      WHERE o.source = 'kpi' AND k.kpi = o.concept
+        AND (o.company_id = 0 OR k.company_id = o.company_id)
+  )
+ORDER BY o.company_id, o.input, o.alternative, o.concept;

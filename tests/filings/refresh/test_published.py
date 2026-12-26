@@ -90,6 +90,23 @@ def test_the_published_columns_are_fixed():
         "filed_label": pl.String,
         "member": pl.String,
     }
+    assert dict(published.STATEMENT_LINES) == {
+        "line": pl.String,
+        "statement": pl.String,
+        "concept": pl.String,
+        "label": pl.String,
+        "unit": pl.String,
+        "value": pl.Decimal(38, 10),
+        "original_value": pl.Decimal(38, 10),
+        "calculated": pl.Boolean,
+        "reprint": pl.Boolean,
+        "filing_id": pl.Int32,
+        "original_filing_id": pl.Int32,
+        "period_end": pl.Date,
+        "fiscal_year": pl.Int64,
+        "fiscal_quarter": pl.Int64,
+        "period_months": pl.Int64,
+    }
     assert sorted(published.LINES) == [
         "eps_diluted",
         "gross_profit",
@@ -126,6 +143,12 @@ def test_kpi_code_names_no_statement_table():
             t for t in STATEMENT_TABLES if re.search(rf"\b{t}\b", text, re.IGNORECASE)
         ]
         assert not named, f"{path.name} names {named}"
+
+
+def test_the_statement_names_are_the_parsers():
+    from filings.parsers.sec_xbrl.parser import STATEMENTS
+
+    assert published.STATEMENT_NAMES == tuple(spec.name for spec in STATEMENTS)
 
 
 def test_a_line_is_known_by_its_statement_and_label():
@@ -169,6 +192,67 @@ def test_a_line_is_read_as_filed_and_a_reprint_is_marked():
         # A year closes the fourth quarter.
         ("revenue", Decimal(400), False, 2025, 4, 12),
     ]
+
+
+def test_statement_lines_give_every_line_on_both_bases_and_the_keyed_reading():
+    """A line by its concept, and a line of LINES by its key too, read as
+    standard_lines reads it: shown restated, first printed as filed."""
+    quarterly = _quarterly(
+        [
+            # Revenue restated in a year that moved: shown 90, filed 100.
+            _line(
+                1,
+                "Revenue",
+                "us-gaap:Revenues",
+                90,
+                1,
+                original_value=100,
+                restated_value=90,
+                original_filing_id=1,
+                restated_filing_id=2,
+                filing_id=2,
+                unit="usd",
+            ),
+            _line(
+                2,
+                "Cost of Revenue",
+                "us-gaap:CostOfRevenue",
+                40,
+                1,
+                original_value=40,
+                unit="usd",
+            ),
+            _line(
+                3,
+                "Revenue",
+                "us-gaap:Revenues",
+                7,
+                1,
+                axis="Product",
+                original_value=7,
+                unit="usd",
+            ),
+        ]
+    )
+    lines = published.statement_lines(quarterly, _yearly([]))
+    assert lines.schema == published.STATEMENT_LINES
+    keyed = published.standard_lines(quarterly, _yearly([]))
+    assert lines.select(
+        "line", "concept", "label", "value", "original_value", "unit"
+    ).rows() == [
+        ("revenue", "us-gaap:Revenues", "Revenue", Decimal(90), Decimal(100), "usd"),
+        (
+            None,
+            "us-gaap:CostOfRevenue",
+            "Cost of Revenue",
+            Decimal(40),
+            Decimal(40),
+            "usd",
+        ),
+        (None, "us-gaap:Revenues", "Revenue", Decimal(90), Decimal(100), "usd"),
+    ]
+    # The keyed row's first print is standard_lines' value.
+    assert keyed.get_column("value").to_list() == [Decimal(100)]
 
 
 def test_segment_lines_are_revenue_and_operating_income_of_reporting_segments():

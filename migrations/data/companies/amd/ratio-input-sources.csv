@@ -1,0 +1,12 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+10,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:DepreciationDepletionAndAmortization,,,,,From the cash flow statement
+10,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:DepreciationAndAmortization,,,,,
+10,depreciation_amortization,3,statement,Cash Flow Statement,us-gaap:DepreciationAmortizationAndAccretionNet,,,,,
+10,depreciation_amortization,4,statement,Cash Flow Statement,us-gaap:Depreciation,,True,,,"Depreciation and the amortization of intangibles, printed apart"
+10,depreciation_amortization,4,statement,Cash Flow Statement,us-gaap:AmortizationOfIntangibleAssets,,True,,,
+10,depreciation_amortization,5,statement,Cash Flow Statement,ifrs-full:DepreciationExpense,,True,,,
+10,depreciation_amortization,5,statement,Cash Flow Statement,ifrs-full:AmortisationExpense,,True,,,
+10,depreciation_amortization,6,statement,Cash Flow Statement,ifrs-full:AdjustmentsForDepreciationExpense,,True,,,
+10,depreciation_amortization,6,statement,Cash Flow Statement,ifrs-full:AdjustmentsForAmortisationExpense,,True,,,
+10,depreciation_amortization,7,statement,Cash Flow Statement,us-gaap:OtherDepreciationAndAmortization,,,,,"Depreciation and amortization, as printed from 2020"
+10,dividends_paid,1,input,,operating_cash_flow,0,True,,,Has never paid a dividend on its common stock

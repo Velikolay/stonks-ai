@@ -38,6 +38,9 @@ flowchart TD
     fs --> splits
     pricesraw["raw price_bars + price_actions (make prices-ingest)"] --> prices["prices group: price_adjustments, period_prices"]
     raw --> prices
+    p6 --> ratios["ratios group: ratio_inputs"]
+    p7 --> ratios
+    kpi --> ratios
     csv["migrations/data/global + companies/&lt;ticker&gt;/*.csv"] --> overrides[config tables]
     overrides --> p1
     overrides --> p2
@@ -50,6 +53,7 @@ flowchart TD
     overrides --> p7
     overrides --> kpi
     overrides --> splits
+    overrides --> ratios
 ```
 
 Raw facts are never modified. Every correction is expressed as an override row
@@ -97,7 +101,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, and each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
-| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices` | Rebuilt by `make refresh`; never hand-edited |
+| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `ratio_inputs` | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
 `public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
@@ -119,7 +123,7 @@ between them:
 | core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, `core` (the table registry, database helpers, `CompanyData`, row ids, the fiscal calendar from `filings` rows) | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
 | sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends, and the daily prices of `market/prices`) | core, storage, sources; no cycle among source packages |
-| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`), prices (`market/prices/stages`) | core, sources, their own modules, and another pipeline only through its published module |
+| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`), prices (`market/prices/stages`), ratios (`ratios`) | core, sources, their own modules, and another pipeline only through its published module |
 | composition | the package roots `filings` and `refresh`, `refresh/pipeline`, the CLI (`refresh/__main__`), `refresh/parity`, `scripts`, `api`, `app` | anything; the `kpi_*` scripts reach the statements only through `refresh/published` |
 
 A new module takes the layer of its package, except directly under
@@ -135,16 +139,19 @@ Each pipeline declares itself in one record, a `Pipeline` of
 `STATEMENTS` in [refresh/stages/](filings/refresh/stages/__init__.py),
 `KPIS` in [kpis/stages/](filings/kpis/stages/__init__.py), `SPLITS` in
 [splits/stages.py](filings/splits/stages.py), `PRICES` in
-[market/prices/stages.py](filings/market/prices/stages.py). A record lists the
+[market/prices/stages.py](filings/market/prices/stages.py), `RATIOS` in
+[ratios/stages.py](filings/ratios/stages.py). A record lists the
 pipeline's stages in order, the config tables they read, what it
-publishes to the pipelines after it, and whether its failure leaves the
-others written. [pipeline.py](filings/refresh/pipeline.py) runs the
+publishes to the pipelines after it, whether its failure leaves the
+others written, and the pipelines it `follows`: a refresh that selects
+any stage of those runs it too, after them, so `STAGES=kpi` runs the KPI
+stages and then the ratios. [pipeline.py](filings/refresh/pipeline.py) runs the
 records in order and loads only the selected ones' config, so
 `STAGES=kpi` loads no statement override. The same test holds what each
 stage reads: source tables (`core`, `raw`, and `docs`, which the
 statements read only for the tagged Q4 EPS), its own pipeline's earlier
-tables, and what an earlier pipeline publishes. A new pipeline (market
-data, ratios) is one more record.
+tables, and what an earlier pipeline publishes. A new pipeline is one
+more record.
 
 ## The loop
 
@@ -375,19 +382,23 @@ Notes other than segments (income tax, leases) are not stored.
 
 Run in this order; each stage reads the previous one.
 [pipeline.py](filings/refresh/pipeline.py) chains the nine below per company,
-then the KPI, split and price stages, keeps
+then the KPI, split, price and ratio stages, keeps
 each stage's output in memory for the next, and writes the company's rows of
-each group (the statements, `kpi`, `splits`, `prices`) in one transaction. Several
+each group (the statements, `kpi`, `splits`, `prices`, `ratios`) in one transaction. Several
 companies run at once (`--jobs`, default 4). A company that fails keeps the
-rows it had, and so does a failed `kpi`, `splits` or `prices` group; the others are
+rows it had, and so does a failed `kpi`, `splits`, `prices` or `ratios` group; the others are
 written, and the run lists every failure last and exits non-zero. A stage
+that reads a table a failed group of the run was to build is not run
+either and is listed with the failures (`_unbuilt` in
+[pipeline.py](filings/refresh/pipeline.py)): the ratios are never built on
+the KPI tables of the run before. A stage
 reads only the tables its `Stage.reads` declares, and its own pipeline's
 config tables: reading another raises, since run alone it would read that
 table as empty.
 
 **What the statements publish.** Another pipeline never reads a statement
-table. What the KPI pipeline needs of the statements it reads as four
-frames with fixed columns, built by
+table. What the KPI and ratio pipelines need of the statements they read
+as five frames with fixed columns, built by
 [published.py](filings/refresh/published.py) from the statement tables and
 stored nowhere:
 
@@ -409,6 +420,12 @@ stored nowhere:
   member there and is no member's own name (Moody's MIS and MA). The KPI
   refresh renames a member by it, and the extractor reads the same rows as
   a segment's other names.
+- `statement_lines`, for the ratios: every undimensioned line of the five
+  statements by statement, concept and label, per quarter and year, with
+  its unit, `value` as the tables show it and `original_value` as first
+  printed, the two filings, and the `calculated` and `reprint` flags; and
+  the lines of `standard_lines` by their key (`line`), read as that frame
+  reads them.
 
 A KPI stage declares a frame by name in `Stage.reads` and reads it with
 `data.table(name)`; the pipeline loads the tables it is built from, so
@@ -417,7 +434,7 @@ What a column of `quarterly_financials` means is known in that module
 only: tests hold that no KPI stage declares a statement table, that KPI
 code (the stages, [filings/kpis/](filings/kpis/), the `kpi_*` scripts)
 imports no statement stage and names no statement table, and that the
-four frames keep their columns. A new reader of the statements gets a
+five frames keep their columns. The same holds for the ratios. A new reader of the statements gets a
 frame there, not a query of its own.
 
 **Statements first, then KPIs.** The KPIs depend on the statements and
@@ -493,10 +510,20 @@ then `period_prices`, each listing's close, average, high, low and volume
 per closed fiscal quarter and year of the company's calendar (the period
 ends the KPI tables use), which `GET /prices/periods` serves and
 `GET /prices/events` places splits, dividends, releases and filings by;
-`make prices-ingest` runs the group for the companies whose prices it changed. A
-failing KPI, split or price stage leaves its group's tables as they were
-and never blocks the statements. `STAGES=kpi`, `STAGES=splits` or
-`STAGES=prices` runs a group.
+`make prices-ingest` runs the group for the companies whose prices it changed.
+After it runs the `ratios` group ([ratios/stages.py](filings/ratios/stages.py),
+[docs/ratios.md](docs/ratios.md)): `ratio_inputs`, each input a ratio is
+computed from (revenue, cost of revenue, total debt, cash, share counts,
+34 in [catalog.py](filings/ratios/catalog.py)) per company and fiscal
+quarter, trailing twelve months and year, on both bases, read from
+`statement_lines` and the KPI series by `ratio-input-sources.csv` (Ratio
+inputs, below), each with its source and quote, the day its period was
+first published and the day its figure was printed. It follows the
+statements and the KPIs, so any refresh that selects a stage of either
+runs it last. A failing KPI, split, price or ratio stage leaves its
+group's tables as they were and never blocks the statements.
+`STAGES=kpi`, `STAGES=splits`, `STAGES=prices` or `STAGES=ratios` runs a
+group (and `STAGES=kpi` the ratios after it).
 
 Rules shared by several stages (override precedence, the two conflict rules,
 rounding tolerances, unit canonicalisation, hashed row ids, sort order and
@@ -1315,7 +1342,8 @@ them): `concept-normalization-overrides.csv` (`concept`),
 `financial-facts-overrides.csv` (`facts`),
 `dimension-breakdown-overrides.csv` (`breakdowns`),
 `financial-rewrites.csv` (`rewrites`), `kpi-definitions.csv`,
-`kpi-mappings.csv`, `kpi-manual-facts.csv` and `stock-split-overrides.csv`.
+`kpi-mappings.csv`, `kpi-manual-facts.csv`, `stock-split-overrides.csv` and
+`ratio-input-sources.csv` (`ratio_input_sources`; see Ratio inputs below).
 Four more are read where they are used and checked by the same loader:
 `company-ids.csv` (migration 0002 and ingest), `ir-sources.csv`
 (`make documents-ingest SOURCES=ir`), and `price-listings.csv` and
@@ -1725,16 +1753,18 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `15_segment_alignment.sql` | Segment members a line reports on another axis than revenue, profit and cost lines on revenue's segment axis with no breakdown, segment amounts still under an axis total, breakdowns that are earlier presentations, revenue facts cut two ways but stored on one cut only |
 | `16_chart_breaks.sql` | One period that looks wrong beside its neighbours: members covering a different share of the line than the periods around it, a member negative between positive periods, two members carrying the same values under two names, distinct members of one filing merged into one label |
 | `17_kpis.sql` | KPI quarters with no release, documents not extracted, unmapped row labels, mapped rows never placed in a period, gaps in quarterly, half-yearly and yearly KPI series, prints that disagree, slots filled from a later document that restated the period by 5% or more, anchors that do not tie to XBRL, flows whose quarters miss the year, one quarter off its neighbours, facts awaiting review, guidance with no result |
-| `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
+| `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer, ratio input rows whose concept or KPI the company never prints. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell |
+| `21_ratios.sql` | Ratio inputs: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, KPI quarters the ratios group did not build, and every input's coverage per company |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
 [fix-statements](.claude/skills/fix-statements/references/reading-diagnostics.md),
 `13`-`16` in [fix-segments](.claude/skills/fix-segments/references/reading-diagnostics.md),
 `17` and `19` in [fix-kpis](.claude/skills/fix-kpis/SKILL.md), `20` in
-[docs/market-data.md](docs/market-data.md) (Diagnostics and monitoring).
+[docs/market-data.md](docs/market-data.md) (Diagnostics and monitoring),
+`21` in [docs/ratios.md](docs/ratios.md) (sections 4, 6 and 10).
 
 ## Balance Sheet structure
 
@@ -3564,6 +3594,53 @@ make refresh COMPANY_IDS=7 STAGES=prices   # the derived price tables, from what
   stored bars themselves; how to read its rows is in docs/market-data.md,
   section 12.
 
+## Ratio inputs
+
+The ratios pipeline computes ratios from the statements, the KPIs and,
+in later phases, the prices. Its design, the ratio catalog, the coverage
+measured per input, the data gaps and the build phases are in
+[docs/ratios.md](docs/ratios.md). Phase 1 is built: the inputs.
+
+```bash
+make refresh COMPANY_IDS=7 STAGES=ratios   # the ratio inputs, from the statements and KPIs as stored
+make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, quarters off their year, coverage
+```
+
+- An input is a key of [catalog.py](filings/ratios/catalog.py): its kind
+  (`flow`, `balance`, `average`) and unit (`currency`, `per_share`,
+  `shares`, `count`). Which line, concept or KPI it is read from is
+  `ratio-input-sources.csv`, in `global/` and each company's folder:
+  `company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note`.
+- `source` is `line` (a key of `standard_lines`), `statement` (a concept on
+  the statement `statement` names), `kpi` (a KPI key, the company's
+  undimensioned series), `input` (another input) or `none` (the input does
+  not apply to the company, and the note says why: SoFi's unclassified
+  balance sheet).
+- A period takes the first `alternative` that applies to it: every
+  `required` row has a figure there, at least one row has one, and all are
+  in one currency. Its figure is the sum of its rows times `weight`. A
+  required row of weight 0 is a condition, which makes the alternative 0
+  where that row prints: total debt where a balance sheet prints none,
+  dividends of a company that never paid one. `from_year` and `to_year`
+  bound a row by fiscal year, as where a filer changed a concept's sign or
+  meaning (Visa's interest expense, Mastercard's stock-based compensation).
+- A company's rows for an input replace the global rows for it, so a
+  company that adds a concept restates the global ones beside it.
+- Read by concept, not label: a label reaches a few companies, a list of
+  concepts nearly all. A concept missing from the lists shows in `21` as
+  an input with no period or a gap; a row whose concept or KPI the company
+  never prints shows in `18`.
+- Each row is on both bases, `value` (as the statement tables show it) and
+  `original_value` (as first printed); a trailing twelve months is four
+  consecutive quarters on each basis, for currency flows only until
+  per-share figures are put on one share count. `published_on` is the
+  period's earnings release, else its own filing's date.
+- After editing the file: `make overrides-load COMPANY_IDS=<ids>`, then
+  `make refresh COMPANY_IDS=<ids> STAGES=ratios`, then `21` and `18`.
+- Statement or KPI figures that are wrong are fixed there, not here: `21`
+  lists them (a negative quarter, four quarters that miss the year), and
+  docs/ratios.md section 6 lists those found when the lists were tuned.
+
 ## Guardrails
 
 - Never ingest a new company with a `LIMIT`. Load its full XBRL history first; a partial history breaks comparative-value chaining and fabricates gaps and disjoint series.
@@ -3580,6 +3657,6 @@ make refresh COMPANY_IDS=7 STAGES=prices   # the derived price tables, from what
 - Always `make refresh` after changing overrides, and always re-run `make diagnose COMPANY_IDS=...` after refreshing. An unrefreshed database shows stale results and looks like the override failed.
 - Do not report a company's charts as fixed until `16` and the chart-audit breaks for it are clear or explained. Fixing only the period someone asked about leaves the next one for them to find.
 - Do not widen an override's scope to silence a diagnostic. If a global override fixes one company and breaks another, the mapping is wrong.
-- Statements before KPIs, every time. A company's KPIs are refreshed only on statements already refreshed, and proposed only on KPI tables already refreshed; a change to the statements is followed by a KPI refresh (a plain `make refresh` does both), new or re-extracted documents by a plain refresh as well (the statements read the 10-Ks' tagged Q4 EPS from them), and a change to its segments by a new `kpi-propose` once the user agrees. See Statements first, then KPIs.
-- KPI code never reads a statement table, in SQL or as a stage input. It reads what [published.py](filings/refresh/published.py) builds; a new need gets a frame or a column there, with the statements' logic beside it.
+- Statements before KPIs, every time. A company's KPIs are refreshed only on statements already refreshed, and proposed only on KPI tables already refreshed; a change to the statements is followed by a KPI refresh (a plain `make refresh` does both), new or re-extracted documents by a plain refresh as well (the statements read the 10-Ks' tagged Q4 EPS from them), and a change to its segments by a new `kpi-propose` once the user agrees. See Statements first, then KPIs. The ratios come last and follow by themselves: a refresh that runs the statements or the KPIs runs the ratios group after them.
+- KPI and ratio code never reads a statement table, in SQL or as a stage input. It reads what [published.py](filings/refresh/published.py) builds; a new need gets a frame or a column there, with the statements' logic beside it.
 - A company-specific row's `company_id` must be the filer whose members it names. Look it up in `company-ids.csv` before writing it; a row naming `amzn:` members under Microsoft's id matches nothing and fails silently.

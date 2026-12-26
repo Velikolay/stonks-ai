@@ -1,0 +1,81 @@
+"""The ``ratios`` pipeline's record: its stages, in order, and the config
+they read (docs/ratios.md, section 8).
+
+It follows the statements and the KPIs: a refresh that selects a stage of
+either runs this group after them (``Pipeline.follows``), so its tables
+never lag what they are computed from.
+"""
+
+from __future__ import annotations
+
+import polars as pl
+
+from filings.core.inputs import CompanyData
+from filings.core.periods import calendar_of
+from filings.core.pipelines import Pipeline, Stage
+from filings.core.schemas import RATIO_INPUT_SOURCES, RATIO_INPUTS
+from filings.market.prices.periods import YEAR, fiscal_periods, releases
+
+from .inputs import (
+    frame,
+    own_filing_days,
+    readers,
+    release_days,
+    resolve,
+    sources_of,
+)
+
+
+def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
+    """Each input of the company per quarter, trailing twelve months and
+    fiscal year, on both bases, with the day its period was published."""
+    filings = data.table("filings")
+    documents = data.table("source_documents")
+    resolved = resolve(
+        sources_of(data.table("ratio_input_sources"), data.company_id),
+        readers(
+            data.table("statement_lines"),
+            data.table("quarterly_kpis"),
+            data.table("yearly_kpis"),
+            filings,
+            documents,
+        ),
+    )
+    calendar = calendar_of(filings)
+    quarters = [
+        p
+        for p in (fiscal_periods(calendar) if calendar is not None else [])
+        if p.fiscal_quarter != YEAR
+    ]
+    released = {
+        key: day
+        for key, (day, _) in releases(quarters, release_days(documents)).items()
+    }
+    return frame(
+        data.company_id,
+        resolved,
+        released,
+        own_filing_days(filings),
+        RATIO_INPUTS.schema,
+    )
+
+
+RATIOS = Pipeline(
+    "ratios",
+    (
+        Stage(
+            "ratio_inputs",
+            RATIO_INPUTS,
+            (
+                "statement_lines",
+                "quarterly_kpis",
+                "yearly_kpis",
+                "filings",
+                "source_documents",
+            ),
+            run_ratio_inputs,
+        ),
+    ),
+    config=(RATIO_INPUT_SOURCES,),
+    follows=("financials", "kpi"),
+)

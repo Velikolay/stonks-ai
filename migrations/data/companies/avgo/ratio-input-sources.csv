@@ -1,0 +1,34 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,note
+14,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:DepreciationDepletionAndAmortization,,,,,"Depreciation and amortization, as printed to fiscal 2017"
+14,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:Depreciation,,True,,,"Depreciation and the amortization of intangibles (and right-of-use assets), printed apart"
+14,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:AmortizationOfIntangibleAssets,,,,,
+14,depreciation_amortization,2,statement,Cash Flow Statement,avgo:Amortizationofintangibleandrightofuseassets,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:CommercialPaper,,,,,"The parts the balance sheet prints: borrowings, notes, finance and capital leases; operating leases left out"
+14,total_debt,1,statement,Balance Sheet,us-gaap:ShortTermBorrowings,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:OtherShortTermBorrowings,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:LinesOfCreditCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:NotesPayableCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:DebtCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebt,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:OtherLongTermDebtNoncurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:SeniorLongTermNotes,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleDebtNoncurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleNotesPayableCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:ConvertibleLongTermNotesPayable,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligationsCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtAndCapitalLeaseObligations,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:CapitalLeaseObligationsCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:CapitalLeaseObligationsNoncurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:FinanceLeaseLiabilityCurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:FinanceLeaseLiabilityNoncurrent,,,,,
+14,total_debt,1,statement,Balance Sheet,us-gaap:DebtLongtermAndShorttermCombinedAmount,,,,,
+14,total_debt,1,statement,Balance Sheet,ifrs-full:ShorttermBorrowings,,,,,
+14,total_debt,1,statement,Balance Sheet,ifrs-full:CurrentPortionOfLongtermBorrowings,,,,,
+14,total_debt,1,statement,Balance Sheet,ifrs-full:LongtermBorrowings,,,,,
+14,total_debt,1,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,
+14,total_debt,1,statement,Balance Sheet,avgo:Convertiblenotespayabletorelatedpartynoncurrent,,,,,"Convertible notes payable to a related party, 2014-2015"
+14,total_debt,2,input,,total_assets,0,True,,,No debt line printed on a balance sheet that prints total assets

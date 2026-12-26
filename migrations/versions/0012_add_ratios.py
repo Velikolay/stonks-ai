@@ -1,0 +1,144 @@
+"""Add ratios: which line is which input, and each input per period.
+
+Config, replaced from ``ratio-input-sources.csv`` (``migrations/data/global/``
+and each company's folder) by ``make overrides-load``:
+``ratio_input_sources``, the lines, concepts and KPIs an input is read from,
+in alternatives tried in order.
+
+Derived, rebuilt by the refresh's ``ratios`` group (filings/ratios/):
+``ratio_inputs``, one figure per company, input and period (quarter,
+trailing twelve months, fiscal year), on the basis the statement tables
+show and as first printed, with the filing or document it comes from and
+the day the period's results were published (docs/ratios.md).
+
+Revision ID: 0012
+Revises: 0011
+Create Date: 2026-12-26 00:00:00.000000
+"""
+
+from __future__ import annotations
+
+import sqlalchemy as sa
+from alembic import op
+
+revision = "0012"
+down_revision = "0011"
+branch_labels = None
+depends_on = None
+
+
+def upgrade() -> None:
+    op.create_table(
+        "ratio_input_sources",
+        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("input", sa.String(), nullable=False),
+        # Alternatives are tried in ascending order; the rows of one are
+        # added up, each times its weight.
+        sa.Column("alternative", sa.Integer(), nullable=False),
+        # 'line' (a key of the statements' published lines), 'statement' (a
+        # concept on a statement), 'kpi' (the company's undimensioned KPI
+        # series), 'input' (another input) or 'none' (no such input here).
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("statement", sa.String(), nullable=True),
+        # The concept, line key, KPI key or input key the row reads.
+        sa.Column("concept", sa.String(), nullable=True),
+        sa.Column("weight", sa.Numeric(), nullable=False, server_default="1"),
+        # The alternative applies only where this row has a value.
+        sa.Column("required", sa.Boolean(), nullable=False, server_default="false"),
+        sa.Column("from_year", sa.Integer(), nullable=True),
+        sa.Column("to_year", sa.Integer(), nullable=True),
+        sa.Column("note", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["company_id"],
+            ["core.companies.id"],
+            name="fk_ratio_input_sources_company_id",
+        ),
+        sa.CheckConstraint(
+            "source IN ('line', 'statement', 'kpi', 'input', 'none')",
+            name="ck_ratio_input_sources_source",
+        ),
+        sa.CheckConstraint(
+            "alternative >= 1", name="ck_ratio_input_sources_alternative"
+        ),
+        sa.CheckConstraint(
+            "(source = 'none') = (concept IS NULL)",
+            name="ck_ratio_input_sources_concept",
+        ),
+        sa.CheckConstraint(
+            "(source = 'statement') = (statement IS NOT NULL)",
+            name="ck_ratio_input_sources_statement",
+        ),
+        sa.CheckConstraint(
+            "from_year IS NULL OR to_year IS NULL OR from_year <= to_year",
+            name="ck_ratio_input_sources_years",
+        ),
+        schema="config",
+    )
+    op.create_index(
+        "ix_ratio_input_sources_company",
+        "ratio_input_sources",
+        ["company_id", "input"],
+        schema="config",
+    )
+
+    op.create_table(
+        "ratio_inputs",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("input", sa.String(), nullable=False),
+        sa.Column("granularity", sa.String(), nullable=False),
+        sa.Column("fiscal_year", sa.Integer(), nullable=False),
+        # 0 for a year; a trailing twelve months is its last quarter's.
+        sa.Column("fiscal_quarter", sa.Integer(), nullable=False),
+        # Null for a KPI year before the fiscal calendar reaches, as there.
+        sa.Column("period_end", sa.Date(), nullable=True),
+        # As the statement tables show it (restated where a year moved),
+        # and as first printed; either may be missing where the other is not.
+        sa.Column("value", sa.Numeric(), nullable=True),
+        sa.Column("original_value", sa.Numeric(), nullable=True),
+        # ISO code of an amount, null for a count.
+        sa.Column("currency", sa.String(length=3), nullable=True),
+        # 'statement', 'kpi', or 'calculated' (a sum of rows, a TTM).
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("alternative", sa.Integer(), nullable=True),
+        sa.Column("concept", sa.String(), nullable=True),
+        sa.Column("filing_id", sa.Integer(), nullable=True),
+        sa.Column("original_filing_id", sa.Integer(), nullable=True),
+        sa.Column("source_url", sa.String(), nullable=True),
+        sa.Column("source_quote", sa.String(), nullable=True),
+        # The day the figure as first printed was filed or published.
+        sa.Column("printed_on", sa.Date(), nullable=True),
+        # The day the period's results were published: its earnings
+        # release, else its own 10-Q, 10-K or 20-F.
+        sa.Column("published_on", sa.Date(), nullable=True),
+        sa.PrimaryKeyConstraint(
+            "company_id", "input", "granularity", "fiscal_year", "fiscal_quarter"
+        ),
+        sa.CheckConstraint(
+            "granularity IN ('quarterly', 'ttm', 'yearly')",
+            name="ck_ratio_inputs_granularity",
+        ),
+        sa.CheckConstraint(
+            "fiscal_quarter BETWEEN 0 AND 4", name="ck_ratio_inputs_fiscal_quarter"
+        ),
+        sa.CheckConstraint(
+            "source IN ('statement', 'kpi', 'calculated')",
+            name="ck_ratio_inputs_source",
+        ),
+        schema="derived",
+    )
+
+    # Rows come from migrations/data/{global,companies/*}/ratio-input-sources.csv,
+    # loaded by ``make db-init`` / ``make overrides-load``
+    # (filings.scripts.seed_overrides), which validates them.
+
+
+def downgrade() -> None:
+    op.drop_table("ratio_inputs", schema="derived")
+    op.drop_index(
+        "ix_ratio_input_sources_company",
+        table_name="ratio_input_sources",
+        schema="config",
+    )
+    op.drop_table("ratio_input_sources", schema="config")
