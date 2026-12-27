@@ -10,10 +10,13 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import asyncpg
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from filings.core import db as refresh_db
+from filings.core.schemas import TABLES
 from filings.db.companies import TickerInUse
 from filings.db.estimates import FAILED, OK
 from filings.market.estimates.ingest import (
@@ -505,3 +508,36 @@ def test_a_backup_written_before_the_record_existed_reads(tmp_path):
         )
     with pytest.raises(script.EstimatesError):
         script.read_backup(path)
+
+
+async def test_a_stored_nan_loads_as_no_figure(listing, test_engine, test_db_url):
+    # Tesla's 2010 pages were stored with "Year Ago Sales NaN" as a NaN
+    # before the parser read it as none; a Polars decimal cannot hold one.
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO raw.estimate_series (ticker_id, source, symbol, "
+                "status) VALUES (:t, 'yahoo', 'TSLA', 'ok')"
+            ),
+            {"t": listing.ticker_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO raw.estimate_snapshots (ticker_id, source, origin, "
+                "metric, period, period_end, as_of, seen_through, mean, low, "
+                "high, analysts, year_ago, currency) VALUES (:t, 'yahoo', "
+                "'archive', 'revenue', 'quarter', '2010-12-31', '2010-09-02', "
+                "'2010-09-02', 31300000, 30290000, 32300000, 2, 'NaN', 'USD')"
+            ),
+            {"t": listing.ticker_id},
+        )
+    conn = await asyncpg.connect(refresh_db.to_dsn(test_db_url))
+    try:
+        frame = await refresh_db.load(
+            conn, TABLES["estimate_snapshots"], listing.company_id
+        )
+    finally:
+        await conn.close()
+    (row,) = frame.to_dicts()
+    assert row["year_ago"] is None
+    assert row["mean"] == Decimal("31300000") and row["analysts"] == 2

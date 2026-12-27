@@ -206,7 +206,9 @@ def text_of(body: bytes) -> list[str]:
 
 def figure(text: str) -> Optional[Decimal]:
     """A printed figure: "0.43", "-1.05", "(0.05)", "1.70B", "45.00",
-    "12.5%" (as 0.125); "N/A" and anything else is None."""
+    "12.5%" (as 0.125); "N/A", "NaN" and anything else is None. Tesla's
+    2010 pages print "Year Ago Sales NaN" for the quarters before its
+    first public one, which Decimal reads as a number."""
     t = text.strip().replace(",", "")
     if not t or t.upper() in ("N/A", "NA", "-", "--"):
         return None
@@ -220,6 +222,8 @@ def figure(text: str) -> Optional[Decimal]:
     try:
         value = Decimal(t) * scale
     except InvalidOperation:
+        return None
+    if not value.is_finite():
         return None
     if scale > 1:
         value = value.quantize(Decimal(1))  # whole units of the currency

@@ -314,6 +314,9 @@ def test_a_page_with_no_consensus_reads_as_nothing():
         ("N/A", None),
         ("", None),
         ("n.m.", None),
+        ("NaN", None),
+        ("Infinity", None),
+        ("-inf", None),
     ],
 )
 def test_printed_figures(text, value):

@@ -80,8 +80,14 @@ async def load(
     company_id: Optional[int] = None,
     where: Optional[str] = None,
 ) -> pl.DataFrame:
-    """Load ``table`` for one company, or whole when ``company_id`` is None."""
-    columns = ", ".join(f'"{c}"' for c in table.columns)
+    """Load ``table`` for one company, or whole when ``company_id`` is None.
+
+    A numeric NaN or infinity loads as null, no figure: a Polars decimal
+    cannot hold one. Six archived Yahoo pages of Tesla's 2010 were stored
+    with a year-ago figure of NaN, the page's own word for none, before the
+    parser read it so, and raw rows are never edited.
+    """
+    columns = ", ".join(_selected(table, c) for c in table.columns)
     sql = f"SELECT {columns} FROM {table.qualified}"
     clauses = []
     args: list[Any] = []
@@ -99,6 +105,15 @@ async def load(
         sql += " WHERE " + " AND ".join(clauses)
     sql += f" ORDER BY {table.order_by}"
     return frame_from_records(table, await conn.fetch(sql, *args))
+
+
+def _selected(table: Table, column: str) -> str:
+    """The column as ``load`` selects it: a decimal's NaN and infinities
+    as null."""
+    if not isinstance(table.schema[column], pl.Decimal):
+        return f'"{column}"'
+    finite = f"NULLIF(NULLIF(NULLIF(\"{column}\", 'NaN'), 'Infinity'), '-Infinity')"
+    return f'{finite} AS "{column}"'
 
 
 def _clean_decimal(value: Decimal) -> Decimal:

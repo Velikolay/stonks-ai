@@ -284,7 +284,7 @@ A table names its periods by month ("Current Qtr Mar-05", "Current Year Sep-05")
 - **Not at all.** A quarter is then three or six months after the last quarter the page's "Earnings History" names. It is kept only where the current quarter's year-ago EPS is that history's first actual, which says the quarters line up. Its years are left out.
 - **The year check.** The current year must end between three months before the current quarter and a year after it, and the next year a year later; else the page's years are left out and its quarters kept.
 
-A figure in parentheses is negative, "N/A" none, a scale letter (K, M, B, T) whole units, and a percent a fraction.
+A figure in parentheses is negative, "N/A" and "NaN" none, a scale letter (K, M, B, T) whole units, and a percent a fraction (`figure` in [yahoo_archive.py](../filings/market/estimates/yahoo_archive.py)). Tesla's 2010 pages print "Year Ago Sales NaN" for the quarters before its first public one, which Python's `Decimal` reads as a number. Six of them were stored with a year-ago figure of NaN before the parser read it as none, and raw rows are never edited, so the refresh's loader reads a numeric NaN or infinity as null in every table (`load` in [core/db.py](../filings/core/db.py); decision W): a Polars decimal cannot hold one, and Tesla's estimates had failed to refresh.
 
 **Currency.** The estimate's own where the page gives it, else the page's ("Currency in USD" from about 2010; `price.currency` in the JSON layouts), else none. TSMC's archived revenue is in US dollars, its live revenue in New Taiwan dollars. Both are kept as given, and `22` lists the archived figures in another currency than the live ones (decision L). The pages before about 2010 name no currency, so their rows have none (Apple's and Moody's to April and May 2010): which currency a forward ratio reads them in is for phase 5 to decide, where a listing whose live figures share one currency could read them in it and TSMC could not.
 
@@ -522,6 +522,7 @@ Taken while building phases 1 to 3, and open to the owner's change:
 | T | When a listing is due | Never read, read before its last results, read over 100 days ago, or its provider failing for three days | A release rolls the years; the plan's "a far year that became `fy2`" is that same day |
 | U | Finviz's next quarter | The quarter after the latest the provider's actuals report, compared only where the provider has it | Yahoo skips a quarter right after a release (Costco), and setting Finviz's figure against the wrong quarter threw its rate away |
 | V | How far out | The third fiscal year and a five-year growth rate | No free page found prints years 4 and 5 (section 11); the owner asked for 3 to 5 years |
+| W | A stored NaN | The loader reads a numeric NaN or infinity as null, in every table; the archive parser reads "NaN" as no figure | Six of Tesla's archived 2010 rows hold a year-ago NaN, raw rows are never edited, and a Polars decimal cannot hold one. All 92 decimal columns of the registry are numeric in Postgres, and on 2026-12-27 no other table held a non-finite figure |
 
 Left to the owner, with the plan's defaults:
 
