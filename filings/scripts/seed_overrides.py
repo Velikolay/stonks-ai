@@ -801,7 +801,9 @@ def parse_ratio_input_source_rows(
     ``source`` is ``statement`` (``concept`` on ``statement``), ``line`` (a
     key of the statements' standard lines), ``kpi`` (a KPI key), ``tagged``
     (a KPI of the notes' tagged facts, left out where ``statement`` prints
-    its amount), ``input`` (another input's key) or ``none`` (the input does
+    its amount), ``input`` (another input's key), ``divide`` (another input,
+    which the sum of its alternative's other rows is divided by) or
+    ``none`` (the input does
     not apply to the company, in the row's years where it names any, which
     names nothing else). ``alternative`` and ``weight`` default to 1, a
     ``required`` row must have a figure for its alternative to apply, and
@@ -1191,7 +1193,7 @@ def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
                 f"{where}: the statements publish no line {row['concept']!r}; "
                 f"they publish {', '.join(LINES)}"
             )
-        if row["source"] == ratio_inputs.INPUT and row["concept"] not in INPUTS:
+        if row["source"] in ratio_inputs.READS_INPUT and row["concept"] not in INPUTS:
             errors.append(
                 f"{where}: reads input {row['concept']!r}, which no catalog has"
             )
@@ -1224,6 +1226,18 @@ def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
                     f"{_where(found[0], label)}: company {company}'s {key!r} "
                     f"alternative {alternative} names agrees_with on some rows "
                     "and not others, or two inputs; name one on every row"
+                )
+            members = [
+                r
+                for r in found
+                if r["alternative"] == alternative and r["source"] != ratio_inputs.NONE
+            ]
+            divisors = [r for r in members if r["source"] == ratio_inputs.DIVIDE]
+            if divisors and (len(divisors) > 1 or len(members) == len(divisors)):
+                errors.append(
+                    f"{_where(found[0], label)}: company {company}'s {key!r} "
+                    f"alternative {alternative} needs one divide row and at "
+                    "least one row it divides"
                 )
     # Each company's inputs as its refresh reads them: its own rows of an
     # input in place of the global ones.

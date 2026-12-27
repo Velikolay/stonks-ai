@@ -37,6 +37,7 @@ from typing import Iterable, Iterator, Optional, Sequence
 
 import polars as pl
 
+from filings.core.ids import abs_hash_expr
 from filings.core.schemas import DECIMAL, dtypes_of
 
 from ...records import frame_of, grouped, records
@@ -669,6 +670,269 @@ def dropped_years(
             )
         )
     return found
+
+
+@dataclass(slots=True)
+class Carved:
+    """A cash flow line-year next year's 10-Qs carved out of other lines.
+
+    The year's 10-K prints the line, none of the year's 10-Qs does, and
+    next year's 10-Qs reprint it for each of the year's three quarters.
+    """
+
+    line: tuple
+    fiscal_tag: int
+    #: The year's 10-K figure.
+    annual: Decimal
+    #: Period end of each of the year's quarters to next year's reprint of it.
+    reprints: dict[date, Reprint]
+
+    @property
+    def nine(self) -> Decimal:
+        return sum((r.value for r in self.reprints.values()), Decimal(0))
+
+
+def carved_years(
+    quarters: pl.DataFrame, discrete: pl.DataFrame, tagged: pl.DataFrame
+) -> list[Carved]:
+    """Each cash flow line-year next year's 10-Qs reprint and its own 10-Qs left out.
+
+    AMD's 2024 10-Qs print the amortization of acquisition-related
+    intangibles inside depreciation and amortization; its FY2024 10-K
+    prints the two apart (2,393 and 671 million), and its 2025 10-Qs
+    reprint 2024's quarters of each: 622, 603 and 585 of amortization.
+    """
+    lines = discrete.filter(_cash_flow_lines() & pl.col("fiscal_tag").is_not_null())
+    own = set(
+        lines.filter(pl.col("fiscal_quarter").is_in([1, 2, 3]))
+        .select(*LINE, "fiscal_tag")
+        .unique()
+        .iter_rows()
+    )
+    # The year's own quarters, from the 10-Qs that filed its cash flow.
+    ends: dict[tuple, dict[int, set[date]]] = {}
+    for company_id, statement, fiscal_tag, quarter, period_end in (
+        lines.filter(
+            pl.col("fiscal_quarter").is_in([1, 2, 3])
+            & ~pl.col("is_prior")
+            & ~pl.col("is_comparative_backfill")
+        )
+        .select("company_id", "statement", "fiscal_tag", "fiscal_quarter", "period_end")
+        .unique()
+        .iter_rows()
+    ):
+        by_quarter = ends.setdefault((company_id, statement, fiscal_tag), {})
+        by_quarter.setdefault(quarter, set()).add(period_end)
+    reprinted = grouped(
+        records(
+            _comparatives(quarters).filter(_cash_flow_lines()), Comparative, key=LINE
+        ),
+        lambda c: c.line,
+    )
+    annuals = grouped(
+        records(_annuals(tagged).filter(_cash_flow_lines()), Annual, key=LINE),
+        lambda a: (a.line, a.fiscal_tag),
+    )
+    found = []
+    for same in annuals.values():
+        annual = same[0]
+        if len(same) != 1 or annual.fiscal_tag is None or not annual.value:
+            continue
+        if (*annual.line, annual.fiscal_tag) in own or annual.line not in reprinted:
+            continue
+        by_quarter = ends.get((*annual.line[:2], annual.fiscal_tag), {})
+        if sorted(by_quarter) != [1, 2, 3] or any(
+            len(e) != 1 for e in by_quarter.values()
+        ):
+            continue
+        printed = comparative_quarters(reprinted[annual.line])
+        year = [next(iter(by_quarter[q])) for q in (1, 2, 3)]
+        if any(len(printed.get(e, ())) != 1 for e in year):
+            continue
+        found.append(
+            Carved(
+                line=annual.line,
+                fiscal_tag=annual.fiscal_tag,
+                annual=annual.value,
+                reprints={e: printed[e][0] for e in year},
+            )
+        )
+    return found
+
+
+def carved_following(
+    moved: Sequence[YearBasis],
+    reprinted: Sequence[YearBasis],
+    parents: dict[tuple, tuple[str, Decimal]],
+    carved: Sequence[Carved],
+) -> list[Carved]:
+    """The carved line-years that follow the lines they were carved out of.
+
+    The mirror of a folded line (:func:`in_whole_sections`): where a
+    section's lines moved onto next year's comparatives, its total was
+    reprinted unchanged, and the carved lines' reprinted nine months, more
+    than the total's rounding, account for what the moved lines lost, each
+    by its weight under the total, next year's 10-Qs carved the carved
+    lines out of them. The year's 10-K prints the carved lines, so it
+    stands on the comparatives' basis, and the carved lines' quarters are
+    next year's reprints of them. As filed, they were inside the lines they
+    came out of: zero in each quarter, so the 10-K's figure is Q4's, and
+    the two lines add up to the same Q4 on either basis. AMD's 2024 fourth
+    quarter: depreciation and amortization 172 million restated (-1,638 as
+    filed: 671 less nine months filed with the amortization inside), and
+    amortization of acquisition-related intangibles 583 (2,393 as filed),
+    755 either way.
+    """
+    totals = {(*y.line, y.fiscal_tag): y for y in reprinted if y.by_ytd}
+
+    def section(key: tuple) -> Optional[tuple[tuple, Decimal]]:
+        if key not in parents:
+            return None
+        parent, weight = parents[key]
+        total = (*key[:2], parent, key[3])
+        return (total, weight) if total in totals else None
+
+    carved_in: dict[tuple, list[tuple[Carved, Decimal]]] = {}
+    for c in carved:
+        if found := section((*c.line, c.fiscal_tag)):
+            carved_in.setdefault(found[0], []).append((c, found[1]))
+    changed: dict[tuple, list[tuple[YearBasis, Decimal]]] = {}
+    for y in moved:
+        own = (*y.line, y.fiscal_tag)
+        if y.by_ytd and not _sign_only(y) and (found := section(own)):
+            if found[0] in carved_in:
+                changed.setdefault(found[0], []).append((y, found[1]))
+
+    following: list[Carved] = []
+    for key, lines in changed.items():
+        total = totals[key]
+        allowance = max(total.tolerance, total.rounding)
+        if abs(total.comparative - total.own) > allowance:
+            continue
+        allowance += sum((y.rounding for y, _ in lines), Decimal(0))
+        moved_by = sum((w * (y.comparative - y.own) for y, w in lines), Decimal(0))
+        lines_in = carved_in[key]
+        in_by = sum((w * c.nine for c, w in lines_in), Decimal(0))
+        if abs(in_by) <= allowance or abs(moved_by + in_by) > allowance:
+            continue
+        following += [c for c, _ in lines_in]
+    return following
+
+
+def onto_reprints(c: Carved) -> YearBasis:
+    """A carved line's year, on next year's reprints of its quarters."""
+    return YearBasis(
+        line=c.line,
+        fiscal_tag=c.fiscal_tag,
+        annual=c.annual,
+        next_annual=None,
+        own=Decimal(0),
+        comparative=c.nine,
+        replacements={e: r.value for e, r in c.reprints.items()},
+        sources={e: r.filing_id for e, r in c.reprints.items()},
+        rounding=sum(
+            (reprint_tolerance_of(r.value) for r in c.reprints.values()), Decimal(0)
+        ),
+        by_ytd=True,
+    )
+
+
+#: A discrete row's columns that say which filing and period it is.
+_FILING_COLUMNS = [
+    "filing_id",
+    "form_type",
+    "fiscal_filing_id",
+    "filing_period_end",
+    "filing_fiscal_year",
+    "fiscal_quarter",
+    "filing_fiscal_tag",
+    "fiscal_year",
+    "fiscal_tag",
+    "source_type",
+    "annual_period_end",
+    "period_end",
+    "period",
+    "is_prior",
+]
+
+
+def with_carved_quarters(
+    discrete: pl.DataFrame,
+    carved: Sequence[Carved],
+    parents: dict[tuple, tuple[str, Decimal]],
+) -> tuple[pl.DataFrame, list[Carved]]:
+    """``discrete`` with each carved line's quarters as filed, and the
+    carved line-years that got them.
+
+    A quarter as filed is zero, in the year's own 10-Q, under the 10-Q's
+    row of the section total; a line whose section total lacks a row in
+    one of the quarters gets none.
+    """
+    built: list[Carved] = []
+    frames: list[pl.DataFrame] = []
+    for c in carved:
+        company_id, statement, label = c.line
+        parent, _ = parents[(*c.line, c.fiscal_tag)]
+        totals = ordering.sort(
+            discrete.filter(
+                (pl.col("company_id") == company_id)
+                & (pl.col("statement") == statement)
+                & (pl.col("normalized_label") == parent)
+                & (pl.col("axis") == "")
+                & (pl.col("fiscal_tag") == c.fiscal_tag)
+                & pl.col("period_end").is_in(list(c.reprints))
+                & ~pl.col("is_prior")
+                & ~pl.col("is_comparative_backfill")
+            ),
+            ["period_end", "id"],
+        ).unique("period_end", keep="first", maintain_order=True)
+        template = ordering.sort(
+            discrete.filter(
+                (pl.col("company_id") == company_id)
+                & (pl.col("statement") == statement)
+                & (pl.col("normalized_label") == label)
+                & (pl.col("axis") == "")
+            ),
+            ["period_end", "id"],
+        ).head(1)
+        if totals.height != len(c.reprints) or template.is_empty():
+            continue
+        filing = [col for col in _FILING_COLUMNS if col in discrete.columns]
+        line = template.drop(filing).join(
+            totals.select(*filing, pl.col("id").alias("_total")), how="cross"
+        )
+        frames.append(
+            line.with_columns(
+                abs_hash_expr(
+                    "quarterly-carved",
+                    pl.col("company_id"),
+                    pl.col("statement"),
+                    pl.col("normalized_label"),
+                    pl.col("axis"),
+                    pl.col("member"),
+                    pl.col("period_end"),
+                ).alias("id"),
+                pl.col("_total").alias("parent_id"),
+                pl.lit(Decimal(0), DECIMAL).alias("value"),
+                pl.lit(None, DECIMAL).alias("comparative_value"),
+                pl.lit(None, pl.Date).alias("comparative_period_end"),
+                pl.lit(None, DECIMAL).alias("anchor_value"),
+                pl.when(pl.col("fiscal_quarter") == 3)
+                .then(pl.lit(Decimal(0), DECIMAL))
+                .otherwise(pl.lit(None, DECIMAL))
+                .alias("q3_ytd"),
+                pl.lit(False).alias("drop_ytd"),
+                pl.lit(False).alias("prefer_ytd_anchor"),
+                pl.lit(False).alias("off_basis"),
+                pl.lit(False).alias("is_duplicate"),
+                pl.lit(False).alias("is_comparative_backfill"),
+                pl.lit(True).alias("is_synthetic"),
+            ).select(discrete.columns)
+        )
+        built.append(c)
+    if not frames:
+        return discrete, built
+    return pl.concat([discrete, *frames], how="vertical_relaxed"), built
 
 
 def moved_frame(moved: Sequence[YearBasis]) -> pl.DataFrame:

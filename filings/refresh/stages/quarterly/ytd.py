@@ -43,7 +43,7 @@ from filings.core.ids import abs_hash_expr
 from filings.core.schemas import DECIMAL
 
 from ...records import ROW, frame_of, grouped, numbered, records
-from ...rules.periods import consecutive_quarters
+from ...rules.periods import consecutive_quarters, last_quarter_before
 from ...rules.prior_periods import is_prior_filing
 from ...rules.rounding import reprint_tolerance, reprint_tolerance_of
 from ...rules.splits import splits_before
@@ -202,12 +202,14 @@ class Amount:
         """An amount of the quarter just before the 10-K, as nine months.
 
         A per-share line counts: its nine months divide by one share count,
-        which is what Q4 subtracts (:func:`.q4.first_three_quarters`).
+        which is what Q4 subtracts (:func:`.q4.first_three_quarters`). The
+        fourth quarter may run 16 or 17 weeks (Costco's), so the 10-K may
+        come up to 17 weeks after it (:func:`...rules.periods.last_quarter_before`).
         """
         return (
             not self.is_non_additive
             and self.annual_period_end is not None
-            and consecutive_quarters(self.annual_period_end, self.period_end)
+            and last_quarter_before(self.annual_period_end, self.period_end)
         )
 
 
@@ -528,10 +530,14 @@ class CashFlowsFiled:
     reprinted: frozenset[tuple[date, str]] = frozenset()
 
     def _carried_on(self, earlier: date, later: date, total: str) -> bool:
-        """Every line under ``total`` in ``earlier``'s 10-Q is under it in ``later``'s."""
+        """Every line under ``total`` in ``earlier``'s 10-Q is under it in
+        ``later``'s, but one ``earlier`` prints at zero: it held nothing a
+        later line could have taken in (Palantir's assets held for sale, 0
+        in its second fiscal 2021 10-Q and folded into other investing
+        activities by its 10-K)."""
         now = {name for line in self.sections.get((later, total), ()) for name in line}
         return all(
-            concept in now or label in now
+            concept in now or label in now or self.amounts.get((earlier, concept)) == 0
             for concept, label in self.sections.get((earlier, total), ())
         )
 

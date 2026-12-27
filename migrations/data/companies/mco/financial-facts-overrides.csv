@@ -1,0 +1,5 @@
+id,company_id,concept,statement,axis,member,label,form_type,from_period,to_period,to_concept,to_axis,to_member,to_member_label,to_weight,is_global,action,from_filing_period,to_filing_period
+1600001,16,us-gaap:PaymentsForRepurchaseOfCommonStock,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-Q,2013-06-30,2013-09-30,us-gaap:PaymentsForRepurchaseOfCommonStock,,,,1,False,,2013-06-30,2013-09-30
+1600002,16,us-gaap:ProceedsFromStockPlans,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-Q,2013-06-30,2013-09-30,us-gaap:ProceedsFromStockPlans,,,,-1,False,,2013-06-30,2013-09-30
+1600003,16,us-gaap:ExcessTaxBenefitFromShareBasedCompensationFinancingActivities,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-Q,2013-06-30,2013-09-30,us-gaap:ExcessTaxBenefitFromShareBasedCompensationFinancingActivities,,,,-1,False,,2013-06-30,2013-09-30
+1600004,16,us-gaap:RepaymentsOfNotesPayable,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-Q,2013-06-30,2013-09-30,us-gaap:RepaymentsOfNotesPayable,,,,1,False,,2013-06-30,2013-09-30

@@ -32,7 +32,11 @@ from filings.core.schemas import DECIMAL
 
 from ...records import ROW, frame_of, grouped, numbered, records
 from ...rules import ordering
-from ...rules.periods import DOMESTIC_ANNUAL_FORMS, QUARTERLY_FORMS, quarter_apart
+from ...rules.periods import (
+    DOMESTIC_ANNUAL_FORMS,
+    QUARTERLY_FORMS,
+    closes_year_after,
+)
 from ...rules.rounding import differs_beyond_reprint, reprint_tolerance_of
 from ...rules.splits import ShareBasis
 from ...rules.units import is_per_share
@@ -239,7 +243,7 @@ def nine_months(
         .join(src, on="filing_id", how="inner")
         .join(fiscal, on=["fiscal_filing_id", "period_end"], how="inner")
         .join(annual, on="fiscal_tag", how="inner")
-        .filter(quarter_apart(pl.col("annual_period_end"), pl.col("period_end")))
+        .filter(closes_year_after(pl.col("annual_period_end"), pl.col("period_end")))
     )
     # A later 10-Q prints the year's nine months on the line as a comparative.
     # When that differs from the year's own 10-Q, the reprint restated the

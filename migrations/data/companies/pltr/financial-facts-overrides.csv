@@ -3,3 +3,8 @@ id,company_id,concept,statement,axis,member,label,form_type,from_period,to_perio
 1800125,18,us-gaap:NetIncomeLoss,Income Statement,__EMPTY__,__EMPTY__,,,2020-09-30,2021-12-31,us-gaap:ProfitLoss,,,,,False,,,
 1800164,18,us-gaap:OperatingIncomeLoss,Income Statement,srt:ConsolidationItemsAxis,,,,,,pltr:Contribution,,,,,False,,2020-09-30,2020-09-30
 1800207,18,us-gaap:ProceedsFromSaleAndMaturityOfMarketableSecurities,Cash Flow Statement,__EMPTY__,__EMPTY__,Proceeds from redemption of marketable securities,10-Q,2022-09-30,2022-09-30,us-gaap:ProceedsFromSaleMaturityAndCollectionsOfInvestments,,,,,False,,2022-09-30,2022-09-30
+1800208,18,us-gaap:ProceedsFromDebtNetOfIssuanceCosts,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-K,,,us-gaap:ProceedsFromStockOptionsExercised,,,,,False,,2021-12-31,2022-12-31
+1800209,18,us-gaap:ProceedsFromIssuanceOfCommonStock,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-K,,,us-gaap:ProceedsFromDebtNetOfIssuanceCosts,,,,,False,,2021-12-31,2021-12-31
+1800210,18,us-gaap:ProceedsFromIssuanceOfCommonStock,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-K,,,us-gaap:ProceedsFromDebtNetOfIssuanceCosts,,,,,False,,2022-12-31,2022-12-31
+1800211,18,us-gaap:ProceedsFromSaleOfOtherAssetsInvestingActivities,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-K,,,us-gaap:ProceedsFromIssuanceOfCommonStock,,,,,False,,2021-12-31,2022-12-31
+1800212,18,us-gaap:ProceedsFromStockOptionsExercised,Cash Flow Statement,__EMPTY__,__EMPTY__,,10-K,,,us-gaap:ProceedsFromIssuanceOfRedeemableConvertiblePreferredStock,,,,,False,,2021-12-31,2021-12-31

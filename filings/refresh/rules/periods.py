@@ -17,6 +17,10 @@ AMENDMENTS = ("10-K/A", "10-Q/A", "20-F/A")
 
 #: Two quarter-ends this many days apart are consecutive quarters.
 QUARTER_GAP_DAYS = (80, 100)
+#: A third quarter's end and its year end are this many days apart. A year
+#: of 12, 12, 12 and 16 weeks closes 16 or 17 weeks after its third quarter
+#: (Costco's 112 or 119 days), where a 13-week quarter runs 91 or 98.
+LAST_QUARTER_GAP_DAYS = (80, 125)
 #: Two period-ends this many days apart are the same quarter a year apart.
 YEAR_GAP_DAYS = (340, 380)
 
@@ -57,6 +61,21 @@ def dates_within(later: date, earlier: date, bounds: tuple[int, int]) -> bool:
 def consecutive_quarters(later: date, earlier: date) -> bool:
     """:func:`quarter_apart` for two plain dates."""
     return dates_within(later, earlier, QUARTER_GAP_DAYS)
+
+
+def closes_year_after(annual_end: pl.Expr, quarter_end: pl.Expr) -> pl.Expr:
+    """``annual_end`` is the year end right after the quarter ending ``quarter_end``.
+
+    A fourth quarter can be longer than the others: Costco's runs 16 or 17
+    weeks, so its third quarter's nine months (36 weeks) were never the
+    ones before the 10-K, and a line its first 10-Q left out had no Q4.
+    """
+    return within(days_between(annual_end, quarter_end), LAST_QUARTER_GAP_DAYS)
+
+
+def last_quarter_before(annual_end: date, quarter_end: date) -> bool:
+    """:func:`closes_year_after` for two plain dates."""
+    return dates_within(annual_end, quarter_end, LAST_QUARTER_GAP_DAYS)
 
 
 def fiscal_year_of(

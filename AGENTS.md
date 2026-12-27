@@ -1023,10 +1023,15 @@ fourth quarter's. Only where every earlier quarter of the year has a
 stored 10-Q whose cash flow statement left the line out, by concept and
 by label, duplicates included; whose total over the line adds up to its
 stored lines within their rounding (Walmart's fiscal 2019 second-quarter
-10-Q tags its 15,851 million bond issue, which the parser never stored);
+10-Q tags its 15,851 million bond issue and presents it only in its debt
+note: its cash flow role, presentation and calculation alike, leaves the
+concept out, so no statement row holds it);
 and whose lines under that total all reappear in the later 10-Q or the
 10-K, by concept or label (Moody's 2026 divestitures, 200 under one
-caption in the second quarter and another in the third). The total is
+caption in the second quarter and another in the third), but a line the
+earlier 10-Q prints at zero, which held nothing to fold (Palantir's
+assets held for sale, 0 in its second fiscal 2021 10-Q, which its 10-K
+folded into other investing activities). The total is
 found by its concept or its label, since filers retag it: Apple's first
 fiscal 2014 10-Q tags its financing total
 `NetCashProvidedByUsedInFinancingActivities` and the third
@@ -1037,7 +1042,10 @@ earlier quarters: the 10-Qs then folded it into another line, and the
 year to date is not the quarter's. Tesla's 2024 10-Qs print no loss on
 digital assets and its 10-K 589 million, which its 2025 10-Qs reprint
 partly in 2024's first nine months; 27 of the 92 10-K-only lines next
-year's 10-Qs reprint were such folds. Otherwise the YTD is dropped, and the
+year's 10-Qs reprint were such folds. Where the lines it was folded into
+moved onto those reprints by its amounts, it was carved out of them and
+takes the reprints (below): Tesla's 2024 quarters read 335, -100 and 7
+million, and Q4 347. Otherwise the YTD is dropped, and the
 10-K line gets no Q4, as before. The quarters before such a line opens
 stay empty, not zero rows, so `04` and `08` list its years. A continuing
 operations line (`...ContinuingOperations`) that opens its year at a later
@@ -1095,7 +1103,24 @@ nothing, its quarters restated at zero beside the figures filed:
 Alphabet's 2024 10-Qs folded 2023's amortization of intangible assets
 into depreciation and other items, 373 million net, which its 2023 10-K
 prints no line for, so Q4 depreciation is 3,316 million, where the 10-K
-less the nine months filed gave 1,936. A total next year restated (S&P
+less the nine months filed gave 1,936. The mirror is a line next year's
+10-Qs carved out of others: the year's 10-K prints it, none of its 10-Qs
+does, and next year's 10-Qs reprint each of its three quarters
+(`carved_years`, `carved_following`). Where its section's total was
+reprinted unchanged, and its reprinted nine months, more than the total's
+rounding, account for what the moved lines lost, each by its weight under
+the total, it takes those reprints as its restated quarters. As filed it
+was inside the lines it came out of, zero in each 10-Q, so the 10-K's
+figure is Q4's, and the lines add up to the same Q4 on either basis.
+AMD's FY2024 10-K prints the amortization of acquisition-related
+intangibles apart from depreciation and amortization (2,393 and 671
+million), its 2024 10-Qs print the two as one, and its 2025 10-Qs reprint
+2024's quarters of each (622, 603 and 585 of amortization): depreciation's
+Q4 is 172 restated (-1,638 as filed) and amortization's 583 (2,393 as
+filed), 755 either way, where the restated quarters had lacked 2.4
+billion. Twelve line-years at nine companies were carved so (Mastercard's
+2014 amortization of customer incentives, Walmart's fiscal 2012 deferred
+income taxes). A total next year restated (S&P
 Global's 2012 without McGraw-Hill Education) moves its year on its own
 terms, and its lines with it, and so does a subtotal or a line whose
 reprint only puts its sign right. Its facts are tagged with either sign, so
@@ -1125,7 +1150,11 @@ net income is 2,128, the 10-K less the 2025 10-Qs' restated nine months,
 where the release printed 2,317, which stays as its `original_value`. Q4 is
 otherwise the annual
 figure of that same member minus the nine-month YTD on the quarter before the
-10-K. A 10-K/A that restated the year's income lines is not that annual
+10-K, which closes 80 to 125 days before the year end
+(`LAST_QUARTER_GAP_DAYS` in [rules/periods.py](filings/refresh/rules/periods.py)):
+a year of 12, 12, 12 and 16 weeks closes 112 or 119 days after its third
+quarter, and Costco's fiscal 2013-2016 dividends had no fourth quarter
+(311 million in fiscal 2014, two payments of the 16 weeks). A 10-K/A that restated the year's income lines is not that annual
 figure: the quarters were filed beside the original 10-K, so Q4 subtracts
 them from the original (Apple's fiscal 2009, 9,870 as reported where the
 amendment gave 16,238; `as_originally_filed` in
@@ -1285,7 +1314,10 @@ In a year that mixes profit and loss quarters, a
 loss quarter's diluted EPS uses basic shares and the remainder is only
 close. Tesla's Q4 2018 and 2019 (0.84 and 0.62 against 0.78 and 0.56)
 and Uber's Q4 2019, the year of its IPO (−0.02 against −0.64), are deleted
-by `financial-rewrites.csv` rows.
+by `financial-rewrites.csv` rows, and so are Tesla's Q4 2016, the quarter
+it acquired SolarCity (−0.74 against −0.78), and Palantir's Q4 2020, the
+year of its listing (0.23 against −0.08), whose counts the year's average
+cannot back out. The KPI tables then take the figure the release printed.
 
 That subtraction is then checked against the filer's own arithmetic, Q4
 net income over Q4's weighted share count, which the share counts the 10-K
@@ -2167,7 +2199,14 @@ Netflix's 2002 second quarter is the nine months less the first and
 third, and Walmart's segments' first-quarter adjusted operating income
 the half year less the second quarter. The year less three quarters is
 not read, since its fourth quarter is often calculated or a reprint (S&P
-Global's 2012 segments); 152 quarters at 20 companies gained so. Dividends declared per share are a flow
+Global's 2012 segments); 152 quarters at 20 companies gained so. A
+derived quarter below zero, in a series no print of which is below zero,
+where the year to date and the quarters it subtracts agree within their
+rounding (`_adds_up`), is zero, and its quote says so (`_only_rounding`):
+NVIDIA's fiscal 2009 half year of share repurchases, 123,896 thousand as
+its 10-Q reprints it, less the first quarter's 123.9 million, and Moody's
+nine months of 2001 less its first and third quarters, 195.0 less 96.5
+and 99.0 million, had read -4,000 and -0.5 million. Dividends declared per share are a flow
 (`dividends_per_share`, global): Apple's fourth quarters from fiscal 2019
 are the 10-K's year less the third 10-Q's nine months, Mastercard's
 2010-2018 quarters its years to date less the quarters before, Walmart's
@@ -3773,7 +3812,11 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   one axis: the cover's shares outstanding by class, a count tagged
   without a class beside them added where it equals neither their sum nor
   one of them), `tagged` (a KPI of category `input`, below), `input`
-  (another input) or `none` (the input does not apply to the company, and
+  (another input), `divide` (another input the alternative's other rows
+  are divided by, one row per alternative: Alphabet's diluted share count,
+  which it tags only by class, is its net income over its diluted EPS,
+  marked `approximate`, and no figure where the EPS is under 0.05 either
+  way) or `none` (the input does not apply to the company, and
   the note says why: SoFi's unclassified balance sheet). A `none` row
   bounded by `from_year` and `to_year` applies in those years only, beside
   the global rows: Tesla's finance leases are inside its long-term debt
