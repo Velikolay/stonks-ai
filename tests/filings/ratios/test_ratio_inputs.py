@@ -126,6 +126,28 @@ def _documents(*rows: tuple[int, date, str, str]) -> pl.DataFrame:
     )
 
 
+def _cells(*rows: tuple[int, str, str, Optional[date], Optional[str]]) -> pl.DataFrame:
+    """(document id, row label, unit, period end, fiscal label) of
+    three-month table cells."""
+    return pl.DataFrame(
+        [
+            {
+                "id": n,
+                "document_id": document,
+                "company_id": COMPANY,
+                "row_label": label,
+                "column_kind": "period",
+                "period_end": end,
+                "period_months": 3,
+                "fiscal_label": fiscal,
+                "unit": unit,
+            }
+            for n, (document, label, unit, end, fiscal) in enumerate(rows)
+        ],
+        schema=TABLES["document_cells"].schema,
+    )
+
+
 def _kpis(*rows: tuple[str, int, int, str, Optional[int], str]) -> pl.DataFrame:
     """(kpi, year, quarter, value, document id, url) of quarterly KPIs."""
     return pl.DataFrame(
@@ -1479,6 +1501,10 @@ def test_published_on_is_the_release_else_the_filing_else_the_print():
     assert inputs.published_on((QUARTERLY, 2020, 1), late, releases, filed) == date(
         2020, 4, 30
     )
+    # A figure printed on its period's last day (an IR document its feed
+    # dates so, with no release or filing) has no publication day.
+    on_end = replace(figure, printed_on=date(2020, 3, 31))
+    assert inputs.published_on((QUARTERLY, 2020, 3), on_end, releases, filed) is None
 
 
 def test_own_filing_days_are_the_periodic_reports_first_filed():
@@ -1560,8 +1586,17 @@ def _stage(seed: Optional[int] = None) -> pl.DataFrame:
     data.put(
         "source_documents",
         _documents(
+            # A deliveries release: the quarter's units, no revenue.
+            (3, date(2021, 4, 2), "https://sec.example/q1-deliveries", "release"),
             (1, date(2021, 4, 22), "https://sec.example/q1-release", "release"),
             (2, date(2022, 1, 27), "https://sec.example/q4-release", "release"),
+        ),
+    )
+    data.put(
+        "document_cells",
+        _cells(
+            (3, "Total deliveries", "count", None, "Q1 2021"),
+            (1, "Total revenues", "currency", date(2021, 3, 31), None),
         ),
     )
     return run_ratio_inputs(data)
@@ -1580,6 +1615,7 @@ def test_the_stage_writes_every_input_with_the_day_it_was_published():
         ("revenue", YEARLY, 2021, YEAR),
         ("total_assets", QUARTERLY, 2021, 1),
     }
+    # The release that prints the quarter's revenue, not the deliveries.
     assert rows[("revenue", QUARTERLY, 2021, 1)]["published_on"] == date(2021, 4, 22)
     # No release for Q2: its 10-Q's day.
     assert rows[("revenue", QUARTERLY, 2021, 2)]["published_on"] == date(2021, 7, 30)
@@ -1596,9 +1632,13 @@ def test_the_stage_gives_the_same_rows_whatever_order_its_inputs_come_in():
         assert _stage(seed).equals(plain)
 
 
-def test_the_ratios_record_follows_the_statements_the_kpis_and_the_splits():
-    assert RATIOS.follows == ("financials", "kpi", "splits")
-    assert [s.name for s in RATIOS.stages] == ["ratio_inputs", "period_ratios"]
+def test_the_ratios_record_follows_the_statements_the_kpis_the_splits_and_prices():
+    assert RATIOS.follows == ("financials", "kpi", "splits", "prices")
+    assert [s.name for s in RATIOS.stages] == [
+        "ratio_inputs",
+        "period_ratios",
+        "valuation_bases",
+    ]
     assert [t.name for t in RATIOS.config] == ["ratio_input_sources"]
 
 

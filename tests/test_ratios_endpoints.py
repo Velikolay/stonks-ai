@@ -1,7 +1,8 @@
 """Ratio endpoints: the catalog, series by ratio, the two bases, components
-and the errors."""
+and the errors; the daily market ratios, their caching and statistics, and
+the latest ratios of several tickers."""
 
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -10,19 +11,90 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import ratios
-from filings.ratios.catalog import RATIO_LIST
+from filings.db.prices import PricedListing
+from filings.ratios.catalog import MARKET_RATIOS, RATIO_LIST
 
 
-def _client(rows=(), inputs=(), company=True):
+def _listing(ticker="AAPL", ticker_id=1, version="v1"):
+    return PricedListing(
+        ticker,
+        ticker_id,
+        1,
+        ticker,
+        "Nasdaq",
+        "yahoo",
+        "USD",
+        date(1980, 12, 12),
+        date(2026, 12, 24),
+        date(2026, 12, 24),
+        datetime(2026, 12, 24),
+        version,
+    )
+
+
+BASES = [
+    {
+        "effective_date": date(2025, 10, 31),
+        "fiscal_year": 2025,
+        "fiscal_quarter": 4,
+        "currency": "USD",
+        "approximate": False,
+        "eps_ttm": Decimal("7.46"),
+    },
+    {
+        "effective_date": date(2026, 1, 30),
+        "fiscal_year": 2026,
+        "fiscal_quarter": 1,
+        "currency": "USD",
+        "approximate": True,
+        "eps_ttm": Decimal("7.9"),
+    },
+]
+
+
+def _client(rows=(), inputs=(), company=True, listings=None, bases=BASES):
+    found = {"AAPL": _listing()} if listings is None else listings
     db = SimpleNamespace(
         companies=SimpleNamespace(
             get_company_by_ticker=AsyncMock(
                 return_value=SimpleNamespace(id=1) if company else None
             )
         ),
+        prices=SimpleNamespace(
+            listings=AsyncMock(
+                side_effect=lambda names: {n: found[n] for n in names if n in found}
+            )
+        ),
         ratios=SimpleNamespace(
             get_period_ratios=AsyncMock(return_value=list(rows)),
             get_inputs=AsyncMock(return_value=list(inputs)),
+            bases=AsyncMock(return_value=list(bases)),
+            daily=AsyncMock(
+                return_value=[
+                    (date(2026, 1, 2), 3.81234567e12, 36.123456789),
+                    (date(2026, 1, 9), 3.9e12, None),
+                ]
+            ),
+            daily_stats=AsyncMock(
+                return_value={
+                    "pe": {
+                        "min": 30.0,
+                        "max": 40.0,
+                        "mean": 35.0,
+                        "median": 34.5,
+                        "percentile": 62.123456,
+                    },
+                    "market_cap": {
+                        "min": 1e12,
+                        "max": 4e12,
+                        "mean": 2e12,
+                        "median": 2e12,
+                        "percentile": 99.0,
+                    },
+                }
+            ),
+            latest=AsyncMock(return_value={}),
+            latest_period_ratios=AsyncMock(return_value=[]),
         ),
     )
     ratios.set_filings_db(db)
@@ -156,9 +228,9 @@ def test_unknown_ratios_tickers_and_granularities_are_refused():
     client, _ = _client()
     unknown = client.get(
         "/ratios/periods",
-        params={"ticker": "AAPL", "granularity": "yearly", "ratios": "pe,roe"},
+        params={"ticker": "AAPL", "granularity": "yearly", "ratios": "peg,roe"},
     )
-    assert unknown.status_code == 422 and "pe" in unknown.json()["detail"]
+    assert unknown.status_code == 422 and "peg" in unknown.json()["detail"]
     wrong = client.get(
         "/ratios/periods",
         params={"ticker": "AAPL", "granularity": "quarterly", "ratios": "roe"},
@@ -177,3 +249,158 @@ def test_unknown_ratios_tickers_and_granularities_are_refused():
         ).status_code
         == 404
     )
+
+
+def test_the_catalog_names_the_market_family():
+    client, _ = _client()
+    body = {r["key"]: r for r in client.get("/ratios/catalog").json()}
+    assert body["pe"]["family"] == "market" and body["pe"]["category"] == "valuation"
+    assert body["roe"]["family"] == "period"
+    assert {k for k, r in body.items() if r["family"] == "market"} == {
+        r.key for r in MARKET_RATIOS
+    }
+
+
+def test_daily_ratios_are_rows_under_columns_with_the_bases_inside_the_window():
+    client, db = _client()
+    response = client.get(
+        "/ratios/",
+        params={
+            "ticker": "aapl",
+            "ratios": "market_cap,pe",
+            "start": "2026-01-01",
+            "end": "2026-06-30",
+        },
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["columns"] == ["date", "market_cap", "pe"]
+    # Catalog order, whatever order the request names them in.
+    expressions = db.ratios.daily.await_args.args[5]
+    assert [k for k, _ in expressions] == ["market_cap", "pe"]
+    assert dict(expressions)["pe"] == "CASE WHEN eps_ttm > 0 THEN p / eps_ttm END"
+    assert body["rows"] == [
+        ["2026-01-02", 3.81235e12, 36.1235],
+        ["2026-01-09", 3.9e12, None],
+    ]
+    assert body["basis"] == "as_known" and body["range"] is None
+    assert body["currency"] == "USD" and body["requested"] == "AAPL"
+    # The base that took effect in the window, not the one before it.
+    assert body["bases"] == [
+        {
+            "effective_date": "2026-01-30",
+            "fiscal_year": 2026,
+            "fiscal_quarter": 1,
+            "approximate": True,
+        }
+    ]
+    assert body["stats"] is None and not db.ratios.daily_stats.await_count
+    assert response.headers["cache-control"] == "max-age=60"
+
+
+def test_stats_and_the_restated_basis_are_asked_for():
+    client, db = _client()
+    body = client.get(
+        "/ratios/",
+        params={"ticker": "AAPL", "ratios": "pe", "basis": "restated", "stats": True},
+    ).json()
+    assert db.ratios.daily.await_args.args[1] == "restated"
+    assert db.ratios.bases.await_args.args == (1, "restated")
+    assert body["stats"]["pe"]["percentile"] == 62.1235
+    assert body["range"] == "1y" and body["interval"] in ("1d", "1w")
+
+
+def test_an_etag_moves_with_the_bases_and_a_repeat_is_not_modified():
+    client, db = _client()
+    params = {"ticker": "AAPL", "ratios": "pe"}
+    first = client.get("/ratios/", params=params)
+    etag = first.headers["etag"]
+    again = client.get("/ratios/", params=params, headers={"If-None-Match": etag})
+    assert again.status_code == 304 and db.ratios.daily.await_count == 1
+    # A refresh that moves a base, with the bars unchanged, moves the tag.
+    moved = [dict(BASES[0]), {**BASES[1], "eps_ttm": Decimal("8.1")}]
+    client, _ = _client(bases=moved)
+    later = client.get("/ratios/", params=params, headers={"If-None-Match": etag})
+    assert later.status_code == 200 and later.headers["etag"] != etag
+
+
+def test_daily_requests_are_refused_where_they_name_no_market_ratio():
+    client, _ = _client()
+
+    def asked(**params):
+        return client.get("/ratios/", params={"ticker": "AAPL", **params})
+
+    period = asked(ratios="pe,roe")
+    assert period.status_code == 422 and "roe" in period.json()["detail"]
+    assert "/ratios/periods" in period.json()["detail"]
+    assert asked(ratios="peg").status_code == 422
+    assert asked(ratios=" , ").status_code == 422
+    eleven = ",".join(r.key for r in MARKET_RATIOS[:11])
+    assert asked(ratios=eleven).status_code == 422
+    assert asked().status_code == 422
+    assert asked(ratios="pe", start="2027-01-01").status_code == 422
+    assert (
+        client.get("/ratios/", params={"ticker": "ZZZZ", "ratios": "pe"}).status_code
+        == 404
+    )
+
+
+def test_latest_gives_each_tickers_market_and_ttm_ratios():
+    listings = {"AAPL": _listing(), "MSFT": _listing("MSFT", 7)}
+    client, db = _client(listings=listings)
+    db.ratios.latest.return_value = {
+        1: {
+            "ticker_id": 1,
+            "trade_date": date(2026, 12, 24),
+            "fiscal_year": 2026,
+            "fiscal_quarter": 4,
+            "approximate": False,
+            "pe": 38.4933184,
+        }
+    }
+    db.ratios.latest_period_ratios.return_value = [
+        {
+            "company_id": 1,
+            "ratio": "roe",
+            "fiscal_year": 2026,
+            "fiscal_quarter": 4,
+            "period_end": date(2026, 9, 26),
+            "value": 142.256734,
+            "original_value": 142.256734,
+            "currency": None,
+            "approximate": False,
+        }
+    ]
+    response = client.get(
+        "/ratios/latest", params={"tickers": "aapl,msft,zzzz", "ratios": "pe,roe"}
+    )
+    assert response.status_code == 200
+    (apple,) = response.json()  # MSFT has no bar, ZZZZ no listing
+    assert apple["date"] == "2026-12-24" and apple["market"] == {"pe": 38.4933}
+    assert apple["ttm"]["roe"]["value"] == 142.257
+    assert apple["ttm"]["roe"]["period_end"] == "2026-09-26"
+    assert [k for k, _ in db.ratios.latest.await_args.args[2]] == ["pe"]
+    assert db.ratios.latest_period_ratios.await_args.args[1:] == ("ttm", ["roe"])
+    etag = response.headers["etag"]
+    again = client.get(
+        "/ratios/latest",
+        params={"tickers": "aapl,msft,zzzz", "ratios": "pe,roe"},
+        headers={"If-None-Match": etag},
+    )
+    assert again.status_code == 304
+
+
+def test_latest_reads_every_market_and_ttm_ratio_by_default_and_refuses_others():
+    client, db = _client()
+    client.get("/ratios/latest", params={"tickers": "AAPL"})
+    market = [k for k, _ in db.ratios.latest.await_args.args[2]]
+    assert market == [r.key for r in MARKET_RATIOS]
+    ttm = db.ratios.latest_period_ratios.await_args.args[2]
+    assert "roe" in ttm and "pe" not in ttm and "debt_to_equity" not in ttm
+    yearly_only = client.get(
+        "/ratios/latest", params={"tickers": "AAPL", "ratios": "debt_to_equity"}
+    )
+    assert yearly_only.status_code == 422
+    assert client.get("/ratios/latest", params={"tickers": ","}).status_code == 422
+    many = ",".join(f"T{n}" for n in range(101))
+    assert client.get("/ratios/latest", params={"tickers": many}).status_code == 422

@@ -16,6 +16,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from api import prices
+from filings.core.releases import QuarterPrint
 from filings.db.prices import (
     FilingEvent,
     LatestClose,
@@ -62,6 +63,7 @@ def _client(
     filings=(),
     releases=None,
     actions=(),
+    prints=None,
 ):
     known = {"AAPL": AAPL, "MSFT": MSFT, "GOOGM": GOOGL}
     if listings is not None:
@@ -84,6 +86,7 @@ def _client(
             calendar=AsyncMock(return_value=calendar),
             filings=AsyncMock(return_value=list(filings)),
             release_documents=AsyncMock(return_value=releases or {}),
+            release_prints=AsyncMock(return_value=prints or {}),
             actions=AsyncMock(return_value=list(actions)),
         )
     )
@@ -570,6 +573,33 @@ def test_events_keep_to_the_window_and_the_kinds_asked():
     assert {e["kind"] for e in response.json()["events"]} == {"split", "dividend"}
     db.prices.filings.assert_not_awaited()
     db.prices.release_documents.assert_not_awaited()
+
+
+def test_an_earnings_marker_is_the_release_that_prints_the_quarter():
+    """A sales release filed after the quarter's end prints its month, not
+    the quarter's revenue: the marker waits for the release that does."""
+    client, _ = _client(
+        calendar=CALENDAR,
+        releases={
+            date(2020, 7, 2): "https://june-sales",
+            **RELEASES,
+        },
+        prints={
+            date(2020, 7, 2): frozenset(
+                {QuarterPrint(date(2020, 6, 27), 1, None, True)}
+            ),
+            date(2020, 7, 30): frozenset(
+                {QuarterPrint(date(2020, 6, 27), 3, None, True)}
+            ),
+        },
+    )
+    events = client.get(
+        "/prices/events", params={"ticker": "AAPL", "kinds": "earnings"}
+    ).json()["events"]
+    assert [(e["date"], e["url"]) for e in events][0] == (
+        "2020-07-30",
+        "https://q3-release",
+    )
 
 
 def test_events_with_no_calendar_have_no_fiscal_period_and_no_releases():

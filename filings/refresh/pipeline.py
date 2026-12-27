@@ -124,12 +124,17 @@ def _error(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
-def select_stages(names: Optional[Sequence[str]]) -> list[Stage]:
+def select_stages(
+    names: Optional[Sequence[str]], *, follow: bool = True
+) -> list[Stage]:
     """The named stages (or groups) in pipeline order, or all of them.
 
     A pipeline that follows a group with a stage selected comes along
     whole (``Pipeline.follows``): ``STAGES=kpi`` runs the ratios after the
     KPIs, so the ratios are never built on tables older than the run.
+    ``follow`` False leaves them out, for a caller that decides itself
+    which companies' followers changed: ``make prices-ingest`` runs the
+    ratios only where the prices they read moved.
     """
     if not names:
         return list(STAGES)
@@ -140,6 +145,8 @@ def select_stages(names: Optional[Sequence[str]]) -> list[Stage]:
             f"{STAGE_NAMES} or a group of {STAGE_GROUPS}"
         )
     chosen = {s.name for s in STAGES if s.name in names or s.group in names}
+    if not follow:
+        return [stage for stage in STAGES if stage.name in chosen]
     groups = {s.group for s in STAGES if s.name in chosen}
     # In run order, so a pipeline following one that came along comes too.
     for pipeline in PIPELINES:
@@ -442,6 +449,8 @@ async def refresh_companies(
     jobs: int = 4,
     dump_dir: Optional[Path] = None,
     shuffle_seed: Optional[int] = None,
+    *,
+    follow: bool = True,
 ) -> RefreshReport:
     """Refresh ``company_ids``, each company on its own; never raises for one.
 
@@ -450,12 +459,12 @@ async def refresh_companies(
     had; callers decide what a failure means (:meth:`RefreshReport.ok`,
     :meth:`RefreshReport.raise_for_failures`). ``shuffle_seed`` shuffles
     every table a stage reads, loaded or computed, to test that no result
-    depends on the order of rows.
+    depends on the order of rows. ``follow`` is :func:`select_stages`'.
     """
     report = RefreshReport()
     if not company_ids:
         return report
-    selected = select_stages(stages)
+    selected = select_stages(stages, follow=follow)
     dsn = db.to_dsn(database_url or db.database_url_from_env())
     async with asyncpg.create_pool(dsn, min_size=1, max_size=max(1, jobs)) as pool:
         async with pool.acquire() as conn:

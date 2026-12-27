@@ -486,8 +486,9 @@ async def get_events(
     ),
 ) -> Union[PriceEvents, Response]:
     """The dates a price chart marks, by day: earnings releases (the first
-    EDGAR 8-K or 6-K within 100 days after a quarter's end), the 10-Ks,
-    10-Qs and 20-Fs filed, and the listing's splits and dividends."""
+    EDGAR 8-K or 6-K after a quarter's end whose tables print the quarter's
+    figures: :mod:`filings.core.releases`), the 10-Ks, 10-Qs and 20-Fs
+    filed, and the listing's splits and dividends."""
     if start is not None and end is not None and start > end:
         raise HTTPException(status_code=422, detail=f"start {start} is after end {end}")
     wanted = _kinds(kinds)
@@ -509,7 +510,10 @@ async def get_events(
     events: list[PriceEvent] = []
     if "earnings" in wanted:
         published = await prices.release_documents(listing.company_id)
-        for (year, quarter), (day, url) in fiscal.releases(quarters, published).items():
+        printed = await prices.release_prints(listing.company_id)
+        for (year, quarter), (day, url) in fiscal.releases(
+            quarters, published, printed
+        ).items():
             events.append(
                 PriceEvent(
                     date=day.isoformat(),

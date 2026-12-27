@@ -68,8 +68,8 @@ def test_an_unknown_provider_exits_2(monkeypatch):
 def test_only_the_companies_whose_prices_changed_are_refreshed(monkeypatch, capsys):
     calls = []
 
-    async def refresh(companies, database_url, *, stages, jobs):
-        calls.append((companies, database_url, stages, jobs))
+    async def refresh(companies, database_url, *, stages, jobs, follow=True):
+        calls.append((companies, database_url, stages, jobs, follow))
         return RefreshReport(failures=[RefreshFailure(8, "prices", None, "boom")])
 
     monkeypatch.setattr(prices, "refresh_companies", refresh)
@@ -80,9 +80,62 @@ def test_only_the_companies_whose_prices_changed_are_refreshed(monkeypatch, caps
         Outcome(GOOGL, "ok", actions=1, changed=True),
     ]
     report = asyncio.run(prices.refresh_changed(outcomes, "postgresql://db", jobs=3))
-    assert calls == [([2, 8], "postgresql://db", ["prices"], 3)]
+    # Without a store to tell what the ratios read, they follow every one.
+    assert calls == [([2, 8], "postgresql://db", ["prices"], 3, True)]
     assert not report.ok
     assert capsys.readouterr().out.strip() == "prices refreshed for 1 of 2 companies"
+
+
+class _Reads:
+    """A store whose ratio reads move for the companies in ``moved``."""
+
+    def __init__(self, moved):
+        self.moved = set(moved)
+        self.calls = 0
+
+    async def ratio_reads(self, company_ids):
+        self.calls += 1
+        return {c: f"{c}-{self.calls if c in self.moved else 0}" for c in company_ids}
+
+
+def test_the_ratios_run_only_where_the_prices_they_read_moved(monkeypatch, capsys):
+    """A new bar inside an open fiscal period moves nothing the ratios
+    read: the daily ratios take it in the query. Apple's run closed a
+    quarter (a new period price); NVIDIA's added a day."""
+    calls = []
+
+    async def refresh(companies, database_url, *, stages, jobs, follow=True):
+        calls.append((companies, stages, follow))
+        return RefreshReport()
+
+    monkeypatch.setattr(prices, "refresh_companies", refresh)
+    outcomes = [
+        Outcome(AAPL, "ok", inserted=1, changed=True),
+        Outcome(NVDA, "ok", inserted=1, changed=True),
+    ]
+    store = _Reads(moved=[1])
+    report = asyncio.run(prices.refresh_changed(outcomes, "db", 2, store))
+    assert report.ok
+    assert calls == [([1, 8], ["prices"], False), ([1], ["ratios"], True)]
+    assert capsys.readouterr().out.splitlines()[-1] == (
+        "ratios refreshed for 1 of 1 companies whose prices they read moved"
+    )
+
+
+def test_a_company_whose_prices_failed_gets_no_ratios(monkeypatch):
+    calls = []
+
+    async def refresh(companies, database_url, *, stages, jobs, follow=True):
+        calls.append((companies, stages))
+        if stages == ["prices"]:
+            return RefreshReport(failures=[RefreshFailure(1, "prices", None, "boom")])
+        return RefreshReport()
+
+    monkeypatch.setattr(prices, "refresh_companies", refresh)
+    outcomes = [Outcome(AAPL, "ok", changed=True), Outcome(NVDA, "ok", changed=True)]
+    report = asyncio.run(prices.refresh_changed(outcomes, "db", 2, _Reads([1, 8])))
+    assert not report.ok
+    assert calls == [([1, 8], ["prices"]), ([8], ["ratios"])]
 
 
 def test_nothing_changed_refreshes_nothing(monkeypatch):

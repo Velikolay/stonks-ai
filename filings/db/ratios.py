@@ -1,7 +1,22 @@
-"""Read the period ratios and the inputs they are computed from, for the API."""
+"""Read the period ratios and the inputs they are computed from, and the
+daily market ratios, for the API (docs/ratios.md, section 9).
+
+A daily ratio is computed in the query, as ``/prices`` computes a bar: each
+bar takes the base in effect that day, the latest ``valuation_bases`` row
+on or before it, found by binary search over their days; its close is put
+on today's share count by that row's ``split_factor`` and divided by the
+row's bases. The factor is the bases' own splits (``stock_splits``, on the
+provider's ex-dates), not the price charts' ``price_adjustments``, whose
+list can hold what is no share count (a spin-off). Only the ratios asked for are selected, each from the SQL
+expression the catalog holds beside its formula (``Ratio.daily``), over the
+close ``p`` and the base's columns; the caller passes them in, since the
+storage layer does not read the catalog. Nothing is stored per day.
+"""
 
 from __future__ import annotations
 
+import re
+from datetime import date
 from typing import Any, Optional, Sequence
 
 from sqlalchemy import bindparam, text
@@ -11,6 +26,67 @@ from ..pg_schemas import qualified
 
 PERIOD_RATIOS = qualified("period_ratios")
 RATIO_INPUTS = qualified("ratio_inputs")
+VALUATION_BASES = qualified("valuation_bases")
+BARS = qualified("price_bars")
+
+#: The columns of a base a daily expression may name, beside the close ``p``.
+BASE_COLUMNS = (
+    "shares",
+    "eps_ttm",
+    "dividends_ttm",
+    "revenue_ttm",
+    "net_income_ttm",
+    "ebit_ttm",
+    "ebitda_ttm",
+    "fcf_ttm",
+    "ocf_ttm",
+    "repurchases_ttm",
+    "equity",
+    "tangible_equity",
+    "total_debt",
+    "cash_and_investments",
+    "noncontrolling_interest",
+)
+#: What a roll-up may be by (``date_trunc``'s units).
+UNITS = ("day", "week", "month", "quarter", "year")
+#: The names a daily expression may hold: the close, a base's columns,
+#: SQL's own words and numbers.
+_ALLOWED = frozenset({"p", *BASE_COLUMNS, "case", "when", "then", "end", "else"})
+
+
+def _checked(expressions: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The (key, SQL) pairs, refused where a key is no identifier or an
+    expression names anything but the close and a base's columns."""
+    out = []
+    for key, sql in expressions:
+        if not re.fullmatch(r"[a-z][a-z0-9_]*", key):
+            raise ValueError(f"not a ratio key: {key!r}")
+        names = {w.lower() for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", sql)}
+        if names - _ALLOWED or ";" in sql or "--" in sql:
+            raise ValueError(f"{key}: the expression names {sorted(names - _ALLOWED)}")
+        out.append((key, sql))
+    return out
+
+
+def _on_a_day(ticker: str, day: str, basis: str) -> str:
+    """SQL for the close ``p`` of each bar and the base in effect that day,
+    as a FROM item named ``x``: ``v`` the bases as arrays, ``d`` each bar
+    with the index of its base (0 before the first, where ``p`` is null)."""
+    bases = ", ".join(
+        f"array_agg({c} ORDER BY effective_date) AS {c}"
+        for c in ("split_factor", *BASE_COLUMNS)
+    )
+    columns = ", ".join(f"v.{c}[d.i]::float8 AS {c}" for c in BASE_COLUMNS)
+    return (
+        "(WITH v AS MATERIALIZED (SELECT array_agg(effective_date ORDER BY "
+        f"effective_date) AS bounds, {bases} FROM {VALUATION_BASES} "
+        f"WHERE ticker_id = {ticker} AND basis = {basis}), "
+        "d AS MATERIALIZED (SELECT b.trade_date, b.close::float8 AS close, "
+        "width_bucket(b.trade_date, v.bounds) AS i "
+        f"FROM {BARS} b, v WHERE b.ticker_id = {ticker} AND {day}) "
+        "SELECT d.trade_date, d.close * v.split_factor[d.i]::float8 AS p, "
+        f"{columns} FROM d, v) x"
+    )
 
 
 def _years(
@@ -63,6 +139,169 @@ class RatiosOperationsAsync:
         ).bindparams(bindparam("ratios", expanding=True))
         async with self.engine.connect() as conn:
             result = await conn.execute(sql, params)
+            return [dict(r._mapping) for r in result]
+
+    async def bases(self, ticker_id: int, basis: str) -> list[dict[str, Any]]:
+        """The listing's valuation bases on ``basis``, by day: the steps a
+        daily chart marks, and what its ETag digests."""
+        sql = text(
+            "SELECT effective_date, fiscal_year, fiscal_quarter, currency, "
+            f"split_factor, approximate, {', '.join(BASE_COLUMNS)} "
+            f"FROM {VALUATION_BASES} "
+            "WHERE ticker_id = :ticker_id AND basis = :basis "
+            "ORDER BY effective_date"
+        )
+        async with self.engine.connect() as conn:
+            result = await conn.execute(sql, {"ticker_id": ticker_id, "basis": basis})
+            return [dict(r._mapping) for r in result]
+
+    async def daily(
+        self,
+        ticker_id: int,
+        basis: str,
+        start: date,
+        end: date,
+        unit: str,
+        expressions: Sequence[tuple[str, str]],
+    ) -> list[tuple[Any, ...]]:
+        """The listing's ratios from ``start`` through ``end``, one row per
+        ``unit``: the day, then each expression's value on the last bar of
+        the unit, as ``/prices`` dates a rolled-up bar. A day before the
+        first base, or whose denominator is not positive, is null."""
+        if unit not in UNITS:
+            raise ValueError(f"unknown unit {unit!r}; choose from {UNITS}")
+        pairs = _checked(expressions)
+        if not pairs:
+            return []
+        source = _on_a_day(
+            ":ticker_id", "b.trade_date BETWEEN :start AND :end", ":basis"
+        )
+        if unit == "day":
+            values = ", ".join(f"{sql} AS {key}" for key, sql in pairs)
+            sql = f"SELECT trade_date, {values} FROM {source} ORDER BY trade_date"
+        else:
+            values = ", ".join(
+                f"(array_agg({sql} ORDER BY trade_date DESC))[1] AS {key}"
+                for key, sql in pairs
+            )
+            sql = (
+                f"SELECT max(trade_date), {values} FROM {source} "
+                "GROUP BY date_trunc(CAST(:unit AS text), trade_date::timestamp) "
+                "ORDER BY 1"
+            )
+        params = {
+            "ticker_id": ticker_id,
+            "basis": basis,
+            "start": start,
+            "end": end,
+            "unit": unit,
+        }
+        async with self.engine.connect() as conn:
+            result = await conn.execute(text(sql), params)
+            return [tuple(r) for r in result]
+
+    async def daily_stats(
+        self,
+        ticker_id: int,
+        basis: str,
+        start: date,
+        end: date,
+        expressions: Sequence[tuple[str, str]],
+    ) -> dict[str, dict[str, Optional[float]]]:
+        """Each ratio's minimum, maximum, mean and median over the window's
+        days, and the percentile of its last value among them: the share of
+        the window's days on which it was no higher."""
+        pairs = _checked(expressions)
+        if not pairs:
+            return {}
+        source = _on_a_day(
+            ":ticker_id", "b.trade_date BETWEEN :start AND :end", ":basis"
+        )
+        values = ", ".join(f"{sql} AS {key}" for key, sql in pairs)
+        last = ", ".join(
+            f"(array_agg({k} ORDER BY trade_date DESC) FILTER "
+            f"(WHERE {k} IS NOT NULL))[1] AS {k}"
+            for k, _ in pairs
+        )
+        aggregates = ", ".join(
+            f"min(y.{k}), max(y.{k}), avg(y.{k}), "
+            f"percentile_cont(0.5) WITHIN GROUP (ORDER BY y.{k}), "
+            f"100.0 * count(*) FILTER (WHERE y.{k} <= l.{k}) "
+            f"/ nullif(count(y.{k}), 0)"
+            for k, _ in pairs
+        )
+        sql = (
+            f"WITH y AS MATERIALIZED (SELECT trade_date, {values} FROM {source}), "
+            f"l AS (SELECT {last} FROM y) "
+            f"SELECT {aggregates} FROM y, l"
+        )
+        params = {"ticker_id": ticker_id, "basis": basis, "start": start, "end": end}
+        async with self.engine.connect() as conn:
+            row = (await conn.execute(text(sql), params)).one()
+        names = ("min", "max", "mean", "median", "percentile")
+        return {
+            key: {
+                name: None if v is None else float(v)
+                for name, v in zip(names, row[n * 5 : n * 5 + 5])
+            }
+            for n, (key, _) in enumerate(pairs)
+        }
+
+    async def latest(
+        self,
+        ticker_ids: Sequence[int],
+        basis: str,
+        expressions: Sequence[tuple[str, str]],
+    ) -> dict[int, dict[str, Any]]:
+        """Each listing's ratios on its last bar: the day, the base's period
+        and whether it is approximate, and each expression's value."""
+        ids = list(dict.fromkeys(ticker_ids))
+        pairs = _checked(expressions)
+        if not ids:
+            return {}
+        values = "".join(f", {sql} AS {key}" for key, sql in pairs)
+        columns = ", ".join(f"v.{c}::float8 AS {c}" for c in BASE_COLUMNS)
+        sql = (
+            "SELECT ticker_id, trade_date, fiscal_year, fiscal_quarter, "
+            f"approximate{values} FROM (SELECT l.ticker_id, last.trade_date, "
+            "last.close::float8 * v.split_factor::float8 AS p, "
+            f"v.fiscal_year, v.fiscal_quarter, coalesce(v.approximate, false) "
+            f"AS approximate, {columns} "
+            "FROM unnest(CAST(:ids AS int[])) AS l(ticker_id) "
+            "CROSS JOIN LATERAL (SELECT trade_date, close "
+            f"FROM {BARS} b WHERE b.ticker_id = l.ticker_id "
+            "ORDER BY trade_date DESC LIMIT 1) last "
+            f"LEFT JOIN LATERAL (SELECT * FROM {VALUATION_BASES} vb "
+            "WHERE vb.ticker_id = l.ticker_id AND vb.basis = :basis "
+            "AND vb.effective_date <= last.trade_date "
+            "ORDER BY vb.effective_date DESC LIMIT 1) v ON true) x"
+        )
+        async with self.engine.connect() as conn:
+            result = await conn.execute(text(sql), {"ids": ids, "basis": basis})
+            return {r[0]: dict(r._mapping) for r in result}
+
+    async def latest_period_ratios(
+        self, company_ids: Sequence[int], granularity: str, ratios: Sequence[str]
+    ) -> list[dict[str, Any]]:
+        """Each company's last period with a value of each ratio at one
+        granularity."""
+        ids = list(dict.fromkeys(company_ids))
+        if not ids or not ratios:
+            return []
+        sql = text(
+            "SELECT DISTINCT ON (company_id, ratio) company_id, ratio, "
+            "fiscal_year, fiscal_quarter, period_end, value, original_value, "
+            f"currency, approximate FROM {PERIOD_RATIOS} "
+            "WHERE company_id IN :ids AND granularity = :granularity "
+            "AND ratio IN :ratios AND value IS NOT NULL "
+            "ORDER BY company_id, ratio, fiscal_year DESC, fiscal_quarter DESC"
+        ).bindparams(
+            bindparam("ids", expanding=True), bindparam("ratios", expanding=True)
+        )
+        async with self.engine.connect() as conn:
+            result = await conn.execute(
+                sql, {"ids": ids, "granularity": granularity, "ratios": list(ratios)}
+            )
             return [dict(r._mapping) for r in result]
 
     async def get_inputs(

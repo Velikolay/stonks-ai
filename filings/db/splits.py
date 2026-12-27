@@ -2,12 +2,35 @@
 
 from __future__ import annotations
 
-from typing import Any
+from datetime import date
+from typing import Any, Collection, Mapping, Optional, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from ..core.releases import QuarterPrint, by_day, prints_sql, release_of
 from ..fiscal_periods import PERIODIC_FORMS, FilingPeriod, FiscalCalendar
+
+#: A filed fiscal period: its year, quarter (4 for a year's report) and end.
+Period = tuple[int, int, date]
+
+
+def fiscal_place(
+    day: date,
+    periods: Sequence[Period],
+    releases: Sequence[date],
+    prints: Mapping[date, Collection[QuarterPrint]],
+) -> Optional[tuple[int, int]]:
+    """The first of ``periods`` (in order of their ends) whose figures came
+    out after a split effective on ``day``: whose earnings release (among
+    ``releases``, by :func:`filings.core.releases.release_of`) or, without
+    one, whose end falls after it."""
+    for n, (year, quarter, end) in enumerate(periods):
+        last = periods[n + 1][2] if n + 1 < len(periods) else None
+        out = release_of(end, year, quarter, releases, prints, last) or end
+        if out > day:
+            return year, quarter
+    return None
 
 
 class SplitsOperationsAsync:
@@ -18,34 +41,23 @@ class SplitsOperationsAsync:
 
     async def get_splits(self, company_id: int) -> list[dict[str, Any]]:
         """The company's stock splits from every source (``derived.stock_splits``,
-        applied), each in the first fiscal period whose
-        figures came out after it: the first quarter or year whose earnings
-        release (the first EDGAR 8-K within 100 days of its end, as the
-        document ingest dates releases) or, without one, whose end falls on
-        or after the split. Netflix's July 14, 2015 split is Q2's, which the
-        next day's letter printed on the new share count."""
-        sql = (
-            "SELECT s.effective_date, s.new_shares, s.old_shares, s.source_url, "
-            "s.quote, p.fiscal_year, p.fiscal_quarter "
-            "FROM derived.stock_splits s LEFT JOIN LATERAL ("
-            "SELECT f.fiscal_year, coalesce(f.fiscal_quarter, 4) AS fiscal_quarter "
-            "FROM (SELECT DISTINCT fiscal_year, fiscal_quarter, fiscal_period_end "
-            "FROM core.filings WHERE company_id = s.company_id "
-            "AND form_type IN ('10-Q', '10-K', '20-F') AND NOT is_shell) f "
-            "LEFT JOIN LATERAL (SELECT min(d.published_date) AS released "
-            "FROM docs.source_documents d WHERE d.company_id = s.company_id "
-            "AND d.source = 'edgar' AND d.form_type LIKE '8-K%%' "
-            "AND d.published_date > f.fiscal_period_end "
-            "AND d.published_date <= f.fiscal_period_end + 100) r ON true "
-            "WHERE coalesce(r.released, f.fiscal_period_end) > s.effective_date "
-            "ORDER BY f.fiscal_period_end LIMIT 1) p ON true "
-            "WHERE s.company_id = :company_id AND s.is_applied "
-            "ORDER BY s.effective_date"
-        )
+        applied), each in the first fiscal period whose figures came out
+        after it (:func:`fiscal_place`): the earnings release decides, as
+        it dates the price charts' markers and the ratios. Netflix's July
+        14, 2015 split is Q2's, which the next day's letter printed on the
+        new share count."""
+        params = {"company_id": company_id}
         async with self.engine.connect() as conn:
             splits = [
                 dict(r._mapping)
-                for r in await conn.execute(text(sql), {"company_id": company_id})
+                for r in await conn.execute(
+                    text(
+                        "SELECT effective_date, new_shares, old_shares, source_url, "
+                        "quote FROM derived.stock_splits WHERE company_id = "
+                        ":company_id AND is_applied ORDER BY effective_date"
+                    ),
+                    params,
+                )
             ]
             filings = (
                 await conn.execute(
@@ -54,17 +66,48 @@ class SplitsOperationsAsync:
                         "fiscal_quarter FROM core.filings WHERE company_id = "
                         ":company_id AND NOT is_shell AND form_type = ANY(:forms)"
                     ),
-                    {"company_id": company_id, "forms": list(PERIODIC_FORMS)},
+                    {**params, "forms": list(PERIODIC_FORMS)},
                 )
             ).all()
+            releases = [
+                r.published_date
+                for r in await conn.execute(
+                    text(
+                        "SELECT DISTINCT published_date FROM docs.source_documents "
+                        "WHERE company_id = :company_id AND source = 'edgar' "
+                        "AND (form_type LIKE '8-K%' OR form_type LIKE '6-K%') "
+                        "ORDER BY 1"
+                    ),
+                    params,
+                )
+            ]
+            prints = by_day(
+                [
+                    tuple(r)
+                    for r in await conn.execute(text(prints_sql(":company_id")), params)
+                ]
+            )
+        periods = sorted(
+            {
+                (f.fiscal_year, f.fiscal_quarter or 4, f.fiscal_period_end)
+                for f in filings
+                if f.form_type in ("10-Q", "10-K", "20-F")
+                and f.fiscal_year is not None
+                and f.fiscal_period_end is not None
+            },
+            key=lambda p: (p[2], p[0], p[1]),
+        )
         # Before the first filing the calendar extrapolates: the first quarter
         # ending on or after the split (Netflix's February 2004 split is Q1).
         first = min((f.fiscal_period_end for f in filings), default=None)
         calendar = FiscalCalendar.of(FilingPeriod(*f) for f in filings)
         for split in splits:
-            if calendar is None or first is None or split["effective_date"] >= first:
-                continue
             day = split["effective_date"]
+            split["fiscal_year"], split["fiscal_quarter"] = fiscal_place(
+                day, periods, releases, prints
+            ) or (None, None)
+            if calendar is None or first is None or day >= first:
+                continue
             ends = [
                 (end, year, quarter)
                 for year in range(day.year - 1, day.year + 3)

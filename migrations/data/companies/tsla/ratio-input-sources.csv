@@ -104,3 +104,5 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 5,debt_net_issuance,1,statement,Cash Flow Statement,us-gaap:RepaymentsOfRelatedPartyDebt,-1,,,,,
 5,debt_net_issuance,1,statement,Cash Flow Statement,tsla:ProceedsFromConvertibleAndOtherDebt,,,,,,
 5,debt_net_issuance,1,statement,Cash Flow Statement,tsla:RepaymentsOfConvertibleAndOtherDebt,-1,,,,,
+5,share_repurchases,1,statement,Cash Flow Statement,us-gaap:PaymentsForRepurchaseOfCommonStock,,,,,,
+5,share_repurchases,2,input,,operating_cash_flow,0,True,,,,"Has never repurchased its common stock: 0 wherever its cash flow statement prints, after any repurchase it tags"

@@ -119,6 +119,7 @@ STATEMENTS = Pipeline(
         "segment_members",
         "member_renames",
         "statement_lines",
+        "year_to_date_lines",
     ),
     isolated=False,
 )

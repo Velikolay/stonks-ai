@@ -118,21 +118,27 @@ def _groups(names):
 
 
 def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
-    """The ratios follow the statements, the KPIs and the splits: one stage
-    of any brings the whole group, after them; the prices and estimates do
-    not."""
+    """The ratios follow the statements, the KPIs, the splits and the
+    prices: one stage of any brings the whole group, after them; the
+    estimates do not."""
     assert _groups(["kpi"]) == ["kpi", "ratios"]
     assert _groups(["quarterly_financials"]) == ["financials", "ratios"]
     assert [s.name for s in pipeline.select_stages(["quarterly_financials"])] == [
         "quarterly_financials",
         "ratio_inputs",
         "period_ratios",
+        "valuation_bases",
     ]
     assert _groups(["splits"]) == ["splits", "ratios"]
-    assert _groups(["prices"]) == ["prices"]
+    assert _groups(["prices"]) == ["prices", "ratios"]
     assert _groups(["estimates"]) == ["estimates"]
     assert _groups(["ratios"]) == ["ratios"]
     assert _groups(["ratios", "kpi"]) == ["kpi", "ratios"]
+    # A caller that decides the followers itself: make prices-ingest.
+    assert [s.name for s in pipeline.select_stages(["prices"], follow=False)] == [
+        "price_adjustments",
+        "period_prices",
+    ]
 
 
 def test_a_stage_whose_input_a_failed_group_was_to_build_is_not_run():

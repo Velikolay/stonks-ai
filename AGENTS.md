@@ -41,9 +41,11 @@ flowchart TD
     estraw["raw estimate_snapshots + estimate_actuals (make estimates-ingest)"] --> estimates["estimates group: consensus_estimates"]
     pricesraw --> estimates
     raw --> estimates
-    p6 --> ratios["ratios group: ratio_inputs, period_ratios"]
+    p6 --> ratios["ratios group: ratio_inputs, period_ratios, valuation_bases"]
     p7 --> ratios
     kpi --> ratios
+    splits --> ratios
+    prices --> ratios
     csv["migrations/data/global + companies/&lt;ticker&gt;/*.csv"] --> overrides[config tables]
     overrides --> p1
     overrides --> p2
@@ -402,7 +404,7 @@ table as empty.
 
 **What the statements publish.** Another pipeline never reads a statement
 table. What the KPI and ratio pipelines need of the statements they read
-as five frames with fixed columns, built by
+as six frames with fixed columns, built by
 [published.py](filings/refresh/published.py) from the statement tables and
 stored nowhere:
 
@@ -430,6 +432,19 @@ stored nowhere:
   printed, the two filings, and the `calculated` and `reprint` flags; and
   the lines of `standard_lines` by their key (`line`), read as that frame
   reads them.
+- `year_to_date_lines`, for the ratios: every undimensioned line of the
+  income and cash flow statements that each 10-Q, 10-K or 20-F prints for
+  its own year to date, beside the same span a year before as that filing
+  reprints it, by concept and, for the lines of `standard_lines`, by key.
+  A daily ratio's trailing twelve months as known on a day is computed
+  from it (the last year, plus this year to date, less last year's as
+  the latest filing reprints it): S&P Global's 10-Q for the third quarter
+  of 2013 prints nine months of revenue of 3,625 million beside 3,224 for
+  2012's, without McGraw-Hill Education. Where a filing prints two
+  concepts under one line, the one dedup kept is the line's (Tesla's
+  total revenues beside a partial revenue line), and of one concept the
+  row the filing printed, before a rollup the refresh made (Costco's
+  operating cash flow, 13,335 million, not a synthetic 303).
 
 A KPI stage declares a frame by name in `Stage.reads` and reads it with
 `data.table(name)`; the pipeline loads the tables it is built from, so
@@ -438,7 +453,7 @@ What a column of `quarterly_financials` means is known in that module
 only: tests hold that no KPI stage declares a statement table, that KPI
 code (the stages, [filings/kpis/](filings/kpis/), the `kpi_*` scripts)
 imports no statement stage and names no statement table, and that the
-five frames keep their columns. The same holds for the ratios. A new reader of the statements gets a
+six frames keep their columns. The same holds for the ratios. A new reader of the statements gets a
 frame there, not a query of its own.
 
 **Statements first, then KPIs.** The KPIs depend on the statements and
@@ -514,7 +529,11 @@ then `period_prices`, each listing's close, average, high, low and volume
 per closed fiscal quarter and year of the company's calendar (the period
 ends the KPI tables use), which `GET /prices/periods` serves and
 `GET /prices/events` places splits, dividends, releases and filings by;
-`make prices-ingest` runs the group for the companies whose prices it changed.
+`make prices-ingest` runs the group for the companies whose prices it
+changed, and the ratios group only for those whose ratios read something
+that moved (a listing, an action, a closed period's price: `ratio_reads`
+in [db/prices.py](filings/db/prices.py)), since a day's new bar is read
+by the daily query, not stored.
 Then the `estimates` group
 ([market/estimates/stages.py](filings/market/estimates/stages.py),
 [docs/estimates.md](docs/estimates.md)): `consensus_estimates`, each
@@ -526,20 +545,25 @@ the companies whose estimates it changed.
 After it runs the `ratios` group ([ratios/stages.py](filings/ratios/stages.py),
 [docs/ratios.md](docs/ratios.md)): `ratio_inputs`, each input a ratio is
 computed from (revenue, cost of revenue, total debt, cash, share counts,
-43 in [catalog.py](filings/ratios/catalog.py)) per company and fiscal
-quarter, trailing twelve months and year, on both bases, read from
+the period's closing price and market cap, 46 in
+[catalog.py](filings/ratios/catalog.py)) per company and fiscal quarter,
+trailing twelve months and year, on both bases, read from
 `statement_lines` and the KPI series by `ratio-input-sources.csv` (Ratio
-inputs, below), each with its source and quote, the day its period was
-first published and the day its figure was printed; then
-`period_ratios`, each of the catalog's ratios per period on both bases,
-with the two figures it divides, which `GET /ratios/periods` serves. It
-follows the statements, the KPIs and the splits (a per-share figure is
-put on today's share count by `stock_splits`), so any refresh that
-selects a stage of any of them runs it last. A failing KPI, split, price,
+inputs, below) and from `period_prices` and the actions, each with its
+source and quote, the day its period was first published and the day its
+figure was printed; then `period_ratios`, each of the catalog's ratios
+per period on both bases, with the two figures it divides, which `GET
+/ratios/periods` serves; then `valuation_bases`, each priced listing's
+trailing figures and balances as known on each day they changed, which
+the daily valuation ratios divide that day's close by (`GET /ratios/`,
+`GET /ratios/latest`). It follows the statements, the KPIs, the splits
+(a per-share figure is put on today's share count by `stock_splits`) and
+the prices, so any refresh that selects a stage of any of them runs it
+last. A failing KPI, split, price,
 estimate or ratio stage leaves its group's tables as they were and never
 blocks the statements. `STAGES=kpi`, `STAGES=splits`, `STAGES=prices`,
-`STAGES=estimates` or `STAGES=ratios` runs a group (and `STAGES=kpi` or
-`STAGES=splits` the ratios after it).
+`STAGES=estimates` or `STAGES=ratios` runs a group (and `STAGES=kpi`,
+`STAGES=splits` or `STAGES=prices` the ratios after it).
 
 Rules shared by several stages (override precedence, the two conflict rules,
 rounding tolerances, unit canonicalisation, hashed row ids, sort order and
@@ -1224,7 +1248,9 @@ a split only with filing and release dates, so for all 20 splits the CSV
 held they read the derived date as they read the true one. The statements
 read `filing_splits`, the filings and the overrides alone, so a document
 never changes a financial figure. `GET /splits` reads `stock_splits`,
-places each applied split in the company's fiscal calendar, and the UI
+places each applied split in the first fiscal quarter whose earnings
+release (the rule of the price charts' markers), else its end, came
+after it (`fiscal_place` in [db/splits.py](filings/db/splits.py)), and the UI
 draws it as a dashed line on per-share charts; per-share figures stay as
 first printed. The tables are created by their own migration, `0010`.
 A `pin` row adds a split or fixes its date and names the announcement; a
@@ -1772,7 +1798,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer, ratio input rows whose concept or KPI the company never prints. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell |
-| `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses, ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, and every input's coverage per company |
+| `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, periods with no day they were published, quarters dated by a release that prints none of their results, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses (market ratios included), ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, daily bases far from their four quarters as first printed, and every input's coverage per company |
 | `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% between snapshots on today's share count with no release before it, and coverage by company, origin and year |
 
 
@@ -2043,9 +2069,21 @@ a year, and its Q4 feed only 2020. A linked file name's spaces are stored
 encoded; `template`
 is a URL per fiscal quarter (Microsoft's investor metrics and call
 transcript pages, from FY2023 and FY2022); `page` is one fixed document.
-A report is dated by the first EDGAR earnings release within 100 days
-after its fiscal quarter's end, not by the feed: Q4 Inc dated Visa's
-fiscal 2008-2009 reports one release late. A report whose headline names another quarter than the feed's ("Reports Results for Third Quarter 2013", "Third Quarter 2012 Earnings Call", a date beside it left out) takes the headline's, stored or new (`stated_period` in [ir.py](filings/documents/ir.py)): Moody's feed swapped its third-quarter 2012 and 2013 release and deck, and 2013's guidance read as issued in 2012 (issue 772). A period named elsewhere in the opening is as often a comparative or a trend table's first column, so only the headline counts; of 2,386 stored IR documents, those four moved. A document of an annual report
+A report is dated by its fiscal quarter's EDGAR earnings release, not by
+the feed: the first day within 100 days after the quarter's end on which
+an 8-K's or 6-K's own tables print the quarter on a revenue, income or
+per-share row, else the first day that prints nothing of the quarter,
+else the first 8-K or 6-K (`release_of` in
+[core/releases.py](filings/core/releases.py); the price charts'
+earnings markers, the splits' fiscal places and the ratios'
+`published_on` read the same rule). Q4 Inc dated Visa's fiscal
+2008-2009 reports one release late, and the first 8-K after the quarter
+had dated Uber's, AMD's and NVIDIA's decks by a preliminary or other
+release weeks early. A report with no such release keeps the feed's
+date where it is after the quarter's end, else takes the day its own
+10-Q or 10-K was filed (Moody's 2001-2002 reports, dated on their
+quarters' ends). A network run re-dates a stored report whose date
+the rule changes. A report whose headline names another quarter than the feed's ("Reports Results for Third Quarter 2013", "Third Quarter 2012 Earnings Call", a date beside it left out) takes the headline's, stored or new (`stated_period` in [ir.py](filings/documents/ir.py)): Moody's feed swapped its third-quarter 2012 and 2013 release and deck, and 2013's guidance read as issued in 2012 (issue 772). A period named elsewhere in the opening is as often a comparative or a trend table's first column, so only the headline counts; of 2,386 stored IR documents, those four moved. A document of an annual report
 whose title opens on the year before the report's is that year's, dated by
 that year's fourth-quarter release, else its year end (`year_of_title` in
 [ir.py](filings/documents/ir.py)): Amazon's feed files each letter under
@@ -3669,17 +3707,19 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction, 
 
 ## Ratio inputs
 
-The ratios pipeline computes ratios from the statements, the KPIs and,
-in later phases, the prices. Its design, the ratio catalog, the coverage
-measured per input, the data gaps and the build phases are in
-[docs/ratios.md](docs/ratios.md). Phases 1 to 4 are built: the inputs,
-the period ratios computed from them, debt read as three blocks, and the
-share counts: shares outstanding at a date, every per-share figure and
-count on today's share count, and the per-share ratios.
+The ratios pipeline computes ratios from the statements, the KPIs and
+the prices. Its design, the ratio catalog, the coverage measured per
+input, the data gaps and the build phases are in
+[docs/ratios.md](docs/ratios.md). Phases 1 to 5 are built: the inputs,
+the period ratios computed from them, debt read as three blocks, the
+share counts (shares outstanding at a date, every per-share figure and
+count on today's share count, the per-share ratios), and valuation: the
+market ratios at each period's end and every trading day, for the
+listings that report in their own currency.
 
 ```bash
-make refresh COMPANY_IDS=7 STAGES=ratios   # the ratio inputs and period ratios, from the statements and KPIs as stored
-make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, quarters off their year, the debt and share checks, ratios off their KPI, coverage
+make refresh COMPANY_IDS=7 STAGES=ratios   # the ratio inputs, period ratios and valuation bases, from the statements, KPIs, splits and prices as stored
+make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, quarters off their year, the debt and share checks, release dates, ratios off their KPI, daily bases, coverage
 ```
 
 - A ratio is a key of the catalog in [catalog.py](filings/ratios/catalog.py):
@@ -3743,7 +3783,11 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   `original_value` (as first printed); a trailing twelve months is four
   consecutive quarters on each basis, summed for a flow and averaged for
   a weighted share count. `published_on` is the period's earnings
-  release, else its own filing's date.
+  release (the price charts' rule, which reads the releases' tables in
+  `document_cells`), else its own filing's date, else the day its
+  figure was printed, each only where it is after the period's end: an
+  IR report dated on its quarter's end dates nothing, and such a
+  period has none (Amazon's 1997-1999 letters).
 - Every per-share figure and share count is on today's share count: divided
   (a count multiplied) by each applied split in `stock_splits` effective
   after the day its basis was printed, since a filing after a split
@@ -3769,6 +3813,44 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   quarter of fiscal 2009: 11,880 million shown, 10,167 as first printed),
   and `original_source` and `original_alternative` say where it came
   from. A sum with a part printed only as a reprint has no first print.
+- The market inputs are no CSV row: `price` is the listing's close on
+  the period's last trading day and `market_cap` that close times
+  `shares_outstanding` (from `period_prices`), and `dividends_per_share`
+  the cash dividends that went ex in the period (from `raw.price_actions`),
+  each of the company's first priced listing, on today's share count, and
+  with source `price`. A listing whose reporting currency is not its
+  own (TSMC in TWD, ASML in EUR, both priced in USD) has no market cap
+  until daily exchange rates exist.
+- Today's share count for prices is the same as for the filings' figures:
+  the splits of `stock_splits`, each on the price provider's ex-date where
+  the provider lists it within the split's window or 30 days of its date
+  (`valuation_splits` in [market.py](filings/ratios/market.py)). A split
+  the provider lists and the filings never show, after the company's
+  first period, moves no close: S&P Global's 1,057-for-1,000 of July
+  2026 is the Mobility spin-off, which the provider adjusts its history
+  for and the EPS of the filings never restated, and with its factor in
+  the price the P/E fell 5.4% on the day.
+- `valuation_bases` holds, per priced listing and basis, each day the
+  figures a daily ratio divides by changed: trailing EPS, revenue, net
+  income, EBIT, EBITDA, free and operating cash flow, repurchases and
+  dividends, the latest balances, the shares, and `split_factor`, what
+  that day's close is multiplied by to stand on today's share count.
+  `as_known` reads only what was published by the day: the last year,
+  plus this year to date, less last year's as the latest filing reprints
+  it (`year_to_date_lines`, above), from the day after the period's
+  release, an amendment from the day after it was filed. `restated` reads
+  every period as the statement tables show it, dated where it was first
+  published, as most providers' charts do. A period is read for 465 days
+  after its end at most, a field the latest period lacks keeps the
+  quarter before's for up to three quarters, and a trailing dividend
+  counts until its successor goes ex 357 to 372 days later, else for 365.
+- `GET /ratios/?ticker=&ratios=&start=&end=&interval=&basis=` serves the
+  daily market ratios, one statement that divides each bar's close by
+  the base in force that day and samples like `/prices` (the bucket's
+  last bar); `GET /ratios/latest?tickers=` each ticker's market ratios on
+  its last bar beside its trailing-twelve-month ratios at their latest
+  quarter; `GET /ratios/periods` also serves the market ratios at each
+  period's end.
 - After editing the file: `make overrides-load COMPANY_IDS=<ids>`, then
   `make refresh COMPANY_IDS=<ids> STAGES=ratios`, then `21` and `18`.
 - Statement or KPI figures that are wrong are fixed there, not here: `21`
