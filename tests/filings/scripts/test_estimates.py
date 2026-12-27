@@ -14,6 +14,7 @@ import pytest
 
 from filings.market.estimates.ingest import Outcome
 from filings.market.prices.ingest import Listing
+from filings.refresh.pipeline import RefreshFailure, RefreshReport
 from filings.scripts import estimates
 
 AAPL = Listing(1, 1, "AAPL", "Nasdaq")
@@ -120,3 +121,32 @@ def test_an_ingest_that_finds_another_going_stops_quietly(monkeypatch):
         )
     )
     assert code == 0
+
+
+def test_only_the_companies_whose_estimates_changed_are_refreshed(monkeypatch, capsys):
+    calls = []
+
+    async def refresh(companies, database_url, *, stages, jobs):
+        calls.append((companies, database_url, stages, jobs))
+        return RefreshReport(failures=[RefreshFailure(19, "estimates", None, "boom")])
+
+    monkeypatch.setattr(estimates, "refresh_companies", refresh)
+    outcomes = [
+        Outcome(TSM, "ok", inserted=3, changed=True),
+        Outcome(AAPL, "ok", extended=12, changed=True),
+        Outcome(Listing(5, 5, "TSLA", "Nasdaq"), "ok"),
+        Outcome(Listing(7, 7, "NFLX", "Nasdaq"), "failed", message="down"),
+    ]
+    report = asyncio.run(estimates.refresh_changed(outcomes, "postgresql://db", jobs=3))
+    assert calls == [([1, 19], "postgresql://db", ["estimates"], 3)]
+    assert not report.ok
+    assert capsys.readouterr().out.strip() == "estimates refreshed for 1 of 2 companies"
+
+
+def test_nothing_changed_refreshes_nothing(monkeypatch):
+    async def refresh(*args, **kwargs):
+        raise AssertionError("no company changed")
+
+    monkeypatch.setattr(estimates, "refresh_companies", refresh)
+    report = asyncio.run(estimates.refresh_changed([Outcome(AAPL, "ok")], "db"))
+    assert report.ok

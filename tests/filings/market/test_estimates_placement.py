@@ -1,0 +1,578 @@
+"""Placing the stored consensus on fiscal periods and today's share count
+(docs/estimates.md, section 9): the rules of
+:mod:`filings.market.estimates.placement` and the ``consensus_estimates``
+stage on frames built by hand."""
+
+from __future__ import annotations
+
+from datetime import date, timedelta
+from decimal import Decimal
+from fractions import Fraction
+
+import polars as pl
+
+from filings.core.inputs import CompanyData
+from filings.core.periods import calendar_of
+from filings.core.schemas import (
+    CONSENSUS_ESTIMATES,
+    ESTIMATE_ACTUALS,
+    ESTIMATE_SNAPSHOTS,
+    FILINGS,
+    PRICE_ACTIONS,
+)
+from filings.market.estimates.placement import (
+    Mean,
+    ahead,
+    place,
+    reported_on,
+    switch_day,
+)
+from filings.market.estimates.stages import ESTIMATES, run_consensus_estimates
+from filings.splits.counts import Switch, per_share_factor
+
+
+def _filings(company_id: int, rows: list[tuple]) -> pl.DataFrame:
+    return pl.DataFrame(
+        [
+            (id_, company_id, None, "edgar", f"{id_}", form, filed, end, year, q)
+            for id_, form, filed, end, year, q in rows
+        ],
+        schema={
+            k: v
+            for k, v in FILINGS.schema.items()
+            if k not in ("public_url", "is_shell")
+        },
+        orient="row",
+    ).with_columns(
+        pl.lit(None, pl.String).alias("public_url"), pl.lit(False).alias("is_shell")
+    )
+
+
+#: Apple's fiscal 2024 to 2026, on Saturdays.
+APPLE = _filings(
+    1,
+    [
+        (1, "10-K", date(2024, 11, 1), date(2024, 9, 28), 2024, 4),
+        (2, "10-Q", date(2025, 1, 31), date(2024, 12, 28), 2025, 1),
+        (3, "10-Q", date(2025, 5, 2), date(2025, 3, 29), 2025, 2),
+        (4, "10-Q", date(2025, 8, 1), date(2025, 6, 28), 2025, 3),
+        (5, "10-K", date(2025, 10, 31), date(2025, 9, 27), 2025, 4),
+        (6, "10-Q", date(2026, 1, 30), date(2025, 12, 27), 2026, 1),
+        (7, "10-Q", date(2026, 5, 1), date(2026, 3, 28), 2026, 2),
+        (8, "10-Q", date(2026, 7, 31), date(2026, 6, 27), 2026, 3),
+        (9, "10-K", date(2026, 10, 30), date(2026, 9, 26), 2026, 4),
+    ],
+)
+#: Costco's 12, 12, 12 and 16-week quarters, fiscal 2025 to 2027.
+COSTCO = _filings(
+    17,
+    [
+        (11, "10-K", date(2025, 10, 8), date(2025, 8, 31), 2025, 4),
+        (12, "10-Q", date(2025, 12, 17), date(2025, 11, 23), 2026, 1),
+        (13, "10-Q", date(2026, 3, 11), date(2026, 2, 15), 2026, 2),
+        (14, "10-Q", date(2026, 6, 3), date(2026, 5, 10), 2026, 3),
+        (15, "10-K", date(2026, 10, 7), date(2026, 8, 30), 2026, 4),
+        (16, "10-Q", date(2026, 12, 16), date(2026, 11, 22), 2027, 1),
+    ],
+)
+#: Broadcom's fiscal years ending on the Sunday nearest October 31.
+BROADCOM = _filings(
+    14,
+    [
+        (21, "10-K", date(2024, 12, 20), date(2024, 11, 3), 2024, 4),
+        (22, "10-K", date(2025, 12, 18), date(2025, 11, 2), 2025, 4),
+    ],
+)
+#: Tesla's calendar years, around its 3-for-1 split of 2022-08-25.
+TESLA = _filings(
+    5,
+    [
+        (31, "10-K", date(2022, 2, 7), date(2021, 12, 31), 2021, 4),
+        (32, "10-Q", date(2022, 7, 25), date(2022, 6, 30), 2022, 2),
+        (33, "10-Q", date(2022, 10, 24), date(2022, 9, 30), 2022, 3),
+        (34, "10-K", date(2023, 1, 31), date(2022, 12, 31), 2022, 4),
+    ],
+)
+
+
+def _calendar(filings: pl.DataFrame):
+    calendar = calendar_of(filings)
+    assert calendar is not None
+    return calendar
+
+
+# --- Periods ------------------------------------------------------------------
+
+
+def test_a_month_end_is_the_fiscal_period_it_stands_for():
+    apple = ahead(_calendar(APPLE))
+    # Yahoo's 0q, +1q, 0y and +1y on 2026-12-26. A quarter no 10-Q has
+    # closed ends where the calendar estimates it, 13 weeks after a year end
+    # extrapolated a few days late: Apple's first quarter ended on Dec 26.
+    assert place(apple, "quarter", date(2026, 12, 31)) == (2027, 1, date(2026, 12, 28))
+    assert place(apple, "quarter", date(2027, 3, 31)) == (2027, 2, date(2027, 3, 29))
+    assert place(apple, "year", date(2027, 9, 30)) == (2027, 0, date(2027, 9, 26))
+    assert place(apple, "year", date(2028, 9, 30)) == (2028, 0, date(2028, 9, 26))
+
+
+def test_a_fourth_quarter_and_its_year_share_the_period_end():
+    apple = ahead(_calendar(APPLE))
+    assert place(apple, "quarter", date(2026, 9, 30)) == (2026, 4, date(2026, 9, 26))
+    assert place(apple, "year", date(2026, 9, 30)) == (2026, 0, date(2026, 9, 26))
+
+
+def test_a_week_based_quarter_takes_the_month_yahoo_names_it_by():
+    """Costco's third quarter ends 21 days before the May 31 Yahoo gives."""
+    costco = ahead(_calendar(COSTCO))
+    assert place(costco, "quarter", date(2026, 11, 30)) == (2027, 1, date(2026, 11, 22))
+    assert place(costco, "quarter", date(2027, 5, 31)) == (2027, 3, date(2027, 5, 10))
+    assert place(costco, "year", date(2027, 8, 31)) == (2027, 0, date(2027, 8, 30))
+
+
+def test_a_year_end_in_early_november_takes_the_october_month_end():
+    broadcom = ahead(_calendar(BROADCOM))
+    assert place(broadcom, "year", date(2025, 10, 31)) == (2025, 0, date(2025, 11, 2))
+    assert place(broadcom, "year", date(2026, 10, 31)) == (2026, 0, date(2026, 11, 2))
+
+
+def test_a_year_five_ahead_needs_the_extended_calendar():
+    calendar = _calendar(APPLE)
+    assert place(calendar, "year", date(2031, 9, 30)) is None
+    assert place(ahead(calendar), "year", date(2031, 9, 30)) == (
+        2031,
+        0,
+        date(2031, 9, 26),
+    )
+
+
+def test_a_date_no_period_ends_near_is_not_placed():
+    apple = ahead(_calendar(APPLE))
+    assert place(apple, "quarter", date(2027, 2, 14)) is None
+    # A year must end on a fourth quarter.
+    assert place(apple, "year", date(2026, 12, 31)) is None
+    assert place(apple, "long_term", date(2026, 12, 31)) is None
+
+
+def test_a_period_is_reported_by_the_provider_else_by_its_filing():
+    provider = {(2027, 1): date(2027, 1, 28)}
+    filed = {(2026, 3): date(2026, 7, 31), (2026, 4): date(2026, 10, 30)}
+    assert reported_on((2027, 1), provider, filed) == date(2027, 1, 28)
+    assert reported_on((2026, 3), provider, filed) == date(2026, 7, 31)
+    # A year is reported with its fourth quarter.
+    assert reported_on((2026, 0), provider, filed) == date(2026, 10, 30)
+    assert reported_on((2027, 2), provider, filed) is None
+
+
+# --- Share counts ---------------------------------------------------------------
+
+EX = date(2022, 8, 25)
+
+
+def _means(*rows: tuple[date, str]) -> list[Mean]:
+    return [Mean(day, Decimal(value)) for day, value in rows]
+
+
+def test_the_switch_is_the_first_snapshot_on_the_new_count():
+    means = _means(
+        (date(2022, 6, 1), "12.0"),
+        (date(2022, 8, 10), "12.3"),
+        (date(2022, 8, 29), "4.1"),
+        (date(2022, 9, 30), "4.2"),
+    )
+    assert switch_day(means, EX, 3.0) == date(2022, 8, 29)
+
+
+def test_a_provider_may_switch_before_the_ex_date():
+    means = _means(
+        (date(2022, 6, 1), "12.0"),
+        (date(2022, 8, 18), "4.05"),
+        (date(2022, 8, 26), "4.1"),
+    )
+    assert switch_day(means, EX, 3.0) == date(2022, 8, 18)
+
+
+def test_one_side_missing_is_the_other_moved_by_the_ratio():
+    # Only snapshots near the ex-date and after it: 12.1 is the old count.
+    means = _means(
+        (date(2022, 8, 20), "12.1"),
+        (date(2022, 8, 31), "4.0"),
+        (date(2022, 10, 3), "4.1"),
+    )
+    assert switch_day(means, EX, 3.0) == date(2022, 8, 31)
+
+
+def test_without_snapshots_near_the_ex_date_the_switch_is_the_ex_date():
+    means = _means((date(2022, 6, 1), "12.0"), (date(2022, 10, 3), "4.1"))
+    assert switch_day(means, EX, 3.0) == EX
+
+
+def test_none_moved_in_the_window_switches_at_its_end():
+    means = _means(
+        (date(2022, 6, 1), "12.0"),
+        (date(2022, 9, 10), "12.2"),
+        (date(2022, 10, 3), "4.1"),
+    )
+    assert switch_day(means, EX, 3.0) == EX + timedelta(days=30)
+
+
+def test_a_loss_beside_a_profit_is_read_by_its_day():
+    means = _means(
+        (date(2022, 6, 1), "0.30"),
+        (date(2022, 8, 20), "-0.05"),
+        (date(2022, 8, 28), "-0.02"),
+        (date(2022, 10, 3), "0.10"),
+    )
+    assert switch_day(means, EX, 3.0) == date(2022, 8, 28)
+
+
+def test_a_figure_moves_onto_todays_count_by_every_later_split():
+    apple = [
+        Switch(date(2014, 6, 9), 7, 1),
+        Switch(date(2020, 8, 31), 4, 1),
+    ]
+    assert per_share_factor(date(2013, 10, 30), apple) == Fraction(1, 28)
+    assert per_share_factor(date(2014, 6, 9), apple) == Fraction(1, 4)
+    assert per_share_factor(date(2020, 9, 1), apple) == 1
+    assert Decimal("39.75") * 28 / 28 / 28 == Decimal("1.419642857142857142857142857")
+
+
+# --- The stage ------------------------------------------------------------------
+
+
+def _snapshots(*rows: tuple) -> pl.DataFrame:
+    """(id, ticker, origin, metric, period, period_end, as_of, seen_through,
+    mean, low, high, year_ago)"""
+    return pl.DataFrame(
+        [
+            (
+                id_,
+                ticker,
+                "yahoo",
+                origin,
+                metric,
+                period,
+                end,
+                as_of,
+                seen,
+                Decimal(mean),
+                Decimal(low) if low else None,
+                Decimal(high) if high else None,
+                20,
+                Decimal(ago) if ago else None,
+                "USD",
+                None,
+                None,
+            )
+            for (
+                id_,
+                ticker,
+                origin,
+                metric,
+                period,
+                end,
+                as_of,
+                seen,
+                mean,
+                low,
+                high,
+                ago,
+            ) in rows
+        ],
+        schema=ESTIMATE_SNAPSHOTS.schema,
+        orient="row",
+    )
+
+
+def _actuals(*rows: tuple) -> pl.DataFrame:
+    """(id, ticker, period_end, reported_on)"""
+    return pl.DataFrame(
+        [
+            (id_, ticker, "yahoo", "provider", "eps", end, on, on, None, None, "USD")
+            for id_, ticker, end, on in rows
+        ],
+        schema=ESTIMATE_ACTUALS.schema,
+        orient="row",
+    )
+
+
+def _actions(*rows: tuple) -> pl.DataFrame:
+    return pl.DataFrame(
+        [
+            (ticker, day, "split", Decimal(new), Decimal(old), None, "provider")
+            for ticker, day, new, old in rows
+        ],
+        schema=PRICE_ACTIONS.schema,
+        orient="row",
+    )
+
+
+def _run(
+    company_id, filings, snapshots, actuals=None, actions=None, seed=None
+) -> pl.DataFrame:
+    data = CompanyData(company_id, shuffle_seed=seed)
+    data.put(FILINGS, filings)
+    data.put(ESTIMATE_SNAPSHOTS, snapshots)
+    data.put(ESTIMATE_ACTUALS, actuals if actuals is not None else _actuals())
+    data.put(PRICE_ACTIONS, actions if actions is not None else _actions())
+    return run_consensus_estimates(data)
+
+
+D = date(2026, 12, 26)
+APPLE_SNAPSHOTS = _snapshots(
+    (
+        1,
+        1,
+        "provider",
+        "eps",
+        "quarter",
+        date(2026, 12, 31),
+        D,
+        D,
+        "2.91853",
+        "2.84",
+        "3.18",
+        "2.84",
+    ),
+    (
+        2,
+        1,
+        "provider",
+        "eps",
+        "year",
+        date(2027, 9, 30),
+        D,
+        D,
+        "9.43394",
+        "8.16",
+        "10.28",
+        "8.98",
+    ),
+    (
+        3,
+        1,
+        "trend",
+        "eps",
+        "year",
+        date(2027, 9, 30),
+        date(2026, 9, 27),
+        date(2026, 9, 27),
+        "9.1",
+        None,
+        None,
+        None,
+    ),
+    # An archived page of the same day yields to the provider's response.
+    (4, 1, "archive", "eps", "year", date(2027, 9, 30), D, D, "9.5", None, None, None),
+    # The last quarter, already reported on the day.
+    (
+        5,
+        1,
+        "provider",
+        "eps",
+        "quarter",
+        date(2026, 9, 30),
+        date(2026, 10, 1),
+        date(2026, 10, 29),
+        "1.77",
+        None,
+        None,
+        None,
+    ),
+    # A month end no quarter ends near.
+    (
+        6,
+        1,
+        "provider",
+        "eps",
+        "quarter",
+        date(2027, 2, 14),
+        D,
+        D,
+        "1.0",
+        None,
+        None,
+        None,
+    ),
+    (
+        7,
+        1,
+        "provider",
+        "eps_growth_long_term",
+        "long_term",
+        None,
+        D,
+        D,
+        "0.12",
+        None,
+        None,
+        None,
+    ),
+)
+
+
+def test_each_snapshot_is_placed_on_its_fiscal_period():
+    out = _run(
+        1,
+        APPLE,
+        APPLE_SNAPSHOTS,
+        _actuals((1, 1, date(2026, 9, 30), date(2026, 10, 30))),
+    )
+    assert out.schema == CONSENSUS_ESTIMATES.schema
+    rows = {r["snapshot_id"]: r for r in out.iter_rows(named=True)}
+    assert sorted(rows) == [1, 2, 3, 5, 7]
+    assert (rows[1]["fiscal_year"], rows[1]["fiscal_quarter"]) == (2027, 1)
+    assert rows[1]["period_end"] == date(2026, 12, 28)
+    assert rows[1]["provider_period_end"] == date(2026, 12, 31)
+    assert (rows[2]["fiscal_year"], rows[2]["fiscal_quarter"]) == (2027, 0)
+    assert rows[2]["mean"] == Decimal("9.43394") and rows[2]["split_factor"] == 1.0
+    assert rows[3]["origin"] == "trend"
+    assert rows[1]["reported_on"] is None
+    # The fourth quarter of fiscal 2026 was reported on October 30.
+    assert (rows[5]["fiscal_year"], rows[5]["fiscal_quarter"]) == (2026, 4)
+    assert rows[5]["reported_on"] == date(2026, 10, 30)
+    assert rows[7]["period"] == "long_term" and rows[7]["fiscal_year"] is None
+    assert all(r["company_id"] == 1 for r in rows.values())
+
+
+def test_a_quarter_without_a_provider_actual_is_reported_by_its_filing():
+    snapshots = _snapshots(
+        (
+            1,
+            1,
+            "provider",
+            "eps",
+            "quarter",
+            date(2026, 6, 30),
+            date(2026, 5, 2),
+            date(2026, 7, 30),
+            "1.4",
+            None,
+            None,
+            None,
+        ),
+        (
+            2,
+            1,
+            "provider",
+            "revenue",
+            "year",
+            date(2026, 9, 30),
+            date(2026, 5, 2),
+            date(2026, 7, 30),
+            "4e11",
+            None,
+            None,
+            None,
+        ),
+    )
+    out = _run(1, APPLE, snapshots)
+    assert out["reported_on"].to_list() == [date(2026, 7, 31), date(2026, 10, 30)]
+
+
+def test_per_share_estimates_move_onto_todays_count_at_the_providers_switch():
+    snapshots = _snapshots(
+        (
+            1,
+            5,
+            "provider",
+            "eps",
+            "year",
+            date(2023, 12, 31),
+            date(2022, 6, 1),
+            date(2022, 6, 1),
+            "12.0",
+            "9.0",
+            "15.0",
+            "7.2",
+        ),
+        (
+            2,
+            5,
+            "provider",
+            "eps",
+            "year",
+            date(2023, 12, 31),
+            date(2022, 8, 10),
+            date(2022, 8, 28),
+            "12.3",
+            None,
+            None,
+            None,
+        ),
+        (
+            3,
+            5,
+            "provider",
+            "eps",
+            "year",
+            date(2023, 12, 31),
+            date(2022, 8, 29),
+            date(2022, 9, 29),
+            "4.1",
+            None,
+            None,
+            None,
+        ),
+        (
+            4,
+            5,
+            "provider",
+            "eps",
+            "year",
+            date(2023, 12, 31),
+            date(2022, 9, 30),
+            date(2022, 9, 30),
+            "4.2",
+            None,
+            None,
+            None,
+        ),
+        (
+            5,
+            5,
+            "provider",
+            "revenue",
+            "year",
+            date(2023, 12, 31),
+            date(2022, 6, 1),
+            date(2022, 6, 1),
+            "1e11",
+            None,
+            None,
+            None,
+        ),
+    )
+    out = _run(5, TESLA, snapshots, actions=_actions((5, EX, 3, 1)))
+    eps = out.filter(pl.col("metric") == "eps").sort("as_of")
+    assert eps["mean"].to_list() == [
+        Decimal("4"),
+        Decimal("4.1"),
+        Decimal("4.1"),
+        Decimal("4.2"),
+    ]
+    assert eps["split_factor"].to_list() == [1 / 3, 1 / 3, 1.0, 1.0]
+    first = eps.row(0, named=True)
+    assert (first["low"], first["high"], first["year_ago"]) == (
+        Decimal("3"),
+        Decimal("5"),
+        Decimal("2.4"),
+    )
+    revenue = out.filter(pl.col("metric") == "revenue").row(0, named=True)
+    assert revenue["mean"] == Decimal("1e11") and revenue["split_factor"] == 1.0
+
+
+def test_a_company_without_a_calendar_or_snapshots_has_no_rows():
+    assert _run(1, APPLE, _snapshots()).is_empty()
+    assert _run(1, APPLE.clear(), APPLE_SNAPSHOTS).is_empty()
+
+
+def test_the_rows_do_not_depend_on_the_order_they_load_in():
+    plain = _run(1, APPLE, APPLE_SNAPSHOTS)
+    for seed in (1, 2, 3):
+        assert _run(1, APPLE, APPLE_SNAPSHOTS, seed=seed).equals(plain)
+
+
+def test_the_pipeline_reads_raw_tables_and_publishes_its_table():
+    assert [s.name for s in ESTIMATES.stages] == ["consensus_estimates"]
+    assert ESTIMATES.publishes == ("consensus_estimates",)
+    assert ESTIMATES.config == ()

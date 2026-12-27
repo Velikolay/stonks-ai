@@ -46,8 +46,9 @@ STATEMENTS = "statements"
 KPIS = "kpis"
 SPLITS = "splits"
 PRICES = "prices"
+ESTIMATES = "estimates"
 RATIOS = "ratios"
-PIPELINES = (STATEMENTS, KPIS, SPLITS, PRICES, RATIOS)
+PIPELINES = (STATEMENTS, KPIS, SPLITS, PRICES, ESTIMATES, RATIOS)
 
 #: Module prefix -> layer; the longest prefix that matches wins.
 LAYERS: dict[str, str] = {
@@ -59,6 +60,7 @@ LAYERS: dict[str, str] = {
     "filings.exchange_rates": CORE,
     "filings.market": SOURCES,
     "filings.market.prices.stages": PRICES,
+    "filings.market.estimates.stages": ESTIMATES,
     "filings.fx": CORE,
     "filings.db": STORAGE,
     "filings.kpis.facts_store": STORAGE,
@@ -95,6 +97,7 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     KPIS: (),
     SPLITS: (),
     PRICES: (),
+    ESTIMATES: (),
     RATIOS: (),
 }
 

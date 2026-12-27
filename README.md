@@ -78,7 +78,7 @@ make run
 | `make refresh-snapshot OUT=`, `make refresh-compare BASE= NEW=` | Diff every derived table before and after a change |
 | `make documents-ingest`, `make documents-extract`, `make kpi-propose` | The KPI pipeline (see AGENTS.md) |
 | `make prices-ingest TICKERS= COMPANY_IDS= PROBE=1 FULL=1`, `make prices-schedule` | Daily prices: store new bars, the schedule's cheap run, whole histories again, the crontab lines |
-| `make estimates-ingest TICKERS= COMPANY_IDS=`, `make estimates-schedule` | Analyst consensus: today's snapshot, the daily crontab line |
+| `make estimates-ingest TICKERS= COMPANY_IDS=`, `make estimates-schedule` | Analyst consensus: today's snapshot placed on fiscal periods, the daily crontab line |
 | `make review-backup DEST=`, `make estimates-backup DEST=` | Dump what nothing rebuilds: the review decisions and reported issues; the consensus snapshots |
 | `make test`, `make lint`, `make format`, `make typecheck` | Development checks |
 
@@ -98,7 +98,8 @@ at once); they never touch `rag_db`.
 | `GET /prices/`, `GET /prices/latest` | Daily prices for a chart over any range, and the last close of several tickers (below) |
 | `GET /prices/periods`, `GET /prices/events` | Prices per fiscal quarter or year, and the dates a price chart marks (releases, filings, splits, dividends) |
 | `GET /ratios/catalog`, `GET /ratios/periods` | The ratios computed (margins, returns, leverage, liquidity, efficiency, cash flow, growth, payout) and their series per fiscal quarter, trailing twelve months or year, on both bases (below) |
-| `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues, price status (`/admin/prices/status`) |
+| `GET /estimates/`, `GET /estimates/history` | The analysts' consensus as known on a day, per fiscal quarter and year, and how one period's consensus moved (below) |
+| `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues, price status (`/admin/prices/status`), estimates status (`/admin/estimates/status`) |
 
 #### Get Financial Metrics
 ```
@@ -329,3 +330,32 @@ divides and every input row it read, with its source:
 `GET /admin/prices/status` lists every priced listing with its last bar,
 how far it is behind its exchange, and the error of a run that failed or was
 refused: the place to see whether the schedule is running.
+
+### Analyst estimates
+
+The consensus a ticker's analysts held on a day (by default the last day
+stored), per fiscal quarter and year whose results were not out yet. EPS
+is on today's share count; `period_end` is the company's own, and
+`provider_period_end` the month end the provider dated it by:
+
+```
+GET /estimates/?ticker=AAPL
+GET /estimates/?ticker=AAPL&as_of=2026-11-26
+```
+
+```json
+{"ticker": "AAPL", "requested": "AAPL", "as_of": "2026-12-26",
+ "next_earnings": "2027-01-28", "next_earnings_estimated": true,
+ "estimates": [{"metric": "eps", "period": "year", "fiscal_year": 2027,
+                "fiscal_quarter": 0, "period_end": "2027-09-26",
+                "provider_period_end": "2027-09-30", "mean": 9.43394,
+                "low": 8.16, "high": 10.28, "analysts": 40, "currency": "USD",
+                "as_of": "2026-12-26", "origin": "provider", "source": "yahoo"}]}
+```
+
+`GET /estimates/history?ticker=AAPL&metric=eps&fiscal_year=2027&fiscal_quarter=0`
+lists every snapshot of one period by day; `fiscal_quarter=0` is the year,
+and `metric=eps_growth_long_term` takes no period. `GET
+/admin/estimates/status` lists every series as the last
+`make estimates-ingest` left it, and `missing` for a priced listing never
+stored.

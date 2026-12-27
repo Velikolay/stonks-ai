@@ -1,0 +1,246 @@
+"""The ``estimates`` pipeline: the stored consensus on the company's
+fiscal periods (docs/estimates.md, section 9).
+
+- ``consensus_estimates``: each snapshot of ``raw.estimate_snapshots``
+  placed on a fiscal quarter or year by the company's calendar, its
+  per-share figures on today's share count by the provider's own split
+  list, with the day the period's results came out.
+
+The rules are in :mod:`filings.market.estimates.placement`. A snapshot no
+period takes is left out, and diagnostic ``22`` lists it. Phase 3 adds the
+surprises, phase 5 the forward bases the daily ratios divide by.
+``make estimates-ingest`` runs the group for the companies whose
+estimates it changed, and every refresh of a company runs it after the
+prices, so a filing that moves a quarter's end moves its estimates too.
+"""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import date
+from decimal import ROUND_HALF_EVEN, Decimal
+from fractions import Fraction
+from typing import Any, Optional
+
+import polars as pl
+
+from filings.core.inputs import CompanyData
+from filings.core.periods import calendar_of
+from filings.core.pipelines import Pipeline, Stage
+from filings.core.schemas import CONSENSUS_ESTIMATES
+from filings.fiscal_periods import FiscalCalendar
+from filings.models.estimates import (
+    ARCHIVE,
+    HISTORY,
+    LONG_TERM,
+    PER_SHARE,
+    PROVIDER,
+    QUARTER,
+    TREND,
+)
+from filings.models.prices import SPLIT
+from filings.splits.counts import per_share_factor
+
+from .placement import Key, Mean, ahead, place, reported_on, switches
+
+#: One period and day takes the first origin in this order.
+ORIGIN_RANK = {PROVIDER: 0, TREND: 1, HISTORY: 2, ARCHIVE: 3}
+#: The places a figure on today's count keeps (``numeric`` columns).
+_PLACES = Decimal("1e-10")
+
+#: A split as the provider lists it: ex-date, new and old shares.
+SplitRow = tuple[date, int, int]
+
+
+def own_filing_days(filings: pl.DataFrame) -> dict[Key, date]:
+    """The day each fiscal quarter's own periodic report was first filed:
+    its 10-Q, or the year's 10-K or 20-F for the fourth quarter (the
+    ratios' rule)."""
+    rows = filings.filter(
+        (pl.col("id") > 0)
+        & pl.col("fiscal_year").is_not_null()
+        & pl.col("fiscal_quarter").is_not_null()
+        & pl.col("form_type").str.contains(r"^(10-Q|10-K|20-F|40-F)")
+    )
+    found: dict[Key, date] = {}
+    for r in rows.sort("filing_date", "id").iter_rows(named=True):
+        found.setdefault((r["fiscal_year"], r["fiscal_quarter"]), r["filing_date"])
+    return found
+
+
+def provider_reported(
+    actuals: pl.DataFrame, calendar: FiscalCalendar
+) -> dict[int, dict[Key, date]]:
+    """Per listing, the first day the provider's actuals say each quarter
+    was reported."""
+    found: dict[int, dict[Key, date]] = defaultdict(dict)
+    rows = actuals.filter(pl.col("reported_on").is_not_null())
+    for r in rows.sort("reported_on", "id").iter_rows(named=True):
+        placed = place(calendar, QUARTER, r["period_end"])
+        if placed is not None:
+            found[r["ticker_id"]].setdefault(placed[:2], r["reported_on"])
+    return found
+
+
+def split_lists(actions: pl.DataFrame) -> dict[int, list[SplitRow]]:
+    """Per listing, the splits its provider lists, by ex-date."""
+    found: dict[int, list[SplitRow]] = defaultdict(list)
+    rows = actions.filter(pl.col("kind") == SPLIT).sort("ex_date")
+    for r in rows.iter_rows(named=True):
+        if not r["new_shares"] or not r["old_shares"]:
+            continue
+        ratio = Fraction(r["new_shares"]) / Fraction(r["old_shares"])
+        found[r["ticker_id"]].append((r["ex_date"], ratio.numerator, ratio.denominator))
+    return found
+
+
+def _times(value: Optional[Decimal], factor: Fraction) -> Optional[Decimal]:
+    if value is None or factor == 1:
+        return value
+    exact = value * Decimal(factor.numerator) / Decimal(factor.denominator)
+    return exact.quantize(_PLACES, rounding=ROUND_HALF_EVEN)
+
+
+def _placed(snapshots: pl.DataFrame, calendar: FiscalCalendar) -> list[dict[str, Any]]:
+    """Every snapshot a period takes, one per listing, metric, period and
+    day: the first origin, then the provider's date nearest the period's
+    end, then the first stored."""
+    reach = ahead(calendar)
+    places: dict[tuple[str, date], Optional[tuple[int, int, date]]] = {}
+    best: dict[tuple, tuple[tuple, dict[str, Any]]] = {}
+    for r in snapshots.iter_rows(named=True):
+        if r["period"] == LONG_TERM:
+            fiscal_year = fiscal_quarter = end = None
+            gap = 0
+        else:
+            key = (r["period"], r["period_end"])
+            if key not in places:
+                places[key] = place(reach, r["period"], r["period_end"])
+            found = places[key]
+            if found is None:
+                continue
+            fiscal_year, fiscal_quarter, end = found
+            gap = abs((end - r["period_end"]).days)
+        row = {
+            **r,
+            "fiscal_year": fiscal_year,
+            "fiscal_quarter": fiscal_quarter,
+            "calendar_end": end,
+        }
+        slot = (
+            r["ticker_id"],
+            r["source"],
+            r["metric"],
+            r["period"],
+            fiscal_year,
+            fiscal_quarter,
+            r["as_of"],
+        )
+        rank = (ORIGIN_RANK.get(r["origin"], len(ORIGIN_RANK)), gap, r["id"])
+        if slot not in best or rank < best[slot][0]:
+            best[slot] = (rank, row)
+    return [row for _, row in best.values()]
+
+
+def _factors(
+    rows: list[dict[str, Any]], splits: dict[int, list[SplitRow]]
+) -> dict[int, Fraction]:
+    """Each per-share snapshot's factor onto today's share count, by the
+    switch its own period's means show."""
+    series: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
+    for row in rows:
+        if row["metric"] in PER_SHARE and splits.get(row["ticker_id"]):
+            series[
+                (
+                    row["ticker_id"],
+                    row["source"],
+                    row["metric"],
+                    row["period"],
+                    row["fiscal_year"],
+                    row["fiscal_quarter"],
+                )
+            ].append(row)
+    found: dict[int, Fraction] = {}
+    for key, members in series.items():
+        means = [Mean(m["as_of"], m["mean"]) for m in members]
+        switched = switches(means, splits[key[0]])
+        for m in members:
+            found[m["id"]] = per_share_factor(m["as_of"], switched)
+    return found
+
+
+def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
+    """One row per stored snapshot a fiscal period takes (and each
+    long-term rate), on today's share count."""
+    snapshots = data.table("estimate_snapshots")
+    calendar = calendar_of(data.table("filings"))
+    if calendar is None or snapshots.is_empty():
+        return CONSENSUS_ESTIMATES.empty()
+    rows = _placed(snapshots, calendar)
+    factors = _factors(rows, split_lists(data.table("price_actions")))
+    reported = provider_reported(data.table("estimate_actuals"), ahead(calendar))
+    filed = own_filing_days(data.table("filings"))
+    out = []
+    for row in rows:
+        factor = factors.get(row["id"], Fraction(1))
+        key = (
+            (row["fiscal_year"], row["fiscal_quarter"])
+            if row["period"] != LONG_TERM
+            else None
+        )
+        out.append(
+            (
+                data.company_id,
+                row["ticker_id"],
+                row["id"],
+                row["source"],
+                row["origin"],
+                row["metric"],
+                row["period"],
+                row["fiscal_year"],
+                row["fiscal_quarter"],
+                row["calendar_end"],
+                row["period_end"],
+                row["as_of"],
+                row["seen_through"],
+                _times(row["mean"], factor),
+                _times(row["low"], factor),
+                _times(row["high"], factor),
+                row["analysts"],
+                _times(row["year_ago"], factor),
+                row["currency"],
+                float(factor),
+                (
+                    reported_on(key, reported.get(row["ticker_id"], {}), filed)
+                    if key is not None
+                    else None
+                ),
+                row["source_url"],
+                row["quote"],
+            )
+        )
+    return pl.DataFrame(out, schema=CONSENSUS_ESTIMATES.schema, orient="row").sort(
+        "ticker_id",
+        "metric",
+        "period",
+        "fiscal_year",
+        "fiscal_quarter",
+        "as_of",
+        "snapshot_id",
+        nulls_last=True,
+    )
+
+
+ESTIMATES = Pipeline(
+    "estimates",
+    (
+        Stage(
+            "consensus_estimates",
+            CONSENSUS_ESTIMATES,
+            ("estimate_snapshots", "estimate_actuals", "price_actions", "filings"),
+            run_consensus_estimates,
+        ),
+    ),
+    config=(),
+    publishes=("consensus_estimates",),
+)

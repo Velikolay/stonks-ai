@@ -204,6 +204,56 @@ PRICE_ACTIONS = Table(
     company_filter=_OWN_TICKERS,
 )
 
+#: A listing's analyst consensus as it stood each day, and the provider's
+#: actuals (``make estimates-ingest``, docs/estimates.md), keyed by ticker.
+ESTIMATE_SNAPSHOTS = Table(
+    "estimate_snapshots",
+    pl.Schema(
+        {
+            "id": BIGINT,
+            "ticker_id": INT,
+            "source": STR,
+            "origin": STR,
+            "metric": STR,
+            "period": STR,
+            "period_end": DATE,
+            "as_of": DATE,
+            "seen_through": DATE,
+            "mean": DECIMAL,
+            "low": DECIMAL,
+            "high": DECIMAL,
+            "analysts": INT,
+            "year_ago": DECIMAL,
+            "currency": STR,
+            "source_url": STR,
+            "quote": STR,
+        }
+    ),
+    company_column=None,
+    company_filter=_OWN_TICKERS,
+)
+
+ESTIMATE_ACTUALS = Table(
+    "estimate_actuals",
+    pl.Schema(
+        {
+            "id": BIGINT,
+            "ticker_id": INT,
+            "source": STR,
+            "origin": STR,
+            "metric": STR,
+            "period_end": DATE,
+            "as_of": DATE,
+            "reported_on": DATE,
+            "actual": DECIMAL,
+            "estimate": DECIMAL,
+            "currency": STR,
+        }
+    ),
+    company_column=None,
+    company_filter=_OWN_TICKERS,
+)
+
 SOURCE_DOCUMENTS = _table(
     "source_documents",
     id=INT,
@@ -816,6 +866,40 @@ PERIOD_PRICES = _table(
     total_factor=FLOAT,
 )
 
+#: Each consensus snapshot placed on the company's fiscal calendar
+#: (:mod:`filings.market.estimates.stages`): a quarter (1-4) or year (0)
+#: from ``as_of`` through ``seen_through``, or a long-term growth rate
+#: (no period). A per-share figure is on today's share count: the provider's
+#: times ``split_factor``. ``reported_on`` is the day the period's results
+#: came out, where they have; a row from that day on is its final
+#: consensus. One row per snapshot, its id ``snapshot_id``.
+CONSENSUS_ESTIMATES = _table(
+    "consensus_estimates",
+    company_id=INT,
+    ticker_id=INT,
+    snapshot_id=BIGINT,
+    source=STR,
+    origin=STR,
+    metric=STR,
+    period=STR,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    period_end=DATE,
+    provider_period_end=DATE,
+    as_of=DATE,
+    seen_through=DATE,
+    mean=DECIMAL,
+    low=DECIMAL,
+    high=DECIMAL,
+    analysts=INT,
+    year_ago=DECIMAL,
+    currency=STR,
+    split_factor=FLOAT,
+    reported_on=DATE,
+    source_url=STR,
+    quote=STR,
+)
+
 #: Each ratio input of a company per fiscal quarter (1-4), trailing twelve
 #: months to a quarter (``ttm``) and year (0), on both bases: ``value`` as
 #: the statement tables show it, ``original_value`` as first printed
@@ -903,6 +987,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     STOCK_SPLITS,
     PRICE_ADJUSTMENTS,
     PERIOD_PRICES,
+    CONSENSUS_ESTIMATES,
     RATIO_INPUTS,
     PERIOD_RATIOS,
 )
@@ -949,6 +1034,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "stock_splits": ("company_id", "effective_date", "new_shares", "old_shares"),
     "price_adjustments": ("ticker_id", "ex_date"),
     "period_prices": ("ticker_id", "fiscal_year", "fiscal_quarter"),
+    "consensus_estimates": ("snapshot_id",),
     "ratio_inputs": (
         "company_id",
         "input",
@@ -977,6 +1063,8 @@ TABLES: dict[str, Table] = {
         DOCUMENT_SPLIT_MENTIONS,
         PRICE_BARS,
         PRICE_ACTIONS,
+        ESTIMATE_SNAPSHOTS,
+        ESTIMATE_ACTUALS,
         *OVERRIDE_TABLES,
         *DERIVED_TABLES,
     )

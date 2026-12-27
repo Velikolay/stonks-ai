@@ -1,0 +1,316 @@
+"""Analyst consensus endpoints (docs/estimates.md, section 13).
+
+``GET /estimates/`` gives a listing's consensus as it stood on a day (the
+last day stored, by default): for each fiscal quarter and year not yet
+reported that day, its latest snapshot, with the range, the analysts, the
+day it stood from and where it was read. ``GET /estimates/history`` gives
+how one period's consensus moved, snapshot by snapshot, up to the day its
+results came out and after. Per-share figures are on today's share count.
+A ticker with no estimates of its own (GOOG) is served its company's first
+listing that has some; ``ticker`` says which, ``requested`` what was
+asked.
+
+``GET /admin/estimates/status`` (:data:`admin_router`) gives every priced
+listing's series as the last run left it, for watching the schedule.
+"""
+
+from __future__ import annotations
+
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Dict, List, Literal, Mapping, Optional, Union
+
+from fastapi import APIRouter, HTTPException, Query
+from pydantic import BaseModel
+
+from filings.db import AsyncFilingsDatabase
+from filings.db.estimates import OK, STALE_DAYS, Listed
+from filings.market.prices.ingest import resolve_listings
+from filings.models.estimates import EPS_GROWTH_LONG_TERM, METRICS, PERIODS
+
+router = APIRouter(prefix="/estimates", tags=["estimates"])
+admin_router = APIRouter(prefix="/admin/estimates", tags=["admin"])
+
+filings_db: Optional[AsyncFilingsDatabase] = None
+
+#: A priced listing no run has asked yet.
+MISSING = "missing"
+
+Metric = Literal["eps", "revenue", "eps_growth_long_term"]
+
+
+def set_filings_db(db: AsyncFilingsDatabase) -> None:
+    global filings_db
+    filings_db = db
+
+
+def _database() -> AsyncFilingsDatabase:
+    if not filings_db:
+        raise HTTPException(status_code=500, detail="Database not available")
+    return filings_db
+
+
+class Estimate(BaseModel):
+    metric: str
+    #: quarter, year, or long_term (a growth rate over the years ahead).
+    period: str
+    #: The fiscal quarter (1-4) or year (0); none for a long-term rate.
+    fiscal_year: Optional[int]
+    fiscal_quarter: Optional[int]
+    #: The period's end by the company's calendar, and the provider's date
+    #: for it (a month end).
+    period_end: Optional[str]
+    provider_period_end: Optional[str]
+    #: On today's share count where per share; a rate as a fraction (0.12).
+    mean: float
+    low: Optional[float]
+    high: Optional[float]
+    analysts: Optional[int]
+    #: The provider's figure for the period a year before.
+    year_ago: Optional[float]
+    currency: Optional[str]
+    #: The first and last day the consensus stood at these figures.
+    as_of: str
+    seen_through: str
+    #: provider (the live response), trend (the provider's record of an
+    #: earlier day's mean), history or archive.
+    origin: str
+    source: str
+    #: What the provider's per-share figures were multiplied by.
+    split_factor: float
+    #: The day the period's results came out, where they have.
+    reported_on: Optional[str]
+    source_url: Optional[str] = None
+    quote: Optional[str] = None
+
+
+class Consensus(BaseModel):
+    ticker: str
+    requested: str
+    company_id: int
+    #: The day the consensus stood on.
+    as_of: Optional[str]
+    next_earnings: Optional[str]
+    #: Whether the provider's next earnings date is its own estimate.
+    next_earnings_estimated: Optional[bool]
+    estimates: List[Estimate]
+
+
+class History(BaseModel):
+    ticker: str
+    requested: str
+    company_id: int
+    metric: str
+    fiscal_year: Optional[int]
+    fiscal_quarter: Optional[int]
+    period_end: Optional[str]
+    reported_on: Optional[str]
+    snapshots: List[Estimate]
+
+
+def _iso(value: Optional[Union[date, datetime]]) -> Optional[str]:
+    return value.isoformat() if value is not None else None
+
+
+def _float(value: Optional[Decimal]) -> Optional[float]:
+    return float(value) if value is not None else None
+
+
+def _estimate(row: Mapping[str, Any]) -> Estimate:
+    return Estimate(
+        metric=row["metric"],
+        period=row["period"],
+        fiscal_year=row["fiscal_year"],
+        fiscal_quarter=row["fiscal_quarter"],
+        period_end=_iso(row["period_end"]),
+        provider_period_end=_iso(row["provider_period_end"]),
+        mean=float(row["mean"]),
+        low=_float(row["low"]),
+        high=_float(row["high"]),
+        analysts=row["analysts"],
+        year_ago=_float(row["year_ago"]),
+        currency=row["currency"],
+        as_of=row["as_of"].isoformat(),
+        seen_through=row["seen_through"].isoformat(),
+        origin=row["origin"],
+        source=row["source"],
+        split_factor=row["split_factor"],
+        reported_on=_iso(row["reported_on"]),
+        source_url=row["source_url"],
+        quote=row["quote"],
+    )
+
+
+def _order(estimate: Estimate) -> tuple:
+    return (
+        METRICS.index(estimate.metric) if estimate.metric in METRICS else 99,
+        PERIODS.index(estimate.period) if estimate.period in PERIODS else 99,
+        estimate.fiscal_year or 0,
+        estimate.fiscal_quarter or 0,
+    )
+
+
+async def _listing(ticker: str) -> Listed:
+    listing = await _database().estimates.listing_of(ticker)
+    if listing is None:
+        raise HTTPException(status_code=404, detail=f"No estimates for {ticker}")
+    return listing
+
+
+@router.get("/", response_model=Consensus)
+async def get_consensus(
+    ticker: str = Query(..., description="Ticker symbol, e.g. AAPL"),
+    as_of: Optional[date] = Query(
+        None,
+        description=(
+            "The day to read the consensus as of; the last day stored by " "default"
+        ),
+    ),
+) -> Consensus:
+    """Each fiscal quarter and year not yet reported on the day, at its
+    latest snapshot seen within the last 120 days, and the long-term
+    growth rate where the provider gives one."""
+    estimates = _database().estimates
+    listing = await _listing(ticker)
+    series = [
+        s for s in await estimates.all_series() if s.ticker_id == listing.ticker_id
+    ]
+    day = as_of or max(
+        (s.last_as_of for s in series if s.last_as_of is not None), default=None
+    )
+    rows = await estimates.consensus(listing.ticker_id, day) if day else []
+    latest = max(series, key=lambda s: s.last_as_of or date.min, default=None)
+    return Consensus(
+        ticker=listing.ticker,
+        requested=ticker,
+        company_id=listing.company_id,
+        as_of=_iso(day),
+        next_earnings=_iso(latest.next_earnings) if latest else None,
+        next_earnings_estimated=latest.next_earnings_estimated if latest else None,
+        estimates=sorted((_estimate(r) for r in rows), key=_order),
+    )
+
+
+@router.get("/history", response_model=History)
+async def get_history(
+    ticker: str = Query(..., description="Ticker symbol, e.g. AAPL"),
+    metric: Metric = Query("eps"),
+    fiscal_year: Optional[int] = Query(None, description="The period's fiscal year"),
+    fiscal_quarter: Optional[int] = Query(
+        None, ge=0, le=4, description="1-4 for a quarter, 0 for the year"
+    ),
+) -> History:
+    """Every snapshot of one period's consensus, by day. A long-term
+    growth rate takes no fiscal year or quarter; every other metric needs
+    both."""
+    long_term = metric == EPS_GROWTH_LONG_TERM
+    if long_term and (fiscal_year is not None or fiscal_quarter is not None):
+        raise HTTPException(
+            status_code=400, detail=f"{metric} has no fiscal year or quarter"
+        )
+    if not long_term and (fiscal_year is None or fiscal_quarter is None):
+        raise HTTPException(
+            status_code=400, detail=f"{metric} needs fiscal_year and fiscal_quarter"
+        )
+    listing = await _listing(ticker)
+    rows = await _database().estimates.history(
+        listing.ticker_id, metric, fiscal_year, fiscal_quarter
+    )
+    snapshots = [_estimate(r) for r in rows]
+    last = rows[-1] if rows else None
+    return History(
+        ticker=listing.ticker,
+        requested=ticker,
+        company_id=listing.company_id,
+        metric=metric,
+        fiscal_year=fiscal_year,
+        fiscal_quarter=fiscal_quarter,
+        period_end=_iso(last["period_end"]) if last else None,
+        reported_on=_iso(last["reported_on"]) if last else None,
+        snapshots=snapshots,
+    )
+
+
+class SeriesStatus(BaseModel):
+    ticker: str
+    company_id: int
+    #: ``ok``, ``failed``, or ``missing`` where never asked.
+    status: str
+    source: Optional[str] = None
+    symbol: Optional[str] = None
+    first_as_of: Optional[str] = None
+    last_as_of: Optional[str] = None
+    #: Days ``last_as_of`` is behind the newest of every series.
+    behind_days: Optional[int] = None
+    next_earnings: Optional[str] = None
+    #: When a fetch last changed a row.
+    fetched_at: Optional[str] = None
+    #: When the listing was last asked of its provider.
+    checked_at: Optional[str] = None
+    error: Optional[str] = None
+
+
+class EstimatesStatus(BaseModel):
+    #: The last time any listing was asked: when a run last went.
+    checked_at: Optional[str]
+    #: Listings by status.
+    counts: Dict[str, int]
+    #: Days a snapshot is read after the last day it was seen.
+    stale_days: int
+    series: List[SeriesStatus]
+
+
+@admin_router.get("/status", response_model=EstimatesStatus)
+async def get_status() -> EstimatesStatus:
+    """Every priced listing's estimates as the last run left them: how
+    fresh they are, and the error of a run that failed."""
+    database = _database()
+    listings, _ = await resolve_listings(database.prices)
+    stored = await database.estimates.all_series()
+    newest = max((s.last_as_of for s in stored if s.last_as_of), default=None)
+    by_ticker: Dict[int, list] = {}
+    for state in stored:
+        by_ticker.setdefault(state.ticker_id, []).append(state)
+    series = []
+    for listing in listings:
+        states = by_ticker.get(listing.ticker_id)
+        if not states:
+            series.append(
+                SeriesStatus(
+                    ticker=listing.ticker,
+                    company_id=listing.company_id,
+                    status=MISSING,
+                )
+            )
+            continue
+        for state in states:
+            series.append(
+                SeriesStatus(
+                    ticker=listing.ticker,
+                    company_id=listing.company_id,
+                    status=state.status,
+                    source=state.source,
+                    symbol=state.symbol,
+                    first_as_of=_iso(state.first_as_of),
+                    last_as_of=_iso(state.last_as_of),
+                    behind_days=(
+                        (newest - state.last_as_of).days
+                        if newest and state.last_as_of
+                        else None
+                    ),
+                    next_earnings=_iso(state.next_earnings),
+                    fetched_at=_iso(state.fetched_at),
+                    checked_at=_iso(state.checked_at),
+                    error=state.error,
+                )
+            )
+    counts: Dict[str, int] = {OK: 0}
+    for row in series:
+        counts[row.status] = counts.get(row.status, 0) + 1
+    checked = [s.checked_at for s in stored]
+    return EstimatesStatus(
+        checked_at=_iso(max(checked)) if checked else None,
+        counts=counts,
+        stale_days=STALE_DAYS,
+        series=series,
+    )

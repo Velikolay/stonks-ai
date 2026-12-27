@@ -38,6 +38,9 @@ flowchart TD
     fs --> splits
     pricesraw["raw price_bars + price_actions (make prices-ingest)"] --> prices["prices group: price_adjustments, period_prices"]
     raw --> prices
+    estraw["raw estimate_snapshots + estimate_actuals (make estimates-ingest)"] --> estimates["estimates group: consensus_estimates"]
+    pricesraw --> estimates
+    raw --> estimates
     p6 --> ratios["ratios group: ratio_inputs, period_ratios"]
     p7 --> ratios
     kpi --> ratios
@@ -101,7 +104,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions`, `estimate_series`, `estimate_snapshots`, `estimate_actuals`, `estimate_payloads` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)), and the analysts' consensus as it stood each day, written by `make estimates-ingest` alone ([docs/estimates.md](docs/estimates.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
-| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `ratio_inputs`, `period_ratios` | Rebuilt by `make refresh`; never hand-edited |
+| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `consensus_estimates`, `ratio_inputs`, `period_ratios` | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
 `public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
@@ -123,7 +126,7 @@ between them:
 | core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, `core` (the table registry, database helpers, `CompanyData`, row ids, the fiscal calendar from `filings` rows) | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
 | sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends, the daily prices of `market/prices`, and the analyst consensus of `market/estimates`) | core, storage, sources; no cycle among source packages |
-| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`), prices (`market/prices/stages`), ratios (`ratios`) | core, sources, their own modules, and another pipeline only through its published module |
+| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`), prices (`market/prices/stages`), estimates (`market/estimates/stages`), ratios (`ratios`) | core, sources, their own modules, and another pipeline only through its published module |
 | composition | the package roots `filings` and `refresh`, `refresh/pipeline`, the CLI (`refresh/__main__`), `refresh/parity`, `scripts`, `api`, `app` | anything; the `kpi_*` scripts reach the statements only through `refresh/published` |
 
 A new module takes the layer of its package, except directly under
@@ -139,7 +142,8 @@ Each pipeline declares itself in one record, a `Pipeline` of
 `STATEMENTS` in [refresh/stages/](filings/refresh/stages/__init__.py),
 `KPIS` in [kpis/stages/](filings/kpis/stages/__init__.py), `SPLITS` in
 [splits/stages.py](filings/splits/stages.py), `PRICES` in
-[market/prices/stages.py](filings/market/prices/stages.py), `RATIOS` in
+[market/prices/stages.py](filings/market/prices/stages.py), `ESTIMATES` in
+[market/estimates/stages.py](filings/market/estimates/stages.py), `RATIOS` in
 [ratios/stages.py](filings/ratios/stages.py). A record lists the
 pipeline's stages in order, the config tables they read, what it
 publishes to the pipelines after it, whether its failure leaves the
@@ -382,11 +386,11 @@ Notes other than segments (income tax, leases) are not stored.
 
 Run in this order; each stage reads the previous one.
 [pipeline.py](filings/refresh/pipeline.py) chains the nine below per company,
-then the KPI, split, price and ratio stages, keeps
+then the KPI, split, price, estimate and ratio stages, keeps
 each stage's output in memory for the next, and writes the company's rows of
-each group (the statements, `kpi`, `splits`, `prices`, `ratios`) in one transaction. Several
+each group (the statements, `kpi`, `splits`, `prices`, `estimates`, `ratios`) in one transaction. Several
 companies run at once (`--jobs`, default 4). A company that fails keeps the
-rows it had, and so does a failed `kpi`, `splits`, `prices` or `ratios` group; the others are
+rows it had, and so does a failed `kpi`, `splits`, `prices`, `estimates` or `ratios` group; the others are
 written, and the run lists every failure last and exits non-zero. A stage
 that reads a table a failed group of the run was to build is not run
 either and is listed with the failures (`_unbuilt` in
@@ -511,6 +515,14 @@ per closed fiscal quarter and year of the company's calendar (the period
 ends the KPI tables use), which `GET /prices/periods` serves and
 `GET /prices/events` places splits, dividends, releases and filings by;
 `make prices-ingest` runs the group for the companies whose prices it changed.
+Then the `estimates` group
+([market/estimates/stages.py](filings/market/estimates/stages.py),
+[docs/estimates.md](docs/estimates.md)): `consensus_estimates`, each
+stored consensus snapshot placed on the company's fiscal quarter or year
+by its calendar, its per-share figures on today's share count by the
+provider's own split list, with the day the period's results came out
+(Analyst estimates, below); `make estimates-ingest` runs the group for
+the companies whose estimates it changed.
 After it runs the `ratios` group ([ratios/stages.py](filings/ratios/stages.py),
 [docs/ratios.md](docs/ratios.md)): `ratio_inputs`, each input a ratio is
 computed from (revenue, cost of revenue, total debt, cash, share counts,
@@ -523,9 +535,9 @@ first published and the day its figure was printed; then
 with the two figures it divides, which `GET /ratios/periods` serves. It
 follows the
 statements and the KPIs, so any refresh that selects a stage of either
-runs it last. A failing KPI, split, price or ratio stage leaves its
+runs it last. A failing KPI, split, price, estimate or ratio stage leaves its
 group's tables as they were and never blocks the statements.
-`STAGES=kpi`, `STAGES=splits`, `STAGES=prices` or `STAGES=ratios` runs a
+`STAGES=kpi`, `STAGES=splits`, `STAGES=prices`, `STAGES=estimates` or `STAGES=ratios` runs a
 group (and `STAGES=kpi` the ratios after it).
 
 Rules shared by several stages (override precedence, the two conflict rules,
@@ -1760,6 +1772,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell |
 | `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses, ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, and every input's coverage per company |
+| `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% between snapshots on today's share count with no release before it, and coverage by company, origin and year |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -3602,16 +3615,19 @@ make refresh COMPANY_IDS=7 STAGES=prices   # the derived price tables, from what
 Each priced listing's analyst consensus is stored as it stood on each
 day: EPS and revenue for the next two quarters and fiscal years, with
 range, analyst count and currency, from Yahoo (personal use only; the
-provider is one interface, chosen by `ESTIMATES_PROVIDER`). The forward
-ratios (forward P/E, PEG) will divide by it. The design, the phases still
-to build (placement on fiscal periods, history from the Internet Archive,
-the agent tier for fiscal years three to five, the ratios) and the
-owner's decisions are in [docs/estimates.md](docs/estimates.md). Phase 1,
-the store and the daily ingest, is built.
+provider is one interface, chosen by `ESTIMATES_PROVIDER`), and placed on
+the company's fiscal periods. The forward ratios (forward P/E, PEG) will
+divide by it. The design, the phases still to build (history from the
+Internet Archive, the agent tier for fiscal years three to five, the
+ratios) and the owner's decisions are in
+[docs/estimates.md](docs/estimates.md). Phases 1 and 2, the store, the
+daily ingest, the placement, the API and diagnostic `22`, are built.
 
 ```bash
-make estimates-ingest                  # every priced listing's consensus today
+make estimates-ingest                  # every priced listing's consensus today, then the estimates group of those it changed
 make estimates-ingest TICKERS=AAPL     # some listings (or COMPANY_IDS=1)
+make refresh COMPANY_IDS=1 STAGES=estimates   # the placed consensus, from what is stored
+make diagnose COMPANY_IDS=1 FILES=22   # listings unasked or failing, dates not placed, periods missing, jumps, coverage
 make estimates-schedule                # print the daily crontab line for this checkout
 make estimates-backup DEST=backups     # dump raw.estimate_* by ticker; make db-reset does so first
 make estimates-restore SRC=<file>      # merge a dump back, in one transaction
@@ -3631,6 +3647,22 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction
   split the provider applied, or a wrong figure.
 - A ticker with estimates stored cannot be deleted (`409` from the admin
   API).
+- Yahoo dates a period by a month end. `derived.consensus_estimates`
+  places it on the fiscal quarter or year of the company's calendar
+  that ends within 31 days (Costco's third quarter ends 21 days before
+  the May 31 Yahoo gives it), with fiscal years up to six ahead, and
+  keeps both ends; a date no period takes is left out and listed by `22`.
+  An EPS figure is put on today's share count by the splits the provider
+  lists (`raw.price_actions`, the list the price charts apply), each
+  period switching to a split's new count on the day its own means step.
+  `reported_on` is the day the period's results came out (the provider's
+  date, else its own 10-Q or 10-K filing).
+- `GET /estimates/?ticker=&as_of=` serves the consensus as known on a
+  day (by default the last stored): per period the latest snapshot seen
+  within 120 days whose results were not out, so Yahoo's stale periods
+  (Costco's quarter reported on 2026-12-10) drop out.
+  `GET /estimates/history` serves one period's snapshots by day, and
+  `GET /admin/estimates/status` every series as the last run left it.
 
 ## Ratio inputs
 
