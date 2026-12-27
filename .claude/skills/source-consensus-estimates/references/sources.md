@@ -41,7 +41,8 @@ third, and PEG reads the five-year rate.
 ## By listing (2026-12-27)
 
 `+2.1/+1.2` is the page's figure against the provider's for its two
-years. "Far" is the years recorded past them.
+years. "Far" is the years recorded past them. The first reading of all
+21 was recorded that day: 146 rows, none for Broadcom and ASML.
 
 | Listing | WallStreetZen EPS | WallStreetZen revenue | Finviz EPS (Y, Q) | Far | 5-year rate |
 | --- | --- | --- | --- | --- | --- |
@@ -88,6 +89,12 @@ years. "Far" is the years recorded past them.
   third quarter and no second. Finviz's next quarter is the second, so it
   is set against nothing, and the rate rests on its next year, which
   agrees.
+- **A revenue box past $1 trillion** prints two digits: Amazon's third
+  year reads "Avg 3 year Forecast $1.1T +44.14%", where its own growth
+  against the box's base implies about $1.15T. The row records $1.1T as
+  printed, so such a far year can be up to 4.5% off the page's own
+  figure. Working the finer figure out of the percent would be computing
+  a figure no page prints, which the skill does not do.
 - **Microsoft and Visa.** WallStreetZen's three years start a year
   earlier than the provider's (its labels are calendar years, their
   fiscal years end in June and September), so the page adds no year past

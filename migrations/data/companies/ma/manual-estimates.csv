@@ -1,0 +1,7 @@
+id,company_id,ticker,as_of,metric,fiscal_year,fiscal_quarter,mean,low,high,analysts,currency,source,source_url,quote,note
+1200000,12,MA,2026-12-27,eps,2026,4,5.1,,,,USD,finviz,https://finviz.com/quote.ashx?t=MA,EPS next Q 5.10,anchor: yahoo 5.1081 (-0.2%)
+1200001,12,MA,2026-12-27,eps,2027,0,23.2,,,,USD,finviz,https://finviz.com/quote.ashx?t=MA,EPS next Y 23.20,anchor: yahoo 23.1832 (+0.1%)
+1200002,12,MA,2026-12-27,eps_growth_long_term,,,0.1667,,,,,finviz,https://finviz.com/quote.ashx?t=MA,EPS next 5Y 16.67%,"anchors fiscal 2027 +0.1%, fiscal 2026 Q4 -0.2% against yahoo of the same day"
+1200003,12,MA,2026-12-27,eps,2026,0,20.66,19.52,21.23,,USD,wallstreetzen,https://www.wallstreetzen.com/stocks/us/nyse/ma/stock-forecast,"On average, analysts forecast that MA's EPS will be $20.66 for 2026, with the lowest EPS forecast at $19.52, and the highest EPS forecast at $21.23.",anchor: yahoo 20.03722 (+3.1%)
+1200004,12,MA,2026-12-27,eps,2027,0,23.9,22.26,25.04,,USD,wallstreetzen,https://www.wallstreetzen.com/stocks/us/nyse/ma/stock-forecast,"On average, analysts forecast that MA's EPS will be $23.90 for 2027, with the lowest EPS forecast at $22.26, and the highest EPS forecast at $25.04.",anchor: yahoo 23.1832 (+3.1%)
+1200005,12,MA,2026-12-27,eps,2028,0,27.79,24.93,29.75,,USD,wallstreetzen,https://www.wallstreetzen.com/stocks/us/nyse/ma/stock-forecast,"In 2028, MA's EPS is forecast to hit $27.79 (min: $24.93, max: $29.75).","anchors fiscal 2026 +3.1%, fiscal 2027 +3.1% against yahoo of the same day"

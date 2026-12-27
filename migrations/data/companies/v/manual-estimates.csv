@@ -1,0 +1,6 @@
+id,company_id,ticker,as_of,metric,fiscal_year,fiscal_quarter,mean,low,high,analysts,currency,source,source_url,quote,note
+1100000,11,V,2026-12-27,eps,2027,1,3.63,,,,USD,finviz,https://finviz.com/quote.ashx?t=V,EPS next Q 3.63,anchor: yahoo 3.62717 (+0.1%)
+1100001,11,V,2026-12-27,eps,2028,0,17.16,,,,USD,finviz,https://finviz.com/quote.ashx?t=V,EPS next Y 17.16,anchor: yahoo 17.15174 (+0.0%)
+1100002,11,V,2026-12-27,eps_growth_long_term,,,0.1348,,,,,finviz,https://finviz.com/quote.ashx?t=V,EPS next 5Y 13.48%,"anchors fiscal 2028 +0.0%, fiscal 2027 Q1 +0.1% against yahoo of the same day"
+1100003,11,V,2026-12-27,eps,2027,0,15.33,14.54,16.11,,USD,wallstreetzen,https://www.wallstreetzen.com/stocks/us/nyse/v/stock-forecast,"On average, analysts forecast that V's EPS will be $15.33 for 2027, with the lowest EPS forecast at $14.54, and the highest EPS forecast at $16.11.",anchor: yahoo 15.04428 (+1.9%)
+1100004,11,V,2026-12-27,eps,2028,0,17.49,16.21,18.73,,USD,wallstreetzen,https://www.wallstreetzen.com/stocks/us/nyse/v/stock-forecast,"In 2028, V's EPS is forecast to hit $17.49 (min: $16.21, max: $18.73).",anchor: yahoo 17.15174 (+2.0%)

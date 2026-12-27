@@ -1,0 +1,4 @@
+id,company_id,ticker,as_of,metric,fiscal_year,fiscal_quarter,mean,low,high,analysts,currency,source,source_url,quote,note
+1900000,19,TSM,2026-12-27,eps,2026,4,5.07,,,,USD,finviz,https://finviz.com/quote.ashx?t=TSM,EPS next Q 5.07,anchor: yahoo 5.1641 (-1.8%)
+1900001,19,TSM,2026-12-27,eps,2027,0,23.03,,,,USD,finviz,https://finviz.com/quote.ashx?t=TSM,EPS next Y 23.03,anchor: yahoo 23.42453 (-1.7%)
+1900002,19,TSM,2026-12-27,eps_growth_long_term,,,0.41,,,,,finviz,https://finviz.com/quote.ashx?t=TSM,EPS next 5Y 41.00%,"anchors fiscal 2027 -1.7%, fiscal 2026 Q4 -1.8% against yahoo of the same day"
