@@ -185,7 +185,7 @@ Exit status: 0 when every listing was stored and every company whose estimates c
 
 The schedule: `make estimates-schedule` prints the line that runs the ingest once a day, at 06:15 local time. Any fixed hour works, since a run is dated by the day in New York when it runs: at UTC+2, 06:15 is 23:15 in New York the day before, after the close and that day's revisions. It goes in crontab or a launchd agent, as the prices' does. A missed day loses nothing where the consensus did not change, since the next run extends the rows over it (up to `MAX_GAP`). A change on the missed day is dated at the next run, unless an EPS trend point (7, 30, 60 or 90 days back) falls on it.
 
-`make estimates-backup DEST=` writes every raw row to a gzipped JSON-lines file, each with its ticker and company id in place of `ticker_id`. `make estimates-restore SRC=` loads one back, after the companies are ingested, in one transaction:
+`make estimates-backup DEST=` writes every raw row to a gzipped JSON-lines file, each with its ticker and company id in place of `ticker_id`, read in one transaction on one snapshot: the backup takes no lock, and a run storing a listing's first series between two reads would otherwise leave snapshots whose series row the file lacks, which no restore can load. `make estimates-restore SRC=` loads one back, after the companies are ingested, in one transaction:
 - a row already stored keeps its values and takes the later `seen_through` where the values agree;
 - a series row already stored stays;
 - a ticker not in `core.tickers` fails the restore whole.
