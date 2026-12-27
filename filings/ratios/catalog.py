@@ -10,12 +10,19 @@ A ratio is a formula over the inputs (:mod:`filings.ratios.formulas`), the
 spans it is computed for, and how the API labels it. A formula is code, so
 a new ratio is a row here and a refresh, and the API serves this registry
 so the UI holds no list of its own.
+
+A market ratio holds a price (docs/ratios.md, section 3, Market ratios):
+it is computed once per fiscal period at the period's last close, like any
+other ratio, from the market inputs the stage reads from the company's
+first priced listing (:data:`MARKET_INPUTS`), and every trading day from
+the day's close and the bases known that day (``derived.valuation_bases``),
+by the SQL expression it holds beside its formula (:attr:`Ratio.daily`).
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
+from typing import Literal, Optional
 
 from .formulas import (
     QUARTERLY,
@@ -263,8 +270,34 @@ INPUTS: dict[str, Input] = {
             "count",
             "Employees at the period's end",
         ),
+        Input(
+            "price",
+            "Price",
+            "balance",
+            "per_share",
+            "The close of the company's first priced listing on the period's "
+            "last trading day, on today's share count",
+        ),
+        _balance(
+            "market_cap",
+            "Market capitalization",
+            "The period's close times shares outstanding at its end, both on "
+            "today's share count",
+        ),
+        Input(
+            "dividends_per_share",
+            "Dividends per share",
+            "flow",
+            "per_share",
+            "Cash dividends per share with an ex-date in the period, from the "
+            "listing's price actions, on today's share count",
+        ),
     )
 }
+
+#: The inputs read from the company's first priced listing, for every
+#: priced company, and never from ``ratio-input-sources.csv``.
+MARKET_INPUTS = ("price", "market_cap", "dividends_per_share")
 
 
 #: How a ratio reads: a percent (45.3 is 45.3%), a multiple (1.8x), days,
@@ -282,6 +315,7 @@ CATEGORIES = (
     "growth",
     "per_share",
     "payout",
+    "valuation",
 )
 
 ALL_SPANS = (QUARTERLY, TTM, YEARLY)
@@ -302,12 +336,17 @@ class Ratio:
     formula: str
     expression: Expression
     description: str
+    #: A market ratio's value on a trading day, as SQL over the day's price
+    #: on today's share count (``p``) and the columns of the base known
+    #: that day (``derived.valuation_bases``); None for a period ratio.
+    daily: Optional[str] = None
 
     @property
     def family(self) -> str:
-        """``period``: computed per fiscal period from fundamentals alone.
-        Phase 5 adds ``market`` ratios, which hold a price."""
-        return "period"
+        """``period``: computed per fiscal period from fundamentals alone;
+        ``market``: a price over a base, per fiscal period at its last
+        close and every trading day."""
+        return "period" if self.daily is None else "market"
 
 
 def _ratio(
@@ -369,6 +408,64 @@ def _per_share(
         formula,
         Quotient(amount, shares, "multiple"),
         description,
+    )
+
+
+#: A market ratio's SQL reads the day's price on today's share count, ``p``,
+#: and the base's columns by name (filings/db/ratios.py).
+_MARKET_CAP = "(p * shares)"
+_EV = "(p * shares + total_debt - cash_and_investments + noncontrolling_interest)"
+
+
+def _over(numerator: str, denominator: str) -> str:
+    """SQL for a quotient whose denominator must be positive."""
+    return f"CASE WHEN {denominator} > 0 THEN {numerator} / {denominator} END"
+
+
+def _market(
+    key: str,
+    label: str,
+    unit: RatioUnit,
+    granularities: tuple[str, ...],
+    formula: str,
+    expression: Expression,
+    daily: str,
+    description: str,
+) -> Ratio:
+    return Ratio(
+        key,
+        label,
+        "valuation",
+        unit,
+        granularities,
+        formula,
+        expression,
+        description,
+        daily=daily,
+    )
+
+
+#: Enterprise value at the period's close, as a sum of inputs.
+_ENTERPRISE = (
+    "market_cap",
+    "total_debt",
+    "-cash",
+    "-short_term_investments",
+    "noncontrolling_interest",
+)
+
+
+def _ev_over(key: str, label: str, base: str, *terms: str, daily: str) -> Ratio:
+    return _market(
+        key,
+        label,
+        "multiple",
+        LONG_SPANS,
+        f"enterprise_value / {base} (TTM)",
+        Quotient(of("close", *_ENTERPRISE), of("ttm", *terms), "multiple"),
+        _over(_EV, daily),
+        f"Enterprise value over the trailing twelve months' {base}; none "
+        "where it is not positive",
     )
 
 
@@ -788,7 +885,184 @@ RATIO_LIST: tuple[Ratio, ...] = (
         "positive where buybacks exceed the shares issued, negative where "
         "the count grew",
     ),
+    _market(
+        "market_cap",
+        "Market capitalization",
+        "currency",
+        BALANCE_SPANS,
+        "price x shares_outstanding",
+        Amount(of("close", "market_cap")),
+        _MARKET_CAP,
+        "The close times shares outstanding, every class, both on today's "
+        "share count",
+    ),
+    _market(
+        "enterprise_value",
+        "Enterprise value",
+        "currency",
+        BALANCE_SPANS,
+        "market_cap + total_debt - cash - short_term_investments "
+        "+ noncontrolling_interest",
+        Amount(of("close", *_ENTERPRISE)),
+        _EV,
+        "Market capitalization plus total debt and noncontrolling interests, "
+        "less cash and short-term investments",
+    ),
+    _market(
+        "pe",
+        "P/E",
+        "multiple",
+        LONG_SPANS,
+        "price / eps_diluted (TTM)",
+        Quotient(of("close", "price"), of("ttm", "eps_diluted"), "multiple"),
+        _over("p", "eps_ttm"),
+        "The close over the trailing twelve months' diluted EPS, both on "
+        "today's share count; none on a loss",
+    ),
+    _market(
+        "ps",
+        "P/S",
+        "multiple",
+        LONG_SPANS,
+        "market_cap / revenue (TTM)",
+        Quotient(of("close", "market_cap"), of("ttm", "revenue"), "multiple"),
+        _over(_MARKET_CAP, "revenue_ttm"),
+        "Market capitalization over the trailing twelve months' revenue",
+    ),
+    _market(
+        "pb",
+        "P/B",
+        "multiple",
+        BALANCE_SPANS,
+        "market_cap / equity",
+        Quotient(of("close", "market_cap"), of("close", "equity"), "multiple"),
+        _over(_MARKET_CAP, "equity"),
+        "Market capitalization over the parent's equity; none where equity "
+        "is not positive",
+    ),
+    _market(
+        "p_tangible_book",
+        "P/tangible book",
+        "multiple",
+        BALANCE_SPANS,
+        "market_cap / (equity - goodwill - intangibles)",
+        Quotient(
+            of("close", "market_cap"),
+            of("close", "equity", "-goodwill", "-intangibles"),
+            "multiple",
+        ),
+        _over(_MARKET_CAP, "tangible_equity"),
+        "Market capitalization over the parent's equity less goodwill and "
+        "intangible assets; none where that is not positive",
+    ),
+    _market(
+        "p_fcf",
+        "P/FCF",
+        "multiple",
+        LONG_SPANS,
+        "market_cap / (operating_cash_flow - capital_expenditures) (TTM)",
+        Quotient(
+            of("close", "market_cap"),
+            of("ttm", "operating_cash_flow", "-capital_expenditures"),
+            "multiple",
+        ),
+        _over(_MARKET_CAP, "fcf_ttm"),
+        "Market capitalization over the trailing twelve months' free cash "
+        "flow; none where it is not positive",
+    ),
+    _market(
+        "p_ocf",
+        "P/OCF",
+        "multiple",
+        LONG_SPANS,
+        "market_cap / operating_cash_flow (TTM)",
+        Quotient(
+            of("close", "market_cap"), of("ttm", "operating_cash_flow"), "multiple"
+        ),
+        _over(_MARKET_CAP, "ocf_ttm"),
+        "Market capitalization over the trailing twelve months' operating " "cash flow",
+    ),
+    _ev_over("ev_sales", "EV/Sales", "revenue", "revenue", daily="revenue_ttm"),
+    _ev_over(
+        "ev_ebitda",
+        "EV/EBITDA",
+        "EBITDA",
+        "operating_income",
+        "depreciation_amortization",
+        daily="ebitda_ttm",
+    ),
+    _ev_over(
+        "ev_ebit", "EV/EBIT", "operating income", "operating_income", daily="ebit_ttm"
+    ),
+    _ev_over(
+        "ev_fcf",
+        "EV/FCF",
+        "free cash flow",
+        "operating_cash_flow",
+        "-capital_expenditures",
+        daily="fcf_ttm",
+    ),
+    _market(
+        "earnings_yield",
+        "Earnings yield",
+        "percent",
+        LONG_SPANS,
+        "eps_diluted (TTM) / price",
+        Quotient(of("ttm", "eps_diluted"), of("close", "price"), "percent"),
+        _over("eps_ttm * 100", "p"),
+        "The trailing twelve months' diluted EPS over the close; negative " "on a loss",
+    ),
+    _market(
+        "fcf_yield",
+        "FCF yield",
+        "percent",
+        LONG_SPANS,
+        "(operating_cash_flow - capital_expenditures) (TTM) / market_cap",
+        Quotient(
+            of("ttm", "operating_cash_flow", "-capital_expenditures"),
+            of("close", "market_cap"),
+            "percent",
+        ),
+        _over("fcf_ttm * 100", _MARKET_CAP),
+        "The trailing twelve months' free cash flow over market "
+        "capitalization; negative where it is",
+    ),
+    _market(
+        "dividend_yield",
+        "Dividend yield",
+        "percent",
+        LONG_SPANS,
+        "dividends_per_share (TTM) / price",
+        Quotient(of("ttm", "dividends_per_share"), of("close", "price"), "percent"),
+        _over("dividends_ttm * 100", "p"),
+        "Dividends per share with an ex-date in the trailing twelve months "
+        "(daily: the 365 days to the bar) over the close, from the listing's "
+        "price actions",
+    ),
+    _market(
+        "buyback_yield",
+        "Buyback yield",
+        "percent",
+        LONG_SPANS,
+        "share_repurchases (TTM) / market_cap",
+        Quotient(of("ttm", "share_repurchases"), of("close", "market_cap"), "percent"),
+        _over("repurchases_ttm * 100", _MARKET_CAP),
+        "The trailing twelve months' share repurchases over market " "capitalization",
+    ),
+    _market(
+        "shareholder_yield",
+        "Shareholder yield",
+        "percent",
+        LONG_SPANS,
+        "dividend_yield + buyback_yield",
+        Combination((("dividend_yield", 1), ("buyback_yield", 1))),
+        _over("(dividends_ttm * shares + repurchases_ttm) * 100", _MARKET_CAP),
+        "The dividend yield plus the buyback yield",
+    ),
 )
+
+#: The ratios that hold a price.
+MARKET_RATIOS: tuple[Ratio, ...] = tuple(r for r in RATIO_LIST if r.daily is not None)
 
 RATIOS: dict[str, Ratio] = {r.key: r for r in RATIO_LIST}
 

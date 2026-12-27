@@ -11,25 +11,25 @@ and one year, whatever a 52/53-week year or a 12-12-12-16-week one (Costco)
 makes of their lengths.
 
 An earnings release reports the quarter that ended before it: the first
-EDGAR 8-K or 6-K within 100 days after a quarter's end is its release, as
-the document ingest and the stock splits date releases.
+EDGAR 8-K or 6-K after the quarter's end whose tables print the quarter's
+figures, by the rule the document ingest, the stock splits and the ratios
+date releases by (:mod:`filings.core.releases`).
 """
 
 from __future__ import annotations
 
-from bisect import bisect_left, bisect_right
+from bisect import bisect_left
 from dataclasses import dataclass
 from datetime import date, timedelta
-from typing import Mapping, Optional, Sequence, TypeVar
+from typing import Collection, Mapping, Optional, Sequence, TypeVar
 
+from filings.core.releases import QuarterPrint, release_of
 from filings.fiscal_periods import FiscalCalendar
 
 from .sampling import months_before
 
 #: ``fiscal_quarter`` of a whole fiscal year.
 YEAR = 0
-#: A release reports the quarter that ended at most this many days before.
-RELEASE_DAYS = 100
 #: The longest a quarter is taken to run back from its end where the
 #: quarter before it is missing: a 16- or 17-week fourth quarter fits.
 _LONGEST_QUARTER_MONTHS = 4
@@ -95,24 +95,30 @@ def quarter_of(day: date, quarters: Sequence[FiscalPeriod]) -> Optional[FiscalPe
 
 
 def releases(
-    quarters: Sequence[FiscalPeriod], published: Mapping[date, T]
+    quarters: Sequence[FiscalPeriod],
+    published: Mapping[date, T],
+    prints: Optional[Mapping[date, Collection[QuarterPrint]]] = None,
 ) -> dict[tuple[int, int], tuple[date, T]]:
-    """Each quarter's earnings release: the first of ``published`` (a
-    document per day) dated within :data:`RELEASE_DAYS` after its end, and
-    no later than the end of the quarter after it: a document published
-    after that reports the later quarter, so a quarter whose release is
-    missing does not take the next one's (NVIDIA's fourth quarter of fiscal
-    2003 and the first quarter release of May 8, 2003)."""
+    """Each quarter's earnings release among ``published`` (a document per
+    day), by the columns of a quarter each day's tables print (``prints``;
+    none, the first document after the quarter's end): within
+    :data:`~filings.core.releases.RELEASE_DAYS` after its end, and no later than the end of the
+    quarter after it, since a document published after that reports the
+    later quarter and a quarter whose release is missing does not take the
+    next one's (NVIDIA's fourth quarter of fiscal 2003 and the first
+    quarter release of May 8, 2003). The rule is
+    :func:`filings.core.releases.release_of`'s."""
     days = sorted(published)
     found = {}
     for n, quarter in enumerate(quarters):
-        i = bisect_right(days, quarter.end)
-        if i == len(days) or days[i] > quarter.end + timedelta(days=RELEASE_DAYS):
-            continue
-        if n + 1 < len(quarters) and days[i] > quarters[n + 1].end:
-            continue
-        found[(quarter.fiscal_year, quarter.fiscal_quarter)] = (
-            days[i],
-            published[days[i]],
+        day = release_of(
+            quarter.end,
+            quarter.fiscal_year,
+            quarter.fiscal_quarter,
+            days,
+            prints or {},
+            quarters[n + 1].end if n + 1 < len(quarters) else None,
         )
+        if day is not None:
+            found[(quarter.fiscal_year, quarter.fiscal_quarter)] = (day, published[day])
     return found

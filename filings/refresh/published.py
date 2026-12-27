@@ -18,6 +18,9 @@ fixed columns:
 - :func:`statement_lines`: every undimensioned line of the five
   statements by concept, and the eight lines by key, each as first
   printed and as the tables show it (the ratios' inputs).
+- :func:`year_to_date_lines`: each periodic filing's year to date of
+  every flow line, beside the same span a year before as that filing
+  reprints it (the ratios' trailing twelve months as known on a day).
 
 Each is a function of the statement tables and nothing else, so what a
 column of ``quarterly_financials`` means is known in this module only. A
@@ -206,8 +209,50 @@ STATEMENT_LINES = pl.Schema(
     }
 )
 
+#: Each filing's year to date and the same span a year before, as that
+#: filing prints them (:func:`year_to_date_lines`).
+YEAR_TO_DATE_LINES = pl.Schema(
+    {
+        # The key of LINES this row reads, else null: a line by concept.
+        "line": pl.String(),
+        "statement": pl.String(),
+        "concept": pl.String(),
+        "label": pl.String(),
+        "unit": pl.String(),
+        # The year to date to the filing's period end: a first quarter's
+        # three months, a 10-K's year.
+        "value": DECIMAL,
+        # The same span a year before, as this filing reprints it.
+        "comparative_value": DECIMAL,
+        "filing_id": pl.Int32(),
+        "form_type": pl.String(),
+        "filing_date": pl.Date(),
+        "period_end": pl.Date(),
+        "comparative_period_end": pl.Date(),
+        # The filing's own period, and the months its year to date spans.
+        "fiscal_year": pl.Int64(),
+        "fiscal_quarter": pl.Int64(),
+        "period_months": pl.Int64(),
+    }
+)
+
 #: A line's period: a year closes the fourth quarter.
 PERIOD = ["fiscal_year", "fiscal_quarter", "period_months"]
+
+#: A filing's year to date: its period, and the filing (a 10-K and its
+#: 10-K/A print one period each).
+YEAR_TO_DATE = [*PERIOD, "filing_id"]
+
+#: The statements whose lines are flows over a span.
+FLOW_STATEMENTS = ("Income Statement", "Cash Flow Statement")
+
+#: The reports that print a year to date: a 10-Q, a 10-K, a 20-F, and
+#: their amendments.
+PERIODIC_FORMS = ("10-Q", "10-K", "20-F")
+
+#: How far a fact's period end may stand from its filing's cover date and
+#: still be the filing's own period (a 52- or 53-week year's end).
+OWN_PERIOD_DAYS = 7
 
 #: Net income attributable to the parent, and the consolidated line that
 #: includes noncontrolling interests.
@@ -336,15 +381,20 @@ def _first_printed(
 
 
 def _one_per_period(
-    rows: pl.DataFrame, first: Sequence[str] = (), by: Sequence[str] = ()
+    rows: pl.DataFrame,
+    first: Sequence[str] = (),
+    by: Sequence[str] = (),
+    period: Sequence[str] = PERIOD,
 ) -> pl.DataFrame:
     """The first row of each period (of each ``by``), by ``first`` and then
     in an order that does not depend on the rows' (the latest period end
     and filing, then the concept): a period of a line has one row in the
-    statement tables, so this only decides where a filer broke that."""
+    statement tables, so this only decides where a filer broke that.
+    ``period`` is the columns a period is known by (a filing's year to
+    date adds the filing)."""
     return ordering.distinct_on(
         rows,
-        [*by, *PERIOD],
+        [*by, *period],
         [
             *first,
             ordering.desc("period_end"),
@@ -354,14 +404,25 @@ def _one_per_period(
     )
 
 
-def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
+#: The amounts a row of a published frame carries: a period's figure, and
+#: a filing's year to date beside the one a year before.
+_AMOUNTS = ("value", "comparative_value")
+
+
+def _to_parent(lines: pl.DataFrame, period: Sequence[str] = PERIOD) -> pl.DataFrame:
     """Net income attributable to the parent, one line per period where the
     Income Statement lets it be read: ``NetIncomeLoss``'s own line, else
     ``ProfitLoss``'s line less the first noncontrolling-interest line the
-    period holds."""
+    period holds. Every amount of the row is read so (:data:`_AMOUNTS`)."""
+    period = list(period)
+    amounts = [c for c in _AMOUNTS if c in lines.columns]
     income = lines.filter(pl.col("statement") == "Income Statement")
-    parent = _one_per_period(income.filter(pl.col("concept") == TO_PARENT))
-    consolidated = _one_per_period(income.filter(pl.col("concept") == CONSOLIDATED))
+    parent = _one_per_period(
+        income.filter(pl.col("concept") == TO_PARENT), period=period
+    )
+    consolidated = _one_per_period(
+        income.filter(pl.col("concept") == CONSOLIDATED), period=period
+    )
     noncontrolling = _one_per_period(
         income.filter(pl.col("concept").is_in(TO_NONCONTROLLING)).with_columns(
             pl.col("concept")
@@ -372,29 +433,32 @@ def _to_parent(lines: pl.DataFrame) -> pl.DataFrame:
             .alias("_preference")
         ),
         first=["_preference"],
+        period=period,
     ).select(
-        *PERIOD,
-        pl.col("value").alias("_nci"),
+        *period,
+        *[pl.col(c).alias(f"_nci_{c}") for c in amounts],
         pl.col("calculated").alias("_nci_calculated"),
         pl.col("reprint").alias("_nci_reprint"),
     )
     less = (
-        consolidated.join(noncontrolling, on=PERIOD, how="inner")
-        .join(parent, on=PERIOD, how="anti")
+        consolidated.join(noncontrolling, on=period, how="inner")
+        .join(parent, on=period, how="anti")
         .with_columns(
-            (pl.col("value") - pl.col("_nci")).alias("value"),
+            *[(pl.col(c) - pl.col(f"_nci_{c}")).alias(c) for c in amounts],
             # A restated quarter of the deduction makes the difference no
             # printed figure either, though the line itself was filed.
             (pl.col("calculated") | pl.col("_nci_calculated")).alias("calculated"),
             (pl.col("reprint") | pl.col("_nci_reprint")).alias("reprint"),
             (pl.col("concept") + " less noncontrolling interests").alias("concept"),
         )
-        .drop("_nci", "_nci_calculated", "_nci_reprint")
+        .drop(*[f"_nci_{c}" for c in amounts], "_nci_calculated", "_nci_reprint")
     )
     return pl.concat([parent, less], how="vertical_relaxed")
 
 
-def _continuing_operations(lines: pl.DataFrame) -> pl.DataFrame:
+def _continuing_operations(
+    lines: pl.DataFrame, period: Sequence[str] = PERIOD
+) -> pl.DataFrame:
     line = LINES["operating_cash_flow"]
     return lines.filter(
         (pl.col("statement") == line.statement)
@@ -410,7 +474,7 @@ INCOME_TAX = (
 )
 
 
-def _income_tax(lines: pl.DataFrame) -> pl.DataFrame:
+def _income_tax(lines: pl.DataFrame, period: Sequence[str] = PERIOD) -> pl.DataFrame:
     return lines.filter(
         (pl.col("statement") == "Income Statement")
         & pl.col("concept").is_in(INCOME_TAX)
@@ -418,7 +482,7 @@ def _income_tax(lines: pl.DataFrame) -> pl.DataFrame:
 
 
 #: Lines read by concept before their label: the reading tried first.
-_BY_CONCEPT: dict[str, Callable[[pl.DataFrame], pl.DataFrame]] = {
+_BY_CONCEPT: dict[str, Callable[[pl.DataFrame, Sequence[str]], pl.DataFrame]] = {
     "net_income": _to_parent,
     "operating_cash_flow": _continuing_operations,
     "income_tax": _income_tax,
@@ -439,9 +503,10 @@ def standard_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFram
     )
 
 
-def _readings(printed: pl.DataFrame) -> pl.DataFrame:
-    """Each line of :data:`LINES` in ``printed``, one row per period, with
-    every column of ``printed`` and the line's key as ``line``."""
+def _readings(printed: pl.DataFrame, period: Sequence[str] = PERIOD) -> pl.DataFrame:
+    """Each line of :data:`LINES` in ``printed``, one row per period (of
+    ``period``'s columns), with every column of ``printed`` and the line's
+    key as ``line``."""
     parts = []
     for key, line in LINES.items():
         by_label = printed.filter(
@@ -450,7 +515,7 @@ def _readings(printed: pl.DataFrame) -> pl.DataFrame:
         )
         # The reading by concept, where the period has one, before the
         # label's.
-        readings = [_BY_CONCEPT[key](printed)] if key in _BY_CONCEPT else []
+        readings = [_BY_CONCEPT[key](printed, period)] if key in _BY_CONCEPT else []
         rows = pl.concat(
             [
                 r.with_columns(pl.lit(i).alias("_reading"))
@@ -459,7 +524,7 @@ def _readings(printed: pl.DataFrame) -> pl.DataFrame:
             how="diagonal_relaxed",
         )
         parts.append(
-            _one_per_period(rows, first=["_reading"])
+            _one_per_period(rows, first=["_reading"], period=period)
             .drop("_reading")
             .with_columns(pl.lit(key).alias("line"))
         )
@@ -535,6 +600,159 @@ def statement_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFra
             *PERIOD,
         ],
     ).cast(dtypes_of(STATEMENT_LINES))
+
+
+def _on_kept_concepts(rows: pl.DataFrame, facts: pl.DataFrame) -> pl.DataFrame:
+    """The rows whose concept dedup kept in their filing, under their label
+    and on their day; a line none of whose concepts it kept keeps them all
+    (a year to date beside a printed quarter is a duplicate whatever its
+    concept)."""
+    slot = ["filing_id", "statement", "normalized_label", "period_end"]
+    kept = (
+        facts.filter(
+            ~pl.col("is_duplicate").fill_null(False)
+            & (pl.col("axis").fill_null("") == "")
+            & (pl.col("member").fill_null("") == "")
+            & (pl.col("filing_id") > 0)
+            & pl.col("value").is_not_null()
+        )
+        .select(pl.col("filing_id").cast(pl.Int32), *slot[1:], "concept")
+        .unique()
+        .with_columns(pl.lit(True).alias("_kept"))
+    )
+    return (
+        rows.join(kept, on=[*slot, "concept"], how="left")
+        .with_columns(pl.col("_kept").fill_null(False))
+        .filter(pl.col("_kept") | ~pl.col("_kept").any().over(slot))
+        .drop("_kept")
+    )
+
+
+def _printed_first(rows: pl.DataFrame) -> pl.DataFrame:
+    """One row per filing, line, concept and day: the one the filing
+    printed before a rollup the refresh made (a synthetic subtotal over an
+    override's children: Costco's operating cash flow over its non-cash
+    lease expense alone, 303 million beside the 13,335 printed), the one
+    dedup kept before a duplicate, then by id."""
+    return ordering.distinct_on(
+        rows,
+        ["filing_id", "statement", "normalized_label", "concept", "period_end"],
+        [
+            ordering.asc(pl.col("is_synthetic").fill_null(False)),
+            ordering.asc(pl.col("is_duplicate").fill_null(False)),
+            ordering.asc("id"),
+        ],
+    )
+
+
+def year_to_date_lines(facts: pl.DataFrame, filings: pl.DataFrame) -> pl.DataFrame:
+    """Every undimensioned flow line each periodic filing prints for its
+    own year to date, beside the same span a year before as that filing
+    reprints it (:data:`YEAR_TO_DATE_LINES`): what a trailing twelve months
+    as known on a day is computed from (docs/ratios.md, section 8).
+
+    A first quarter's year to date is its three months, a second's and
+    third's the six and nine months a 10-Q prints, a 10-K's or 20-F's the
+    year. An amendment is a filing of its own, so a 10-K/A's year stands
+    beside the 10-K's. Only lines of the income and cash flow statements
+    are read, from ``financial_facts_normalized`` as dedup left them, its
+    duplicates included (a year to date is a duplicate beside the quarter
+    printed with it), and the lines of :data:`LINES` are also given by
+    their key, read as :func:`standard_lines` reads them. Where a filing
+    prints two concepts under one line at the period's end, the concept
+    dedup kept for that filing and day is the line's: Tesla's 10-Qs print
+    its total revenues (``Revenues``, 18,756 million for the first quarter
+    of 2022) beside a partial ``RevenueFromContractWithCustomer...`` line
+    (1,895 million), and of one concept the row it printed
+    (:func:`_printed_first`). A shell company's filings, and a prior
+    period's copies, print nothing here.
+
+    S&P Global's 10-Q for the third quarter of 2013 prints nine months of
+    revenue of 3,625 million beside 3,224 for 2012's, without McGraw-Hill
+    Education, where its 2012 10-Qs had filed 4,830 with it.
+    """
+    if facts.is_empty() or filings.is_empty():
+        return pl.DataFrame(schema=YEAR_TO_DATE_LINES)
+    form = pl.col("form_type").str.replace(r"/A$", "")
+    own = filings.filter(
+        ~pl.col("is_shell").fill_null(False)
+        & form.is_in(PERIODIC_FORMS)
+        & pl.col("fiscal_year").is_not_null()
+    ).select(
+        pl.col("id").cast(pl.Int32).alias("filing_id"),
+        "form_type",
+        "filing_date",
+        "fiscal_period_end",
+        pl.col("fiscal_year").cast(pl.Int64),
+        pl.when(form == "10-Q")
+        .then(pl.col("fiscal_quarter"))
+        .otherwise(pl.lit(4))
+        .cast(pl.Int64)
+        .alias("fiscal_quarter"),
+    )
+    rows = (
+        facts.filter(
+            (pl.col("axis").fill_null("") == "")
+            & (pl.col("member").fill_null("") == "")
+            & ~pl.col("is_abstract").fill_null(False)
+            & pl.col("statement").is_in(FLOW_STATEMENTS)
+            & (pl.col("filing_id") > 0)
+            & pl.col("value").is_not_null()
+        )
+        .drop("form_type", strict=False)
+        .with_columns(pl.col("filing_id").cast(pl.Int32))
+        .join(own, on="filing_id", how="inner")
+        .filter(pl.col("fiscal_quarter").is_between(1, 4))
+        # The filing's own year to date: a first quarter's is the quarter.
+        .filter(
+            pl.when(pl.col("fiscal_quarter") == 1)
+            .then(pl.col("period").is_in(["Q", "YTD"]))
+            .otherwise(pl.col("period") == "YTD")
+        )
+        .filter(
+            (pl.col("period_end") - pl.col("fiscal_period_end")).dt.total_days().abs()
+            <= OWN_PERIOD_DAYS
+        )
+        .pipe(_on_kept_concepts, facts)
+        .pipe(_printed_first)
+        .select(
+            "statement",
+            "normalized_label",
+            "concept",
+            "unit",
+            "value",
+            "comparative_value",
+            pl.lit(False).alias("calculated"),
+            pl.lit(False).alias("reprint"),
+            "filing_id",
+            "form_type",
+            "filing_date",
+            "period_end",
+            "comparative_period_end",
+            "fiscal_year",
+            "fiscal_quarter",
+            (pl.col("fiscal_quarter") * 3).alias("period_months"),
+        )
+    )
+    if rows.is_empty():
+        return pl.DataFrame(schema=YEAR_TO_DATE_LINES)
+    by = ["statement", "concept", "normalized_label"]
+    by_concept = _one_per_period(rows, by=by, period=YEAR_TO_DATE).with_columns(
+        pl.lit(None, dtype=pl.String).alias("line")
+    )
+    by_key = _readings(rows, period=YEAR_TO_DATE)
+    lines = pl.concat([by_key, by_concept], how="diagonal_relaxed")
+    return ordering.sort(
+        lines.rename({"normalized_label": "label"}).select(YEAR_TO_DATE_LINES.names()),
+        [
+            ordering.by_text("line"),
+            "statement",
+            ordering.by_text("concept"),
+            ordering.by_text("label"),
+            *PERIOD,
+            "filing_id",
+        ],
+    ).cast(dtypes_of(YEAR_TO_DATE_LINES))
 
 
 def segment_lines(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFrame:
@@ -743,6 +961,12 @@ VIEWS: dict[str, View] = {
             ("quarterly_financials", "yearly_financials"),
             statement_lines,
             STATEMENT_LINES,
+        ),
+        View(
+            "year_to_date_lines",
+            ("financial_facts_normalized", "filings"),
+            year_to_date_lines,
+            YEAR_TO_DATE_LINES,
         ),
     )
 }

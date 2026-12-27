@@ -170,6 +170,25 @@ FINANCIAL_FACT_DIMENSIONS = Table(
 #: keyed by ticker: a company's rows are its tickers'.
 _OWN_TICKERS = "ticker_id IN (SELECT id FROM core.tickers WHERE company_id = $1)"
 
+#: A company's tickers, and each priced one's series: its currency and the
+#: days its bars cover (``make prices-ingest``).
+TICKERS = _table("tickers", id=INT, company_id=INT, ticker=STR, exchange=STR)
+
+PRICE_SERIES = Table(
+    "price_series",
+    pl.Schema(
+        {
+            "ticker_id": INT,
+            "currency": STR,
+            "first_bar_date": DATE,
+            "last_bar_date": DATE,
+            "final_through": DATE,
+        }
+    ),
+    company_column=None,
+    company_filter=_OWN_TICKERS,
+)
+
 PRICE_BARS = Table(
     "price_bars",
     pl.Schema(
@@ -958,6 +977,39 @@ PERIOD_RATIOS = _table(
     approximate=BOOL,
 )
 
+#: What a priced listing's bars on or after ``effective_date`` are divided by,
+#: on each basis (:mod:`filings.ratios.valuation`): ``as_known`` the bases
+#: known that day, ``restated`` every period as the statement tables show
+#: it. Amounts are in ``currency``; ``shares``, ``eps_ttm`` and
+#: ``dividends_ttm`` are on today's share count.
+VALUATION_BASES = _table(
+    "valuation_bases",
+    company_id=INT,
+    ticker_id=INT,
+    basis=STR,
+    effective_date=DATE,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    currency=STR,
+    split_factor=DECIMAL,
+    shares=DECIMAL,
+    eps_ttm=DECIMAL,
+    dividends_ttm=DECIMAL,
+    revenue_ttm=DECIMAL,
+    net_income_ttm=DECIMAL,
+    ebit_ttm=DECIMAL,
+    ebitda_ttm=DECIMAL,
+    fcf_ttm=DECIMAL,
+    ocf_ttm=DECIMAL,
+    repurchases_ttm=DECIMAL,
+    equity=DECIMAL,
+    tangible_equity=DECIMAL,
+    total_debt=DECIMAL,
+    cash_and_investments=DECIMAL,
+    noncontrolling_interest=DECIMAL,
+    approximate=BOOL,
+)
+
 #: Override tables, loaded once per run and shared by every company.
 OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_FACTS_OVERRIDES,
@@ -996,6 +1048,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     CONSENSUS_ESTIMATES,
     RATIO_INPUTS,
     PERIOD_RATIOS,
+    VALUATION_BASES,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -1055,6 +1108,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
         "fiscal_year",
         "fiscal_quarter",
     ),
+    "valuation_bases": ("ticker_id", "basis", "effective_date"),
 }
 
 TABLES: dict[str, Table] = {
@@ -1067,6 +1121,8 @@ TABLES: dict[str, Table] = {
         SOURCE_DOCUMENTS,
         DOCUMENT_CELLS,
         DOCUMENT_SPLIT_MENTIONS,
+        TICKERS,
+        PRICE_SERIES,
         PRICE_BARS,
         PRICE_ACTIONS,
         ESTIMATE_SNAPSHOTS,

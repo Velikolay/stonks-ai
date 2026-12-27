@@ -10,6 +10,7 @@ from pathlib import Path
 import polars as pl
 
 from filings.core import schemas
+from filings.pg_schemas import SCHEMA_OF
 from filings.refresh import pipeline, published
 
 from .builders import company, frame
@@ -120,8 +121,12 @@ def test_the_published_columns_are_fixed():
 
 
 def test_every_published_frame_is_built_from_statement_tables_and_keeps_its_columns():
+    """A frame reads the statement tables and, beside them, reference
+    tables of ``core`` (``year_to_date_lines`` reads each filing's form and
+    fiscal period from ``core.filings``), never another pipeline's."""
     for view in published.VIEWS.values():
-        assert set(view.sources) <= set(STATEMENT_TABLES), view.name
+        statements = [s for s in view.sources if SCHEMA_OF.get(s) != "core"]
+        assert statements and set(statements) <= set(STATEMENT_TABLES), view.name
         assert view.name not in schemas.TABLES, view.name
         empty = view.build(*[schemas.TABLES[s].empty() for s in view.sources])
         assert empty.schema == view.schema, view.name
@@ -608,3 +613,154 @@ def test_the_income_tax_is_read_by_concept_and_does_not_move_a_year():
     assert got[("pretax_income", 4)] == Decimal(-80)
     # Revenue's year is not moved by income before tax: read as filed.
     assert got[("revenue", 4)] == Decimal(90)
+
+
+def _fact(id, filing, value, comparative, period="YTD", **more):
+    return {
+        "id": id,
+        "filing_id": filing,
+        "concept": "us-gaap:Revenues",
+        "label": "Revenue",
+        "normalized_label": "Revenue",
+        "value": value,
+        "comparative_value": comparative,
+        "period": period,
+        "period_end": "2025-09-30",
+        "comparative_period_end": "2024-09-30",
+        **more,
+    }
+
+
+def _filing(id, form, quarter, end="2025-09-30", **more):
+    return {
+        "id": id,
+        "form_type": form,
+        "filing_date": "2025-10-30",
+        "fiscal_period_end": end,
+        "fiscal_year": 2025,
+        "fiscal_quarter": quarter,
+        "is_shell": False,
+        **more,
+    }
+
+
+def test_year_to_date_lines_are_each_filings_own_year_to_date_and_comparative():
+    """A third quarter's nine months beside the nine months a year back as
+    it reprints them, by concept and by the key of LINES; the quarter
+    printed beside them, a cut, a balance, another period and a shell's
+    filing are not read."""
+    facts = frame(
+        "financial_facts_normalized",
+        [
+            _fact(1, 1, 300, 270),
+            # The quarter beside it is a third quarter's, not its year to date.
+            _fact(2, 1, 100, 90, period="Q", is_duplicate=True),
+            _fact(3, 1, 120, 110, axis="Product", member="iPhone"),
+            _fact(4, 1, 50, 45, statement="Balance Sheet", concept="us-gaap:Assets"),
+            # A comparative period's own fact, printed for another day.
+            _fact(5, 1, 270, 250, period_end="2024-09-30"),
+            _fact(6, 2, 999, 1),
+            _fact(7, 3, 400, 360, period_end="2025-12-31"),
+        ],
+    )
+    filings = frame(
+        "filings",
+        [
+            _filing(1, "10-Q", 3),
+            _filing(2, "10-Q", 3, is_shell=True),
+            _filing(3, "10-K", None, end="2025-12-31", filing_date="2026-02-01"),
+        ],
+    )
+    lines = published.year_to_date_lines(facts, filings)
+    assert lines.schema == published.YEAR_TO_DATE_LINES
+    assert lines.select(
+        "line",
+        "concept",
+        "filing_id",
+        "value",
+        "comparative_value",
+        "fiscal_quarter",
+        "period_months",
+    ).sort("filing_id", "line", nulls_last=True).rows() == [
+        ("revenue", "us-gaap:Revenues", 1, Decimal(300), Decimal(270), 3, 9),
+        (None, "us-gaap:Revenues", 1, Decimal(300), Decimal(270), 3, 9),
+        # A 10-K's year to date is its year, its fourth quarter's.
+        ("revenue", "us-gaap:Revenues", 3, Decimal(400), Decimal(360), 4, 12),
+        (None, "us-gaap:Revenues", 3, Decimal(400), Decimal(360), 4, 12),
+    ]
+
+
+def test_a_line_of_two_concepts_is_read_on_the_one_dedup_kept():
+    """Tesla's 10-Qs print total revenues beside a partial revenue from
+    contracts under one line: the line is the concept dedup kept, and a
+    line none of whose concepts it kept keeps them all."""
+    facts = frame(
+        "financial_facts_normalized",
+        [
+            _fact(1, 1, 18756, 10389),
+            _fact(
+                2,
+                1,
+                1895,
+                1100,
+                concept="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax",
+                is_duplicate=True,
+            ),
+            _fact(
+                3,
+                1,
+                40,
+                30,
+                concept="us-gaap:InterestExpense",
+                label="Interest",
+                normalized_label="Interest Expense",
+                is_duplicate=True,
+            ),
+        ],
+    )
+    lines = published.year_to_date_lines(
+        facts, frame("filings", [_filing(1, "10-Q", 3)])
+    )
+    assert sorted(
+        lines.filter(pl.col("line").is_null()).select("concept", "value").rows()
+    ) == [
+        ("us-gaap:InterestExpense", Decimal(40)),
+        ("us-gaap:Revenues", Decimal(18756)),
+    ]
+
+
+def test_a_line_printed_beside_a_rollup_of_its_concept_reads_the_print():
+    """Costco's overrides make operating cash flow the parent of its non-cash
+    lease expense, and the refresh adds a rollup of that one child beside
+    the line printed: the line is the print, in any row order."""
+    rows = [
+        _fact(
+            1,
+            1,
+            13335,
+            11339,
+            statement="Cash Flow Statement",
+            concept="us-gaap:NetCashProvidedByUsedInOperatingActivities",
+            normalized_label="Operating Cash Flow",
+        ),
+        _fact(
+            2,
+            1,
+            303,
+            315,
+            statement="Cash Flow Statement",
+            concept="us-gaap:NetCashProvidedByUsedInOperatingActivities",
+            normalized_label="Operating Cash Flow",
+            is_synthetic=True,
+            is_duplicate=True,
+        ),
+    ]
+    filings = frame("filings", [_filing(1, "10-Q", 3)])
+    for order in (rows, rows[::-1]):
+        lines = published.year_to_date_lines(
+            frame("financial_facts_normalized", order), filings
+        )
+        assert lines.select("line", "value").sort("line", nulls_last=True).rows() == [
+            ("operating_cash_flow", Decimal(13335)),
+            (None, Decimal(13335)),
+        ]

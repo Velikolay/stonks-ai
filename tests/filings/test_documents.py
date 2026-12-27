@@ -4,6 +4,7 @@ import json
 from datetime import date
 from typing import Any, cast
 
+from filings.core.releases import QuarterPrint
 from filings.documents import classify, edgar, ir, mdna
 from filings.documents.edgar import (
     FilingRef,
@@ -228,6 +229,37 @@ def test_a_reuploaded_report_is_dated_by_its_quarter_not_the_feed():
     )
     # No release after the quarter: the feed's date stands.
     assert published_date(date(2019, 1, 3), [], date(2018, 9, 30)) == date(2019, 1, 3)
+
+
+def test_an_ir_report_is_dated_by_the_release_that_prints_its_quarter():
+    """Tesla files its deliveries two days after a quarter's end and its
+    letter weeks later; only the letter's tables print the quarter's
+    revenue (:mod:`filings.core.releases`)."""
+    end = date(2024, 9, 30)
+    earnings = [date(2024, 10, 2), date(2024, 10, 23)]
+    prints = {
+        date(2024, 10, 2): [QuarterPrint(None, 3, "Q3 2024", False)],
+        date(2024, 10, 23): [QuarterPrint(None, 3, "Q3 2024", True)],
+    }
+    assert published_date(None, earnings, end, (2024, 3), prints) == date(2024, 10, 23)
+    # The quarter after it ended before the letter: no release of this one.
+    assert published_date(
+        None, earnings, end, (2024, 3), prints, next_end=date(2024, 10, 1)
+    ) == date(2024, 9, 30)
+
+
+def test_an_ir_report_dated_on_its_quarter_s_end_takes_its_own_report_s_day():
+    """Moody's feed dates its 2001 reports on their quarters' ends, before
+    any EDGAR release was stored: the quarter's 10-Q, which the release
+    preceded, dates them, and a later feed date stands."""
+    end = date(2001, 6, 30)
+    filed = date(2001, 8, 14)
+    assert published_date(end, [], end, (2001, 2), filed=filed) == filed
+    assert published_date(None, [], end, (2001, 2), filed=filed) == filed
+    assert published_date(end, [], end, (2001, 2)) == end
+    assert published_date(date(2001, 7, 18), [], end, (2001, 2), filed=filed) == (
+        date(2001, 7, 18)
+    )
 
 
 def test_slides_as_images_are_flagged():

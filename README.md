@@ -97,7 +97,8 @@ at once); they never touch `rag_db`.
 | `GET /splits/` | Stock splits, placed in the fiscal calendar |
 | `GET /prices/`, `GET /prices/latest` | Daily prices for a chart over any range, and the last close of several tickers (below) |
 | `GET /prices/periods`, `GET /prices/events` | Prices per fiscal quarter or year, and the dates a price chart marks (releases, filings, splits, dividends) |
-| `GET /ratios/catalog`, `GET /ratios/periods` | The ratios computed (margins, returns, leverage, liquidity, efficiency, cash flow, growth, payout) and their series per fiscal quarter, trailing twelve months or year, on both bases (below) |
+| `GET /ratios/catalog`, `GET /ratios/periods` | The ratios computed (margins, returns, leverage, liquidity, efficiency, cash flow, growth, payout, valuation) and their series per fiscal quarter, trailing twelve months or year, on both bases (below) |
+| `GET /ratios/`, `GET /ratios/latest` | The market ratios (P/E, EV/EBITDA, dividend yield and the rest) by day for a chart over any range, and the latest of several tickers (below) |
 | `GET /estimates/`, `GET /estimates/history` | The analysts' consensus as known on a day, per fiscal quarter and year, and how one period's consensus moved (below) |
 | `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues, price status (`/admin/prices/status`), estimates status (`/admin/estimates/status`) |
 
@@ -326,6 +327,33 @@ divides and every input row it read, with its source:
              "period_end": "2024-09-28", "value": 157.41,
              "original_value": 157.41, "currency": null}]}
 ```
+
+#### Get Market Ratios by Day
+```
+GET /ratios/?ticker=AAPL&ratios=pe,ev_ebitda&range=5y&stats=true
+```
+
+Each trading day's close over the figures known that day: the trailing
+twelve months as the filings published by then give them, from the day
+after each earnings release, on today's share count. `basis=restated`
+reads every period as the statement tables show it now, as most
+providers' charts do. `range`, `start`, `end`, `interval` and
+`max_points` sample as `/prices` does (the bucket's last bar), rows are
+arrays under `columns`, a null is a day with no base or a denominator at
+or below zero, and `bases` lists the days in the window on which a base
+changed (a period taking effect, a dividend going ex):
+
+```json
+{"ticker": "AAPL", "currency": "USD", "basis": "as_known", "interval": "1mo",
+ "columns": ["date", "pe", "ev_ebitda"],
+ "rows": [["2021-12-31", 31.6524, 24.7537], ["2022-01-31", 28.9851, 22.7051]],
+ "bases": [{"effective_date": "2026-11-12", "fiscal_year": 2026, "fiscal_quarter": 4, "approximate": false}],
+ "stats": {"pe": {"min": 20.4615, "max": 42.602, "mean": 31.6957, "median": 31.7886, "percentile": 90.0398}}}
+```
+
+`GET /ratios/latest?tickers=AAPL,MSFT` gives each ticker's market ratios
+on its last bar beside its trailing-twelve-month ratios at their latest
+quarter. Both send an `ETag`, and values keep six significant digits.
 
 `GET /admin/prices/status` lists every priced listing with its last bar,
 how far it is behind its exchange, and the error of a run that failed or was

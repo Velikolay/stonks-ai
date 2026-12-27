@@ -4,7 +4,9 @@ A first run downloads every listing's whole history; later runs add the
 days since and take the provider's corrections of the last ten. A run that
 finds nothing new writes nothing, so a schedule can run it as often as it
 likes (docs/market-data.md). The refresh's ``prices`` group then rebuilds
-the derived prices of the companies whose bars or actions changed.
+the derived prices of the companies whose bars or actions changed, and the
+``ratios`` group those of the companies whose ratios read something that
+moved (:func:`refresh_changed`).
 
     python -m filings.scripts.prices                       # every priced listing
     python -m filings.scripts.prices --tickers AAPL,NVDA   # or --companies 1,8
@@ -31,7 +33,7 @@ import asyncio
 import logging
 import os
 import sys
-from typing import List, Optional, Sequence
+from typing import Dict, List, Mapping, Optional, Protocol, Sequence
 
 from dotenv import load_dotenv
 
@@ -48,9 +50,17 @@ from filings.market.prices.ingest import (
 )
 from filings.market.prices.provider import PriceProvider
 from filings.market.prices.stages import PRICES
+from filings.ratios.stages import RATIOS
 from filings.refresh.pipeline import RefreshReport, refresh_companies
 
 logger = logging.getLogger(__name__)
+
+
+class RatioReads(Protocol):
+    """What :func:`refresh_changed` needs of the store
+    (:meth:`filings.db.prices.PriceOperationsAsync.ratio_reads`)."""
+
+    async def ratio_reads(self, company_ids: Sequence[int]) -> Dict[int, str]: ...
 
 
 class PricesError(Exception):
@@ -171,6 +181,13 @@ async def _ingest(
         logger.error("%s", problem)
     if not listings:
         raise PricesError("no priced listing matches")
+    # What the ratios read, before the run writes its bars and actions: a
+    # hash taken after it would already hold the actions it stored, so a
+    # provider's correction of a dividend's amount, which moves no derived
+    # price, would move nothing.
+    before = await database.prices.ratio_reads(
+        sorted({listing.company_id for listing in listings})
+    )
     if probe:
         outcomes, probes = await probe_listings(
             database.prices, source, listings, force=force, jobs=jobs
@@ -181,26 +198,69 @@ async def _ingest(
             database.prices, source, listings, full=full, force=force, jobs=jobs
         )
     print(summary(outcomes), flush=True)
-    report = await refresh_changed(outcomes, database_url, jobs)
+    report = await refresh_changed(
+        outcomes, database_url, jobs, database.prices, before=before
+    )
     bad = problems or any(o.status != OK for o in outcomes) or not report.ok
     return 1 if bad else 0
 
 
 async def refresh_changed(
-    outcomes: Sequence[Outcome], database_url: str, jobs: int = JOBS
+    outcomes: Sequence[Outcome],
+    database_url: str,
+    jobs: int = JOBS,
+    store: Optional[RatioReads] = None,
+    *,
+    before: Optional[Mapping[int, str]] = None,
 ) -> RefreshReport:
-    """Rebuild the derived prices of the companies whose prices changed."""
+    """Rebuild the derived prices of the companies whose prices changed,
+    then the ratios of those whose ratios read something that moved.
+
+    The ratios follow the prices (``Pipeline.follows``), but a day's new
+    bar moves nothing they read unless it closes a fiscal period or comes
+    with an action: the daily ratios read the bar in the query
+    (docs/ratios.md, section 8). So the prices group runs alone, and the
+    ratios run for a company whose :meth:`RatioReads.ratio_reads` hash it
+    moved. ``before`` is that hash as it stood before the run wrote its
+    bars and actions (else it is read now, which sees the raw actions
+    already stored). Without a ``store`` the ratios follow every company
+    refreshed.
+    """
     companies = sorted({o.listing.company_id for o in outcomes if o.changed})
     if not companies:
         return RefreshReport()
+    if before is None:
+        before = await store.ratio_reads(companies) if store is not None else {}
     report = await refresh_companies(
-        companies, database_url, stages=[PRICES.name], jobs=jobs
+        companies,
+        database_url,
+        stages=[PRICES.name],
+        jobs=jobs,
+        follow=store is None,
     )
+    failed = {f.company_id for f in report.failures}
     for failure in report.failures:
         logger.error("%s", failure)
     print(
-        f"{PRICES.name} refreshed for {len(companies) - len(report.failures)} "
+        f"{PRICES.name} refreshed for {len(companies) - len(failed)} "
         f"of {len(companies)} companies",
+        flush=True,
+    )
+    if store is None:
+        return report
+    after = await store.ratio_reads(companies)
+    moved = [c for c in companies if c not in failed and before.get(c) != after.get(c)]
+    if moved:
+        ratios = await refresh_companies(
+            moved, database_url, stages=[RATIOS.name], jobs=jobs
+        )
+        for failure in ratios.failures:
+            logger.error("%s", failure)
+        report.extend(ratios)
+    print(
+        f"{RATIOS.name} refreshed for "
+        f"{len(moved) - len({f.company_id for f in report.failures} & set(moved))} "
+        f"of {len(moved)} companies whose prices they read moved",
         flush=True,
     )
     return report

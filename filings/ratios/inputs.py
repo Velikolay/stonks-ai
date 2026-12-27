@@ -75,6 +75,14 @@ from typing import Mapping, Optional, Sequence
 
 import polars as pl
 
+from filings.core.releases import (
+    AMOUNT_UNITS,
+    QUARTER_LABEL,
+    RESULTS_ROWS,
+    QuarterPrint,
+    by_day,
+)
+
 from .catalog import INPUTS, Input
 
 QUARTERLY = "quarterly"
@@ -1263,7 +1271,7 @@ def splits_of(stock_splits: pl.DataFrame) -> list[Split]:
     ]
 
 
-def _count_factor(
+def count_factor(
     day: Optional[date], period_end: Optional[date], splits: Sequence[Split]
 ) -> Optional[tuple[Decimal, list[Split]]]:
     """How many of today's shares one share counted on ``day`` is: the
@@ -1447,7 +1455,7 @@ def on_todays_count(
             if amount is None:
                 moved[basis] = None
                 continue
-            found = _count_factor(day, f.period_end, splits)
+            found = count_factor(day, f.period_end, splits)
             if found is None:
                 moved[basis] = None
                 continue
@@ -1562,6 +1570,46 @@ def release_days(documents: pl.DataFrame) -> dict[date, str]:
     return found
 
 
+def release_prints(
+    cells: pl.DataFrame, documents: pl.DataFrame
+) -> dict[date, frozenset[QuarterPrint]]:
+    """The columns of a quarter the company's EDGAR 8-K and 6-K documents
+    print, by day (``prints_sql``'s rows, read from the frames): what tells
+    a quarter's results release from the other releases filed after its
+    end (:mod:`filings.core.releases`)."""
+    own = documents.filter(
+        (pl.col("source") == "edgar")
+        & (
+            pl.col("form_type").str.starts_with("8-K")
+            | pl.col("form_type").str.starts_with("6-K")
+        )
+    ).select(pl.col("id").alias("document_id"), "published_date")
+    if own.is_empty() or cells.is_empty():
+        return {}
+    rows = (
+        cells.filter(
+            (pl.col("column_kind") != "forecast")
+            & (
+                pl.col("period_months").is_in([3, 4])
+                | pl.col("fiscal_label").str.contains(QUARTER_LABEL)
+            )
+        )
+        .join(own, on="document_id")
+        .select(
+            "published_date",
+            "period_end",
+            "period_months",
+            "fiscal_label",
+            (
+                pl.col("unit").is_in(list(AMOUNT_UNITS))
+                & pl.col("row_label").str.contains(f"(?i){RESULTS_ROWS}")
+            ).alias("results"),
+        )
+        .unique()
+    )
+    return by_day(list(rows.iter_rows()))
+
+
 def own_filing_days(filings: pl.DataFrame) -> dict[tuple[int, int], date]:
     """The day each fiscal quarter's own periodic report was first filed:
     its 10-Q, or the year's 10-K or 20-F for the fourth quarter."""
@@ -1591,19 +1639,19 @@ def published_on(
     A release is dated by the calendar's end of the quarter, which before
     the first filing is an estimate: in a 53-week year it can fall a week
     before the figure's own period end (Costco's fiscal 2006, which ended
-    September 3, and a document of August 30). A document dated on or
-    before the figure's period end reports none of it, and is passed over.
+    September 3, and a document of August 30). A day on or before the
+    figure's period end reports none of it, and is passed over, the
+    figure's own print day too: an IR document that no release or filing
+    dates keeps its feed's date, the quarter's end (Moody's 2000 and
+    2001), and such a period has no publication day.
     """
     _, year, quarter = period
     key = (year, 4 if quarter == YEAR else quarter)
-    release = releases.get(key)
-    if (
-        release is not None
-        and figure.period_end is not None
-        and release <= figure.period_end
-    ):
-        release = None
-    return release or filed.get(key) or figure.printed_on
+    end = figure.period_end
+    for day in (releases.get(key), filed.get(key), figure.printed_on):
+        if day is not None and (end is None or day > end):
+            return day
+    return None
 
 
 def frame(

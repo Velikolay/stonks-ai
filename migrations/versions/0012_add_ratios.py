@@ -11,7 +11,9 @@ trailing twelve months, fiscal year), on the basis the statement tables
 show and as first printed, with the filing or document it comes from and
 the day the period's results were published; and ``period_ratios``, each
 ratio of the catalog (filings/ratios/catalog.py) per company and period, on
-both bases, with the two figures it divides (docs/ratios.md).
+both bases, with the two figures it divides; and ``valuation_bases``, what
+each priced listing's bars are divided by from each day a base changes, the
+figures known that day and every period as restated (docs/ratios.md).
 
 Revision ID: 0012
 Revises: 0011
@@ -110,7 +112,8 @@ def upgrade() -> None:
         sa.Column("original_value", sa.Numeric(), nullable=True),
         # ISO code of an amount, null for a count.
         sa.Column("currency", sa.String(length=3), nullable=True),
-        # 'statement', 'kpi', or 'calculated' (a sum of rows, a TTM).
+        # 'statement', 'kpi', 'calculated' (a sum of rows, a TTM), or
+        # 'price' (a listing's close or dividends: the market inputs).
         sa.Column("source", sa.String(), nullable=False),
         sa.Column("alternative", sa.Integer(), nullable=True),
         # Where original_value comes from: each basis takes the first
@@ -144,7 +147,7 @@ def upgrade() -> None:
             "fiscal_quarter BETWEEN 0 AND 4", name="ck_ratio_inputs_fiscal_quarter"
         ),
         sa.CheckConstraint(
-            "source IN ('statement', 'kpi', 'calculated')",
+            "source IN ('statement', 'kpi', 'calculated', 'price')",
             name="ck_ratio_inputs_source",
         ),
         schema="derived",
@@ -187,12 +190,68 @@ def upgrade() -> None:
         schema="derived",
     )
 
+    op.create_table(
+        "valuation_bases",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        # 'as_known': the figures known on the day; 'restated': every
+        # period as the statement tables show it, restatements read back.
+        sa.Column("basis", sa.String(), nullable=False),
+        # A base applies to the listing's bars on or after this day.
+        sa.Column("effective_date", sa.Date(), nullable=False),
+        # The latest fiscal period known that day.
+        sa.Column("fiscal_year", sa.Integer(), nullable=False),
+        sa.Column("fiscal_quarter", sa.Integer(), nullable=False),
+        sa.Column("currency", sa.String(length=3), nullable=True),
+        # What a close of a day the row is in effect is multiplied by to be
+        # on today's share count: the splits stock_splits applies, on the
+        # price provider's ex-dates.
+        sa.Column("split_factor", sa.Numeric(), nullable=False, server_default="1"),
+        # On today's share count: shares outstanding, the trailing twelve
+        # months' diluted EPS, the dividends per share that went ex in the
+        # trailing year.
+        sa.Column("shares", sa.Numeric(), nullable=True),
+        sa.Column("eps_ttm", sa.Numeric(), nullable=True),
+        sa.Column("dividends_ttm", sa.Numeric(), nullable=True),
+        # Trailing twelve months' flows, and balances at the period's end.
+        sa.Column("revenue_ttm", sa.Numeric(), nullable=True),
+        sa.Column("net_income_ttm", sa.Numeric(), nullable=True),
+        sa.Column("ebit_ttm", sa.Numeric(), nullable=True),
+        sa.Column("ebitda_ttm", sa.Numeric(), nullable=True),
+        sa.Column("fcf_ttm", sa.Numeric(), nullable=True),
+        sa.Column("ocf_ttm", sa.Numeric(), nullable=True),
+        sa.Column("repurchases_ttm", sa.Numeric(), nullable=True),
+        sa.Column("equity", sa.Numeric(), nullable=True),
+        sa.Column("tangible_equity", sa.Numeric(), nullable=True),
+        sa.Column("total_debt", sa.Numeric(), nullable=True),
+        sa.Column("cash_and_investments", sa.Numeric(), nullable=True),
+        sa.Column("noncontrolling_interest", sa.Numeric(), nullable=True),
+        # A base read from a stand-in: shares outstanding from the weighted
+        # average count.
+        sa.Column("approximate", sa.Boolean(), nullable=False, server_default="false"),
+        sa.PrimaryKeyConstraint("ticker_id", "basis", "effective_date"),
+        sa.CheckConstraint(
+            "basis IN ('as_known', 'restated')", name="ck_valuation_bases_basis"
+        ),
+        schema="derived",
+    )
+    op.create_index(
+        "ix_valuation_bases_company",
+        "valuation_bases",
+        ["company_id"],
+        schema="derived",
+    )
+
     # Rows come from migrations/data/{global,companies/*}/ratio-input-sources.csv,
     # loaded by ``make db-init`` / ``make overrides-load``
     # (filings.scripts.seed_overrides), which validates them.
 
 
 def downgrade() -> None:
+    op.drop_index(
+        "ix_valuation_bases_company", table_name="valuation_bases", schema="derived"
+    )
+    op.drop_table("valuation_bases", schema="derived")
     op.drop_table("period_ratios", schema="derived")
     op.drop_table("ratio_inputs", schema="derived")
     op.drop_index(

@@ -563,3 +563,37 @@ async def test_one_run_at_a_time_holds_the_prices_lock(db):
             assert not second
     async with db.prices.run_lock() as again:
         assert again
+
+
+async def test_ratio_reads_move_with_what_the_ratios_read_and_not_with_a_bar(
+    db, ticker, test_engine
+):
+    """The prices ingest refreshes a company's ratios only where this hash
+    moved: a new bar inside an open period reads into no ratio, a dividend
+    and a closed period's price do."""
+    await _store(db, ticker)
+    company = (await db.prices.listings(["AAPL"]))["AAPL"].company_id
+    before = await db.prices.ratio_reads([company, 999])
+    assert set(before) == {company}
+
+    await _store(db, ticker, bars=BARS + [SEPTEMBER])
+    assert await db.prices.ratio_reads([company]) == before
+
+    await _store(db, ticker, bars=BARS + [SEPTEMBER], actions=[DIVIDEND_2020])
+    with_dividend = await db.prices.ratio_reads([company])
+    assert with_dividend != before
+
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO derived.period_prices (company_id, ticker_id, "
+                "fiscal_year, fiscal_quarter, period_start, period_end, "
+                "close_date, close, average_close, high, low, volume, "
+                "trading_days, split_factor, total_factor) VALUES (:c, :t, 2020, "
+                "4, '2020-06-28', '2020-09-26', '2020-09-25', 112.28, 110, 120, "
+                "100, 1000, 63, 1, 1)"
+            ),
+            {"c": company, "t": ticker},
+        )
+    assert await db.prices.ratio_reads([company]) != with_dividend
+    assert await db.prices.ratio_reads([]) == {}

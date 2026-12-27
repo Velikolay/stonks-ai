@@ -575,6 +575,88 @@ WHERE eps IS NOT NULL
   AND abs(eps - net_income / diluted_shares) > 0.05 * abs(net_income / diluted_shares)
 ORDER BY company_id, fiscal_year, fiscal_quarter, granularity, basis;
 
+\echo '--- Periods with no day they were published ---'
+-- An input with no published_on: its quarter has no stored earnings release
+-- (filings/core/releases.py) and no 10-Q, 10-K or 20-F of its own, and the
+-- document its figure was printed in is dated on or before the period's end,
+-- which dates nothing. An IR report the feed dates on its quarter's end, from
+-- before the company's first XBRL filing (Amazon's 1997-1999 letters, Moody's
+-- 2000-2002 reports, Netflix's second quarter of 2003). A daily ratio does not
+-- take such a figure; a recent period here is a release or filing not stored.
+-- The market inputs (a close, its market capitalisation, the dividends) are
+-- left out: a listing trades in periods no stored release reports on, and a
+-- close is public the day it trades.
+SELECT company_id,
+       granularity,
+       min(fiscal_year) AS from_year,
+       max(fiscal_year) AS to_year,
+       count(*) AS inputs,
+       count(DISTINCT (fiscal_year, fiscal_quarter)) AS periods
+FROM derived.ratio_inputs
+WHERE published_on IS NULL
+  AND input NOT IN ('price', 'market_cap', 'dividends_per_share')
+GROUP BY company_id, granularity
+ORDER BY company_id, granularity;
+
+\echo '--- Quarters dated by a release that prints none of their results ---'
+-- A quarter whose published_on is an 8-K or 6-K day on which no document's
+-- tables print the quarter on a revenue, income or per-share row: the release
+-- rule's fallback (decision 10), the first day that prints nothing of the
+-- quarter, else the first 8-K or 6-K. Right where the release prints its
+-- figures in prose or slide images (Tesla's letters of 2021 to April 2023)
+-- or in tables the parser does not date; early where the day is a deliveries,
+-- sales or preliminary release and the results came later unparsed. Compare
+-- the day with the quarter's first KPI print (first_kpi_print).
+WITH quarters AS (
+    -- A quarter's inputs can carry two period ends a few days apart (a KPI
+    -- placed by the calendar's estimate beside the filings' own date).
+    SELECT company_id, fiscal_year, fiscal_quarter, published_on,
+           min(period_end) AS period_end
+    FROM derived.ratio_inputs
+    WHERE granularity = 'quarterly' AND published_on IS NOT NULL
+      AND period_end IS NOT NULL
+      AND published_on <= period_end + 100
+      AND input NOT IN ('price', 'market_cap', 'dividends_per_share')
+    GROUP BY company_id, fiscal_year, fiscal_quarter, published_on
+),
+released AS (
+    SELECT q.*
+    FROM quarters q
+    WHERE EXISTS (
+        SELECT 1 FROM docs.source_documents d
+        WHERE d.company_id = q.company_id AND d.source = 'edgar'
+          AND (d.form_type LIKE '8-K%' OR d.form_type LIKE '6-K%')
+          AND d.published_date = q.published_on
+    )
+)
+SELECT r.company_id,
+       r.fiscal_year,
+       r.fiscal_quarter,
+       r.period_end,
+       r.published_on,
+       (SELECT min(k.printed_on)
+        FROM derived.ratio_inputs k
+        WHERE k.company_id = r.company_id AND k.granularity = 'quarterly'
+          AND k.fiscal_year = r.fiscal_year AND k.fiscal_quarter = r.fiscal_quarter
+          AND k.source IN ('kpi', 'members')) AS first_kpi_print
+FROM released r
+WHERE NOT EXISTS (
+    SELECT 1
+    FROM docs.source_documents d
+    JOIN docs.document_cells c ON c.document_id = d.id
+    WHERE d.company_id = r.company_id AND c.company_id = r.company_id
+      AND d.source = 'edgar'
+      AND (d.form_type LIKE '8-K%' OR d.form_type LIKE '6-K%')
+      AND d.published_date = r.published_on
+      AND c.column_kind <> 'forecast'
+      AND c.unit IN ('currency', 'per_share', 'unknown')
+      AND c.row_label ~* '(revenue|net sales|sales|net income|net earnings|net loss|per share|operating income)'
+      AND ((c.period_end BETWEEN r.period_end - 7 AND r.period_end + 7
+            AND (c.period_months = 3 OR (r.fiscal_quarter = 4 AND c.period_months = 4)))
+           OR c.fiscal_label = 'Q' || r.fiscal_quarter || ' ' || r.fiscal_year)
+)
+ORDER BY r.company_id, r.fiscal_year, r.fiscal_quarter;
+
 \echo '--- Quarters the KPI tables hold that the ratio inputs lack ---'
 -- A company's revenue quarters in derived.quarterly_kpis with no revenue row
 -- in derived.ratio_inputs: the ratios group did not run after the KPIs
@@ -620,8 +702,15 @@ ORDER BY i.company_id;
 -- above ten times the assets. A small denominator gives large values that
 -- are right (Tesla's 2012 capital expenditures at 218% of revenue,
 -- Palantir's 2024 ROIC on almost no invested capital), so returns, growth
--- and coverage are left out. Read the row's numerator and denominator,
--- then the inputs of that period.
+-- and coverage are left out. Of the market ratios: a market capitalisation or
+-- enterprise value above 20 trillion or below 10 million, a price to sales or
+-- EV to sales above 1,000, a dividend yield above 50% or a buyback yield
+-- above 100% (a price per depositary receipt over ordinary shares, a count
+-- or dividend at another scale). Earnings multiples are left out: near zero
+-- earnings they are large and right. A dividend yield above 10% is mostly a
+-- special dividend or a return of capital the provider lists as one
+-- (Microsoft's $3 of November 2004, ASML's 2007 and 2012 repayments). Read
+-- the row's numerator and denominator, then the inputs of that period.
 SELECT company_id,
        ratio,
        granularity,
@@ -643,10 +732,62 @@ WHERE b.x IS NOT NULL
         AND (b.x < 0 OR b.x > 1000))
     OR (ratio = 'cash_conversion_cycle' AND abs(b.x) > 1000)
     OR (ratio = 'asset_turnover' AND b.x > 20)
-    OR (ratio = 'liabilities_to_assets' AND (b.x < 0 OR b.x > 1000)))
+    OR (ratio = 'liabilities_to_assets' AND (b.x < 0 OR b.x > 1000))
+    OR (ratio IN ('market_cap', 'enterprise_value')
+        AND (b.x > 20e12 OR b.x < 10e6))
+    OR (ratio IN ('ps', 'ev_sales') AND b.x > 1000)
+    OR (ratio = 'dividend_yield' AND b.x > 50)
+    OR (ratio = 'buyback_yield' AND b.x > 100))
 GROUP BY company_id, ratio, granularity, fiscal_year, fiscal_quarter, value,
          original_value, numerator, denominator
 ORDER BY company_id, ratio, granularity, fiscal_year, fiscal_quarter;
+
+\echo '--- Daily bases far from their four quarters as first printed ---'
+-- Each period's first as-known base (derived.valuation_bases: the year less
+-- the year to date before plus this one, as the latest filing prints them)
+-- against the sum of its four quarters as first printed (ratio_inputs TTM),
+-- where revenue or net income differ by 5% and a million, or diluted EPS by
+-- 5% and two cents. Expected where a filing restated the year before on the
+-- basis of the year's annual report, and the quarters mix two (Apple's
+-- fiscal 2010 10-Qs after its 10-K/A for the revenue standard, Uber's 2021
+-- 10-Qs, whose 2020 10-K already stood on the new basis), and where the
+-- quarters reprint a business discontinued later (S&P Global's 2012). A
+-- base far off elsewhere is a year to date read from the wrong line or a
+-- comparative on another basis the rule did not catch (valuation.py).
+WITH first AS (
+    SELECT DISTINCT ON (company_id, fiscal_year, fiscal_quarter)
+           company_id, fiscal_year, fiscal_quarter, effective_date,
+           revenue_ttm, net_income_ttm, eps_ttm
+    FROM derived.valuation_bases
+    WHERE basis = 'as_known' AND fiscal_quarter <> 4
+      AND (revenue_ttm IS NOT NULL OR net_income_ttm IS NOT NULL)
+    ORDER BY company_id, fiscal_year, fiscal_quarter, effective_date
+),
+quarters AS (
+    SELECT company_id, fiscal_year, fiscal_quarter,
+           max(original_value) FILTER (WHERE input = 'revenue') AS revenue,
+           max(original_value) FILTER (WHERE input = 'net_income') AS net_income,
+           max(original_value) FILTER (WHERE input = 'eps_diluted') AS eps
+    FROM derived.ratio_inputs
+    WHERE granularity = 'ttm'
+    GROUP BY company_id, fiscal_year, fiscal_quarter
+)
+SELECT f.company_id,
+       f.fiscal_year,
+       f.fiscal_quarter,
+       f.effective_date,
+       round(f.revenue_ttm / 1e6) AS base_revenue_m,
+       round(q.revenue / 1e6) AS quarters_revenue_m,
+       round(f.net_income_ttm / 1e6) AS base_net_income_m,
+       round(q.net_income / 1e6) AS quarters_net_income_m,
+       round(f.eps_ttm, 2) AS base_eps,
+       round(q.eps, 2) AS quarters_eps
+FROM first f
+JOIN quarters q USING (company_id, fiscal_year, fiscal_quarter)
+WHERE abs(f.revenue_ttm - q.revenue) > greatest(0.05 * abs(q.revenue), 1e6)
+   OR abs(f.net_income_ttm - q.net_income) > greatest(0.05 * abs(q.net_income), 1e6)
+   OR abs(f.eps_ttm - q.eps) > greatest(0.05 * abs(q.eps), 0.02)
+ORDER BY f.company_id, f.fiscal_year, f.fiscal_quarter;
 
 \echo '--- Period ratios that differ from the KPI of the same key ---'
 -- The ratio as first printed against the company's own figure for it

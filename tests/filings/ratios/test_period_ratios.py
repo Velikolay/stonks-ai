@@ -19,6 +19,7 @@ from filings.ratios import formulas
 from filings.ratios.catalog import (
     EXPRESSIONS,
     INPUTS,
+    MARKET_INPUTS,
     RATIO_LIST,
     RATIOS,
     ratio_inputs_of,
@@ -401,7 +402,11 @@ def test_the_stage_writes_its_schema_and_the_record_runs_it_after_the_inputs():
     out = run_period_ratios(data)
     assert out.schema == PERIOD_RATIOS.schema
     assert out["ratio"].to_list() == ["gross_margin"]
-    assert [s.name for s in RATIOS_PIPELINE.stages] == ["ratio_inputs", "period_ratios"]
+    assert [s.name for s in RATIOS_PIPELINE.stages] == [
+        "ratio_inputs",
+        "period_ratios",
+        "valuation_bases",
+    ]
     assert RATIOS_PIPELINE.stages[1].reads == ("ratio_inputs",)
     empty = run_period_ratios(
         CompanyData(COMPANY, {"ratio_inputs": RATIO_INPUTS.empty()})
@@ -418,7 +423,8 @@ def test_every_ratio_reads_inputs_the_catalog_and_the_global_config_know():
         assert ratio.granularities and set(ratio.granularities) <= set(GRANULARITIES)
         for key in ratio_inputs_of(ratio):
             assert key in INPUTS, (ratio.key, key)
-            assert key in configured, (ratio.key, key)
+            # A market input is read from the prices, for every company.
+            assert key in configured or key in MARKET_INPUTS, (ratio.key, key)
         if isinstance(ratio.expression, Combination):
             for part, _ in ratio.expression.parts:
                 assert set(ratio.granularities) <= set(RATIOS[part].granularities)

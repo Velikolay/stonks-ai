@@ -189,4 +189,5 @@ PRICES = Pipeline(
         ),
     ),
     config=(),
+    publishes=("price_adjustments", "period_prices"),
 )

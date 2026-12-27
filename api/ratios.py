@@ -1,30 +1,43 @@
-"""Ratio endpoints: the catalog and the period ratios (docs/ratios.md,
-section 9).
+"""Ratio endpoints: the catalog, the period ratios and the daily market
+ratios (docs/ratios.md, section 9).
 
 ``GET /ratios/catalog`` lists every ratio the refresh computes, so the UI
 holds no list of its own. ``GET /ratios/periods`` returns one series per
-ratio on the fiscal keys ``/kpis`` and ``/financials`` use; with
-``components=true`` each value carries the two figures it divides and every
-input row it was computed from, with that row's source, so a reader can
-follow any ratio to the documents. The daily market ratios come with phase
-5.
+ratio on the fiscal keys ``/kpis`` and ``/financials`` use, a market ratio
+at each period's close; with ``components=true`` each value carries the two
+figures it divides and every input row it was computed from, with that
+row's source, so a reader can follow any ratio to the documents.
+
+``GET /ratios/`` returns a listing's market ratios by day, sampled as
+``/prices`` samples its bars, each day's close over the base in effect
+that day (``derived.valuation_bases``): as known that day by default, or
+with every period as the statement tables show it now. ``GET
+/ratios/latest`` gives several tickers' market ratios on their last bar
+and their trailing twelve months' period ratios, for a header or a
+watchlist.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
+import math
 from datetime import date
 from decimal import Decimal
-from typing import Any, Dict, List, Literal, Optional
+from typing import Any, Dict, List, Literal, Optional, Sequence, Union
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request, Response
 from pydantic import BaseModel
 
 from api.sources import source_link
 from filings.db import AsyncFilingsDatabase
+from filings.db.prices import PricedListing
+from filings.market.prices import sampling
 from filings.ratios.catalog import (
     EXPRESSIONS,
     INPUTS,
+    MARKET_RATIOS,
     RATIO_LIST,
     RATIOS,
     Ratio,
@@ -43,7 +56,23 @@ _YEARS_BACK = 5
 
 #: The kind of layer an input's source is, as ``source_link`` reads it: a
 #: statement line links to its filing, a calculated figure names its parts.
+#: A price has no document, and no link.
 _LINK_KIND = {"statement": "xbrl", "calculated": "calculated"}
+
+#: How long a client may reuse a daily response without asking again, as
+#: ``/prices``.
+MAX_AGE = 60
+#: Market ratios one ``GET /ratios/`` request may ask for.
+MAX_RATIOS = 10
+#: Tickers one ``/ratios/latest`` request may ask for, as ``/prices/latest``.
+MAX_TICKERS = 100
+#: Significant digits a ratio keeps: a close's own precision is about seven,
+#: and a base's figures are filed to four to six.
+SIGNIFICANT = 6
+
+Range = Literal["1w", "1m", "3m", "6m", "ytd", "1y", "5y", "all"]
+Interval = Literal["auto", "1d", "1w", "1mo", "3mo", "1y"]
+Basis = Literal["as_known", "restated"]
 
 
 def set_filings_db(db: AsyncFilingsDatabase) -> None:
@@ -55,8 +84,9 @@ class RatioDefinition(BaseModel):
     key: str
     label: str
     category: str
-    #: ``period``: per fiscal period from fundamentals; ``market`` ratios
-    #: (a price over a base) come with phase 5.
+    #: ``period``: per fiscal period from fundamentals; ``market``: a price
+    #: over a base, by day from ``/ratios/`` and at each period's close from
+    #: ``/ratios/periods``.
     family: str
     #: percent (45.3 is 45.3%), multiple, days, currency (an amount in the
     #: company's reporting currency), or per_share (an amount per share in
@@ -296,3 +326,354 @@ async def get_period_ratios(
             ]
         series[row["ratio"]].values.append(point)
     return [s for s in series.values() if s.values]
+
+
+class RatioBase(BaseModel):
+    """A day inside the window on which a new base took effect."""
+
+    effective_date: str
+    #: The fiscal quarter whose figures it reads (4 after a 10-K).
+    fiscal_year: int
+    fiscal_quarter: int
+    #: It reads shares outstanding from the weighted average count.
+    approximate: bool
+
+
+class RatioStats(BaseModel):
+    min: Optional[float]
+    max: Optional[float]
+    mean: Optional[float]
+    median: Optional[float]
+    #: The share of the window's days, in percent, on which the ratio was
+    #: no higher than its last value.
+    percentile: Optional[float]
+
+
+class DailyRatios(BaseModel):
+    ticker: str
+    requested: str
+    company_id: int
+    #: The listing's, which the bases are in: a base in another currency is
+    #: not stored.
+    currency: Optional[str]
+    basis: str
+    #: The preset, or none where ``start`` or ``end`` replaced it.
+    range: Optional[str]
+    start: str
+    end: str
+    interval: str
+    columns: List[str]
+    #: One row per bar, in ``columns`` order, dated by its last trading day,
+    #: as ``/prices`` dates a bar. A null is a day with no base yet, or one
+    #: whose denominator is not positive.
+    rows: List[List[Union[str, float, None]]]
+    bases: List[RatioBase]
+    stats: Optional[Dict[str, RatioStats]] = None
+
+
+class LatestPeriodRatio(BaseModel):
+    fiscal_year: int
+    fiscal_quarter: int
+    period_end: Optional[str]
+    value: float
+    currency: Optional[str] = None
+    approximate: bool = False
+
+
+class LatestRatios(BaseModel):
+    ticker: str
+    requested: str
+    company_id: int
+    currency: Optional[str]
+    basis: str
+    #: The last bar's day, whose close the market ratios divide.
+    date: str
+    #: The base's fiscal quarter, none where no base is in effect.
+    fiscal_year: Optional[int]
+    fiscal_quarter: Optional[int]
+    approximate: bool
+    #: Each market ratio on the last bar; null where the base gives none.
+    market: Dict[str, Optional[float]]
+    #: Each trailing-twelve-month period ratio at its latest quarter.
+    ttm: Dict[str, LatestPeriodRatio]
+
+
+def _database() -> AsyncFilingsDatabase:
+    if not filings_db:
+        raise HTTPException(status_code=500, detail="Database not available")
+    return filings_db
+
+
+def significant(value: float) -> float:
+    """``value`` to :data:`SIGNIFICANT` digits: a market cap to the
+    million, a yield to the millionth of a point."""
+    if value == 0 or not math.isfinite(value):
+        return value
+    digits = math.floor(math.log10(abs(value))) + 1
+    return float(round(value, SIGNIFICANT - digits))
+
+
+def rounded(value: Optional[float]) -> Optional[float]:
+    return None if value is None else significant(value)
+
+
+def _etag(*parts: object) -> str:
+    return '"' + hashlib.sha1("|".join(map(str, parts)).encode()).hexdigest() + '"'
+
+
+def _not_modified(request: Request, etag: str) -> bool:
+    header = request.headers.get("if-none-match")
+    if not header:
+        return False
+    tags = [tag.strip() for tag in header.split(",")]
+    return "*" in tags or any(tag.removeprefix("W/") == etag for tag in tags)
+
+
+def _cached(response: Response, etag: str) -> None:
+    response.headers["ETag"] = etag
+    response.headers["Cache-Control"] = f"max-age={MAX_AGE}"
+
+
+def _not_modified_response(etag: str) -> Response:
+    response = Response(status_code=304)
+    _cached(response, etag)
+    return response
+
+
+def _keys(text: Optional[str]) -> list[str]:
+    return list(dict.fromkeys(k.strip() for k in (text or "").split(",") if k.strip()))
+
+
+def _market(keys: Sequence[str]) -> list[Ratio]:
+    """The market ratios named, in catalog order; a key that is no ratio,
+    or no market ratio, is refused."""
+    unknown = [k for k in keys if k not in RATIOS]
+    if unknown:
+        raise HTTPException(
+            status_code=422, detail=f"Unknown ratio(s): {', '.join(unknown)}"
+        )
+    period = [k for k in keys if RATIOS[k].daily is None]
+    if period:
+        raise HTTPException(
+            status_code=422,
+            detail="Not a market ratio, served by /ratios/periods: "
+            + ", ".join(period),
+        )
+    return [r for r in MARKET_RATIOS if r.key in set(keys)]
+
+
+async def _listings(names: Sequence[str]) -> dict[str, PricedListing]:
+    return await _database().prices.listings(names)
+
+
+def _digest(rows: Sequence[Dict[str, Any]]) -> str:
+    """A digest of a listing's bases, which a refresh moves without
+    touching its bars."""
+    body = "\n".join("|".join(str(v) for v in row.values()) for row in rows)
+    return hashlib.sha1(body.encode()).hexdigest()
+
+
+@router.get("/", response_model=DailyRatios)
+async def get_daily_ratios(
+    request: Request,
+    response: Response,
+    ticker: str = Query(..., description="Ticker symbol, e.g. AAPL"),
+    ratios: str = Query(
+        ..., description=f"Comma-separated market ratio keys, up to {MAX_RATIOS}"
+    ),
+    period: Range = Query("1y", alias="range", description="A preset window"),
+    start: Optional[date] = Query(None, description="First day; replaces range"),
+    end: Optional[date] = Query(None, description="Last day; replaces range"),
+    interval: Interval = Query("auto", description="Bar length"),
+    max_points: int = Query(sampling.MAX_POINTS, ge=50, le=5000),
+    basis: Basis = Query(
+        "as_known",
+        description="as_known: the figures known each day; restated: every "
+        "period as the statement tables show it now",
+    ),
+    stats: bool = Query(
+        False, description="Each ratio's range, mean, median and last percentile"
+    ),
+) -> Union[DailyRatios, Response]:
+    """A listing's market ratios by day over a window, sampled for a chart."""
+    keys = _keys(ratios)
+    if not keys:
+        raise HTTPException(status_code=422, detail="ratios names no ratio")
+    if len(keys) > MAX_RATIOS:
+        raise HTTPException(
+            status_code=422, detail=f"at most {MAX_RATIOS} ratios at once"
+        )
+    asked = _market(keys)
+    requested = ticker.strip().upper()
+    listing = (await _listings([requested])).get(requested)
+    if listing is None:
+        raise HTTPException(status_code=404, detail=f"No prices for {ticker}")
+    try:
+        first, last = sampling.window(
+            period, listing.first_bar_date, listing.last_bar_date, start, end
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    chosen = (
+        sampling.interval_for(first, last, max_points)
+        if interval == sampling.AUTO
+        else interval
+    )
+    database = _database().ratios
+    bases = await database.bases(listing.ticker_id, basis)
+    etag = _etag(
+        listing.version,
+        _digest(bases),
+        requested,
+        ",".join(r.key for r in asked),
+        first,
+        last,
+        chosen,
+        basis,
+        stats,
+    )
+    if _not_modified(request, etag):
+        return _not_modified_response(etag)
+
+    expressions = [(r.key, r.daily or "") for r in asked]
+    rows = await database.daily(
+        listing.ticker_id, basis, first, last, sampling.UNIT_OF[chosen], expressions
+    )
+    figures = (
+        await database.daily_stats(listing.ticker_id, basis, first, last, expressions)
+        if stats
+        else None
+    )
+    _cached(response, etag)
+    return DailyRatios(
+        ticker=listing.ticker,
+        requested=requested,
+        company_id=listing.company_id,
+        currency=listing.currency,
+        basis=basis,
+        range=None if start is not None or end is not None else period,
+        start=first.isoformat(),
+        end=last.isoformat(),
+        interval=chosen,
+        columns=["date", *(r.key for r in asked)],
+        rows=[[row[0].isoformat(), *(rounded(v) for v in row[1:])] for row in rows],
+        bases=[
+            RatioBase(
+                effective_date=b["effective_date"].isoformat(),
+                fiscal_year=b["fiscal_year"],
+                fiscal_quarter=b["fiscal_quarter"],
+                approximate=bool(b["approximate"]),
+            )
+            for b in bases
+            if first <= b["effective_date"] <= last
+        ],
+        stats=(
+            None
+            if figures is None
+            else {
+                key: RatioStats(**{name: rounded(v) for name, v in values.items()})
+                for key, values in figures.items()
+            }
+        ),
+    )
+
+
+@router.get("/latest", response_model=List[LatestRatios])
+async def get_latest_ratios(
+    request: Request,
+    response: Response,
+    tickers: str = Query(..., description="Comma-separated tickers, e.g. AAPL,MSFT"),
+    ratios: Optional[str] = Query(
+        None,
+        description="Comma-separated keys of market ratios and of ratios "
+        "computed for the trailing twelve months; every one by default",
+    ),
+    basis: Basis = Query("as_known", description="The market ratios' basis"),
+) -> Union[List[LatestRatios], Response]:
+    """Each ticker's market ratios on its last bar, and its period ratios
+    over the trailing twelve months at their latest quarter. A ticker with
+    no prices is left out."""
+    names = _keys(tickers.upper())
+    if not names:
+        raise HTTPException(status_code=422, detail="tickers names no ticker")
+    if len(names) > MAX_TICKERS:
+        raise HTTPException(
+            status_code=422, detail=f"at most {MAX_TICKERS} tickers at once"
+        )
+    keys = _keys(ratios)
+    unknown = [k for k in keys if k not in RATIOS]
+    if unknown:
+        raise HTTPException(
+            status_code=422, detail=f"Unknown ratio(s): {', '.join(unknown)}"
+        )
+    wrong = [
+        k
+        for k in keys
+        if RATIOS[k].daily is None and "ttm" not in RATIOS[k].granularities
+    ]
+    if wrong:
+        raise HTTPException(
+            status_code=422,
+            detail="Neither a market ratio nor computed ttm: " + ", ".join(wrong),
+        )
+    wanted = set(keys)
+    market = [r for r in MARKET_RATIOS if not wanted or r.key in wanted]
+    ttm = [
+        r
+        for r in RATIO_LIST
+        if r.daily is None
+        and "ttm" in r.granularities
+        and (not wanted or r.key in wanted)
+    ]
+    listings = await _listings(names)
+    database = _database().ratios
+    last = await database.latest(
+        [listing.ticker_id for listing in listings.values()],
+        basis,
+        [(r.key, r.daily or "") for r in market],
+    )
+    period = await database.latest_period_ratios(
+        sorted({listing.company_id for listing in listings.values()}),
+        "ttm",
+        [r.key for r in ttm],
+    )
+    by_company: Dict[int, Dict[str, LatestPeriodRatio]] = {}
+    for row in period:
+        by_company.setdefault(row["company_id"], {})[row["ratio"]] = LatestPeriodRatio(
+            fiscal_year=row["fiscal_year"],
+            fiscal_quarter=row["fiscal_quarter"],
+            period_end=_iso(row["period_end"]),
+            value=significant(float(row["value"])),
+            currency=row["currency"],
+            approximate=bool(row["approximate"]),
+        )
+    out = []
+    for name in names:
+        listing = listings.get(name)
+        bar = last.get(listing.ticker_id) if listing else None
+        if listing is None or bar is None:
+            continue
+        out.append(
+            LatestRatios(
+                ticker=listing.ticker,
+                requested=name,
+                company_id=listing.company_id,
+                currency=listing.currency,
+                basis=basis,
+                date=bar["trade_date"].isoformat(),
+                fiscal_year=bar["fiscal_year"],
+                fiscal_quarter=bar["fiscal_quarter"],
+                approximate=bool(bar["approximate"]),
+                market={r.key: rounded(bar.get(r.key)) for r in market},
+                ttm=by_company.get(listing.company_id, {}),
+            )
+        )
+    # Tagged by content: a refresh moves the period ratios, and a new bar
+    # the market ones.
+    etag = _etag(
+        json.dumps([item.model_dump(mode="json") for item in out], sort_keys=True)
+    )
+    if _not_modified(request, etag):
+        return _not_modified_response(etag)
+    _cached(response, etag)
+    return out

@@ -34,6 +34,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ..core.locks import PRICES_LOCK
+from ..core.releases import QuarterPrint, by_day, prints_sql
 from ..fiscal_periods import PERIODIC_FORMS, FiscalCalendar, calendar_from_db
 from ..models.prices import PROVIDER, PriceAction, PriceBar
 from ..pg_schemas import qualified
@@ -575,6 +576,37 @@ class PriceOperationsAsync:
         )
         return {r[0]: LatestClose(*r) for r in rows}
 
+    async def ratio_reads(self, company_ids: Sequence[int]) -> Dict[int, str]:
+        """A hash per company of what its ratios read of the prices: its
+        listings' symbols and currencies, actions, split factors and period
+        prices. ``make prices-ingest`` refreshes the ratios of a company
+        whose hash a run moved, and of no other: a new bar inside an open
+        fiscal period changes none of them (docs/ratios.md, section 8)."""
+        if not company_ids:
+            return {}
+        rows = await self._all(
+            "WITH listing AS (SELECT t.company_id, t.id, t.ticker, s.currency "
+            f"FROM {TICKERS} t LEFT JOIN {SERIES} s ON s.ticker_id = t.id "
+            "WHERE t.company_id = ANY(:ids)), "
+            "parts AS ("
+            "SELECT l.company_id, concat_ws('|', 'l', l.id, l.ticker, l.currency) AS part "
+            "FROM listing l "
+            "UNION ALL SELECT l.company_id, concat_ws('|', 'a', a.ticker_id, a.ex_date, "
+            "a.kind, a.new_shares, a.old_shares, a.amount, a.origin) "
+            f"FROM listing l JOIN {ACTIONS} a ON a.ticker_id = l.id "
+            "UNION ALL SELECT l.company_id, concat_ws('|', 'f', f.ticker_id, f.ex_date, "
+            "f.split_factor) "
+            f"FROM listing l JOIN {ADJUSTMENTS} f ON f.ticker_id = l.id "
+            "UNION ALL SELECT l.company_id, concat_ws('|', 'p', p.ticker_id, "
+            "p.fiscal_year, p.fiscal_quarter, p.period_start, p.period_end, "
+            "p.close_date, p.close, p.split_factor) "
+            f"FROM listing l JOIN {PERIOD_PRICES} p ON p.ticker_id = l.id) "
+            "SELECT company_id, md5(string_agg(part, ',' ORDER BY part)) "
+            "FROM parts GROUP BY company_id",
+            ids=list(company_ids),
+        )
+        return {r[0]: r[1] for r in rows}
+
     # --- The fiscal link ---------------------------------------------------
 
     async def periods(self, ticker_id: int, yearly: bool) -> list[PeriodPrice]:
@@ -620,3 +652,12 @@ class PriceOperationsAsync:
             company_id=company_id,
         )
         return {r.published_date: r.url for r in rows}
+
+    async def release_prints(
+        self, company_id: int
+    ) -> dict[date, frozenset[QuarterPrint]]:
+        """The columns of a quarter the company's EDGAR 8-K and 6-K
+        documents print, by day: what tells its results release from the
+        other releases filed after a quarter's end."""
+        rows = await self._all(prints_sql(":company_id"), company_id=company_id)
+        return by_day([tuple(r) for r in rows])

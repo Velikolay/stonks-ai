@@ -27,12 +27,19 @@ import os
 import sys
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Any, Optional, Sequence, cast
+from typing import Any, Collection, Mapping, Optional, Sequence, cast
 
 import asyncpg
 from dotenv import load_dotenv
 
 from filings.core import db
+from filings.core.releases import (
+    RELEASE_DAYS,
+    QuarterPrint,
+    by_day,
+    prints_sql,
+    release_of,
+)
 from filings.core.schemas import DOCUMENT_CELLS
 from filings.documents import (
     edgar,
@@ -51,9 +58,9 @@ from filings.parsers.doc_tables import PARSER_VERSION
 
 logger = logging.getLogger(__name__)
 
-#: An IR report's documents are dated by the earnings 8-K filed this soon
-#: after its period; IR feeds rarely date a document themselves.
-EARNINGS_WITHIN_DAYS = 100
+#: An IR report's documents are dated by the earnings 8-K or 6-K filed this
+#: soon after its period; IR feeds rarely date a document themselves.
+EARNINGS_WITHIN_DAYS = RELEASE_DAYS
 
 #: Every source a run can ingest.
 SOURCES = ("edgar", "mdna", "xbrl", "ir")
@@ -711,32 +718,86 @@ async def _earnings_dates(conn: asyncpg.Connection, company_id: int) -> list[dat
     # deck, where others furnish a release.
     rows = await conn.fetch(
         "SELECT DISTINCT published_date FROM docs.source_documents WHERE company_id = $1 "
-        "AND source = 'edgar' AND form_type LIKE '8-K%' ORDER BY 1",
+        "AND source = 'edgar' AND (form_type LIKE '8-K%' OR form_type LIKE '6-K%') "
+        "ORDER BY 1",
         company_id,
     )
     return [r["published_date"] for r in rows]
+
+
+async def _release_prints(
+    conn: asyncpg.Connection, company_id: int
+) -> dict[date, frozenset[QuarterPrint]]:
+    rows = await conn.fetch(prints_sql("$1"), company_id)
+    return by_day([tuple(r) for r in rows])
+
+
+async def _own_report_days(
+    conn: asyncpg.Connection, company_id: int
+) -> dict[tuple[int, int], date]:
+    """The day each fiscal quarter's own periodic report was first filed:
+    its XBRL filing, else its MD&A stored from before the first one."""
+    rows = await conn.fetch(
+        "SELECT fiscal_year, fiscal_quarter, min(day) AS day FROM ("
+        "SELECT fiscal_year, fiscal_quarter, filing_date AS day FROM core.filings "
+        "WHERE company_id = $1 AND NOT is_shell AND form_type IN ('10-Q', '10-K', '20-F') "
+        "UNION ALL SELECT fiscal_year, fiscal_quarter, published_date FROM "
+        "docs.source_documents WHERE company_id = $1 AND source = 'edgar' "
+        "AND form_type IN ('10-Q', '10-K', '20-F')) own "
+        "WHERE fiscal_year IS NOT NULL AND fiscal_quarter IS NOT NULL GROUP BY 1, 2",
+        company_id,
+    )
+    return {(r["fiscal_year"], r["fiscal_quarter"]): r["day"] for r in rows}
 
 
 def published_date(
     report_date: Optional[date],
     earnings: list[date],
     period_end: Optional[date] = None,
+    quarter: Optional[tuple[int, int]] = None,
+    prints: Optional[Mapping[date, Collection[QuarterPrint]]] = None,
+    next_end: Optional[date] = None,
+    filed: Optional[date] = None,
 ) -> date:
     """The earnings date an IR report's documents came out on.
 
-    The first earnings release filed within 100 days after the report's
-    period; the report date itself when none is (or no date at all: today).
-    The period is the end of the report's fiscal quarter when the company's
-    filings know it, else the feed's report date: a site that re-uploads a
-    quarter's files dates the whole report by the re-upload (Netflix's
-    third-quarter 2018 letter and transcript, dated January 3, 2019).
+    The quarter's earnings release (``earnings``, the days of the company's
+    EDGAR 8-K and 6-K documents), by the rule every reader of releases
+    shares (:func:`filings.core.releases.release_of`, by the columns of a
+    quarter each day's tables print, ``prints``) where the report's fiscal
+    ``quarter`` is known, else the first filed within 100 days after its
+    period. The period is the end of the report's fiscal quarter when the
+    company's filings know it, else the feed's report date: a site that
+    re-uploads a quarter's files dates the whole report by the re-upload
+    (Netflix's third-quarter 2018 letter and transcript, dated January 3,
+    2019).
+
+    With no release, the feed's report date, unless it is on or before the
+    period's end (Moody's feed dates its 2000-2002 reports on their
+    quarters' ends, before any EDGAR release was stored): then the day the
+    quarter's own report (``filed``) was filed, which a release precedes;
+    with neither, the report date, or today.
     """
     start = period_end or report_date
     if start is None:
         return date.today()
-    for day in earnings:
-        if start < day <= start + timedelta(days=EARNINGS_WITHIN_DAYS):
-            return day
+    if quarter is not None:
+        day = release_of(start, *quarter, earnings, prints or {}, next_end)
+    else:
+        day = next(
+            (
+                d
+                for d in earnings
+                if start < d <= start + timedelta(days=EARNINGS_WITHIN_DAYS)
+            ),
+            None,
+        )
+    if day is not None:
+        return day
+    if report_date is not None and (period_end is None or report_date > period_end):
+        return report_date
+    if filed is not None and filed > start:
+        return filed
     return report_date or start
 
 
@@ -780,9 +841,17 @@ async def ingest_ir(
     ):
         known.setdefault(ir.stored_url(r["url"]), []).append(r)
     earnings = await _earnings_dates(conn, company_id)
+    prints = await _release_prints(conn, company_id)
+    own_reports = await _own_report_days(conn, company_id)
     period_ends = await _period_ends(conn, company_id)
     calendar = await _calendar(conn, company_id)
     ciks = set(await _company_ciks(conn, company_id))
+
+    def next_end_of(own: tuple[int, int]) -> Optional[date]:
+        year, quarter = (own[0] + 1, 1) if own[1] == 4 else (own[0], own[1] + 1)
+        return period_ends.get((year, quarter)) or (
+            calendar.period_end_of(year, quarter) if calendar is not None else None
+        )
 
     def dated(
         year: Optional[int],
@@ -807,7 +876,20 @@ async def ingest_ir(
         # after it, such a report comes out at its own year's end.
         if on_year and period_end:
             report_date = None
-        return period_end, published_date(report_date, earnings, period_end)
+        own: Optional[tuple[int, int]] = None
+        if year and on_year:
+            own = (year, 4)
+        elif year and quarter:
+            own = (year, quarter)
+        return period_end, published_date(
+            report_date,
+            earnings,
+            period_end,
+            own if period_end else None,
+            prints,
+            next_end_of(own) if own else None,
+            own_reports.get(own) if own else None,
+        )
 
     stored = 0
     listed = await asyncio.to_thread(ir.discover, mine, fetcher)
