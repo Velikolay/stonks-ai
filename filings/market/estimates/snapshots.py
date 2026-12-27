@@ -16,6 +16,12 @@ consensus on day D is the latest row with ``as_of <= D``.
   trend row extends to the day. Otherwise it is a row of its own day. Of
   two trend points for one day, the first stored stays.
 
+- A dated observation (:func:`merge_dated`: an archived page, read in any
+  order of days) is skipped on a day a row of its origin starts, or a
+  provider row covers; else it extends the row of its origin in effect
+  that day where the values are the same and it was seen at most
+  :data:`MAX_GAP` days before, else it is a row of its own day.
+
 Nothing is ever deleted, and no stored row but one first seen on D changes
 its values.
 """
@@ -27,7 +33,14 @@ from datetime import date
 from decimal import Decimal
 from typing import Iterable, List, Optional, Sequence, Tuple
 
-from filings.models.estimates import PROVIDER, TREND, NewRow, RowChanges, StoredRow
+from filings.models.estimates import (
+    ARCHIVE,
+    PROVIDER,
+    TREND,
+    NewRow,
+    RowChanges,
+    StoredRow,
+)
 
 #: The most days between two sightings of the same values that one row
 #: spans; after a longer outage the values start a row of their own.
@@ -127,6 +140,44 @@ def merge(
                 changes.replaced.append((r.id, r.values))
             elif r.seen_through != was.seen_through:
                 changes.extended.append((r.id, r.seen_through))
+    changes.inserted.sort(key=lambda r: (str(r.group), r.as_of, r.origin))
+    return changes
+
+
+def merge_dated(
+    stored: Iterable[StoredRow],
+    observed: Sequence[Tuple[tuple, tuple, Optional[str]]],
+    day: date,
+    origin: str = ARCHIVE,
+    url: Optional[str] = None,
+) -> RowChanges:
+    """The changes that ``observed`` (group, values and the text each was
+    read from), as it stood on ``day``, makes to ``stored``. Unlike
+    :func:`merge`, the day may be before rows already stored."""
+    changes = RowChanges()
+    rows: dict[tuple, List[StoredRow]] = {}
+    for s in stored:
+        rows.setdefault(s.group, []).append(s)
+    for group, values, quote in observed:
+        mine = [r for r in rows.get(group, ()) if r.origin == origin]
+        covered = any(
+            r.origin == PROVIDER and r.as_of <= day <= r.seen_through
+            for r in rows.get(group, ())
+        )
+        if covered or any(r.as_of == day for r in mine):
+            continue
+        before = max(
+            (r for r in mine if r.as_of < day), key=lambda r: r.as_of, default=None
+        )
+        if (
+            before is not None
+            and before.values == values
+            and (day - before.seen_through).days <= MAX_GAP
+        ):
+            if before.seen_through < day:
+                changes.extended.append((before.id, day))
+            continue
+        changes.inserted.append(NewRow(origin, group, day, day, values, url, quote))
     changes.inserted.sort(key=lambda r: (str(r.group), r.as_of, r.origin))
     return changes
 

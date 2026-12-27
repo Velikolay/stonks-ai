@@ -15,6 +15,12 @@ One listing at a time (:func:`update_listing`):
 
 :func:`update_listings` runs several listings at once and keeps a failure
 to its listing, which is marked ``failed`` with its error.
+
+:func:`backfill_listing` reads what the provider and the Internet Archive
+keep of earlier days (section 10): the provider's quarterly record, then
+the archived pages, newest week first, one copy a week, each page written
+in a transaction of its own under the lock, so a run of hours can stop
+anywhere and the next goes on from the weeks it has not read.
 """
 
 from __future__ import annotations
@@ -22,25 +28,39 @@ from __future__ import annotations
 import asyncio
 import gzip
 import logging
+from collections import Counter
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import date
-from typing import List, Optional, Protocol, Sequence
+from typing import Callable, List, Optional, Protocol, Sequence
 
 from filings.db.estimates import FAILED, OK, Written
 from filings.models.estimates import (
+    ARCHIVE,
+    ARCHIVE_PAYLOAD,
+    ARCHIVE_UNREAD,
+    EPS,
+    HISTORY,
+    HISTORY_PAYLOAD,
     PER_SHARE,
+    PROVIDER,
     QUOTE_SUMMARY,
+    YEAR,
+    ArchivedPage,
+    Capture,
     Payload,
+    Record,
     RowChanges,
     StoredRow,
     actual_values,
+    report_values,
     snapshot_values,
     trend_values,
 )
 
 from ..prices.ingest import Listing
-from .provider import EstimatesProvider, UnknownSymbol
-from .snapshots import jumps, merge
+from .provider import EstimatesProvider, ProviderError, UnknownSymbol
+from .snapshots import jumps, merge, merge_dated
 
 logger = logging.getLogger(__name__)
 
@@ -55,6 +75,14 @@ class EstimateStore(Protocol):
 
     async def actuals(self, ticker_id: int, source: str) -> list[StoredRow]: ...
 
+    async def reports(self, ticker_id: int, source: str) -> list[StoredRow]: ...
+
+    async def payload_days(
+        self, ticker_id: int, source: str, kind: str
+    ) -> set[date]: ...
+
+    def write_lock(self) -> AbstractAsyncContextManager[bool]: ...
+
     async def store(
         self,
         ticker_id: int,
@@ -66,6 +94,8 @@ class EstimateStore(Protocol):
         payload: Optional[Payload],
         next_earnings: Optional[date],
         next_earnings_estimated: Optional[bool],
+        reports: Optional[RowChanges] = None,
+        live: bool = True,
     ) -> Written: ...
 
     async def mark(
@@ -203,3 +233,239 @@ async def update_listings(
                 return Outcome(listing, FAILED, message=message)
 
     return list(await asyncio.gather(*(one(listing) for listing in listings)))
+
+
+# --- History --------------------------------------------------------------
+
+
+class RecordProvider(Protocol):
+    """A provider that keeps a record of the quarters it reported."""
+
+    name: str
+
+    def symbol_for(self, ticker: str) -> str: ...
+
+    def record(self, symbol: str, currency: Optional[str] = None) -> Record: ...
+
+
+class ArchiveProvider(Protocol):
+    """Copies of the provider's page an archive kept
+    (:mod:`.yahoo_archive`)."""
+
+    name: str
+    #: Copies of one week tried until one reads.
+    per_week: int
+
+    def captures(self, symbol: str) -> list[Capture]: ...
+
+    def day_of(self, capture: Capture) -> date: ...
+
+    def page(
+        self, capture: Capture, symbol: str, year_end_month: Optional[int] = None
+    ) -> tuple[bytes, Optional[ArchivedPage]]: ...
+
+    def unread(self, capture: Capture, body: bytes) -> bytes:
+        """What is kept of a copy that gave no consensus."""
+        ...
+
+
+def by_week(
+    captures: Sequence[Capture], day_of: Callable[[Capture], date]
+) -> dict[tuple[int, int], list[Capture]]:
+    """Copies by ISO week of their day, each week's oldest first."""
+    weeks: dict[tuple[int, int], list[Capture]] = {}
+    for capture in sorted(captures, key=lambda c: c.timestamp):
+        iso = day_of(capture).isocalendar()
+        weeks.setdefault((iso[0], iso[1]), []).append(capture)
+    return weeks
+
+
+@dataclass
+class Backfill:
+    """What one listing's backfill did."""
+
+    listing: Listing
+    status: str = OK
+    #: Reports of the quarterly record written.
+    reports: int = 0
+    #: Weeks with a copy the archive holds and none was read before.
+    weeks: int = 0
+    #: Copies fetched and stored, and those that gave a consensus.
+    pages: int = 0
+    read: int = 0
+    #: Snapshots inserted, and those extended to a later page's day (one row
+    #: can be extended by several pages).
+    snapshots: int = 0
+    extended: int = 0
+    changed: bool = False
+    message: str = ""
+    warnings: List[str] = field(default_factory=list)
+
+
+def year_end_month(rows: Sequence[StoredRow]) -> Optional[int]:
+    """The month a listing's fiscal years end in, as its stored year rows
+    date them: the most frequent, the latest on a tie."""
+    months: Counter[int] = Counter(
+        int(r.group[2].month)
+        for r in rows
+        if r.group[1] == YEAR and r.group[2] is not None
+    )
+    if not months:
+        return None
+    return max(months, key=lambda m: (months[m], m))
+
+
+def _eps_currency(rows: Sequence[StoredRow]) -> Optional[str]:
+    found = Counter(
+        r.values[5]
+        for r in rows
+        if r.group[0] == EPS and r.origin == PROVIDER and r.values[5]
+    )
+    return found.most_common(1)[0][0] if found else None
+
+
+async def _put(payloads: Optional[PayloadStore], data: bytes) -> Optional[str]:
+    if payloads is None:
+        return None
+    return await asyncio.to_thread(payloads.put, gzipped(data))
+
+
+async def backfill_record(
+    store: EstimateStore,
+    provider: RecordProvider,
+    listing: Listing,
+    payloads: Optional[PayloadStore],
+    outcome: Backfill,
+) -> None:
+    """Store the provider's quarterly record of the listing."""
+    symbol = provider.symbol_for(listing.ticker)
+    currency = _eps_currency(await store.snapshots(listing.ticker_id, provider.name))
+    try:
+        record = await asyncio.to_thread(provider.record, symbol, currency)
+    except UnknownSymbol:
+        outcome.warnings.append(f"{provider.name} keeps no record of {symbol}")
+        return
+    sha = await _put(payloads, record.payload)
+    payload = Payload(HISTORY_PAYLOAD, record.as_of, record.url, sha) if sha else None
+    async with store.write_lock() as held:
+        if not held:
+            raise ProviderError("the estimates lock stayed held: try again later")
+        changes = merge(
+            await store.reports(listing.ticker_id, provider.name),
+            [((r.metric, r.reported_on), report_values(r)) for r in record.reports],
+            record.as_of,
+            origin=HISTORY,
+        )
+        written = await store.store(
+            listing.ticker_id,
+            source=provider.name,
+            symbol=symbol,
+            snapshots=RowChanges(),
+            actuals=RowChanges(),
+            payload=payload,
+            next_earnings=None,
+            next_earnings_estimated=None,
+            reports=changes,
+            live=False,
+        )
+    outcome.reports += written.reports
+    outcome.changed |= written.changed
+
+
+async def backfill_archive(
+    store: EstimateStore,
+    archive: ArchiveProvider,
+    listing: Listing,
+    symbol: str,
+    payloads: Optional[PayloadStore],
+    outcome: Backfill,
+    *,
+    weeks: Optional[int] = None,
+) -> None:
+    """Read the archived pages of every week not read before, or of the
+    latest ``weeks`` of them, in order of their days, so a week's copy that
+    repeats the week before only extends its row; only days before the
+    listing's first live response, which the archive's copies of later
+    days only repeat."""
+    source = archive.name
+    stored = await store.snapshots(listing.ticker_id, source)
+    live = [r.as_of for r in stored if r.origin == PROVIDER]
+    first_live = min(live) if live else None
+    hint = year_end_month(stored)
+    done = {
+        d.isocalendar()[:2]
+        for kind in (ARCHIVE_PAYLOAD, ARCHIVE_UNREAD)
+        for d in await store.payload_days(listing.ticker_id, source, kind)
+    }
+    captures = await asyncio.to_thread(archive.captures, symbol)
+    weekly = by_week(
+        [c for c in captures if first_live is None or archive.day_of(c) < first_live],
+        archive.day_of,
+    )
+    todo = [w for w in sorted(weekly) if tuple(w) not in done]
+    outcome.weeks += len(todo)
+    for week in todo[-weeks:] if weeks else todo:
+        for capture in weekly[week][: archive.per_week]:
+            try:
+                body, page = await asyncio.to_thread(
+                    archive.page, capture, symbol, hint
+                )
+            except Exception as exc:  # noqa: BLE001 - a copy that fails is skipped
+                outcome.warnings.append(f"{capture.link}: {type(exc).__name__}: {exc}")
+                continue
+            data = page.payload if page is not None else archive.unread(capture, body)
+            sha = await _put(payloads, data)
+            payload = (
+                Payload(
+                    ARCHIVE_PAYLOAD if page is not None else ARCHIVE_UNREAD,
+                    archive.day_of(capture),
+                    capture.link,
+                    sha,
+                )
+                if sha
+                else None
+            )
+            async with store.write_lock() as held:
+                if not held:
+                    raise ProviderError(
+                        "the estimates lock stayed held: try again later"
+                    )
+                stored = await store.snapshots(listing.ticker_id, source)
+                changes = RowChanges()
+                if page is not None:
+                    quotes = dict(page.quotes)
+                    changes = merge_dated(
+                        stored,
+                        [
+                            (e.group, snapshot_values(e), quotes.get(e.group))
+                            for e in page.estimates
+                        ],
+                        page.as_of,
+                        ARCHIVE,
+                        capture.link,
+                    )
+                written = await store.store(
+                    listing.ticker_id,
+                    source=source,
+                    symbol=symbol,
+                    snapshots=changes,
+                    actuals=RowChanges(),
+                    payload=payload,
+                    next_earnings=None,
+                    next_earnings_estimated=None,
+                    live=False,
+                )
+            outcome.pages += 1
+            outcome.snapshots += written.inserted
+            outcome.extended += written.extended
+            outcome.changed |= written.changed
+            if page is not None:
+                outcome.read += 1
+                if hint is None:
+                    hint = year_end_month(
+                        [
+                            StoredRow(0, ARCHIVE, e.group, page.as_of, page.as_of, ())
+                            for e in page.estimates
+                        ]
+                    )
+                break

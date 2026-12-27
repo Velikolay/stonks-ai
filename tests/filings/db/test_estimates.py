@@ -16,7 +16,12 @@ from sqlalchemy.exc import IntegrityError
 
 from filings.db.companies import TickerInUse
 from filings.db.estimates import FAILED, OK
-from filings.market.estimates.ingest import update_listing
+from filings.market.estimates.ingest import (
+    Backfill,
+    backfill_archive,
+    backfill_record,
+    update_listing,
+)
 from filings.market.estimates.yahoo import parse
 from filings.market.prices.ingest import Listing
 from filings.models.estimates import Consensus
@@ -327,3 +332,160 @@ async def test_the_refresh_places_the_consensus_and_the_api_reads_it(
     assert [r["origin"] for r in history] == ["trend"] * 4 + ["provider"]
     assert history[-1]["mean"] == Decimal("9.43394")
     assert [r["as_of"] for r in history] == sorted(r["as_of"] for r in history)
+
+
+# --- History (phase 3) ---------------------------------------------------------
+
+
+async def _backfilled(db, listing, live=True):
+    from ..market.test_estimates_backfill import FakeArchive, FakeRecord
+
+    if live:
+        await update_listing(db.estimates, _Provider(_consensus()), listing, _Blobs())
+    outcome = Backfill(listing)
+    await backfill_record(db.estimates, FakeRecord(), listing, _Blobs(), outcome)
+    archive = FakeArchive(
+        {"20230111160642": "aapl_2023", "20250112150805": "aapl_2025"}
+    )
+    await backfill_archive(db.estimates, archive, listing, "AAPL", _Blobs(), outcome)
+    return outcome
+
+
+async def test_the_history_is_stored_beside_the_live_rows(db, listing, test_engine):
+    await update_listing(db.estimates, _Provider(_consensus()), listing, _Blobs())
+    live = await db.estimates.series(listing.ticker_id, "yahoo")
+    outcome = await _backfilled(db, listing, live=False)
+    assert (outcome.reports, outcome.read) == (6, 2) and outcome.changed
+    # A backfill leaves the series' state as the live run left it; its first
+    # day is the earliest its snapshots hold.
+    after = await db.estimates.series(listing.ticker_id, "yahoo")
+    assert live is not None and after is not None
+    assert (after.checked_at, after.status, after.next_earnings, after.last_as_of) == (
+        live.checked_at,
+        live.status,
+        live.next_earnings,
+        live.last_as_of,
+    )
+    assert after.first_as_of == date(2023, 1, 11)
+
+    with test_engine.connect() as conn:
+        reports = conn.execute(
+            text(
+                "SELECT reported_on, actual, estimate, currency FROM "
+                "raw.estimate_reports WHERE origin = 'history' ORDER BY reported_on"
+            )
+        ).all()
+        archived = conn.execute(
+            text(
+                "SELECT as_of, mean, source_url, quote FROM raw.estimate_snapshots "
+                "WHERE origin = 'archive' AND metric = 'eps' AND period = 'year' "
+                "ORDER BY as_of, period_end"
+            )
+        ).all()
+    assert len(reports) == 6
+    assert tuple(reports[-1]) == (
+        date(2025, 5, 1),
+        Decimal("1.65"),
+        Decimal("1.63"),
+        "USD",
+    )
+    assert [(r.as_of, r.mean) for r in archived][:2] == [
+        (date(2023, 1, 11), Decimal("6.19")),
+        (date(2023, 1, 11), Decimal("6.74")),
+    ]
+    assert archived[0].source_url.startswith("https://web.archive.org/web/20230111")
+    assert archived[0].quote.startswith("Earnings Estimate | Current Year")
+    assert await db.estimates.payload_days(listing.ticker_id, "yahoo", "archive") == {
+        date(2023, 1, 11),
+        date(2025, 1, 12),
+    }
+
+    again = await _backfilled(db, listing, live=False)
+    assert again.reports == 0 and again.weeks == 0
+
+
+async def test_the_refresh_places_the_history_and_the_api_reads_it(
+    db, listing, test_engine, test_db_url
+):
+    _file(test_engine, listing.company_id)
+    await _backfilled(db, listing)
+    report = await script.refresh_changed(
+        [script.Outcome(listing, OK, changed=True)], test_db_url, jobs=1
+    )
+    assert report.ok
+    surprises = await db.estimates.surprises(listing.ticker_id)
+    keyed = {(r["fiscal_year"], r["fiscal_quarter"]): r for r in surprises}
+    # The record's last report, out on 2025-05-01, is of fiscal 2025's
+    # second quarter; the live actuals name the quarters after it.
+    q2 = keyed[(2025, 2)]
+    assert (q2["origin"], q2["actual"], q2["estimate"]) == (
+        "history",
+        Decimal("1.65"),
+        Decimal("1.63"),
+    )
+    assert q2["basis"] is None  # no KPI tables in this database
+    assert {r["origin"] for r in surprises} == {"history", "provider"}
+
+    # The archive's 2023 page, as known in early 2023.
+    early = await db.estimates.consensus(listing.ticker_id, date(2023, 2, 1))
+    year = next(r for r in early if r["period"] == "year" and r["metric"] == "eps")
+    assert (year["origin"], year["fiscal_year"], year["mean"]) == (
+        "archive",
+        2023,
+        Decimal("6.19"),
+    )
+    assert year["source_url"].startswith("https://web.archive.org/")
+
+
+async def test_a_backup_keeps_the_history(
+    db, listing, test_engine, tmp_path, test_db_url
+):
+    await _backfilled(db, listing)
+    before = await db.estimates.dump()
+    assert before["estimate_reports"]
+    assert await script.backup(database_url=test_db_url, dest=tmp_path) == 0
+    (path,) = tmp_path.glob("estimates-*.jsonl.gz")
+    with test_engine.begin() as conn:
+        conn.execute(text("TRUNCATE raw.estimate_series CASCADE"))
+    assert _count(test_engine, "estimate_reports") == 0
+    assert await script.restore(database_url=test_db_url, src=path) == 0
+    assert await db.estimates.dump() == before
+
+
+def test_a_backup_written_before_the_record_existed_reads(tmp_path):
+    import gzip
+
+    path = tmp_path / "estimates-old.jsonl.gz"
+    tables = (
+        "estimate_series",
+        "estimate_snapshots",
+        "estimate_actuals",
+        "estimate_payloads",
+    )
+    with gzip.open(path, "wt", encoding="utf-8") as out:
+        out.write(
+            json.dumps(
+                {
+                    "format": script.FORMAT,
+                    "version": script.VERSION,
+                    "rows": {name: 0 for name in tables},
+                }
+            )
+            + "\n"
+        )
+    read = script.read_backup(path)
+    assert read["estimate_reports"] == []
+
+    with gzip.open(path, "wt", encoding="utf-8") as out:
+        out.write(
+            json.dumps(
+                {
+                    "format": script.FORMAT,
+                    "version": script.VERSION,
+                    "rows": {"estimate_forecasts": 0},
+                }
+            )
+            + "\n"
+        )
+    with pytest.raises(script.EstimatesError):
+        script.read_backup(path)

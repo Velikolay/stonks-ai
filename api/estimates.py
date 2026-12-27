@@ -5,7 +5,10 @@ last day stored, by default): for each fiscal quarter and year not yet
 reported that day, its latest snapshot, with the range, the analysts, the
 day it stood from and where it was read. ``GET /estimates/history`` gives
 how one period's consensus moved, snapshot by snapshot, up to the day its
-results came out and after. Per-share figures are on today's share count.
+results came out and after, and a quarter's actual. ``GET
+/estimates/surprises`` gives each quarter's final consensus against the
+provider's actual, and which of the company's EPS series that actual
+follows (``basis``). Per-share figures are on today's share count.
 A ticker with no estimates of its own (GOOG) is served its company's first
 listing that has some; ``ticker`` says which, ``requested`` what was
 asked.
@@ -106,6 +109,49 @@ class History(BaseModel):
     period_end: Optional[str]
     reported_on: Optional[str]
     snapshots: List[Estimate]
+    #: A quarter's final consensus and actual, as ``/estimates/surprises``
+    #: gives them.
+    surprise: Optional[Surprise] = None
+
+
+class Surprise(BaseModel):
+    fiscal_year: int
+    fiscal_quarter: int
+    #: The quarter's end by the company's calendar.
+    period_end: Optional[str]
+    reported_on: Optional[str]
+    metric: str
+    #: The provider's final consensus and its actual, the street's figure,
+    #: on today's share count.
+    estimate: Optional[float]
+    actual: Optional[float]
+    surprise: Optional[float]
+    #: The surprise over the consensus, as a fraction (0.06).
+    surprise_pct: Optional[float]
+    currency: Optional[str]
+    #: provider (a live response) or history (the provider's record).
+    origin: str
+    source: str
+    split_factor: float
+    #: The company's own diluted EPS for the quarter, as first printed, on
+    #: today's share count: GAAP and non-GAAP.
+    eps_diluted: Optional[float]
+    non_gaap_eps_diluted: Optional[float]
+    #: Which of the two the actual follows: gaap, adjusted or unknown;
+    #: none where the company prints neither in the actual's currency.
+    basis: Optional[str]
+    #: The day the provider's figures were read.
+    as_of: str
+
+
+class Surprises(BaseModel):
+    ticker: str
+    requested: str
+    company_id: int
+    quarters: List[Surprise]
+
+
+History.model_rebuild()
 
 
 def _iso(value: Optional[Union[date, datetime]]) -> Optional[str]:
@@ -138,6 +184,28 @@ def _estimate(row: Mapping[str, Any]) -> Estimate:
         reported_on=_iso(row["reported_on"]),
         source_url=row["source_url"],
         quote=row["quote"],
+    )
+
+
+def _surprise(row: Mapping[str, Any]) -> Surprise:
+    return Surprise(
+        fiscal_year=row["fiscal_year"],
+        fiscal_quarter=row["fiscal_quarter"],
+        period_end=_iso(row["period_end"]),
+        reported_on=_iso(row["reported_on"]),
+        metric=row["metric"],
+        estimate=_float(row["estimate"]),
+        actual=_float(row["actual"]),
+        surprise=_float(row["surprise"]),
+        surprise_pct=row["surprise_pct"],
+        currency=row["currency"],
+        origin=row["origin"],
+        source=row["source"],
+        split_factor=row["split_factor"],
+        eps_diluted=_float(row["eps_diluted"]),
+        non_gaap_eps_diluted=_float(row["non_gaap_eps_diluted"]),
+        basis=row["basis"],
+        as_of=row["as_of"].isoformat(),
     )
 
 
@@ -213,11 +281,22 @@ async def get_history(
             status_code=400, detail=f"{metric} needs fiscal_year and fiscal_quarter"
         )
     listing = await _listing(ticker)
-    rows = await _database().estimates.history(
+    estimates = _database().estimates
+    rows = await estimates.history(
         listing.ticker_id, metric, fiscal_year, fiscal_quarter
     )
     snapshots = [_estimate(r) for r in rows]
     last = rows[-1] if rows else None
+    surprise = None
+    if fiscal_quarter and fiscal_year is not None:
+        found = [
+            r
+            for r in await estimates.surprises(
+                listing.ticker_id, fiscal_year, fiscal_quarter
+            )
+            if r["metric"] == metric
+        ]
+        surprise = _surprise(found[0]) if found else None
     return History(
         ticker=listing.ticker,
         requested=ticker,
@@ -228,6 +307,23 @@ async def get_history(
         period_end=_iso(last["period_end"]) if last else None,
         reported_on=_iso(last["reported_on"]) if last else None,
         snapshots=snapshots,
+        surprise=surprise,
+    )
+
+
+@router.get("/surprises", response_model=Surprises)
+async def get_surprises(
+    ticker: str = Query(..., description="Ticker symbol, e.g. AAPL"),
+) -> Surprises:
+    """Every quarter the provider reports an EPS actual or a final
+    consensus for, oldest first."""
+    listing = await _listing(ticker)
+    rows = await _database().estimates.surprises(listing.ticker_id)
+    return Surprises(
+        ticker=listing.ticker,
+        requested=ticker,
+        company_id=listing.company_id,
+        quarters=[_surprise(r) for r in rows],
     )
 
 

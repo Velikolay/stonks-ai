@@ -23,6 +23,14 @@ What it serves (checked 2026-12-26), and what this adapter reads:
   against, and the day each was reported.
 - ``calendarEvents``: the next earnings date, and whether it is estimated.
 
+Its quarterly record (:meth:`YahooEstimates.record`), a POST to
+``/v1/finance/visualization`` with the same crumb, lists every quarter a
+listing reported, from 1993 for Apple: the EPS consensus and the actual,
+on the street's basis, dated by the day the results came out and nothing
+else (no period end, no currency). Its figures are rounded to cents on
+the share count of the day it is read (Apple's 2000 quarters read 0.01),
+and it stopped taking new quarters in mid 2025 (checked 2026-12-27).
+
 The other modules asked for (``financialData``, ``defaultKeyStatistics``,
 ``recommendationTrend``, ``price``: price targets, ratings, Yahoo's own
 forward EPS and PEG, the exchange) are kept in the payload only.
@@ -61,6 +69,8 @@ from filings.models.estimates import (
     Estimate,
     Metric,
     Period,
+    Record,
+    Report,
     TrendPoint,
 )
 
@@ -92,6 +102,25 @@ SPANS: dict[str, Period] = {"0q": QUARTER, "+1q": QUARTER, "0y": YEAR, "+1y": YE
 LONG_TERM_LABEL = "+5y"
 #: ``epsTrend`` keys and how many days before ``as_of`` each stands for.
 TREND_DAYS = (("7daysAgo", 7), ("30daysAgo", 30), ("60daysAgo", 60), ("90daysAgo", 90))
+
+RECORD_URLS = tuple(
+    f"https://{h}.finance.yahoo.com/v1/finance/visualization" for h in HOSTS
+)
+#: The record's columns read; without them it answers the surprise alone.
+RECORD_FIELDS = (
+    "startdatetime",
+    "eventtype",
+    "dateisestimate",
+    "epsestimate",
+    "epsactual",
+    "epssurprisepct",
+)
+#: Rows a request asks for, and the most requests one record takes.
+RECORD_PAGE = 100
+RECORD_PAGES = 10
+#: The record's event type for a quarter's results; others (a meeting, a
+#: date announced) carry no figures.
+EARNINGS_EVENT = "2"
 
 
 def summary_urls(symbol: str) -> list[str]:
@@ -293,6 +322,81 @@ def parse(body: Any, symbol: str, as_of: date, url: str) -> Consensus:
     )
 
 
+def record_query(symbol: str, offset: int) -> dict[str, Any]:
+    """The record's request for one page of ``symbol``'s quarters."""
+    return {
+        "size": RECORD_PAGE,
+        "offset": offset,
+        "sortField": "startdatetime",
+        "sortType": "DESC",
+        "entityIdType": "earnings",
+        "includeFields": list(RECORD_FIELDS),
+        "query": {"operator": "eq", "operands": ["ticker", symbol]},
+    }
+
+
+def _record_rows(page: Any) -> tuple[Optional[int], list[dict[str, Any]]]:
+    """A page's total and its rows, each by column id."""
+    results = ((page or {}).get("finance") or {}).get("result") or []
+    if not results:
+        return None, []
+    result = results[0] or {}
+    total = result.get("total")
+    rows: list[dict[str, Any]] = []
+    for document in result.get("documents") or []:
+        columns = [c.get("id") for c in document.get("columns") or []]
+        for values in document.get("rows") or []:
+            rows.append(dict(zip(columns, values)))
+    return (total if isinstance(total, int) else None), rows
+
+
+def _reported_day(stamp: Any) -> Optional[date]:
+    if not isinstance(stamp, str):
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(NEW_YORK).date()
+
+
+def parse_record(
+    pages: list[Any],
+    symbol: str,
+    as_of: date,
+    url: str,
+    currency: Optional[str] = None,
+) -> Record:
+    """The record's pages as a :class:`Record`: one report per day, the
+    first listed; an event that is not a quarter's results, a date Yahoo
+    only expects, and a row with neither figure are left out. ``currency``
+    is the listing's EPS currency, which the record does not name."""
+    reports: dict[date, Report] = {}
+    for page in pages:
+        for row in _record_rows(page)[1]:
+            event = row.get("eventtype")
+            if event is not None and str(event) != EARNINGS_EVENT:
+                continue
+            if row.get("dateisestimate") is True:
+                continue
+            day = _reported_day(row.get("startdatetime"))
+            actual, estimate = number(row.get("epsactual")), number(
+                row.get("epsestimate")
+            )
+            if day is None or (actual is None and estimate is None):
+                continue
+            reports.setdefault(day, Report(EPS, day, actual, estimate, currency))
+    return Record(
+        symbol=symbol,
+        as_of=as_of,
+        reports=tuple(sorted(reports.values(), key=lambda r: r.reported_on)),
+        payload=canonical({"pages": pages}),
+        url=url,
+    )
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -354,3 +458,39 @@ class YahooEstimates:
         as_of = self.clock().astimezone(NEW_YORK).date()
         url = f"{urls[0]}?{urlencode({'modules': MODULES})}"
         return parse(body, symbol, as_of, url)
+
+    def record(self, symbol: str, currency: Optional[str] = None) -> Record:
+        """Every quarter the record lists for ``symbol``, newest first in
+        pages of :data:`RECORD_PAGE`."""
+        pages: list[Any] = []
+        offset = 0
+        for _ in range(RECORD_PAGES):
+            page: Any = None
+            for attempt in (0, 1):
+                params = {
+                    "lang": "en-US",
+                    "region": "US",
+                    "crumb": self.crumb(renew=attempt > 0),
+                }
+                try:
+                    page = self.client.post_json(
+                        RECORD_URLS, record_query(symbol, offset), params
+                    )
+                    break
+                except NotFound as exc:
+                    raise UnknownSymbol(symbol) from exc
+                except Unauthorized as exc:
+                    if attempt:
+                        raise ProviderError(
+                            f"{symbol}: record refused with a new crumb too ({exc})"
+                        ) from exc
+            error = ((page or {}).get("finance") or {}).get("error")
+            if error:
+                raise ProviderError(f"{symbol}: record: {error}")
+            total, rows = _record_rows(page)
+            pages.append(page)
+            offset += len(rows)
+            if not rows or total is None or offset >= total:
+                break
+        as_of = self.clock().astimezone(NEW_YORK).date()
+        return parse_record(pages, symbol, as_of, RECORD_URLS[0], currency)

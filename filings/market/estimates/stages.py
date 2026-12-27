@@ -5,10 +5,16 @@ fiscal periods (docs/estimates.md, section 9).
   placed on a fiscal quarter or year by the company's calendar, its
   per-share figures on today's share count by the provider's own split
   list, with the day the period's results came out.
+- ``estimate_surprises``: each quarter's final consensus against the
+  provider's actual, from its live response or its quarterly record, on
+  today's count, beside the company's own EPS as first printed (the KPI
+  tables), and which of the two the actual follows.
 
-The rules are in :mod:`filings.market.estimates.placement`. A snapshot no
-period takes is left out, and diagnostic ``22`` lists it. Phase 3 adds the
-surprises, phase 5 the forward bases the daily ratios divide by.
+The rules are in :mod:`filings.market.estimates.placement` and
+:mod:`filings.market.estimates.surprises`. A snapshot no period takes is
+left out, and diagnostic ``22`` lists it. Phase 5 adds the forward bases
+the daily ratios divide by. The group follows the KPIs, whose EPS the
+surprises read, so ``STAGES=kpi`` runs it too.
 ``make estimates-ingest`` runs the group for the companies whose
 estimates it changed, and every refresh of a company runs it after the
 prices, so a filing that moves a quarter's end moves its estimates too.
@@ -27,10 +33,11 @@ import polars as pl
 from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.pipelines import Pipeline, Stage
-from filings.core.schemas import CONSENSUS_ESTIMATES
+from filings.core.schemas import CONSENSUS_ESTIMATES, ESTIMATE_SURPRISES
 from filings.fiscal_periods import FiscalCalendar
 from filings.models.estimates import (
     ARCHIVE,
+    EPS,
     HISTORY,
     LONG_TERM,
     PER_SHARE,
@@ -39,9 +46,17 @@ from filings.models.estimates import (
     TREND,
 )
 from filings.models.prices import SPLIT
-from filings.splits.counts import per_share_factor
+from filings.splits.counts import Switch, per_share_factor
 
 from .placement import Key, Mean, ahead, place, reported_on, switches
+from .surprises import (
+    ADJUSTED_KPI,
+    GAAP_KPI,
+    Company,
+    basis,
+    reported_quarter,
+    unit_currency,
+)
 
 #: One period and day takes the first origin in this order.
 ORIGIN_RANK = {PROVIDER: 0, TREND: 1, HISTORY: 2, ARCHIVE: 3}
@@ -69,16 +84,24 @@ def own_filing_days(filings: pl.DataFrame) -> dict[Key, date]:
 
 
 def provider_reported(
-    actuals: pl.DataFrame, calendar: FiscalCalendar
+    actuals: pl.DataFrame,
+    calendar: FiscalCalendar,
+    reports: Optional[pl.DataFrame] = None,
 ) -> dict[int, dict[Key, date]]:
     """Per listing, the first day the provider's actuals say each quarter
-    was reported."""
+    was reported; for a quarter they do not name, its quarterly record's."""
     found: dict[int, dict[Key, date]] = defaultdict(dict)
     rows = actuals.filter(pl.col("reported_on").is_not_null())
     for r in rows.sort("reported_on", "id").iter_rows(named=True):
         placed = place(calendar, QUARTER, r["period_end"])
         if placed is not None:
             found[r["ticker_id"]].setdefault(placed[:2], r["reported_on"])
+    if reports is not None:
+        named = {t: set(keys) for t, keys in found.items()}
+        for r in reports.sort("reported_on", "id").iter_rows(named=True):
+            quarter = reported_quarter(calendar, r["reported_on"])
+            if quarter is not None and quarter[:2] not in named.get(r["ticker_id"], ()):
+                found[r["ticker_id"]].setdefault(quarter[:2], r["reported_on"])
     return found
 
 
@@ -197,7 +220,9 @@ def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
         return CONSENSUS_ESTIMATES.empty()
     rows = _placed(snapshots, calendar)
     factors = _factors(rows, split_lists(data.table("price_actions")))
-    reported = provider_reported(data.table("estimate_actuals"), ahead(calendar))
+    reported = provider_reported(
+        data.table("estimate_actuals"), ahead(calendar), data.table("estimate_reports")
+    )
     filed = own_filing_days(data.table("filings"))
     out = []
     for row in rows:
@@ -250,16 +275,149 @@ def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
     )
 
 
+def _latest(rows: pl.DataFrame, group: list[str]) -> list[dict[str, Any]]:
+    """Each group's row as last read: the latest ``as_of``, then the last
+    stored."""
+    if rows.is_empty():
+        return []
+    return list(
+        rows.sort("as_of", "id")
+        .group_by(group, maintain_order=True)
+        .last()
+        .iter_rows(named=True)
+    )
+
+
+def _company_eps(
+    kpis: pl.DataFrame,
+) -> dict[Key, dict[str, tuple[Decimal, Optional[str]]]]:
+    """The company's own diluted EPS per fiscal quarter, GAAP and non-GAAP,
+    each with its currency."""
+    found: dict[Key, dict[str, tuple[Decimal, Optional[str]]]] = defaultdict(dict)
+    rows = kpis.filter(
+        pl.col("kpi").is_in([GAAP_KPI, ADJUSTED_KPI])
+        & (pl.col("axis").is_null() | (pl.col("axis") == ""))
+        & (pl.col("member").is_null() | (pl.col("member") == ""))
+        & pl.col("fiscal_quarter").is_between(1, 4)
+        & pl.col("value").is_not_null()
+    )
+    for r in rows.sort("id").iter_rows(named=True):
+        key = (r["fiscal_year"], r["fiscal_quarter"])
+        found[key].setdefault(r["kpi"], (r["value"], unit_currency(r["unit"])))
+    return found
+
+
+def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
+    """One row per listing and fiscal quarter the provider reports an EPS
+    actual or a final consensus for (module docstring)."""
+    calendar = calendar_of(data.table("filings"))
+    if calendar is None:
+        return ESTIMATE_SURPRISES.empty()
+    splits = split_lists(data.table("price_actions"))
+    exdates = {
+        t: [Switch(ex, new, old) for ex, new, old in rows] for t, rows in splits.items()
+    }
+    chosen: dict[tuple, dict[str, Any]] = {}
+    for r in _latest(
+        data.table("estimate_actuals").filter(pl.col("metric") == EPS),
+        ["ticker_id", "source", "metric", "period_end"],
+    ):
+        placed = place(calendar, QUARTER, r["period_end"])
+        if placed is not None:
+            key = (r["ticker_id"], r["source"], r["metric"], placed[0], placed[1])
+            chosen.setdefault(key, {**r, "origin": PROVIDER, "calendar_end": placed[2]})
+    for r in _latest(
+        data.table("estimate_reports").filter(pl.col("metric") == EPS),
+        ["ticker_id", "source", "metric", "reported_on"],
+    ):
+        quarter = reported_quarter(calendar, r["reported_on"])
+        if quarter is not None:
+            key = (r["ticker_id"], r["source"], r["metric"], quarter[0], quarter[1])
+            chosen.setdefault(key, {**r, "origin": HISTORY, "calendar_end": quarter[2]})
+    if not chosen:
+        return ESTIMATE_SURPRISES.empty()
+    company = _company_eps(data.table("quarterly_kpis"))
+    out = []
+    for (ticker_id, source, metric, fiscal_year, fiscal_quarter), r in chosen.items():
+        switched = exdates.get(ticker_id, [])
+        factor = per_share_factor(r["as_of"], switched)
+        estimate, actual = _times(r["estimate"], factor), _times(r["actual"], factor)
+        surprise = None if estimate is None or actual is None else actual - estimate
+        pct = (
+            float(surprise / abs(estimate))
+            if surprise is not None and estimate
+            else None
+        )
+        printed_on = r["reported_on"] or r["calendar_end"]
+        own_factor = per_share_factor(printed_on, switched)
+        own = company.get((fiscal_year, fiscal_quarter), {})
+
+        def on_today(kpi: str) -> Optional[Decimal]:
+            value, currency = own.get(kpi, (None, None))
+            if value is None or (
+                r["currency"] and currency and currency != r["currency"]
+            ):
+                return None
+            return _times(value, own_factor)
+
+        gaap, adjusted = on_today(GAAP_KPI), on_today(ADJUSTED_KPI)
+        out.append(
+            (
+                data.company_id,
+                ticker_id,
+                source,
+                r["origin"],
+                metric,
+                fiscal_year,
+                fiscal_quarter,
+                r["calendar_end"],
+                r["reported_on"],
+                estimate,
+                actual,
+                surprise,
+                pct,
+                r["currency"],
+                float(factor),
+                gaap,
+                adjusted,
+                basis(actual, Company(gaap, adjusted, own_factor)),
+                r["as_of"],
+            )
+        )
+    return pl.DataFrame(out, schema=ESTIMATE_SURPRISES.schema, orient="row").sort(
+        "ticker_id", "source", "metric", "fiscal_year", "fiscal_quarter"
+    )
+
+
 ESTIMATES = Pipeline(
     "estimates",
     (
         Stage(
             "consensus_estimates",
             CONSENSUS_ESTIMATES,
-            ("estimate_snapshots", "estimate_actuals", "price_actions", "filings"),
+            (
+                "estimate_snapshots",
+                "estimate_actuals",
+                "estimate_reports",
+                "price_actions",
+                "filings",
+            ),
             run_consensus_estimates,
+        ),
+        Stage(
+            "estimate_surprises",
+            ESTIMATE_SURPRISES,
+            (
+                "estimate_actuals",
+                "estimate_reports",
+                "price_actions",
+                "filings",
+                "quarterly_kpis",
+            ),
+            run_estimate_surprises,
         ),
     ),
     config=(),
-    publishes=("consensus_estimates",),
+    publishes=("consensus_estimates", "estimate_surprises"),
+    follows=("kpi",),
 )

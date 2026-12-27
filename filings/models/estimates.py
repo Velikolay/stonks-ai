@@ -9,7 +9,7 @@ company's fiscal calendar only when read (phase 2).
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Literal, Optional
 
@@ -96,6 +96,76 @@ class Actual:
 
 
 @dataclass(frozen=True)
+class Report:
+    """A reported quarter as the provider's record keeps it: dated by the
+    day it was reported, its figures on the share count of the day the
+    record was read (Yahoo's quarterly record, docs/estimates.md section
+    10)."""
+
+    metric: Metric
+    reported_on: date
+    actual: Optional[Decimal]
+    estimate: Optional[Decimal]
+    currency: Optional[str] = None
+
+
+@dataclass(frozen=True)
+class Record:
+    """The provider's record of every quarter it reported, as read on one
+    day."""
+
+    symbol: str
+    as_of: date
+    reports: tuple[Report, ...]
+    payload: bytes
+    url: str
+
+
+@dataclass(frozen=True)
+class Capture:
+    """A copy of the provider's page an archive holds: its 14-digit UTC
+    timestamp and the address it was made of."""
+
+    timestamp: str
+    original: str
+
+    @property
+    def taken(self) -> datetime:
+        """When the copy was made."""
+        return datetime.strptime(self.timestamp[:14], "%Y%m%d%H%M%S").replace(
+            tzinfo=timezone.utc
+        )
+
+    @property
+    def url(self) -> str:
+        """The copy as it was received, without the archive's own markup."""
+        return f"https://web.archive.org/web/{self.timestamp}id_/{self.original}"
+
+    @property
+    def link(self) -> str:
+        """The copy as a reader opens it."""
+        return f"https://web.archive.org/web/{self.timestamp}/{self.original}"
+
+
+@dataclass(frozen=True)
+class ArchivedPage:
+    """What one archived copy of the page says: the consensus as it stood
+    on the copy's day, each estimate with the text it was read from where
+    the page printed it as a table."""
+
+    capture: Capture
+    #: The copy's day where the US markets are.
+    as_of: date
+    #: Which of the page's layouts it was read as (see the archive adapter).
+    layout: str
+    estimates: tuple[Estimate, ...]
+    quotes: tuple[tuple[tuple, str], ...]
+    #: What the parser read, kept in the blob store: the quoteSummary JSON
+    #: the page carried, or its text.
+    payload: bytes
+
+
+@dataclass(frozen=True)
 class Consensus:
     """Everything one response gives for one listing."""
 
@@ -124,10 +194,22 @@ class Consensus:
 
 SNAPSHOT_VALUES = ("mean", "low", "high", "analysts", "year_ago", "currency")
 ACTUAL_VALUES = ("reported_on", "actual", "estimate", "currency")
+#: A report's group is ``metric, reported_on``.
+REPORT_VALUES = ("actual", "estimate", "currency")
 
-#: What a stored payload is: a live quoteSummary response (later phases add
-#: the quarterly history and archived pages).
+#: What a stored payload is: a live quoteSummary response, the quarterly
+#: record, an archived page as read, and an archived page that gave no
+#: consensus (its text kept for a parser that reads it later).
 QUOTE_SUMMARY = "quote_summary"
+HISTORY_PAYLOAD = "history"
+ARCHIVE_PAYLOAD = "archive"
+ARCHIVE_UNREAD = "archive_unread"
+PAYLOAD_KINDS: tuple[str, ...] = (
+    QUOTE_SUMMARY,
+    HISTORY_PAYLOAD,
+    ARCHIVE_PAYLOAD,
+    ARCHIVE_UNREAD,
+)
 
 
 @dataclass(frozen=True)
@@ -151,6 +233,9 @@ class NewRow:
     as_of: date
     seen_through: date
     values: tuple
+    #: An archived snapshot's page and the text read from it.
+    source_url: Optional[str] = None
+    quote: Optional[str] = None
 
 
 @dataclass
@@ -202,3 +287,8 @@ def trend_values(point: TrendPoint) -> tuple:
 def actual_values(actual: Actual) -> tuple:
     """An actual's values, in :data:`ACTUAL_VALUES` order."""
     return (actual.reported_on, actual.actual, actual.estimate, actual.currency)
+
+
+def report_values(report: Report) -> tuple:
+    """A report's values, in :data:`REPORT_VALUES` order."""
+    return (report.actual, report.estimate, report.currency)

@@ -101,7 +101,7 @@ class _HeldElsewhere:
 
     def __init__(self, url):
         @contextlib.asynccontextmanager
-        async def run_lock():
+        async def run_lock(wait=0.0):
             yield False
 
         self.estimates = SimpleNamespace(run_lock=run_lock)
@@ -195,3 +195,43 @@ def test_nothing_changed_refreshes_nothing(monkeypatch):
     monkeypatch.setattr(estimates, "refresh_companies", refresh)
     report = asyncio.run(estimates.refresh_changed([Outcome(AAPL, "ok")], "db"))
     assert report.ok
+
+
+def test_a_backfill_failure_is_kept_to_its_listing():
+    class Down:
+        name = "yahoo"
+
+        def symbol_for(self, ticker):
+            return ticker
+
+        def record(self, symbol, currency=None):
+            raise RuntimeError("the record is down")
+
+    class Store:
+        async def snapshots(self, ticker_id, source):
+            return []
+
+    outcome = asyncio.run(estimates._backfill(Store(), Down(), None, AAPL, None, None))
+    assert outcome.status == "failed"
+    assert outcome.message == "RuntimeError: the record is down"
+    text = estimates.backfill_summary([outcome])
+    assert text.splitlines()[2].split()[:3] == ["AAPL", "1", "failed"]
+
+
+def test_a_backfill_is_asked_for_by_flag(monkeypatch):
+    asked = {}
+
+    async def ingest(**kwargs):
+        asked.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(estimates, "ingest", ingest)
+    assert (
+        _main(
+            monkeypatch, ["ingest", "--tickers", "AAPL", "--backfill", "--weeks", "3"]
+        )
+        == 0
+    )
+    assert asked["backfill"] is True and asked["weeks"] == 3
+    assert _main(monkeypatch, ["ingest"]) == 0
+    assert asked["backfill"] is False and asked["weeks"] is None
