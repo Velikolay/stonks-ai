@@ -322,11 +322,35 @@ def _manual(
     return out
 
 
+def _listed(snapshots: pl.DataFrame, series: pl.DataFrame) -> pl.DataFrame:
+    """The snapshots dated on or after their listing's first trading day.
+
+    A ticker can name another issuer before the listing: Visa listed on
+    2008-03-19, and the archive's pages for V from 2003 to 2006 are
+    Vivendi Universal's, on December years. A listing with no price series
+    keeps every row, since nothing says when it began to trade.
+    """
+    first: dict[int, date] = {}
+    for row in series.iter_rows(named=True):
+        day = row["first_bar_date"]
+        if day is not None and (
+            row["ticker_id"] not in first or day < first[row["ticker_id"]]
+        ):
+            first[row["ticker_id"]] = day
+    if not first or snapshots.is_empty():
+        return snapshots
+    bound = pl.col("ticker_id").replace_strict(
+        first, default=None, return_dtype=pl.Date
+    )
+    return snapshots.filter(bound.is_null() | (pl.col("as_of") >= bound))
+
+
 def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
     """One row per stored snapshot a fiscal period takes (and each
     long-term rate), and per manual estimate no stored row covers, on
-    today's share count."""
-    snapshots = data.table("estimate_snapshots")
+    today's share count. A snapshot dated before its listing traded is
+    another issuer's and is left out (``_listed``)."""
+    snapshots = _listed(data.table("estimate_snapshots"), data.table("price_series"))
     calendar = calendar_of(data.table("filings"))
     if calendar is None:
         return CONSENSUS_ESTIMATES.empty()
@@ -522,6 +546,7 @@ ESTIMATES = Pipeline(
                 "estimate_actuals",
                 "estimate_reports",
                 "price_actions",
+                "price_series",
                 "filings",
                 "tickers",
             ),

@@ -3744,7 +3744,10 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   places it on the fiscal quarter or year of the company's calendar
   that ends within 31 days (Costco's third quarter ends 21 days before
   the May 31 Yahoo gives it), with fiscal years up to six ahead, and
-  keeps both ends; a date no period takes is left out and listed by `22`.
+  keeps both ends; a date no period takes is left out and listed by `22`,
+  and a snapshot dated before the listing's first trading day is another
+  issuer's under the same ticker (Vivendi Universal's V, before Visa
+  listed) and is left out.
   An EPS figure is put on today's share count by the splits the provider
   lists (`raw.price_actions`, the list the price charts apply), each
   period switching to a split's new count on the day its own means step.

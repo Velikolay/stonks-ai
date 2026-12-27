@@ -21,6 +21,7 @@ from filings.core.schemas import (
     FILINGS,
     MANUAL_ESTIMATES,
     PRICE_ACTIONS,
+    PRICE_SERIES,
     TICKERS,
 )
 from filings.market.estimates.placement import (
@@ -347,8 +348,16 @@ def _run(
     seed=None,
     reports=None,
     manual=None,
+    first_bar=None,
 ) -> pl.DataFrame:
     data = CompanyData(company_id, shuffle_seed=seed)
+    if first_bar is not None:
+        data.put(
+            PRICE_SERIES,
+            pl.DataFrame(
+                [(1, "USD", first_bar, D, D)], schema=PRICE_SERIES.schema, orient="row"
+            ),
+        )
     if manual is not None:
         data.put(MANUAL_ESTIMATES, manual)
         data.put(
@@ -782,3 +791,30 @@ def test_manual_rows_do_not_depend_on_the_order_they_load_in():
         assert _run(1, APPLE, APPLE_SNAPSHOTS, seed=seed, manual=APPLE_MANUAL).equals(
             plain
         )
+
+
+def test_a_snapshot_dated_before_its_listing_traded_is_left_out():
+    # Visa listed on 2008-03-19; the archive's pages for V from 2003 to
+    # 2006 are Vivendi Universal's, its growth rate among them.
+    early = _snapshots(
+        (
+            90,
+            1,
+            "archive",
+            "eps_growth_long_term",
+            "long_term",
+            None,
+            date(2005, 6, 1),
+            date(2005, 6, 1),
+            "0.22",
+            None,
+            None,
+            None,
+        )
+    )
+    snapshots = pl.concat([APPLE_SNAPSHOTS, early])
+    unlisted = _run(1, APPLE, snapshots)
+    assert 90 in unlisted["snapshot_id"].to_list()
+    listed = _run(1, APPLE, snapshots, first_bar=date(2008, 3, 19))
+    assert 90 not in listed["snapshot_id"].to_list()
+    assert listed.height == unlisted.height - 1

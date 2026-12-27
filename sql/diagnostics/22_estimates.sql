@@ -49,7 +49,10 @@ ORDER BY t.company_id, t.ticker;
 -- refresh left it out (placement.py, section 9 of docs/estimates.md). The
 -- company's fiscal calendar moved (a new year end), or the provider dates
 -- the period on another calendar. Run make refresh STAGES=estimates first:
--- a snapshot stored since the last refresh shows here too.
+-- a snapshot stored since the last refresh shows here too. A snapshot
+-- dated before its listing's first trading day is another issuer's under
+-- the same ticker (Vivendi Universal's V, 2003-2006, before Visa listed),
+-- which the refresh leaves out by design, and is not listed.
 SELECT t.company_id,
        t.ticker,
        r.source,
@@ -64,6 +67,12 @@ JOIN core.tickers t ON t.id = r.ticker_id
 WHERE r.period <> 'long_term'
   AND NOT EXISTS (
       SELECT 1 FROM derived.consensus_estimates c WHERE c.snapshot_id = r.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM raw.price_series s
+      WHERE s.ticker_id = r.ticker_id
+      GROUP BY s.ticker_id
+      HAVING r.as_of < min(s.first_bar_date)
   )
   -- the same day's snapshot of the same provider date from an origin that
   -- ranks first was placed instead: a duplicate, not a date left out
@@ -253,7 +262,10 @@ ORDER BY s.company_id, t.ticker, basis;
 -- the provider's page it fetched; one that gave no consensus is stored as
 -- archive_unread, so its week is not fetched again. A year whose copies
 -- mostly read as nothing is a layout yahoo_archive.py does not read (or a
--- consent page the archive captured): open one by its URL.
+-- consent page the archive captured): open one by its URL. A copy from
+-- before the listing's first trading day is another issuer's page, or none
+-- (Visa's V in 2006 and 2007), which the refresh never reads, and is left
+-- out.
 SELECT t.company_id,
        t.ticker,
        extract(year FROM p.observed_on)::int AS year,
@@ -263,6 +275,12 @@ SELECT t.company_id,
 FROM raw.estimate_payloads p
 JOIN core.tickers t ON t.id = p.ticker_id
 WHERE p.kind IN ('archive', 'archive_unread')
+  AND NOT EXISTS (
+      SELECT 1 FROM raw.price_series s
+      WHERE s.ticker_id = p.ticker_id
+      GROUP BY s.ticker_id
+      HAVING p.observed_on < min(s.first_bar_date)
+  )
 GROUP BY t.company_id, t.ticker, extract(year FROM p.observed_on)
 HAVING count(*) FILTER (WHERE p.kind = 'archive_unread') > 0
 ORDER BY t.company_id, t.ticker, year;
