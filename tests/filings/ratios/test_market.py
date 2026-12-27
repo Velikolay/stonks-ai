@@ -237,6 +237,38 @@ def test_a_split_only_the_filings_show_stands_on_their_date():
     ]
 
 
+def test_a_provider_split_of_counts_that_are_not_whole_keeps_its_ratio():
+    """The provider keeps a count that is not whole as it gives it (1.5 for
+    one, a 3-for-2 split): its ratio stands, not the whole part of it."""
+    actions = pl.concat(
+        [
+            _actions(),
+            pl.DataFrame(
+                [
+                    {
+                        **_split(date(1999, 3, 9), 1, 1),
+                        "new_shares": Decimal("1.5"),
+                    },
+                    {
+                        **_split(date(2000, 6, 1), 1, 1),
+                        "new_shares": Decimal("0.5"),
+                    },
+                ],
+                schema=PRICE_ACTIONS.schema,
+            ),
+        ]
+    )
+    splits = valuation_splits(actions, _filed(), FIRST)
+    assert [(s.new_shares, s.old_shares) for s in splits] == [
+        (Decimal("1.5"), 1),
+        (Decimal("0.5"), 1),
+    ]
+    factors = SplitFactors(splits)
+    # 1 / 1.5 before the first, times 1 / 0.5 before the second.
+    assert factors.on(date(1999, 3, 8)) == Decimal(4) / 3
+    assert factors.on(date(1999, 3, 9)) == Decimal(2)
+
+
 def test_a_factor_is_old_over_new_of_every_split_after_the_day():
     factors = SplitFactors(
         [PriceSplit(date(2014, 6, 9), 7, 1), PriceSplit(date(2020, 8, 31), 4, 1)]
@@ -245,3 +277,32 @@ def test_a_factor_is_old_over_new_of_every_split_after_the_day():
     # The ex-date trades on the new count.
     assert factors.on(date(2014, 6, 9)) == Decimal("0.25")
     assert factors.on(date(2020, 8, 31)) == 1
+
+
+def test_a_provider_split_after_the_last_report_is_pending():
+    """Netflix's 10-for-1 of November 17, 2025, after its third-quarter
+    10-Q and before any filing on the new count: the bases' EPS and shares
+    are still on the count before it, so the closes after it go back on
+    that count, and the closes before it stay as traded. Once a report is
+    filed after it and the filings do not show it, it is no share count
+    (the spin-off rule)."""
+    actions = _provider(_split(date(2025, 11, 17), 10, 1))
+    splits = valuation_splits(actions, _filed(), FIRST, date(2025, 10, 21))
+    assert splits == [PriceSplit(date(2025, 11, 17), 10, 1, pending=True)]
+    factors = SplitFactors(splits)
+    assert factors.on(date(2025, 11, 14)) == 1
+    assert factors.on(date(2025, 11, 17)) == 10
+    assert factors.on(date(2026, 1, 2)) == 10
+    assert valuation_splits(actions, _filed(), FIRST, date(2026, 1, 23)) == []
+
+
+def test_a_pending_split_keeps_the_factors_of_the_splits_before_it():
+    factors = SplitFactors(
+        [
+            PriceSplit(date(2015, 7, 15), 7, 1),
+            PriceSplit(date(2025, 11, 17), 10, 1, pending=True),
+        ]
+    )
+    assert factors.on(date(2015, 7, 14)) == Decimal(1) / 7
+    assert factors.on(date(2015, 7, 15)) == 1
+    assert factors.on(date(2025, 11, 17)) == 10

@@ -122,6 +122,26 @@ def test_the_ratios_run_only_where_the_prices_they_read_moved(monkeypatch, capsy
     )
 
 
+def test_the_hash_before_the_run_wrote_its_actions_decides(monkeypatch):
+    """A provider's correction of a dividend's amount moves only the raw
+    action, which the run had stored before the prices refresh: the hash
+    taken before the run is the one compared."""
+    calls = []
+
+    async def refresh(companies, database_url, *, stages, jobs, follow=True):
+        calls.append((companies, stages))
+        return RefreshReport()
+
+    monkeypatch.setattr(prices, "refresh_companies", refresh)
+    outcomes = [Outcome(AAPL, "ok", actions=1, changed=True)]
+    # The store already holds the corrected action: its hash no longer moves.
+    report = asyncio.run(
+        prices.refresh_changed(outcomes, "db", 2, _Reads([]), before={1: "old"})
+    )
+    assert report.ok
+    assert calls == [([1], ["prices"]), ([1], ["ratios"])]
+
+
 def test_a_company_whose_prices_failed_gets_no_ratios(monkeypatch):
     calls = []
 

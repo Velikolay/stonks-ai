@@ -40,6 +40,7 @@ from .inputs import (
 from .market import (
     first_listing,
     first_period_end,
+    last_filing_date,
     listing_of,
     market_figures,
     own_rows,
@@ -88,6 +89,7 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
                 own_rows(data.table("price_actions"), listing),
                 data.table("stock_splits"),
                 first_period_end(filings),
+                last_filing_date(filings),
             ),
             symbol,
             currency,
@@ -140,6 +142,7 @@ def run_valuation_bases(data: CompanyData) -> pl.DataFrame:
         data.table("stock_splits"),
         first_period_end(data.table("filings")),
         VALUATION_BASES.schema,
+        last_filing_date(data.table("filings")),
     )
 
 

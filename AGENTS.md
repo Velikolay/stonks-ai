@@ -3829,7 +3829,10 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   first period, moves no close: S&P Global's 1,057-for-1,000 of July
   2026 is the Mobility spin-off, which the provider adjusts its history
   for and the EPS of the filings never restated, and with its factor in
-  the price the P/E fell 5.4% on the day.
+  the price the P/E fell 5.4% on the day. A split the provider lists
+  after the company's last periodic report, which no filing can show
+  yet, is pending: it puts the closes after it back on the count the
+  bases are on until the next report prints on the new one.
 - `valuation_bases` holds, per priced listing and basis, each day the
   figures a daily ratio divides by changed: trailing EPS, revenue, net
   income, EBIT, EBITDA, free and operating cash flow, repurchases and

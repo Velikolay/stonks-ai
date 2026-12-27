@@ -247,6 +247,35 @@ def test_a_restated_comparative_falls_back_to_the_quarters_as_first_printed():
     assert _on(bases, date(2024, 5, 2))["revenue_ttm"] == 412 * M
 
 
+def test_an_amendment_of_the_year_ago_quarter_decides_the_basis_from_its_day():
+    """The 10-Q reprints the year-ago quarter at 95 where its own 10-Q filed
+    100; a 10-Q/A of that quarter filed later at 95 puts the two on one
+    basis, so from the day after it the year to date is read again."""
+    lines = pl.concat(
+        [
+            _filings(q1_comparative=95),
+            pl.DataFrame(
+                [
+                    _line(
+                        "revenue",
+                        95 * M,
+                        90 * M,
+                        5,
+                        "10-Q/A",
+                        date(2024, 6, 15),
+                        2023,
+                        1,
+                    )
+                ],
+                schema=YEAR_TO_DATE_LINES,
+            ),
+        ]
+    )
+    bases = _bases(filings=lines)
+    assert _on(bases, date(2024, 6, 15))["revenue_ttm"] == 412 * M
+    assert _on(bases, date(2024, 6, 16))["revenue_ttm"] == 415 * M
+
+
 def test_an_amendment_takes_effect_the_day_after_its_filing_as_known_only():
     bases = _bases(filings=_filings(amended=115))
     assert _on(bases, date(2024, 6, 15))["revenue_ttm"] == 410 * M
@@ -362,6 +391,24 @@ def test_dividends_leave_for_their_successor_a_year_on_or_after_a_year():
 def test_a_listing_in_another_currency_than_the_statements_has_no_bases():
     assert _bases(inputs=_inputs(currency="TWD")).is_empty()
     assert not _bases().is_empty()
+
+
+def test_statements_that_move_to_another_currency_end_the_bases_before():
+    """The year's bases stand in dollars; the quarter after it reports in
+    euros, so from its release no base is in effect, not the year's."""
+    names = RATIO_INPUTS.schema.names()
+    inputs = _inputs().with_columns(
+        pl.when((pl.col("granularity") != "yearly") & (pl.col("input") == "revenue"))
+        .then(pl.lit("EUR"))
+        .otherwise(pl.col("currency"))
+        .alias("currency")
+    )
+    for basis in ("as_known", "restated"):
+        year = _on(_bases(inputs=inputs.select(names)), date(2024, 3, 1), basis)
+        assert year["revenue_ttm"] == 400 * M
+        quarter = _on(_bases(inputs=inputs.select(names)), date(2024, 5, 2), basis)
+        assert quarter["revenue_ttm"] is None and quarter["shares"] is None
+        assert quarter["dividends_ttm"] is None
 
 
 def test_rows_before_the_first_bar_are_the_one_in_effect_on_it():

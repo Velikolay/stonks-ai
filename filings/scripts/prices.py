@@ -33,7 +33,7 @@ import asyncio
 import logging
 import os
 import sys
-from typing import Dict, List, Optional, Protocol, Sequence
+from typing import Dict, List, Mapping, Optional, Protocol, Sequence
 
 from dotenv import load_dotenv
 
@@ -181,6 +181,13 @@ async def _ingest(
         logger.error("%s", problem)
     if not listings:
         raise PricesError("no priced listing matches")
+    # What the ratios read, before the run writes its bars and actions: a
+    # hash taken after it would already hold the actions it stored, so a
+    # provider's correction of a dividend's amount, which moves no derived
+    # price, would move nothing.
+    before = await database.prices.ratio_reads(
+        sorted({listing.company_id for listing in listings})
+    )
     if probe:
         outcomes, probes = await probe_listings(
             database.prices, source, listings, force=force, jobs=jobs
@@ -191,7 +198,9 @@ async def _ingest(
             database.prices, source, listings, full=full, force=force, jobs=jobs
         )
     print(summary(outcomes), flush=True)
-    report = await refresh_changed(outcomes, database_url, jobs, database.prices)
+    report = await refresh_changed(
+        outcomes, database_url, jobs, database.prices, before=before
+    )
     bad = problems or any(o.status != OK for o in outcomes) or not report.ok
     return 1 if bad else 0
 
@@ -201,6 +210,8 @@ async def refresh_changed(
     database_url: str,
     jobs: int = JOBS,
     store: Optional[RatioReads] = None,
+    *,
+    before: Optional[Mapping[int, str]] = None,
 ) -> RefreshReport:
     """Rebuild the derived prices of the companies whose prices changed,
     then the ratios of those whose ratios read something that moved.
@@ -210,12 +221,16 @@ async def refresh_changed(
     with an action: the daily ratios read the bar in the query
     (docs/ratios.md, section 8). So the prices group runs alone, and the
     ratios run for a company whose :meth:`RatioReads.ratio_reads` hash it
-    moved. Without a ``store`` the ratios follow every company refreshed.
+    moved. ``before`` is that hash as it stood before the run wrote its
+    bars and actions (else it is read now, which sees the raw actions
+    already stored). Without a ``store`` the ratios follow every company
+    refreshed.
     """
     companies = sorted({o.listing.company_id for o in outcomes if o.changed})
     if not companies:
         return RefreshReport()
-    before = await store.ratio_reads(companies) if store is not None else {}
+    if before is None:
+        before = await store.ratio_reads(companies) if store is not None else {}
     report = await refresh_companies(
         companies,
         database_url,

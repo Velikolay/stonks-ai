@@ -64,6 +64,19 @@ def first_period_end(filings: pl.DataFrame) -> Optional[date]:
     return first if isinstance(first, date) else None
 
 
+#: The periodic reports a split's reprints first show in.
+_REPORTS = ("10-Q", "10-K", "20-F")
+
+
+def last_filing_date(filings: pl.DataFrame) -> Optional[date]:
+    """The day the company's latest periodic report was filed: a split the
+    provider lists after it no filing can show yet (:func:`valuation_splits`)."""
+    if filings.is_empty():
+        return None
+    last = filings.filter(pl.col("form_type").is_in(_REPORTS))["filing_date"].max()
+    return last if isinstance(last, date) else None
+
+
 def first_listing(period_prices: pl.DataFrame) -> Optional[int]:
     """The ticker id the company's market inputs are read from."""
     first = period_prices["ticker_id"].min()
@@ -74,18 +87,29 @@ def first_listing(period_prices: pl.DataFrame) -> Optional[int]:
 class PriceSplit:
     """A split as the market inputs read it: ``new_shares`` for
     ``old_shares`` from ``ex_date``, the first day traded on the new
-    count."""
+    count. The provider's counts need not be whole (``_number`` in
+    filings/market/prices/yahoo.py keeps 1.5 as 1.5), so they are exact
+    fractions. A ``pending`` split is one the provider lists after the
+    company's last periodic report, which no filing can show yet: today's
+    share count, the one the bases divide by, is still the count before
+    it."""
 
     ex_date: date
-    new_shares: int
-    old_shares: int
+    new_shares: Fraction
+    old_shares: Fraction
+    pending: bool = False
+
+
+def _shares(value: object) -> Fraction:
+    """A split's share count, exactly: a whole number or a decimal."""
+    return Fraction(str(value))
 
 
 @dataclass(frozen=True)
 class _Filed:
     effective: date
-    new_shares: int
-    old_shares: int
+    new_shares: Fraction
+    old_shares: Fraction
     after: Optional[date]
     by: Optional[date]
 
@@ -99,7 +123,9 @@ class _Filed:
         return abs((day - self.effective).days) <= MATCH_DAYS
 
 
-def _same_ratio(new: int, old: int, other_new: int, other_old: int) -> bool:
+def _same_ratio(
+    new: Fraction, old: Fraction, other_new: Fraction, other_old: Fraction
+) -> bool:
     return new * other_old == old * other_new
 
 
@@ -107,6 +133,7 @@ def valuation_splits(
     actions: pl.DataFrame,
     stock_splits: pl.DataFrame,
     first_period_end: Optional[date],
+    last_filed: Optional[date] = None,
 ) -> list[PriceSplit]:
     """The splits a listing's closes and dividends are put on today's count
     by: the applied splits of ``stock_splits``, each on the provider's
@@ -124,9 +151,16 @@ def valuation_splits(
       period end, is no share count the filings show and is left out: S&P
       Global's 2026 spin-off, ASML's 2012 consolidation with a capital
       repayment, which IFRS does not restate EPS for. Before it the
-      filings cannot show a split, and the provider's stands."""
+      filings cannot show a split, and the provider's stands.
+    - Nor can they show one after the company's last periodic report
+      (``last_filed``): until the next 10-Q prints on the new count, the
+      bases' EPS and shares are on the count before it, so the provider's
+      split is ``pending`` and puts the closes after it back on that
+      count, where leaving it out would divide a close as traded since
+      by EPS on ten times fewer shares (Netflix's 10-for-1 of November
+      17, 2025, which no filing showed until its 10-K of January 23)."""
     provider = [
-        (r["ex_date"], int(r["new_shares"]), int(r["old_shares"]))
+        (r["ex_date"], _shares(r["new_shares"]), _shares(r["old_shares"]))
         for r in actions.filter(
             (pl.col("kind") == SPLIT)
             & (pl.col("new_shares") > 0)
@@ -141,8 +175,8 @@ def valuation_splits(
         else [
             _Filed(
                 r["effective_date"],
-                int(r["new_shares"]),
-                int(r["old_shares"]),
+                _shares(r["new_shares"]),
+                _shares(r["old_shares"]),
                 r.get("after_date"),
                 r.get("by_date"),
             )
@@ -190,29 +224,43 @@ def valuation_splits(
         taken.add(other)
         out.append(PriceSplit(provider[other][0], s.new_shares, s.old_shares))
     for i, (day, new, old) in enumerate(provider):
-        if i not in taken and (first_period_end is None or day <= first_period_end):
+        if i in taken:
+            continue
+        if first_period_end is None or day <= first_period_end:
             out.append(PriceSplit(day, new, old))
+        elif last_filed is not None and day > last_filed:
+            out.append(PriceSplit(day, new, old, pending=True))
     return sorted(out, key=lambda s: (s.ex_date, s.new_shares, s.old_shares))
 
 
 class SplitFactors:
     """A listing's split factor on any day, by :func:`valuation_splits`:
     what a close of that day is multiplied by to be on today's share count,
-    the product of old over new shares of every split after it."""
+    the product of old over new shares of every split after it, times new
+    over old of every pending split (today's count is still the one before
+    those)."""
 
     def __init__(self, splits: Sequence[PriceSplit]):
         ordered = sorted(splits, key=lambda s: s.ex_date)
         self.days = [s.ex_date for s in ordered]
         self.factors: list[Decimal] = []
         factor = Fraction(1)
+        for s in ordered:
+            if s.pending:
+                factor *= Fraction(s.new_shares) / Fraction(s.old_shares)
+        self.last = _exactly(factor)
         for s in reversed(ordered):
-            factor *= Fraction(s.old_shares, s.new_shares)
-            self.factors.append(Decimal(factor.numerator) / Decimal(factor.denominator))
+            factor *= Fraction(s.old_shares) / Fraction(s.new_shares)
+            self.factors.append(_exactly(factor))
         self.factors.reverse()
 
     def on(self, day: date) -> Decimal:
         i = bisect_right(self.days, day)
-        return self.factors[i] if i < len(self.factors) else Decimal(1)
+        return self.factors[i] if i < len(self.factors) else self.last
+
+
+def _exactly(factor: Fraction) -> Decimal:
+    return Decimal(factor.numerator) / Decimal(factor.denominator)
 
 
 def dividends(

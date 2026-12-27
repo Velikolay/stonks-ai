@@ -370,7 +370,21 @@ class Bases:
         before = None if q == 4 else self.years_to_date.filing((year - 1, 4), known_by)
         if current is None or (q != 4 and before is None):
             return None
-        cache = (key, quarter, current.id, before.id if before else None)
+        # Every filing the result reads on ``known_by``, the ones
+        # :meth:`_one_basis` checks the comparative against included: an
+        # amendment of either, filed later, is another result.
+        checked = (
+            ()
+            if q == 4
+            else tuple(
+                None if f is None else f.id
+                for f in (
+                    self.years_to_date.filing((year - 1, q), known_by),
+                    self.years_to_date.filing((year - 2, 4), known_by),
+                )
+            )
+        )
+        cache = (key, quarter, current.id, before.id if before else None, checked)
         if cache in self._ttm:
             return self._ttm[cache]
         found: Optional[Decimal] = None
@@ -624,25 +638,40 @@ def listing_bases(
             quarter = max(known)
             current = day < published[quarter][1] + stale
             reporting = bases.currency(quarter)
-            if currency is not None and reporting is not None and reporting != currency:
-                # A price in another currency than the statements: phase 6.
+            # A price in another currency than the statements: phase 6. A
+            # listing never in its own has no rows; one whose statements
+            # moved to another currency gets a row of no bases, so the one
+            # before it does not stay in effect.
+            foreign = (
+                currency is not None and reporting is not None and reporting != currency
+            )
+            if foreign and last is None:
                 continue
-            dividends_ttm = sum(
-                (a for ex, leaves, a in trailing if ex <= day < leaves), Decimal(0)
+            dividends_ttm = (
+                None
+                if foreign
+                else _stored(
+                    sum(
+                        (a for ex, leaves, a in trailing if ex <= day < leaves),
+                        Decimal(0),
+                    )
+                )
             )
             fields = {
                 name: (
-                    _stored(bases.field(name, quarter, basis, day)) if current else None
+                    _stored(bases.field(name, quarter, basis, day))
+                    if current and not foreign
+                    else None
                 )
                 for name in FIELDS
             }
-            approximate = current and bases.approximate(quarter)
+            approximate = current and not foreign and bases.approximate(quarter)
             split_factor = factors.on(day)
             state = (
                 quarter,
                 reporting,
                 split_factor,
-                _stored(dividends_ttm),
+                dividends_ttm,
                 approximate,
                 tuple(fields[name] for name in FIELDS),
             )
@@ -659,7 +688,7 @@ def listing_bases(
                     "fiscal_quarter": quarter[1],
                     "currency": reporting,
                     "split_factor": split_factor,
-                    "dividends_ttm": _stored(dividends_ttm),
+                    "dividends_ttm": dividends_ttm,
                     "approximate": approximate,
                     **fields,
                 }
@@ -679,16 +708,20 @@ def valuation_bases(
     stock_splits: pl.DataFrame,
     first_period_end: Optional[date],
     schema: pl.Schema,
+    last_filed: Optional[date] = None,
 ) -> pl.DataFrame:
     """Every priced listing's bases (``derived.valuation_bases``): each
     listing as its ticker id, currency and first bar, its closes and
-    dividends put on today's count by :func:`valuation_splits`."""
+    dividends put on today's count by :func:`valuation_splits`, a split
+    after the last periodic report (``last_filed``) pending."""
     published = published_quarters(inputs)
     bases = Bases(inputs, YearsToDate(year_to_date_lines), sources, splits)
     out: list[dict[str, Any]] = []
     for ticker_id, currency, first_bar in sorted(listings, key=lambda kv: kv[0]):
         own = actions.filter(pl.col("ticker_id") == ticker_id)
-        factors = SplitFactors(valuation_splits(own, stock_splits, first_period_end))
+        factors = SplitFactors(
+            valuation_splits(own, stock_splits, first_period_end, last_filed)
+        )
         paid = dividends(own, factors)
         out.extend(
             listing_bases(
