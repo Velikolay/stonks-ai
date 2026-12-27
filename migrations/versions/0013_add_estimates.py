@@ -9,6 +9,8 @@ only (filings/market/estimates/, docs/estimates.md):
   the same consensus;
 - ``estimate_actuals``: the provider's reported figures and the consensus
   each was set against;
+- ``estimate_reports``: the provider's record of every quarter it reported,
+  by the day it was reported (Yahoo's dates no period);
 - ``estimate_payloads``: the responses they were read from, by their hash
   in the blob store.
 
@@ -19,7 +21,10 @@ deleted with them.
 Derived, rebuilt by the ``estimates`` refresh group:
 
 - ``consensus_estimates``: each snapshot placed on the company's fiscal
-  quarter or year, its per-share figures on today's share count.
+  quarter or year, its per-share figures on today's share count;
+- ``estimate_surprises``: each fiscal quarter's final consensus against
+  the provider's actual, and which of the company's EPS series the actual
+  follows.
 
 Revision ID: 0013
 Revises: 0012
@@ -183,6 +188,47 @@ def upgrade() -> None:
     )
 
     op.create_table(
+        "estimate_reports",
+        sa.Column("id", sa.BigInteger(), sa.Identity(), nullable=False),
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("origin", sa.String(), nullable=False),
+        sa.Column("metric", sa.String(), nullable=False),
+        # The day the quarter was reported, in New York: the record's only
+        # date. The quarter is the one the company's calendar ends before it.
+        sa.Column("reported_on", sa.Date(), nullable=False),
+        # The first and last day the record was read at these values; its
+        # figures are on the share count of as_of.
+        sa.Column("as_of", sa.Date(), nullable=False),
+        sa.Column("seen_through", sa.Date(), nullable=False),
+        sa.Column("actual", FIGURE, nullable=True),
+        sa.Column("estimate", FIGURE, nullable=True),
+        sa.Column("currency", sa.String(length=3), nullable=True),
+        sa.Column("payload_sha256", sa.String(length=64), nullable=True),
+        sa.PrimaryKeyConstraint("id"),
+        _series_key("estimate_reports"),
+        sa.UniqueConstraint(
+            "ticker_id",
+            "source",
+            "origin",
+            "metric",
+            "reported_on",
+            "as_of",
+            name="uq_estimate_reports_day",
+        ),
+        sa.CheckConstraint(
+            "origin IN ('history', 'archive')", name="ck_estimate_reports_origin"
+        ),
+        sa.CheckConstraint("metric IN ('eps')", name="ck_estimate_reports_metric"),
+        sa.CheckConstraint("seen_through >= as_of", name="ck_estimate_reports_span"),
+        sa.CheckConstraint(
+            "actual IS NOT NULL OR estimate IS NOT NULL",
+            name="ck_estimate_reports_figures",
+        ),
+        schema="raw",
+    )
+
+    op.create_table(
         "estimate_payloads",
         sa.Column("ticker_id", sa.Integer(), nullable=False),
         sa.Column("source", sa.String(), nullable=False),
@@ -192,10 +238,17 @@ def upgrade() -> None:
         sa.Column("fetched_at", sa.DateTime(timezone=True), nullable=False),
         # Without a session token.
         sa.Column("url", sa.String(), nullable=False),
-        # gzipped canonical JSON in the blob store (DOCUMENT_STORE).
+        # gzipped canonical JSON in the blob store (DOCUMENT_STORE): a
+        # quoteSummary response ('quote_summary'), the quarterly record
+        # ('history'), an archived page as read ('archive') or read as nothing
+        # ('archive_unread').
         sa.Column("sha256", sa.String(length=64), nullable=False),
         sa.PrimaryKeyConstraint("ticker_id", "source", "kind", "observed_on"),
         _series_key("estimate_payloads"),
+        sa.CheckConstraint(
+            "kind IN ('quote_summary', 'history', 'archive', 'archive_unread')",
+            name="ck_estimate_payloads_kind",
+        ),
         schema="raw",
     )
 
@@ -248,11 +301,60 @@ def upgrade() -> None:
         schema="derived",
     )
 
+    op.create_table(
+        "estimate_surprises",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        sa.Column("source", sa.String(), nullable=False),
+        # The live response's actual ('provider'), else the quarterly
+        # record's ('history').
+        sa.Column("origin", sa.String(), nullable=False),
+        sa.Column("metric", sa.String(), nullable=False),
+        sa.Column("fiscal_year", sa.Integer(), nullable=False),
+        sa.Column("fiscal_quarter", sa.Integer(), nullable=False),
+        sa.Column("period_end", sa.Date(), nullable=False),
+        sa.Column("reported_on", sa.Date(), nullable=True),
+        # On today's share count: the provider's figures times split_factor.
+        sa.Column("estimate", FIGURE, nullable=True),
+        sa.Column("actual", FIGURE, nullable=True),
+        sa.Column("surprise", FIGURE, nullable=True),
+        sa.Column("surprise_pct", sa.Float(), nullable=True),
+        sa.Column("currency", sa.String(length=3), nullable=True),
+        sa.Column("split_factor", sa.Float(), nullable=False),
+        # The company's own EPS for the quarter as first printed, on today's
+        # count: GAAP diluted and non-GAAP diluted (the KPI tables).
+        sa.Column("eps_diluted", FIGURE, nullable=True),
+        sa.Column("non_gaap_eps_diluted", FIGURE, nullable=True),
+        # Which of the two the actual follows: 'gaap', 'adjusted' or
+        # 'unknown'; none where the KPI tables hold neither.
+        sa.Column("basis", sa.String(), nullable=True),
+        sa.Column("as_of", sa.Date(), nullable=False),
+        sa.PrimaryKeyConstraint(
+            "ticker_id", "source", "metric", "fiscal_year", "fiscal_quarter"
+        ),
+        sa.CheckConstraint(
+            "fiscal_quarter BETWEEN 1 AND 4", name="ck_estimate_surprises_quarter"
+        ),
+        sa.CheckConstraint(
+            "basis IS NULL OR basis IN ('gaap', 'adjusted', 'unknown')",
+            name="ck_estimate_surprises_basis",
+        ),
+        schema="derived",
+    )
+    op.create_index(
+        "ix_estimate_surprises_company_id",
+        "estimate_surprises",
+        ["company_id"],
+        schema="derived",
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("estimate_surprises", schema="derived")
     op.drop_table("consensus_estimates", schema="derived")
     for table in (
         "estimate_payloads",
+        "estimate_reports",
         "estimate_actuals",
         "estimate_snapshots",
         "estimate_series",

@@ -78,7 +78,7 @@ make run
 | `make refresh-snapshot OUT=`, `make refresh-compare BASE= NEW=` | Diff every derived table before and after a change |
 | `make documents-ingest`, `make documents-extract`, `make kpi-propose` | The KPI pipeline (see AGENTS.md) |
 | `make prices-ingest TICKERS= COMPANY_IDS= PROBE=1 FULL=1`, `make prices-schedule` | Daily prices: store new bars, the schedule's cheap run, whole histories again, the crontab lines |
-| `make estimates-ingest TICKERS= COMPANY_IDS=`, `make estimates-schedule` | Analyst consensus: today's snapshot placed on fiscal periods, the daily crontab line |
+| `make estimates-ingest TICKERS= COMPANY_IDS= BACKFILL=1 WEEKS=`, `make estimates-schedule` | Analyst consensus: today's snapshot placed on fiscal periods; with `BACKFILL=1` Yahoo's quarterly record and the Internet Archive's copies of its page; the daily crontab line |
 | `make review-backup DEST=`, `make estimates-backup DEST=` | Dump what nothing rebuilds: the review decisions and reported issues; the consensus snapshots |
 | `make test`, `make lint`, `make format`, `make typecheck` | Development checks |
 
@@ -99,7 +99,7 @@ at once); they never touch `rag_db`.
 | `GET /prices/periods`, `GET /prices/events` | Prices per fiscal quarter or year, and the dates a price chart marks (releases, filings, splits, dividends) |
 | `GET /ratios/catalog`, `GET /ratios/periods` | The ratios computed (margins, returns, leverage, liquidity, efficiency, cash flow, growth, payout, valuation) and their series per fiscal quarter, trailing twelve months or year, on both bases (below) |
 | `GET /ratios/`, `GET /ratios/latest` | The market ratios (P/E, EV/EBITDA, dividend yield and the rest) by day for a chart over any range, and the latest of several tickers (below) |
-| `GET /estimates/`, `GET /estimates/history` | The analysts' consensus as known on a day, per fiscal quarter and year, and how one period's consensus moved (below) |
+| `GET /estimates/`, `GET /estimates/history`, `GET /estimates/surprises` | The analysts' consensus as known on a day, per fiscal quarter and year, how one period's consensus moved, and each quarter's consensus against its actual (below) |
 | `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues, price status (`/admin/prices/status`), estimates status (`/admin/estimates/status`) |
 
 #### Get Financial Metrics
@@ -382,8 +382,12 @@ GET /estimates/?ticker=AAPL&as_of=2026-11-26
 ```
 
 `GET /estimates/history?ticker=AAPL&metric=eps&fiscal_year=2027&fiscal_quarter=0`
-lists every snapshot of one period by day; `fiscal_quarter=0` is the year,
-and `metric=eps_growth_long_term` takes no period. `GET
+lists every snapshot of one period by day, and for a quarter its actual;
+`fiscal_quarter=0` is the year, and `metric=eps_growth_long_term` takes no
+period. `GET /estimates/surprises?ticker=AAPL` lists each quarter's final
+consensus against the provider's actual, both on today's share count,
+beside the company's own GAAP and non-GAAP diluted EPS, and `basis`, the
+one the actual follows. `GET
 /admin/estimates/status` lists every series as the last
 `make estimates-ingest` left it, and `missing` for a priced listing never
 stored.

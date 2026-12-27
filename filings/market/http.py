@@ -78,7 +78,8 @@ class Throttle:
 
 
 class Client:
-    """GETs JSON, paced and retried; safe to share between threads."""
+    """GETs (and POSTs) JSON, paced and retried; safe to share between
+    threads."""
 
     def __init__(
         self,
@@ -125,6 +126,23 @@ class Client:
         :meth:`get_json` does."""
         return str(self._get(urls, params).text)
 
+    def get_bytes(
+        self, urls: Sequence[str], params: Optional[Mapping[str, str]] = None
+    ) -> bytes:
+        """The body of the first of ``urls`` that answers, as received;
+        raises as :meth:`get_json` does."""
+        return bytes(self._get(urls, params).content)
+
+    def post_json(
+        self,
+        urls: Sequence[str],
+        body: Any,
+        params: Optional[Mapping[str, str]] = None,
+    ) -> Any:
+        """POST ``body`` as JSON to the first of ``urls`` that answers and
+        return the JSON it answers; raises as :meth:`get_json` does."""
+        return self._get(urls, params, body=body).json()
+
     def visit(self, url: str) -> int:
         """GET ``url`` for what it sets on the session (a cookie) and return
         its status, whatever it is; a dropped connection is retried as
@@ -142,8 +160,14 @@ class Client:
         assert last is not None
         raise last
 
-    def _get(self, urls: Sequence[str], params: Optional[Mapping[str, str]]) -> Any:
+    def _get(
+        self,
+        urls: Sequence[str],
+        params: Optional[Mapping[str, str]],
+        body: Any = None,
+    ) -> Any:
         query = f"?{urlencode(params)}" if params else ""
+        method = "GET" if body is None else "POST"
         last: Optional[BaseException] = None
         for attempt in range(self.rounds):
             if attempt:
@@ -151,10 +175,17 @@ class Client:
             for url in urls:
                 self._throttle.wait()
                 try:
-                    response = self._session().get(url + query, timeout=self.timeout)
+                    if body is None:
+                        response = self._session().get(
+                            url + query, timeout=self.timeout
+                        )
+                    else:
+                        response = self._session().post(
+                            url + query, json=body, timeout=self.timeout
+                        )
                 except (requests.ConnectionError, requests.Timeout) as exc:
                     last = _without_query(exc, query)
-                    logger.warning("GET %s failed: %s", url, last)
+                    logger.warning("%s %s failed: %s", method, url, last)
                     continue
                 if response.status_code == 404:
                     raise NotFound(url)
@@ -163,7 +194,9 @@ class Client:
                         f"{response.status_code} for {url}", response=response
                     )
                 if response.status_code in RETRY_STATUSES:
-                    logger.warning("GET %s answered %s", url, response.status_code)
+                    logger.warning(
+                        "%s %s answered %s", method, url, response.status_code
+                    )
                     last = requests.HTTPError(
                         f"{response.status_code} for {url}", response=response
                     )

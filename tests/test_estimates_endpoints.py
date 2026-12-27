@@ -58,7 +58,31 @@ def _row(metric, period, year, quarter, mean, as_of=DAY, origin="provider"):
     }
 
 
-def _client(rows=(), history=(), listed=True, series=None, listings=None):
+def _surprise(year, quarter, actual="1.65", basis="adjusted"):
+    return {
+        "company_id": 1,
+        "ticker_id": 1,
+        "source": "yahoo",
+        "origin": "history",
+        "metric": "eps",
+        "fiscal_year": year,
+        "fiscal_quarter": quarter,
+        "period_end": date(2025, 3, 29),
+        "reported_on": date(2025, 5, 1),
+        "estimate": Decimal("1.63"),
+        "actual": Decimal(actual),
+        "surprise": Decimal(actual) - Decimal("1.63"),
+        "surprise_pct": float((Decimal(actual) - Decimal("1.63")) / Decimal("1.63")),
+        "currency": "USD",
+        "split_factor": 1.0,
+        "eps_diluted": Decimal("1.65"),
+        "non_gaap_eps_diluted": None,
+        "basis": basis,
+        "as_of": DAY,
+    }
+
+
+def _client(rows=(), history=(), listed=True, series=None, listings=None, surprises=()):
     db = SimpleNamespace(
         estimates=SimpleNamespace(
             listing_of=AsyncMock(return_value=Listed(1, 1, "AAPL") if listed else None),
@@ -67,6 +91,7 @@ def _client(rows=(), history=(), listed=True, series=None, listings=None):
             ),
             consensus=AsyncMock(return_value=list(rows)),
             history=AsyncMock(return_value=list(history)),
+            surprises=AsyncMock(return_value=list(surprises)),
         ),
         prices=SimpleNamespace(),
     )
@@ -146,6 +171,47 @@ def test_the_history_of_one_period_runs_by_day():
     db.estimates.history.assert_awaited_once_with(1, "eps", 2027, 0)
     assert [s["mean"] for s in body["snapshots"]] == [9.1, 9.43394]
     assert body["period_end"] == "2027-09-26" and body["reported_on"] is None
+
+
+def test_a_quarters_history_ends_at_its_actual():
+    client, db = _client(
+        history=[_row("eps", "quarter", 2025, 2, "1.61")],
+        surprises=[_surprise(2025, 2)],
+    )
+    params = {"ticker": "AAPL", "metric": "eps", "fiscal_year": 2025}
+    body = client.get(
+        "/estimates/history", params={**params, "fiscal_quarter": 2}
+    ).json()
+    db.estimates.surprises.assert_awaited_once_with(1, 2025, 2)
+    assert (
+        body["surprise"]["actual"] == 1.65 and body["surprise"]["basis"] == "adjusted"
+    )
+    # A year has no surprise of its own.
+    body = client.get(
+        "/estimates/history", params={**params, "fiscal_quarter": 0}
+    ).json()
+    assert body["surprise"] is None
+    # Nor has revenue, whose actuals the provider's record does not keep.
+    body = client.get(
+        "/estimates/history",
+        params={**params, "metric": "revenue", "fiscal_quarter": 2},
+    ).json()
+    assert body["surprise"] is None
+
+
+def test_the_surprises_run_by_quarter():
+    client, db = _client(surprises=[_surprise(2025, 1, "2.40"), _surprise(2025, 2)])
+    body = client.get("/estimates/surprises", params={"ticker": "aapl"}).json()
+    db.estimates.surprises.assert_awaited_once_with(1)
+    assert body["ticker"] == "AAPL" and body["requested"] == "aapl"
+    assert [(q["fiscal_quarter"], q["actual"]) for q in body["quarters"]] == [
+        (1, 2.40),
+        (2, 1.65),
+    ]
+    first = body["quarters"][0]
+    assert first["estimate"] == 1.63 and first["surprise"] == 0.77
+    assert first["origin"] == "history" and first["as_of"] == "2026-12-26"
+    assert client.get("/estimates/surprises", params={}).status_code == 422
 
 
 def test_the_history_checks_its_period_against_its_metric():

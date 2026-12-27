@@ -6,8 +6,8 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
-from filings.market.estimates.snapshots import MAX_GAP, jumps, merge
-from filings.models.estimates import PROVIDER, TREND, StoredRow
+from filings.market.estimates.snapshots import MAX_GAP, jumps, merge, merge_dated
+from filings.models.estimates import ARCHIVE, HISTORY, PROVIDER, TREND, StoredRow
 
 FY27 = ("eps", "year", date(2027, 9, 30))
 Q1 = ("eps", "quarter", date(2026, 12, 31))
@@ -155,3 +155,78 @@ def test_a_jump_of_more_than_forty_percent_is_named():
         (FY27, Decimal("9.43"), Decimal("2.36"))
     ]
     assert jumps(stored, [(FY27, _values("9.80"))], DAY) == []
+
+
+# --- An archived page, dated before what is stored --------------------------
+
+PAGE = "https://web.archive.org/web/20190610000000/https://finance.yahoo.com/quote/AAPL/analysis"
+JUNE = date(2019, 6, 10)
+
+
+def test_an_archived_page_inserts_its_day_with_its_page_and_text():
+    stored = [_row(1, DAY, DAY, _values("9.43"))]
+    changes = merge_dated(
+        stored,
+        [(FY27, _values("12.62"), "Current Year 2019: Avg. Estimate 12.62")],
+        JUNE,
+        url=PAGE,
+    )
+    (row,) = changes.inserted
+    assert (row.origin, row.as_of, row.seen_through) == (ARCHIVE, JUNE, JUNE)
+    assert (row.source_url, row.quote) == (
+        PAGE,
+        "Current Year 2019: Avg. Estimate 12.62",
+    )
+
+
+def test_an_archived_page_extends_the_week_before_when_unchanged():
+    week = JUNE - timedelta(days=MAX_GAP)
+    stored = [_row(1, week, week, _values("12.62"), origin=ARCHIVE)]
+    changes = merge_dated(stored, [(FY27, _values("12.62"), None)], JUNE)
+    assert changes.extended == [(1, JUNE)] and not changes.inserted
+    # A day more than a week after it starts a row of its own.
+    later = JUNE + timedelta(days=1)
+    assert merge_dated(stored, [(FY27, _values("12.62"), None)], later).inserted
+    # As does a change.
+    assert merge_dated(stored, [(FY27, _values("12.60"), None)], JUNE).inserted
+
+
+def test_an_archived_day_the_provider_saw_or_read_before_adds_nothing():
+    stored = [
+        _row(1, JUNE - timedelta(days=1), JUNE + timedelta(days=1), _values("9.43")),
+        _row(2, JUNE, JUNE, _values("12.62"), origin=ARCHIVE, group=Q1),
+    ]
+    observed = [(FY27, _values("12.62"), None), (Q1, _values("3.00"), None)]
+    assert not merge_dated(stored, observed, JUNE)
+
+
+def test_an_archived_page_leaves_other_origins_alone():
+    # A trend or history row of an earlier day is not the archive's row
+    # before, so the page starts its own.
+    stored = [
+        _row(
+            1,
+            JUNE - timedelta(days=2),
+            JUNE - timedelta(days=2),
+            _values("12.62"),
+            origin=TREND,
+        )
+    ]
+    changes = merge_dated(stored, [(FY27, _values("12.62"), None)], JUNE)
+    assert [r.origin for r in changes.inserted] == [ARCHIVE]
+
+
+def test_the_record_extends_unchanged_reports_and_adds_new_ones():
+    report = ("eps", date(2025, 5, 1))
+    stored = [
+        StoredRow(
+            1, HISTORY, report, JUNE, JUNE, (Decimal("1.65"), Decimal("1.63"), "USD")
+        )
+    ]
+    observed = [
+        (report, (Decimal("1.65"), Decimal("1.63"), "USD")),
+        (("eps", date(2025, 1, 30)), (Decimal("2.40"), Decimal("2.35"), "USD")),
+    ]
+    changes = merge(stored, observed, JUNE + timedelta(days=3), origin=HISTORY)
+    assert changes.extended == [(1, JUNE + timedelta(days=3))]
+    assert [r.group for r in changes.inserted] == [("eps", date(2025, 1, 30))]

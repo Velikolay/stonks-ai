@@ -16,6 +16,7 @@ from filings.core.periods import calendar_of
 from filings.core.schemas import (
     CONSENSUS_ESTIMATES,
     ESTIMATE_ACTUALS,
+    ESTIMATE_REPORTS,
     ESTIMATE_SNAPSHOTS,
     FILINGS,
     PRICE_ACTIONS,
@@ -307,12 +308,15 @@ def _actions(*rows: tuple) -> pl.DataFrame:
 
 
 def _run(
-    company_id, filings, snapshots, actuals=None, actions=None, seed=None
+    company_id, filings, snapshots, actuals=None, actions=None, seed=None, reports=None
 ) -> pl.DataFrame:
     data = CompanyData(company_id, shuffle_seed=seed)
     data.put(FILINGS, filings)
     data.put(ESTIMATE_SNAPSHOTS, snapshots)
     data.put(ESTIMATE_ACTUALS, actuals if actuals is not None else _actuals())
+    data.put(
+        ESTIMATE_REPORTS, reports if reports is not None else ESTIMATE_REPORTS.empty()
+    )
     data.put(PRICE_ACTIONS, actions if actions is not None else _actions())
     return run_consensus_estimates(data)
 
@@ -639,7 +643,11 @@ def test_the_rows_do_not_depend_on_the_order_they_load_in():
         assert _run(1, APPLE, APPLE_SNAPSHOTS, seed=seed).equals(plain)
 
 
-def test_the_pipeline_reads_raw_tables_and_publishes_its_table():
-    assert [s.name for s in ESTIMATES.stages] == ["consensus_estimates"]
-    assert ESTIMATES.publishes == ("consensus_estimates",)
+def test_the_pipeline_reads_raw_tables_and_publishes_its_tables():
+    assert [s.name for s in ESTIMATES.stages] == [
+        "consensus_estimates",
+        "estimate_surprises",
+    ]
+    assert ESTIMATES.publishes == ("consensus_estimates", "estimate_surprises")
     assert ESTIMATES.config == ()
+    assert ESTIMATES.follows == ("kpi",)

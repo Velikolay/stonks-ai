@@ -1,0 +1,128 @@
+{
+ "finance": {
+  "error": null,
+  "result": [
+   {
+    "criteriaMeta": {
+     "criteria": [
+      {
+       "dependentValues": [],
+       "field": "ticker",
+       "labelsSelected": [],
+       "operators": [
+        "EQ"
+       ],
+       "subField": null,
+       "values": [
+        "AAPL"
+       ]
+      }
+     ],
+     "entityIdType": "EARNINGS",
+     "offset": 0,
+     "size": 100,
+     "sortField": "startdatetime",
+     "sortType": "DESC",
+     "topOperator": "EQ"
+    },
+    "documents": [
+     {
+      "columns": [
+       {
+        "id": "startdatetime",
+        "label": "Event Start Date",
+        "type": "DATE"
+       },
+       {
+        "id": "eventtype",
+        "label": "Event Type",
+        "type": "STRING"
+       },
+       {
+        "id": "dateisestimate",
+        "label": "Estimate Date",
+        "type": "BOOLEAN"
+       },
+       {
+        "id": "epsestimate",
+        "label": "EPS Estimate",
+        "type": "NUMBER"
+       },
+       {
+        "id": "epsactual",
+        "label": "Reported EPS",
+        "type": "NUMBER"
+       },
+       {
+        "id": "epssurprisepct",
+        "label": "Surprise (%)",
+        "type": "NUMBER"
+       }
+      ],
+      "entityIdType": "EARNINGS",
+      "rows": [
+       [
+        "2025-05-01T20:30:00.000Z",
+        "2",
+        false,
+        1.63,
+        1.65,
+        1.41
+       ],
+       [
+        "2025-02-27T17:00:00.000Z",
+        "11",
+        true,
+        null,
+        null,
+        null
+       ],
+       [
+        "2025-01-30T21:31:00.000Z",
+        "2",
+        false,
+        2.35,
+        2.4,
+        2.15
+       ],
+       [
+        "2024-10-31T20:31:00.000Z",
+        "2",
+        false,
+        1.6,
+        1.64,
+        2.35
+       ],
+       [
+        "2024-08-01T20:30:00.000Z",
+        "2",
+        false,
+        1.35,
+        1.4,
+        3.99
+       ],
+       [
+        "2000-01-19T05:00:00.000Z",
+        "2",
+        false,
+        0.01,
+        0.01,
+        11.21
+       ],
+       [
+        "1999-10-13T04:00:00.000Z",
+        "2",
+        false,
+        0.0,
+        0.0,
+        12.62
+       ]
+      ]
+     }
+    ],
+    "rawCriteria": "{\"size\":100,\"offset\":0,\"sortField\":\"startdatetime\",\"sortType\":\"DESC\",\"entityIdType\":\"earnings\",\"includeFields\":[\"startdatetime\",\"eventtype\",\"dateisestimate\",\"epsestimate\",\"epsactual\",\"epssurprisepct\"],\"query\":{\"operator\":\"eq\",\"operands\":[\"ticker\",\"AAPL\"]}}",
+    "total": 7
+   }
+  ]
+ }
+}

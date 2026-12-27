@@ -1,7 +1,8 @@
 -- Analyst consensus estimates (docs/estimates.md): what make
--- estimates-ingest stored in raw.estimate_series and raw.estimate_snapshots,
--- and how the estimates refresh group placed it on the company's fiscal
--- periods in derived.consensus_estimates. A consensus cannot be fetched
+-- estimates-ingest stored in raw.estimate_series, raw.estimate_snapshots and
+-- raw.estimate_reports, and how the estimates refresh group placed it on the
+-- company's fiscal periods in derived.consensus_estimates and set each
+-- quarter's consensus against its actual in derived.estimate_surprises. A consensus cannot be fetched
 -- again for a past day, so a listing that stops being asked loses days for
 -- good: the first two sections are the ones to clear at once.
 
@@ -148,7 +149,9 @@ ORDER BY l.company_id, l.ticker, l.metric;
 -- move by less than 5 cents are left out. A split's ratio here means the
 -- refresh put the switch to the new count on the wrong day
 -- (placement.switch_day); another jump is a period the provider re-dated,
--- or a revision worth reading in the payload.
+-- or a revision worth reading in the payload. Only snapshots at most 14
+-- days apart are compared: an archived page months after the one before
+-- (section 10 of docs/estimates.md) is no jump.
 WITH ordered AS (
     SELECT c.company_id, c.ticker_id, c.source, c.metric, c.period,
            c.fiscal_year, c.fiscal_quarter, c.as_of, c.origin, c.mean,
@@ -167,6 +170,10 @@ releases AS (
     SELECT DISTINCT ticker_id, reported_on
     FROM derived.consensus_estimates
     WHERE period = 'quarter' AND reported_on IS NOT NULL
+    UNION
+    SELECT DISTINCT ticker_id, reported_on
+    FROM derived.estimate_surprises
+    WHERE reported_on IS NOT NULL
 )
 SELECT o.company_id,
        t.ticker,
@@ -186,6 +193,7 @@ FROM ordered o
 JOIN core.tickers t ON t.id = o.ticker_id
 WHERE o.previous_mean IS NOT NULL
   AND o.previous_mean <> 0
+  AND o.as_of - o.previous_as_of <= 14
   AND abs(o.mean - o.previous_mean) > 0.25 * greatest(abs(o.mean), abs(o.previous_mean))
   AND (o.metric <> 'eps' OR abs(o.mean - o.previous_mean) >= 0.05)
   AND NOT EXISTS (
@@ -197,12 +205,108 @@ WHERE o.previous_mean IS NOT NULL
 ORDER BY o.company_id, t.ticker, o.metric, o.period, o.fiscal_year,
          o.fiscal_quarter, o.as_of;
 
+\echo '--- Quarters whose actual follows neither EPS series of the company ---'
+-- The provider's actual (the street's figure) against the company's diluted
+-- EPS as first printed, GAAP and non-GAAP, all on today's share count
+-- (surprises.py): where the company prints both and the actual is neither,
+-- within their rounding. A one-off the street adjusts that the company's
+-- non-GAAP figure keeps (or the reverse), a KPI EPS read wrong, or a split
+-- the provider applied on another day than it lists. Quarters where the
+-- company prints only one series are in the next section, as unknown.
+SELECT s.company_id,
+       t.ticker,
+       s.fiscal_year,
+       s.fiscal_quarter,
+       s.reported_on,
+       s.origin,
+       s.actual,
+       s.estimate,
+       s.eps_diluted,
+       s.non_gaap_eps_diluted,
+       s.split_factor,
+       s.currency
+FROM derived.estimate_surprises s
+JOIN core.tickers t ON t.id = s.ticker_id
+WHERE s.basis = 'unknown'
+  AND s.eps_diluted IS NOT NULL
+  AND s.non_gaap_eps_diluted IS NOT NULL
+ORDER BY s.company_id, t.ticker, s.fiscal_year, s.fiscal_quarter;
+
+\echo '--- The basis of the provider actuals, by company ---'
+-- How many quarters' actuals follow the company's GAAP diluted EPS, its
+-- non-GAAP one, neither (unknown), or could not be compared (no KPI EPS in
+-- the actual's currency). Not a defect: it says which EPS a forward P/E on
+-- this company's consensus stands beside (docs/estimates.md, section 10).
+SELECT s.company_id,
+       t.ticker,
+       coalesce(s.basis, 'not compared') AS basis,
+       count(*) AS quarters,
+       min(s.fiscal_year) AS first_year,
+       max(s.fiscal_year) AS last_year
+FROM derived.estimate_surprises s
+JOIN core.tickers t ON t.id = s.ticker_id
+GROUP BY s.company_id, t.ticker, coalesce(s.basis, 'not compared')
+ORDER BY s.company_id, t.ticker, basis;
+
+\echo '--- Archived pages read as nothing, by year ---'
+-- make estimates-ingest BACKFILL=1 keeps the text of every archived copy of
+-- the provider's page it fetched; one that gave no consensus is stored as
+-- archive_unread, so its week is not fetched again. A year whose copies
+-- mostly read as nothing is a layout yahoo_archive.py does not read (or a
+-- consent page the archive captured): open one by its URL.
+SELECT t.company_id,
+       t.ticker,
+       extract(year FROM p.observed_on)::int AS year,
+       count(*) FILTER (WHERE p.kind = 'archive_unread') AS unread,
+       count(*) FILTER (WHERE p.kind = 'archive') AS read,
+       min(p.url) FILTER (WHERE p.kind = 'archive_unread') AS first_unread_url
+FROM raw.estimate_payloads p
+JOIN core.tickers t ON t.id = p.ticker_id
+WHERE p.kind IN ('archive', 'archive_unread')
+GROUP BY t.company_id, t.ticker, extract(year FROM p.observed_on)
+HAVING count(*) FILTER (WHERE p.kind = 'archive_unread') > 0
+ORDER BY t.company_id, t.ticker, year;
+
+\echo '--- Archived figures in another currency than the live ones ---'
+-- The currency an archived page printed against the one the live responses
+-- give the same metric. TSMC's archived revenue is in US dollars and its
+-- live revenue in New Taiwan dollars: both are as the provider gave them,
+-- and nothing that divides by a consensus may set one beside the other
+-- without converting (section 10). Pages before about 2010 print no
+-- currency, so their rows have none; they are left out here, since every
+-- listing has them.
+WITH live AS (
+    SELECT ticker_id, source, metric,
+           mode() WITHIN GROUP (ORDER BY currency) AS currency
+    FROM raw.estimate_snapshots
+    WHERE origin = 'provider' AND currency IS NOT NULL
+    GROUP BY ticker_id, source, metric
+)
+SELECT t.company_id,
+       t.ticker,
+       a.metric,
+       a.currency AS archived_currency,
+       l.currency AS live_currency,
+       count(*) AS snapshots,
+       min(a.as_of) AS first_as_of,
+       max(a.as_of) AS last_as_of
+FROM raw.estimate_snapshots a
+JOIN live l ON l.ticker_id = a.ticker_id AND l.source = a.source
+           AND l.metric = a.metric
+JOIN core.tickers t ON t.id = a.ticker_id
+WHERE a.origin = 'archive'
+  AND a.currency IS NOT NULL
+  AND a.currency <> l.currency
+GROUP BY t.company_id, t.ticker, a.metric, a.currency, l.currency
+ORDER BY t.company_id, t.ticker, a.metric, a.currency;
+
 \echo '--- Coverage by company, origin and year ---'
 -- Every listing's placed snapshots by the year of their first day: how many
 -- periods they cover and on how many days a consensus was seen. provider
 -- is a day the ingest asked for; trend the provider's own EPS means 7 to 90
--- days back, which seed a new series and heal a missed run. Not a defect:
--- read it for the years a forward ratio can be computed on.
+-- days back, which seed a new series and heal a missed run; archive a copy
+-- of the provider's page the Internet Archive kept, at most one a week.
+-- Not a defect: read it for the years a forward ratio can be computed on.
 SELECT c.company_id,
        t.ticker,
        c.origin,

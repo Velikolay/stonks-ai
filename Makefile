@@ -66,7 +66,7 @@ help:
 	@echo "Market data commands (see docs/market-data.md):"
 	@echo "  prices-ingest     - Store daily price bars of every priced listing (TICKERS=, COMPANY_IDS=, PROBE=1 one request per exchange until a new day is final, FULL=1 whole histories, FORCE=1 take the provider's bars over a conflict)"
 	@echo "  prices-schedule   - Print the crontab lines that keep the prices up to date from this checkout (add them with crontab -e)"
-	@echo "  estimates-ingest  - Store today's analyst consensus of every priced listing (TICKERS=, COMPANY_IDS=; docs/estimates.md)"
+	@echo "  estimates-ingest  - Store today's analyst consensus of every priced listing (TICKERS=, COMPANY_IDS=; BACKFILL=1 WEEKS= also reads the quarterly record and archived pages; docs/estimates.md)"
 	@echo "  estimates-schedule - Print the crontab line that stores the consensus once a day from this checkout"
 	@echo "  estimates-backup  - Write every stored consensus snapshot to DEST= (nothing can fetch a past day again)"
 	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored, and refresh"
@@ -203,7 +203,9 @@ estimates-ingest:
 	python -m filings.scripts.estimates ingest \
 		$(if $(TICKERS),--tickers $(TICKERS)) \
 		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
-		$(if $(JOBS),--jobs $(JOBS))
+		$(if $(JOBS),--jobs $(JOBS)) \
+		$(if $(BACKFILL),--backfill) \
+		$(if $(WEEKS),--weeks $(WEEKS))
 
 ESTIMATES_CRON = cd $(CURDIR) && mkdir -p logs && PATH=$(CURDIR)/venv/bin:/usr/bin:/bin make -s estimates-ingest
 estimates-schedule:

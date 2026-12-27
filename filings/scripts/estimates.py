@@ -4,6 +4,7 @@
 
     python -m filings.scripts.estimates ingest                     # every priced listing
     python -m filings.scripts.estimates ingest --tickers AAPL,TSM  # or --companies 1,19
+    python -m filings.scripts.estimates ingest --backfill --weeks 20 --tickers AAPL
     python -m filings.scripts.estimates backup backups/            # every raw row, by ticker
     python -m filings.scripts.estimates restore backups/estimates-20261226-221500.jsonl.gz
 
@@ -15,9 +16,17 @@ consensus did not change. The responses go into the blob store
 whose estimates changed, and after a restore of every company the backup
 names, so ``derived.consensus_estimates`` and the API read what is stored.
 
-An ingest or a restore holds the estimates lock (``ESTIMATES_LOCK``) from
-start to end. An ingest that finds it held stops with exit status 0, since
-the next scheduled run catches up; a restore stops with 1.
+``--backfill`` then reads what earlier days left (docs/estimates.md,
+section 10): the provider's quarterly record, and the Internet Archive's
+copies of its page, one a week, newest first, up to ``--weeks`` weeks a
+listing. A week read before is not read again, so a run of hours can be
+stopped and started again.
+
+An ingest holds the estimates lock (``ESTIMATES_LOCK``) while it stores the
+day's consensus and refreshes, and a backfill for each page it writes. An
+ingest that finds it held waits up to 15 minutes, then stops with exit
+status 0, since the next scheduled run catches up; a restore stops at once
+with 1.
 
 Exit status: 0 when every listing was stored and refreshed, 1 when one
 failed or did not refresh, or a restore could not load or refresh, 2 when
@@ -40,10 +49,19 @@ from typing import Any, List, Optional, Sequence
 from dotenv import load_dotenv
 
 from filings.db import AsyncFilingsDatabase
-from filings.db.estimates import OK, TABLE_ORDER, from_json, to_json
+from filings.db.estimates import FAILED, LOCK_WAIT, OK, TABLE_ORDER, from_json, to_json
 from filings.documents.store import BlobStore
+from filings.market.estimates import archive as estimates_archive
 from filings.market.estimates import provider as estimates_provider
-from filings.market.estimates.ingest import JOBS, Outcome, update_listings
+from filings.market.estimates.ingest import (
+    JOBS,
+    ArchiveProvider,
+    Backfill,
+    Outcome,
+    backfill_archive,
+    backfill_record,
+    update_listings,
+)
 from filings.market.estimates.stages import ESTIMATES
 from filings.market.prices.ingest import resolve_listings
 from filings.refresh.pipeline import RefreshReport, refresh_companies
@@ -90,6 +108,22 @@ def summary(outcomes: Sequence[Outcome]) -> str:
     return "\n".join(lines)
 
 
+def backfill_summary(backfills: Sequence[Backfill]) -> str:
+    """One line per listing: what its backfill read and wrote."""
+    header = (
+        f"{'ticker':<8} {'company':>7} {'status':<7} {'reports':>7} {'weeks':>5} "
+        f"{'pages':>5} {'read':>5} {'new':>5} {'seen':>5} message"
+    )
+    lines = [header, "-" * len(header)]
+    for b in backfills:
+        lines.append(
+            f"{b.listing.ticker:<8} {b.listing.company_id:>7} {b.status:<7} "
+            f"{b.reports:>7} {b.weeks:>5} {b.pages:>5} {b.read:>5} {b.snapshots:>5} "
+            f"{b.extended:>5} {b.message or '; '.join(b.warnings[:3])}"
+        )
+    return "\n".join(lines)
+
+
 async def ingest(
     *,
     database_url: str,
@@ -98,16 +132,21 @@ async def ingest(
     jobs: int,
     provider_name: Optional[str],
     payloads: Optional[Any] = None,
+    backfill: bool = False,
+    weeks: Optional[int] = None,
+    archive: Optional[ArchiveProvider] = None,
 ) -> int:
-    """Store the listings' consensus. Returns the process exit code."""
+    """Store the listings' consensus, and with ``backfill`` what earlier
+    days left. Returns the process exit code."""
     try:
         source = estimates_provider(provider_name)
     except ValueError as exc:
         raise EstimatesError(str(exc)) from exc
+    blobs = BlobStore() if payloads is None else payloads
     database = AsyncFilingsDatabase(database_url)
     await database.initialize()
     try:
-        async with database.estimates.run_lock() as held:
+        async with database.estimates.run_lock(wait=LOCK_WAIT) as held:
             if not held:
                 logger.warning("another estimates run is going; this one stops")
                 return 0
@@ -119,18 +158,62 @@ async def ingest(
             if not listings:
                 raise EstimatesError("no priced listing matches")
             outcomes = await update_listings(
-                database.estimates,
-                source,
-                listings,
-                BlobStore() if payloads is None else payloads,
-                jobs=jobs,
+                database.estimates, source, listings, blobs, jobs=jobs
             )
             print(summary(outcomes), flush=True)
             report = await refresh_changed(outcomes, database_url, jobs)
-            bad = problems or any(o.status != OK for o in outcomes)
-            return 1 if bad or not report.ok else 0
+            bad = (
+                bool(problems) or any(o.status != OK for o in outcomes) or not report.ok
+            )
+        if backfill:
+            pages = archive if archive is not None else estimates_archive(source.name)
+            backfills = []
+            for listing in listings:
+                backfills.append(
+                    await _backfill(
+                        database.estimates, source, pages, listing, blobs, weeks
+                    )
+                )
+            print(backfill_summary(backfills), flush=True)
+            report = await refresh_estimates(
+                [b.listing.company_id for b in backfills if b.changed],
+                database_url,
+                jobs,
+            )
+            bad = bad or any(b.status != OK for b in backfills) or not report.ok
+        return 1 if bad else 0
     finally:
         await database.aclose()
+
+
+async def _backfill(
+    store: Any,
+    source: Any,
+    archive: Optional[ArchiveProvider],
+    listing: Any,
+    payloads: Any,
+    weeks: Optional[int],
+) -> Backfill:
+    """One listing's backfill; a failure is kept to its listing."""
+    outcome = Backfill(listing)
+    try:
+        if hasattr(source, "record"):
+            await backfill_record(store, source, listing, payloads, outcome)
+        if archive is not None:
+            await backfill_archive(
+                store,
+                archive,
+                listing,
+                source.symbol_for(listing.ticker),
+                payloads,
+                outcome,
+                weeks=weeks,
+            )
+    except Exception as exc:  # noqa: BLE001 - kept to its listing
+        logger.exception("%s: backfill failed", listing.ticker)
+        outcome.status = FAILED
+        outcome.message = f"{type(exc).__name__}: {exc}"
+    return outcome
 
 
 async def refresh_changed(
@@ -216,10 +299,11 @@ def read_backup(path: Path) -> dict[str, list[dict[str, Any]]]:
                 raise EstimatesError(f"{path}: unknown table {entry.get('table')!r}")
             tables[entry["table"]].append(from_json(entry["row"]))
     counts = {name: len(rows) for name, rows in tables.items()}
-    if counts != header.get("rows"):
-        raise EstimatesError(
-            f"{path} is incomplete: {counts} rows, header {header.get('rows')}"
-        )
+    # A backup written before a table existed names none of its rows.
+    listed = header.get("rows") or {}
+    expected = {name: listed.get(name, 0) for name in TABLE_ORDER}
+    if counts != expected or set(listed) - set(TABLE_ORDER):
+        raise EstimatesError(f"{path} is incomplete: {counts} rows, header {listed}")
     return tables
 
 
@@ -242,7 +326,7 @@ async def restore(*, database_url: str, src: Path) -> int:
             print(
                 "restored "
                 + ", ".join(
-                    f"{gained[name]} of {len(tables[name])} {name}"
+                    f"{gained.get(name, 0)} of {len(tables.get(name, ()))} {name}"
                     for name in TABLE_ORDER
                 ),
                 flush=True,
@@ -268,6 +352,16 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     run.add_argument(
         "--provider",
         help="Estimates provider (default: ESTIMATES_PROVIDER, else yahoo)",
+    )
+    run.add_argument(
+        "--backfill",
+        action="store_true",
+        help="Also read the provider's quarterly record and its archived pages",
+    )
+    run.add_argument(
+        "--weeks",
+        type=int,
+        help="With --backfill: at most this many archived weeks a listing",
     )
     dump = commands.add_parser("backup", help="Write every raw row to a directory")
     dump.add_argument("dest", type=Path)
@@ -298,6 +392,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 companies=_companies(args.companies),
                 jobs=args.jobs,
                 provider_name=args.provider,
+                backfill=args.backfill,
+                weeks=args.weeks,
             )
         )
     except EstimatesError as exc:

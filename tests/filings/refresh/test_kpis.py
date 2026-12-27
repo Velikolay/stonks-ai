@@ -1817,13 +1817,16 @@ def test_a_failing_kpi_stage_skips_its_group_and_never_the_statements():
     assert [(f.group, f.stage) for f in failures] == [("kpi", "kpi_facts_normalized")]
     assert "a KPI bug" in failures[0].error
     assert [r.stage for r in results] == ["yearly_financials"]
-    # The ratios follow the KPIs: a KPI refresh rebuilds them after it.
+    # The estimates (whose surprises read the KPI EPS) and the ratios follow
+    # the KPIs: a KPI refresh rebuilds them after it.
     assert [s.name for s in pipeline.select_stages(["kpi"])] == [
         "kpi_facts_normalized",
         "quarterly_kpis",
         "half_yearly_kpis",
         "yearly_kpis",
         "kpi_guidance",
+        "consensus_estimates",
+        "estimate_surprises",
         "ratio_inputs",
         "period_ratios",
         "valuation_bases",

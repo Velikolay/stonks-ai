@@ -1,6 +1,6 @@
 # Analyst consensus estimates: design and implementation plan
 
-Status (2026-12-26): phases 1 and 2 are built. Phase 1 is the raw store, Yahoo's consensus behind an `EstimatesProvider` interface, the payloads in the blob store, `make estimates-ingest`, `make estimates-backup` and `estimates-restore`, and the schedule lines: from its first run every priced listing's consensus is kept day by day, which is the part nothing can make up later. Phase 2 is the `estimates` refresh group, which places each snapshot on the company's fiscal quarter or year on today's share count, the `/estimates` endpoints and diagnostic `22`. Phases 3 to 7 are the design below: history from the Internet Archive and Yahoo's quarterly record, the agent tier for fiscal years three to five, the forward ratios, the docs and the UI. Section 14 lists the build order, and section 15 the owner's decisions.
+Status (2026-12-27): phases 1 to 3 are built. Phase 1 is the raw store, Yahoo's consensus behind an `EstimatesProvider` interface, the payloads in the blob store, `make estimates-ingest`, `make estimates-backup` and `estimates-restore`, and the schedule lines: from its first run every priced listing's consensus is kept day by day, which is the part nothing can make up later. Phase 2 is the `estimates` refresh group, which places each snapshot on the company's fiscal quarter or year on today's share count, the `/estimates` endpoints and diagnostic `22`. Phase 3 is the history: Yahoo's quarterly record of each quarter's final consensus and actual, the Internet Archive's copies of Yahoo's page from 2003 (`BACKFILL=1`), and each quarter's surprise against the company's own EPS. Phases 4 to 7 are the design below: the agent tier for fiscal years three to five, the forward ratios, the docs and the UI. Section 14 lists the build order, and section 15 the owner's decisions.
 
 ## 1. Context
 
@@ -25,7 +25,7 @@ Decisions taken by the owner (2026-12-26):
 | What is stored | Consensus **snapshots**. One row per listing, metric and period for each run of days on which the consensus stood at the same values: `as_of` is the first day seen, `seen_through` the last. "As known on day D" is the latest row with `as_of <= D`. Rows are only added or extended, never rewritten, except a row first seen today. Only the ingest writes them |
 | Why snapshots | A consensus cannot be fetched again for a past day. Yahoo serves today's values and the EPS mean 7, 30, 60 and 90 days ago, nothing older. So the store is the record, and each daily run adds to it |
 | Raw payloads | Every response goes into the blob store ([documents/store.py](../filings/documents/store.py), content-addressed by SHA-256), named by `raw.estimate_payloads` per listing and day. A parser fix re-reads them, and the fields not parsed yet (price targets, ratings, revision counts) stay recoverable |
-| Provider | An `EstimatesProvider` protocol, chosen by `ESTIMATES_PROVIDER` (default `yahoo`), as [prices/provider.py](../filings/market/prices/provider.py) is. Phase 3 adds a second implementation of the same history contract: the archive of Yahoo's page |
+| Provider | An `EstimatesProvider` protocol, chosen by `ESTIMATES_PROVIDER` (default `yahoo`), as [prices/provider.py](../filings/market/prices/provider.py) is. Phase 3 adds two optional protocols beside it, for Yahoo's quarterly record and the archive of Yahoo's page (section 5) |
 | Agent tier | `consensus-estimates.csv` in the company's folder, in git, each row with its URL, as-of day and quote. A config table loaded by `make overrides-load`, as `kpi-manual-facts.csv` is. Written only by the skill `source-consensus-estimates` (phase 4) |
 | Origins | `provider` (the live response), `trend` (Yahoo's EPS mean 7, 30, 60 and 90 days ago, which seeds the 90 days before the first run and fills missed runs), `history` (Yahoo's per-quarter record), `archive` (the Internet Archive's captures), and `manual` (the CSV). Where two give one period and day, the first in that order wins |
 | Derived | Pipeline `estimates`, after `prices` and before `ratios`. It places each snapshot on its fiscal period and today's share count, pairs each quarter's final consensus with its actual, and builds the forward bases a daily ratio divides by |
@@ -55,8 +55,8 @@ Checked by request on 2026-12-26.
 | Source | Gives | Limits |
 | --- | --- | --- |
 | Yahoo `v10/finance/quoteSummary`, modules `earningsTrend`, `earningsHistory`, `earnings`, `calendarEvents` (and `financialData`, `defaultKeyStatistics`, `recommendationTrend`, `price`, kept in the payload) | For four periods (`0q`, `+1q`, `0y`, `+1y`): EPS and revenue mean, low and high, analyst count, the year-ago figure and the currency. The EPS mean 7, 30, 60 and 90 days ago. The last four quarters' final consensus against the actual, with the day each was reported. The next earnings date, and whether it is estimated. About 17 KB a ticker | Needs a cookie (from `fc.yahoo.com`, which answers 404 and sets it) and a crumb (`/v1/test/getcrumb`). **Two fiscal years only, and the "+5y" growth rate the page used to show is gone.** No history of forward estimates |
-| Yahoo `v1/finance/visualization` (earnings) | Each quarter's EPS consensus, actual and surprise: 127 of Apple's quarters from 1993 | Stopped updating in mid 2025. EPS rounded to cents on today's share count (0.01 for Apple's 2000 quarters) |
-| The Internet Archive's captures of Yahoo's estimates page | The same four periods as they stood on the capture day, with analyst counts and the five-year growth rate. `finance.yahoo.com/q/ae?s=` from 2003 to 2016 (HTML tables), `/quote/<T>/analysis` from 2018 (JSON in the page). Both parsed in a probe: Apple's June 2007 capture gives FY07 3.54 and FY08 4.07 (25 analysts) and 21.1% a year; June 2019 gives 11.43, 12.62 and 12% | Density follows the ticker: 1,176 capture days for Apple, 45 for Moody's |
+| Yahoo `v1/finance/visualization` (earnings), a POST with the crumb | Each quarter's reported day, EPS consensus, actual and surprise: 126 of Apple's quarters from 1993, 107 of TSMC's, 104 of ASML's (2026-12-27) | Stopped updating in May 2025. EPS rounded to cents on today's share count (0.01 for Apple's 2000 quarters), and no currency |
+| The Internet Archive's captures of Yahoo's estimates page | The same four periods as they stood on the capture day, with analyst counts and the five-year growth rate. `finance.yahoo.com/q/ae?s=` from 2003 to 2016 (HTML tables), `/quote/<T>/analysis` from 2018 (JSON in the page to 2022, tables from late 2022 into 2024, JSON again from 2024; section 10). Both parsed in a probe: Apple's June 2007 capture gives FY07 3.54 and FY08 4.07 (25 analysts) and 21.1% a year; June 2019 gives 11.43, 12.62 and 12% | Density follows the ticker: 1,176 capture days for Apple, 45 for Moody's |
 | Free pages for years +2 on | MarketScreener shows three years, Finviz a five-year EPS growth rate | stockanalysis.com paywalls them. MarketScreener (403) and Zacks refuse scripts. Nasdaq's API timed out. Hence the agent, in a browser |
 
 What shapes the rules:
@@ -75,16 +75,18 @@ What shapes the rules:
 | [filings/market/estimates/provider.py](../filings/market/estimates/provider.py), [\_\_init\_\_.py](../filings/market/estimates/__init__.py) | sources | The protocol and the registry (`ESTIMATES_PROVIDER`) | 1 |
 | [filings/market/estimates/yahoo.py](../filings/market/estimates/yahoo.py) | sources | quoteSummary with the crumb, parsed into the models | 1 |
 | [filings/market/estimates/snapshots.py](../filings/market/estimates/snapshots.py) | sources | The merge rules of section 7, pure | 1 |
-| [filings/market/estimates/ingest.py](../filings/market/estimates/ingest.py) | sources | One listing's update, and many at once | 1 |
-| [filings/market/http.py](../filings/market/http.py) | sources | Extended: query parameters, text, a visit for cookies, `Unauthorized` | 1 |
+| [filings/market/estimates/ingest.py](../filings/market/estimates/ingest.py) | sources | One listing's update, and many at once; a listing's backfill (`backfill_record`, `backfill_archive`, phase 3) | 1, 3 |
+| [filings/market/http.py](../filings/market/http.py) | sources | Extended: query parameters, text, a visit for cookies, `Unauthorized`; bytes and a JSON POST (phase 3) | 1, 3 |
 | [filings/db/estimates.py](../filings/db/estimates.py) | storage | The store, the run lock, backup and restore | 1 |
 | [filings/scripts/estimates.py](../filings/scripts/estimates.py) | composition | `make estimates-ingest`, `-backup`, `-restore` | 1 |
 | [filings/market/estimates/placement.py](../filings/market/estimates/placement.py) | sources | Placing a period, the years ahead, the day a period's results came out, the split switch, pure | 2 |
 | [filings/splits/counts.py](../filings/splits/counts.py) | sources | `per_share_factor`: a per-share figure onto today's count across the splits after its day, for any pipeline | 2 |
 | [filings/market/estimates/stages.py](../filings/market/estimates/stages.py) | pipelines, layer `estimates` | The `ESTIMATES` record: `consensus_estimates`; `estimate_surprises` (3), `forward_bases` (5) | 2, 3, 5 |
 | `filings/market/estimates/forward.py` | sources | Staleness and the NTM blend of the forward bases | 5 |
-| `filings/market/estimates/yahoo_history.py`, `yahoo_archive.py` | sources | Yahoo's quarterly record; the archive's captures (CDX listing paced and retried as [documents/ir.py](../filings/documents/ir.py) does, at most one capture a week) | 3 |
-| [api/estimates.py](../api/estimates.py) | composition | `/estimates` endpoints | 2 |
+| [filings/market/estimates/yahoo.py](../filings/market/estimates/yahoo.py) | sources | Also Yahoo's quarterly record (`record`, `parse_record`) | 3 |
+| [filings/market/estimates/yahoo_archive.py](../filings/market/estimates/yahoo_archive.py) | sources | The archive's copies of Yahoo's page: the CDX listing, the three layouts' readers, `YahooArchive` | 3 |
+| [filings/market/estimates/surprises.py](../filings/market/estimates/surprises.py) | sources | The quarter a report is of, and which EPS series an actual follows, pure | 3 |
+| [api/estimates.py](../api/estimates.py) | composition | `/estimates` endpoints | 2, 3 |
 
 Reused as they are: `Client` and `Throttle`, `priced_tickers()` and `resolve_listings` of the prices, `calendar_of` with `FiscalCalendar.period_of` and `period_end_of`, the own filing days of the ratios, the run-lock pattern of [db/prices.py](../filings/db/prices.py), `refresh_companies`, `Pipeline.follows`, and (phase 5) the release rule of [prices/periods.py](../filings/market/prices/periods.py).
 
@@ -97,7 +99,24 @@ class EstimatesProvider(Protocol):
     def consensus(self, symbol: str) -> Consensus: ...
 ```
 
-`Consensus` holds the symbol, `as_of` (the day in New York when the response was read), the estimates, the trend points, the actuals, the next earnings date, the payload as received and its URL without the crumb. An unknown symbol raises `UnknownSymbol`. A network or provider error raises, and the caller keeps it to the one listing. Phase 3 adds `history(symbol, since)` for the sources that serve past days.
+`Consensus` holds the symbol, `as_of` (the day in New York when the response was read), the estimates, the trend points, the actuals, the next earnings date, the payload as received and its URL without the crumb. An unknown symbol raises `UnknownSymbol`. A network or provider error raises, and the caller keeps it to the one listing.
+
+Phase 3 adds two more protocols in [ingest.py](../filings/market/estimates/ingest.py), each optional:
+
+```python
+class RecordProvider(EstimatesProvider, Protocol):   # a provider that keeps a record of past quarters
+    def record(self, symbol: str, currency: Optional[str] = None) -> Record: ...
+
+class ArchiveProvider(Protocol):                     # dated copies of a provider's page
+    name: str                                        # the source its rows are stored under: "yahoo"
+    per_week: int                                    # copies tried a week
+    def captures(self, symbol: str) -> list[Capture]: ...
+    def day_of(self, capture: Capture) -> date: ...
+    def page(self, capture: Capture, symbol: str, year_end_month: Optional[int]) -> tuple[bytes, Optional[ArchivedPage]]: ...
+    def unread(self, capture: Capture, body: bytes) -> bytes: ...
+```
+
+The backfill reads the record where the provider has one, and the archive registered under the provider's name (`ARCHIVES` in [\_\_init\_\_.py](../filings/market/estimates/__init__.py)). A provider with neither has no history to read, and its series starts on its first run.
 
 Yahoo's adapter ([yahoo.py](../filings/market/estimates/yahoo.py)):
 
@@ -127,8 +146,12 @@ raw.estimate_actuals    id; unique (ticker_id, source, origin, metric, period_en
     the provider's own reported figure (the street's basis) and its final consensus:
     reported_on, actual, estimate, currency, as_of, seen_through, payload_sha256
 
+raw.estimate_reports    id; unique (ticker_id, source, origin, metric, reported_on, as_of)   phase 3
+    a reported quarter as the provider's record keeps it, dated by its reported day:
+    origin ('history'), metric ('eps'), actual, estimate, currency, as_of, seen_through, payload_sha256
+
 raw.estimate_payloads   PK (ticker_id, source, kind, observed_on)
-    kind ('quote_summary'; phase 3: 'history', 'archive'), fetched_at, url, sha256
+    kind ('quote_summary'; phase 3: 'history', 'archive', 'archive_unread'), fetched_at, url, sha256
 ```
 
 Derived, rebuilt by the `estimates` refresh group:
@@ -141,8 +164,11 @@ derived.consensus_estimates  PK snapshot_id (the raw snapshot's id)   phase 2
     as_of, seen_through, mean, low, high, analysts, year_ago, currency (per-share figures on today's count),
     split_factor (what they were multiplied by), reported_on (the day the period's results came out),
     source_url, quote
-derived.estimate_surprises   per fiscal quarter: final consensus, provider actual, surprise, and   phase 3
-    basis ('gaap', 'adjusted', 'unknown': which of our EPS series the actual follows)
+derived.estimate_surprises   PK (ticker_id, source, metric, fiscal_year, fiscal_quarter)   phase 3
+    company_id, origin ('provider' or 'history'), period_end, reported_on,
+    estimate, actual, surprise, surprise_pct (the provider's, on today's count), currency, split_factor,
+    eps_diluted, non_gaap_eps_diluted (the company's, as first printed, on today's count),
+    basis ('gaap', 'adjusted', 'unknown': which of the two the actual follows; null: not compared), as_of
 derived.forward_bases        per listing and effective_date: eps_fy1, eps_fy2, eps_ntm, revenue_fy1,   phase 5
     revenue_fy2, revenue_ntm, eps_growth_long_term, as_of, origin, approximate
 ```
@@ -207,9 +233,76 @@ The `estimates` pipeline ([stages.py](../filings/market/estimates/stages.py), th
 
 ## 10. History (phase 3)
 
-- **Yahoo's quarterly record** (`visualization`, from 1993 to mid 2025) as `history` actuals, and their final consensus as a one-day snapshot of the quarter on the day before it was reported. `estimate_surprises` pairs each quarter's consensus with the provider's actual, and says which of our EPS series the actual follows: GAAP `eps_diluted`, the non-GAAP EPS KPI, or neither within a cent.
-- **The archive** (`yahoo_archive.py`): CDX lists the captures of both page layouts per ticker, at most one a week is fetched, each capture is stored as a payload and parsed into `archive` snapshots on its capture day, with the five-year growth rate. A backfill is a one-time run of hours (about 4 seconds a capture) and can be resumed, since a capture already stored is not fetched again. `make estimates-ingest BACKFILL=1` runs it.
-- Coverage is measured per company and written here.
+Built in phase 3. `make estimates-ingest BACKFILL=1` reads two kinds of history after the day's run, one listing at a time, and refreshes the `estimates` group of the companies it changed. Both are written beside the live rows and never over them.
+
+**Yahoo's quarterly record** ([yahoo.py](../filings/market/estimates/yahoo.py), `YahooEstimates.record`). A POST to `v1/finance/visualization` with the crumb, 100 rows a page, up to ten pages: each quarter's reported day, EPS consensus and actual, 126 of Apple's quarters from 1993 to May 2025, 107 of TSMC's, 104 of ASML's. Only earnings rows count (`eventtype` 2); a row of another event, or a day Yahoo only expects, is left out. A row is dated by its time in New York, since Yahoo stamps an evening release at the next day's UTC. The figures are rounded to cents and stand on the share count of the day they are read, and the record names no currency, so they take the currency of the listing's live EPS.
+
+They go to `raw.estimate_reports` (origin `history`), keyed by the reported day, because the record names no period end. They are merged like the live rows (section 7), so a second backfill extends what it read before and adds what changed. The record is stored as a `history` payload. It is not a consensus snapshot, as the plan had it (decision H): its consensus is the quarter's final one, on another share count and rounding than the snapshots, and nothing reads a quarter as known the day before its results.
+
+**`derived.estimate_surprises`** ([surprises.py](../filings/market/estimates/surprises.py), the `estimate_surprises` stage). One row per listing and fiscal quarter, from the live actuals where they name the quarter, else from the record. A record's reported day is of the latest quarter the company's calendar ends 5 to 100 days before it. Both are put on today's share count by the provider's splits after the day they were read (decision E). Beside them stand the company's own diluted EPS as first printed, GAAP (`eps_diluted`) and non-GAAP (`non_gaap_eps_diluted`), from `quarterly_kpis`, each put on today's count by the splits after the day its results came out. `basis` says which one the provider's actual follows, within half a cent of the provider's rounding, half a cent of the company's on its own count, and 0.5%:
+
+- `gaap` where it follows the GAAP figure alone, or both where those agree with each other;
+- `adjusted` where it follows the non-GAAP figure alone;
+- the nearer where it follows both and they disagree;
+- `unknown` where it follows neither;
+- none where the company prints neither in the actual's currency.
+
+The report days also date the results of quarters the live actuals do not name, for the consensus rows' `reported_on`. The pipeline reads `quarterly_kpis`, so it now follows `kpi`: `STAGES=kpi` rebuilds it after the KPIs (decision K).
+
+**The archive** ([yahoo_archive.py](../filings/market/estimates/yahoo_archive.py)). Its CDX API lists the copies of both of Yahoo's pages, `finance.yahoo.com/q/ae?s=<T>` and `/quote/<T>/analysis`, made with status 200 and served as HTML. It keeps the listing's own symbol only (Apple's `AAPL.MX` and TSMC's `TSMA.TO` pages are other listings) and one copy a day in New York, oldest first. The client paces requests 4 seconds apart and retries a 429, a 5xx or a timeout four times, 30 seconds apart, since CDX often answers 503 or takes a minute. The backfill:
+
+- reads only days before the listing's first live day, which the archive's later copies only repeat (decision I);
+- takes the weeks no copy was read in before, in order of their days, and with `WEEKS=n` only the latest *n* of them;
+- tries up to three copies a week and stops at the first that reads. A copy that fails to download is tried again by the next backfill;
+- stores every copy it downloads as a payload, kind `archive` or, where it gave no consensus, `archive_unread`. Either way the week counts as read and is not downloaded again (decision J), so a backfill can be stopped and run again.
+
+A copy is in one of three layouts, each read in a probe and in the tests (the years are those of Apple's and Moody's copies read):
+
+| Layout | Pages | Read from |
+| --- | --- | --- |
+| `table` | `q/ae` 2003-2016, `/analysis` late 2022 into 2024 | The text of its "Earnings Est" and "Revenue Est" tables: a column per period, a row per figure ("Avg. Estimate", "No. of Analysts", "Low Estimate", "High Estimate", "Year Ago EPS"), and the "Next 5 Years (per annum)" growth rate |
+| `app_main` | `/analysis` 2018-2022 | The `QuoteSummaryStore` in `root.App.main`, read as a quoteSummary response (section 5). From late 2022 Yahoo encrypted it, and those pages print tables instead |
+| `sveltekit` | `/analysis` 2024 on | The quoteSummary response embedded with `data-sveltekit-fetched` |
+
+A table names its periods by month ("Current Qtr Mar-05", "Current Year Sep-05"), by year alone ("Current Year (2023)"), or, in 2003, not at all:
+
+- **By month.** The period end is that month's end.
+- **By year alone.** The year end is the listing's year-end month from its stored live rows. A backfill with no live rows reads no such year until a page dated by month gives the month.
+- **Not at all.** A quarter is then three or six months after the last quarter the page's "Earnings History" names. It is kept only where the current quarter's year-ago EPS is that history's first actual, which says the quarters line up. Its years are left out.
+- **The year check.** The current year must end between three months before the current quarter and a year after it, and the next year a year later; else the page's years are left out and its quarters kept.
+
+A figure in parentheses is negative, "N/A" none, a scale letter (K, M, B, T) whole units, and a percent a fraction.
+
+**Currency.** The estimate's own where the page gives it, else the page's ("Currency in USD" from about 2010; `price.currency` in the JSON layouts), else none. TSMC's archived revenue is in US dollars, its live revenue in New Taiwan dollars. Both are kept as given, and `22` lists the archived figures in another currency than the live ones (decision L). The pages before about 2010 name no currency, so their rows have none (Apple's and Moody's to April and May 2010): which currency a forward ratio reads them in is for phase 5 to decide, where a listing whose live figures share one currency could read them in it and TSMC could not.
+
+**Merging an archived page** (`merge_dated` in [snapshots.py](../filings/market/estimates/snapshots.py)). A page's figures are a snapshot of their own day, origin `archive`, with the copy's address as `source_url` and, for the `table` layout, the row's text as `quote`. The day may fall before rows already stored, so the rules are:
+
+- a day a provider row spans adds nothing, and nor does a day read before;
+- a page unchanged within seven days of the archive's row before it extends that row;
+- any other page starts a new row.
+
+Placement treats archive rows as any other (section 9); a day takes the provider's row first, then the trend's, the record's, the archive's.
+
+**The lock** (decision N). The day's run waits up to 15 minutes for the estimates lock (`LOCK_WAIT`), and a backfill takes it for each page's write only, so a backfill of hours never makes the scheduled run skip its day.
+
+**What is kept** (decision M). The payload of a copy is what the parser read, the quoteSummary JSON or the page's text, not the HTML: the 2023-2024 pages are 660 to 960 KB gzipped. A copy read as nothing keeps its text, for a parser that reads it later. Nothing re-reads stored payloads yet.
+
+**Coverage**, measured on the live store on 2026-12-27 after `make estimates-ingest TICKERS=AAPL,MCO BACKFILL=1`, which took 48 minutes (about six seconds a page):
+
+| | Apple | Moody's |
+| --- | --- | --- |
+| The record | 126 quarters, January 1993 to May 2025 | 98 quarters, February 2001 to April 2025 |
+| Weeks with a copy, copies read | 414, 413 (one of November 2019 read as nothing) | 54, 54 |
+| Archived snapshots | 2,975: 1,315 EPS, 1,422 revenue, 238 long-term growth | 446: 198, 198, 50 |
+| Days first seen, and range | 380, 2003-10-08 to 2026-12-09 | 48, 2004-01-11 to 2025-03-04 |
+| Days a year | 2 to 44; none in 2017 | 1 to 6; none in 2008, 2017, 2018 or after March 2025 |
+| Surprises | 114 quarters: 93 follow GAAP, 19 before fiscal 2002 not compared, 2 neither | 102: 39 GAAP (2000-2016), 53 adjusted (2006-2026), 10 neither (2003-2012) |
+
+- **Every archived row was placed**, its EPS on today's share count: Apple's June 2007 page gives fiscal 2007 3.54 and fiscal 2008 4.07 (2007-06-14), 0.1264 and 0.1454 on today's count, as the probe read them; its June 2019 pages give 11.44 and 12.65 (2019-06-17) and 11.43 and 12.61 (2019-07-01).
+- **2017 has no copy** for either company. For Apple the archive lists no copy of `/analysis` that year with status 200, and its `q/ae` copies end in 2016. The long-term growth rate ends in 2024, as Yahoo's pages from 2025 print none.
+- **A copy can be listed and not served**: one of Apple's in January 2025 answered 404, and its week was read from another copy.
+- **Quarters that follow neither series** are what `22` lists: Apple's fiscal 2005 fourth quarter, where the record prints 0.01 and the 0.50 Apple reported is 0.018 on today's count, and its fiscal 2024 fourth, 1.64 against 0.97 GAAP, which the EU State Aid tax charge lowered and the street left out (Apple prints no non-GAAP EPS, so `22` counts it and does not list it); Moody's 2010 third quarter, 0.51 against 0.58 on both its series.
+- **The archive's listing is unreliable**: on 2026-12-27 its CDX API answered 503 to most first requests. One run failed on both pages' prefixes, the next listed `q/ae` only, and this one listed both after six 503s a minute or more apart. A run that lists neither fails the listing's archive step and keeps its record; a run that lists one reads that one's weeks, and the next backfill reads the rest.
 
 ## 11. The agent tier (phase 4)
 
@@ -269,7 +362,8 @@ Read from `forward_bases`, which the estimates pipeline publishes, with one more
 Built in phase 2 ([api/estimates.py](../api/estimates.py)):
 
 - `GET /estimates/?ticker=&as_of=`: the consensus as known on a day, by default the series' last day: per fiscal quarter, year and the long-term rate, the latest snapshot seen within 120 days whose results were not out, each with its range, analysts, year-ago figure, currency, `as_of`, `seen_through`, origin, source, both period ends and `split_factor`, and the next earnings date. A ticker resolves to its own series, else its company's first listing that has one (GOOG reads GOOGL's).
-- `GET /estimates/history?ticker=&metric=&fiscal_year=&fiscal_quarter=`: every snapshot of one period, by day, with the day its results came out. The long-term rate takes no fiscal period; every other metric needs both. Phase 3 adds the actual at its end.
+- `GET /estimates/history?ticker=&metric=&fiscal_year=&fiscal_quarter=`: every snapshot of one period, by day, with the day its results came out, and for a quarter its row of `/estimates/surprises` (phase 3). The long-term rate takes no fiscal period; every other metric needs both.
+- `GET /estimates/surprises?ticker=` (phase 3): each quarter's final consensus, the provider's actual and the surprise on today's share count, the company's own GAAP and non-GAAP diluted EPS beside them, and the `basis`, oldest first.
 - `GET /admin/estimates/status`: every priced listing's series as the last run left it, `missing` for one never stored, the days each is behind the newest, and the counts by status.
 
 Diagnostic `22` ([22_estimates.sql](../sql/diagnostics/22_estimates.sql)), every section with `company_id`:
@@ -281,7 +375,15 @@ Diagnostic `22` ([22_estimates.sql](../sql/diagnostics/22_estimates.sql)), every
 - a consensus that moves more than 25% from one snapshot to the next, on today's share count, with no release in the ten days before;
 - coverage by company, origin and year.
 
-Phase 3 adds `GET /estimates/surprises?ticker=` (consensus against actual per quarter, with the basis) and the section of quarters whose actual follows neither EPS series; phase 4 the due list on the status, far years due and manual rows off their anchor.
+Phase 3 adds:
+
+- quarters whose actual follows neither of the company's EPS series, where it prints both;
+- the basis of the provider's actuals by company, a count, not a defect;
+- archived pages read as nothing, by year, with the first one's address;
+- archived figures in another currency than the live ones (TSMC's revenue);
+- in the jump section, only snapshots at most 14 days apart, and the record's report days as releases.
+
+Phase 4 adds the due list on the status, far years due and manual rows off their anchor.
 
 ## 14. Implementation phases
 
@@ -290,7 +392,7 @@ Each is one PR, green on `make all`.
 0. **Design doc** (built, 2026-12-26): this document. Ratios.md's gap 7 points here.
 1. **Store and live ingest** (built, 2026-12-26), shipped with phase 0: migration 0013's raw tables, the models, the protocol, the Yahoo adapter with its crumb, payloads in the blob store, the merge rules, the lock, `make estimates-ingest`, backup and restore, the schedule line.
 2. **Placement and API** (built, 2026-12-26). The `ESTIMATES` record with `consensus_estimates`, the fiscal years ahead, the split step, the `/estimates` endpoints, diagnostic `22`, and the refresh after each ingest.
-3. **History.** Yahoo's quarterly record and `estimate_surprises`; the archive and `BACKFILL=1`; coverage measured per company.
+3. **History** (built, 2026-12-27). Yahoo's quarterly record and `estimate_surprises`; the archive and `BACKFILL=1`; `/estimates/surprises`; four sections of `22`; coverage measured per company (section 10).
 4. **Agent tier.** The CSV and its checks, `make estimates-due`, the skill with its references and evals, the onboarding and review edits. Then the skill is run for the 21 companies, once the owner agrees.
 5. **Forward ratios.** `forward_bases`, the catalog's ratios, `follows`, sequenced with ratios phase 5.
 6. **Docs.** AGENTS.md (the pipeline, the tables, an Estimates section, the guardrail on `raw.estimate_*`), README, the skills.
@@ -300,7 +402,7 @@ Each is one PR, green on `make all`.
 
 Taken by the owner (2026-12-26): the agent skill for years +2 to +5, and history from the archive and Yahoo's quarterly record with honest gaps (section 1).
 
-Taken while building phases 1 and 2, and open to the owner's change:
+Taken while building phases 1 to 3, and open to the owner's change:
 
 | # | Decision | Taken | Why |
 | --- | --- | --- | --- |
@@ -311,6 +413,13 @@ Taken while building phases 1 and 2, and open to the owner's change:
 | E | The splits the estimates are put on today's count by | The provider's own list (`raw.price_actions`), not `derived.stock_splits` | Yahoo moves its estimates on the splits it lists, and the price charts apply the same list, so a forward P/E divides a price and an EPS on one count. The pipeline then follows no other, and a refresh of the estimates alone needs nothing rebuilt first |
 | F | How far a placed period's end may sit from the provider's date | 31 days, not the plan's 20 | Costco's third quarter ends 21 days before the month end Yahoo gives it; the calendar's quarter grid allows 30 |
 | G | The day a period's results came out | The provider's reported day, else the period's own 10-Q, 10-K or 20-F filing day | Both are stored inputs of the pipeline; the earnings release date the prices read is decision 10's rule, used from phase 5 for the day a forward base takes effect |
+| H | Where Yahoo's quarterly record goes | Its own table, `raw.estimate_reports`, keyed by the reported day; no one-day snapshot of the quarter, as the plan had it | The record names no period end, rounds to cents on today's count, and gives the final consensus only, which no forward ratio reads |
+| I | Which archived days are read | Only those before the listing's first live day | From then the live rows are the better copy of the same figures |
+| J | A copy that gives no consensus | Kept as an `archive_unread` payload, with its text, and its week counted as read | A consent page or an unread layout would otherwise be downloaded again by every backfill; `22` lists them by year |
+| K | The surprises read the KPI EPS | The pipeline follows `kpi`, so `STAGES=kpi` rebuilds the estimates group after the KPIs | A pipeline reads another's tables only where it follows it (the architecture test); the estimates group takes seconds |
+| L | The archive's currency | As the page gives it, else none; never the live one's | TSMC's archived revenue is in US dollars and its live revenue in New Taiwan dollars, so filling one from the other would be wrong |
+| M | What an archived copy's payload holds | What the parser read (the quoteSummary JSON or the page's text), not the HTML | The 2023-2024 pages are 660 to 960 KB gzipped; the figures and the text a quote is read from are kept |
+| N | The lock between a backfill and the day's run | The day's run waits up to 15 minutes for it; a backfill takes it per page | A backfill of hours then never makes the scheduled run lose a day |
 
 Left to the owner, with the plan's defaults:
 
@@ -338,12 +447,20 @@ Phase 1, no network:
 
 End to end, phase 1: `make estimates-ingest TICKERS=AAPL,TSM,COST` twice (the second writes no row and moves `seen_through` only); `psql` shows Apple's `0y` EPS mean equal to Yahoo's page that day; the 21 listings in one run.
 
+Phase 3, no network:
+- the quarterly record on a recorded page (`yahoo_record_aapl.json`): an expected date of another event left out, a midnight in New York read as its own day;
+- the archive's listing: the symbol's own pages only, one copy a day, a day in New York, a week by ISO week;
+- the three layouts on copies cut from real ones (`yahoo_archive_{aapl_2003,aapl_2005,tsm_2014,aapl_2023,aapl_2020,aapl_2025}.html`): periods by month, by year alone, and none at all (2003, whose quarters follow its history only where the year-ago figure says so), TSMC's US-dollar revenue, the JSON layouts' currency from the price, a page of no consensus;
+- the year check, and the printed figures (parentheses, scale letters, percents, "N/A");
+- the dated merge: a page's day with its address and text, a week unchanged extending the row before, a day the provider saw;
+- the backfill with a fake store and archive: a copy that fails and the next one of its week, a week read once, `WEEKS=1` taking the latest, a page of no consensus kept as `archive_unread`, a second backfill fetching nothing;
+- the surprises on Tesla's 2022 across its 3-for-1 split: a live actual before the split on today's count, the record's quarter where no live actual names it, GAAP, adjusted and unknown, a KPI in another currency not compared;
+- the store against Postgres: the record and the archive stored beside the live rows, the series' state kept, the refresh placing both and the API reading them, a backup that keeps the record, a backup written before the record existed;
+- the endpoints, the scripts' flags and a backfill failure kept to its listing.
+
 Later phases:
-- placement on Apple's 52- and 53-week years and a year five ahead;
-- the split switch on Tesla's 2022 split;
 - staleness at days 120 and 121;
 - the NTM blend at a year's start and end;
-- the archive layouts on recorded captures (June 2007's 3.54 and 4.07, June 2019's 11.43 and 12.62);
 - the CSV's checks;
 - `make refresh-snapshot` and `refresh-compare` leaving every existing table equal;
 - Apple's forward P/E on a 2019 capture day equal to that day's close over the blend of 11.43 and 12.62 on today's share count, continuous across the 2020 split;

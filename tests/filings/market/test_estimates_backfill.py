@@ -1,0 +1,241 @@
+"""A listing's backfill against an in-memory store (docs/estimates.md,
+section 10): the provider's quarterly record, then the archive's copies of
+its page, a week at a time, only before the first live day, and a week
+read once never asked again."""
+
+from __future__ import annotations
+
+import json
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Dict, List, Optional
+
+from filings.db.estimates import Written
+from filings.market.estimates import yahoo_archive
+from filings.market.estimates.ingest import Backfill, backfill_archive, backfill_record
+from filings.market.estimates.yahoo import parse_record
+from filings.models.estimates import (
+    ARCHIVE,
+    ARCHIVE_PAYLOAD,
+    ARCHIVE_UNREAD,
+    EPS,
+    HISTORY,
+    HISTORY_PAYLOAD,
+    PROVIDER,
+    YEAR,
+    Capture,
+    RowChanges,
+    StoredRow,
+)
+
+from .test_estimates_ingest import AAPL, Blobs, FakeStore
+
+FIXTURES = Path(__file__).parent / "fixtures"
+FIRST_LIVE = date(2026, 12, 26)
+
+
+class BackfillStore(FakeStore):
+    """The ingest's fake store, with the quarterly record, the days of
+    stored payloads and the write lock."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.rows["reports"] = []
+        self.locked: List[str] = []
+
+    async def reports(self, ticker_id: int, source: str) -> list[StoredRow]:
+        return list(self.rows["reports"])
+
+    async def payload_days(self, ticker_id: int, source: str, kind: str) -> list[date]:
+        return [p.observed_on for p in self.payloads if p.kind == kind]
+
+    @asynccontextmanager
+    async def write_lock(self):
+        self.locked.append("held")
+        yield True
+
+    async def store(self, ticker_id, *, reports=None, live=True, **kwargs) -> Written:
+        assert not live
+        written = await super().store(ticker_id, **kwargs)
+        if reports is not None:
+            self._apply("reports", reports)
+            written = replace(
+                written, reports=len(reports.inserted) + len(reports.replaced)
+            )
+        return written
+
+
+def _live_year(end: date) -> StoredRow:
+    return StoredRow(
+        900,
+        PROVIDER,
+        (EPS, YEAR, end),
+        FIRST_LIVE,
+        FIRST_LIVE,
+        (Decimal("9.43"), None, None, 40, None, "USD"),
+    )
+
+
+class FakeRecord:
+    name = "yahoo"
+
+    def __init__(self) -> None:
+        self.asked: List[tuple] = []
+
+    def symbol_for(self, ticker: str) -> str:
+        return ticker
+
+    def record(self, symbol: str, currency: Optional[str] = None):
+        self.asked.append((symbol, currency))
+        page = json.loads((FIXTURES / "yahoo_record_aapl.json").read_text())
+        return parse_record([page], symbol, FIRST_LIVE, "https://record", currency)
+
+
+class FakeArchive:
+    """Serves the recorded 2023 and 2025 pages for whatever copies it lists."""
+
+    name = "yahoo"
+    per_week = 3
+
+    def __init__(self, captures: Dict[str, str]) -> None:
+        #: Timestamp to fixture name ("" for a page with no consensus,
+        #: "!" for a copy that fails).
+        self.listed = captures
+        self.fetched: List[str] = []
+
+    def day_of(self, capture: Capture) -> date:
+        return yahoo_archive.day_of(capture)
+
+    def unread(self, capture: Capture, body: bytes) -> bytes:
+        return yahoo_archive.unread(capture, body)
+
+    def captures(self, symbol: str) -> list[Capture]:
+        url = f"https://finance.yahoo.com/quote/{symbol}/analysis"
+        return [Capture(t, url) for t in sorted(self.listed)]
+
+    def page(self, capture: Capture, symbol: str, year_end_month: Optional[int]):
+        self.fetched.append(capture.timestamp)
+        name = self.listed[capture.timestamp]
+        if name == "!":
+            raise TimeoutError("the archive took too long")
+        body = (
+            (FIXTURES / f"yahoo_archive_{name}.html").read_bytes()
+            if name
+            else b"<html><body>Oops</body></html>"
+        )
+        return body, yahoo_archive.read_page(capture, body, symbol, year_end_month)
+
+
+async def test_the_record_is_stored_once_and_read_again_unchanged():
+    store, blobs, provider = BackfillStore(), Blobs(), FakeRecord()
+    store.rows["snapshots"].append(_live_year(date(2027, 9, 30)))
+    outcome = Backfill(AAPL)
+    await backfill_record(store, provider, AAPL, blobs, outcome)
+    # The EPS currency of the live rows labels the record's figures.
+    assert provider.asked == [("AAPL", "USD")]
+    assert outcome.reports == 6 and outcome.changed
+    days = sorted(r.group[1] for r in store.rows["reports"])
+    assert days[-1] == date(2025, 5, 1)
+    assert {r.origin for r in store.rows["reports"]} == {HISTORY}
+    assert [p.kind for p in store.payloads] == [HISTORY_PAYLOAD]
+
+    again = Backfill(AAPL)
+    await backfill_record(store, provider, AAPL, blobs, again)
+    assert again.reports == 0 and not again.changed
+    assert len(store.rows["reports"]) == 6
+
+
+async def test_the_archive_is_read_a_week_at_a_time_before_the_first_live_day():
+    store, blobs = BackfillStore(), Blobs()
+    store.rows["snapshots"].append(_live_year(date(2027, 9, 30)))
+    archive = FakeArchive(
+        {
+            "20230109160642": "!",  # fails: the next copy of its week is read
+            "20230111160642": "aapl_2023",
+            "20230112160642": "aapl_2023",  # its week is read already
+            "20250112150805": "aapl_2025",
+            "20250113150805": "",  # a page of no consensus, the next week
+            "20261227150805": "aapl_2025",  # on or after the first live day
+        }
+    )
+    outcome = Backfill(AAPL)
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, outcome)
+    assert archive.fetched == [
+        "20230109160642",
+        "20230111160642",
+        "20250112150805",
+        "20250113150805",
+    ]
+    assert (outcome.weeks, outcome.pages, outcome.read) == (3, 3, 2)
+    assert outcome.warnings and "TimeoutError" in outcome.warnings[0]
+    archived = [r for r in store.rows["snapshots"] if r.origin == ARCHIVE]
+    assert {r.as_of for r in archived} == {date(2023, 1, 11), date(2025, 1, 12)}
+    assert [p.observed_on for p in store.payloads if p.kind == ARCHIVE_PAYLOAD] == [
+        date(2023, 1, 11),
+        date(2025, 1, 12),
+    ]
+    # A page that gave nothing is kept too, so its week is not asked again.
+    assert [p.observed_on for p in store.payloads if p.kind == ARCHIVE_UNREAD] == [
+        date(2025, 1, 13),
+    ]
+
+    again = Backfill(AAPL)
+    archive.fetched.clear()
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, again)
+    assert archive.fetched == [] and again.weeks == 0 and not again.changed
+
+
+async def test_a_limited_backfill_reads_the_latest_weeks():
+    store, blobs = BackfillStore(), Blobs()
+    archive = FakeArchive(
+        {"20230111160642": "aapl_2023", "20250112150805": "aapl_2025"}
+    )
+    outcome = Backfill(AAPL)
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, outcome, weeks=1)
+    assert archive.fetched == ["20250112150805"]
+    assert outcome.weeks == 2 and outcome.read == 1
+
+
+async def test_a_week_that_repeats_the_week_before_extends_its_row():
+    store, blobs = BackfillStore(), Blobs()
+    archive = FakeArchive(
+        {"20250105150805": "aapl_2025", "20250112150805": "aapl_2025"}
+    )
+    outcome = Backfill(AAPL)
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, outcome)
+    archived = [r for r in store.rows["snapshots"] if r.origin == ARCHIVE]
+    assert archived and {(r.as_of, r.seen_through) for r in archived} == {
+        (date(2025, 1, 5), date(2025, 1, 12))
+    }
+    assert all(r.as_of == date(2025, 1, 5) for r in archived)
+    assert timedelta(days=7) == archived[0].seen_through - archived[0].as_of
+    # The summary counts the rows the first page wrote once, and the second
+    # page's extensions apart.
+    assert outcome.snapshots == len(archived) == outcome.extended
+
+
+async def test_the_archives_rows_carry_the_page_and_the_text_they_were_read_from():
+    store, blobs = BackfillStore(), Blobs()
+    captured: List[RowChanges] = []
+    original = store.store
+
+    async def keep(ticker_id, **kwargs):
+        captured.append(kwargs["snapshots"])
+        return await original(ticker_id, **kwargs)
+
+    store.store = keep  # type: ignore[method-assign]
+    # The live rows say Apple's years end in September, which the page's
+    # "Current Year (2023)" needs.
+    store.rows["snapshots"].append(_live_year(date(2027, 9, 30)))
+    archive = FakeArchive({"20230111160642": "aapl_2023"})
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, Backfill(AAPL))
+    (changes,) = captured
+    row = [r for r in changes.inserted if r.group[:2] == (EPS, YEAR)][0]
+    assert row.source_url == (
+        "https://web.archive.org/web/20230111160642/"
+        "https://finance.yahoo.com/quote/AAPL/analysis"
+    )
+    assert row.quote and row.quote.startswith("Earnings Estimate | Current Year")

@@ -3,6 +3,8 @@ keeps each listing's consensus day by day (docs/estimates.md).
 
 ``provider()`` picks the implementation, by name or ``ESTIMATES_PROVIDER``
 (default ``yahoo``); storage and the refresh never see which.
+``archive()`` gives the archive of the same provider's pages, where one is
+read (``make estimates-ingest BACKFILL=1``).
 """
 
 from __future__ import annotations
@@ -10,14 +12,18 @@ from __future__ import annotations
 import os
 from typing import Callable, Optional
 
+from .ingest import ArchiveProvider
 from .provider import EstimatesProvider, ProviderError, UnknownSymbol
 from .yahoo import YahooEstimates
+from .yahoo_archive import YahooArchive
 
 #: Each provider by the name ``ESTIMATES_PROVIDER`` and ``--provider`` take.
 PROVIDERS: dict[str, Callable[[], EstimatesProvider]] = {
     YahooEstimates.name: YahooEstimates
 }
 DEFAULT = YahooEstimates.name
+#: Each provider's archived pages, by the provider's name.
+ARCHIVES: dict[str, Callable[[], ArchiveProvider]] = {YahooArchive.name: YahooArchive}
 
 
 def provider(name: Optional[str] = None) -> EstimatesProvider:
@@ -31,10 +37,18 @@ def provider(name: Optional[str] = None) -> EstimatesProvider:
     return PROVIDERS[chosen]()
 
 
+def archive(name: str) -> Optional[ArchiveProvider]:
+    """The archive of provider ``name``'s pages, if one is read."""
+    make = ARCHIVES.get(name)
+    return make() if make else None
+
+
 __all__ = [
     "EstimatesProvider",
     "ProviderError",
     "UnknownSymbol",
     "PROVIDERS",
+    "ARCHIVES",
+    "archive",
     "provider",
 ]

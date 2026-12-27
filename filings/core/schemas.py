@@ -273,6 +273,29 @@ ESTIMATE_ACTUALS = Table(
     company_filter=_OWN_TICKERS,
 )
 
+#: The provider's record of each quarter it reported, dated by the day it
+#: was reported alone (Yahoo's quarterly record, docs/estimates.md
+#: section 10); its figures stand on the share count of ``as_of``.
+ESTIMATE_REPORTS = Table(
+    "estimate_reports",
+    pl.Schema(
+        {
+            "id": BIGINT,
+            "ticker_id": INT,
+            "source": STR,
+            "origin": STR,
+            "metric": STR,
+            "reported_on": DATE,
+            "as_of": DATE,
+            "actual": DECIMAL,
+            "estimate": DECIMAL,
+            "currency": STR,
+        }
+    ),
+    company_column=None,
+    company_filter=_OWN_TICKERS,
+)
+
 SOURCE_DOCUMENTS = _table(
     "source_documents",
     id=INT,
@@ -919,6 +942,34 @@ CONSENSUS_ESTIMATES = _table(
     quote=STR,
 )
 
+#: Each fiscal quarter's final consensus against the provider's actual
+#: (:mod:`filings.market.estimates.surprises`), both on today's share count,
+#: beside the company's own diluted EPS as first printed, GAAP and
+#: non-GAAP, and ``basis``: which of the two the actual follows
+#: (``gaap``, ``adjusted``, ``unknown``; none where neither is printed).
+ESTIMATE_SURPRISES = _table(
+    "estimate_surprises",
+    company_id=INT,
+    ticker_id=INT,
+    source=STR,
+    origin=STR,
+    metric=STR,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    period_end=DATE,
+    reported_on=DATE,
+    estimate=DECIMAL,
+    actual=DECIMAL,
+    surprise=DECIMAL,
+    surprise_pct=FLOAT,
+    currency=STR,
+    split_factor=FLOAT,
+    eps_diluted=DECIMAL,
+    non_gaap_eps_diluted=DECIMAL,
+    basis=STR,
+    as_of=DATE,
+)
+
 #: Each ratio input of a company per fiscal quarter (1-4), trailing twelve
 #: months to a quarter (``ttm``) and year (0), on both bases: ``value`` as
 #: the statement tables show it, ``original_value`` as first printed
@@ -1046,6 +1097,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     PRICE_ADJUSTMENTS,
     PERIOD_PRICES,
     CONSENSUS_ESTIMATES,
+    ESTIMATE_SURPRISES,
     RATIO_INPUTS,
     PERIOD_RATIOS,
     VALUATION_BASES,
@@ -1094,6 +1146,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "price_adjustments": ("ticker_id", "ex_date"),
     "period_prices": ("ticker_id", "fiscal_year", "fiscal_quarter"),
     "consensus_estimates": ("snapshot_id",),
+    "estimate_surprises": (
+        "ticker_id",
+        "source",
+        "metric",
+        "fiscal_year",
+        "fiscal_quarter",
+    ),
     "ratio_inputs": (
         "company_id",
         "input",
@@ -1127,6 +1186,7 @@ TABLES: dict[str, Table] = {
         PRICE_ACTIONS,
         ESTIMATE_SNAPSHOTS,
         ESTIMATE_ACTUALS,
+        ESTIMATE_REPORTS,
         *OVERRIDE_TABLES,
         *DERIVED_TABLES,
     )

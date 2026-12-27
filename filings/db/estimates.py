@@ -1,5 +1,6 @@
 """The estimates store: ``raw.estimate_series``, ``raw.estimate_snapshots``,
-``raw.estimate_actuals`` and ``raw.estimate_payloads`` (docs/estimates.md).
+``raw.estimate_actuals``, ``raw.estimate_reports`` and
+``raw.estimate_payloads`` (docs/estimates.md).
 
 A listing's observation is written in one transaction with its series row:
 the rows the merge rules insert, the ones they extend or replace, and the
@@ -11,12 +12,16 @@ database numbers again; :meth:`~EstimateOperationsAsync.load` puts such
 rows back, merging with what is stored.
 
 A run of ``make estimates-ingest`` or ``estimates-restore`` holds
-:meth:`EstimateOperationsAsync.run_lock`, so two never write at once.
+:meth:`EstimateOperationsAsync.run_lock`, so two never write at once; a
+backfill holds it for each page it writes (:meth:`~EstimateOperationsAsync
+.write_lock`), so a day's ingest waits seconds, not hours.
 """
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+import asyncio
+import time
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -28,6 +33,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from ..core.locks import ESTIMATES_LOCK
 from ..models.estimates import (
     ACTUAL_VALUES,
+    REPORT_VALUES,
     SNAPSHOT_VALUES,
     Payload,
     RowChanges,
@@ -38,9 +44,11 @@ from ..pg_schemas import qualified
 SERIES = qualified("estimate_series")
 SNAPSHOTS = qualified("estimate_snapshots")
 ACTUALS = qualified("estimate_actuals")
+REPORTS = qualified("estimate_reports")
 PAYLOADS = qualified("estimate_payloads")
 TICKERS = qualified("tickers")
 CONSENSUS = qualified("consensus_estimates")
+SURPRISES = qualified("estimate_surprises")
 
 #: A snapshot is read for a day up to this many days after the last day it
 #: was seen; after that the period has no consensus that day
@@ -54,6 +62,10 @@ _CONSENSUS_COLUMNS = (
     "year_ago, currency, origin, source, split_factor, reported_on, "
     "source_url, quote"
 )
+
+#: How long a run waits for the lock another holds, and how often it asks.
+LOCK_WAIT = 900.0
+LOCK_POLL = 2.0
 
 #: A series' state after its last fetch.
 OK = "ok"
@@ -97,6 +109,16 @@ COLUMNS: dict[str, tuple[str, ...]] = {
         *ACTUAL_VALUES,
         "payload_sha256",
     ),
+    "estimate_reports": (
+        "source",
+        "origin",
+        "metric",
+        "reported_on",
+        "as_of",
+        "seen_through",
+        *REPORT_VALUES,
+        "payload_sha256",
+    ),
     "estimate_payloads": (
         "source",
         "kind",
@@ -115,6 +137,7 @@ _DUMP_ORDER = {
     "estimate_series": "e.source",
     "estimate_snapshots": "e.id",
     "estimate_actuals": "e.id",
+    "estimate_reports": "e.id",
     "estimate_payloads": "e.source, e.kind, e.observed_on",
 }
 
@@ -136,6 +159,13 @@ _FIGURES = frozenset({"mean", "low", "high", "year_ago", "actual", "estimate"})
 
 _SNAPSHOT_GROUP = ("metric", "period", "period_end")
 _ACTUAL_GROUP = ("metric", "period_end")
+_REPORT_GROUP = ("metric", "reported_on")
+#: Per table loaded with a merge: its day's unique constraint and values.
+_MERGED = {
+    "estimate_snapshots": ("uq_estimate_snapshots_day", SNAPSHOT_VALUES),
+    "estimate_actuals": ("uq_estimate_actuals_day", ACTUAL_VALUES),
+    "estimate_reports": ("uq_estimate_reports_day", REPORT_VALUES),
+}
 
 
 def to_json(row: Mapping[str, Any]) -> dict[str, Any]:
@@ -205,11 +235,19 @@ class Written:
     actuals: int
     first_as_of: Optional[date]
     last_as_of: Optional[date]
+    #: Reports of the quarterly record inserted or given new values.
+    reports: int = 0
 
     @property
     def changed(self) -> bool:
         """A row is new, or holds a day or values it did not."""
-        return bool(self.inserted or self.extended or self.replaced or self.actuals)
+        return bool(
+            self.inserted
+            or self.extended
+            or self.replaced
+            or self.actuals
+            or self.reports
+        )
 
 
 def _stored(rows: Iterable[Any], group: Sequence[str], values: Sequence[str]) -> list:
@@ -304,6 +342,25 @@ class EstimateOperationsAsync:
         )
         return [dict(r) for r in rows]
 
+    async def surprises(
+        self,
+        ticker_id: int,
+        fiscal_year: Optional[int] = None,
+        fiscal_quarter: Optional[int] = None,
+    ) -> list[dict[str, Any]]:
+        """The listing's quarters with the provider's final consensus and
+        actual, oldest first; one quarter's where both are given."""
+        rows = await self._all(
+            f"SELECT * FROM {SURPRISES} WHERE ticker_id = :t "
+            "AND (CAST(:y AS integer) IS NULL OR fiscal_year = :y) "
+            "AND (CAST(:q AS integer) IS NULL OR fiscal_quarter = :q) "
+            "ORDER BY fiscal_year, fiscal_quarter, source, metric",
+            t=ticker_id,
+            y=fiscal_year,
+            q=fiscal_quarter,
+        )
+        return [dict(r) for r in rows]
+
     async def snapshots(self, ticker_id: int, source: str) -> list[StoredRow]:
         """The listing's stored snapshots of ``source``, every origin."""
         rows = await self._all(
@@ -326,17 +383,46 @@ class EstimateOperationsAsync:
         )
         return _stored(rows, _ACTUAL_GROUP, ACTUAL_VALUES)
 
+    async def reports(self, ticker_id: int, source: str) -> list[StoredRow]:
+        """The listing's stored reports of ``source``'s quarterly record."""
+        rows = await self._all(
+            f"SELECT id, origin, {', '.join(_REPORT_GROUP)}, as_of, seen_through, "
+            f"{', '.join(REPORT_VALUES)} FROM {REPORTS} "
+            "WHERE ticker_id = :t AND source = :s ORDER BY id",
+            t=ticker_id,
+            s=source,
+        )
+        return _stored(rows, _REPORT_GROUP, REPORT_VALUES)
+
+    async def payload_days(self, ticker_id: int, source: str, kind: str) -> set[date]:
+        """The days the listing has a payload of ``kind`` for."""
+        rows = await self._all(
+            f"SELECT observed_on FROM {PAYLOADS} "
+            "WHERE ticker_id = :t AND source = :s AND kind = :k",
+            t=ticker_id,
+            s=source,
+            k=kind,
+        )
+        return {r["observed_on"] for r in rows}
+
     @asynccontextmanager
-    async def run_lock(self) -> AsyncIterator[bool]:
+    async def run_lock(self, wait: float = 0.0) -> AsyncIterator[bool]:
         """Hold :data:`~filings.core.locks.ESTIMATES_LOCK` for the block
-        where no other run holds it; yields whether this one does."""
+        where no other run holds it, asking again every :data:`LOCK_POLL`
+        seconds for up to ``wait``; yields whether this one does."""
         async with self.engine.connect() as conn:
-            held = bool(
-                await conn.scalar(
-                    text("SELECT pg_try_advisory_lock(:key)"), {"key": ESTIMATES_LOCK}
+            give_up = time.monotonic() + wait
+            while True:
+                held = bool(
+                    await conn.scalar(
+                        text("SELECT pg_try_advisory_lock(:key)"),
+                        {"key": ESTIMATES_LOCK},
+                    )
                 )
-            )
-            await conn.commit()
+                await conn.commit()
+                if held or time.monotonic() >= give_up:
+                    break
+                await asyncio.sleep(LOCK_POLL)
             try:
                 yield held
             finally:
@@ -346,6 +432,11 @@ class EstimateOperationsAsync:
                         {"key": ESTIMATES_LOCK},
                     )
                     await conn.commit()
+
+    def write_lock(self) -> AbstractAsyncContextManager[bool]:
+        """The lock for one write of a backfill: waited for up to
+        :data:`LOCK_WAIT`, as a day's run waits for it."""
+        return self.run_lock(wait=LOCK_WAIT)
 
     async def store(
         self,
@@ -358,32 +449,50 @@ class EstimateOperationsAsync:
         payload: Optional[Payload],
         next_earnings: Optional[date],
         next_earnings_estimated: Optional[bool],
+        reports: Optional[RowChanges] = None,
+        live: bool = True,
     ) -> Written:
         """Write one observation of the listing, in one transaction.
 
-        ``fetched_at`` moves only when a row changed; ``checked_at`` every
-        time. The series' first and last days are those its snapshots hold.
+        ``fetched_at`` moves only when a row changed; ``checked_at``, the
+        status and the next earnings date only on a ``live`` observation
+        (the day's response), not on history read beside it. The series'
+        first and last days are those its snapshots hold.
         """
         sha = payload.sha256 if payload else None
+        reports = reports or RowChanges()
         async with self.engine.connect() as conn:
             pg: Any = (await conn.get_raw_connection()).driver_connection
             async with pg.transaction():
-                await pg.execute(
-                    f"INSERT INTO {SERIES} AS s (ticker_id, source, symbol, "
-                    "next_earnings, next_earnings_estimated, checked_at, status, "
-                    "error) VALUES ($1, $2, $3, $4, $5, now(), $6, NULL) "
-                    "ON CONFLICT (ticker_id, source) DO UPDATE SET "
-                    "symbol = EXCLUDED.symbol, "
-                    "next_earnings = EXCLUDED.next_earnings, "
-                    "next_earnings_estimated = EXCLUDED.next_earnings_estimated, "
-                    "checked_at = now(), status = EXCLUDED.status, error = NULL",
-                    ticker_id,
-                    source,
-                    symbol,
-                    next_earnings,
-                    next_earnings_estimated,
-                    OK,
-                )
+                if live:
+                    await pg.execute(
+                        f"INSERT INTO {SERIES} AS s (ticker_id, source, symbol, "
+                        "next_earnings, next_earnings_estimated, checked_at, status, "
+                        "error) VALUES ($1, $2, $3, $4, $5, now(), $6, NULL) "
+                        "ON CONFLICT (ticker_id, source) DO UPDATE SET "
+                        "symbol = EXCLUDED.symbol, "
+                        "next_earnings = EXCLUDED.next_earnings, "
+                        "next_earnings_estimated = EXCLUDED.next_earnings_estimated, "
+                        "checked_at = now(), status = EXCLUDED.status, error = NULL",
+                        ticker_id,
+                        source,
+                        symbol,
+                        next_earnings,
+                        next_earnings_estimated,
+                        OK,
+                    )
+                else:
+                    # History read before any day's response still needs its
+                    # series row; one stored keeps its state.
+                    await pg.execute(
+                        f"INSERT INTO {SERIES} (ticker_id, source, symbol, "
+                        "checked_at, status) VALUES ($1, $2, $3, now(), $4) "
+                        "ON CONFLICT (ticker_id, source) DO NOTHING",
+                        ticker_id,
+                        source,
+                        symbol,
+                        OK,
+                    )
                 if payload is not None:
                     await pg.execute(
                         f"INSERT INTO {PAYLOADS} (ticker_id, source, kind, "
@@ -408,6 +517,7 @@ class EstimateOperationsAsync:
                     source,
                     snapshots,
                     sha,
+                    described=True,
                 )
                 await self._write(
                     pg,
@@ -419,7 +529,17 @@ class EstimateOperationsAsync:
                     actuals,
                     sha,
                 )
-                changed = bool(snapshots or actuals)
+                await self._write(
+                    pg,
+                    REPORTS,
+                    _REPORT_GROUP,
+                    REPORT_VALUES,
+                    ticker_id,
+                    source,
+                    reports,
+                    sha,
+                )
+                changed = bool(snapshots or actuals or reports)
                 span = await pg.fetchrow(
                     f"UPDATE {SERIES} s SET first_as_of = n.first, "
                     "last_as_of = n.last, "
@@ -439,6 +559,7 @@ class EstimateOperationsAsync:
             actuals=actuals.rows,
             first_as_of=span[0],
             last_as_of=span[1],
+            reports=reports.rows,
         )
 
     @staticmethod
@@ -451,7 +572,10 @@ class EstimateOperationsAsync:
         source: str,
         changes: RowChanges,
         sha: Optional[str],
+        described: bool = False,
     ) -> None:
+        """``described``: the table keeps a row's source URL and quote."""
+        about = ("source_url", "quote") if described else ()
         columns = (
             "ticker_id",
             "source",
@@ -460,6 +584,7 @@ class EstimateOperationsAsync:
             "as_of",
             "seen_through",
             *values,
+            *about,
             "payload_sha256",
         )
         if changes.inserted:
@@ -475,6 +600,7 @@ class EstimateOperationsAsync:
                         row.as_of,
                         row.seen_through,
                         *row.values,
+                        *((row.source_url, row.quote) if described else ()),
                         sha,
                     )
                     for row in changes.inserted
@@ -617,12 +743,7 @@ class EstimateOperationsAsync:
         elif name == "estimate_payloads":
             conflict = " ON CONFLICT (ticker_id, source, kind, observed_on) DO NOTHING"
         else:
-            values = SNAPSHOT_VALUES if name == "estimate_snapshots" else ACTUAL_VALUES
-            constraint = (
-                "uq_estimate_snapshots_day"
-                if name == "estimate_snapshots"
-                else "uq_estimate_actuals_day"
-            )
+            constraint, values = _MERGED[name]
             same = " AND ".join(
                 f"e.{c} IS NOT DISTINCT FROM EXCLUDED.{c}" for c in values
             )
