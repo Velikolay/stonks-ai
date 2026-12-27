@@ -40,9 +40,11 @@ def upgrade() -> None:
         sa.Column("alternative", sa.Integer(), nullable=False),
         # 'line' (a key of the statements' published lines), 'statement' (a
         # concept on a statement), 'kpi' (the company's undimensioned KPI
-        # series), 'tagged' (a KPI of the notes' tagged facts, left out where
-        # the statement prints its amount), 'input' (another input) or 'none'
-        # (no such input here, in the row's years where it names any).
+        # series), 'members' (the sum of a KPI's members on one axis: a
+        # cover page's shares outstanding by class), 'tagged' (a KPI of the
+        # notes' tagged facts, left out where the statement prints its
+        # amount), 'input' (another input) or 'none' (no such input here, in
+        # the row's years where it names any).
         sa.Column("source", sa.String(), nullable=False),
         sa.Column("statement", sa.String(), nullable=True),
         # The concept, line key, KPI key or input key the row reads.
@@ -62,7 +64,8 @@ def upgrade() -> None:
             name="fk_ratio_input_sources_company_id",
         ),
         sa.CheckConstraint(
-            "source IN ('line', 'statement', 'kpi', 'tagged', 'input', 'none')",
+            "source IN ('line', 'statement', 'kpi', 'members', 'tagged', 'input', "
+            "'none')",
             name="ck_ratio_input_sources_source",
         ),
         sa.CheckConstraint(
@@ -126,6 +129,10 @@ def upgrade() -> None:
         # The day the period's results were published: its earnings
         # release, else its own 10-Q, 10-K or 20-F.
         sa.Column("published_on", sa.Date(), nullable=True),
+        # The figure stands in for one the company does not print: shares
+        # outstanding read from the weighted average count. Per-share
+        # figures and share counts are on today's share count.
+        sa.Column("approximate", sa.Boolean(), nullable=False, server_default="false"),
         sa.PrimaryKeyConstraint(
             "company_id", "input", "granularity", "fiscal_year", "fiscal_quarter"
         ),
@@ -163,8 +170,10 @@ def upgrade() -> None:
         sa.Column("denominator", sa.Numeric(), nullable=True),
         sa.Column("original_numerator", sa.Numeric(), nullable=True),
         sa.Column("original_denominator", sa.Numeric(), nullable=True),
-        # ISO code of a ratio that is an amount, else null.
+        # ISO code of a ratio that is an amount or one per share, else null.
         sa.Column("currency", sa.String(length=3), nullable=True),
+        # An input it reads is approximate.
+        sa.Column("approximate", sa.Boolean(), nullable=False, server_default="false"),
         sa.PrimaryKeyConstraint(
             "company_id", "ratio", "granularity", "fiscal_year", "fiscal_quarter"
         ),

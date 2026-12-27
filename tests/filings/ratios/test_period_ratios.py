@@ -51,6 +51,7 @@ def _row(
     original: Optional[str] = "same",
     currency: Optional[str] = "USD",
     period_end: Optional[date] = None,
+    approximate: bool = False,
 ) -> dict[str, Any]:
     amount = None if value is None else Decimal(value)
     return {
@@ -78,6 +79,7 @@ def _row(
         "source_quote": None,
         "printed_on": None,
         "published_on": None,
+        "approximate": approximate,
     }
 
 
@@ -260,6 +262,49 @@ def test_a_cagr_compounds_over_its_years():
     )
     assert _value(out, "revenue_cagr_3y") == pytest.approx(10.0)
     assert _value(out, "revenue_cagr_5y") == pytest.approx(5.8853, rel=1e-4)
+
+
+def test_eps_grows_and_compounds_on_todays_share_count():
+    out = _ratios(
+        _year("eps_diluted", 2024, "1.50"),
+        _year("eps_diluted", 2023, "1.20"),
+        _year("eps_diluted", 2021, "-0.10"),
+        _year("eps_diluted", 2019, "1.00"),
+    )
+    assert _value(out, "eps_growth") == pytest.approx(25.0)
+    assert _value(out, "eps_cagr_3y") is None
+    assert _value(out, "eps_cagr_5y") == pytest.approx(8.4472, rel=1e-4)
+
+
+def test_per_share_ratios_divide_by_weighted_or_closing_shares():
+    out = _ratios(
+        _year("revenue", 2024, "1000"),
+        _year("operating_cash_flow", 2024, "300"),
+        _year("capital_expenditures", 2024, "100"),
+        _year("diluted_shares", 2024, "50", currency=None),
+        _year("equity", 2024, "400"),
+        _year("goodwill", 2024, "100"),
+        _year("intangibles", 2024, "50"),
+        _year("shares_outstanding", 2024, "40", currency=None, approximate=True),
+    )
+    assert _value(out, "revenue_per_share") == pytest.approx(20.0)
+    assert _value(out, "fcf_per_share") == pytest.approx(4.0)
+    assert _value(out, "book_value_per_share") == pytest.approx(10.0)
+    assert _value(out, "tangible_book_value_per_share") == pytest.approx(6.25)
+    assert _value(out, "book_value_per_share", column="currency") == "USD"
+    assert _value(out, "book_value_per_share", column="approximate") is True
+    assert _value(out, "revenue_per_share", column="approximate") is False
+
+
+def test_the_net_buyback_rate_is_the_fall_in_shares_outstanding():
+    out = _ratios(
+        _year("shares_outstanding", 2024, "98", currency=None),
+        _year("shares_outstanding", 2023, "100", currency=None),
+        _row("shares_outstanding", QUARTERLY, 2024, 2, "103", currency=None),
+        _row("shares_outstanding", QUARTERLY, 2023, 2, "100", currency=None),
+    )
+    assert _value(out, "net_buyback_rate") == pytest.approx(2.0)
+    assert _value(out, "net_buyback_rate", QUARTERLY, 2024, 2) == pytest.approx(-3.0)
 
 
 def test_roic_taxes_operating_income_at_the_effective_rate_held_to_50_percent():

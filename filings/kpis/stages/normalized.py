@@ -468,7 +468,7 @@ def table_rows(
         pl.col("period_end") <= pl.col("published_date")
     )
     return (
-        _placed(data, rows)
+        _placed(data, _on_cover_period(rows))
         .filter(
             (pl.col("period_end") > pl.col("published_date")) if forecast else ended
         )
@@ -821,6 +821,43 @@ def _on_column_basis(rows: pl.DataFrame) -> pl.DataFrame:
         .then(pl.lit(IGNORE))
         .otherwise(pl.col("kpi"))
         .alias("kpi")
+    )
+
+
+def _on_cover_period(rows: pl.DataFrame) -> pl.DataFrame:
+    """A cover page fact (``dei:``) is the filing's own period's.
+
+    The cover dates its share count weeks after the period it reports on,
+    the day the count was taken (Apple's FY2023 10-K: October 20, 2023,
+    three weeks after its September 30 year end), which no calendar
+    places reliably: a date three weeks after a quarter's end is as near
+    the next one's start. The filing names its period, so the fact takes
+    it (``_doc_year``, ``_doc_quarter``), as a balance of that period; the
+    header keeps the cover's date for the quote.
+    """
+    if rows.is_empty() or "_doc_quarter" not in rows.columns:
+        return rows
+    cover = (
+        (pl.col("document_type") == "xbrl")
+        & pl.col("row_label").str.starts_with("dei:")
+        & pl.col("_doc_year").is_not_null()
+        & pl.col("_doc_quarter").is_not_null()
+    ).fill_null(False)
+    return rows.with_columns(
+        pl.when(cover)
+        .then(pl.lit(None, dtype=pl.Date))
+        .otherwise(pl.col("period_end"))
+        .alias("period_end"),
+        pl.when(cover)
+        .then(
+            pl.format(
+                "Q{} {}",
+                pl.col("_doc_quarter").cast(pl.Int64),
+                pl.col("_doc_year").cast(pl.Int64),
+            )
+        )
+        .otherwise(pl.col("fiscal_label"))
+        .alias("fiscal_label"),
     )
 
 

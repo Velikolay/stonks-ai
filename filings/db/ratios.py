@@ -57,7 +57,7 @@ class RatiosOperationsAsync:
         sql = text(
             "SELECT ratio, fiscal_year, fiscal_quarter, period_end, value, "
             "original_value, numerator, denominator, original_numerator, "
-            "original_denominator, currency "
+            "original_denominator, currency, approximate "
             f"FROM {PERIOD_RATIOS} WHERE {' AND '.join(clauses)} "
             "ORDER BY ratio, fiscal_year, fiscal_quarter"
         ).bindparams(bindparam("ratios", expanding=True))
@@ -80,7 +80,7 @@ class RatiosOperationsAsync:
         sql = text(
             "SELECT input, granularity, fiscal_year, fiscal_quarter, period_end, "
             "value, original_value, currency, source, original_source, "
-            "source_url, source_quote "
+            "source_url, source_quote, approximate "
             f"FROM {RATIO_INPUTS} WHERE {' AND '.join(clauses)}"
         ).bindparams(bindparam("inputs", expanding=True))
         async with self.engine.connect() as conn:

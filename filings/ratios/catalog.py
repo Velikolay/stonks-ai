@@ -27,6 +27,7 @@ from .formulas import (
     Expression,
     Growth,
     Quotient,
+    Sum,
     inputs_of,
     of,
 )
@@ -54,10 +55,14 @@ class Input:
 
     @property
     def has_ttm(self) -> bool:
-        """A trailing twelve months is the sum of four quarters: for
-        amounts only, until per-share figures and share counts are put on
-        one share count across splits (docs/ratios.md, section 5)."""
-        return self.kind == "flow" and self.unit == "currency"
+        """A trailing twelve months is the sum of four quarters, of a flow:
+        an amount, or a per-share figure, which is on today's share count
+        first (docs/ratios.md, section 5), so a year that straddles a split
+        adds like to like; and of an average (a weighted share count), the
+        mean of its four quarters, which the per-share ratios divide by."""
+        return (
+            self.kind == "flow" and self.unit in ("currency", "per_share")
+        ) or self.kind == "average"
 
 
 def _flow(key: str, label: str, description: str) -> Input:
@@ -135,7 +140,7 @@ INPUTS: dict[str, Input] = {
             "Diluted EPS",
             "flow",
             "per_share",
-            "Diluted earnings per share, as first printed",
+            "Diluted earnings per share, as first printed, on today's share count",
         ),
         Input(
             "diluted_shares",
@@ -150,6 +155,15 @@ INPUTS: dict[str, Input] = {
             "average",
             "shares",
             "Weighted average basic shares outstanding",
+        ),
+        Input(
+            "shares_outstanding",
+            "Shares outstanding",
+            "balance",
+            "shares",
+            "Common shares outstanding, every class: the cover page's count "
+            "a few weeks after the period, else the balance sheet's at its "
+            "end, else the weighted basic count (approximate)",
         ),
         _balance("total_assets", "Total assets", "Total assets"),
         _balance("total_liabilities", "Total liabilities", "Total liabilities"),
@@ -254,8 +268,9 @@ INPUTS: dict[str, Input] = {
 
 
 #: How a ratio reads: a percent (45.3 is 45.3%), a multiple (1.8x), days,
-#: or an amount in the company's reporting currency.
-RatioUnit = Literal["percent", "multiple", "days", "currency"]
+#: an amount in the company's reporting currency, or one per share in it,
+#: on today's share count.
+RatioUnit = Literal["percent", "multiple", "days", "currency", "per_share"]
 
 CATEGORIES = (
     "profitability",
@@ -265,6 +280,7 @@ CATEGORIES = (
     "efficiency",
     "cash_flow",
     "growth",
+    "per_share",
     "payout",
 )
 
@@ -335,9 +351,30 @@ def _growth(key: str, label: str, *keys: str, formula: str) -> Ratio:
     )
 
 
-#: Every ratio, in the order the API lists them. Per-share ratios, EPS
-#: growth and the net buyback rate need every per-share figure on one share
-#: count across splits, and wait for phase 4 (docs/ratios.md, section 12).
+def _per_share(
+    key: str,
+    label: str,
+    granularities: tuple[str, ...],
+    formula: str,
+    amount: Sum,
+    shares: Sum,
+    description: str,
+) -> Ratio:
+    return _ratio(
+        key,
+        label,
+        "per_share",
+        "per_share",
+        granularities,
+        formula,
+        Quotient(amount, shares, "multiple"),
+        description,
+    )
+
+
+#: Every ratio, in the order the API lists them. Per-share figures and share
+#: counts are on today's share count (docs/ratios.md, section 5), so EPS
+#: growth, the per-share ratios and the net buyback rate run across splits.
 RATIO_LIST: tuple[Ratio, ...] = (
     _of_revenue(
         "gross_margin", "Gross margin", "gross_profit", formula="gross_profit / revenue"
@@ -635,6 +672,12 @@ RATIO_LIST: tuple[Ratio, ...] = (
         "net_income_growth", "Net income growth", "net_income", formula="net_income"
     ),
     _growth(
+        "eps_growth",
+        "Diluted EPS growth",
+        "eps_diluted",
+        formula="eps_diluted, on today's share count",
+    ),
+    _growth(
         "fcf_growth",
         "Free cash flow growth",
         "operating_cash_flow",
@@ -662,6 +705,68 @@ RATIO_LIST: tuple[Ratio, ...] = (
         "The compound annual growth of revenue over five fiscal years",
     ),
     _ratio(
+        "eps_cagr_3y",
+        "Diluted EPS growth, 3-year CAGR",
+        "growth",
+        "percent",
+        (YEARLY,),
+        "(eps_diluted / eps_diluted three years before) ^ (1/3) - 1",
+        Growth(of("span", "eps_diluted"), years=3),
+        "The compound annual growth of diluted EPS over three fiscal years, "
+        "on today's share count; none where either year is a loss",
+    ),
+    _ratio(
+        "eps_cagr_5y",
+        "Diluted EPS growth, 5-year CAGR",
+        "growth",
+        "percent",
+        (YEARLY,),
+        "(eps_diluted / eps_diluted five years before) ^ (1/5) - 1",
+        Growth(of("span", "eps_diluted"), years=5),
+        "The compound annual growth of diluted EPS over five fiscal years, "
+        "on today's share count; none where either year is a loss",
+    ),
+    _per_share(
+        "revenue_per_share",
+        "Revenue per share",
+        LONG_SPANS,
+        "revenue / diluted_shares",
+        of("span", "revenue"),
+        of("span", "diluted_shares"),
+        "Revenue over the span's weighted average diluted shares, on today's "
+        "share count",
+    ),
+    _per_share(
+        "fcf_per_share",
+        "Free cash flow per share",
+        LONG_SPANS,
+        "(operating_cash_flow - capital_expenditures) / diluted_shares",
+        of("span", "operating_cash_flow", "-capital_expenditures"),
+        of("span", "diluted_shares"),
+        "Free cash flow over the span's weighted average diluted shares, on "
+        "today's share count",
+    ),
+    _per_share(
+        "book_value_per_share",
+        "Book value per share",
+        BALANCE_SPANS,
+        "equity / shares_outstanding",
+        of("close", "equity"),
+        of("close", "shares_outstanding"),
+        "The parent's equity over shares outstanding at the period's end, on "
+        "today's share count",
+    ),
+    _per_share(
+        "tangible_book_value_per_share",
+        "Tangible book value per share",
+        BALANCE_SPANS,
+        "(equity - goodwill - intangibles) / shares_outstanding",
+        of("close", "equity", "-goodwill", "-intangibles"),
+        of("close", "shares_outstanding"),
+        "The parent's equity less goodwill and intangible assets over shares "
+        "outstanding at the period's end, on today's share count",
+    ),
+    _ratio(
         "payout_ratio",
         "Payout ratio",
         "payout",
@@ -670,6 +775,18 @@ RATIO_LIST: tuple[Ratio, ...] = (
         "dividends_paid / net_income",
         Quotient(of("span", "dividends_paid"), of("span", "net_income"), "percent"),
         "Dividends paid over net income; none where net income is not positive",
+    ),
+    _ratio(
+        "net_buyback_rate",
+        "Net buyback rate",
+        "payout",
+        "percent",
+        BALANCE_SPANS,
+        "-(shares_outstanding / shares_outstanding a year before - 1)",
+        Growth(of("close", "shares_outstanding"), negated=True),
+        "The fall in shares outstanding over a year, on today's share count: "
+        "positive where buybacks exceed the shares issued, negative where "
+        "the count grew",
     ),
 )
 

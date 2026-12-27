@@ -2,9 +2,11 @@
 they read (docs/ratios.md, section 8): the inputs, then the ratios
 computed from them.
 
-It follows the statements and the KPIs: a refresh that selects a stage of
-either runs this group after them (``Pipeline.follows``), so its tables
-never lag what they are computed from.
+It follows the statements, the KPIs and the splits: a refresh that
+selects a stage of any of them runs this group after them
+(``Pipeline.follows``), so its tables never lag what they are computed
+from. Per-share figures and share counts are put on today's share count
+by the splits the splits pipeline publishes (``stock_splits``).
 """
 
 from __future__ import annotations
@@ -25,6 +27,7 @@ from .inputs import (
     release_days,
     resolve,
     sources_of,
+    splits_of,
 )
 from .period_ratios import compute
 
@@ -52,6 +55,7 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
                 [(p.fiscal_year, p.fiscal_quarter, p.end) for p in quarters]
             ),
         ),
+        splits_of(data.table("stock_splits")),
     )
     released = {
         key: day
@@ -84,11 +88,12 @@ RATIOS = Pipeline(
                 "yearly_kpis",
                 "filings",
                 "source_documents",
+                "stock_splits",
             ),
             run_ratio_inputs,
         ),
         Stage("period_ratios", PERIOD_RATIOS, ("ratio_inputs",), run_period_ratios),
     ),
     config=(RATIO_INPUT_SOURCES,),
-    follows=("financials", "kpi"),
+    follows=("financials", "kpi", "splits"),
 )

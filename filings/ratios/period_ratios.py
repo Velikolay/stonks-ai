@@ -25,6 +25,7 @@ from .formulas import (
     Ref,
     Result,
     Row,
+    approximate_of,
     currency_of,
     evaluate,
     references,
@@ -51,6 +52,7 @@ def rows_of(inputs: pl.DataFrame) -> dict[Ref, Row]:
             original_value=_decimal(r["original_value"]),
             currency=r["currency"],
             period_end=r["period_end"],
+            approximate=bool(r.get("approximate")),
         )
         for r in inputs.iter_rows(named=True)
     }
@@ -117,8 +119,11 @@ def compute(company_id: int, inputs: pl.DataFrame, schema: pl.Schema) -> pl.Data
                         ),
                         "currency": (
                             currency_of(ratio.expression, period, rows.get, EXPRESSIONS)
-                            if ratio.unit == "currency"
+                            if ratio.unit in ("currency", "per_share")
                             else None
+                        ),
+                        "approximate": approximate_of(
+                            ratio.expression, period, rows.get, EXPRESSIONS
                         ),
                     }
                 )

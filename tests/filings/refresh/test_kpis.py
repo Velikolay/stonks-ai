@@ -3762,3 +3762,70 @@ def test_a_hedged_figure_yields_to_an_exact_print_on_its_side():
     # A figure printed to its last digit is exact, hedged or not.
     assert normalized._hedge("approximately $271.1 million", Decimal("271.1")) is None
     assert normalized._hedge("approximately 17,253 employees", Decimal(17253)) is None
+
+
+def test_a_cover_fact_is_placed_in_its_filing_s_own_period():
+    # Apple's FY2023 10-K counts its shares on October 20, 2023, three weeks
+    # after its September 30 year end: the cover's date is no period end,
+    # and the filing names the period the count is its balance of.
+    def run(year, quarter, day):
+        document = {
+            "id": 12,
+            "document_type": "xbrl",
+            "published_date": "2026-01-30",
+            "url": "https://sec.gov/12-index.html",
+            "source": "xbrl",
+            "content_type": "json",
+            "sha256": "12",
+            "size": 1,
+            "is_image_only": False,
+            "fiscal_year": year,
+            "fiscal_quarter": quarter,
+        }
+        cell = {
+            **_cell(
+                1,
+                12,
+                "dei:EntityCommonStockSharesOutstanding",
+                f"{day} | shares",
+                15_550_061_000,
+                end=day,
+                months=0,
+            ),
+            "unit": "count",
+        }
+        data = _data([cell])
+        data.put("source_documents", frame("source_documents", [*DOCUMENTS, document]))
+        data.put(
+            "kpi_mappings",
+            frame(
+                "kpi_mappings",
+                [
+                    *MAPPINGS,
+                    {
+                        "id": 9,
+                        "company_id": 1,
+                        "kpi": "paid_memberships",
+                        "row_pattern": "dei:EntityCommonStockSharesOutstanding",
+                        "document_type": "xbrl",
+                        "weight": 1,
+                    },
+                ],
+            ),
+        )
+        out = normalized.run(data).filter(~pl.col("is_duplicate"))
+        return out.select(
+            "fiscal_year", "fiscal_quarter", "period_end", "value", "source_quote"
+        ).row(0)
+
+    year, quarter, end, value, quote = run(2025, 3, "2025-10-20")
+    assert (year, quarter, end, value) == (
+        2025,
+        3,
+        date(2025, 9, 30),
+        Decimal(15_550_061_000),
+    )
+    # The quote keeps the day the count was taken.
+    assert "2025-10-20" in quote
+    # A 10-K's cover is its year end's.
+    assert run(2025, 4, "2026-01-25")[:3] == (2025, 4, date(2025, 12, 31))

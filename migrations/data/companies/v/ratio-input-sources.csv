@@ -8,3 +8,4 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 11,interest_expense,1,statement,Income Statement,us-gaap:InterestExpense,-1,,2013,,,
 11,interest_expense,2,statement,Income Statement,us-gaap:InterestExpenseNonoperating,-1,,,,,
 11,interest_expense,3,statement,Income Statement,us-gaap:InterestIncomeExpenseNet,-1,,,,,"Captioned interest expense, tagged as the net line, fiscal 2016-2024"
+11,shares_outstanding,1,input,,diluted_shares,,True,,,,"Visa's Class B and C shares convert into Class A at rates that change with its litigation escrow, so its classes do not add up: its count is the weighted diluted Class A count, which counts them as converted (approximate)"

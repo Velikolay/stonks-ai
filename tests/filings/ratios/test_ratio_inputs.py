@@ -236,6 +236,7 @@ def _resolve(
     yearly_kpis: Optional[pl.DataFrame] = None,
     documents: Optional[pl.DataFrame] = None,
     years: range = range(2020, 2023),
+    splits: tuple[inputs.Split, ...] = (),
 ) -> dict[str, dict[inputs.Period, inputs.Figure]]:
     return inputs.resolve(
         inputs.sources_of(config.frame(), COMPANY),
@@ -249,6 +250,7 @@ def _resolve(
                 [(y, q, _end(y, q)) for y in years for q in (1, 2, 3, 4)]
             ),
         ),
+        splits,
     )
 
 
@@ -1121,7 +1123,7 @@ def test_trailing_twelve_months_are_none_on_a_basis_a_quarter_lacks():
     assert (figure.value, figure.original_value) == (Decimal(46), None)
 
 
-def test_per_share_figures_and_share_counts_get_no_trailing_twelve_months():
+def test_per_share_figures_add_up_and_share_counts_average_over_twelve_months():
     config = (
         Config()
         .add("eps_diluted", 1, "line", "eps_diluted")
@@ -1157,10 +1159,176 @@ def test_per_share_figures_and_share_counts_get_no_trailing_twelve_months():
         ),
     )
     found = _resolve(config, lines)
-    assert not any(p[0] == TTM for p in found["eps_diluted"])
-    assert not any(p[0] == TTM for p in found["diluted_shares"])
+    assert found["eps_diluted"][(TTM, 2020, 4)].value == Decimal(6)
+    shares = found["diluted_shares"][(TTM, 2020, 4)]
+    assert shares.value == Decimal(1000)
+    assert shares.source_quote.startswith("= (Q1 2020 = 1,000")
+    assert shares.source_quote.endswith(") / 4")
     assert found["eps_diluted"][(QUARTERLY, 2020, 1)].currency == "USD"
     assert found["diluted_shares"][(QUARTERLY, 2020, 1)].currency is None
+
+
+def test_per_share_figures_and_share_counts_are_put_on_todays_share_count():
+    """Rule 1 of docs/ratios.md section 5: a 4-for-1 split effective in
+    August 2021 divides the EPS printed before it and multiplies the share
+    counts, by each print's own day; the trailing twelve months straddling
+    it add like to like."""
+    config = (
+        Config()
+        .add("eps_diluted", 1, "line", "eps_diluted")
+        .add(
+            "diluted_shares",
+            1,
+            "statement",
+            "us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding",
+            statement=IS,
+        )
+    )
+    quarters = [(2021, q) for q in (1, 2, 3, 4)]
+    eps = {(2021, 1): "4.00", (2021, 2): "4.00", (2021, 3): "1.00", (2021, 4): "1.00"}
+    count = {(2021, 1): "100", (2021, 2): "100", (2021, 3): "400", (2021, 4): "400"}
+    lines = _lines(
+        *(
+            _line(
+                "us-gaap:EarningsPerShareDiluted",
+                y,
+                q,
+                eps[(y, q)],
+                line="eps_diluted",
+                unit="usdPerShare",
+            )
+            for y, q in quarters
+        ),
+        *(
+            _line(
+                "us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding",
+                y,
+                q,
+                count[(y, q)],
+                unit="shares",
+            )
+            for y, q in quarters
+        ),
+    )
+    split = inputs.Split(date(2021, 8, 31), 4, 1)
+    found = _resolve(config, lines, splits=(split,))
+    first = found["eps_diluted"][(QUARTERLY, 2021, 1)]
+    assert (first.value, first.original_value) == (Decimal(1), Decimal(1))
+    assert "divided by 4/1 (4-for-1 split of 2021-08-31)" in first.source_quote
+    # Q3 was filed on October 30, after the split: on the new count already.
+    assert found["eps_diluted"][(QUARTERLY, 2021, 3)].value == Decimal(1)
+    assert found["eps_diluted"][(TTM, 2021, 4)].value == Decimal(4)
+    assert found["diluted_shares"][(QUARTERLY, 2021, 2)].value == Decimal(400)
+    assert found["diluted_shares"][(TTM, 2021, 4)].value == Decimal(400)
+
+
+def test_a_restated_value_is_on_the_share_count_of_the_filing_that_restated_it():
+    """The value shown is a later filing's, printed after the split, and
+    the first print the period's own, before it: each basis by its day."""
+    config = Config().add("eps_diluted", 1, "line", "eps_diluted")
+    row = _line(
+        "us-gaap:EarningsPerShareDiluted",
+        2021,
+        1,
+        "1.00",
+        original="4.00",
+        line="eps_diluted",
+        unit="usdPerShare",
+    )
+    row["filing_id"] = _filing_id(2022, 1)
+    found = _resolve(
+        config, _lines(row), splits=(inputs.Split(date(2021, 8, 31), 4, 1),)
+    )
+    figure = found["eps_diluted"][(QUARTERLY, 2021, 1)]
+    assert (figure.value, figure.original_value) == (Decimal(1), Decimal(1))
+
+
+def test_a_cover_count_by_class_adds_up_and_a_weighted_count_is_approximate():
+    """Alphabet's cover tags shares outstanding by class, which a members
+    row adds up; where no count at a date is tagged, the weighted basic
+    count stands in for it and is marked approximate."""
+    config = (
+        Config()
+        .add(
+            "basic_shares",
+            1,
+            "statement",
+            "us-gaap:WeightedAverageNumberOfSharesOutstandingBasic",
+            statement=IS,
+        )
+        .add(
+            "shares_outstanding",
+            1,
+            "members",
+            "tagged_shares_outstanding",
+            required=True,
+        )
+        .add("shares_outstanding", 2, "kpi", "tagged_shares_outstanding", required=True)
+        .add("shares_outstanding", 3, "input", "basic_shares", required=True)
+    )
+    lines = _lines(
+        *(
+            _line(
+                "us-gaap:WeightedAverageNumberOfSharesOutstandingBasic",
+                2020,
+                q,
+                "900",
+                unit="shares",
+            )
+            for q in (1, 2, 3)
+        )
+    )
+    rows = _kpis(
+        ("tagged_shares_outstanding", 2020, 1, "600", None, "https://sec.example/a"),
+        ("tagged_shares_outstanding", 2020, 1, "350", None, "https://sec.example/a"),
+        ("tagged_shares_outstanding", 2020, 2, "940", None, "https://sec.example/b"),
+        # Alphabet's 2009 10-Qs tag Class A without a class beside Class B.
+        ("tagged_shares_outstanding", 2020, 4, "610", None, "https://sec.example/d"),
+        ("tagged_shares_outstanding", 2020, 4, "345", None, "https://sec.example/d"),
+        # A total beside its classes is no class of its own.
+        ("tagged_shares_outstanding", 2021, 1, "960", None, "https://sec.example/e"),
+        ("tagged_shares_outstanding", 2021, 1, "620", None, "https://sec.example/e"),
+        ("tagged_shares_outstanding", 2021, 1, "340", None, "https://sec.example/e"),
+    ).with_columns(
+        pl.Series(
+            "axis",
+            [
+                "Class of Stock",
+                "Class of Stock",
+                "",
+                "",
+                "Class of Stock",
+                "",
+                "Class of Stock",
+                "Class of Stock",
+            ],
+        ),
+        pl.Series(
+            "member",
+            ["Class A", "Class B", "", "", "Class B", "", "Class A", "Class B"],
+        ),
+    )
+    found = _resolve(config, lines, kpis=rows)["shares_outstanding"]
+    classes = found[(QUARTERLY, 2020, 1)]
+    assert (classes.value, classes.alternative, classes.approximate) == (
+        Decimal(950),
+        1,
+        False,
+    )
+    assert classes.source_quote.startswith("= Class A 600 + Class B 350")
+    assert (
+        found[(QUARTERLY, 2020, 2)].value,
+        found[(QUARTERLY, 2020, 2)].alternative,
+    ) == (
+        Decimal(940),
+        2,
+    )
+    weighted = found[(QUARTERLY, 2020, 3)]
+    assert (weighted.value, weighted.approximate) == (Decimal(900), True)
+    unclassed = found[(QUARTERLY, 2020, 4)]
+    assert (unclassed.value, unclassed.alternative) == (Decimal(955), 1)
+    assert unclassed.source_quote.startswith("= Class B 345 + without a class 610")
+    assert found[(QUARTERLY, 2021, 1)].value == Decimal(960)
 
 
 def test_an_alternative_whose_parts_are_in_two_currencies_does_not_apply():
@@ -1428,7 +1596,129 @@ def test_the_stage_gives_the_same_rows_whatever_order_its_inputs_come_in():
         assert _stage(seed).equals(plain)
 
 
-def test_the_ratios_record_follows_the_statements_and_the_kpis():
-    assert RATIOS.follows == ("financials", "kpi")
+def test_the_ratios_record_follows_the_statements_the_kpis_and_the_splits():
+    assert RATIOS.follows == ("financials", "kpi", "splits")
     assert [s.name for s in RATIOS.stages] == ["ratio_inputs", "period_ratios"]
     assert [t.name for t in RATIOS.config] == ["ratio_input_sources"]
+
+
+DILUTED = "us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding"
+DILUTED_EPS = "us-gaap:EarningsPerShareDiluted"
+NET_INCOME = "us-gaap:NetIncomeLoss"
+
+
+def _share_config() -> Config:
+    return (
+        Config()
+        .add("net_income", 1, "statement", NET_INCOME, statement=IS)
+        .add("eps_diluted", 1, "statement", DILUTED_EPS, statement=IS)
+        .add("diluted_shares", 1, "statement", DILUTED, statement=IS)
+    )
+
+
+def test_a_weighted_count_tagged_in_thousands_is_read_on_shares():
+    """NVIDIA's filings from its fiscal 2010 10-K to its second-quarter
+    fiscal 2012 10-Q tag 549,574 diluted shares for 549,574,000: the
+    quarter's net income over its diluted EPS gives a thousand times the
+    count."""
+    lines = _lines(
+        _line(NET_INCOME, 2020, 1, "137594000"),
+        _line(DILUTED_EPS, 2020, 1, "0.23", unit="usdPerShare"),
+        _line(DILUTED, 2020, 1, "590997", unit="shares"),
+        # A count on shares stays as it is.
+        _line(NET_INCOME, 2020, 2, "140000000"),
+        _line(DILUTED_EPS, 2020, 2, "0.24", unit="usdPerShare"),
+        _line(DILUTED, 2020, 2, "583000000", unit="shares"),
+    )
+    found = _resolve(_share_config(), lines)["diluted_shares"]
+    thousands = found[(QUARTERLY, 2020, 1)]
+    assert (thousands.value, thousands.original_value) == (
+        Decimal(590_997_000),
+        Decimal(590_997_000),
+    )
+    assert thousands.source_quote.endswith(
+        "; tagged in thousands, on shares (net income over diluted EPS)"
+    )
+    assert found[(QUARTERLY, 2020, 2)].value == Decimal(583_000_000)
+
+
+def test_a_count_at_a_date_at_another_scale_takes_the_next_alternative():
+    """AMD's second-quarter 2012 cover tags 707,555,106 million shares: a
+    count ten times its period's weighted basic count or more does not
+    apply, and the balance sheet's count does."""
+    config = (
+        Config()
+        .add(
+            "basic_shares",
+            1,
+            "statement",
+            "us-gaap:WeightedAverageNumberOfSharesOutstandingBasic",
+            statement=IS,
+        )
+        .add("shares_outstanding", 1, "kpi", "tagged_shares_outstanding", required=True)
+        .add(
+            "shares_outstanding",
+            2,
+            "kpi",
+            "tagged_common_shares_outstanding",
+            required=True,
+        )
+    )
+    lines = _lines(
+        *(
+            _line(
+                "us-gaap:WeightedAverageNumberOfSharesOutstandingBasic",
+                2020,
+                q,
+                "700000000",
+                unit="shares",
+            )
+            for q in (1, 2)
+        )
+    )
+    rows = _kpis(
+        ("tagged_shares_outstanding", 2020, 1, "707555106000000", None, "https://a"),
+        ("tagged_common_shares_outstanding", 2020, 1, "706000000", None, "https://b"),
+        # A listing moves the count a few times over: it stands.
+        ("tagged_shares_outstanding", 2020, 2, "2600000000", None, "https://c"),
+    )
+    found = _resolve(config, lines, kpis=rows)["shares_outstanding"]
+    assert (
+        found[(QUARTERLY, 2020, 1)].value,
+        found[(QUARTERLY, 2020, 1)].alternative,
+    ) == (
+        Decimal(706_000_000),
+        2,
+    )
+    assert found[(QUARTERLY, 2020, 2)].value == Decimal(2_600_000_000)
+
+
+def test_a_weighted_count_s_fourth_quarter_is_backed_out_of_its_year():
+    """A 10-K tags the year's weighted count alone, which the statements
+    give as the fourth quarter's: Q4's is the year's times its days less
+    Q1-Q3's times theirs, over Q4's days. Uber's 2019, its year of
+    listing."""
+    lines = _lines(
+        _year(DILUTED, 2019, "1000", unit="shares"),
+        _year(DILUTED, 2020, "1248", unit="shares"),
+        _line(DILUTED, 2020, 1, "454", unit="shares"),
+        _line(DILUTED, 2020, 2, "1111", unit="shares"),
+        _line(DILUTED, 2020, 3, "1700", unit="shares"),
+        _line(DILUTED, 2020, 4, "1248", unit="shares"),
+        # Backed out more than a quarter off the third quarter's: no count.
+        _year(DILUTED, 2021, "1800", unit="shares"),
+        _line(DILUTED, 2021, 1, "1300", unit="shares"),
+        _line(DILUTED, 2021, 2, "1300", unit="shares"),
+        _line(DILUTED, 2021, 3, "1300", unit="shares"),
+        _line(DILUTED, 2021, 4, "1800", unit="shares"),
+    )
+    found = _resolve(_share_config(), lines, years=range(2019, 2022))["diluted_shares"]
+    q4 = found[(QUARTERLY, 2020, 4)]
+    # 2020 is a leap year: 91, 91, 92 and 92 days of 366.
+    expected = (Decimal(1248) * 366 - 454 * 91 - 1111 * 91 - 1700 * 92) / 92
+    assert q4.value == expected.quantize(Decimal(1))
+    assert "backed out to the fourth quarter's over 92 of 366 days" in q4.source_quote
+    assert (QUARTERLY, 2021, 4) not in found
+    # The trailing twelve months average the quarters, the fourth backed out.
+    ttm = found[(inputs.TTM, 2020, 4)]
+    assert ttm.value == (454 + 1111 + 1700 + q4.value) / 4

@@ -28,6 +28,8 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 0,interest_expense,1,statement,Income Statement,us-gaap:InterestExpense,,,,,,
 0,interest_expense,2,statement,Income Statement,us-gaap:InterestExpenseNonoperating,,,,,,
 0,interest_expense,3,statement,Income Statement,us-gaap:InterestExpenseDebt,,,,,,
+0,interest_expense,4,tagged,Income Statement,tagged_interest_expense,,,,,,"The notes' tag, where the income statement prints no interest expense (Apple, Alphabet and Microsoft net it into other income)"
+0,interest_expense,5,tagged,Income Statement,tagged_interest_expense_debt,,,,,,"Interest on debt or borrowings, where no total is tagged (Moody's)"
 0,depreciation_amortization,1,statement,Cash Flow Statement,us-gaap:DepreciationDepletionAndAmortization,,,,,,From the cash flow statement
 0,depreciation_amortization,2,statement,Cash Flow Statement,us-gaap:DepreciationAndAmortization,,,,,,
 0,depreciation_amortization,3,statement,Cash Flow Statement,us-gaap:DepreciationAmortizationAndAccretionNet,,,,,,
@@ -55,6 +57,11 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 0,diluted_shares,2,statement,Income Statement,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted,,,,,,
 0,basic_shares,1,statement,Income Statement,us-gaap:WeightedAverageNumberOfSharesOutstandingBasic,,,,,,
 0,basic_shares,2,statement,Income Statement,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted,,,,,,
+0,shares_outstanding,1,members,,tagged_shares_outstanding,,True,,,,"The cover page's count by class, added up: a filer with several classes tags each (Alphabet's A, B and C), and an undimensioned count beside them can be one class alone (Mastercard's 2009 Class A)"
+0,shares_outstanding,2,kpi,,tagged_shares_outstanding,,True,,,,The cover page's count of a filer with one class
+0,shares_outstanding,3,members,,tagged_common_shares_outstanding,,True,,,,"The balance sheet's count at the period's end by class, added up, where the cover tags none"
+0,shares_outstanding,4,kpi,,tagged_common_shares_outstanding,,True,,,,The balance sheet's count at the period's end
+0,shares_outstanding,5,input,,basic_shares,,True,,,,"The weighted basic count where no filing tags a count at a date: approximate, since it lags buybacks and issuance"
 0,total_assets,1,statement,Balance Sheet,us-gaap:Assets,,,,,,
 0,total_assets,2,statement,Balance Sheet,ifrs-full:Assets,,,,,,
 0,total_liabilities,1,statement,Balance Sheet,us-gaap:Liabilities,,,,,,

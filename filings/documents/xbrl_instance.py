@@ -40,11 +40,16 @@ from lxml import etree
 from filings.parsers.doc_tables import TableCell
 
 from .edgar import SEC_ARCHIVES
-from .xbrl_facts import cells_of, unit_kind
+from .xbrl_facts import cells_of, kept, unit_kind
 
 logger = logging.getLogger(__name__)
 
 TITLE = "Tagged facts by dimension"
+#: The rules a stored instance was read by. A stored document of an older
+#: version is read again from its URL and replaced where it then holds
+#: every fact it held: version 2 keeps the cover page's share count
+#: (``xbrl_facts.COVER_FACTS``), by class.
+VERSION = 2
 
 _XBRLI = "http://www.xbrl.org/2003/instance"
 _XBRLDI = "http://xbrl.org/2006/xbrldi"
@@ -92,6 +97,7 @@ class FilingDimensions:
         )
         payload = {
             "source": "instance",
+            "version": VERSION,
             "accession": self.accession,
             "form": self.form,
             "filed": self.filed.isoformat(),
@@ -198,7 +204,7 @@ def facts(data: bytes) -> list[dict[str, Any]]:
             continue
         namespace, _, local = element.tag[1:].partition("}")
         prefix = _prefix(namespace, declared)
-        if prefix is None or prefix == "dei":
+        if prefix is None or not kept(prefix, local):
             continue
         text = (element.text or "").strip()
         try:
@@ -306,7 +312,7 @@ def read(
     cik: int, accession: str, form: str, filed: date
 ) -> Optional[FilingDimensions]:
     """One filing's dimensioned facts, through edgartools' HTTP client."""
-    from edgar.httprequests import download_file, download_json
+    from edgar.httprequests import download_json
 
     folder = filing_folder(cik, accession)
     listing = download_json(f"{folder}/index.json")
@@ -315,7 +321,15 @@ def read(
     if name is None:
         logger.info("No XBRL instance in %s", folder)
         return None
-    url = f"{folder}/{name}"
+    return read_url(f"{folder}/{name}", accession, form, filed)
+
+
+def read_url(
+    url: str, accession: str, form: str, filed: date
+) -> Optional[FilingDimensions]:
+    """The facts of the instance at ``url``: a stored one read again."""
+    from edgar.httprequests import download_file
+
     data = download_file(url, as_text=False)
     if not data:
         return None
@@ -324,3 +338,9 @@ def read(
     return FilingDimensions(
         url=url, accession=accession, form=form, filed=filed, facts=facts(data)
     )
+
+
+def stored_version(data: bytes) -> int:
+    """The reading rules a stored instance document was read by: 1 before
+    the version was recorded."""
+    return int(json.loads(data).get("version", 1))
