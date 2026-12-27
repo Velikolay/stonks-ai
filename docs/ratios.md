@@ -167,7 +167,7 @@ A label reaches few companies (gross profit 11, capital expenditures 8, weighted
 - `agrees_with` names an input the alternative's figure must agree with, within 1% (every row of the alternative names the same one): where it does not, the next alternative applies. `long_term_debt`'s first alternative adds the notes' current portion to the balance sheet's lines and must agree with `debt_principal_net`, the maturity table less the unamortized discount; its second is the balance sheet alone. A quarter whose own filing tags no reference takes the alternative where the year ends on both sides of it took it (a fourth quarter's year end is its own), and after the last year end where that one did.
 - A quarter of a sum of inputs that lacks a part the year ends around it give at 5% of their sum or more, and whose sum falls nearer theirs less that part than whole, has no figure on that basis: the 10-Qs fold the part into another line, or only the 10-K's notes tag it. Amazon's 16 quarters of 2011-2017 and Costco's 28 of fiscal 2011-2027 have no total debt, where they had read it without their finance leases. A part that moves into another block keeps the quarter, since the sum keeps its size: AMD's 2026 10-Qs print inside long-term debt the 874 million its fiscal 2025 10-K printed as short-term debt. A fourth quarter is its year.
 - A required row of weight 0 is a condition: the alternative gives 0 where that row prints. Total debt is 0 where a balance sheet prints total assets and no debt line, and dividends are 0 for the seven companies that never paid one.
-- `from_year` and `to_year` bound a row by fiscal year: Visa tags interest expense negative until fiscal 2011 and from 2013 and positive in 2012, so its rows carry each weight for its years.
+- `from_year` and `to_year` bound a row by fiscal year: Mastercard's 2013-2016 filings tag a net figure as stock-based compensation, so its rows read the concept to fiscal 2012 and from 2017.
 - A company's rows for an input replace the global rows for it, as everywhere else; a company that adds a concept restates the global ones beside it (Tesla's total debt).
 - The loader refuses an input the catalog lacks, a `line` the statements do not publish, a `kpi` the KPI catalog lacks, an `input` row naming no input, a global `none` row, a `none` row beside other rows of its company and input, a statement that is not one of the five, and a company whose inputs read each other round a cycle. Diagnostic `18` lists a row whose concept or KPI no line of its company carries.
 
@@ -177,7 +177,7 @@ A label reaches few companies (gross profit 11, capital expenditures 8, weighted
 0,gross_profit,4,input,,revenue,,True,,,Revenue less cost of revenue where no gross profit is tagged
 0,gross_profit,4,input,,cost_of_revenue,-1,True,,,
 0,total_debt,2,input,,total_assets,0,True,,,No debt line printed on a balance sheet that prints total assets
-11,interest_expense,1,statement,Income Statement,us-gaap:InterestExpense,-1,,,2011,"Visa prints interest expense negative, as it adds into non-operating income"
+11,interest_expense,1,statement,Income Statement,us-gaap:InterestExpense,-1,,,,"Visa prints interest expense negative, as it adds into non-operating income"
 21,current_assets,,none,,,,,,,SoFi's balance sheet is unclassified
 ```
 
@@ -252,11 +252,10 @@ Not gaps, by nature: gross margin for companies with no cost of revenue (Visa, M
 
 - Alphabet's cost of revenue is missing from the statements in 2012 and 2013.
 - Costco's dividends are missing in the first and fourth quarters of fiscal 2013 to 2016.
-- Visa's fiscal 2012 10-K tags interest expense as +29 where its 10-Qs tag net interest negative, so the statements' fourth quarter is 57 where about 1 was paid.
 - AMD's fourth quarter of 2024 depreciation and amortization reads -1,638 as filed.
 - Moody's second and third quarters of 2013 share repurchases are filed with the other sign.
 - KPI quarters derived below zero: NVIDIA's second quarter of fiscal 2009 repurchases (-4,000, the half year less the first quarter), Moody's second quarter of 2001 (-0.5 million), TSMC's first quarter of 2005 (-26, a mapping's sign).
-- Mastercard's third quarter of 2013 interest expense is -3 million as printed; S&P Global's 2008-2009 stock-based compensation and Visa's first quarter of fiscal 2011 net interest are genuine reversals.
+- Mastercard's third quarter of 2013 interest expense is -3 million as printed; S&P Global's 2008-2009 stock-based compensation and Visa's first quarter of fiscal 2011 net interest are genuine reversals, and so is Visa's fiscal 2012: its 10-K prints 29 million of net interest income under "Interest income (expense)", inside total other income of 68 million (29 + 36 + 3, as its fiscal 2013 10-K reprints the total), after nine months of 28 million of net expense in its 10-Qs, so its interest expense reads -29 for the year and -57 for the fourth quarter, and its interest coverage has none.
 - Four quarters that miss their year: KPI years before XBRL (Apple's fiscal 2008, restated by the 10-K/A; Microsoft's 2003 and 2005; Netflix's 2002 to 2008; AMD's 2008; S&P Global's 2003), TSMC's Taiwan-IFRS quarters beside its IASB IFRS years (section 4), ASML's KPI quarters beside its 20-F years, S&P Global's 2014 operating and pretax income.
 
 **Found in phase 3** (statement, KPI and document figures the debt checks list; not fixed here):

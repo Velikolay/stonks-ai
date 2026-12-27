@@ -3800,7 +3800,8 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   where that row prints: total debt where a balance sheet prints none,
   dividends of a company that never paid one. `from_year` and `to_year`
   bound a row by fiscal year, as where a filer changed a concept's sign or
-  meaning (Visa's interest expense, Mastercard's stock-based compensation).
+  meaning (S&P Global's net interest line in 2018-2022, Mastercard's
+  stock-based compensation).
 - A company's rows for an input replace the global rows for it, so a
   company that adds a concept restates the global ones beside it.
 - Read by concept, not label: a label reaches a few companies, a list of
