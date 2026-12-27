@@ -12,15 +12,16 @@ nothing new still extends the rows it saw, over a missed day too where the
 consensus did not change. The responses go into the blob store
 (``DOCUMENT_STORE``, default ``~/.edgar/_documents``). The refresh's
 ``estimates`` group then rebuilds the placed consensus of every company
-whose estimates changed.
+whose estimates changed, and after a restore of every company the backup
+names, so ``derived.consensus_estimates`` and the API read what is stored.
 
 An ingest or a restore holds the estimates lock (``ESTIMATES_LOCK``) from
 start to end. An ingest that finds it held stops with exit status 0, since
 the next scheduled run catches up; a restore stops with 1.
 
 Exit status: 0 when every listing was stored and refreshed, 1 when one
-failed or did not refresh, or a restore could not load, 2 when the
-arguments or the environment are wrong.
+failed or did not refresh, or a restore could not load or refresh, 2 when
+the arguments or the environment are wrong.
 """
 
 from __future__ import annotations
@@ -137,7 +138,16 @@ async def refresh_changed(
 ) -> RefreshReport:
     """Rebuild the placed consensus of the companies whose estimates
     changed."""
-    companies = sorted({o.listing.company_id for o in outcomes if o.changed})
+    return await refresh_estimates(
+        [o.listing.company_id for o in outcomes if o.changed], database_url, jobs
+    )
+
+
+async def refresh_estimates(
+    company_ids: Sequence[int], database_url: str, jobs: int = JOBS
+) -> RefreshReport:
+    """Run the ``estimates`` refresh group for these companies, each once."""
+    companies = sorted(set(company_ids))
     if not companies:
         return RefreshReport()
     report = await refresh_companies(
@@ -214,7 +224,8 @@ def read_backup(path: Path) -> dict[str, list[dict[str, Any]]]:
 
 
 async def restore(*, database_url: str, src: Path) -> int:
-    """Load a backup into the estimates tables, merging with what is stored."""
+    """Load a backup into the estimates tables, merging with what is stored,
+    then rebuild the placed consensus of every company it names."""
     tables = read_backup(src)
     database = AsyncFilingsDatabase(database_url)
     await database.initialize()
@@ -228,15 +239,21 @@ async def restore(*, database_url: str, src: Path) -> int:
             except LookupError as exc:
                 logger.error("nothing restored: %s", exc)
                 return 1
+            print(
+                "restored "
+                + ", ".join(
+                    f"{gained[name]} of {len(tables[name])} {name}"
+                    for name in TABLE_ORDER
+                ),
+                flush=True,
+            )
+            report = await refresh_estimates(
+                [row["company_id"] for rows in tables.values() for row in rows],
+                database_url,
+            )
+            return 0 if report.ok else 1
     finally:
         await database.aclose()
-    print(
-        "restored "
-        + ", ".join(
-            f"{gained[name]} of {len(tables[name])} {name}" for name in TABLE_ORDER
-        )
-    )
-    return 0
 
 
 def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:

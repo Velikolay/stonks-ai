@@ -32,7 +32,10 @@ on 2026-12-10, at the final consensus. They are kept as served and placed
 when read (phase 2). Its trend for such a period is no consensus of the
 day, though: Costco's "7 days ago" (2026-12-19) read 4.91733 where the
 quarter had closed at 4.94293 nine days before. So a trend point dated on
-or after its quarter's reported day is left out.
+or after its period's reported day is left out: a quarter's, and a fiscal
+year's, which is its fourth quarter's (Broadcom's ``0y`` still named fiscal
+2026 after it reported the year on 2026-12-09, and its "7 days ago",
+2026-12-19, read 19.7541 where 19.39576 had stood through 2026-11-26).
 """
 
 from __future__ import annotations
@@ -268,13 +271,13 @@ def parse(body: Any, symbol: str, as_of: date, url: str) -> Consensus:
     trend = (result.get("earningsTrend") or {}).get("trend") or []
     estimates, points = _trend(trend, as_of)
     actuals = _actuals(result)
+    # A year's results come out with its fourth quarter's, whose actual
+    # Yahoo dates by the same month end, so one lookup serves both spans.
     reported = {a.period_end: a.reported_on for a in actuals if a.reported_on}
     points = tuple(
         p
         for p in points
-        if p.period != QUARTER
-        or p.period_end not in reported
-        or p.day < reported[p.period_end]
+        if p.period_end not in reported or p.day < reported[p.period_end]
     )
     next_earnings, estimated = _next_earnings(result)
     return Consensus(
