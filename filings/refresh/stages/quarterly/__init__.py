@@ -62,12 +62,16 @@ from .q4 import (
 )
 from .restated_eps import following_eps, with_restated_q4
 from .restatement import (
+    carved_following,
+    carved_years,
     dropped_years,
     in_whole_sections,
     line_parents,
     moved_frame,
     moved_years,
+    onto_reprints,
     paired_years,
+    with_carved_quarters,
     with_moved_priors,
     with_restated_members,
     with_restated_values,
@@ -409,12 +413,23 @@ def run(data: CompanyData) -> pl.DataFrame:
         ),
     )
     reprinted = paired_years(quarters, discrete, tagged)
+    parents = line_parents(normalized, tags)
     moved = in_whole_sections(
         moved_years(reprinted),
         reprinted,
-        line_parents(normalized, tags),
+        parents,
         dropped_years(quarters, discrete, tagged),
     )
+    # A line next year's 10-Qs carved out of the moved ones follows them,
+    # zero in each quarter as filed (:func:`.restatement.carved_following`).
+    discrete, carved = with_carved_quarters(
+        discrete,
+        carved_following(
+            moved, reprinted, parents, carved_years(quarters, discrete, tagged)
+        ),
+        parents,
+    )
+    moved = [*moved, *(onto_reprints(c) for c in carved)]
     moved = [*moved, *following_eps(moved, quarters, discrete)]
     restated = with_restated_members(
         with_restated_values(with_moved_priors(discrete, moved), moved, reprinted),

@@ -153,3 +153,5 @@ id,company_id,kpi,row_pattern,path_pattern,document_type,axis,member,scale,weigh
 1600508,16,revenue,structured finance,^ratings revenue >,supplement,Product,Structured Finance,1000000,,,2002-12-31,,,
 1600509,16,revenue,financial institutions and sovereign risk,^ratings revenue >,supplement,Product,Financial Institutions and Sovereign Risk,1000000,,,2002-12-31,,,
 1600510,16,revenue,public finance,^ratings revenue >,supplement,Product,Public Finance,1000000,,,2002-12-31,,,
+1600511,16,total_debt,^total (debt|borrowings)( outstanding)?$,,mdna,,,1000000,,,,,"The 10-Q and 10-K MD&A's Indebtedness table, in millions: until the FY2008 10-K it states no scale, and the MD&As before the first XBRL filing give no anchor to read one off, since mapping 1600448 ignores their segment lines (300.0 at December 31, 2006; 1,467.7 at December 31, 2008, as the releases print it in millions)",
+1600512,16,total_debt,^total (debt|borrowings)( outstanding)?$,,supplement,,,1000000,,,,,"The supplements' indebtedness note and table, in millions, which state no scale (1,159.9 at December 31, 2007)",

@@ -80,7 +80,14 @@ names the table and key; the fix is an explicit last tie-break through
 
 **edgartools bug.** Suspect this when the fact is wrong or missing in
 `financial_facts` but present in the filing's XBRL, which the `public_url`
-column on `filings` links to. Fix the parser
+column on `filings` links to. First check that the statement's own role
+presents the concept: edgartools renders a statement from its
+presentation tree, so a fact the filer presents only in a note has no row
+to parse, and that is the filing's choice, not a bug (Walmart's fiscal
+2019 second-quarter 10-Q presents its 15,851 million debt issuance only in
+`ScheduleOfDebtDetails`, and no calculation role holds it). Look the
+concept up in `xbrl.presentation_trees` and `xbrl.calculation_trees` of
+the filing, by role. Otherwise fix the parser
 ([filings/parsers/sec_xbrl/](../../../filings/parsers/sec_xbrl/)) and
 re-ingest so the fact is stored with the rest of the filing. What the parser
 already corrects, and why, is AGENTS.md's "What a filing yields"; the

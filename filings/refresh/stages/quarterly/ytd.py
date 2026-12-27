@@ -43,7 +43,7 @@ from filings.core.ids import abs_hash_expr
 from filings.core.schemas import DECIMAL
 
 from ...records import ROW, frame_of, grouped, numbered, records
-from ...rules.periods import consecutive_quarters
+from ...rules.periods import consecutive_quarters, last_quarter_before
 from ...rules.prior_periods import is_prior_filing
 from ...rules.rounding import reprint_tolerance, reprint_tolerance_of
 from ...rules.splits import splits_before
@@ -202,12 +202,14 @@ class Amount:
         """An amount of the quarter just before the 10-K, as nine months.
 
         A per-share line counts: its nine months divide by one share count,
-        which is what Q4 subtracts (:func:`.q4.first_three_quarters`).
+        which is what Q4 subtracts (:func:`.q4.first_three_quarters`). The
+        fourth quarter may run 16 or 17 weeks (Costco's), so the 10-K may
+        come up to 17 weeks after it (:func:`...rules.periods.last_quarter_before`).
         """
         return (
             not self.is_non_additive
             and self.annual_period_end is not None
-            and consecutive_quarters(self.annual_period_end, self.period_end)
+            and last_quarter_before(self.annual_period_end, self.period_end)
         )
 
 

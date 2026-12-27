@@ -1682,6 +1682,38 @@ def test_a_weighted_count_tagged_in_thousands_is_read_on_shares():
     assert found[(QUARTERLY, 2020, 2)].value == Decimal(583_000_000)
 
 
+def test_a_divide_row_gives_the_count_a_per_share_figure_implies():
+    """Alphabet tags its weighted counts only by class outside 2013-2015,
+    and its classes earn the same per share: where no count is printed,
+    the diluted count is net income over diluted EPS, approximate."""
+    config = (
+        _share_config()
+        .add("diluted_shares", 2, "input", "net_income", required=True)
+        .add("diluted_shares", 2, "divide", "eps_diluted", required=True)
+    )
+    lines = _lines(
+        _line(NET_INCOME, 2020, 1, "6836000000"),
+        _line(DILUTED_EPS, 2020, 1, "9.87", unit="usdPerShare"),
+        # A printed count wins.
+        _line(NET_INCOME, 2020, 2, "6959000000"),
+        _line(DILUTED_EPS, 2020, 2, "10.13", unit="usdPerShare"),
+        _line(DILUTED, 2020, 2, "687000000", unit="shares"),
+        # An EPS within five cents of zero implies no count.
+        _line(NET_INCOME, 2020, 3, "1000000"),
+        _line(DILUTED_EPS, 2020, 3, "0.01", unit="usdPerShare"),
+    )
+    found = _resolve(config, lines)["diluted_shares"]
+    implied = found[(QUARTERLY, 2020, 1)]
+    assert implied.value == Decimal(6_836_000_000) / Decimal("9.87")
+    assert implied.original_value == implied.value
+    assert implied.approximate and implied.alternative == 2
+    assert implied.source_quote.startswith("= (")
+    assert ") / " in implied.source_quote
+    printed = found[(QUARTERLY, 2020, 2)]
+    assert (printed.value, printed.approximate) == (Decimal(687_000_000), False)
+    assert (QUARTERLY, 2020, 3) not in found
+
+
 def test_a_count_at_a_date_at_another_scale_takes_the_next_alternative():
     """AMD's second-quarter 2012 cover tags 707,555,106 million shares: a
     count ten times its period's weighted basic count or more does not

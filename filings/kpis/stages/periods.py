@@ -8,7 +8,8 @@ period may be derived from depends on the KPI's aggregation:
 =========  ======================================  ===========================
 flow       printed; else year-to-date less the     printed; else its printed
            quarters before it (Q4 = year - 9M),    split's total; else the
-           never below zero per share              sum of four quarters
+           never below zero per share, and zero    sum of four quarters
+           where below zero by rounding alone
 stock      the balance printed at the quarter end  the balance at year end
 rate       printed only                            printed only
 average    printed only                            printed only
@@ -278,6 +279,9 @@ def quarterly_rows(rows: pl.DataFrame) -> list[dict[str, Any]]:
                 quote = f"= {_describe(ytd)} - " + " - ".join(
                     _describe(p) for p in parts
                 )
+                if _only_rounding(value, parts, ytd, printed):
+                    quote += f" = {_plain(value)}, within their rounding: 0"
+                    value = Decimal(0)
                 derived = _output(base, value, year, q, "calculated", ytd, quote)
                 out.append(derived)
                 quarters[q] = {
@@ -323,6 +327,9 @@ def _inner_quarters(
             if base["unit"] == PER_SHARE and value <= 0:
                 break
             quote = f"= {_describe(ytd)} - " + " - ".join(_describe(p) for p in parts)
+            if _only_rounding(value, parts, ytd, printed):
+                quote += f" = {_plain(value)}, within their rounding: 0"
+                value = Decimal(0)
             # The year to date's document, but it closes a later quarter:
             # the quarter's own end comes from the calendar.
             origin = {**ytd, "period_end": None}
@@ -331,6 +338,29 @@ def _inner_quarters(
             quarters[q] = {**derived, "period_months": 3, "period_end": None}
             break
     return out
+
+
+def _only_rounding(
+    value: Decimal,
+    parts: list[dict],
+    ytd: dict,
+    printed: dict[tuple[int, int, int], dict],
+) -> bool:
+    """A quarter derived below zero that is only its parts' rounding.
+
+    Where every figure the series prints is zero or more, and the quarters
+    a year to date subtracts already add up to it within their rounding
+    (:func:`_adds_up`), what is left below zero is no quarter's figure, and
+    the quarter is zero: NVIDIA's fiscal 2009 half year of repurchases,
+    123,896 thousand as its next 10-Q tags it, less the first quarter's
+    123.9 million gave -4,000; Moody's 2001 nine months, 195.0 million,
+    less 96.5 and 99.0 gave -0.5 million.
+    """
+    return (
+        value < 0
+        and all(r["value"] >= 0 for r in printed.values())
+        and _adds_up([p["value"] for p in parts], ytd["value"])
+    )
 
 
 def _as_printed(row: dict | None) -> bool:

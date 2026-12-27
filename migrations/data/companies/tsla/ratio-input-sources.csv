@@ -9,6 +9,9 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 5,basic_shares,2,statement,Income Statement,us-gaap:WeightedAverageNumberOfShareOutstandingBasicAndDiluted,,,,,,
 5,basic_shares,4,statement,Income Statement,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDilutedOne,,,,,,"Basic and diluted, one count while Tesla had losses"
 5,basic_shares,5,statement,Income Statement,tsla:WeightedAverageNumberOfSharesOutstandingBasicAndDiluted1,,,,,,
+5,net_income,1,statement,Income Statement,us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic,,,2016,2016,,"The parent's share in the year SolarCity joined: the FY2016 10-K tags the statement's net loss as ProfitLoss (-773,046 thousand, with noncontrolling interests) and the 10-Qs as NetIncomeLoss, so the line's Q4 is -219,469; the attributable line, its quarters cloned from the 10-Qs by fact override 500216, gives -674,914 less -553,577, the -121,337 Tesla reported"
+5,net_income,2,line,,net_income,,,,,,
+5,net_income,3,kpi,,net_income,,,,,,
 5,dividends_paid,1,input,,operating_cash_flow,0,True,,,,Has never paid a dividend on its common stock
 5,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtCurrent,,,,,debt_principal_net,"The balance sheet's lines with the current portion the notes tag where the balance sheet prints none at its amount (Amazon's, inside accrued expenses), where the sum agrees with the maturity table"
 5,long_term_debt,1,statement,Balance Sheet,us-gaap:LongTermDebtNoncurrent,,,,,debt_principal_net,

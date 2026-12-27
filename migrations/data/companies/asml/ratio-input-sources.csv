@@ -1,0 +1,5 @@
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note
+20,share_repurchases,1,statement,Cash Flow Statement,us-gaap:PaymentsForRepurchaseOfCommonStock,,,,,,"ASML's cash for its own shares: the buyback programs and, until 2009, the shares bought to cover conversions of its bonds and stock options, a line of its own, printed as a negative amount. Its FY2009 20-F prints 2008's repurchases at 0 and those purchases at 87.6 million, which its release's twelve months print alike"
+20,share_repurchases,1,statement,Cash Flow Statement,asml:PurchaseSharesInConjunctionWithConversionRightsBondholdersStockOptions,-1,,,,,
+20,share_repurchases,2,statement,Cash Flow Statement,ifrs-full:PaymentsToAcquireOrRedeemEntitysShares,,,,,,
+20,share_repurchases,3,kpi,,share_repurchases,,,,,,

@@ -9,6 +9,7 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 10,depreciation_amortization,6,statement,Cash Flow Statement,ifrs-full:AdjustmentsForDepreciationExpense,,True,,,,
 10,depreciation_amortization,6,statement,Cash Flow Statement,ifrs-full:AdjustmentsForAmortisationExpense,,True,,,,
 10,depreciation_amortization,7,statement,Cash Flow Statement,us-gaap:OtherDepreciationAndAmortization,,,,,,"Depreciation and amortization, as printed from 2020"
+10,depreciation_amortization,7,statement,Cash Flow Statement,us-gaap:AmortizationOfIntangibleAssets,,,,,,"From fiscal 2024 the amortization of acquisition-related intangibles is printed apart: the 10-Ks tag it AdjustmentForAmortization, which fact override 1000219 reads as this concept, and 2024's quarters are the 2025 10-Qs' reprints"
 10,dividends_paid,1,input,,operating_cash_flow,0,True,,,,Has never paid a dividend on its common stock
 10,finance_lease_liabilities,1,none,,,,,2009,2015,,"Inside long-term debt to fiscal 2015: the balance sheet prints LongTermDebtAndCapitalLeaseObligations, and the notes tag the capital leases inside it"
 10,short_term_debt,1,none,,,,,2013,2015,,"Inside the balance sheet's ""Short-term debt"" line to fiscal 2015, which AMD tags LongTermDebtAndCapitalLeaseObligationsCurrent and long-term debt reads (2014: 177 million, the 172 of borrowings the notes tag and 5 of capital leases)"

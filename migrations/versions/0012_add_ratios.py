@@ -67,7 +67,7 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "source IN ('line', 'statement', 'kpi', 'members', 'tagged', 'input', "
-            "'none')",
+            "'divide', 'none')",
             name="ck_ratio_input_sources_source",
         ),
         sa.CheckConstraint(

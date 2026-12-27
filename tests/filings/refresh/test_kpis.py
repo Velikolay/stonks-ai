@@ -469,6 +469,35 @@ def test_quarters_derive_from_year_to_date_and_q4_from_the_year():
     assert (yearly["value"], yearly["source_type"]) == (70, "reported")
 
 
+def test_a_quarter_below_zero_by_its_parts_rounding_alone_is_zero():
+    # NVIDIA's fiscal 2009: 123.9 million of repurchases in the first
+    # quarter, 123,896 thousand for the half year, as the next 10-Q tags it.
+    def derived(*cells: dict) -> dict[int, dict]:
+        data = _data(list(cells))
+        data.put("kpi_facts_normalized", normalized.run(data))
+        return {r["fiscal_quarter"]: r for r in periods.run_quarterly(data).to_dicts()}
+
+    rows = derived(
+        _flow(1, 10, "Q1", Decimal("123.9"), "Q1 2025", 3),
+        _flow(2, 10, "6M", Decimal("123.896"), "Q2 2025", 6),
+    )
+    assert rows[2]["value"] == 0
+    assert rows[2]["source_quote"].endswith("= -0.004, within their rounding: 0")
+    # Short of the year to date by more than rounding: the figure stays.
+    rows = derived(
+        _flow(1, 10, "Q1", 130, "Q1 2025", 3),
+        _flow(2, 10, "6M", 120, "Q2 2025", 6),
+    )
+    assert rows[2]["value"] == -10
+    # A series that prints figures below zero keeps its remainder.
+    rows = derived(
+        _flow(1, 10, "Q1", Decimal("123.9"), "Q1 2025", 3),
+        _flow(2, 10, "6M", Decimal("123.896"), "Q2 2025", 6),
+        _flow(3, 11, "Q1", -5, "Q1 2024", 3),
+    )
+    assert rows[2]["value"] == Decimal("-0.004")
+
+
 def test_a_year_with_four_quarters_and_no_annual_print_is_their_sum():
     data = _data([_flow(i, 11, f"Q{i}", 10 * i, f"Q{i} 2025", 3) for i in range(1, 5)])
     data.put("kpi_facts_normalized", normalized.run(data))

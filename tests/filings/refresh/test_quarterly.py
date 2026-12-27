@@ -341,6 +341,107 @@ def test_a_quarter_that_stays_as_filed_keeps_the_later_print_beside_it() -> None
     assert got["2023-12-31"] == (D(100), D(100), None, 20234, 20234, None)
 
 
+#: Three cash flow lines: the total, a line the next 10-Qs restated and one
+#: they carved out of it. Per line: concept, the 2023 10-Qs' years to date
+#: (None: not printed), the 2023 10-K, the 2024 10-Qs' reprints of 2023 and
+#: the 2024 10-Qs' own years to date.
+_CARVED_LINES = {
+    "Operating Cash Flow": (
+        "us-gaap:NetCashProvidedByUsedInOperatingActivities",
+        (500, 1000, 1500),
+        2000,
+        (500, 1000, 1500),
+        (600, 1200, 1800),
+    ),
+    "Depreciation and amortization": (
+        "us-gaap:OtherDepreciationAndAmortization",
+        (80, 160, 240),
+        85,
+        (20, 40, 60),
+        (21, 42, 63),
+    ),
+    "Amortization of intangibles": (
+        "us-gaap:AmortizationOfIntangibleAssets",
+        None,
+        245,
+        (60, 120, 180),
+        (61, 122, 183),
+    ),
+}
+
+
+def _carved_year():
+    """AMD's 2024 at a small scale: the 2023 10-Qs print depreciation and
+    amortization at 80 a quarter with the amortization inside; the 10-K
+    prints 85 of depreciation and 245 of amortization apart; the 2024
+    10-Qs reprint 2023's quarters at 20 and 60, and the 2024 10-K the year."""
+    facts = []
+    for n, (label, (concept, filed, annual, reprints, own)) in enumerate(
+        _CARVED_LINES.items()
+    ):
+
+        def fact(year: int, quarter: int, value: int, **extra: Any) -> dict:
+            filing = year * 10 + quarter
+            return row(
+                (n + 1) * 100000 + filing,
+                year,
+                quarter,
+                value,
+                period="Q" if quarter == 1 else "YTD",
+                statement="Cash Flow Statement",
+                concept=concept,
+                label=label,
+                normalized_label=label,
+                parent_id=None if n == 0 else 100000 + filing,
+                **extra,
+            )
+
+        for q, value in enumerate(filed or (), start=1):
+            facts.append(fact(2023, q, value))
+        facts.append(fact(2023, 4, annual))
+        for q, (value, reprint) in enumerate(zip(own, reprints), start=1):
+            facts.append(
+                fact(
+                    2024,
+                    q,
+                    value,
+                    comparative_value=reprint,
+                    comparative_period_end=f"2023-{QUARTER_ENDS[q]}",
+                )
+            )
+        facts.append(
+            fact(
+                2024,
+                4,
+                own[2] + 30,
+                comparative_value=annual,
+                comparative_period_end="2023-12-31",
+            )
+        )
+    return company(filings=filings(2023, 2024), financial_facts_normalized=facts)
+
+
+def test_a_line_next_years_10qs_carve_out_follows_the_line_it_left() -> None:
+    """Depreciation moves onto 2024's reprints and the amortization they
+    carved out of it follows: its reprints restated, zero as filed, so the
+    two lines' Q4 add up to the same 90 on either basis."""
+    out = quarterly.run(_carved_year())
+    amortization = _bases(
+        out.filter(pl.col("normalized_label") == "Amortization of intangibles")
+    )
+    depreciation = _bases(
+        out.filter(pl.col("normalized_label") == "Depreciation and amortization")
+    )
+    assert amortization["2023-03-31"][:3] == (D(60), D(0), D(60))
+    assert amortization["2023-09-30"][:5] == (D(60), D(0), D(60), 20243, 20233)
+    assert amortization["2023-12-31"][:3] == (D(65), D(245), D(65))
+    assert depreciation["2023-03-31"][:3] == (D(20), D(80), D(20))
+    assert depreciation["2023-12-31"][:3] == (D(25), D(-155), D(25))
+    # The total was reprinted unchanged and stays as filed.
+    total = _bases(out.filter(pl.col("normalized_label") == "Operating Cash Flow"))
+    assert [v[0] for v in total.values()] == [D(500)] * 4
+
+
 def _year_reprinted_and_not_moved(**extra: Any):
     """2023 filed at 100 a quarter; 2024's 10-Qs reprint 90, its 10-K 360."""
     return company(

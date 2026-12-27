@@ -22,12 +22,18 @@ from filings.refresh.stages.quarterly.q4 import (
     rebased_filings,
 )
 from filings.refresh.stages.quarterly.restatement import (
+    Carved,
     Dropped,
+    Reprint,
     YearBasis,
+    carved_following,
+    carved_years,
     dropped_years,
     in_whole_sections,
     moved_years,
+    onto_reprints,
     reprint_adds_up,
+    with_carved_quarters,
 )
 from filings.refresh.stages.quarterly.ytd import (
     Amount,
@@ -126,6 +132,46 @@ def test_a_cash_flow_line_the_earlier_10qs_left_out_opens_at_its_quarter() -> No
     # Six months in the second 10-Q, nine in the third: Q2, then Q3 less it.
     rows = [cash_amount(0, Q2, 100), cash_amount(1, Q3, 250)]
     assert [r.value for r in reduce_series(rows, cash_flows=filed)] == [D(100), D(150)]
+
+
+def test_a_16_week_fourth_quarter_keeps_the_nine_months_before_it() -> None:
+    # Costco's fiscal 2014: 12, 12, 12 and 16 weeks. The first 10-Q prints
+    # no dividends paid; the 24 weeks paid 137 million and the 36 weeks 273.
+    # The 10-K, 112 days after the third quarter, subtracts those 273.
+    q1, q2, q3, fy = (
+        date(2013, 11, 24),
+        date(2014, 2, 16),
+        date(2014, 5, 11),
+        date(2014, 8, 31),
+    )
+    balanced = frozenset({(q1, FINANCING), (q2, FINANCING)})
+    filed = CashFlowsFiled({2014: frozenset({q1})}, frozenset(), balanced)
+
+    def row(nr: int, end: date, value: int, year_end: date = fy) -> Amount:
+        return Amount(
+            series=CASH_FLOW,
+            row_nr=nr,
+            period_end=end,
+            period="YTD",
+            value=D(value),
+            anchor_value=None,
+            fiscal_quarter={q2: 2, q3: 3}[end],
+            annual_period_end=year_end,
+            is_non_additive=False,
+            is_per_share=False,
+            is_prior=False,
+            concept=DEBT,
+            fiscal_year=2014,
+            parent_concept=FINANCING,
+        )
+
+    rows = [row(0, q2, 137), row(1, q3, 273)]
+    assert [
+        (r.value, r.drop_ytd, r.q3_ytd) for r in reduce_series(rows, cash_flows=filed)
+    ] == [(D(137), False, None), (D(136), False, D(273))]
+    # A year end more than 17 weeks after it is no fourth quarter's.
+    rows = [row(0, q2, 137), row(1, q3, 273, year_end=date(2014, 9, 30))]
+    assert [r.q3_ytd for r in reduce_series(rows, cash_flows=filed)] == [None, None]
 
 
 OPERATING = "us-gaap:NetCashProvidedByUsedInOperatingActivities"
@@ -645,6 +691,181 @@ def test_an_income_line_or_an_unreprinted_total_is_not_checked() -> None:
     parents = parents_of("Other investing", "Purchases")
     moved = in_whole_sections([revenue, other], [revenue, other], parents, [PURCHASES])
     assert moved == [revenue, other]
+
+
+def carved(label: str, *quarters: int, annual: int = 2393) -> Carved:
+    """A line next year's 10-Qs reprint for the year's quarters, which its
+    own 10-Qs left out."""
+    return Carved(
+        line=(1, "Cash Flow Statement", label),
+        fiscal_tag=10,
+        annual=D(annual),
+        reprints={
+            end: Reprint(D(value), filing)
+            for end, value, filing in zip((MAR, JUN, SEP), quarters, (18, 19, 20))
+        },
+    )
+
+
+#: AMD's 2024 amortization of acquisition-related intangibles, inside
+#: depreciation and amortization in its 2024 10-Qs.
+AMORTIZATION = carved("Amortization", 622, 603, 585)
+
+
+def test_a_line_carved_out_of_moved_lines_follows_onto_its_reprints() -> None:
+    # AMD's 2024 depreciation and amortization: nine months of 2,309 filed,
+    # 499 reprinted, the 1,810 the amortization reprinted takes.
+    depreciation = cash_year("Depreciation", 2309, 499)
+    total = cash_year(INVESTING, 1742, 1742)
+    parents = parents_of("Depreciation", "Amortization")
+    following = carved_following(
+        [depreciation], [depreciation, total], parents, [AMORTIZATION]
+    )
+    assert following == [AMORTIZATION]
+    year = onto_reprints(AMORTIZATION)
+    assert year.replacements == {MAR: D(622), JUN: D(603), SEP: D(585)}
+    assert year.sources == {MAR: 18, JUN: 19, SEP: 20}
+    assert year.annual - year.comparative == D(583)
+
+
+def test_a_carved_line_that_does_not_account_for_the_change_stays_out() -> None:
+    total = cash_year(INVESTING, 1742, 1742)
+    parents = parents_of("Depreciation", "Amortization")
+    # The moved line lost another amount than the carved line reprinted.
+    depreciation = cash_year("Depreciation", 2309, 1000)
+    assert (
+        carved_following([depreciation], [depreciation, total], parents, [AMORTIZATION])
+        == []
+    )
+    # The section total was restated: the year moves on the total's terms.
+    depreciation = cash_year("Depreciation", 2309, 499)
+    restated = cash_year(INVESTING, 1742, 1500)
+    assert (
+        carved_following(
+            [depreciation], [depreciation, restated], parents, [AMORTIZATION]
+        )
+        == []
+    )
+    # No line of its section moved.
+    assert carved_following([], [total], parents, [AMORTIZATION]) == []
+
+
+def test_carved_years_are_the_10k_lines_next_year_reprinted_and_the_10qs_left_out() -> (
+    None
+):
+    discrete = pl.DataFrame(
+        [
+            _cash_row(
+                label,
+                period_end=end,
+                fiscal_tag=10,
+                fiscal_quarter=quarter,
+                is_prior=False,
+                is_comparative_backfill=False,
+            )
+            for label in ("Depreciation", INVESTING)
+            for quarter, end in ((1, MAR), (2, JUN), (3, SEP))
+        ]
+    )
+    quarters = pl.DataFrame(
+        [
+            _cash_row(
+                label,
+                period_end=date(end.year + 1, end.month, end.day),
+                comparative_period_end=end,
+                comparative_value=D(value),
+                fiscal_year=2022,
+                fiscal_quarter=quarter,
+                period="Q" if quarter == 1 else "YTD",
+                filing_id=filing_id,
+            )
+            for label, values in (
+                ("Amortization", (622, 1225, 1810)),
+                ("Depreciation", (162, 328, 499)),
+            )
+            for (quarter, end, filing_id), value in zip(
+                ((1, MAR, 18), (2, JUN, 19), (3, SEP, 20)), values
+            )
+        ]
+    )
+    tagged = pl.DataFrame(
+        [
+            _cash_row(
+                label,
+                source_type="10-K",
+                period="YTD",
+                id=i,
+                period_end=date(2021, 12, 31),
+                fiscal_tag=10,
+                value=D(value),
+                comparative_period_end=None,
+                comparative_value=None,
+            )
+            for i, (label, value) in enumerate(
+                (("Depreciation", 671), ("Amortization", 2393), ("Purchases", 47))
+            )
+        ]
+    )
+    # Depreciation was filed in the year's 10-Qs; purchases were not reprinted.
+    assert carved_years(quarters, discrete, tagged) == [AMORTIZATION]
+
+
+def test_a_carved_line_is_zero_in_each_quarter_as_filed() -> None:
+    discrete = pl.DataFrame(
+        [
+            _cash_row(
+                INVESTING,
+                id=100 + quarter,
+                member="",
+                concept="us-gaap:Total",
+                filing_id=filing_id,
+                period_end=end,
+                period="Q" if quarter == 1 else "YTD",
+                fiscal_tag=10,
+                fiscal_quarter=quarter,
+                value=D(500),
+                q3_ytd=D(1742) if quarter == 3 else None,
+                parent_id=None,
+                is_prior=False,
+                is_comparative_backfill=False,
+            )
+            for quarter, end, filing_id in ((1, MAR, 11), (2, JUN, 12), (3, SEP, 13))
+        ]
+        + [
+            _cash_row(
+                "Amortization",
+                id=200,
+                member="",
+                concept="us-gaap:AmortizationOfIntangibleAssets",
+                filing_id=18,
+                period_end=date(2022, 3, 31),
+                period="Q",
+                fiscal_tag=30,
+                fiscal_quarter=1,
+                value=D(567),
+                q3_ytd=None,
+                parent_id=300,
+                is_prior=False,
+                is_comparative_backfill=False,
+            )
+        ]
+    )
+    parents = parents_of("Amortization")
+    out, built = with_carved_quarters(discrete, [AMORTIZATION], parents)
+    assert built == [AMORTIZATION]
+    added = out.filter(
+        (pl.col("normalized_label") == "Amortization") & (pl.col("fiscal_tag") == 10)
+    ).sort("period_end")
+    assert added.select(
+        "period_end", "filing_id", "parent_id", "value", "q3_ytd", "concept"
+    ).rows() == [
+        (MAR, 11, 101, D(0), None, "us-gaap:AmortizationOfIntangibleAssets"),
+        (JUN, 12, 102, D(0), None, "us-gaap:AmortizationOfIntangibleAssets"),
+        (SEP, 13, 103, D(0), D(0), "us-gaap:AmortizationOfIntangibleAssets"),
+    ]
+    # A total with a quarter missing gives the line no quarters.
+    short = discrete.filter(pl.col("id") != 102)
+    assert with_carved_quarters(short, [AMORTIZATION], parents) == (short, [])
 
 
 def _cash_row(label: str, **columns: object) -> dict[str, object]:

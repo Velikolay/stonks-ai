@@ -1,2 +1,7 @@
 company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note
 9,inventory,,none,,,,,,,,Meta holds no inventory
+9,interest_expense,1,statement,Income Statement,us-gaap:InterestExpense,,,,,,
+9,interest_expense,2,statement,Income Statement,us-gaap:InterestExpenseNonoperating,,,,,,
+9,interest_expense,3,statement,Income Statement,us-gaap:InterestExpenseDebt,,,,,,
+9,interest_expense,4,tagged,Income Statement,tagged_interest_expense,,,,2021,,"The notes' total until Meta first borrowed: interest on its finance leases"
+9,interest_expense,5,tagged,Income Statement,tagged_interest_expense_debt,,,2022,,,"Interest on debt from 2022, when Meta issued its first notes: its 10-Qs tag no total, only InterestExpenseDebt, and its 10-Ks both (2023: 420 million on debt, 446 in all), so the years take the quarters' definition"

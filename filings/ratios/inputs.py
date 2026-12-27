@@ -91,17 +91,25 @@ YEARLY = "yearly"
 #: ``fiscal_quarter`` of a fiscal year's row.
 YEAR = 0
 
-#: Where a row is read from.
-LINE, STATEMENT, KPI, MEMBERS, TAGGED, INPUT, NONE = (
+#: Where a row is read from. A ``divide`` row reads another input like an
+#: ``input`` row, and the sum of its alternative's other rows is divided by
+#: it (:func:`_combined`).
+LINE, STATEMENT, KPI, MEMBERS, TAGGED, INPUT, DIVIDE, NONE = (
     "line",
     "statement",
     "kpi",
     "members",
     "tagged",
     "input",
+    "divide",
     "none",
 )
-SOURCES = (LINE, STATEMENT, KPI, MEMBERS, TAGGED, INPUT, NONE)
+SOURCES = (LINE, STATEMENT, KPI, MEMBERS, TAGGED, INPUT, DIVIDE, NONE)
+#: The rows that read another input.
+READS_INPUT = (INPUT, DIVIDE)
+#: A divisor this small, or smaller, says too little: an EPS under five
+#: cents gives a share count off by a cent's rounding in a fifth or more.
+DIVISOR_FLOOR = Decimal("0.05")
 
 #: How close an alternative's figure must be to the input it names in
 #: ``agrees_with``, as a share of that input's figure.
@@ -277,7 +285,7 @@ def in_order(sources: Mapping[str, Sequence[Source]]) -> list[str]:
             read
             for row in sources.get(key, ())
             for read in (
-                row.concept if row.source == INPUT else None,
+                row.concept if row.source in READS_INPUT else None,
                 row.agrees_with,
             )
         ]
@@ -773,7 +781,7 @@ def _read(
             for p, f in _kpi_figures(row.concept or "", readers, spec).items()
             if _beside_statement(f, row.statement or "", readers)
         }
-    elif row.source == INPUT:
+    elif row.source in READS_INPUT:
         found = {
             p: f for p, f in resolved.get(row.concept or "", {}).items() if p[0] != TTM
         }
@@ -813,6 +821,68 @@ def _term(row: Source, figure: Figure, first: bool) -> str:
     return f"{lead}{scale}{quote}{where}"
 
 
+def _quotient(parts: Sequence[tuple[Source, Figure]], basis: str) -> Optional[Decimal]:
+    """The sum of the parts that divide nothing over the one that divides,
+    on one basis: None where either has no figure there, or the divisor is
+    within :data:`DIVISOR_FLOOR` of zero."""
+    summed = _sum([(r, f) for r, f in parts if r.source != DIVIDE], basis)
+    divisors = [getattr(f, basis) for r, f in parts if r.source == DIVIDE]
+    if summed is None or len(divisors) != 1 or divisors[0] is None:
+        return None
+    divisor = Decimal(str(divisors[0]))
+    if abs(divisor) < DIVISOR_FLOOR:
+        return None
+    return summed / divisor
+
+
+def _divided(
+    period: Period,
+    parts: Sequence[tuple[Source, Figure]],
+    alternative: int,
+) -> Figure:
+    """An alternative that divides: the sum of its rows over its ``divide``
+    row, on each basis. It stands in for a figure the company does not
+    print, so it is ``approximate``: Alphabet tags its weighted share counts
+    only by class outside 2013-2015, and its classes earn the same per
+    share, so its diluted count is its net income over its diluted EPS."""
+    value = _quotient(parts, "value")
+    original = _quotient(parts, "original_value")
+    numerator = [(r, f) for r, f in parts if r.source != DIVIDE]
+    divisor = next(f for r, f in parts if r.source == DIVIDE)
+    terms = " ".join(_term(row, f, n == 0) for n, (row, f) in enumerate(numerator))
+    under = divisor.source_quote
+    if under.startswith("= "):
+        under = f"({under})"
+    where = f" ({divisor.source_url})" if divisor.source_url else ""
+    quote = f"= ({terms}) / {under}{where}"
+    printed = [f.printed_on for _, f in parts if f.printed_on is not None]
+    shown_days = [
+        f.value_printed_on for _, f in parts if f.value_printed_on is not None
+    ]
+    ends = sorted({f.period_end for _, f in parts if f.period_end is not None})
+    filings = {f.filing_id for _, f in parts}
+    originals = {f.original_filing_id for _, f in parts}
+    return Figure(
+        period=period,
+        period_end=ends[-1] if ends else None,
+        value=value,
+        original_value=original,
+        currency=None,
+        source="calculated",
+        concept=None,
+        filing_id=filings.pop() if len(filings) == 1 else None,
+        original_filing_id=originals.pop() if len(originals) == 1 else None,
+        source_url=None,
+        source_quote=quote,
+        printed_on=max(printed) if printed else None,
+        shown_on=max(shown_days) if shown_days else None,
+        alternative=alternative,
+        original_source="calculated" if original is not None else None,
+        original_alternative=alternative if original is not None else None,
+        approximate=True,
+    )
+
+
 def _combined(
     period: Period,
     parts: Sequence[tuple[Source, Figure]],
@@ -820,6 +890,8 @@ def _combined(
     notes: Sequence[str],
 ) -> Figure:
     """An alternative's figure for one period from the figures of its rows."""
+    if any(row.source == DIVIDE for row, _ in parts):
+        return _divided(period, parts, alternative)
     value = _sum(parts, "value")
     original = _sum(parts, "original_value")
     first = alternative if original is not None else None
