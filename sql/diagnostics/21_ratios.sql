@@ -421,8 +421,8 @@ ORDER BY l.company_id, l.granularity, l.fiscal_year, l.fiscal_quarter;
 -- total debt, where that average is over 100 million. Interest a company
 -- capitalizes into what it builds (Tesla's 2011-2012) is right; otherwise a
 -- block of the debt is missing or interest expense is read from the wrong
--- line. Interest printed net of income has no interest_expense input
--- (Apple, Alphabet, Microsoft, Moody's), so it is not compared.
+-- line. Interest the income statement prints net of income (Apple,
+-- Alphabet, Microsoft, Moody's) is read from the notes' tag.
 WITH debt AS (
     SELECT company_id, fiscal_year, value
     FROM derived.ratio_inputs
@@ -483,6 +483,97 @@ FROM compared
 GROUP BY company_id, granularity
 HAVING count(*) FILTER (WHERE off) > 0
 ORDER BY company_id, granularity;
+
+\echo '--- Shares outstanding far from the weighted basic count ---'
+-- The count at a date (shares_outstanding: the cover's, else the balance
+-- sheet's, by class added up) against the period's weighted basic count,
+-- both on today's share count, off by more than 10%: a class no mapping
+-- reads (a member of the company's own, as Alphabet's Class C and
+-- Palantir's Class F), a count at the wrong scale (a tenfold one is refused
+-- by the input itself), or a split one side is put across and the other
+-- not. A buyback or an issue moves them a few percent apart; a listing or a
+-- merger in the period moves them more and is right, since the weighted
+-- count averages the shares before it (Tesla's 2010, Meta's 2012, Uber's
+-- 2019, Palantir's 2020 and SoFi's 2021 listings, Broadcom's 2016 and 2023,
+-- AMD's 2022 and S&P Global's 2022 mergers), and so are shares outstanding
+-- that EPS does not count (Tesla's 2025 restricted performance award, 424
+-- million shares issued and unvested). A figure that is the weighted count
+-- itself (approximate) is left out.
+SELECT s.company_id,
+       s.granularity,
+       s.fiscal_year,
+       s.fiscal_quarter,
+       s.value AS shares_outstanding,
+       b.value AS basic_shares,
+       round((s.value / b.value - 1) * 100, 1) AS percent,
+       s.alternative,
+       s.source_quote
+FROM derived.ratio_inputs s
+JOIN derived.ratio_inputs b
+  ON b.company_id = s.company_id
+ AND b.input = 'basic_shares'
+ AND b.granularity = s.granularity
+ AND b.fiscal_year = s.fiscal_year
+ AND b.fiscal_quarter = s.fiscal_quarter
+WHERE s.input = 'shares_outstanding'
+  AND s.granularity IN ('quarterly', 'yearly')
+  AND NOT s.approximate
+  AND b.value > 0
+  AND abs(s.value / b.value - 1) > 0.10
+ORDER BY s.company_id, s.fiscal_year, s.fiscal_quarter, s.granularity;
+
+\echo '--- Diluted EPS off net income over diluted shares ---'
+-- Both on today's share count: EPS divided, and the count multiplied, by
+-- every split after the day each was printed. Off by more than 5% and 3
+-- cents: a split put across one and not the other (a print day on the wrong
+-- side of the split), a count in thousands (read on shares where the
+-- quarter's own EPS says so), EPS of one class, or a fourth quarter the
+-- statements derive wrong (Palantir's 2020, the year less nine months
+-- across its listing: 0.23 where it reported -0.08; Tesla's 2016, whose net
+-- income takes SolarCity's noncontrolling interests in). Net income that is
+-- not what EPS divides is right: preferred dividends (SoFi's, Broadcom's
+-- fiscal 2020), income allocated to participating securities before a
+-- listing (Meta's 2011, Uber's 2018), interest added back on convertible
+-- notes (AMD's 2010 and 2020), and a loss quarter's count in a year whose
+-- diluted count holds dilutive shares (S&P Global's fourth quarter of 2014).
+-- Each basis is compared alone.
+WITH paired AS (
+    SELECT e.company_id,
+           e.granularity,
+           e.fiscal_year,
+           e.fiscal_quarter,
+           b.basis,
+           CASE b.basis WHEN 'value' THEN e.value ELSE e.original_value END AS eps,
+           CASE b.basis WHEN 'value' THEN n.value ELSE n.original_value END AS net_income,
+           CASE b.basis WHEN 'value' THEN d.value ELSE d.original_value END AS diluted_shares
+    FROM derived.ratio_inputs e
+    JOIN derived.ratio_inputs n
+      ON n.company_id = e.company_id AND n.input = 'net_income'
+     AND n.granularity = e.granularity AND n.fiscal_year = e.fiscal_year
+     AND n.fiscal_quarter = e.fiscal_quarter
+    JOIN derived.ratio_inputs d
+      ON d.company_id = e.company_id AND d.input = 'diluted_shares'
+     AND d.granularity = e.granularity AND d.fiscal_year = e.fiscal_year
+     AND d.fiscal_quarter = e.fiscal_quarter
+    CROSS JOIN (VALUES ('value'), ('original_value')) AS b(basis)
+    WHERE e.input = 'eps_diluted'
+      AND e.granularity IN ('quarterly', 'yearly')
+)
+SELECT company_id,
+       granularity,
+       fiscal_year,
+       fiscal_quarter,
+       basis,
+       eps,
+       round(net_income / diluted_shares, 4) AS net_income_per_share,
+       net_income,
+       diluted_shares
+FROM paired
+WHERE eps IS NOT NULL
+  AND diluted_shares > 0
+  AND abs(eps - net_income / diluted_shares) > 0.03
+  AND abs(eps - net_income / diluted_shares) > 0.05 * abs(net_income / diluted_shares)
+ORDER BY company_id, fiscal_year, fiscal_quarter, granularity, basis;
 
 \echo '--- Quarters the KPI tables hold that the ratio inputs lack ---'
 -- A company's revenue quarters in derived.quarterly_kpis with no revenue row

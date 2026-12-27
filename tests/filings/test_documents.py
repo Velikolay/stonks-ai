@@ -308,7 +308,23 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
 
     payload = {
         "facts": {
-            "dei": {"EntityPublicFloat": {"units": {"USD": [{"end": "2025-06-30"}]}}},
+            "dei": {
+                "EntityPublicFloat": {"units": {"USD": [{"end": "2025-06-30"}]}},
+                # The cover's share count is kept, dated the day it was taken.
+                "EntityCommonStockSharesOutstanding": {
+                    "units": {
+                        "shares": [
+                            {
+                                "end": "2026-04-20",
+                                "val": 12300000000,
+                                "accn": "b",
+                                "form": "10-Q",
+                                "filed": "2026-04-30",
+                            }
+                        ]
+                    }
+                },
+            },
             "us-gaap": {
                 "RevenueRemainingPerformanceObligation": {
                     "label": "Revenue, Remaining Performance Obligation, Amount",
@@ -357,7 +373,7 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
         }
     }
     filings = xbrl_facts.by_filing(1652044, payload)
-    assert [(f.accession, len(f.facts)) for f in filings] == [("a", 1), ("b", 2)]
+    assert [(f.accession, len(f.facts)) for f in filings] == [("a", 1), ("b", 3)]
     assert filings[1].url.endswith("/1652044/b-index.html")
     cells = {c.row_label: c for c in xbrl_facts.cells(filings[1].to_bytes())}
     backlog = cells["us-gaap:RevenueRemainingPerformanceObligation"]
@@ -367,6 +383,12 @@ def test_company_facts_are_grouped_by_the_filing_that_reported_them():
         467600000000,
     )
     assert backlog.column_header == "As of March 31, 2026"
+    cover = cells["dei:EntityCommonStockSharesOutstanding"]
+    assert (cover.period_end, cover.unit, cover.value) == (
+        date(2026, 4, 20),
+        "count",
+        12300000000,
+    )
     cost = cells["us-gaap:CostOfRevenue"]
     assert (cost.period_months, cost.unit, cost.column_header) == (
         3,
@@ -1549,6 +1571,13 @@ def test_stored_company_facts_are_replaced_only_when_they_grew(tmp_path):
     other = dict(shares, val=3)
     assert not asyncio.run(_replace_if_grown(Conn(), store, row, payload(other, eur)))
     assert not asyncio.run(_replace_if_grown(Conn(), store, row, old))
+    # The same facts in other bytes (an instance read again under a new
+    # version) replace them only when asked, and are not extracted again.
+    same = _json.dumps({"accession": "a", "version": 2, "facts": [shares]}).encode()
+    assert not asyncio.run(_replace_if_grown(Conn(), store, row, same))
+    conn = Conn()
+    assert asyncio.run(_replace_if_grown(conn, store, row, same, same_facts=True))
+    assert store.get(conn.calls[0][1]) == same
 
 
 def test_an_8k_where_a_quarters_earnings_8k_is_missing_is_read_by_its_text():

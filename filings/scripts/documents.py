@@ -562,10 +562,20 @@ async def ingest_xbrl(
 
 
 async def _replace_if_grown(
-    conn: asyncpg.Connection, store: BlobStore, row: Any, data: bytes
+    conn: asyncpg.Connection,
+    store: BlobStore,
+    row: Any,
+    data: bytes,
+    *,
+    same_facts: bool = False,
 ) -> bool:
-    """Replace a stored filing's company facts by ``data`` where those hold
-    every stored fact and more; True when replaced."""
+    """Replace a stored filing's tagged facts by ``data`` where those hold
+    every stored fact and more; True when replaced.
+
+    With ``same_facts``, the same facts in other bytes replace them too,
+    and the document is not extracted again, since its cells are the same:
+    an instance read again under a new version records that version.
+    """
     old = store.get(row["sha256"])
     if old is None or old == data:
         return False
@@ -573,24 +583,83 @@ async def _replace_if_grown(
     def facts(raw: bytes) -> set[str]:
         return {json.dumps(f, sort_keys=True) for f in json.loads(raw).get("facts", [])}
 
-    if not facts(old) < facts(data):
+    before, after = facts(old), facts(data)
+    if before < after:
+        extract_again = True
+    elif same_facts and before == after:
+        extract_again = False
+    else:
         return False
     sha = store.put(data)
     await conn.execute(
         "UPDATE docs.source_documents SET sha256 = $2, size = $3, "
-        "extracted_version = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = $1",
+        + ("extracted_version = NULL, " if extract_again else "")
+        + "updated_at = CURRENT_TIMESTAMP WHERE id = $1",
         row["id"],
         sha,
         len(data),
     )
-    logger.info("company facts of %s gained facts, replaced", row["accession"])
+    if extract_again:
+        logger.info("tagged facts of %s gained facts, replaced", row["accession"])
     return True
+
+
+async def _read_instances_again(
+    conn: asyncpg.Connection, company_id: int, store: BlobStore
+) -> int:
+    """Read again each stored instance document of an older version than
+    ``xbrl_instance.VERSION``, from its own URL, and replace it where it
+    then holds every fact it held; the number replaced."""
+    rows = await conn.fetch(
+        "SELECT id, accession, url, sha256, form_type, published_date "
+        "FROM docs.source_documents WHERE company_id = $1 "
+        "AND document_type = 'xbrl' AND title = $2 AND accession IS NOT NULL "
+        "ORDER BY published_date, id",
+        company_id,
+        xbrl_instance.TITLE,
+    )
+    replaced = 0
+    for row in rows:
+        old = store.get(row["sha256"])
+        if (
+            old is not None
+            and xbrl_instance.stored_version(old) >= xbrl_instance.VERSION
+        ):
+            continue
+        try:
+            found = await asyncio.to_thread(
+                xbrl_instance.read_url,
+                row["url"],
+                row["accession"],
+                row["form_type"],
+                row["published_date"],
+            )
+        except Exception:  # noqa: BLE001 - one filing failing must not stop the run
+            logger.warning(
+                "XBRL instance of %s failed", row["accession"], exc_info=True
+            )
+            continue
+        if found is None:
+            continue
+        if await _replace_if_grown(conn, store, row, found.to_bytes(), same_facts=True):
+            replaced += 1
+        else:
+            logger.warning(
+                "XBRL instance of %s read again lacks facts it held, kept",
+                row["accession"],
+            )
+    return replaced
 
 
 async def ingest_xbrl_instances(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
 ) -> int:
-    """Each 10-Q and 10-K's dimensioned facts, from its own XBRL instance."""
+    """Each 10-Q and 10-K's dimensioned facts, from its own XBRL instance.
+
+    A stored instance of an older version is read again first
+    (``_read_instances_again``).
+    """
+    await _read_instances_again(conn, company_id, store)
     filings = await conn.fetch(
         "SELECT f.number, f.form_type, f.filing_date, f.fiscal_year, f.fiscal_quarter, "
         "e.number AS cik FROM core.filings f "

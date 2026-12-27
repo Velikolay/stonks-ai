@@ -60,6 +60,8 @@ class Row:
     original_value: Optional[Decimal]
     currency: Optional[str]
     period_end: Optional[date]
+    #: The row stands in for a figure the company does not print.
+    approximate: bool = False
 
 
 @dataclass(frozen=True)
@@ -103,10 +105,12 @@ class Amount:
 class Growth:
     """The span's figure against the same span ``years`` before, in percent:
     over one year the change, over more the compound annual rate. The
-    earlier figure must be positive."""
+    earlier figure must be positive. ``negated`` gives the fall as positive
+    (the net buyback rate: a share count that shrinks by 2% is 2)."""
 
     of: Sum
     years: int = 1
+    negated: bool = False
 
 
 @dataclass(frozen=True)
@@ -309,12 +313,13 @@ def evaluate(
         )
         if now is None or then is None or then <= 0:
             return None
+        sign = -1 if expression.negated else 1
         if expression.years == 1:
-            return Result((now / then - 1) * PERCENT, now, then)
+            return Result(sign * (now / then - 1) * PERCENT, now, then)
         if now <= 0:
             return None
         rate = (now / then) ** (Decimal(1) / Decimal(expression.years)) - 1
-        return Result(rate * PERCENT, now, then)
+        return Result(sign * rate * PERCENT, now, then)
     if isinstance(expression, AfterTax):
         numerator = _evaluate_sum(expression.numerator, period, lookup, basis)
         denominator = _evaluate_sum(expression.denominator, period, lookup, basis)
@@ -341,6 +346,20 @@ def evaluate(
             return None
         total += weight * part.value
     return Result(total, None, None)
+
+
+def approximate_of(
+    expression: Expression,
+    period: Period,
+    lookup: Lookup,
+    expressions: Mapping[str, Expression],
+) -> bool:
+    """Whether an input row the expression reads for the period is
+    approximate."""
+    return any(
+        row is not None and row.approximate
+        for row in (lookup(r) for r in references(expression, period, expressions))
+    )
 
 
 def currency_of(

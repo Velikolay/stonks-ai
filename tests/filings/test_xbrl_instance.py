@@ -8,7 +8,8 @@ TIMING = "us-gaap:RevenueRemainingPerformanceObligationExpectedTimingOfSatisfact
 
 # Amazon's 10-Q for the third quarter of 2026, cut down: the total tagged
 # only on the timing axis, a customer's share on two axes, a segment's
-# revenue, a nil, a cover fact and a repeat.
+# revenue, a nil, two cover facts (the share count by class, kept, and the
+# public float, not) and a repeat.
 INSTANCE = b"""<?xml version="1.0" encoding="utf-8"?>
 <xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance"
   xmlns:xbrldi="http://xbrl.org/2006/xbrldi"
@@ -47,12 +48,20 @@ INSTANCE = b"""<?xml version="1.0" encoding="utf-8"?>
       </xbrli:segment></xbrli:entity>
     <xbrli:period><xbrli:startDate>2026-07-01</xbrli:startDate><xbrli:endDate>2026-09-30</xbrli:endDate></xbrli:period>
   </xbrli:context>
+  <xbrli:context id="classA">
+    <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0001018724</xbrli:identifier>
+      <xbrli:segment>
+        <xbrldi:explicitMember dimension="gaap:StatementClassOfStockAxis">gaap:CommonClassAMember</xbrldi:explicitMember>
+      </xbrli:segment></xbrli:entity>
+    <xbrli:period><xbrli:instant>2026-10-21</xbrli:instant></xbrli:period>
+  </xbrli:context>
   <xbrli:context id="plain">
     <xbrli:entity><xbrli:identifier scheme="http://www.sec.gov/CIK">0001018724</xbrli:identifier></xbrli:entity>
     <xbrli:period><xbrli:instant>2026-09-30</xbrli:instant></xbrli:period>
   </xbrli:context>
   <xbrli:unit id="usd"><xbrli:measure>iso4217:USD</xbrli:measure></xbrli:unit>
   <xbrli:unit id="eur"><xbrli:measure>iso4217:EUR</xbrli:measure></xbrli:unit>
+  <xbrli:unit id="shares"><xbrli:measure>xbrli:shares</xbrli:measure></xbrli:unit>
   <gaap:RevenueRemainingPerformanceObligation contextRef="total" unitRef="usd" decimals="-9">578000000000</gaap:RevenueRemainingPerformanceObligation>
   <gaap:RevenueRemainingPerformanceObligation contextRef="total" unitRef="usd" decimals="-9">578000000000</gaap:RevenueRemainingPerformanceObligation>
   <gaap:RevenueRemainingPerformanceObligation contextRef="later" unitRef="usd" decimals="-9">480000000000</gaap:RevenueRemainingPerformanceObligation>
@@ -61,7 +70,8 @@ INSTANCE = b"""<?xml version="1.0" encoding="utf-8"?>
   <gaap:Revenues contextRef="aws" unitRef="eur" decimals="-6">40000000000</gaap:Revenues>
   <gaap:Revenues contextRef="plain" unitRef="usd" decimals="-6">180000000000</gaap:Revenues>
   <gaap:OtherAssets contextRef="aws" unitRef="usd" xsi:nil="true"/>
-  <dei:EntityCommonStockSharesOutstanding contextRef="aws" unitRef="usd">1</dei:EntityCommonStockSharesOutstanding>
+  <dei:EntityPublicFloat contextRef="aws" unitRef="usd">1</dei:EntityPublicFloat>
+  <dei:EntityCommonStockSharesOutstanding contextRef="classA" unitRef="shares">5888000000</dei:EntityCommonStockSharesOutstanding>
 </xbrli:xbrl>
 """
 
@@ -103,8 +113,27 @@ def test_other_dimensions_stay_in_the_label_in_order():
 def test_undimensioned_nil_cover_and_other_units_are_left_to_the_company_facts():
     cells = _by_label()
     assert "us-gaap:Revenues" not in cells
-    assert not [label for label in cells if "OtherAssets" in label or "dei:" in label]
+    assert not [label for label in cells if "OtherAssets" in label or "Float" in label]
     assert len([c for c in cells.values() if "Revenues" in c.row_label]) == 1
+
+
+def test_the_covers_share_count_by_class_is_kept():
+    """Alphabet's cover tags its shares outstanding per class, on the day
+    the count was taken, which a market value multiplies by the price."""
+    count = _by_label()[
+        "dei:EntityCommonStockSharesOutstanding "
+        "[us-gaap:StatementClassOfStockAxis=us-gaap:CommonClassAMember]"
+    ]
+    assert (count.value, count.unit, count.period_months) == (5888000000, "count", 0)
+    assert count.period_end == date(2026, 10, 21)
+
+
+def test_a_stored_instance_records_the_version_it_was_read_by():
+    data = xbrl_instance.FilingDimensions(
+        url="u", accession="a", form="10-Q", filed=date(2026, 10, 30)
+    ).to_bytes()
+    assert xbrl_instance.stored_version(data) == xbrl_instance.VERSION
+    assert xbrl_instance.stored_version(b'{"source": "instance", "facts": []}') == 1
 
 
 def test_a_repeated_fact_is_kept_once():

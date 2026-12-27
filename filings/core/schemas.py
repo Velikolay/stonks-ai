@@ -906,6 +906,9 @@ CONSENSUS_ESTIMATES = _table(
 #: (:mod:`filings.ratios.inputs`). ``printed_on`` is the date of the
 #: document that printed the first print, ``published_on`` the day the
 #: period's results came out: its earnings release, else its filing.
+#: Per-share figures and share counts are on today's share count.
+#: ``approximate`` marks a figure that stands in for one the company does
+#: not print: shares outstanding read from the weighted average count.
 RATIO_INPUTS = _table(
     "ratio_inputs",
     company_id=INT,
@@ -928,13 +931,15 @@ RATIO_INPUTS = _table(
     source_quote=STR,
     printed_on=DATE,
     published_on=DATE,
+    approximate=BOOL,
 )
 
 #: Each ratio of a company per fiscal quarter, trailing twelve months and
 #: year, on both bases (:mod:`filings.ratios.period_ratios`): ``value`` from
 #: the inputs as the statement tables show them, ``original_value`` from the
 #: inputs as first printed, each with the two figures it divides.
-#: ``currency`` is the amounts' (null where no input is an amount).
+#: ``currency`` is the amounts' (null where no input is an amount), and
+#: ``approximate`` marks a ratio an approximate input enters.
 PERIOD_RATIOS = _table(
     "period_ratios",
     company_id=INT,
@@ -950,6 +955,7 @@ PERIOD_RATIOS = _table(
     original_numerator=DECIMAL,
     original_denominator=DECIMAL,
     currency=STR,
+    approximate=BOOL,
 )
 
 #: Override tables, loaded once per run and shared by every company.

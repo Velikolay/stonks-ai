@@ -526,19 +526,20 @@ the companies whose estimates it changed.
 After it runs the `ratios` group ([ratios/stages.py](filings/ratios/stages.py),
 [docs/ratios.md](docs/ratios.md)): `ratio_inputs`, each input a ratio is
 computed from (revenue, cost of revenue, total debt, cash, share counts,
-34 in [catalog.py](filings/ratios/catalog.py)) per company and fiscal
+43 in [catalog.py](filings/ratios/catalog.py)) per company and fiscal
 quarter, trailing twelve months and year, on both bases, read from
 `statement_lines` and the KPI series by `ratio-input-sources.csv` (Ratio
 inputs, below), each with its source and quote, the day its period was
 first published and the day its figure was printed; then
 `period_ratios`, each of the catalog's ratios per period on both bases,
 with the two figures it divides, which `GET /ratios/periods` serves. It
-follows the
-statements and the KPIs, so any refresh that selects a stage of either
-runs it last. A failing KPI, split, price, estimate or ratio stage leaves its
-group's tables as they were and never blocks the statements.
-`STAGES=kpi`, `STAGES=splits`, `STAGES=prices`, `STAGES=estimates` or `STAGES=ratios` runs a
-group (and `STAGES=kpi` the ratios after it).
+follows the statements, the KPIs and the splits (a per-share figure is
+put on today's share count by `stock_splits`), so any refresh that
+selects a stage of any of them runs it last. A failing KPI, split, price,
+estimate or ratio stage leaves its group's tables as they were and never
+blocks the statements. `STAGES=kpi`, `STAGES=splits`, `STAGES=prices`,
+`STAGES=estimates` or `STAGES=ratios` runs a group (and `STAGES=kpi` or
+`STAGES=splits` the ratios after it).
 
 Rules shared by several stages (override precedence, the two conflict rules,
 rounding tolerances, unit canonicalisation, hashed row ids, sort order and
@@ -1771,7 +1772,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer, ratio input rows whose concept or KPI the company never prints. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell |
-| `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses, ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, and every input's coverage per company |
+| `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses, ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, and every input's coverage per company |
 | `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% between snapshots on today's share count with no release before it, and coverage by company, origin and year |
 
 
@@ -3671,12 +3672,14 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction, 
 The ratios pipeline computes ratios from the statements, the KPIs and,
 in later phases, the prices. Its design, the ratio catalog, the coverage
 measured per input, the data gaps and the build phases are in
-[docs/ratios.md](docs/ratios.md). Phases 1 to 3 are built: the inputs,
-the period ratios computed from them, and debt read as three blocks.
+[docs/ratios.md](docs/ratios.md). Phases 1 to 4 are built: the inputs,
+the period ratios computed from them, debt read as three blocks, and the
+share counts: shares outstanding at a date, every per-share figure and
+count on today's share count, and the per-share ratios.
 
 ```bash
 make refresh COMPANY_IDS=7 STAGES=ratios   # the ratio inputs and period ratios, from the statements and KPIs as stored
-make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, quarters off their year, the debt checks, ratios off their KPI, coverage
+make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, quarters off their year, the debt and share checks, ratios off their KPI, coverage
 ```
 
 - A ratio is a key of the catalog in [catalog.py](filings/ratios/catalog.py):
@@ -3698,14 +3701,18 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   `company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note`.
 - `source` is `line` (a key of `standard_lines`), `statement` (a concept on
   the statement `statement` names), `kpi` (a KPI key, the company's
-  undimensioned series), `tagged` (a KPI of category `input`, below), `input`
+  undimensioned series), `members` (a KPI key, the sum of its members on
+  one axis: the cover's shares outstanding by class, a count tagged
+  without a class beside them added where it equals neither their sum nor
+  one of them), `tagged` (a KPI of category `input`, below), `input`
   (another input) or `none` (the input does not apply to the company, and
   the note says why: SoFi's unclassified balance sheet). A `none` row
   bounded by `from_year` and `to_year` applies in those years only, beside
   the global rows: Tesla's finance leases are inside its long-term debt
   lines from fiscal 2015.
 - The notes' figures the face statements leave out (the current portion of
-  debt inside accrued expenses, finance leases, the maturity table) are
+  debt inside accrued expenses, finance leases, the maturity table,
+  interest expense printed net, the cover's shares outstanding) are
   global KPIs of category `input`, mapped from the `xbrl` documents; the
   KPI page and `17` and `19` leave them out. A `tagged` row reads one only
   in a period whose statement, named in `statement`, the tables hold, and
@@ -3734,9 +3741,22 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   never prints shows in `18`.
 - Each row is on both bases, `value` (as the statement tables show it) and
   `original_value` (as first printed); a trailing twelve months is four
-  consecutive quarters on each basis, for currency flows only until
-  per-share figures are put on one share count. `published_on` is the
-  period's earnings release, else its own filing's date.
+  consecutive quarters on each basis, summed for a flow and averaged for
+  a weighted share count. `published_on` is the period's earnings
+  release, else its own filing's date.
+- Every per-share figure and share count is on today's share count: divided
+  (a count multiplied) by each applied split in `stock_splits` effective
+  after the day its basis was printed, since a filing after a split
+  restates for it (Apple's fiscal 2013 diluted EPS of 39.75 is 1.42). A
+  weighted count a filer tagged in thousands is read on shares where the
+  period's net income over its diluted EPS says so (NVIDIA's fiscal 2010-2012
+  filings), and its fourth quarter, which the statements give as the
+  year's count, is backed out of the year by days. `shares_outstanding`
+  takes the cover's count (a cover fact is placed in its filing's own
+  period by the KPI stage), else the balance sheet's, else the weighted
+  basic count, marked `approximate` on the input and every ratio that
+  reads it; a count ten times its weighted count or more, or a tenth, is
+  at another scale and does not apply (AMD's second-quarter 2012 cover).
 - A reprint is no first print: a statement figure first printed as a
   later filing's comparative (`reprint` in `statement_lines`), a KPI
   taken from one (source `reprint`), and a KPI printed in a later

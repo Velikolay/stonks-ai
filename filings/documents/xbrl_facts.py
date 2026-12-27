@@ -38,6 +38,17 @@ UNITS = {
 }
 #: A currency's ISO code, alone or per share: "USD", "EUR", "TWD/shares".
 _CURRENCY = re.compile(r"([A-Z]{3})(/shares)?")
+#: The cover page's facts kept of the ``dei`` taxonomy, whose others
+#: (public float, employees, the document's own period) describe the
+#: filing: the shares outstanding at the cover's date, by class where a
+#: filer has several, which a market value multiplies by the price.
+COVER_FACTS = frozenset({"EntityCommonStockSharesOutstanding"})
+
+
+def kept(taxonomy: str, name: str) -> bool:
+    """Whether a fact of ``taxonomy:name`` is stored: every taxonomy but
+    ``dei``, and of ``dei`` the cover page's share count."""
+    return taxonomy != "dei" or name in COVER_FACTS
 
 
 def unit_kind(unit: str) -> Optional[str]:
@@ -95,9 +106,9 @@ def by_filing(cik: int, payload: dict[str, Any]) -> list[FilingFacts]:
     """A company-facts payload regrouped by the filing that reported each fact."""
     filings: dict[str, FilingFacts] = {}
     for taxonomy, concepts in (payload.get("facts") or {}).items():
-        if taxonomy == "dei":
-            continue
         for name, concept in concepts.items():
+            if not kept(taxonomy, name):
+                continue
             label = concept.get("label") or name
             for unit, facts in (concept.get("units") or {}).items():
                 if unit_kind(unit) is None:

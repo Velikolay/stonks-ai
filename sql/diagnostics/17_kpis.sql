@@ -2,9 +2,10 @@
 -- disagree, anchors that do not tie to XBRL, and model output awaiting review.
 -- A row here is fixed (a mapping, a document, a parser rule) or explained by
 -- naming the document. See docs/kpi-pipeline.md.
--- The KPIs of category input, the notes' debt figures the ratios read
--- (docs/ratios.md), are left out of the series and print sections: no KPI
--- page draws them, and diagnostic 21 checks them as inputs.
+-- The KPIs of category input, the notes' figures the ratios read (debt,
+-- interest, share counts: docs/ratios.md), are left out of the series,
+-- print and placement sections: no KPI page draws them, and diagnostic 21
+-- checks them as inputs.
 
 \echo '--- KPI quarters with no stored earnings release ---'
 -- Every fiscal quarter a 10-Q or 10-K closes from the first stored release on,
@@ -405,12 +406,12 @@ SELECT
 FROM winners w
 -- The company's definition, else the global one.
 JOIN LATERAL (
-    SELECT d2.unit
+    SELECT d2.unit, d2.category
     FROM config.kpi_definitions d2
     WHERE d2.kpi = w.kpi AND d2.company_id IN (0, w.company_id)
     ORDER BY d2.company_id DESC
     LIMIT 1
-) def ON CASE
+) def ON def.category <> 'input' AND CASE
     WHEN def.unit = 'percent' THEN w.unit = 'percent'
         OR (w.unit IN ('ratio', 'bps') AND w.scale IS NOT NULL)
     ELSE w.unit NOT IN ('percent', 'bps')
@@ -770,6 +771,7 @@ JOIN derived.quarterly_kpis q
   ON q.company_id = y.company_id AND q.kpi = y.kpi AND q.axis = y.axis
  AND q.member = y.member AND q.fiscal_year = y.fiscal_year
 WHERE y.source_type = 'reported'
+  AND y.category <> 'input'
 GROUP BY y.company_id, y.kpi, y.axis, y.member, y.fiscal_year, y.value
 HAVING COUNT(*) = 4
    AND abs(SUM(q.value) - y.value) > 0.005 * greatest(abs(y.value), 1)

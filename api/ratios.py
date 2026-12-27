@@ -58,8 +58,9 @@ class RatioDefinition(BaseModel):
     #: ``period``: per fiscal period from fundamentals; ``market`` ratios
     #: (a price over a base) come with phase 5.
     family: str
-    #: percent (45.3 is 45.3%), multiple, days, or currency (an amount in the
-    #: company's reporting currency).
+    #: percent (45.3 is 45.3%), multiple, days, currency (an amount in the
+    #: company's reporting currency), or per_share (an amount per share in
+    #: it, on today's share count).
     unit: str
     granularities: List[str]
     formula: str
@@ -85,6 +86,9 @@ class RatioInput(BaseModel):
     source_url: Optional[str]
     source_quote: Optional[str]
     source_link: Optional[str]
+    #: The row stands in for a figure the company does not print: shares
+    #: outstanding read from the weighted average count.
+    approximate: bool = False
 
 
 class RatioValue(BaseModel):
@@ -99,8 +103,12 @@ class RatioValue(BaseModel):
     #: From the inputs as first printed; null where one was printed only as
     #: a later filing's comparative.
     original_value: Optional[float]
-    #: The currency of an amount (free cash flow), else null.
+    #: The currency of an amount (free cash flow) or of one per share, else
+    #: null.
     currency: Optional[str] = None
+    #: An input it reads stands in for a figure the company does not print
+    #: (shares outstanding from the weighted average count).
+    approximate: bool = False
     #: With ``components=true``: the two figures divided, on the basis
     #: asked for (a growth rate's are the span and the span a year before;
     #: an amount has no denominator), and the input rows read.
@@ -196,6 +204,7 @@ def _input(row: Dict[str, Any], original: bool) -> RatioInput:
         source_link=(
             source_link(url, quote or "", _LINK_KIND.get(source or "")) if url else None
         ),
+        approximate=bool(row.get("approximate")),
     )
 
 
@@ -271,6 +280,7 @@ async def get_period_ratios(
             value=value,
             original_value=row["original_value"],
             currency=row["currency"],
+            approximate=bool(row.get("approximate")),
         )
         if components:
             prefix = "original_" if original else ""
