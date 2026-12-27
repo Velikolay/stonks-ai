@@ -1,6 +1,6 @@
 # Ratios and derived metrics: design and implementation plan
 
-Status (2026-12-27): phases 1 to 5 are built: the inputs (section 4, measured there), the `ratios` group and its record, the period ratios and their API, debt read as three blocks with the notes' parts, the share counts, and valuation for the 19 filers that report in their listing's currency (the release rule of decision 10, the market inputs and ratios, `valuation_bases`, `GET /ratios/` and `/ratios/latest`), with diagnostic `21`. Phases 6 to 8 are a plan. It builds on the statements and KPI pipelines and on the market prices of [market-data.md](market-data.md), whose phases 1 to 5 are merged. The owner took every default of section 13 (2026-12-26), then changed two the same day: finance leases always count as debt (decision 5), and daily ratios use the figures as known each day (decision 2). Phase 3, debt, was added after measuring `total_debt` against the notes. Section 12 lists the build order.
+Status (2026-12-27): phases 1 to 5 are built: the inputs (section 4, measured there), the `ratios` group and its record, the period ratios and their API, debt read as three blocks with the notes' parts, the share counts, and valuation for the 19 filers that report in their listing's currency (the release rule of decision 10, the market inputs and ratios, `valuation_bases`, `GET /ratios/` and `/ratios/latest`), with diagnostic `21`. The rest is a plan, in the order section 12 sets (2026-12-27): the upstream fixes, phase 6, the folded balances, phase 7, and phase 8 at any time. It builds on the statements and KPI pipelines and on the market prices of [market-data.md](market-data.md), whose phases 1 to 5 are merged. The owner took every default of section 13 (2026-12-26), then changed two the same day: finance leases always count as debt (decision 5), and daily ratios use the figures as known each day (decision 2). Phase 3, debt, was added after measuring `total_debt` against the notes. Section 12 lists the build order.
 
 ## 1. Context
 
@@ -575,14 +575,28 @@ Each phase is one PR, green on `make all`.
 
    Measured (2026-12-27): `ratio_inputs` 83,383 rows to 91,622, none lost: 4,197 dividends, 2,363 prices and 1,522 market caps, and Tesla's 157 repurchases; the release rule moved 5,251 rows' `published_on` (section 6, gap 11). `period_ratios` 77,479 to 101,609, every new row one of the 17 market ratios (P/E at 19 companies, TTM and yearly), no existing value changed. `valuation_bases` 4,827 rows for 19 listings. The statements', KPIs', splits' and prices' tables are unchanged. Proven by snapshots of every company before and after, and a shuffled refresh against a plain one.
 6. **Foreign filers.** Daily exchange rates, `ordinary_per_unit`, the conversion in the query. TSM and ASML. ASML's 2007 consolidation (8 for 9, with a capital repayment) is before its first XBRL year and still puts its earlier closes on the new count, where its EPS as filed is not (section 5, rule 3): read it before ASML gets bases.
-7. **Docs and skills.** The ratios section of `AGENTS.md` completed; endpoints in `README.md`; diagnostic `21` in review-company; a step in onboard-company.
-8. **UI** in `~/Git/stonks-ui`.
+7. **Skills.** `AGENTS.md` and `README.md` were completed with phase 5. Left: diagnostic `21` in the review-company skill (how to read each section, and which rows are not defects), and a step in onboard-company (a new company's `ratio-input-sources.csv` rows, then `21` before the company is done).
+8. **UI** in `~/Git/stonks-ui`: a ratios page per company from `/ratios/catalog`, period ratios drawn like KPI cards, and a valuation chart on the price chart's range buttons with the mean and band from `stats`.
 
 Phases 1 to 3 needed nothing that was missing; phase 4 needed the cover's count, read again from EDGAR; phase 5 the prices pipeline's bars and actions. Phase 3 came before valuation, since enterprise value carries any error in debt, and phase 4 before it, since market cap carries any error in the count.
 
+**The order of what is left** (2026-12-27):
+
+1. **Phase 5 merged** (PR #139).
+2. **Upstream fixes**, one PR. The figures section 6 lists under "Found while tuning", "Found in phase 3" and "Found in phase 4", each fixed where it lives, not in ratio code, and checked with `21`:
+   - Statements, by override rows (the fix-statements skill): Palantir's fourth quarter of 2020 diluted EPS, deleted by a `financial-rewrites.csv` row as Uber's fourth quarter of 2019 is, so the KPI's -0.08 applies; Tesla's fourth quarter of 2016 net income, read on one concept for the year and the nine months; Alphabet's 2012-2013 cost of revenue; the signs of Visa's fiscal 2012 fourth-quarter interest, AMD's fourth-quarter 2024 depreciation and Moody's second- and third-quarter 2013 repurchases; Palantir's option proceeds tagged as debt issued. Walmart's fiscal 2019 second-quarter bond issue, which the parser never stored, is a parser fix (the debug-pipeline-code skill).
+   - KPIs, by mappings (the fix-kpis skill): Moody's printed total debt of 2006-2008 at its scale; Costco's dividends in the first and fourth quarters of fiscal 2013-2016; the three quarters derived below zero (NVIDIA's, Moody's and TSMC's); SoFi's printed total debt, read on its own definition or left unread with a note.
+   - Ratio input rows: Meta's interest expense on one definition across its 10-Qs and 10-Ks; Amazon's 2010-2011 long-term debt from the notes, checked against the maturity table; Alphabet's diluted share count as its net income over its diluted EPS, `approximate` (gap 9); ASML's 2008 repurchases from the figure its 20-F prints (gap 14).
+   - Left as they are: Netflix's fourth quarter of 2002 and second quarter of 2003, dated by their filings weeks after their releases (late, never early); the sign of a debt premium, until a filer tags one; Microsoft's fiscal 2020-2026 long-term debt under its maturity table, an unamortized discount it tags under no concept the mappings read.
+3. **Phase 6**, so all 21 companies have market ratios.
+4. **Folded balances** (gaps 12 and 13): intangibles, goodwill, receivables, payables and stock-based compensation where a face line folds them in, read from the notes' tags as global KPIs of category `input`, as phase 3 read the debt parts. It fills tangible book value, the receivable and payable turnovers and `sbc_to_revenue` at eight companies.
+5. **Phase 7.**
+
+Phase 8 can start in stonks-ui at any time after step 1. The forward ratios (forward P/E, PEG) wait on the estimates pipeline's `forward_bases` ([estimates.md](estimates.md), its phase 5), and are then one more input and two catalog rows. Decision 11 (section 13), the cash conversion cycle where a company holds no inventory, is the owner's and open.
+
 ## 13. Decisions for the owner
 
-Each with the plan's default. The owner took every default on 2026-12-26, changed decisions 2 and 5 the same day, and took decisions 9 and 10, which tuning the inputs raised.
+Each with the plan's default. The owner took every default on 2026-12-26, changed decisions 2 and 5 the same day, and took decisions 9 and 10, which tuning the inputs raised. Decision 11 is open.
 
 | # | Decision | Default | Alternative |
 | --- | --- | --- | --- |
@@ -596,6 +610,7 @@ Each with the plan's default. The owner took every default on 2026-12-26, change
 | 8 | Ratios that are also KPIs (gross margin, operating margin, tax rate, revenue growth, free cash flow) | Both exist, compared in the diagnostic | The ratio reads the KPI and computes only what no KPI gives |
 | 9 | A period whose value is a reprint (a statement figure first printed as a later filing's comparative, a KPI taken from one, a KPI from a later document) | **Taken by the owner (2026-12-26), built in phase 1: a reprint is no first print, and each basis takes the first alternative that applies to it on that basis**, so a reprinted period takes its first print from a KPI the period's own documents printed (Apple's first quarter of fiscal 2009: 11,880 million shown, 10,167 as first printed). The two bases of a row can then come from two alternatives, which `original_alternative` names | Take the first print from the next alternative and keep one alternative per period for both bases, by the value's; or give every reprint no first print and read no KPI for it, which drops each company's first year from the as-first-printed basis |
 | 10 | The release that dates a period | **Taken by the owner (2026-12-26), built first in phase 5: one stricter rule for every reader**: the first 8-K or 6-K after the quarter's end whose own tables print a three-month figure of the quarter on a revenue, income or per-share row, else the first 8-K or 6-K, as today (section 6, gap 11) | A rule for the ratios alone, which would put a P/E step and the price chart's earnings marker on different days; or the first document the KPI tables read the quarter's revenue, net income or EPS from, exact by construction but unavailable to the ingest, which dates IR documents before the KPI refresh |
+| 11 | The cash conversion cycle where a company holds no inventory (Uber, Meta, Visa, Mastercard, Moody's, Palantir, Netflix, SoFi: a `none` row) | No value: days inventory is no figure there (built in phase 2) | Days inventory as 0, as many providers show it, which gives those eight a cycle of days sales outstanding less days payable |
 
 ## 14. Risks and what is left out
 
