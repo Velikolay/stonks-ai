@@ -561,6 +561,73 @@ def test_per_share_estimates_move_onto_todays_count_at_the_providers_switch():
     assert revenue["mean"] == Decimal("1e11") and revenue["split_factor"] == 1.0
 
 
+def test_a_trend_point_on_a_day_the_provider_saw_is_left_out():
+    # A restore merges a backup's provider row over the days a fresh
+    # ingest's first trend points fell on: the provider saw those days whole.
+    year = date(2027, 9, 30)
+    snapshots = _snapshots(
+        (
+            1,
+            1,
+            "provider",
+            "eps",
+            "year",
+            year,
+            date(2026, 11, 1),
+            D,
+            "9.4",
+            "8",
+            "10",
+            None,
+        ),
+        (
+            2,
+            1,
+            "trend",
+            "eps",
+            "year",
+            year,
+            date(2026, 12, 19),
+            date(2026, 12, 19),
+            "9.4",
+            None,
+            None,
+            None,
+        ),
+        # Before the provider's first day, and on another provider date.
+        (
+            3,
+            1,
+            "trend",
+            "eps",
+            "year",
+            year,
+            date(2026, 10, 27),
+            date(2026, 10, 27),
+            "9.5",
+            None,
+            None,
+            None,
+        ),
+        (
+            4,
+            1,
+            "trend",
+            "eps",
+            "year",
+            date(2028, 9, 30),
+            date(2026, 12, 19),
+            date(2026, 12, 19),
+            "10.6",
+            None,
+            None,
+            None,
+        ),
+    )
+    out = _run(1, APPLE, snapshots)
+    assert sorted(out["snapshot_id"].to_list()) == [1, 3, 4]
+
+
 def test_a_company_without_a_calendar_or_snapshots_has_no_rows():
     assert _run(1, APPLE, _snapshots()).is_empty()
     assert _run(1, APPLE.clear(), APPLE_SNAPSHOTS).is_empty()
