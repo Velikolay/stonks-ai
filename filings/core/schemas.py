@@ -554,6 +554,30 @@ RATIO_INPUT_SOURCES = _table(
     note=STR,
 )
 
+#: The consensus an agent read from a public page where the provider serves
+#: none (``manual-estimates.csv``, docs/estimates.md section 11): one figure
+#: of one fiscal period, or a long-term growth rate, as printed on ``as_of``.
+MANUAL_ESTIMATES = _table(
+    "manual_estimates",
+    company_column=None,
+    id=INT,
+    company_id=INT,
+    ticker=STR,
+    as_of=DATE,
+    metric=STR,
+    fiscal_year=INT,
+    fiscal_quarter=INT,
+    mean=DECIMAL,
+    low=DECIMAL,
+    high=DECIMAL,
+    analysts=INT,
+    currency=STR,
+    source=STR,
+    source_url=STR,
+    quote=STR,
+    note=STR,
+)
+
 # --- Derived tables, in pipeline order --------------------------------------
 
 FINANCIAL_FACTS_OVERRIDDEN = _table(
@@ -1074,6 +1098,7 @@ OVERRIDE_TABLES: tuple[Table, ...] = (
     KPI_MANUAL_FACTS,
     STOCK_SPLIT_OVERRIDES,
     RATIO_INPUT_SOURCES,
+    MANUAL_ESTIMATES,
 )
 
 #: Tables the refresh writes, in pipeline order.

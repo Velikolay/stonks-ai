@@ -20,11 +20,13 @@ backfill holds it for each page it writes (:meth:`~EstimateOperationsAsync
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, AsyncIterator, Iterable, Mapping, Optional, Sequence
 
 from sqlalchemy import text
@@ -62,6 +64,28 @@ _CONSENSUS_COLUMNS = (
     "year_ago, currency, origin, source, split_factor, reported_on, "
     "source_url, quote"
 )
+
+#: The section of diagnostic ``22`` that lists the listings the agent tier
+#: should read pages for next (docs/estimates.md, section 11): ``make
+#: estimates-due`` and ``GET /admin/estimates/status`` run it as the
+#: diagnostic does, so its rule is written once.
+DUE_FILE = (
+    Path(__file__).resolve().parents[2] / "sql" / "diagnostics" / "22_estimates.sql"
+)
+DUE_TITLE = "Listings the agent should source (make estimates-due)"
+_SECTION = re.compile(r"^\\echo\s+'---\s*(?P<title>[^']*?)\s*---'\s*$", re.MULTILINE)
+
+
+def due_query(path: Path = DUE_FILE) -> str:
+    """The SQL of the due section of diagnostic ``22``."""
+    text_ = path.read_text(encoding="utf-8")
+    marks = list(_SECTION.finditer(text_))
+    for i, mark in enumerate(marks):
+        if mark.group("title") == DUE_TITLE:
+            end = marks[i + 1].start() if i + 1 < len(marks) else len(text_)
+            return text_[mark.end() : end].strip().rstrip(";")
+    raise LookupError(f"{path.name} has no section titled {DUE_TITLE!r}")
+
 
 #: How long a run waits for the lock another holds, and how often it asks.
 LOCK_WAIT = 900.0
@@ -301,6 +325,17 @@ class EstimateOperationsAsync:
         )
         return Listed(**rows[0]) if rows else None
 
+    async def due(self, companies: Sequence[int] = ()) -> list[dict[str, Any]]:
+        """The listings the agent tier should read pages for, with why
+        (:func:`due_query`), of ``companies`` or of every company."""
+        sql = f"SELECT * FROM ({due_query()}) q"
+        if companies:
+            sql += " WHERE company_id = ANY(:companies)"
+        rows = await self._all(
+            sql + " ORDER BY company_id, ticker", companies=list(companies)
+        )
+        return [dict(r) for r in rows]
+
     async def consensus(self, ticker_id: int, day: date) -> list[dict[str, Any]]:
         """Each fiscal period's consensus as it stood on ``day``: its latest
         placed snapshot from that day or before, seen within
@@ -319,6 +354,22 @@ class EstimateOperationsAsync:
             since=day - timedelta(days=STALE_DAYS),
         )
         return [dict(r) for r in rows]
+
+    async def last_reported_quarter(
+        self, ticker_id: int, day: date
+    ) -> Optional[tuple[int, int]]:
+        """The latest fiscal quarter whose results were out by ``day``, by
+        the provider's actuals as the surprises place them: the store may
+        hold no consensus of the quarter itself (Microsoft's first quarter
+        of fiscal 2027, reported before the first run)."""
+        rows = await self._all(
+            f"SELECT fiscal_year, fiscal_quarter FROM {SURPRISES} "
+            "WHERE ticker_id = :t AND reported_on <= :d "
+            "ORDER BY fiscal_year DESC, fiscal_quarter DESC LIMIT 1",
+            t=ticker_id,
+            d=day,
+        )
+        return (rows[0]["fiscal_year"], rows[0]["fiscal_quarter"]) if rows else None
 
     async def history(
         self,

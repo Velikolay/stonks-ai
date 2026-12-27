@@ -425,6 +425,22 @@ async def test_the_refresh_places_the_history_and_the_api_reads_it(
     )
     assert q2["basis"] is None  # no KPI tables in this database
     assert {r["origin"] for r in surprises} == {"history", "provider"}
+    # The page reader sets Finviz's next quarter after the latest one out.
+    latest = max(
+        (r["fiscal_year"], r["fiscal_quarter"])
+        for r in surprises
+        if r["reported_on"] is not None
+    )
+    assert await db.estimates.last_reported_quarter(
+        listing.ticker_id, date.today()
+    ) == (latest)
+    assert await db.estimates.last_reported_quarter(
+        listing.ticker_id, date(2025, 5, 1)
+    ) == (2025, 2)
+    assert (
+        await db.estimates.last_reported_quarter(listing.ticker_id, date(1990, 1, 1))
+        is None
+    )
 
     # The archive's 2023 page, as known in early 2023.
     early = await db.estimates.consensus(listing.ticker_id, date(2023, 2, 1))

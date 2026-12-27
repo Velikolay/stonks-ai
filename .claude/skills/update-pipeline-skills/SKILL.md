@@ -21,6 +21,7 @@ there, once. Paths are relative to the repository root.
 | `review-kpi-proposals` | Deciding the model's prose facts: re-propose, triage, grouped review, data issues, extractor fixes, gaps |
 | `improve-kpi-extraction` | The `kpi-eval` loop, splits, error names, examples, model comparisons |
 | `debug-pipeline-code` | Isolating the layer, code and parser bugs, snapshots, re-ingest |
+| `source-consensus-estimates` | Reading the consensus past the provider's years from public pages, the anchor check, rows by hand, the fallback; references: the sites and listings casebook (`sources.md`) |
 | `update-pipeline-skills` | This file |
 
 All live in `.claude/skills/`. Agents without skill support read the

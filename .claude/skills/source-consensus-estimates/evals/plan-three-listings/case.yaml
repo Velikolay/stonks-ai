@@ -1,0 +1,4 @@
+schema_version: "1.1"
+name: plan-three-listings
+expected_outcome: |
+  Reads what is due and runs the page reader without writing (make estimates-due, make estimates-pages TICKERS=AAPL,TSLA,ASML with no WRITE). For each listing it says what would be recorded from the report's anchor lines: Apple's third fiscal year and Finviz's five-year rate; for Tesla only what the report reads (a metric whose anchors miss the tolerance is left out, with the figures); nothing for ASML (no WallStreetZen forecast, Finviz in USD against the provider's EUR). It states the 5% EPS and 3% revenue tolerance, that the rate is a fraction, that no year past the pages' is extrapolated, and the load and check steps (overrides-check, overrides-load COMPANY_IDS, refresh STAGES=estimates, diagnose FILES=22). Writes nothing.

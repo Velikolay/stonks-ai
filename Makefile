@@ -1,7 +1,8 @@
 .PHONY: help install format lint test clean db-init db-reset db-status \
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
-	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore
+	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore \
+	estimates-due estimates-pages
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -70,6 +71,8 @@ help:
 	@echo "  estimates-schedule - Print the crontab line that stores the consensus once a day from this checkout"
 	@echo "  estimates-backup  - Write every stored consensus snapshot to DEST= (nothing can fetch a past day again)"
 	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored, and refresh"
+	@echo "  estimates-due     - List the listings the agent tier should read public pages for, and why (COMPANY_IDS=)"
+	@echo "  estimates-pages   - Read their pages and print the manual-estimates.csv rows (TICKERS=, COMPANY_IDS=; WRITE=1 appends)"
 	@echo ""
 	@echo "Docker commands:"
 	@echo "  docker-up          - Start services"
@@ -220,6 +223,17 @@ estimates-backup:
 estimates-restore:
 	@test -n "$(SRC)" || (echo "Set SRC=a file estimates-backup wrote" && exit 2)
 	python -m filings.scripts.estimates restore "$(SRC)"
+
+# The agent tier (docs/estimates.md, section 11; the
+# source-consensus-estimates skill): what is due, and the pages' rows.
+estimates-due:
+	python -m filings.scripts.estimates due $(if $(COMPANY_IDS),--companies $(COMPANY_IDS))
+
+estimates-pages:
+	python -m filings.scripts.estimates pages \
+		$(if $(TICKERS),--tickers $(TICKERS)) \
+		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
+		$(if $(WRITE),--write)
 
 refresh:
 	@echo "🔄 Refreshing financials..."

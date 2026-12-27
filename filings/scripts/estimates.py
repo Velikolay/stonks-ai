@@ -7,6 +7,8 @@
     python -m filings.scripts.estimates ingest --backfill --weeks 20 --tickers AAPL
     python -m filings.scripts.estimates backup backups/            # every raw row, by ticker
     python -m filings.scripts.estimates restore backups/estimates-20261226-221500.jsonl.gz
+    python -m filings.scripts.estimates due                        # what the agent tier should read next
+    python -m filings.scripts.estimates pages --tickers AAPL --write  # read public pages (section 11)
 
 A consensus cannot be fetched again for a past day, so a run that finds
 nothing new still extends the rows it saw, over a missed day too where the
@@ -65,6 +67,7 @@ from filings.market.estimates.ingest import (
 from filings.market.estimates.stages import ESTIMATES
 from filings.market.prices.ingest import resolve_listings
 from filings.refresh.pipeline import RefreshReport, refresh_companies
+from filings.scripts import estimate_pages
 
 logger = logging.getLogger(__name__)
 
@@ -367,6 +370,22 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     dump.add_argument("dest", type=Path)
     load = commands.add_parser("restore", help="Load a backup, merging")
     load.add_argument("src", type=Path)
+    due = commands.add_parser(
+        "due", help="List the listings the agent tier should read"
+    )
+    due.add_argument("--companies", help="Comma-separated company ids")
+    read = commands.add_parser(
+        "pages", help="Read the public pages the agent tier records far years from"
+    )
+    read.add_argument(
+        "--tickers", help="Comma-separated tickers (default: the due ones)"
+    )
+    read.add_argument("--companies", help="Comma-separated company ids")
+    read.add_argument(
+        "--write",
+        action="store_true",
+        help="Append the proposed rows to each company's manual-estimates.csv",
+    )
     return parser.parse_args(argv)
 
 
@@ -385,6 +404,21 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return asyncio.run(backup(database_url=database_url, dest=args.dest))
         if args.command == "restore":
             return asyncio.run(restore(database_url=database_url, src=args.src))
+        if args.command == "due":
+            return asyncio.run(
+                estimate_pages.due(
+                    database_url=database_url, companies=_companies(args.companies)
+                )
+            )
+        if args.command == "pages":
+            return asyncio.run(
+                estimate_pages.run(
+                    database_url=database_url,
+                    tickers=_csv(args.tickers),
+                    companies=_companies(args.companies),
+                    write=args.write,
+                )
+            )
         return asyncio.run(
             ingest(
                 database_url=database_url,

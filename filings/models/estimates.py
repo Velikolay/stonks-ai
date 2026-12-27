@@ -39,6 +39,9 @@ HISTORY: Literal["history"] = "history"
 ARCHIVE: Literal["archive"] = "archive"
 Origin = Literal["provider", "trend", "history", "archive"]
 ORIGINS: tuple[str, ...] = (PROVIDER, TREND, HISTORY, ARCHIVE)
+#: A figure an agent read from a public page (``config.manual_estimates``):
+#: placed beside the stored ones, never stored in ``raw``.
+MANUAL: Literal["manual"] = "manual"
 
 
 @dataclass(frozen=True)

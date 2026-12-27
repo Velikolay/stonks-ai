@@ -74,13 +74,14 @@ def test_a_stage_cannot_read_another_pipelines_config():
 
 
 def test_a_narrow_refresh_loads_only_its_pipelines_config():
-    """``STAGES=kpi`` brings the ratios, which follow the KPIs, and their
-    config; no statement override."""
+    """``STAGES=kpi`` brings the estimates and the ratios, which follow the
+    KPIs, and their config; no statement override."""
     assert pipeline.config_tables(pipeline.select_stages(["kpi"])) == [
         "kpi_definitions",
         "kpi_mappings",
         "kpi_prose_facts",
         "kpi_manual_facts",
+        "manual_estimates",
         "ratio_input_sources",
     ]
     # The ratios follow the splits too: a per-share input is put on today's

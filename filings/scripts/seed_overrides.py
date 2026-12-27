@@ -8,7 +8,7 @@ Usage:
     python -m filings.scripts.seed_overrides
         [--tables concept,dimension,facts,breakdowns,rewrites,
                   kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides,
-                  ratio_input_sources]
+                  ratio_input_sources,manual_estimates]
         [--dry-run | --validate-only] [--force]
 
 Every CSV is read whole before anything is written, and checked across its
@@ -67,6 +67,8 @@ from filings.core import override_files
 from filings.core.locks import COMPANY_LOCK, OVERRIDE_LOCK, TABLE_LOCK
 from filings.core.override_files import COMPANY_IDS_CSV, ID_BLOCK, OverrideFile
 from filings.db import _to_async_url
+from filings.market.estimates.placement import AHEAD_YEARS, WHOLE_YEAR
+from filings.models.estimates import EPS_GROWTH_LONG_TERM, METRICS, REVENUE
 from filings.pg_schemas import qualified, reflect
 from filings.ratios import inputs as ratio_inputs
 from filings.ratios.catalog import INPUTS
@@ -88,6 +90,7 @@ KPI_MANUAL_FACTS_CSV = "kpi-manual-facts.csv"
 STOCK_SPLIT_OVERRIDES_CSV = "stock-split-overrides.csv"
 IR_SOURCES_CSV = "ir-sources.csv"
 RATIO_INPUT_SOURCES_CSV = "ratio-input-sources.csv"
+MANUAL_ESTIMATES_CSV = "manual-estimates.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
@@ -99,6 +102,7 @@ KPI_MAPPINGS_TABLE = "kpi_mappings"
 KPI_MANUAL_FACTS_TABLE = "kpi_manual_facts"
 STOCK_SPLIT_OVERRIDES_TABLE = "stock_split_overrides"
 RATIO_INPUT_SOURCES_TABLE = "ratio_input_sources"
+MANUAL_ESTIMATES_TABLE = "manual_estimates"
 #: One row per table a load wrote: the hash of its rows just after.
 LOADS_TABLE = "override_loads"
 
@@ -113,6 +117,7 @@ TABLE_CHOICES = {
     "kpi_manual_facts": (KPI_MANUAL_FACTS_TABLE, KPI_MANUAL_FACTS_CSV),
     "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, STOCK_SPLIT_OVERRIDES_CSV),
     "ratio_input_sources": (RATIO_INPUT_SOURCES_TABLE, RATIO_INPUT_SOURCES_CSV),
+    "manual_estimates": (MANUAL_ESTIMATES_TABLE, MANUAL_ESTIMATES_CSV),
 }
 
 _KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
@@ -871,6 +876,144 @@ def parse_ratio_input_source_rows(
     return parsed
 
 
+#: A site a manual estimate names: a lower-case word (``wallstreetzen``).
+_SITE = re.compile(r"^[a-z0-9][a-z0-9_.-]*$")
+_CURRENCY = re.compile(r"^[A-Z]{3}$")
+
+
+def parse_manual_estimate_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
+    """Parse the consensus an agent read from public pages
+    (``manual-estimates.csv``, docs/estimates.md section 11).
+
+    Each row is one figure as the page printed it on ``as_of``: an EPS or
+    revenue mean for a fiscal quarter (1-4) or year (0) the company's
+    calendar names, or a long-term EPS growth rate as a fraction (no
+    period). It names a ticker ``company-ids.csv`` lists for its company,
+    a day not in the future, a fiscal year at most six ahead, a range that
+    holds the mean, and the page's URL and words.
+    """
+    from filings.company_ids import company_id_by_ticker
+
+    listed = company_id_by_ticker()
+    today = date.today()
+    parsed: List[dict] = []
+    for row_num, row in _source_rows(path, MANUAL_ESTIMATES_CSV, companies):
+        _require(
+            row,
+            [
+                "id",
+                "company_id",
+                "ticker",
+                "as_of",
+                "metric",
+                "mean",
+                "source",
+                "source_url",
+                "quote",
+            ],
+            row_num,
+        )
+        company_id = _parse_int(row["company_id"], row_num, "company_id")
+        ticker = row["ticker"].strip().upper()
+        if listed.get(ticker) != company_id:
+            raise SeedError(
+                f"{row_num}: ticker {ticker!r} is not one company-ids.csv lists "
+                f"for company {company_id}"
+            )
+        as_of = cast(date, _parse_date(row["as_of"], row_num, "as_of"))
+        if as_of > today:
+            raise SeedError(f"{row_num}: as_of {as_of} is in the future")
+        metric = row["metric"].strip().lower()
+        if metric not in METRICS:
+            raise SeedError(
+                f"{row_num}: metric must be one of {', '.join(METRICS)}, "
+                f"not {metric!r}"
+            )
+        mean = cast(Decimal, _parse_decimal(row["mean"], row_num, "mean"))
+        low = _parse_decimal(row.get("low"), row_num, "low")
+        high = _parse_decimal(row.get("high"), row_num, "high")
+        currency = _optional(row.get("currency"))
+        year_cell = _optional(row.get("fiscal_year"))
+        quarter_cell = _optional(row.get("fiscal_quarter"))
+        if metric == EPS_GROWTH_LONG_TERM:
+            if year_cell or quarter_cell:
+                raise SeedError(
+                    f"{row_num}: a long-term growth rate names no fiscal period"
+                )
+            if abs(mean) >= 1:
+                raise SeedError(
+                    f"{row_num}: a growth rate is a fraction (8.56% is 0.0856), "
+                    f"not {mean}"
+                )
+            fiscal_year = fiscal_quarter = None
+        else:
+            if year_cell is None or quarter_cell is None:
+                raise SeedError(
+                    f"{row_num}: an {metric} figure names its fiscal_year and "
+                    f"fiscal_quarter ({WHOLE_YEAR} for the year)"
+                )
+            fiscal_year = _parse_int(year_cell, row_num, "fiscal_year")
+            fiscal_quarter = _parse_int(quarter_cell, row_num, "fiscal_quarter")
+            if not WHOLE_YEAR <= fiscal_quarter <= 4:
+                raise SeedError(
+                    f"{row_num}: fiscal_quarter is 1-4, or {WHOLE_YEAR} for the year"
+                )
+            if not as_of.year - 1 <= fiscal_year <= as_of.year + AHEAD_YEARS:
+                raise SeedError(
+                    f"{row_num}: fiscal_year {fiscal_year} is not ahead of "
+                    f"{as_of}, at most {AHEAD_YEARS} years"
+                )
+            if currency is None or not _CURRENCY.match(currency):
+                raise SeedError(
+                    f"{row_num}: currency is the ISO code the page prints the "
+                    f"figure in (USD), not {currency!r}"
+                )
+            if metric == REVENUE and mean <= 0:
+                raise SeedError(f"{row_num}: revenue {mean} is not positive")
+        if (low is not None and low > mean) or (high is not None and high < mean):
+            raise SeedError(f"{row_num}: the range {low} to {high} misses {mean}")
+        analysts_cell = _optional(row.get("analysts"))
+        analysts = (
+            _parse_int(analysts_cell, row_num, "analysts") if analysts_cell else None
+        )
+        if analysts is not None and analysts < 1:
+            raise SeedError(f"{row_num}: analysts counts from 1")
+        source = row["source"].strip().lower()
+        if not _SITE.match(source):
+            raise SeedError(
+                f"{row_num}: source names the site in one lower-case word "
+                f"(wallstreetzen), not {source!r}"
+            )
+        url = row["source_url"].strip()
+        if not url.startswith(("https://", "http://")):
+            raise SeedError(f"{row_num}: source_url {url!r} is no web address")
+        _append(
+            parsed,
+            row_num,
+            {
+                "id": _parse_int(row["id"], row_num, "id"),
+                "company_id": company_id,
+                "ticker": ticker,
+                "as_of": as_of,
+                "metric": metric,
+                "fiscal_year": fiscal_year,
+                "fiscal_quarter": fiscal_quarter,
+                "mean": mean,
+                "low": low,
+                "high": high,
+                "analysts": analysts,
+                "currency": currency,
+                "source": source,
+                "source_url": url,
+                "quote": row["quote"].strip(),
+                "note": _optional(row.get("note")),
+            },
+        )
+    return parsed
+
+
 # --- Checks across rows and files -----------------------------------------------
 
 #: Each table's key: two rows on one key are one override written twice, and
@@ -904,6 +1047,16 @@ _KEYS: Dict[str, Callable[[dict], tuple]] = {
     "kpi_mappings": lambda r: (r["id"],),
     "kpi_manual_facts": lambda r: (r["id"],),
     "stock_split_overrides": lambda r: (r["id"],),
+    # One figure of one period as one site printed it on one day.
+    "manual_estimates": lambda r: (
+        r["company_id"],
+        r["ticker"],
+        r["as_of"],
+        r["metric"],
+        r["fiscal_year"],
+        r["fiscal_quarter"],
+        r["source"],
+    ),
     "ratio_input_sources": lambda r: (
         r["company_id"],
         r["input"],
@@ -1068,7 +1221,13 @@ def price_split_errors(
 
 #: Tables whose CSV carries ``id``: each company takes ids from its own block
 #: (:func:`filings.core.override_files.id_block`).
-_ID_TABLES = ("facts", "kpi_mappings", "kpi_manual_facts", "stock_split_overrides")
+_ID_TABLES = (
+    "facts",
+    "kpi_mappings",
+    "kpi_manual_facts",
+    "stock_split_overrides",
+    "manual_estimates",
+)
 
 
 def validate(
@@ -1499,6 +1658,7 @@ _PARSERS = {
         RATIO_INPUT_SOURCES_TABLE,
         parse_ratio_input_source_rows,
     ),
+    "manual_estimates": (MANUAL_ESTIMATES_TABLE, parse_manual_estimate_rows),
 }
 #: The CSVs the admin API exports in the repo's own format.
 _EXPORTED = {

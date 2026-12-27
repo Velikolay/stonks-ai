@@ -167,6 +167,93 @@ def test_parse_stock_splits_rejects_a_ratio_that_changes_nothing(tmp_path):
         parse_stock_split_rows(path)
 
 
+MANUAL_HEADER = (
+    "id,company_id,ticker,as_of,metric,fiscal_year,fiscal_quarter,mean,low,high,"
+    "analysts,currency,source,source_url,quote,note\n"
+)
+WSZ = "https://www.wallstreetzen.com/stocks/us/nasdaq/aapl/stock-forecast"
+
+
+def _manual(tmp_path, body: str):
+    path = tmp_path / "manual-estimates.csv"
+    path.write_text(MANUAL_HEADER + body, encoding="utf-8")
+    return seed_overrides.parse_manual_estimate_rows(path)
+
+
+def test_parse_manual_estimates_reads_a_far_year_and_a_long_term_rate(tmp_path):
+    year, rate = _manual(
+        tmp_path,
+        f"100001,1,aapl,2026-12-27,eps,2029,0,11.88,10.90,12.95,,USD,wallstreetzen,"
+        f'{WSZ},"In 2029, Apple\'s EPS is forecast to hit $11.88",second: none\n'
+        "100002,1,AAPL,2026-12-27,eps_growth_long_term,,,0.0856,,,,,finviz,"
+        "https://finviz.com/quote.ashx?t=AAPL,EPS next 5Y 8.56%,\n",
+    )
+    assert (year["ticker"], year["fiscal_year"], year["fiscal_quarter"]) == (
+        "AAPL",
+        2029,
+        0,
+    )
+    assert (year["mean"], year["low"], year["high"]) == (
+        Decimal("11.88"),
+        Decimal("10.90"),
+        Decimal("12.95"),
+    )
+    assert year["as_of"].isoformat() == "2026-12-27" and year["note"] == "second: none"
+    assert (rate["fiscal_year"], rate["fiscal_quarter"], rate["currency"]) == (
+        None,
+        None,
+        None,
+    )
+    assert rate["mean"] == Decimal("0.0856")
+
+
+@pytest.mark.parametrize(
+    "row, message",
+    [
+        ("1,1,MSFT,2026-12-27,eps,2029,0,11.88,,,,USD,wsz,{url},q,", "ticker 'MSFT'"),
+        ("1,1,AAPL,2099-01-01,eps,2099,0,11.88,,,,USD,wsz,{url},q,", "in the future"),
+        ("1,1,AAPL,2026-12-27,ebitda,2029,0,1,,,,USD,wsz,{url},q,", "metric"),
+        ("1,1,AAPL,2026-12-27,eps,2029,,11.88,,,,USD,wsz,{url},q,", "fiscal_quarter"),
+        ("1,1,AAPL,2026-12-27,eps,2029,5,11.88,,,,USD,wsz,{url},q,", "1-4"),
+        ("1,1,AAPL,2026-12-27,eps,2034,0,11.88,,,,USD,wsz,{url},q,", "at most 6"),
+        ("1,1,AAPL,2026-12-27,eps,2029,0,11.88,,,,$,wsz,{url},q,", "currency"),
+        ("1,1,AAPL,2026-12-27,eps,2029,0,11.88,12,13,,USD,wsz,{url},q,", "range"),
+        ("1,1,AAPL,2026-12-27,eps,2029,0,11.88,,,0,USD,wsz,{url},q,", "analysts"),
+        ("1,1,AAPL,2026-12-27,revenue,2029,0,-5,,,,USD,wsz,{url},q,", "positive"),
+        (
+            "1,1,AAPL,2026-12-27,eps_growth_long_term,,,8.56,,,,,finviz,{url},q,",
+            "fraction",
+        ),
+        (
+            "1,1,AAPL,2026-12-27,eps_growth_long_term,2029,0,0.08,,,,,finviz,{url},q,",
+            "no fiscal period",
+        ),
+        ("1,1,AAPL,2026-12-27,eps,2029,0,11.88,,,,USD,Wall Street,{url},q,", "site"),
+        ("1,1,AAPL,2026-12-27,eps,2029,0,11.88,,,,USD,wsz,www.x.com,q,", "web"),
+        ("1,1,AAPL,2026-12-27,eps,2029,0,11.88,,,,USD,wsz,{url},,", "quote"),
+    ],
+)
+def test_parse_manual_estimates_refuses_a_row_it_cannot_place_or_trace(
+    tmp_path, row, message
+):
+    with pytest.raises(SeedError, match=message):
+        _manual(tmp_path, row.format(url=WSZ) + "\n")
+
+
+def test_a_manual_estimate_read_twice_and_an_id_outside_its_block_are_reported(
+    tmp_path,
+):
+    rows = _manual(
+        tmp_path,
+        f"100001,1,AAPL,2026-12-27,eps,2029,0,11.88,,,,USD,wallstreetzen,{WSZ},q,\n"
+        f"100002,1,AAPL,2026-12-27,eps,2029,0,11.90,,,,USD,wallstreetzen,{WSZ},q,\n"
+        f"200003,1,AAPL,2026-12-27,eps,2029,0,11.88,,,,USD,finviz,{WSZ},q,\n",
+    )
+    errors = seed_overrides.validate({"manual_estimates": rows}, {0, 1})
+    assert any("row 3: repeats the key of row 2" in e for e in errors)
+    assert any("row 4: id 200003 is outside company 1's ids" in e for e in errors)
+
+
 # --- Checks across rows -------------------------------------------------------
 
 from filings.scripts import seed_overrides  # noqa: E402
