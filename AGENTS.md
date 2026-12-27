@@ -3630,7 +3630,7 @@ make refresh COMPANY_IDS=1 STAGES=estimates   # the placed consensus, from what 
 make diagnose COMPANY_IDS=1 FILES=22   # listings unasked or failing, dates not placed, periods missing, jumps, coverage
 make estimates-schedule                # print the daily crontab line for this checkout
 make estimates-backup DEST=backups     # dump raw.estimate_* by ticker; make db-reset does so first
-make estimates-restore SRC=<file>      # merge a dump back, in one transaction, then the estimates group of the companies it names
+make estimates-restore SRC=<file>      # merge a dump back, in one transaction
 ```
 
 - A day's consensus cannot be fetched again later, so the store is the
@@ -3638,9 +3638,7 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction, 
 - A snapshot row holds one period's figures from the day first seen
   (`as_of`) to the last day seen unchanged (`seen_through`); a run that
   sees nothing new only extends `seen_through`. Yahoo's EPS consensus 7,
-  30, 60 and 90 days ago fills earlier days as origin `trend`, except a
-  day a provider row covers and a day on or after the period's results
-  (a year's come with its fourth quarter's).
+  30, 60 and 90 days ago fills earlier days as origin `trend`.
 - Each response is kept gzipped in the blob store, its hash in
   `raw.estimate_payloads`, so a parser change re-reads them.
 - A listing the provider fails for is marked `failed` in

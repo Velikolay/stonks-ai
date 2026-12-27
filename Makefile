@@ -69,7 +69,7 @@ help:
 	@echo "  estimates-ingest  - Store today's analyst consensus of every priced listing (TICKERS=, COMPANY_IDS=; docs/estimates.md)"
 	@echo "  estimates-schedule - Print the crontab line that stores the consensus once a day from this checkout"
 	@echo "  estimates-backup  - Write every stored consensus snapshot to DEST= (nothing can fetch a past day again)"
-	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored, and refresh"
+	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored"
 	@echo ""
 	@echo "Docker commands:"
 	@echo "  docker-up          - Start services"

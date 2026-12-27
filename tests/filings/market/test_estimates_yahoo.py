@@ -107,23 +107,6 @@ def test_a_reported_quarter_keeps_its_final_consensus_but_not_its_later_trend():
     assert days == [date(2026, 9, 27), date(2026, 10, 27), date(2026, 11, 26)]
 
 
-def test_a_reported_year_keeps_no_trend_from_its_reported_day_on():
-    # As Broadcom's 0y named fiscal 2026 after its fourth quarter was
-    # reported: the year's results came out that day too.
-    body = _body("aapl")
-    trend = body["quoteSummary"]["result"][0]["earningsTrend"]["trend"]
-    year = next(t for t in trend if t["period"] == "0y")
-    year["endDate"] = "2026-09-30"  # reported on 2026-11-02
-    consensus = parse(body, "AAPL", AS_OF, "u")
-    days = sorted(
-        p.day
-        for p in consensus.trend
-        if p.period == YEAR and p.period_end == date(2026, 9, 30)
-    )
-    assert days == [date(2026, 9, 27), date(2026, 10, 27)]
-    assert _estimate(consensus, EPS, YEAR, date(2026, 9, 30)) is not None
-
-
 def test_actuals_come_with_the_day_each_was_reported():
     apple = _consensus("aapl")
     assert [(a.period_end, a.reported_on, a.actual) for a in apple.actuals] == [

@@ -187,42 +187,6 @@ async def test_a_backup_loads_back_and_a_second_load_merges(
     assert series is not None and series.last_as_of == DAY + timedelta(days=1)
 
 
-async def test_a_backup_reads_every_table_on_one_snapshot(
-    db, listing, test_engine, monkeypatch
-):
-    # An ingest that stores a listing's first series while the backup reads:
-    # its snapshots without the series row would make the file unloadable.
-    from filings.db import estimates as store
-
-    qualified = store.qualified
-
-    def ingest_between_reads(name: str) -> str:
-        if name == "estimate_snapshots":
-            with test_engine.begin() as conn:
-                conn.execute(
-                    text(
-                        "INSERT INTO raw.estimate_series (ticker_id, source, "
-                        "symbol, status) VALUES (:t, 'yahoo', 'AAPL', 'ok')"
-                    ),
-                    {"t": listing.ticker_id},
-                )
-                conn.execute(
-                    text(
-                        "INSERT INTO raw.estimate_snapshots (ticker_id, source, "
-                        "origin, metric, period, period_end, as_of, seen_through, "
-                        "mean) VALUES (:t, 'yahoo', 'provider', 'eps', 'quarter', "
-                        "'2026-12-31', '2026-12-26', '2026-12-26', 2.9)"
-                    ),
-                    {"t": listing.ticker_id},
-                )
-        return qualified(name)
-
-    monkeypatch.setattr(store, "qualified", ingest_between_reads)
-    tables = await db.estimates.dump()
-    assert tables["estimate_series"] == [] and tables["estimate_snapshots"] == []
-    assert _count(test_engine, "estimate_snapshots") == 1
-
-
 async def test_a_backup_naming_a_listing_not_stored_loads_nothing(
     db, listing, test_engine, tmp_path, test_db_url
 ):

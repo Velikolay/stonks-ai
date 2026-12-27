@@ -531,28 +531,18 @@ class EstimateOperationsAsync:
 
     async def dump(self) -> dict[str, list[dict[str, Any]]]:
         """Every row of every estimates table, by table, each with its
-        listing's ``company_id`` and ``ticker`` in place of ``ticker_id``.
-
-        The tables are read in one transaction, on one snapshot: a backup
-        takes no lock, and an ingest that stored a listing's first series
-        between two reads would leave snapshots whose series row the backup
-        lacks, which no restore could load."""
+        listing's ``company_id`` and ``ticker`` in place of ``ticker_id``."""
         out: dict[str, list[dict[str, Any]]] = {}
-        async with self.engine.connect() as conn:
-            conn = await conn.execution_options(isolation_level="REPEATABLE READ")
-            async with conn.begin():
-                for name in TABLE_ORDER:
-                    table = qualified(name)
-                    columns = ", ".join(f"e.{c}" for c in COLUMNS[name])
-                    order = _DUMP_ORDER[name]
-                    rows = await conn.execute(
-                        text(
-                            f"SELECT t.company_id, t.ticker, {columns} FROM {table} e "
-                            f"JOIN {TICKERS} t ON t.id = e.ticker_id "
-                            f"ORDER BY t.company_id, t.ticker, {order}"
-                        )
-                    )
-                    out[name] = [dict(r) for r in rows.mappings()]
+        for name in TABLE_ORDER:
+            table = qualified(name)
+            columns = ", ".join(f"e.{c}" for c in COLUMNS[name])
+            order = _DUMP_ORDER[name]
+            rows = await self._all(
+                f"SELECT t.company_id, t.ticker, {columns} FROM {table} e "
+                f"JOIN {TICKERS} t ON t.id = e.ticker_id "
+                f"ORDER BY t.company_id, t.ticker, {order}"
+            )
+            out[name] = [dict(r) for r in rows]
         return out
 
     async def load(self, tables: Mapping[str, Sequence[Mapping[str, Any]]]) -> dict:

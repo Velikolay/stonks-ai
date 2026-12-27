@@ -133,23 +133,6 @@ def test_parameters_are_appended_to_every_url_tried():
     ]
 
 
-def test_no_error_message_prints_the_query(caplog):
-    # urllib3 prints the path and query it asked for; the crumb is a token.
-    dropped = requests.ConnectionError(
-        "Max retries exceeded with url: /x?modules=a%2Cb&crumb=c%2Fd (Caused by X)"
-    )
-    client, _ = _recording([dropped, dropped])
-    with pytest.raises(requests.ConnectionError) as raised:
-        client.get_json(["https://a/x"], {"modules": "a,b", "crumb": "c/d"})
-    assert "crumb" not in str(raised.value) and "/x?..." in str(raised.value)
-    assert "crumb" not in caplog.text
-
-    client, _ = _recording([400])
-    with pytest.raises(requests.HTTPError) as raised:
-        client.get_json(["https://a/x"], {"crumb": "c/d"})
-    assert str(raised.value) == "400 for https://a/x"
-
-
 def test_a_401_or_403_is_unauthorized_at_once_and_an_http_error_still():
     from filings.market.http import Unauthorized
 

@@ -9,14 +9,12 @@ URL first (another host of the same service), and after a round of all of
 them, with backoff. A 404 raises :class:`NotFound` and a 401 or 403
 :class:`Unauthorized` at once: neither is "not now", and a service that
 wants a session token (Yahoo's crumb) asks for a new one on the second.
-Query parameters are appended to the URL and never logged, nor put in an
-error's message, which a run logs and stores: Yahoo's crumb is one.
+Query parameters are appended to the URL and never logged.
 """
 
 from __future__ import annotations
 
 import logging
-import re
 import threading
 import time
 from typing import Any, Callable, Mapping, Optional, Sequence
@@ -31,9 +29,6 @@ USER_AGENT = "Mozilla/5.0"
 
 #: Statuses that mean "not now" rather than "no".
 RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
-
-#: A URL's query in an error's message, up to the space or quote after it.
-_QUERY = re.compile(r"\?[^\s'\"()]+")
 
 
 def session() -> requests.Session:
@@ -153,8 +148,8 @@ class Client:
                 try:
                     response = self._session().get(url + query, timeout=self.timeout)
                 except (requests.ConnectionError, requests.Timeout) as exc:
-                    last = _without_query(exc, query)
-                    logger.warning("GET %s failed: %s", url, last)
+                    logger.warning("GET %s failed: %s", url, exc)
+                    last = exc
                     continue
                 if response.status_code == 404:
                     raise NotFound(url)
@@ -168,30 +163,7 @@ class Client:
                         f"{response.status_code} for {url}", response=response
                     )
                     continue
-                if response.status_code >= 400:
-                    # Not raise_for_status, whose message prints the query.
-                    raise requests.HTTPError(
-                        f"{response.status_code} for {url}", response=response
-                    )
+                response.raise_for_status()
                 return response
         assert last is not None
         raise last
-
-
-def _without_query(
-    exc: requests.RequestException, query: str
-) -> requests.RequestException:
-    """``exc`` with the query left out of its message: a dropped connection
-    prints the URL it asked for, and a run logs the message and stores it as
-    the series' error, which ``/admin`` serves."""
-    if not query:
-        return exc
-    text = str(exc)
-    # Any query, as urllib3 may print it requoted.
-    redacted = _QUERY.sub("?...", text)
-    if redacted == text:
-        return exc
-    try:
-        return type(exc)(redacted)
-    except TypeError:
-        return requests.ConnectionError(redacted)

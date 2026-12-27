@@ -143,51 +143,6 @@ def test_only_the_companies_whose_estimates_changed_are_refreshed(monkeypatch, c
     assert capsys.readouterr().out.strip() == "estimates refreshed for 1 of 2 companies"
 
 
-class _Restoring:
-    """A database whose estimates lock is free and whose load gains every
-    row of the backup."""
-
-    def __init__(self, url):
-        @contextlib.asynccontextmanager
-        async def run_lock():
-            yield True
-
-        async def load(tables):
-            return {name: len(rows) for name, rows in tables.items()}
-
-        self.estimates = SimpleNamespace(run_lock=run_lock, load=load)
-
-    async def initialize(self):
-        pass
-
-    async def aclose(self):
-        pass
-
-
-def test_a_restore_refreshes_every_company_the_backup_names(monkeypatch, capsys):
-    tables = {
-        "estimate_series": [{"company_id": 19}, {"company_id": 1}],
-        "estimate_snapshots": [{"company_id": 1}, {"company_id": 19}],
-        "estimate_actuals": [],
-        "estimate_payloads": [{"company_id": 1}],
-    }
-    calls = []
-
-    async def refresh(companies, database_url, *, stages, jobs):
-        calls.append((companies, stages))
-        return RefreshReport(failures=[RefreshFailure(19, "estimates", None, "boom")])
-
-    monkeypatch.setattr(estimates, "AsyncFilingsDatabase", _Restoring)
-    monkeypatch.setattr(estimates, "read_backup", lambda src: tables)
-    monkeypatch.setattr(estimates, "refresh_companies", refresh)
-    code = asyncio.run(estimates.restore(database_url="db", src=None))
-    assert calls == [([1, 19], ["estimates"])]
-    assert code == 1
-    out = capsys.readouterr().out.splitlines()
-    assert out[0].startswith("restored 2 of 2 estimate_series")
-    assert out[1] == "estimates refreshed for 1 of 2 companies"
-
-
 def test_nothing_changed_refreshes_nothing(monkeypatch):
     async def refresh(*args, **kwargs):
         raise AssertionError("no company changed")

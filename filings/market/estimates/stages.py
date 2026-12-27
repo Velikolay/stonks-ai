@@ -101,33 +101,14 @@ def _times(value: Optional[Decimal], factor: Fraction) -> Optional[Decimal]:
     return exact.quantize(_PLACES, rounding=ROUND_HALF_EVEN)
 
 
-def _group(r: dict[str, Any]) -> tuple:
-    return (r["ticker_id"], r["source"], r["metric"], r["period"], r["period_end"])
-
-
-def _seen_whole(snapshots: pl.DataFrame) -> dict[tuple, list[tuple[date, date]]]:
-    """Per listing and provider date, the days its provider rows cover."""
-    spans: dict[tuple, list[tuple[date, date]]] = defaultdict(list)
-    for r in snapshots.filter(pl.col("origin") == PROVIDER).iter_rows(named=True):
-        spans[_group(r)].append((r["as_of"], r["seen_through"]))
-    return spans
-
-
 def _placed(snapshots: pl.DataFrame, calendar: FiscalCalendar) -> list[dict[str, Any]]:
     """Every snapshot a period takes, one per listing, metric, period and
     day: the first origin, then the provider's date nearest the period's
-    end, then the first stored. A trend point on a day a provider row of
-    its provider date covers is left out, as the merge leaves it out: a
-    restore merges a backup's rows beside those a fresh ingest wrote."""
+    end, then the first stored."""
     reach = ahead(calendar)
-    seen = _seen_whole(snapshots)
     places: dict[tuple[str, date], Optional[tuple[int, int, date]]] = {}
     best: dict[tuple, tuple[tuple, dict[str, Any]]] = {}
     for r in snapshots.iter_rows(named=True):
-        if r["origin"] == TREND and any(
-            first <= r["as_of"] <= last for first, last in seen.get(_group(r), ())
-        ):
-            continue
         if r["period"] == LONG_TERM:
             fiscal_year = fiscal_quarter = end = None
             gap = 0
