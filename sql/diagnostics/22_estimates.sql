@@ -75,6 +75,22 @@ WHERE r.period <> 'long_term'
         AND c.provider_period_end = r.period_end
         AND c.as_of = r.as_of
   )
+  -- a trend point on a day a provider row of the same provider date
+  -- covers, which the refresh leaves out as the merge does (a restore
+  -- merges a backup beside what a fresh ingest wrote)
+  AND NOT (
+      r.origin = 'trend'
+      AND EXISTS (
+          SELECT 1 FROM raw.estimate_snapshots p
+          WHERE p.ticker_id = r.ticker_id
+            AND p.source = r.source
+            AND p.metric = r.metric
+            AND p.period = r.period
+            AND p.period_end = r.period_end
+            AND p.origin = 'provider'
+            AND r.as_of BETWEEN p.as_of AND p.seen_through
+      )
+  )
 GROUP BY t.company_id, t.ticker, r.source, r.metric, r.period, r.period_end
 ORDER BY t.company_id, t.ticker, r.metric, r.period, r.period_end;
 
