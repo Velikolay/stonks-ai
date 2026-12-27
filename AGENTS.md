@@ -1028,7 +1028,10 @@ note: its cash flow role, presentation and calculation alike, leaves the
 concept out, so no statement row holds it);
 and whose lines under that total all reappear in the later 10-Q or the
 10-K, by concept or label (Moody's 2026 divestitures, 200 under one
-caption in the second quarter and another in the third). The total is
+caption in the second quarter and another in the third), but a line the
+earlier 10-Q prints at zero, which held nothing to fold (Palantir's
+assets held for sale, 0 in its second fiscal 2021 10-Q, which its 10-K
+folded into other investing activities). The total is
 found by its concept or its label, since filers retag it: Apple's first
 fiscal 2014 10-Q tags its financing total
 `NetCashProvidedByUsedInFinancingActivities` and the third

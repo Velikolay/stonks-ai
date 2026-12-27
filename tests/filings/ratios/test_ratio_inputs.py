@@ -1714,6 +1714,18 @@ def test_a_divide_row_gives_the_count_a_per_share_figure_implies():
     assert (QUARTERLY, 2020, 3) not in found
 
 
+def test_a_divide_row_is_required_whatever_its_column_says():
+    """Without its divisor an alternative that divides has no figure: the
+    net income alone is no share count."""
+    config = (
+        _share_config()
+        .add("diluted_shares", 2, "input", "net_income", required=True)
+        .add("diluted_shares", 2, "divide", "eps_diluted")
+    )
+    lines = _lines(_line(NET_INCOME, 2020, 1, "6836000000"))
+    assert (QUARTERLY, 2020, 1) not in _resolve(config, lines)["diluted_shares"]
+
+
 def test_a_count_at_a_date_at_another_scale_takes_the_next_alternative():
     """AMD's second-quarter 2012 cover tags 707,555,106 million shares: a
     count ten times its period's weighted basic count or more does not

@@ -856,9 +856,6 @@ def _divided(
     where = f" ({divisor.source_url})" if divisor.source_url else ""
     quote = f"= ({terms}) / {under}{where}"
     printed = [f.printed_on for _, f in parts if f.printed_on is not None]
-    shown_days = [
-        f.value_printed_on for _, f in parts if f.value_printed_on is not None
-    ]
     ends = sorted({f.period_end for _, f in parts if f.period_end is not None})
     filings = {f.filing_id for _, f in parts}
     originals = {f.original_filing_id for _, f in parts}
@@ -875,7 +872,10 @@ def _divided(
         source_url=None,
         source_quote=quote,
         printed_on=max(printed) if printed else None,
-        shown_on=max(shown_days) if shown_days else None,
+        # The quotient stands on the divisor's share count, so a split
+        # after the divisor's print moves it, whenever the numerator was
+        # printed (:func:`on_todays_count`).
+        shown_on=divisor.value_printed_on,
         alternative=alternative,
         original_source="calculated" if original is not None else None,
         original_alternative=alternative if original is not None else None,
@@ -1169,7 +1169,12 @@ def resolve_input(
             key=lambda p: (p[0] != YEARLY, p[1], p[2]),
         )
         for period in periods:
-            if any(row.required and period not in found for row, found in read):
+            # A divide row is required whatever its column says: without it
+            # the alternative's other rows would stand as the quotient.
+            if any(
+                (row.required or row.source == DIVIDE) and period not in found
+                for row, found in read
+            ):
                 continue
             parts = [(row, found[period]) for row, found in read if period in found]
             if len({f.currency for _, f in parts if f.currency}) > 1:

@@ -256,6 +256,14 @@ def test_a_cash_flow_line_still_drops_without_proof_it_was_zero() -> None:
     assert dropped(CashFlowsFiled(both, frozenset(), BALANCED, renamed))
     kept = {**renamed, (Q3, FINANCING): frozenset({(DEBT, "Proceeds from debt"), old})}
     assert not dropped(CashFlowsFiled(both, frozenset(), BALANCED, kept))
+    # Unless the second 10-Q printed that line at zero: it held nothing the
+    # new line could have taken in (Palantir's assets held for sale in its
+    # second fiscal 2021 10-Q).
+    zero = {(Q2, old[0]): D(0)}
+    assert not dropped(CashFlowsFiled(both, frozenset(), BALANCED, renamed, zero))
+    assert dropped(
+        CashFlowsFiled(both, frozenset(), BALANCED, renamed, {(Q2, old[0]): D(200)})
+    )
     # A line with no total over it gives no such check.
     assert dropped(CashFlowsFiled(both, frozenset(), BALANCED), parent_concept=None)
     # A member, or another statement, says nothing about the quarter.

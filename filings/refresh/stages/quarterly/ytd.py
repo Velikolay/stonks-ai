@@ -530,10 +530,14 @@ class CashFlowsFiled:
     reprinted: frozenset[tuple[date, str]] = frozenset()
 
     def _carried_on(self, earlier: date, later: date, total: str) -> bool:
-        """Every line under ``total`` in ``earlier``'s 10-Q is under it in ``later``'s."""
+        """Every line under ``total`` in ``earlier``'s 10-Q is under it in
+        ``later``'s, but one ``earlier`` prints at zero: it held nothing a
+        later line could have taken in (Palantir's assets held for sale, 0
+        in its second fiscal 2021 10-Q and folded into other investing
+        activities by its 10-K)."""
         now = {name for line in self.sections.get((later, total), ()) for name in line}
         return all(
-            concept in now or label in now
+            concept in now or label in now or self.amounts.get((earlier, concept)) == 0
             for concept, label in self.sections.get((earlier, total), ())
         )
 
