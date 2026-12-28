@@ -147,7 +147,7 @@ def upgrade() -> None:
             "fiscal_quarter BETWEEN 0 AND 4", name="ck_ratio_inputs_fiscal_quarter"
         ),
         sa.CheckConstraint(
-            "source IN ('statement', 'kpi', 'calculated', 'price')",
+            "source IN ('statement', 'kpi', 'calculated', 'price', 'estimates')",
             name="ck_ratio_inputs_source",
         ),
         schema="derived",

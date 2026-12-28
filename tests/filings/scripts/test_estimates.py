@@ -126,8 +126,8 @@ def test_an_ingest_that_finds_another_going_stops_quietly(monkeypatch):
 def test_only_the_companies_whose_estimates_changed_are_refreshed(monkeypatch, capsys):
     calls = []
 
-    async def refresh(companies, database_url, *, stages, jobs):
-        calls.append((companies, database_url, stages, jobs))
+    async def refresh(companies, database_url, *, stages, jobs, follow):
+        calls.append((companies, database_url, stages, jobs, follow))
         return RefreshReport(failures=[RefreshFailure(19, "estimates", None, "boom")])
 
     monkeypatch.setattr(estimates, "refresh_companies", refresh)
@@ -138,7 +138,8 @@ def test_only_the_companies_whose_estimates_changed_are_refreshed(monkeypatch, c
         Outcome(Listing(7, 7, "NFLX", "Nasdaq"), "failed", message="down"),
     ]
     report = asyncio.run(estimates.refresh_changed(outcomes, "postgresql://db", jobs=3))
-    assert calls == [([1, 19], "postgresql://db", ["estimates"], 3)]
+    # Without a store to say which ratios moved, they follow every company.
+    assert calls == [([1, 19], "postgresql://db", ["estimates"], 3, True)]
     assert not report.ok
     assert capsys.readouterr().out.strip() == "estimates refreshed for 1 of 2 companies"
 
@@ -155,7 +156,14 @@ class _Restoring:
         async def load(tables):
             return {name: len(rows) for name, rows in tables.items()}
 
-        self.estimates = SimpleNamespace(run_lock=run_lock, load=load)
+        reads = iter(({1: "a", 19: "a"}, {1: "b", 19: "b"}))
+
+        async def ratio_reads(companies):
+            return next(reads)
+
+        self.estimates = SimpleNamespace(
+            run_lock=run_lock, load=load, ratio_reads=ratio_reads
+        )
 
     async def initialize(self):
         pass
@@ -173,7 +181,7 @@ def test_a_restore_refreshes_every_company_the_backup_names(monkeypatch, capsys)
     }
     calls = []
 
-    async def refresh(companies, database_url, *, stages, jobs):
+    async def refresh(companies, database_url, *, stages, jobs, follow=True):
         calls.append((companies, stages))
         return RefreshReport(failures=[RefreshFailure(19, "estimates", None, "boom")])
 
@@ -181,11 +189,44 @@ def test_a_restore_refreshes_every_company_the_backup_names(monkeypatch, capsys)
     monkeypatch.setattr(estimates, "read_backup", lambda src: tables)
     monkeypatch.setattr(estimates, "refresh_companies", refresh)
     code = asyncio.run(estimates.restore(database_url="db", src=None))
-    assert calls == [([1, 19], ["estimates"])]
+    # The ratios run where the forward bases moved, but where the
+    # estimates failed.
+    assert calls == [([1, 19], ["estimates"]), ([1], ["ratios"])]
     assert code == 1
     out = capsys.readouterr().out.splitlines()
     assert out[0].startswith("restored 2 of 2 estimate_series")
     assert out[1] == "estimates refreshed for 1 of 2 companies"
+    assert out[2] == (
+        "ratios refreshed for 1 of 1 companies whose forward bases they read moved"
+    )
+
+
+def test_the_ratios_run_only_where_the_forward_bases_they_read_moved(monkeypatch):
+    calls = []
+
+    async def refresh(companies, database_url, *, stages, jobs, follow=True):
+        calls.append((companies, stages, follow))
+        return RefreshReport()
+
+    class Store:
+        def __init__(self):
+            self.reads = iter(({1: "a", 19: "x"}, {1: "a", 19: "y"}))
+
+        async def ratio_reads(self, companies):
+            return next(self.reads)
+
+    monkeypatch.setattr(estimates, "refresh_companies", refresh)
+    outcomes = [
+        Outcome(TSM, "ok", inserted=3, changed=True),
+        Outcome(AAPL, "ok", extended=12, changed=True),
+    ]
+    report = asyncio.run(
+        estimates.refresh_changed(outcomes, "db", jobs=2, store=Store())
+    )
+    assert report.ok
+    # Apple's new consensus is in effect after its last close: no ratio
+    # input reads it. TSMC's backfilled one moves a closed period's.
+    assert calls == [([1, 19], ["estimates"], False), ([19], ["ratios"], True)]
 
 
 def test_nothing_changed_refreshes_nothing(monkeypatch):

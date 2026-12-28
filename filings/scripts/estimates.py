@@ -17,7 +17,9 @@ consensus did not change. The responses go into the blob store
 (``DOCUMENT_STORE``, default ``~/.edgar/_documents``). The refresh's
 ``estimates`` group then rebuilds the placed consensus of every company
 whose estimates changed, and after a restore of every company the backup
-names, so ``derived.consensus_estimates`` and the API read what is stored.
+names, so ``derived.consensus_estimates`` and the API read what is stored,
+and the ``ratios`` group of each of them whose forward bases moved on a
+closed period's close (:func:`refresh_estimates`).
 
 ``--backfill`` then reads what earlier days left (docs/estimates.md,
 section 10): the provider's quarterly record, and the Internet Archive's
@@ -49,7 +51,7 @@ import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, List, Optional, Sequence
+from typing import Any, Dict, List, Optional, Protocol, Sequence
 
 from dotenv import load_dotenv
 
@@ -71,10 +73,19 @@ from filings.market.estimates.ingest import (
 from filings.market.estimates.stages import ESTIMATES
 from filings.market.estimates.symbols import FormerSymbol, former_symbols
 from filings.market.prices.ingest import resolve_listings
+from filings.ratios.stages import RATIOS
 from filings.refresh.pipeline import RefreshReport, refresh_companies
 from filings.scripts import estimate_pages
 
 logger = logging.getLogger(__name__)
+
+
+class RatioReads(Protocol):
+    """What :func:`refresh_estimates` needs of the store
+    (:meth:`filings.db.estimates.EstimateOperationsAsync.ratio_reads`)."""
+
+    async def ratio_reads(self, company_ids: Sequence[int]) -> Dict[int, str]: ...
+
 
 #: The first line of a backup.
 FORMAT = "stonks-ai estimates backup"
@@ -169,7 +180,9 @@ async def ingest(
                 database.estimates, source, listings, blobs, jobs=jobs
             )
             print(summary(outcomes), flush=True)
-            report = await refresh_changed(outcomes, database_url, jobs)
+            report = await refresh_changed(
+                outcomes, database_url, jobs, database.estimates
+            )
             bad = (
                 bool(problems) or any(o.status != OK for o in outcomes) or not report.ok
             )
@@ -194,6 +207,7 @@ async def ingest(
                 [b.listing.company_id for b in backfills if b.changed],
                 database_url,
                 jobs,
+                database.estimates,
             )
             bad = bad or any(b.status != OK for b in backfills) or not report.ok
         return 1 if bad else 0
@@ -287,7 +301,10 @@ async def reread(
             outcomes.append(outcome)
         print(backfill_summary(outcomes), flush=True)
         report = await refresh_estimates(
-            [o.listing.company_id for o in outcomes if o.changed], database_url, jobs
+            [o.listing.company_id for o in outcomes if o.changed],
+            database_url,
+            jobs,
+            database.estimates,
         )
         bad = bool(problems) or any(o.status != OK for o in outcomes) or not report.ok
         return 1 if bad else 0
@@ -296,30 +313,72 @@ async def reread(
 
 
 async def refresh_changed(
-    outcomes: Sequence[Outcome], database_url: str, jobs: int = JOBS
+    outcomes: Sequence[Outcome],
+    database_url: str,
+    jobs: int = JOBS,
+    store: Optional[RatioReads] = None,
 ) -> RefreshReport:
     """Rebuild the placed consensus of the companies whose estimates
-    changed."""
+    changed, then the ratios of those whose ratios read something that
+    moved (:func:`refresh_estimates`)."""
     return await refresh_estimates(
-        [o.listing.company_id for o in outcomes if o.changed], database_url, jobs
+        [o.listing.company_id for o in outcomes if o.changed],
+        database_url,
+        jobs,
+        store,
     )
 
 
 async def refresh_estimates(
-    company_ids: Sequence[int], database_url: str, jobs: int = JOBS
+    company_ids: Sequence[int],
+    database_url: str,
+    jobs: int = JOBS,
+    store: Optional[RatioReads] = None,
 ) -> RefreshReport:
-    """Run the ``estimates`` refresh group for these companies, each once."""
+    """Run the ``estimates`` refresh group for these companies, each once,
+    then the ratios of those whose forward bases moved.
+
+    The ratios follow the estimates (``Pipeline.follows``), but the ratio
+    inputs read a forward base only on a closed period's close day
+    (docs/ratios.md, section 8), so a day's new consensus moves none of
+    them. The estimates group runs alone, and the ratios run for a
+    company whose :meth:`RatioReads.ratio_reads` hash it moved. Without a
+    ``store`` the ratios follow every company refreshed.
+    """
     companies = sorted(set(company_ids))
     if not companies:
         return RefreshReport()
+    before = await store.ratio_reads(companies) if store is not None else {}
     report = await refresh_companies(
-        companies, database_url, stages=[ESTIMATES.name], jobs=jobs
+        companies,
+        database_url,
+        stages=[ESTIMATES.name],
+        jobs=jobs,
+        follow=store is None,
     )
+    failed = {f.company_id for f in report.failures}
     for failure in report.failures:
         logger.error("%s", failure)
     print(
-        f"{ESTIMATES.name} refreshed for {len(companies) - len(report.failures)} "
+        f"{ESTIMATES.name} refreshed for {len(companies) - len(failed)} "
         f"of {len(companies)} companies",
+        flush=True,
+    )
+    if store is None:
+        return report
+    after = await store.ratio_reads(companies)
+    moved = [c for c in companies if c not in failed and before.get(c) != after.get(c)]
+    if moved:
+        ratios = await refresh_companies(
+            moved, database_url, stages=[RATIOS.name], jobs=jobs
+        )
+        for failure in ratios.failures:
+            logger.error("%s", failure)
+        report.extend(ratios)
+    print(
+        f"{RATIOS.name} refreshed for "
+        f"{len(moved) - len({f.company_id for f in report.failures} & set(moved))} "
+        f"of {len(moved)} companies whose forward bases they read moved",
         flush=True,
     )
     return report
@@ -413,6 +472,7 @@ async def restore(*, database_url: str, src: Path) -> int:
             report = await refresh_estimates(
                 [row["company_id"] for rows in tables.values() for row in rows],
                 database_url,
+                store=database.estimates,
             )
             return 0 if report.ok else 1
     finally:

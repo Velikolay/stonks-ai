@@ -240,6 +240,24 @@ whose last bar is a fiscal year end only for a December filer. A daily P/E
 on the fiscal year end differs from the period ratio of that year, since on
 that day the year's fourth quarter was not yet published (`as_known`).
 
+## The forward inputs
+
+`forward_eps`, `forward_revenue` and the seven beside them (source
+`estimates`) are the analysts' consensus in effect on a period's close
+day, from `derived.forward_bases` (docs/estimates.md, section 12). `21`
+leaves them out of its gap and release-date sections: a period without
+them is a stretch the Internet Archive kept no copy of Yahoo's page for
+(2017 for every company), which `22`'s trading days with a forward base
+measure by year. A forward P/E that looks wrong is a consensus that looks
+wrong: compare the period's quote (the years, the share of the first one
+ahead, the day it was known) with `GET /estimates/?ticker=<T>&as_of=<day>`,
+and the provider's year with the sum of its own quarters on
+`/estimates/surprises` (Broadcom's fiscal 2026, 19.75 against quarters of
+11.19 on 2026-12-28, is the provider's and stays). A consensus is mostly
+on the analysts' adjusted basis, so a forward P/E far below the trailing
+one is often the basis, not a defect: `22` gives the basis of each
+company's actuals.
+
 ## 18's ratio rows
 
 `18` lists a `ratio-input-sources.csv` row whose concept or KPI the company

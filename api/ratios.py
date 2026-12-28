@@ -522,25 +522,30 @@ async def get_daily_ratios(
     )
     database = _database().ratios
     bases = await database.bases(listing.ticker_id, basis)
+    # The consensus moves the forward ratios without a new bar or base.
+    forward = await database.forward_bases(listing.ticker_id)
     currency = next(
         (b["currency"] for b in reversed(bases) if b.get("currency")),
         listing.currency,
     )
-    # A close in another currency than the bases' is converted by the rates
-    # of its day, which can move without a new bar.
+    # A close in another currency than the bases', or an estimate in
+    # another than the listing's, is converted by the rates of its day,
+    # which can move without a new bar.
+    currencies = (
+        {b.get("currency") for b in bases}
+        | {f.get(c) for f in forward for c in ("eps_currency", "revenue_currency")}
+        | {listing.currency}
+    )
     rates = (
-        await database.rates_version(
-            [c for c in {b.get("currency") for b in bases} | {listing.currency} if c],
-            first,
-            last,
-        )
-        if currency != listing.currency
+        await database.rates_version([c for c in currencies if c], first, last)
+        if any(c and c != listing.currency for c in currencies)
         else ""
     )
     etag = _etag(
         listing.version,
         listing.ordinary_per_unit,
         _digest(bases),
+        _digest(forward),
         rates,
         requested,
         ",".join(r.key for r in asked),

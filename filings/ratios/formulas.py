@@ -134,7 +134,26 @@ class Combination:
     parts: tuple[tuple[str, int], ...]
 
 
-Expression = Union[Quotient, Amount, Growth, AfterTax, Combination]
+@dataclass(frozen=True)
+class Change:
+    """``now / then - 1``, in percent, of two sums read in one period (the
+    consensus of the next fiscal year against the last one reported). The
+    earlier figure must be positive."""
+
+    now: Sum
+    then: Sum
+
+
+@dataclass(frozen=True)
+class Over:
+    """Another ratio of the same period over a sum of inputs, which must
+    be positive (PEG: the forward P/E over the expected EPS growth)."""
+
+    ratio: str
+    by: Sum
+
+
+Expression = Union[Quotient, Amount, Growth, AfterTax, Combination, Change, Over]
 
 
 @dataclass(frozen=True)
@@ -196,6 +215,12 @@ def references(
             )
             for r in _sum_refs(part, period)
         ]
+    elif isinstance(expression, Change):
+        found = _sum_refs(expression.now, period) + _sum_refs(expression.then, period)
+    elif isinstance(expression, Over):
+        found = references(
+            expressions[expression.ratio], period, expressions
+        ) + _sum_refs(expression.by, period)
     else:
         found = [
             r
@@ -339,6 +364,20 @@ def evaluate(
             return None
         after_tax = numerator * (1 - rate)
         return Result(after_tax / denominator * PERCENT, after_tax, denominator)
+    if isinstance(expression, Change):
+        now = _evaluate_sum(expression.now, period, lookup, basis)
+        then = _evaluate_sum(expression.then, period, lookup, basis)
+        if now is None or then is None or then <= 0:
+            return None
+        return Result((now / then - 1) * PERCENT, now, then)
+    if isinstance(expression, Over):
+        part = evaluate(
+            expressions[expression.ratio], period, lookup, basis, expressions
+        )
+        by = _evaluate_sum(expression.by, period, lookup, basis)
+        if part is None or by is None or by <= 0:
+            return None
+        return Result(part.value / by, part.value, by)
     total = ZERO
     for key, weight in expression.parts:
         part = evaluate(expressions[key], period, lookup, basis, expressions)

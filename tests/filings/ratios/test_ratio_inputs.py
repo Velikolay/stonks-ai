@@ -1632,8 +1632,8 @@ def test_the_stage_gives_the_same_rows_whatever_order_its_inputs_come_in():
         assert _stage(seed).equals(plain)
 
 
-def test_the_ratios_record_follows_the_statements_the_kpis_the_splits_and_prices():
-    assert RATIOS.follows == ("financials", "kpi", "splits", "prices")
+def test_the_ratios_record_follows_every_pipeline_it_reads():
+    assert RATIOS.follows == ("financials", "kpi", "splits", "prices", "estimates")
     assert [s.name for s in RATIOS.stages] == [
         "ratio_inputs",
         "period_ratios",

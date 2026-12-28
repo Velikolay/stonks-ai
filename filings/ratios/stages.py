@@ -2,10 +2,12 @@
 they read (docs/ratios.md, section 8): the inputs, then the ratios
 computed from them, then what the daily market ratios divide by.
 
-It follows the statements, the KPIs, the splits and the prices: a refresh
-that selects a stage of any of them runs this group after them
-(``Pipeline.follows``), so its tables never lag what they are computed
-from. Per-share figures and share counts are put on today's share count
+It follows the statements, the KPIs, the splits, the prices and the
+estimates: a refresh that selects a stage of any of them runs this group
+after them (``Pipeline.follows``), so its tables never lag what they are
+computed from. The forward inputs are the analysts' consensus at each
+period's close, from the forward bases the estimates publish
+(:mod:`filings.ratios.forward`). Per-share figures and share counts are put on today's share count
 by the splits the splits pipeline publishes (``stock_splits``), with the
 splits the price provider alone lists before the company's first fiscal
 period, and so are the market inputs' closes and dividends, read from the
@@ -28,6 +30,7 @@ from filings.core.schemas import (
 )
 from filings.market.prices.periods import YEAR, fiscal_periods, releases
 
+from .forward import forward_figures
 from .inputs import (
     Split,
     frame,
@@ -132,6 +135,18 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
             units_of(series, listing),
         )
     )
+    resolved.update(
+        forward_figures(
+            own_rows(prices, listing),
+            own_rows(data.table("forward_bases"), listing),
+            listing_splits,
+            symbol,
+            currency or LISTED_DEFAULT,
+            reporting_currencies(resolved),
+            Rates(data.table("usd_exchange_rates")),
+            units_of(series, listing),
+        )
+    )
     released = {
         key: day
         for key, (day, _) in releases(
@@ -202,6 +217,7 @@ RATIOS = Pipeline(
                 "price_actions",
                 "period_prices",
                 "usd_exchange_rates",
+                "forward_bases",
             ),
             run_ratio_inputs,
         ),
@@ -223,5 +239,5 @@ RATIOS = Pipeline(
         ),
     ),
     config=(RATIO_INPUT_SOURCES,),
-    follows=("financials", "kpi", "splits", "prices"),
+    follows=("financials", "kpi", "splits", "prices", "estimates"),
 )

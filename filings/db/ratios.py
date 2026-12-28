@@ -12,17 +12,23 @@ divided by the shares one traded unit stands for (``ordinary_per_unit``)
 and, where the bases are in another currency than the listing's (TSMC's
 ADS beside its statements in TWD), converted by the USD rates of its own
 day, the latest within ``LOOKBACK_DAYS`` (:func:`_price`): a day the rates
-do not reach has no value. Only the ratios asked for are selected, each from the SQL
-expression the catalog holds beside its formula (``Ratio.daily``), over the
-close ``p`` and the base's columns; the caller passes them in, since the
-storage layer does not read the catalog. Nothing is stored per day.
+do not reach has no value. The forward ratios take the forward base in
+effect that day the same way, the latest ``forward_bases`` row on or
+before it (:func:`_forward`): the close on the estimates' share count by
+its own ``split_factor``, over the consensus, its twelve months blended
+by the share of the next fiscal year still ahead on the bar's day (docs/
+estimates.md, section 12). Only the ratios asked for are selected, each
+from the SQL expression the catalog holds beside its formula
+(``Ratio.daily``), over the close ``p``, the base's columns and the
+forward ones; the caller passes them in, since the storage layer does not
+read the catalog. Nothing is stored per day.
 """
 
 from __future__ import annotations
 
 import re
 from datetime import date
-from typing import Any, Optional, Sequence
+from typing import Any, Callable, Optional, Sequence
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -33,6 +39,7 @@ from ..pg_schemas import qualified
 PERIOD_RATIOS = qualified("period_ratios")
 RATIO_INPUTS = qualified("ratio_inputs")
 VALUATION_BASES = qualified("valuation_bases")
+FORWARD_BASES = qualified("forward_bases")
 BARS = qualified("price_bars")
 SERIES = qualified("price_series")
 RATES = qualified("usd_exchange_rates")
@@ -55,11 +62,47 @@ BASE_COLUMNS = (
     "cash_and_investments",
     "noncontrolling_interest",
 )
+#: The forward columns a daily expression may name, from the forward base
+#: in effect that day (``derived.forward_bases``, :func:`_forward`): ``pf``
+#: the close on the estimates' share count; the consensus EPS of ``fy1``,
+#: ``fy2``, the year before and the next twelve months, in the listing's
+#: currency per traded unit; the same of revenue, in the bases' currency;
+#: and the expected EPS growth, a fraction.
+FORWARD_COLUMNS = (
+    "pf",
+    "eps_fy1",
+    "eps_fy2",
+    "eps_year_ago",
+    "eps_ntm",
+    "revenue_fy1",
+    "revenue_fy2",
+    "revenue_year_ago",
+    "revenue_ntm",
+    "eps_growth",
+)
+#: The forward base's columns the query reads, as arrays by day.
+_FORWARD_FIELDS = (
+    "split_factor",
+    "fy1_start",
+    "fy1_end",
+    "eps_currency",
+    "eps_fy1",
+    "eps_fy2",
+    "eps_year_ago",
+    "eps_growth_far",
+    "eps_growth_long_term",
+    "revenue_currency",
+    "revenue_fy1",
+    "revenue_fy2",
+    "revenue_year_ago",
+)
 #: What a roll-up may be by (``date_trunc``'s units).
 UNITS = ("day", "week", "month", "quarter", "year")
 #: The names a daily expression may hold: the close, a base's columns,
 #: SQL's own words and numbers.
-_ALLOWED = frozenset({"p", *BASE_COLUMNS, "case", "when", "then", "end", "else"})
+_ALLOWED = frozenset(
+    {"p", *BASE_COLUMNS, *FORWARD_COLUMNS, "case", "when", "then", "end", "else", "and"}
+)
 
 
 def _checked(expressions: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -98,6 +141,58 @@ def _price(close: str, factor: str, currency: str, day: str) -> str:
     )
 
 
+def _forward(col: Callable[[str], str], close: str, day: str, target: str) -> str:
+    """SQL for the forward columns (:data:`FORWARD_COLUMNS`) of a bar, where
+    ``col`` names a column of the forward base in effect, ``close`` and
+    ``day`` the bar's, and ``target`` the bases' currency.
+
+    An estimate that names no currency is in the listing's (``s``). EPS is
+    put in the listing's currency, so a forward P/E divides two figures per
+    traded unit; revenue in the bases', which market capitalisation is in;
+    each at the rates of the bar's day. The next twelve months blend
+    ``fy1`` and ``fy2`` by the share of ``fy1`` still ahead that day, as
+    :func:`filings.market.estimates.forward.ahead_share` does."""
+    eps_in = f"coalesce({col('eps_currency')}, s.currency)"
+    revenue_in = f"coalesce({col('revenue_currency')}, s.currency)"
+    revenue_to = f"coalesce({target}, {revenue_in})"
+    eps = (
+        f"(CASE WHEN {eps_in} = s.currency THEN 1.0 ELSE "
+        f"{_rate('s.currency', day)} / {_rate(eps_in, day)} END)"
+    )
+    revenue = (
+        f"(CASE WHEN {revenue_in} = {revenue_to} THEN 1.0 ELSE "
+        f"{_rate(revenue_to, day)} / {_rate(revenue_in, day)} END)"
+    )
+    length = f"coalesce(nullif({col('fy1_end')} - {col('fy1_start')}, 0), 365)"
+    share = f"greatest(0.0, least(1.0, ({col('fy1_end')} - {day})::float8 / {length}))"
+
+    def figure(name: str) -> str:
+        return f"{col(name)}::float8"
+
+    def ntm(first: str, second: str) -> str:
+        return (
+            f"(CASE WHEN {share} >= 1 THEN {figure(first)} WHEN {share} <= 0 "
+            f"THEN {figure(second)} ELSE {figure(first)} * {share} "
+            f"+ {figure(second)} * (1 - {share}) END)"
+        )
+
+    return ", ".join(
+        (
+            f"{close} * {figure('split_factor')} AS pf",
+            f"{figure('eps_fy1')} * {eps} AS eps_fy1",
+            f"{figure('eps_fy2')} * {eps} AS eps_fy2",
+            f"{figure('eps_year_ago')} * {eps} AS eps_year_ago",
+            f"{ntm('eps_fy1', 'eps_fy2')} * {eps} AS eps_ntm",
+            f"{figure('revenue_fy1')} * {revenue} AS revenue_fy1",
+            f"{figure('revenue_fy2')} * {revenue} AS revenue_fy2",
+            f"{figure('revenue_year_ago')} * {revenue} AS revenue_year_ago",
+            f"{ntm('revenue_fy1', 'revenue_fy2')} * {revenue} AS revenue_ntm",
+            f"coalesce({figure('eps_growth_far')}, "
+            f"{figure('eps_growth_long_term')}) AS eps_growth",
+        )
+    )
+
+
 def _listing(ticker: str) -> str:
     """SQL for ``s``: the listing's currency and shares per unit."""
     return (
@@ -107,25 +202,37 @@ def _listing(ticker: str) -> str:
 
 
 def _on_a_day(ticker: str, day: str, basis: str) -> str:
-    """SQL for the close ``p`` of each bar and the base in effect that day,
-    as a FROM item named ``x``: ``v`` the bases as arrays, ``d`` each bar
-    with the index of its base (0 before the first, where ``p`` is null)."""
+    """SQL for the close ``p`` of each bar, the base in effect that day and
+    the forward base in effect that day, as a FROM item named ``x``: ``v``
+    the bases and ``f`` the forward bases as arrays, ``d`` each bar with
+    the index of its base and of its forward base (0 before the first,
+    where their columns are null)."""
     bases = ", ".join(
         f"array_agg({c} ORDER BY effective_date) AS {c}"
         for c in ("split_factor", "currency", *BASE_COLUMNS)
     )
+    forward = ", ".join(
+        f"array_agg({c} ORDER BY effective_date) AS {c}" for c in _FORWARD_FIELDS
+    )
     columns = ", ".join(f"v.{c}[d.i]::float8 AS {c}" for c in BASE_COLUMNS)
     price = _price("d.close", "v.split_factor[d.i]", "v.currency[d.i]", "d.trade_date")
+    ahead = _forward(
+        lambda c: f"f.{c}[d.j]", "d.close", "d.trade_date", "v.currency[d.i]"
+    )
     return (
         "(WITH v AS MATERIALIZED (SELECT array_agg(effective_date ORDER BY "
         f"effective_date) AS bounds, {bases} FROM {VALUATION_BASES} "
         f"WHERE ticker_id = {ticker} AND basis = {basis}), "
+        "f AS MATERIALIZED (SELECT array_agg(effective_date ORDER BY "
+        f"effective_date) AS bounds, {forward} FROM {FORWARD_BASES} "
+        f"WHERE ticker_id = {ticker}), "
         f"s AS MATERIALIZED {_listing(ticker)}, "
         "d AS MATERIALIZED (SELECT b.trade_date, b.close::float8 AS close, "
-        "width_bucket(b.trade_date, v.bounds) AS i "
-        f"FROM {BARS} b, v WHERE b.ticker_id = {ticker} AND {day}) "
+        "width_bucket(b.trade_date, v.bounds) AS i, "
+        "width_bucket(b.trade_date, f.bounds) AS j "
+        f"FROM {BARS} b, v, f WHERE b.ticker_id = {ticker} AND {day}) "
         f"SELECT d.trade_date, {price} AS p, "
-        f"{columns} FROM d, v, s) x"
+        f"{columns}, {ahead} FROM d, v, f, s) x"
     )
 
 
@@ -200,6 +307,18 @@ class RatiosOperationsAsync:
             return str(
                 await conn.scalar(sql, {"codes": codes, "start": start, "end": end})
             )
+
+    async def forward_bases(self, ticker_id: int) -> list[dict[str, Any]]:
+        """The listing's forward bases by day: what its ETag digests, since
+        a consensus moves the forward ratios without a new bar."""
+        sql = text(
+            f"SELECT effective_date, as_of, {', '.join(_FORWARD_FIELDS)} "
+            f"FROM {FORWARD_BASES} WHERE ticker_id = :ticker_id "
+            "ORDER BY effective_date"
+        )
+        async with self.engine.connect() as conn:
+            result = await conn.execute(sql, {"ticker_id": ticker_id})
+            return [dict(r._mapping) for r in result]
 
     async def bases(self, ticker_id: int, basis: str) -> list[dict[str, Any]]:
         """The listing's valuation bases on ``basis``, by day: the steps a
@@ -321,6 +440,9 @@ class RatiosOperationsAsync:
             return {}
         values = "".join(f", {sql} AS {key}" for key, sql in pairs)
         columns = ", ".join(f"v.{c}::float8 AS {c}" for c in BASE_COLUMNS)
+        ahead = _forward(
+            lambda c: f"fb.{c}", "last.close::float8", "last.trade_date", "v.currency"
+        )
         sql = (
             "SELECT ticker_id, trade_date, fiscal_year, fiscal_quarter, "
             f"currency, approximate{values} FROM (SELECT l.ticker_id, "
@@ -328,7 +450,7 @@ class RatiosOperationsAsync:
             f"{_price('last.close::float8', 'v.split_factor', 'v.currency', 'last.trade_date')} "
             "AS p, coalesce(v.currency, s.currency) AS currency, "
             f"v.fiscal_year, v.fiscal_quarter, coalesce(v.approximate, false) "
-            f"AS approximate, {columns} "
+            f"AS approximate, {columns}, {ahead} "
             "FROM unnest(CAST(:ids AS int[])) AS l(ticker_id) "
             "CROSS JOIN LATERAL (SELECT trade_date, close "
             f"FROM {BARS} b WHERE b.ticker_id = l.ticker_id "
@@ -337,7 +459,11 @@ class RatiosOperationsAsync:
             f"LEFT JOIN LATERAL (SELECT * FROM {VALUATION_BASES} vb "
             "WHERE vb.ticker_id = l.ticker_id AND vb.basis = :basis "
             "AND vb.effective_date <= last.trade_date "
-            "ORDER BY vb.effective_date DESC LIMIT 1) v ON true) x"
+            "ORDER BY vb.effective_date DESC LIMIT 1) v ON true "
+            f"LEFT JOIN LATERAL (SELECT * FROM {FORWARD_BASES} f "
+            "WHERE f.ticker_id = l.ticker_id "
+            "AND f.effective_date <= last.trade_date "
+            "ORDER BY f.effective_date DESC LIMIT 1) fb ON true) x"
         )
         async with self.engine.connect() as conn:
             result = await conn.execute(text(sql), {"ids": ids, "basis": basis})

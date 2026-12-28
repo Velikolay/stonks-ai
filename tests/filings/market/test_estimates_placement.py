@@ -704,8 +704,13 @@ def test_the_pipeline_reads_raw_tables_and_publishes_its_tables():
     assert [s.name for s in ESTIMATES.stages] == [
         "consensus_estimates",
         "estimate_surprises",
+        "forward_bases",
     ]
-    assert ESTIMATES.publishes == ("consensus_estimates", "estimate_surprises")
+    assert ESTIMATES.publishes == (
+        "consensus_estimates",
+        "estimate_surprises",
+        "forward_bases",
+    )
     assert ESTIMATES.config == (MANUAL_ESTIMATES,)
     assert ESTIMATES.follows == ("kpi",)
 

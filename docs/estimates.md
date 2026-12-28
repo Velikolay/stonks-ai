@@ -1,6 +1,6 @@
 # Analyst consensus estimates: design and implementation plan
 
-Status (2026-12-27): phases 1 to 4 are built. Phase 1 is the raw store, Yahoo's consensus behind an `EstimatesProvider` interface, the payloads in the blob store, `make estimates-ingest`, `make estimates-backup` and `estimates-restore`, and the schedule lines: from its first run every priced listing's consensus is kept day by day, which is the part nothing can make up later. Phase 2 is the `estimates` refresh group, which places each snapshot on the company's fiscal quarter or year on today's share count, the `/estimates` endpoints and diagnostic `22`. Phase 3 is the history: Yahoo's quarterly record of each quarter's final consensus and actual, the Internet Archive's copies of Yahoo's page from 2003 (`BACKFILL=1`), and each quarter's surprise against the company's own EPS. Phase 4 is the agent tier: `manual-estimates.csv` per company, the page reader behind `make estimates-pages` and `make estimates-due`, and the skill `source-consensus-estimates` that reads the third fiscal year and a five-year growth rate from public pages (section 11). Phases 5 to 7 are the design below: the forward ratios, the docs and the UI. Section 14 lists the build order, and section 15 the owner's decisions.
+Status (2026-12-28): phases 1 to 5 are built. Phase 1 is the raw store, Yahoo's consensus behind an `EstimatesProvider` interface, the payloads in the blob store, `make estimates-ingest`, `make estimates-backup` and `estimates-restore`, and the schedule lines: from its first run every priced listing's consensus is kept day by day, which is the part nothing can make up later. Phase 2 is the `estimates` refresh group, which places each snapshot on the company's fiscal quarter or year on today's share count, the `/estimates` endpoints and diagnostic `22`. Phase 3 is the history: Yahoo's quarterly record of each quarter's final consensus and actual, the Internet Archive's copies of Yahoo's page from 2003 (`BACKFILL=1`), and each quarter's surprise against the company's own EPS. Phase 4 is the agent tier: `manual-estimates.csv` per company, the page reader behind `make estimates-pages` and `make estimates-due`, and the skill `source-consensus-estimates` that reads the third fiscal year and a five-year growth rate from public pages (section 11). Phase 5 is the forward ratios: `forward_bases`, what each listing's forward P/E, PEG, forward P/S and expected growth divide by on each day, the eleven ratios in the ratios catalog, daily and at each fiscal period's close (section 12). Phases 6 and 7 are the design below: the docs and the UI. Section 14 lists the build order, and section 15 the owner's decisions.
 
 ## 1. Context
 
@@ -183,8 +183,12 @@ derived.estimate_surprises   PK (ticker_id, source, metric, fiscal_year, fiscal_
     estimate, actual, surprise, surprise_pct (the provider's, on today's count), currency, split_factor,
     eps_diluted, non_gaap_eps_diluted (the company's, as first printed, on today's count),
     basis ('gaap', 'adjusted', 'unknown': which of the two the actual follows; null: not compared), as_of
-derived.forward_bases        per listing and effective_date: eps_fy1, eps_fy2, eps_ntm, revenue_fy1,   phase 5
-    revenue_fy2, revenue_ntm, eps_growth_long_term, as_of, origin, approximate
+derived.forward_bases        PK (ticker_id, effective_date)   phase 5
+    company_id, fiscal_year (fy1), fy1_start, fy1_end, split_factor (what a close of the row's days
+    is multiplied by to stand on today's count, by the price provider's splits),
+    eps_currency, eps_fy1, eps_fy2, eps_year_ago, far_year, eps_far, eps_growth_far (the far
+    year's yearly rate from fy1), eps_growth_long_term, revenue_currency, revenue_fy1,
+    revenue_fy2, revenue_year_ago, as_of (the latest snapshot read), origin (fy1's), approximate
 ```
 
 The series row refers to `core.tickers` **on delete restrict**, and the other raw tables to the series. The price tables cascade, because the provider gives the bars again. A day's consensus it does not give again, so deleting a ticker with estimates is refused (the admin API answers 409) until they are backed up and deleted on purpose.
@@ -439,22 +443,50 @@ list the skill.
 
 ## 12. Forward ratios (phase 5)
 
-Read from `forward_bases`, which the estimates pipeline publishes, with one more lookup by date in the daily query of ratios.md phase 5:
+Built 2026-12-28. The estimates group's third stage, `forward_bases` ([forward.py](../filings/market/estimates/forward.py), `run_forward_bases` in [stages.py](../filings/market/estimates/stages.py)), writes per priced listing, from each day its figures change, what the forward ratios divide by. The ratios pipeline reads it, published like the other two tables, and follows the estimates.
 
-| Ratio | Formula |
-| --- | --- |
-| Forward P/E, and on `fy1` and `fy2` | `P / eps_ntm`; none at or below zero |
-| PEG | Forward P/E over the expected long-term EPS growth in percent: the yearly rate from `fy1` to the furthest year held (at least `fy3`), else the stored long-term rate, else none |
-| Forward P/S, forward EV/Sales | Market cap or EV over `revenue_ntm` |
-| Expected growth | Revenue and EPS: `fy1` over the last reported year, `fy2` over `fy1`, and the three- to five-year yearly rate |
+**The rules of a base.**
 
-- `fy1` is the first fiscal year not yet reported on the day, and `fy2` the next.
-- `eps_ntm` blends them by the share of `fy1` still ahead.
-- A base takes effect on the first bar after its `as_of`, as a release does.
-- Growth is taken against the provider's own actuals, never across bases.
-- A forward P/E divides the price by an EPS in the price's currency where the provider gives one (TSM's EPS is in USD per ADR, so it needs no rate and no ADR ratio). Otherwise it waits for the daily rates of ratios phase 6.
+- **The years ahead.** `fy1` is the first fiscal year whose results were not out on the day: out from the day the provider's actual says, else the day the year's 10-K or 20-F was filed, else, for a year neither dates, 100 days after its end, the release rule's window. `fy2` is the next year, and the far year the furthest of `fy1` + 4, + 3 and + 2 the consensus holds at a positive mean, in `fy1`'s currency (an agent's reading, section 11).
+- **As known.** Each year's figure is its latest placed snapshot from the day or before, seen within 120 days of it (`STALE_DAYS` in [models/estimates.py](../filings/models/estimates.py), the rule `/estimates/?as_of=` reads by), of a period not yet reported that day. A year with no such snapshot has no figure: the archive's gaps stay gaps.
+- **Effect.** A base known on a day takes effect the next, as a release does. Its row's `effective_date` is that day, and a bar takes the latest row on or before its own day. A row is written only where the figures change: a snapshot's first day and the day after its stale days, the day after a year's results, a split's ex-date. A run of days with nothing ends with one empty row.
+- **Twelve months ahead.** Not stored: the daily query and the period inputs blend `fy1` and `fy2` by the share of `fy1` still ahead on the bar's own day, `(fy1_end - day) / (fy1_end - fy1_start)`, held between 0 and 1 (365 days where the calendar gives no start), which moves every day. Where all the weight is on one year the other need not be held.
+- **Growth.** The far year's yearly rate from `fy1`, `(far / fy1)^(1 / years) - 1`, where `fy1` is positive, else the long-term rate the provider's archived pages or an agent's page gave. The year before `fy1` is the provider's own figure beside it (`year_ago`, on the analysts' basis), from the latest snapshot that gives one, since Yahoo's trend points give a mean alone.
+- **Share count.** The estimates are placed on today's share count by the price provider's split list (decision E). `split_factor` puts a close of the row's days on it by the same list, so a forward P/E divides two figures on one count, and a split's ex-date starts a row.
+- **Currency.** Each metric keeps its own: TSMC's EPS per ADS in dollars, its revenue in New Taiwan dollars. An estimate that names none is in the listing's (Yahoo's pages before about 2010), and the base is `approximate`. A year in another currency than `fy1`'s is not read beside it.
 
-`RATIOS.follows` gains `estimates`.
+**The ratios** (eleven in [catalog.py](../filings/ratios/catalog.py), family `market` for the multiples and `growth` for the expected rates, all daily and at each quarter's, trailing year's and year's close):
+
+| Ratio | Daily | At a period's close |
+| --- | --- | --- |
+| Forward P/E (`forward_pe`) | the close on the provider's count over the twelve months' EPS; none at or below zero | `price / forward_eps` |
+| On `fy1`, `fy2` (`forward_pe_fy1`, `forward_pe_fy2`) | over that year's EPS | `price / forward_eps_fy1`, `_fy2` |
+| PEG (`peg`) | the forward P/E over the growth in percent, where both are positive | `forward_pe / forward_eps_growth` |
+| Forward P/S, forward EV/Sales | market cap or EV over the twelve months' revenue | `market_cap / forward_revenue`, `EV / forward_revenue` |
+| Expected EPS and revenue growth (`expected_eps_growth`, `expected_revenue_growth`) | `fy1` over the year before, in percent, where that is positive | the same, `forward_eps_fy1 / eps_year_ago` |
+| Next year's (`expected_eps_growth_next`, `expected_revenue_growth_next`) | `fy2` over `fy1` | the same |
+| Long-term EPS growth (`expected_eps_growth_long_term`) | the rate PEG divides by, in percent | `forward_eps_growth` |
+
+**At a period's close.** Nine forward inputs ([ratios/forward.py](../filings/ratios/forward.py), source `estimates`) are read from the base in effect on the day of the period's `period_prices` close, on the market inputs' conventions: per share the statements count (TSMC's ADS over its five shares), on the close's share count (each figure times the close's split factor over the base's, which is 1 where the two split lists agree and 1.057 in S&P Global's 2026 spin-off, which the provider lists as a split), and in the period's reporting currency at the rates of that day. So a forward P/E at a period's end is the daily one on its close: Apple's third quarter of fiscal 2019, 16.03 both ways.
+
+**The refresh.** `RATIOS.follows` gains `estimates`, so `STAGES=estimates` and `STAGES=kpi` run the ratios after them. `make estimates-ingest` (and a backfill, re-read or restore) runs the ratios only for a company whose forward bases in effect on its closed periods' close days moved (`ratio_reads` in [db/estimates.py](../filings/db/estimates.py)): a day's new consensus takes effect the next day, after every closed period, and moves no ratio input, while the daily query reads it at once.
+
+**Known values** (2026-12-28). On 2019-06-18 Apple closed at 198.45, 49.61 on today's count; the archived page of 2019-06-17 gave fiscal 2019 11.44 and fiscal 2020 12.65, 2.86 and 3.1625 after the 2020 split, with 28% of fiscal 2019 ahead, so the forward P/E is 16.12. Across the 2020 4-for-1 split it moves with the price, 32.55 on 2020-08-28 and 33.61 on the 31st. Apple's last bar, 2026-12-24, gives 35.7 against a trailing 38.0.
+
+**Coverage** (2026-12-28, the share of trading days from each listing's first base on which it has `fy1` and `fy2`, and for PEG a growth rate, from `22`):
+
+| Listing | From | Forward P/E | PEG | Forward P/S |
+| --- | --- | --- | --- | --- |
+| AAPL | 2003-10 | 77% | 74% | 77% |
+| META | 2012-05 | 78% | 71% | 78% |
+| GOOGL, AMZN, MSFT, TSLA, AMD, WMT, PLTR | 2003-2020 | 70-73% | 53-67% | 68-72% |
+| NFLX, NVDA, UBER, V, SOFI, COST | 2003-2021 | 62-66% | 40-63% | 58-65% |
+| AVGO | 2011-04 | 54% | 48% | 55% |
+| MA | 2007-01 | 47% | 46% | 46% |
+| TSM, SPGI, MCO | 2003-2004 | 41-42% | 38-39% | 38-42% |
+| ASML | 2004-05 | 28% | 25% | 28% |
+
+2017 has none for any listing (the archive kept no copy of Yahoo's page that year), mid 2025 to September 2026 little, and PEG on the archive's rate ends in November 2024, when Yahoo stopped printing it; since 2026-12-27 the agent's far years and Finviz's rate give it again. `22` lists each listing's last bar that lacks a figure (Broadcom's second year, until Yahoo rolls it) and the coverage by year.
 
 ## 13. API and diagnostics (phase 2 on)
 
@@ -484,6 +516,8 @@ Phase 3 adds:
 
 Phase 4 adds the due list on the status (`due`, the rows of `make estimates-due`), manual rows off the provider consensus of their day, and the listings due a reading (section 11).
 
+Phase 5 adds each listing's last bar with no forward P/E, PEG or forward P/S to divide by, and the share of each year's trading days with a forward base (section 12). The forward ratios are served by the ratios API, `GET /ratios/`, `/ratios/latest` and `/ratios/periods` (docs/ratios.md, section 9); the daily response's `ETag` digests the listing's forward bases too, and its rates cover their currencies.
+
 ## 14. Implementation phases
 
 Each is one PR, green on `make all`.
@@ -493,7 +527,7 @@ Each is one PR, green on `make all`.
 2. **Placement and API** (built, 2026-12-26). The `ESTIMATES` record with `consensus_estimates`, the fiscal years ahead, the split step, the `/estimates` endpoints, diagnostic `22`, and the refresh after each ingest.
 3. **History** (built, 2026-12-27). Yahoo's quarterly record and `estimate_surprises`; the archive and `BACKFILL=1`; `/estimates/surprises`; four sections of `22`; coverage measured per company (section 10).
 4. **Agent tier** (built, 2026-12-27). `manual-estimates.csv` and its checks, the page reader, `make estimates-due` and `make estimates-pages`, two sections of `22`, the skill with its references and evals, the onboarding and review edits (section 11). The skill's first run for the 21 companies waits for the owner.
-5. **Forward ratios.** `forward_bases`, the catalog's ratios, `follows`, sequenced with ratios phase 5.
+5. **Forward ratios** (built, 2026-12-28). `forward_bases`, the nine forward inputs and eleven ratios of the catalog, the forward columns of the daily and latest queries, `follows`, two sections of `22` (section 12).
 6. **Docs.** AGENTS.md (the pipeline, the tables, an Estimates section, the guardrail on `raw.estimate_*`), README, the skills.
 7. **UI** in `~/Git/stonks-ui`: consensus by period, the revisions chart, forward P/E on the valuation chart.
 
@@ -531,6 +565,12 @@ Taken while building phases 1 to 3, and open to the owner's change:
 | X | Estimates dated before the listing | Left out at placement; the raw rows stay | A ticker can name another issuer before a listing (Visa's V was Vivendi Universal's to 2006), and the archive reads pages by symbol; the listing's first trading day is the one date every priced listing stores |
 | Y | Undated years on the 2003-2004 pages, and reading stored copies again | The year the current quarter falls in, by the listing's year-end month, and the next; `make estimates-reread` adds only the periods a day's copy gives and its rows lack | The page prints "Current Year" and "Next Year" with no date, and the year-end month is the one every later page and the live rows give. A stored row is never changed, so a parser fix can add what it missed and cannot rewrite what it read |
 | Z | A company that changed its ticker | Its former symbols' archived pages, inside the dates `archive-symbols.csv` gives, and not the listing's own symbol's there | The archive keeps a page under the symbol of its day, so Meta's 2018-2022 copies are under FB; a symbol before its company took it named another issuer, as decision X found for Visa |
+| AA | When a year's results are out | The provider's actual, else the year's own 10-K or 20-F, else 100 days after its end | The release rule's window (core/releases.py); Costco's fiscal 2005 and Visa's fiscal 2026 have no snapshot or actual that dates them, and reading `fy1` from the snapshots alone had taken a reported year for the next |
+| AB | An estimate that names no currency | The listing's, marked `approximate` | Yahoo's pages before about 2010 print none; for the 19 US filers they are dollars, and TSMC's and ASML's 2004-2008 rows are left to read |
+| AC | The year before `fy1` | The latest snapshot of `fy1` that gives it | Yahoo's trend points carry a mean alone, and on most days the latest snapshot is one |
+| AD | The forward ratios' share count | The price provider's split list for the daily ratios; at a period's close the market inputs' count, the estimate times the close's factor over the base's | The estimates are placed on the provider's list (decision E), and a period's market inputs on the filings' (ratios.md section 5); both give the same ratio where the lists agree |
+| AE | When the ratios follow the estimates | Every refresh that names them, and after `make estimates-ingest` only where a closed period's base moved | A day's consensus takes effect after every closed period; rebuilding 21 companies' ratios each morning would move nothing |
+| AF | A forward input's source | `estimates`, a value 0012's check on `ratio_inputs.source` now allows | Its quote names the consensus and the day it was known; no filing or document stands behind it |
 
 Left to the owner, with the plan's defaults:
 
@@ -569,12 +609,19 @@ Phase 3, no network:
 - the store against Postgres: the record and the archive stored beside the live rows, the series' state kept, the refresh placing both and the API reading them, a backup that keeps the record, a backup written before the record existed;
 - the endpoints, the scripts' flags and a backfill failure kept to its listing.
 
-Later phases:
-- staleness at days 120 and 121;
-- the NTM blend at a year's start and end;
+Phase 5, no network:
+- the rules of a base (`tests/filings/market/test_estimates_forward.py`): the share of `fy1` ahead and the twelve months' blend at a year's start and end; `fy1` rolling on its results day; a base in effect the day after it is known; staleness at days 120 and 121, one empty row ending the figures; a year its snapshot says is reported; the year before from an earlier snapshot than a trend point; the far year's yearly rate, none from a loss; a year in another currency than `fy1`'s; a figure that names no currency; Apple's 4-for-1 split of 2020; a day that changes nothing;
+- the stage on placed frames, empty inputs, and inputs shuffled;
+- the inputs at a period's close (`tests/filings/ratios/test_forward.py`): the base in effect on the close, none before it, the far rate before the long-term one, a split the provider lists alone, TSMC's per-share EPS in New Taiwan dollars, a day the rates do not reach;
+- the period ratios of the eleven keys, a loss and a negative growth giving none;
+- against Postgres: the daily query's forward columns across a split, a stale base, `/ratios/latest`, and the estimates' `ratio_reads` hash moving only with a base in effect on a close;
+- the endpoints' `ETag` moving with the forward bases, and the ratios refreshed only where that hash moved.
+
+End to end, phase 5 (2026-12-28): the 21 companies refreshed; the known values of section 12.
+
+Later:
 - the CSV's checks;
 - `make refresh-snapshot` and `refresh-compare` leaving every existing table equal;
-- Apple's forward P/E on a 2019 capture day equal to that day's close over the blend of 11.43 and 12.62 on today's share count, continuous across the 2020 split;
 - the skill's evals, then one company sourced start to finish by an agent that has only the skill.
 
 ## 17. Risks

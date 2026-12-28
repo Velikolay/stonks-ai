@@ -37,6 +37,7 @@ from ..models.estimates import (
     ACTUAL_VALUES,
     REPORT_VALUES,
     SNAPSHOT_VALUES,
+    STALE_DAYS,
     Payload,
     RowChanges,
     StoredRow,
@@ -51,11 +52,8 @@ PAYLOADS = qualified("estimate_payloads")
 TICKERS = qualified("tickers")
 CONSENSUS = qualified("consensus_estimates")
 SURPRISES = qualified("estimate_surprises")
-
-#: A snapshot is read for a day up to this many days after the last day it
-#: was seen; after that the period has no consensus that day
-#: (docs/estimates.md, section 9).
-STALE_DAYS = 120
+FORWARD_BASES = qualified("forward_bases")
+PERIOD_PRICES = qualified("period_prices")
 
 #: What the API serves of a placed snapshot.
 _CONSENSUS_COLUMNS = (
@@ -297,6 +295,30 @@ class EstimateOperationsAsync:
     async def _all(self, sql: str, **params: Any) -> list[Any]:
         async with self.engine.connect() as conn:
             return list((await conn.execute(text(sql), params)).mappings())
+
+    async def ratio_reads(self, company_ids: Sequence[int]) -> dict[int, str]:
+        """A hash per company of what its ratios read of the estimates: the
+        forward base in effect on each closed period's close day, of each
+        of its listings. The ratio inputs read the forward figures there
+        alone (the daily ratios read the bases in their query), so a day's
+        new consensus, in effect from the next day, moves none of them,
+        while a backfill, a re-read or a restore may: ``make
+        estimates-ingest`` refreshes the ratios of a company whose hash
+        moved, and of no other."""
+        if not company_ids:
+            return {}
+        rows = await self._all(
+            "SELECT t.company_id, md5(string_agg(concat_ws('|', p.ticker_id, "
+            "p.close_date, b::text), ',' ORDER BY p.ticker_id, p.close_date)) "
+            f"FROM {TICKERS} t JOIN {PERIOD_PRICES} p ON p.ticker_id = t.id "
+            "CROSS JOIN LATERAL (SELECT * FROM "
+            f"{FORWARD_BASES} f WHERE f.ticker_id = p.ticker_id "
+            "AND f.effective_date <= p.close_date "
+            "ORDER BY f.effective_date DESC LIMIT 1) b "
+            "WHERE t.company_id = ANY(:ids) GROUP BY t.company_id",
+            ids=list(company_ids),
+        )
+        return {r["company_id"]: r["md5"] for r in rows}
 
     async def series(self, ticker_id: int, source: str) -> Optional[SeriesState]:
         """The listing's series row of ``source``, if it was ever fetched."""

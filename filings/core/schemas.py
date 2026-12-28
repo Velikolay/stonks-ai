@@ -1016,6 +1016,42 @@ ESTIMATE_SURPRISES = _table(
     as_of=DATE,
 )
 
+#: What a listing's forward ratios divide by, from each day it changes
+#: (:mod:`filings.market.estimates.forward`): the consensus of ``fy1``, the
+#: first fiscal year not yet reported, of the year after it and of the
+#: furthest year held up to ``fy5``, with the long-term rate, as known the
+#: day before ``effective_date``. Per-share figures are on today's share
+#: count by the price provider's splits, and ``split_factor`` puts a close
+#: of the row's days on it. Each metric is in its own currency, the
+#: listing's where it is none. The twelve months ahead are blended from
+#: ``fy1`` and ``fy2`` by the share of ``fy1`` still ahead on each day,
+#: from ``fy1_start`` to ``fy1_end``, where they are read.
+FORWARD_BASES = _table(
+    "forward_bases",
+    company_id=INT,
+    ticker_id=INT,
+    effective_date=DATE,
+    fiscal_year=INT,
+    fy1_start=DATE,
+    fy1_end=DATE,
+    split_factor=DECIMAL,
+    eps_currency=STR,
+    eps_fy1=DECIMAL,
+    eps_fy2=DECIMAL,
+    eps_year_ago=DECIMAL,
+    far_year=INT,
+    eps_far=DECIMAL,
+    eps_growth_far=DECIMAL,
+    eps_growth_long_term=DECIMAL,
+    revenue_currency=STR,
+    revenue_fy1=DECIMAL,
+    revenue_fy2=DECIMAL,
+    revenue_year_ago=DECIMAL,
+    as_of=DATE,
+    origin=STR,
+    approximate=BOOL,
+)
+
 #: Each ratio input of a company per fiscal quarter (1-4), trailing twelve
 #: months to a quarter (``ttm``) and year (0), on both bases: ``value`` as
 #: the statement tables show it, ``original_value`` as first printed
@@ -1145,6 +1181,7 @@ DERIVED_TABLES: tuple[Table, ...] = (
     PERIOD_PRICES,
     CONSENSUS_ESTIMATES,
     ESTIMATE_SURPRISES,
+    FORWARD_BASES,
     RATIO_INPUTS,
     PERIOD_RATIOS,
     VALUATION_BASES,
@@ -1215,6 +1252,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
         "fiscal_quarter",
     ),
     "valuation_bases": ("ticker_id", "basis", "effective_date"),
+    "forward_bases": ("ticker_id", "effective_date"),
 }
 
 TABLES: dict[str, Table] = {

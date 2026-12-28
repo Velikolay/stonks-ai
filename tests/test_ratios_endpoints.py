@@ -52,7 +52,7 @@ BASES = [
 ]
 
 
-def _client(rows=(), inputs=(), company=True, listings=None, bases=BASES):
+def _client(rows=(), inputs=(), company=True, listings=None, bases=BASES, forward=()):
     found = {"AAPL": _listing()} if listings is None else listings
     db = SimpleNamespace(
         companies=SimpleNamespace(
@@ -69,6 +69,7 @@ def _client(rows=(), inputs=(), company=True, listings=None, bases=BASES):
             get_period_ratios=AsyncMock(return_value=list(rows)),
             get_inputs=AsyncMock(return_value=list(inputs)),
             bases=AsyncMock(return_value=list(bases)),
+            forward_bases=AsyncMock(return_value=list(forward)),
             daily=AsyncMock(
                 return_value=[
                     (date(2026, 1, 2), 3.81234567e12, 36.123456789),
@@ -228,9 +229,9 @@ def test_unknown_ratios_tickers_and_granularities_are_refused():
     client, _ = _client()
     unknown = client.get(
         "/ratios/periods",
-        params={"ticker": "AAPL", "granularity": "yearly", "ratios": "peg,roe"},
+        params={"ticker": "AAPL", "granularity": "yearly", "ratios": "altman_z,roe"},
     )
-    assert unknown.status_code == 422 and "peg" in unknown.json()["detail"]
+    assert unknown.status_code == 422 and "altman_z" in unknown.json()["detail"]
     wrong = client.get(
         "/ratios/periods",
         params={"ticker": "AAPL", "granularity": "quarterly", "ratios": "roe"},
@@ -322,6 +323,12 @@ def test_an_etag_moves_with_the_bases_and_a_repeat_is_not_modified():
     client, _ = _client(bases=moved)
     later = client.get("/ratios/", params=params, headers={"If-None-Match": etag})
     assert later.status_code == 200 and later.headers["etag"] != etag
+    # So does a new consensus, which the forward ratios divide by.
+    forward = [{"effective_date": date(2026, 1, 3), "as_of": date(2026, 1, 2)}]
+    client, db = _client(forward=forward)
+    newer = client.get("/ratios/", params=params, headers={"If-None-Match": etag})
+    assert newer.status_code == 200 and newer.headers["etag"] != etag
+    assert db.ratios.forward_bases.await_args.args == (1,)
 
 
 def test_a_listing_in_another_currency_is_served_in_the_bases_and_versioned_by_rates():
@@ -352,7 +359,9 @@ def test_daily_requests_are_refused_where_they_name_no_market_ratio():
     period = asked(ratios="pe,roe")
     assert period.status_code == 422 and "roe" in period.json()["detail"]
     assert "/ratios/periods" in period.json()["detail"]
-    assert asked(ratios="peg").status_code == 422
+    assert asked(ratios="altman_z").status_code == 422
+    # PEG is a market ratio now: forward P/E over the expected growth.
+    assert asked(ratios="peg").status_code == 200
     assert asked(ratios=" , ").status_code == 422
     eleven = ",".join(r.key for r in MARKET_RATIOS[:11])
     assert asked(ratios=eleven).status_code == 422
