@@ -23,6 +23,7 @@ from filings.market.estimates.ingest import (
     Backfill,
     backfill_archive,
     backfill_record,
+    reread_archive,
     update_listing,
 )
 from filings.market.estimates.yahoo import parse
@@ -405,6 +406,46 @@ async def test_the_history_is_stored_beside_the_live_rows(db, listing, test_engi
 
     again = await _backfilled(db, listing, live=False)
     assert again.reports == 0 and again.weeks == 0
+
+
+async def test_stored_copies_read_again_name_their_payload(db, listing, test_engine):
+    from ..market.test_estimates_backfill import FakeArchive
+    from ..market.test_estimates_ingest import Blobs
+
+    await update_listing(db.estimates, _Provider(_consensus()), listing, _Blobs())
+    blobs = Blobs()
+    archive = FakeArchive({"20031008222533": "aapl_2003"})
+    await backfill_archive(
+        db.estimates, archive, listing, "AAPL", blobs, Backfill(listing)
+    )
+    year_rows = (
+        "FROM raw.estimate_snapshots WHERE origin = 'archive' AND period = 'year'"
+    )
+    with test_engine.begin() as conn:  # as the parser before the years were read
+        conn.execute(text(f"DELETE {year_rows}"))
+    (stored,) = await db.estimates.payloads_of(listing.ticker_id, "yahoo", "archive")
+    assert stored.observed_on == date(2003, 10, 8)
+
+    outcome = Backfill(listing)
+    await reread_archive(db.estimates, archive, listing, "AAPL", blobs, outcome)
+    assert outcome.snapshots == 4 and outcome.changed
+    with test_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                f"SELECT period_end, mean, payload_sha256, source_url {year_rows} "
+                "AND metric = 'eps' ORDER BY period_end"
+            )
+        ).all()
+        payloads = conn.execute(
+            text("SELECT count(*) FROM raw.estimate_payloads")
+        ).scalar()
+    assert [(r.period_end, r.mean) for r in rows] == [
+        (date(2003, 9, 30), Decimal("0.19")),
+        (date(2004, 9, 30), Decimal("0.35")),
+    ]
+    assert {r.payload_sha256 for r in rows} == {stored.sha256}
+    assert {r.source_url for r in rows} == {stored.url}
+    assert payloads == 2  # the live response's and the copy's: none added
 
 
 async def test_the_refresh_places_the_history_and_the_api_reads_it(

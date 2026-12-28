@@ -282,7 +282,7 @@ A table names its periods by month ("Current Qtr Mar-05", "Current Year Sep-05")
 
 - **By month.** The period end is that month's end.
 - **By year alone.** The year end is the listing's year-end month from its stored live rows. A backfill with no live rows reads no such year until a page dated by month gives the month.
-- **Not at all.** A quarter is then three or six months after the last quarter the page's "Earnings History" names. It is kept only where the current quarter's year-ago EPS is that history's first actual, which says the quarters line up. Its years are left out.
+- **Not at all.** A quarter is then three or six months after the last quarter the page's "Earnings History" names. The current year is the one the current quarter falls in, ending in the listing's year-end month, and the next year a year later: Apple's October 2003 page gives fiscal 2003 (0.19) and 2004 (0.35) beside its September and December quarters, and Walmart's the years ending January 2004 and 2005. Its periods are kept only where the current quarter's year-ago EPS is that history's first actual, which says the quarters line up (decision Y). Until 2026-12-28 those years were left out, so the daily history of the 11 listings with such pages began in mid 2004.
 - **The year check.** The current year must end between three months before the current quarter and a year after it, and the next year a year later; else the page's years are left out and its quarters kept.
 
 A figure in parentheses is negative, "N/A" and "NaN" none, a scale letter (K, M, B, T) whole units, and a percent a fraction (`figure` in [yahoo_archive.py](../filings/market/estimates/yahoo_archive.py)). Tesla's 2010 pages print "Year Ago Sales NaN" for the quarters before its first public one, which Python's `Decimal` reads as a number. Six of them were stored with a year-ago figure of NaN before the parser read it as none, and raw rows are never edited, so the refresh's loader reads a numeric NaN or infinity as null in every table (`load` in [core/db.py](../filings/core/db.py); decision W): a Polars decimal cannot hold one, and Tesla's estimates had failed to refresh.
@@ -299,7 +299,9 @@ Placement treats archive rows as any other (section 9); a day takes the provider
 
 **The lock** (decision N). The day's run waits up to 15 minutes for the estimates lock (`LOCK_WAIT`), and a backfill takes it for each page's write only, so a backfill of hours never makes the scheduled run skip its day.
 
-**What is kept** (decision M). The payload of a copy is what the parser read, the quoteSummary JSON or the page's text, not the HTML: the 2023-2024 pages are 660 to 960 KB gzipped. A copy read as nothing keeps its text, for a parser that reads it later. Nothing re-reads stored payloads yet.
+**What is kept** (decision M). The payload of a copy is what the parser read, the quoteSummary JSON or the page's text, not the HTML: the 2023-2024 pages are 660 to 960 KB gzipped. A copy read as nothing keeps its text, for a parser that reads it later.
+
+**Reading again** (`make estimates-reread`, `reread_archive` in [ingest.py](../filings/market/estimates/ingest.py)). After a change to the parser, the copies a listing stored as read (`archive`) are read again from their payloads, oldest first, and merged as above: a period that already has a row of the copy's day keeps it, since raw rows are never changed, so only the periods the parser now reads for the first time are added, each naming the stored payload (decision Y). Nothing is downloaded, and the estimates group of each company it added rows for is refreshed. Copies read as nothing (`archive_unread`) are not read again yet.
 
 **Coverage**, measured on the live store on 2026-12-27 after `make estimates-ingest TICKERS=AAPL,MCO BACKFILL=1`, which took 48 minutes (about six seconds a page):
 
@@ -525,6 +527,7 @@ Taken while building phases 1 to 3, and open to the owner's change:
 | V | How far out | The third fiscal year and a five-year growth rate | No free page found prints years 4 and 5 (section 11); the owner asked for 3 to 5 years |
 | W | A stored NaN | The loader reads a numeric NaN or infinity as null, in every table; the archive parser reads "NaN" as no figure | Six of Tesla's archived 2010 rows hold a year-ago NaN, raw rows are never edited, and a Polars decimal cannot hold one. All 92 decimal columns of the registry are numeric in Postgres, and on 2026-12-27 no other table held a non-finite figure |
 | X | Estimates dated before the listing | Left out at placement; the raw rows stay | A ticker can name another issuer before a listing (Visa's V was Vivendi Universal's to 2006), and the archive reads pages by symbol; the listing's first trading day is the one date every priced listing stores |
+| Y | Undated years on the 2003-2004 pages, and reading stored copies again | The year the current quarter falls in, by the listing's year-end month, and the next; `make estimates-reread` adds only the periods a day's copy gives and its rows lack | The page prints "Current Year" and "Next Year" with no date, and the year-end month is the one every later page and the live rows give. A stored row is never changed, so a parser fix can add what it missed and cannot rewrite what it read |
 
 Left to the owner, with the plan's defaults:
 

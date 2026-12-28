@@ -9,7 +9,7 @@ import json
 from dataclasses import replace
 from datetime import date, timedelta
 from pathlib import Path
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 from filings.db.estimates import FAILED, OK, Written
 from filings.market.estimates.ingest import gzipped, update_listing, update_listings
@@ -45,6 +45,8 @@ class FakeStore:
     def __init__(self) -> None:
         self.rows: Dict[str, List[StoredRow]] = {"snapshots": [], "actuals": []}
         self.payloads: List[Payload] = []
+        #: The payload each write names its rows by.
+        self.shas: List[Optional[str]] = []
         self.marks: List[dict] = []
         self.next_id = 1
 
@@ -83,7 +85,9 @@ class FakeStore:
         payload,
         next_earnings,
         next_earnings_estimated,
+        sha256=None,
     ) -> Written:
+        self.shas.append(payload.sha256 if payload else sha256)
         self._apply("snapshots", snapshots)
         self._apply("actuals", actuals)
         if payload is not None:
@@ -127,6 +131,10 @@ class Blobs:
     def put(self, data: bytes) -> str:
         self.data.append(data)
         return f"sha{len(self.data)}"
+
+    def get(self, sha256: str) -> Optional[bytes]:
+        n = int(sha256.removeprefix("sha"))
+        return self.data[n - 1] if 0 < n <= len(self.data) else None
 
 
 async def test_a_first_run_stores_the_estimates_their_trend_and_the_actuals():

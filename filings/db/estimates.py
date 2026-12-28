@@ -456,6 +456,22 @@ class EstimateOperationsAsync:
         )
         return {r["observed_on"] for r in rows}
 
+    async def payloads_of(
+        self, ticker_id: int, source: str, kind: str
+    ) -> list[Payload]:
+        """The listing's stored payloads of ``kind``, oldest day first."""
+        rows = await self._all(
+            f"SELECT kind, observed_on, url, sha256 FROM {PAYLOADS} "
+            "WHERE ticker_id = :t AND source = :s AND kind = :k "
+            "ORDER BY observed_on",
+            t=ticker_id,
+            s=source,
+            k=kind,
+        )
+        return [
+            Payload(r["kind"], r["observed_on"], r["url"], r["sha256"]) for r in rows
+        ]
+
     @asynccontextmanager
     async def run_lock(self, wait: float = 0.0) -> AsyncIterator[bool]:
         """Hold :data:`~filings.core.locks.ESTIMATES_LOCK` for the block
@@ -502,15 +518,18 @@ class EstimateOperationsAsync:
         next_earnings_estimated: Optional[bool],
         reports: Optional[RowChanges] = None,
         live: bool = True,
+        sha256: Optional[str] = None,
     ) -> Written:
         """Write one observation of the listing, in one transaction.
 
         ``fetched_at`` moves only when a row changed; ``checked_at``, the
         status and the next earnings date only on a ``live`` observation
         (the day's response), not on history read beside it. The series'
-        first and last days are those its snapshots hold.
+        first and last days are those its snapshots hold. ``sha256`` names
+        the payload of rows read again from one stored before, which
+        ``payload`` would name anew.
         """
-        sha = payload.sha256 if payload else None
+        sha = payload.sha256 if payload else sha256
         reports = reports or RowChanges()
         async with self.engine.connect() as conn:
             pg: Any = (await conn.get_raw_connection()).driver_connection

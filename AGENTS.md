@@ -3715,6 +3715,7 @@ make estimates-ingest                  # every priced listing's consensus today,
 make estimates-ingest TICKERS=AAPL     # some listings (or COMPANY_IDS=1)
 make estimates-ingest TICKERS=AAPL BACKFILL=1   # also Yahoo's quarterly record and every archived week not read before
 make estimates-ingest TICKERS=AAPL BACKFILL=1 WEEKS=10   # only the latest 10 of those weeks
+make estimates-reread TICKERS=AAPL     # after a parser change: the stored archived copies read again, nothing downloaded
 make refresh COMPANY_IDS=1 STAGES=estimates   # the placed consensus, from what is stored
 make diagnose COMPANY_IDS=1 FILES=22   # listings unasked or failing, dates not placed, periods missing, jumps, coverage
 make estimates-schedule                # print the daily crontab line for this checkout
@@ -3733,7 +3734,11 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   day a provider row covers and a day on or after the period's results
   (a year's come with its fourth quarter's).
 - Each response is kept gzipped in the blob store, its hash in
-  `raw.estimate_payloads`, so a parser change re-reads them.
+  `raw.estimate_payloads`. After a parser change `make estimates-reread`
+  reads the archived copies stored again from those payloads and adds
+  only the periods a copy's day lacked, since raw rows are never changed:
+  Yahoo's 2003-2004 pages print "Current Year" with no date, dated by the
+  listing's year-end month since 2026-12-28.
 - A listing the provider fails for is marked `failed` in
   `raw.estimate_series` with its error, and the others are written. A
   mean that moves more than 40% in a day is stored and warned about: a

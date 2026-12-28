@@ -15,7 +15,12 @@ from typing import Dict, List, Optional
 
 from filings.db.estimates import Written
 from filings.market.estimates import yahoo_archive
-from filings.market.estimates.ingest import Backfill, backfill_archive, backfill_record
+from filings.market.estimates.ingest import (
+    Backfill,
+    backfill_archive,
+    backfill_record,
+    reread_archive,
+)
 from filings.market.estimates.yahoo import parse_record
 from filings.models.estimates import (
     ARCHIVE,
@@ -51,6 +56,10 @@ class BackfillStore(FakeStore):
 
     async def payload_days(self, ticker_id: int, source: str, kind: str) -> list[date]:
         return [p.observed_on for p in self.payloads if p.kind == kind]
+
+    async def payloads_of(self, ticker_id: int, source: str, kind: str):
+        found = [p for p in self.payloads if p.kind == kind]
+        return sorted(found, key=lambda p: p.observed_on)
 
     @asynccontextmanager
     async def write_lock(self):
@@ -127,6 +136,9 @@ class FakeArchive:
             else b"<html><body>Oops</body></html>"
         )
         return body, yahoo_archive.read_page(capture, body, symbol, year_end_month)
+
+    def reread(self, data: bytes, symbol: str, as_of: date, year_end_month=None):
+        return yahoo_archive.read_payload(data, symbol, as_of, year_end_month)
 
 
 async def test_the_record_is_stored_once_and_read_again_unchanged():
@@ -239,3 +251,40 @@ async def test_the_archives_rows_carry_the_page_and_the_text_they_were_read_from
         "https://finance.yahoo.com/quote/AAPL/analysis"
     )
     assert row.quote and row.quote.startswith("Earnings Estimate | Current Year")
+
+
+async def test_stored_copies_read_again_add_only_the_periods_their_day_lacked():
+    store, blobs = BackfillStore(), Blobs()
+    store.rows["snapshots"].append(_live_year(date(2027, 9, 30)))
+    archive = FakeArchive({"20031008222533": "aapl_2003"})
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, Backfill(AAPL))
+    # As the parser read the page before: its years were left out.
+    store.rows["snapshots"] = [
+        r for r in store.rows["snapshots"] if r.origin != ARCHIVE or r.group[1] != YEAR
+    ]
+    kept = {r.id: r for r in store.rows["snapshots"] if r.origin == ARCHIVE}
+    archive.fetched.clear()
+    outcome = Backfill(AAPL)
+    await reread_archive(store, archive, AAPL, "AAPL", blobs, outcome)
+    assert archive.fetched == []  # nothing downloaded
+    assert (outcome.pages, outcome.read) == (1, 1) and outcome.changed
+    years = sorted(
+        (r.group[0], r.group[2])
+        for r in store.rows["snapshots"]
+        if r.origin == ARCHIVE and r.group[1] == YEAR
+    )
+    assert years == [
+        (EPS, date(2003, 9, 30)),
+        (EPS, date(2004, 9, 30)),
+        ("revenue", date(2003, 9, 30)),
+        ("revenue", date(2004, 9, 30)),
+    ]
+    assert outcome.snapshots == 4
+    # The rows stored before stay as they were, and the new ones name the
+    # stored payload.
+    assert all(kept[i] == r for r in store.rows["snapshots"] if (i := r.id) in kept)
+    assert store.shas[-1] == store.payloads[-1].sha256
+
+    again = Backfill(AAPL)
+    await reread_archive(store, archive, AAPL, "AAPL", blobs, again)
+    assert again.snapshots == 0 and not again.changed

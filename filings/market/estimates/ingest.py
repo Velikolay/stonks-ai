@@ -48,6 +48,7 @@ from filings.models.estimates import (
     YEAR,
     ArchivedPage,
     Capture,
+    Estimate,
     Payload,
     Record,
     RowChanges,
@@ -81,6 +82,10 @@ class EstimateStore(Protocol):
         self, ticker_id: int, source: str, kind: str
     ) -> set[date]: ...
 
+    async def payloads_of(
+        self, ticker_id: int, source: str, kind: str
+    ) -> list[Payload]: ...
+
     def write_lock(self) -> AbstractAsyncContextManager[bool]: ...
 
     async def store(
@@ -96,6 +101,7 @@ class EstimateStore(Protocol):
         next_earnings_estimated: Optional[bool],
         reports: Optional[RowChanges] = None,
         live: bool = True,
+        sha256: Optional[str] = None,
     ) -> Written: ...
 
     async def mark(
@@ -107,6 +113,8 @@ class PayloadStore(Protocol):
     """Where responses are kept: the blob store (``filings.documents.store``)."""
 
     def put(self, data: bytes) -> str: ...
+
+    def get(self, sha256: str) -> Optional[bytes]: ...
 
 
 @dataclass
@@ -266,6 +274,17 @@ class ArchiveProvider(Protocol):
 
     def unread(self, capture: Capture, body: bytes) -> bytes:
         """What is kept of a copy that gave no consensus."""
+        ...
+
+    def reread(
+        self,
+        data: bytes,
+        symbol: str,
+        as_of: date,
+        year_end_month: Optional[int] = None,
+    ) -> list[tuple[Estimate, str]]:
+        """What a stored payload of a copy says, read again, each estimate
+        with its quote."""
         ...
 
 
@@ -469,3 +488,58 @@ async def backfill_archive(
                         ]
                     )
                 break
+
+
+async def reread_archive(
+    store: EstimateStore,
+    archive: ArchiveProvider,
+    listing: Listing,
+    symbol: str,
+    payloads: PayloadStore,
+    outcome: Backfill,
+) -> None:
+    """Read the listing's stored copies again, oldest first, with the parser
+    as it is now, and keep what each gives that its day lacks. A period that
+    already has a row of that day keeps it, since raw rows are never
+    changed, so a parser fix adds only the periods it read for the first
+    time. Nothing is downloaded: a copy is read from the text its payload
+    kept. Copies read as nothing before are not read again."""
+    source = archive.name
+    stored = await store.snapshots(listing.ticker_id, source)
+    hint = year_end_month(stored)
+    for payload in await store.payloads_of(listing.ticker_id, source, ARCHIVE_PAYLOAD):
+        data = await asyncio.to_thread(payloads.get, payload.sha256)
+        if data is None:
+            outcome.warnings.append(f"{payload.url}: its payload is not stored")
+            continue
+        found = archive.reread(gzip.decompress(data), symbol, payload.observed_on, hint)
+        outcome.pages += 1
+        if not found:
+            continue
+        outcome.read += 1
+        observed = [(e.group, snapshot_values(e), q or None) for e, q in found]
+        if not merge_dated(stored, observed, payload.observed_on, ARCHIVE, payload.url):
+            continue
+        async with store.write_lock() as held:
+            if not held:
+                raise ProviderError("the estimates lock stayed held: try again later")
+            stored = await store.snapshots(listing.ticker_id, source)
+            changes = merge_dated(
+                stored, observed, payload.observed_on, ARCHIVE, payload.url
+            )
+            written = await store.store(
+                listing.ticker_id,
+                source=source,
+                symbol=symbol,
+                snapshots=changes,
+                actuals=RowChanges(),
+                payload=None,
+                next_earnings=None,
+                next_earnings_estimated=None,
+                live=False,
+                sha256=payload.sha256,
+            )
+        stored = await store.snapshots(listing.ticker_id, source)
+        outcome.snapshots += written.inserted
+        outcome.extended += written.extended
+        outcome.changed |= written.changed

@@ -2,7 +2,7 @@
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
 	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore \
-	estimates-due estimates-pages
+	estimates-due estimates-pages estimates-reread
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -68,6 +68,7 @@ help:
 	@echo "  prices-ingest     - Store daily price bars of every priced listing (TICKERS=, COMPANY_IDS=, PROBE=1 one request per exchange until a new day is final, FULL=1 whole histories, FORCE=1 take the provider's bars over a conflict)"
 	@echo "  prices-schedule   - Print the crontab lines that keep the prices up to date from this checkout (add them with crontab -e)"
 	@echo "  estimates-ingest  - Store today's analyst consensus of every priced listing (TICKERS=, COMPANY_IDS=; BACKFILL=1 WEEKS= also reads the quarterly record and archived pages; docs/estimates.md)"
+	@echo "  estimates-reread  - Read the stored archived pages again after a parser change, and refresh (TICKERS=, COMPANY_IDS=)"
 	@echo "  estimates-schedule - Print the crontab line that stores the consensus once a day from this checkout"
 	@echo "  estimates-backup  - Write every stored consensus snapshot to DEST= (nothing can fetch a past day again)"
 	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored, and refresh"
@@ -209,6 +210,11 @@ estimates-ingest:
 		$(if $(JOBS),--jobs $(JOBS)) \
 		$(if $(BACKFILL),--backfill) \
 		$(if $(WEEKS),--weeks $(WEEKS))
+
+estimates-reread:
+	python -m filings.scripts.estimates reread \
+		$(if $(TICKERS),--tickers $(TICKERS)) \
+		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS))
 
 ESTIMATES_CRON = cd $(CURDIR) && mkdir -p logs && PATH=$(CURDIR)/venv/bin:/usr/bin:/bin make -s estimates-ingest
 estimates-schedule:
