@@ -406,6 +406,30 @@ def test_a_price_split_is_dated_sized_and_sourced(tmp_path):
     ]
 
 
+def test_a_former_symbol_is_dated_another_symbol_explained_and_alone(tmp_path):
+    path = tmp_path / "archive-symbols.csv"
+    path.write_text(
+        "company_id,ticker,symbol,from_date,to_date,note\n"
+        "13,SPGI,MHP,,2013-05-01,McGraw-Hill\n"
+        "13,SPGI,MHFI,2013-05-01,2016-04-27,overlaps MHP by a day\n"
+        "13,SPGI,SPGI,,2010-01-01,its own symbol\n"
+        "13,SPGI,M H,2017-01-01,,\n"
+        "13,SPGI,MHQ,2018-01-01,2017-01-01,ends before it starts\n"
+        "#13,SPGI,NOPE,,,commented out, with a comma\n",
+        encoding="utf-8",
+    )
+    errors = seed_overrides.archive_symbol_errors(path, {0, 13})
+    assert [e.removeprefix("archive-symbols.csv ") for e in errors] == [
+        "row 3: MHFI's dates overlap MHP's for SPGI",
+        "row 4: symbol SPGI is the ticker itself",
+        "row 4: SPGI's dates overlap MHP's for SPGI",
+        "row 5: symbol 'M H' is not a ticker symbol",
+        "row 5: to_date '' is not a date (YYYY-MM-DD); a former symbol ended",
+        "row 5: note is blank; say when the ticker changed",
+        "row 6: from_date 2018-01-01 is after to_date 2017-01-01",
+    ]
+
+
 def test_the_repository_csvs_are_valid():
     """What CI runs: ``seed_overrides --validate-only``."""
     seed_overrides.check(list(seed_overrides.TABLE_CHOICES))

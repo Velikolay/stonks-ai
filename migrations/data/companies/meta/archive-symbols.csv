@@ -1,0 +1,2 @@
+company_id,ticker,symbol,from_date,to_date,note
+9,META,FB,2012-05-18,2022-06-08,"Facebook's Class A shares traded as FB from the IPO of 2012-05-18 to 2022-06-08, and as META from 2022-06-09 (Q4 2021 release of 2022-02-02: 'This will replace the current ticker symbol FB'). Before then META was an ETF's symbol"

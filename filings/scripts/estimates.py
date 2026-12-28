@@ -69,6 +69,7 @@ from filings.market.estimates.ingest import (
     update_listings,
 )
 from filings.market.estimates.stages import ESTIMATES
+from filings.market.estimates.symbols import FormerSymbol, former_symbols
 from filings.market.prices.ingest import resolve_listings
 from filings.refresh.pipeline import RefreshReport, refresh_companies
 from filings.scripts import estimate_pages
@@ -175,10 +176,17 @@ async def ingest(
         if backfill:
             pages = archive if archive is not None else estimates_archive(source.name)
             backfills = []
+            formers = former_symbols()
             for listing in listings:
                 backfills.append(
                     await _backfill(
-                        database.estimates, source, pages, listing, blobs, weeks
+                        database.estimates,
+                        source,
+                        pages,
+                        listing,
+                        blobs,
+                        weeks,
+                        formers.get((listing.company_id, listing.ticker.upper()), []),
                     )
                 )
             print(backfill_summary(backfills), flush=True)
@@ -200,6 +208,7 @@ async def _backfill(
     listing: Any,
     payloads: Any,
     weeks: Optional[int],
+    formers: Sequence[FormerSymbol] = (),
 ) -> Backfill:
     """One listing's backfill; a failure is kept to its listing."""
     outcome = Backfill(listing)
@@ -215,6 +224,7 @@ async def _backfill(
                 payloads,
                 outcome,
                 weeks=weeks,
+                formers=formers,
             )
     except Exception as exc:  # noqa: BLE001 - kept to its listing
         logger.exception("%s: backfill failed", listing.ticker)
@@ -255,6 +265,7 @@ async def reread(
         if not listings:
             raise EstimatesError("no priced listing matches")
         outcomes = []
+        formers = former_symbols()
         for listing in listings:
             outcome = Backfill(listing)
             try:
@@ -265,6 +276,9 @@ async def reread(
                     source.symbol_for(listing.ticker),
                     blobs,
                     outcome,
+                    formers=formers.get(
+                        (listing.company_id, listing.ticker.upper()), []
+                    ),
                 )
             except Exception as exc:  # noqa: BLE001 - kept to its listing
                 logger.exception("%s: reading again failed", listing.ticker)

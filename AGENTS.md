@@ -1425,13 +1425,16 @@ them): `concept-normalization-overrides.csv` (`concept`),
 `kpi-mappings.csv`, `kpi-manual-facts.csv`, `stock-split-overrides.csv`,
 `ratio-input-sources.csv` (`ratio_input_sources`; see Ratio inputs below) and
 `manual-estimates.csv` (`manual_estimates`; see Analyst estimates below).
-Four more are read where they are used and checked by the same loader:
+Five more are read where they are used and checked by the same loader:
 `company-ids.csv` (migration 0002 and ingest), `ir-sources.csv`
-(`make documents-ingest SOURCES=ir`), and `price-listings.csv` and
+(`make documents-ingest SOURCES=ir`), `price-listings.csv` and
 `price-splits.csv` (`make prices-ingest`: a listing priced beside or
 instead of the company's first ticker, and a split the price provider
 applies without listing it, with its source; see
-[docs/market-data.md](docs/market-data.md)). This section covers the first five;
+[docs/market-data.md](docs/market-data.md)), and `archive-symbols.csv`
+(`make estimates-ingest BACKFILL=1`: the symbols a listing traded under
+before its own, with their dates; see Analyst estimates below).
+This section covers the first five;
 the KPI files are in [fix-kpis](.claude/skills/fix-kpis/SKILL.md) and the
 split overrides under Stock splits above. `make overrides-load` replaces the
 table contents with the CSVs, so deleting a line removes the override.
@@ -3771,6 +3774,10 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   day. Apple's took 48 minutes (414 weeks), Moody's a few (54). The
   archive's listing often answers 503: a listing whose archive step
   failed keeps its record, and the next backfill reads the weeks left.
+  A company that changed its ticker is read under each symbol it traded
+  under, inside the dates its `archive-symbols.csv` gives (Meta's FB to
+  June 2022, Alphabet's GOOG to April 2014, S&P Global's MHP and MHFI
+  to April 2016), and its own symbol's pages there are not read.
 - `derived.estimate_surprises` holds each quarter's final consensus and
   the provider's actual on today's count, the company's own diluted EPS
   as first printed, GAAP and non-GAAP, and `basis`: which of the two the

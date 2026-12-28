@@ -1219,6 +1219,68 @@ def price_split_errors(
     return errors
 
 
+def _date_or_none(text: str) -> Optional[date]:
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return None
+
+
+def archive_symbol_errors(
+    path: Optional[Path] = None,
+    companies: AbstractSet[int] = frozenset(),
+    scope: Optional[Iterable[int]] = None,
+) -> List[str]:
+    """What is wrong with ``archive-symbols.csv``, read by the archive
+    backfill: a former symbol's pages stand for the listing inside its
+    dates, and the listing's own pages there are not read, so each span is
+    dated, names another symbol, says why, and overlaps no other span of
+    its ticker."""
+    from filings.market.estimates.symbols import ARCHIVE_SYMBOLS_CSV
+
+    errors: List[str] = []
+    spans: Dict[tuple, List[tuple]] = {}
+    for row_num, row in _source_rows(path, ARCHIVE_SYMBOLS_CSV, scope, comments=True):
+        where = str(row_num)
+        errors += _listed_ticker_errors(
+            where, row, companies, getattr(row_num, "owner", None)
+        )
+        ticker = (row.get("ticker") or "").strip().upper()
+        symbol = (row.get("symbol") or "").strip().upper()
+        if not re.fullmatch(r"[A-Z0-9][A-Z0-9.\-]*", symbol):
+            errors.append(f"{where}: symbol {symbol!r} is not a ticker symbol")
+        elif symbol == ticker:
+            errors.append(f"{where}: symbol {symbol} is the ticker itself")
+        start_text = (row.get("from_date") or "").strip()
+        end_text = (row.get("to_date") or "").strip()
+        start = _date_or_none(start_text) if start_text else None
+        end = _date_or_none(end_text)
+        if start_text and start is None:
+            errors.append(
+                f"{where}: from_date {start_text!r} is not a date (YYYY-MM-DD)"
+            )
+        if end is None:
+            errors.append(
+                f"{where}: to_date {end_text!r} is not a date (YYYY-MM-DD); a "
+                "former symbol ended"
+            )
+        elif start is not None and start > end:
+            errors.append(f"{where}: from_date {start} is after to_date {end}")
+        if not (row.get("note") or "").strip():
+            errors.append(f"{where}: note is blank; say when the ticker changed")
+        if end is None or (start_text and start is None):
+            continue
+        key = ((row.get("company_id") or "").strip(), ticker)
+        low = start or date.min
+        for other_low, other_end, other_symbol in spans.get(key, []):
+            if low <= other_end and other_low <= end:
+                errors.append(
+                    f"{where}: {symbol}'s dates overlap {other_symbol}'s for {ticker}"
+                )
+        spans.setdefault(key, []).append((low, end, symbol))
+    return errors
+
+
 #: Tables whose CSV carries ``id``: each company takes ids from its own block
 #: (:func:`filings.core.override_files.id_block`).
 _ID_TABLES = (
@@ -1524,6 +1586,7 @@ def check(
     errors += ir_source_errors(companies=pinned, scope=companies)
     errors += price_listing_errors(companies=pinned, scope=companies)
     errors += price_split_errors(companies=pinned, scope=companies)
+    errors += archive_symbol_errors(companies=pinned, scope=companies)
     if errors:
         raise SeedError(
             f"{len(errors)} problem(s) in the override CSVs:\n  " + "\n  ".join(errors)

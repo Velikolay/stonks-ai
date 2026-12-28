@@ -1,0 +1,2 @@
+company_id,ticker,symbol,from_date,to_date,note
+2,GOOGL,GOOG,2004-08-19,2014-04-02,"Google's Class A shares traded as GOOG from the IPO of 2004-08-19; on 2014-04-03 they became GOOGL and the new Class C shares took GOOG, whose pages after that date are another class's"

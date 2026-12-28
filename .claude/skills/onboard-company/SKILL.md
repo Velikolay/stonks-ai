@@ -109,7 +109,11 @@ and each refresh stage do. Paths are relative to the repository root.
 
    The backfill reads at most one archived page a week from 2003 and can
    take most of an hour for a large company (Apple's: 48 minutes). It is
-   safe to stop and run again, since it reads only the weeks left. Then
+   safe to stop and run again, since it reads only the weeks left. A
+   company that traded under another ticker before (Meta as FB) needs
+   `archive-symbols.csv` in its folder first, with each former symbol's
+   dates, or its earlier pages are never asked for (docs/estimates.md,
+   decision Z). Then
    source the years past the provider's two and the long-term growth rate
    with the `source-consensus-estimates` skill. In `22`, a listing with no
    series or a `failed` one is read as AGENTS.md, Analyst estimates, says.
