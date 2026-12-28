@@ -4,3 +4,9 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 17,gross_profit,2,statement,Income Statement,us-gaap:GrossProfit,,,,,,
 17,gross_profit,3,input,,revenue,,True,,,,Revenue less cost of revenue where no gross profit is printed
 17,gross_profit,3,input,,cost_of_revenue,-1,True,,,,
+17,intangibles,1,statement,Balance Sheet,us-gaap:IntangibleAssetsNetExcludingGoodwill,,,,,,"The global alternatives, then 0: Costco tags no intangible assets, and its 10-Ks say ""Definite-lived intangible assets, which are immaterial, are included in other long-term assets"" (FY2026 10-K, Goodwill and Acquired Intangible Assets)"
+17,intangibles,2,statement,Balance Sheet,us-gaap:FiniteLivedIntangibleAssetsNet,,,,,,
+17,intangibles,3,tagged,Balance Sheet,tagged_intangibles,,,,,,
+17,intangibles,4,tagged,Balance Sheet,tagged_finite_lived_intangibles,,True,,,,
+17,intangibles,4,tagged,Balance Sheet,tagged_indefinite_lived_intangibles,,,,,,
+17,intangibles,5,statement,Balance Sheet,us-gaap:Assets,0,True,,,,"Tags no intangible assets, which its 10-Ks call immaterial and include in other long-term assets: 0 wherever its balance sheet prints, after any figure the alternatives before read"

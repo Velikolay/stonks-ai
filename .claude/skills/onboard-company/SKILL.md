@@ -74,24 +74,29 @@ and each refresh stage do. Paths are relative to the repository root.
    COMPANY_IDS=<id>` stores the first ticker's whole daily history in one
    request and refreshes the company's `prices` group. The schedule does
    the same on its next run, since a listing never fetched is always
-   asked. Then read `make diagnose COMPANY_IDS=<id> FILES=20`
-   (docs/market-data.md, section 12) and settle each row:
+   asked. A depositary share (an ADS) stands for some number of the
+   company's shares, whatever `20` lists, the first ticker included (TSMC's
+   TSM): give the listing a `price-listings.csv` row (`priced` true) whose
+   `ordinary_per_unit` gives that number, quoting in its `note` the
+   document that states it (TSMC's ADS is five shares, from its Q2 2010
+   release), or every market cap and per-share ratio is off by that factor
+   and no diagnostic says so. The ingest copies it to `raw.price_series` on
+   each run, so run `make prices-ingest COMPANY_IDS=<id>` again after
+   adding the row. Then read `make diagnose COMPANY_IDS=<id>
+   FILES=20` (docs/market-data.md, section 12) and settle each row:
    - **No priced listing**: the provider does not know the first ticker
      (a foreign listing, a class suffix). Add the ticker that trades to
      `company-ids.csv` under the same id, and a `price-listings.csv` row
      in the company's folder pricing it (`priced` true), with the first
      ticker's row at `priced` false. A second listing to price beside the
-     first (another share class) is a `priced` true row alone. A
-     depositary share (an ADS) stands for some number of the company's
-     shares: its row's `ordinary_per_unit` gives it, quoting the document
-     that states it (TSMC's ADS is five shares, from its Q2 2010
-     release), or every market cap and per-share ratio is off by that
-     factor.
+     first (another share class) is a `priced` true row alone.
    - **Trading days a listing in another currency than its company's
      reports has no exchange rate for**: `make prices-ingest` stores the
-     daily USD rates of every currency a priced listing needs (the ECB
-     for EUR, the Federal Reserve's H.10 for TWD, Yahoo otherwise), so a
-     row means a source failed: read the run's log and run it again.
+     daily USD rates of every currency a priced listing needs (the ECB,
+     through Frankfurter, for every currency it publishes, the euro
+     among them; the Federal Reserve's H.10 for the Taiwan dollar; Yahoo
+     otherwise), so a row means a source failed: read the run's log and
+     run it again.
    - **A split only the filings show**, with no move in the bars: the
      provider applies it to its prices without listing it. Add a
      `price-splits.csv` row quoting the document that states it (ASML's
@@ -249,8 +254,11 @@ make diagnose COMPANY_IDS=<id> FILES=18,21
    first printed, with the two figures it divides beside it). A ratio off
    where its inputs are right is a formula, and a finding for every
    company.
-5. After each edit, load, refresh `STAGES=ratios` and read `18` and `21`
-   again, as the reference's "Changing an input row" says.
+5. After each edit, load, refresh and read `18` and `21` again. An edit to
+   `ratio-input-sources.csv` alone needs only `STAGES=ratios`, as the
+   reference's "Changing an input row" says; a statement or KPI fix needs
+   a plain `make refresh COMPANY_IDS=<id>`, which rebuilds the statements,
+   the KPIs and then the ratios.
 
 ## Checkpoints with the user
 

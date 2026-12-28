@@ -2,22 +2,26 @@
 
 What each section of `21_ratios.sql` lists, where its fix lives, and which
 rows are not defects. The design is [docs/ratios.md](../../../../docs/ratios.md);
-the rows already read are in its section 6 (fixed in the upstream fixes,
-explained, and left as they are) and section 10 (each check, measured when
-it was built). A row neither section names is a finding.
+the rows already read are in its section 4 (each input's coverage, and the
+companies it does not apply to or reaches only in part), section 6 (fixed in
+the upstream fixes, explained, and left as they are) and section 10 (each
+check, measured when it was built). A row none of the three names is a
+finding.
 
 ## Where a ratio is wrong
 
-The ratios group computes nothing a filing or a document did not print: an
-input is one line, concept or KPI chosen by `ratio-input-sources.csv`, and a
+The ratios group computes nothing a filing, a document or the price
+provider did not print: an input is one line, concept or KPI chosen by
+`ratio-input-sources.csv`, or a market input from the stored prices, and a
 ratio is an expression of the catalog over the inputs. So a wrong ratio has
-one of four causes, and its fix lives in one of four places:
+one of five causes, and its fix lives in one of five places:
 
 | Cause | Fix |
 | --- | --- |
 | The statement figure is wrong (a sign, a quarter, a restated year) | `fix-statements`, in the statement overrides; the ratios follow on the next plain refresh |
 | The KPI figure is wrong or missing (a scale, a placement, a gap) | `fix-kpis` |
 | The right figure exists and the input reads another one, or none | the company's `ratio-input-sources.csv` (below) |
+| A market input is wrong (the close, a split, the shares one traded unit stands for, an exchange rate) | the prices: `20`, the company's `price-listings.csv` (`ordinary_per_unit`) or `price-splits.csv` (The market inputs, below) |
 | The inputs are right and the ratio is not | the catalog's expression ([catalog.py](../../../../filings/ratios/catalog.py), [formulas.py](../../../../filings/ratios/formulas.py)): a code change, proven by snapshots of every company (`debug-pipeline-code`) |
 
 Never change ratio code, or a global row, to make a company's row pass.
@@ -75,9 +79,14 @@ company prints, or it prints none. Search its statement lines and the
 `xbrl` documents' tags for the figure; a concept or KPI found is a row, a
 figure the company does not report (an unclassified balance sheet, no
 inventory) is a `none` row with its note, and the section drops it. A
-balance the face folds into a wider line (gaps 12 and 13: Amazon's
-intangibles, Netflix's receivables) waits for the notes' tags, read as KPIs
-like the debt parts.
+balance the face folds into a wider line is read from the notes' tag, a
+KPI of category `input` (gaps 12 and 13: Amazon's intangibles, Netflix's
+receivables, Moody's payables). Where no note tags it either, search the
+company's `xbrl` documents for the concept family (`row_label ilike
+'%Intangible%'`) before writing the `none` row: a tag that holds something
+else is no source (Netflix's `FiniteLivedIntangibleAssetsNet` is its
+content), and one part alone is no total (Walmart's indefinite-lived
+intangibles).
 
 **Periods inside an input series that the input lacks.** A quarter or year
 the company's other inputs have. Look at the same period upstream first:
@@ -87,7 +96,16 @@ hole, a `tagged` row read only where the statement it names is held, or a
 sum refused for a part the year ends around it give (Amazon's and Costco's
 total debt in the 10-Qs that fold their finance leases: explained). A
 dividend or buyback quarter in a year with the figure is a quarter the line
-opens after (Costco's first quarters, its first payment in the second).
+opens after (Costco's first quarters, its first payment in the second). A
+balance read from a 10-K's note in a year whose 10-Qs tag it in no quarter
+is not listed for those quarters; a year a note tags none of is, and is
+explained once the company's `xbrl` documents show no tag that year
+(Apple's intangibles in fiscal 2018-2024, Costco's goodwill in fiscal
+2014-2018). A `tagged` figure equal to another line the statement prints
+in that period is refused as a second tag, which now and then is a
+coincidence (Walmart's fiscal 2012 stock-based compensation and capital
+lease payments, both 355 million): explained, since the rule is what
+keeps NVIDIA's short-term debt from counting twice.
 
 **Inputs below zero that are amounts, balances or counts.** A sign. A
 statement figure filed with the other sign is `fix-statements` (`07`); a
@@ -214,10 +232,13 @@ listing, so a wrong one is usually a price: `20` lists the splits the
 provider and the filings disagree on, and for a listing in another
 currency than its company's reports the trading days with no exchange
 rate. Check a period by hand against its quote: the close, the split
-factor, the shares one unit stands for, the rate. The daily values are
-`GET /ratios/?ticker=<T>&ratios=pe&range=all&interval=1y`. A daily P/E at a
-year end differs from the period ratio of that year, since on that day the
-year's fourth quarter was not yet published (`as_known`).
+factor, the shares one unit stands for, the rate. The daily values around a
+fiscal year end are
+`GET /ratios/?ticker=<T>&ratios=pe&start=<a week before>&end=<the year end>&interval=1d`:
+the last bar is the period's close. `interval=1y` samples calendar years,
+whose last bar is a fiscal year end only for a December filer. A daily P/E
+on the fiscal year end differs from the period ratio of that year, since on
+that day the year's fourth quarter was not yet published (`as_known`).
 
 ## 18's ratio rows
 

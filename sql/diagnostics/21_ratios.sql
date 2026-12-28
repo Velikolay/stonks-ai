@@ -12,8 +12,10 @@
 -- No row of ratio_inputs for the input and no none row for the company: its
 -- line is under a concept none of the input's rows lists (add a company row
 -- with it), or the company has no such line (add a none row saying why).
--- A balance its balance sheet folds into another line (Amazon's intangibles
--- in other assets) stays here until the notes' tags are read. Short-term
+-- A balance its balance sheet folds into another line is read from the
+-- notes' tag (Amazon's intangibles in other assets); one no note tags
+-- either is a none row naming what the filings print (Walmart's
+-- intangibles, of which it tags the indefinite-lived alone). Short-term
 -- debt and finance leases are left out, since a company that borrows no
 -- such way prints no such line (total debt sums the blocks it has), and so
 -- are the inputs only the debt checks below read: a check without its
@@ -56,11 +58,41 @@ ORDER BY c.company_id;
 -- long-term debt from 2014 to 2021, Visa's to 2015), and the inputs only
 -- the debt checks read are tagged in the 10-Ks' notes, so neither is read;
 -- total debt is, since a quarter lacking a material block has none (Amazon's
--- and Costco's 10-Qs tag no finance leases).
+-- and Costco's 10-Qs tag no finance leases). A balance read from a 10-K's
+-- note in a year whose 10-Qs give it in no quarter has nothing to read in
+-- them, so its first three quarters are left out where that year's fourth
+-- comes from an alternative with a tagged row (Amazon's intangibles,
+-- Costco's goodwill); a year missing whole is still a yearly row.
 WITH stated AS (
     SELECT DISTINCT company_id, granularity, fiscal_year, fiscal_quarter
     FROM derived.ratio_inputs
     WHERE source = 'statement' AND granularity IN ('quarterly', 'yearly')
+),
+applied AS (
+    -- The rows each company reads an input by: its own, else the global ones.
+    SELECT c.company_id, s.input, s.alternative, s.source
+    FROM (SELECT DISTINCT company_id FROM derived.ratio_inputs) c
+    JOIN config.ratio_input_sources s
+      ON s.company_id = c.company_id
+      OR (s.company_id = 0 AND NOT EXISTS (
+              SELECT 1 FROM config.ratio_input_sources o
+              WHERE o.company_id = c.company_id AND o.input = s.input))
+),
+year_end_notes AS (
+    SELECT r.company_id, r.input, r.fiscal_year
+    FROM derived.ratio_inputs r
+    WHERE r.granularity = 'quarterly' AND r.fiscal_quarter = 4
+      AND EXISTS (
+          SELECT 1 FROM applied a
+          WHERE a.company_id = r.company_id AND a.input = r.input
+            AND a.alternative = r.alternative AND a.source = 'tagged'
+      )
+      AND NOT EXISTS (
+          SELECT 1 FROM derived.ratio_inputs q
+          WHERE q.company_id = r.company_id AND q.input = r.input
+            AND q.granularity = 'quarterly' AND q.fiscal_year = r.fiscal_year
+            AND q.fiscal_quarter < 4
+      )
 ),
 spans AS (
     SELECT company_id, input, granularity,
@@ -100,6 +132,11 @@ WHERE NOT EXISTS (
            SELECT 1 FROM derived.ratio_inputs y
            WHERE y.company_id = s.company_id AND y.input = s.input
              AND y.granularity = 'yearly' AND y.fiscal_year = p.fiscal_year
+       ))
+  AND NOT (s.granularity = 'quarterly' AND p.fiscal_quarter < 4 AND EXISTS (
+           SELECT 1 FROM year_end_notes n
+           WHERE n.company_id = s.company_id AND n.input = s.input
+             AND n.fiscal_year = p.fiscal_year
        ))
 GROUP BY s.company_id, s.input, s.granularity
 ORDER BY s.company_id, s.input, s.granularity;

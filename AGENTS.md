@@ -1851,8 +1851,8 @@ How to read each file's rows, and which rows are not defects: `01`-`12` in
 `17` and `19` in [fix-kpis](.claude/skills/fix-kpis/SKILL.md), `20` in
 [docs/market-data.md](docs/market-data.md) (Diagnostics and monitoring),
 `21` in [review-company](.claude/skills/review-company/references/reading-ratios.md),
-with the rows already read in [docs/ratios.md](docs/ratios.md) (sections 6
-and 10).
+with the rows already read in [docs/ratios.md](docs/ratios.md) (sections 4,
+6 and 10).
 
 ## Balance Sheet structure
 
@@ -3860,12 +3860,20 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   lines from fiscal 2015.
 - The notes' figures the face statements leave out (the current portion of
   debt inside accrued expenses, finance leases, the maturity table,
-  interest expense printed net, the cover's shares outstanding) are
-  global KPIs of category `input`, mapped from the `xbrl` documents; the
-  KPI page and `17` and `19` leave them out. A `tagged` row reads one only
+  interest expense printed net, the cover's shares outstanding, and
+  goodwill, intangibles, receivables, payables and stock-based
+  compensation where a face line folds them in: Amazon's intangibles,
+  Netflix's receivables, Moody's payables, Walmart's stock-based
+  compensation) are global KPIs of category `input`, mapped from the
+  `xbrl` documents; the KPI page and `17` and `19` leave them out. A
+  `tagged` row reads one only
   in a period whose statement, named in `statement`, the tables hold, and
   only where none of its lines prints the amount, so a second tag of a
-  printed line is never added. `agrees_with` names an input the
+  printed line is never added (now and then that refuses a coincidence:
+  Walmart's fiscal 2012 stock-based compensation equals its capital lease
+  payments, 355 million). A tag that holds something else is no source,
+  and a company row leaves it out: Netflix's `FiniteLivedIntangibleAssetsNet`
+  is its content assets. `agrees_with` names an input the
   alternative's figure must be within 1% of (`long_term_debt` with the
   notes' current portion against `debt_principal_net`, the maturity table
   less the discount), else the next alternative applies; a quarter with no
