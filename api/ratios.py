@@ -105,7 +105,8 @@ class RatioInput(BaseModel):
     input: str
     label: str
     #: currency (an amount in ``currency``), per_share (one per share, in
-    #: ``currency``), shares or count, so a reader formats it without
+    #: ``currency``), shares, count or percent (the consensus' expected EPS
+    #: growth, which PEG divides by), so a reader formats it without
     #: guessing from its size.
     unit: str
     granularity: str
