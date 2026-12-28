@@ -30,9 +30,11 @@ from .formulas import (
     YEARLY,
     AfterTax,
     Amount,
+    Change,
     Combination,
     Expression,
     Growth,
+    Over,
     Quotient,
     Sum,
     inputs_of,
@@ -44,8 +46,9 @@ from .formulas import (
 #: does not add up.
 Kind = Literal["flow", "balance", "average"]
 #: An amount in the company's reporting currency, one per share, a count of
-#: shares, or another count (employees).
-Unit = Literal["currency", "per_share", "shares", "count"]
+#: shares, another count (employees), or a rate in percent (the consensus'
+#: expected growth).
+Unit = Literal["currency", "per_share", "shares", "count", "percent"]
 
 
 @dataclass(frozen=True)
@@ -292,12 +295,92 @@ INPUTS: dict[str, Input] = {
             "Cash dividends per share with an ex-date in the period, from the "
             "listing's price actions, on today's share count",
         ),
+        Input(
+            "forward_eps",
+            "Forward EPS",
+            "balance",
+            "per_share",
+            "The analysts' consensus EPS for the twelve months after the "
+            "period's last trading day, as known that day: the next fiscal "
+            "year not yet reported blended with the one after by the share "
+            "of it still ahead, on today's share count",
+        ),
+        Input(
+            "forward_eps_fy1",
+            "Consensus EPS, current fiscal year",
+            "balance",
+            "per_share",
+            "The consensus EPS of the first fiscal year not yet reported on "
+            "the period's last trading day",
+        ),
+        Input(
+            "forward_eps_fy2",
+            "Consensus EPS, next fiscal year",
+            "balance",
+            "per_share",
+            "The consensus EPS of the fiscal year after it",
+        ),
+        Input(
+            "eps_year_ago",
+            "EPS a year ago, the consensus' basis",
+            "balance",
+            "per_share",
+            "The last reported fiscal year's EPS as the estimates provider "
+            "gives it beside the consensus, on the analysts' basis (often "
+            "adjusted)",
+        ),
+        _balance(
+            "forward_revenue",
+            "Forward revenue",
+            "The consensus revenue for the twelve months after the period's "
+            "last trading day, blended as forward EPS is",
+        ),
+        _balance(
+            "forward_revenue_fy1",
+            "Consensus revenue, current fiscal year",
+            "The consensus revenue of the first fiscal year not yet reported",
+        ),
+        _balance(
+            "forward_revenue_fy2",
+            "Consensus revenue, next fiscal year",
+            "The consensus revenue of the fiscal year after it",
+        ),
+        _balance(
+            "revenue_year_ago",
+            "Revenue a year ago, the consensus' basis",
+            "The last reported fiscal year's revenue as the estimates "
+            "provider gives it beside the consensus",
+        ),
+        Input(
+            "forward_eps_growth",
+            "Expected EPS growth",
+            "balance",
+            "percent",
+            "The yearly EPS growth the consensus expects: from the current "
+            "fiscal year to the furthest of the third to fifth it holds, "
+            "else the long-term rate the provider or a public page gives",
+        ),
     )
 }
 
 #: The inputs read from the company's first priced listing, for every
 #: priced company, and never from ``ratio-input-sources.csv``.
 MARKET_INPUTS = ("price", "market_cap", "dividends_per_share")
+
+#: The inputs read from the analysts' consensus of the company's first
+#: priced listing at each period's last trading day (the estimates
+#: pipeline's ``forward_bases``), and never from ``ratio-input-sources.csv``.
+FORWARD_INPUTS = (
+    "forward_eps",
+    "forward_eps_fy1",
+    "forward_eps_fy2",
+    "eps_year_ago",
+    "forward_revenue",
+    "forward_revenue_fy1",
+    "forward_revenue_fy2",
+    "revenue_year_ago",
+    "forward_eps_growth",
+)
 
 
 #: How a ratio reads: a percent (45.3 is 45.3%), a multiple (1.8x), days,
@@ -431,17 +514,39 @@ def _market(
     expression: Expression,
     daily: str,
     description: str,
+    category: str = "valuation",
 ) -> Ratio:
     return Ratio(
         key,
         label,
-        "valuation",
+        category,
         unit,
         granularities,
         formula,
         expression,
         description,
         daily=daily,
+    )
+
+
+def _expected(
+    key: str, label: str, now: str, then: str, columns: tuple[str, str]
+) -> Ratio:
+    """The growth the consensus expects, from two of its figures known on
+    one day (the inputs ``now`` and ``then``, the daily query's ``columns``);
+    none where the earlier is not positive."""
+    later, earlier = columns
+    return _market(
+        key,
+        label,
+        "percent",
+        BALANCE_SPANS,
+        f"{now} / {then} - 1",
+        Change(of("close", now), of("close", then)),
+        f"CASE WHEN {earlier} > 0 THEN ({later} / {earlier} - 1) * 100 END",
+        f"{label}: the consensus known on the day; none where the year it "
+        "grows from is not positive",
+        category="growth",
     )
 
 
@@ -1058,6 +1163,112 @@ RATIO_LIST: tuple[Ratio, ...] = (
         Combination((("dividend_yield", 1), ("buyback_yield", 1))),
         _over("(dividends_ttm * shares + repurchases_ttm) * 100", _MARKET_CAP),
         "The dividend yield plus the buyback yield",
+    ),
+    _market(
+        "forward_pe",
+        "Forward P/E",
+        "multiple",
+        BALANCE_SPANS,
+        "price / forward_eps",
+        Quotient(of("close", "price"), of("close", "forward_eps"), "multiple"),
+        _over("pf", "eps_ntm"),
+        "The close over the consensus EPS of the next twelve months known "
+        "that day: the current fiscal year blended with the next by the "
+        "share of it still ahead; none where it is not positive",
+    ),
+    _market(
+        "forward_pe_fy1",
+        "Forward P/E, current fiscal year",
+        "multiple",
+        BALANCE_SPANS,
+        "price / forward_eps_fy1",
+        Quotient(of("close", "price"), of("close", "forward_eps_fy1"), "multiple"),
+        _over("pf", "eps_fy1"),
+        "The close over the consensus EPS of the first fiscal year not yet " "reported",
+    ),
+    _market(
+        "forward_pe_fy2",
+        "Forward P/E, next fiscal year",
+        "multiple",
+        BALANCE_SPANS,
+        "price / forward_eps_fy2",
+        Quotient(of("close", "price"), of("close", "forward_eps_fy2"), "multiple"),
+        _over("pf", "eps_fy2"),
+        "The close over the consensus EPS of the fiscal year after it",
+    ),
+    _market(
+        "peg",
+        "PEG",
+        "multiple",
+        BALANCE_SPANS,
+        "forward_pe / forward_eps_growth",
+        Over("forward_pe", of("close", "forward_eps_growth")),
+        "CASE WHEN eps_ntm > 0 AND eps_growth > 0 "
+        "THEN pf / eps_ntm / (eps_growth * 100) END",
+        "The forward P/E over the yearly EPS growth the consensus expects, "
+        "in percent: to the furthest of the third to fifth fiscal year it "
+        "holds, else the long-term rate; none where either is not positive",
+    ),
+    _market(
+        "forward_ps",
+        "Forward P/S",
+        "multiple",
+        BALANCE_SPANS,
+        "market_cap / forward_revenue",
+        Quotient(of("close", "market_cap"), of("close", "forward_revenue"), "multiple"),
+        _over(_MARKET_CAP, "revenue_ntm"),
+        "Market capitalization over the consensus revenue of the next twelve " "months",
+    ),
+    _market(
+        "forward_ev_sales",
+        "Forward EV/Sales",
+        "multiple",
+        BALANCE_SPANS,
+        "enterprise_value / forward_revenue",
+        Quotient(of("close", *_ENTERPRISE), of("close", "forward_revenue"), "multiple"),
+        _over(_EV, "revenue_ntm"),
+        "Enterprise value over the consensus revenue of the next twelve months",
+    ),
+    _expected(
+        "expected_eps_growth",
+        "Expected EPS growth, current fiscal year",
+        "forward_eps_fy1",
+        "eps_year_ago",
+        ("eps_fy1", "eps_year_ago"),
+    ),
+    _expected(
+        "expected_eps_growth_next",
+        "Expected EPS growth, next fiscal year",
+        "forward_eps_fy2",
+        "forward_eps_fy1",
+        ("eps_fy2", "eps_fy1"),
+    ),
+    _expected(
+        "expected_revenue_growth",
+        "Expected revenue growth, current fiscal year",
+        "forward_revenue_fy1",
+        "revenue_year_ago",
+        ("revenue_fy1", "revenue_year_ago"),
+    ),
+    _expected(
+        "expected_revenue_growth_next",
+        "Expected revenue growth, next fiscal year",
+        "forward_revenue_fy2",
+        "forward_revenue_fy1",
+        ("revenue_fy2", "revenue_fy1"),
+    ),
+    _market(
+        "expected_eps_growth_long_term",
+        "Expected EPS growth, long term",
+        "percent",
+        BALANCE_SPANS,
+        "forward_eps_growth",
+        Amount(of("close", "forward_eps_growth")),
+        "eps_growth * 100",
+        "The yearly EPS growth the consensus expects: from the current "
+        "fiscal year to the furthest of the third to fifth it holds, else "
+        "the long-term rate the provider or a public page gives",
+        category="growth",
     ),
 )
 

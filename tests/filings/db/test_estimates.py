@@ -582,3 +582,49 @@ async def test_a_stored_nan_loads_as_no_figure(listing, test_engine, test_db_url
     (row,) = frame.to_dicts()
     assert row["year_ago"] is None
     assert row["mean"] == Decimal("31300000") and row["analysts"] == 2
+
+
+async def test_the_ratios_read_the_forward_base_in_effect_on_each_close(
+    db, listing, test_engine
+):
+    """``make estimates-ingest`` runs the ratios where this hash moved: a
+    base in effect after the last close moves nothing they read."""
+    with test_engine.begin() as conn:
+        conn.execute(text("TRUNCATE derived.period_prices, derived.forward_bases"))
+        conn.execute(
+            text(
+                "INSERT INTO derived.period_prices (company_id, ticker_id, "
+                "fiscal_year, fiscal_quarter, period_start, period_end, close_date, "
+                "close, average_close, high, low, volume, trading_days, "
+                "split_factor, total_factor) VALUES (:c, :t, 2026, 4, '2026-06-28', "
+                "'2026-09-26', '2026-09-25', 250, 240, 260, 230, 1000, 63, 1, 1)"
+            ),
+            {"c": listing.company_id, "t": listing.ticker_id},
+        )
+
+    def base(day: str, eps: str) -> None:
+        with test_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO derived.forward_bases (company_id, ticker_id, "
+                    "effective_date, fiscal_year, fy1_end, split_factor, eps_fy1, "
+                    "approximate) VALUES (:c, :t, :day, 2027, '2027-09-25', 1, :eps, "
+                    "false)"
+                ),
+                {
+                    "c": listing.company_id,
+                    "t": listing.ticker_id,
+                    "day": day,
+                    "eps": eps,
+                },
+            )
+
+    assert await db.estimates.ratio_reads([listing.company_id]) == {}
+    base("2026-09-01", "8.1")
+    first = await db.estimates.ratio_reads([listing.company_id, 999])
+    assert set(first) == {listing.company_id}
+    base("2026-12-27", "9.4")
+    assert await db.estimates.ratio_reads([listing.company_id]) == first
+    base("2026-09-20", "8.2")
+    assert await db.estimates.ratio_reads([listing.company_id]) != first
+    assert await db.estimates.ratio_reads([]) == {}

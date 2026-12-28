@@ -12,11 +12,16 @@ fiscal periods (docs/estimates.md, section 9).
   today's count, beside the company's own EPS as first printed (the KPI
   tables), and which of the two the actual follows.
 
-The rules are in :mod:`filings.market.estimates.placement` and
-:mod:`filings.market.estimates.surprises`. A snapshot no period takes is
-left out, and diagnostic ``22`` lists it. Phase 5 adds the forward bases
-the daily ratios divide by. The group follows the KPIs, whose EPS the
-surprises read, so ``STAGES=kpi`` runs it too.
+- ``forward_bases``: what each listing's forward ratios divide by, from
+  each day it changes: the consensus of its next fiscal years and the
+  long-term rate as known the day before, which the ratios pipeline reads
+  (published).
+
+The rules are in :mod:`filings.market.estimates.placement`,
+:mod:`filings.market.estimates.surprises` and
+:mod:`filings.market.estimates.forward`. A snapshot no period takes is
+left out, and diagnostic ``22`` lists it. The group follows the KPIs,
+whose EPS the surprises read, so ``STAGES=kpi`` runs it too.
 ``make estimates-ingest`` runs the group for the companies whose
 estimates it changed, and every refresh of a company runs it after the
 prices, so a filing that moves a quarter's end moves its estimates too.
@@ -38,6 +43,7 @@ from filings.core.pipelines import Pipeline, Stage
 from filings.core.schemas import (
     CONSENSUS_ESTIMATES,
     ESTIMATE_SURPRISES,
+    FORWARD_BASES,
     MANUAL_ESTIMATES,
 )
 from filings.fiscal_periods import FiscalCalendar
@@ -51,12 +57,14 @@ from filings.models.estimates import (
     PER_SHARE,
     PROVIDER,
     QUARTER,
+    REVENUE,
     TREND,
     YEAR,
 )
 from filings.models.prices import SPLIT
 from filings.splits.counts import Switch, per_share_factor
 
+from .forward import Snapshot, bases
 from .placement import (
     WHOLE_YEAR,
     Key,
@@ -535,6 +543,85 @@ def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
     )
 
 
+def _snapshots(rows: pl.DataFrame) -> dict[int, list[Snapshot]]:
+    """Per listing, its placed fiscal years' EPS and revenue and its
+    long-term rates."""
+    found: dict[int, list[Snapshot]] = defaultdict(list)
+    wanted = rows.filter(
+        ((pl.col("period") == YEAR) & pl.col("metric").is_in([EPS, REVENUE]))
+        | (pl.col("metric") == EPS_GROWTH_LONG_TERM)
+    )
+    for r in wanted.iter_rows(named=True):
+        found[r["ticker_id"]].append(
+            Snapshot(
+                metric=r["metric"],
+                fiscal_year=r["fiscal_year"] if r["period"] == YEAR else None,
+                as_of=r["as_of"],
+                seen_through=r["seen_through"],
+                mean=r["mean"],
+                year_ago=r["year_ago"],
+                currency=r["currency"],
+                origin=r["origin"],
+                snapshot_id=r["snapshot_id"],
+                reported_on=r["reported_on"],
+            )
+        )
+    return found
+
+
+def run_forward_bases(data: CompanyData) -> pl.DataFrame:
+    """Each listing's forward bases from each day they change, from its
+    placed consensus (:func:`filings.market.estimates.forward.bases`)."""
+    placed = data.table("consensus_estimates")
+    calendar = calendar_of(data.table("filings"))
+    if calendar is None or placed.is_empty():
+        return FORWARD_BASES.empty()
+    calendar = ahead(calendar)
+    by_listing = _snapshots(placed)
+    years = [
+        r.fiscal_year for rows in by_listing.values() for r in rows if r.fiscal_year
+    ]
+    if not years:
+        return FORWARD_BASES.empty()
+    year_ends = {
+        year: end
+        for year in range(min(years) - 1, max(years) + 2)
+        if (end := calendar.period_end_of(year, 4)) is not None
+    }
+    reported_by = provider_reported(
+        data.table("estimate_actuals"), calendar, data.table("estimate_reports")
+    )
+    filed = own_filing_days(data.table("filings"))
+    splits = split_lists(data.table("price_actions"))
+    currencies = {
+        r["ticker_id"]: (r["currency"] or "USD").upper()
+        for r in data.table("price_series").iter_rows(named=True)
+    }
+    out = []
+    for ticker_id in sorted(by_listing):
+        provider = reported_by.get(ticker_id, {})
+        reported = {
+            year: day
+            for year in year_ends
+            if (day := reported_on((year, WHOLE_YEAR), provider, filed)) is not None
+        }
+        for b in bases(
+            by_listing[ticker_id],
+            year_ends,
+            reported,
+            [Switch(ex, new, old) for ex, new, old in splits.get(ticker_id, [])],
+            currencies.get(ticker_id, "USD"),
+        ):
+            out.append(
+                {"company_id": data.company_id, "ticker_id": ticker_id, **vars(b)}
+            )
+    if not out:
+        return FORWARD_BASES.empty()
+    return pl.DataFrame(out, schema=FORWARD_BASES.schema).sort(
+        "ticker_id", "effective_date"
+    )
+
+
 ESTIMATES = Pipeline(
     "estimates",
     (
@@ -564,8 +651,21 @@ ESTIMATES = Pipeline(
             ),
             run_estimate_surprises,
         ),
+        Stage(
+            "forward_bases",
+            FORWARD_BASES,
+            (
+                "consensus_estimates",
+                "estimate_actuals",
+                "estimate_reports",
+                "price_actions",
+                "price_series",
+                "filings",
+            ),
+            run_forward_bases,
+        ),
     ),
     config=(MANUAL_ESTIMATES,),
-    publishes=("consensus_estimates", "estimate_surprises"),
+    publishes=("consensus_estimates", "estimate_surprises", "forward_bases"),
     follows=("kpi",),
 )

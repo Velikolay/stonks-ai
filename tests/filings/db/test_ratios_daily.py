@@ -38,6 +38,8 @@ def _ex(name: str) -> tuple[str, str]:
 
 
 PE, MARKET_CAP, PB = _ex("pe"), _ex("market_cap"), _ex("pb")
+FORWARD_PE, PEG, FORWARD_PS = _ex("forward_pe"), _ex("peg"), _ex("forward_ps")
+GROWTH = _ex("expected_eps_growth")
 
 
 @pytest.fixture
@@ -47,7 +49,7 @@ def ticker(test_engine) -> int:
         conn.execute(
             text(
                 "TRUNCATE derived.price_adjustments, derived.valuation_bases, "
-                "derived.period_ratios"
+                "derived.period_ratios, derived.forward_bases"
             )
         )
         company = conn.execute(
@@ -305,6 +307,85 @@ async def test_latest_reads_each_listings_last_bar_and_its_base(
     assert last["pe"] is None and last["market_cap"] == pytest.approx(13000.0)
     # A listing with no base has its bar and no ratio.
     assert latest[bare]["fiscal_year"] is None and latest[bare]["market_cap"] is None
+
+
+def _forward(conn, ticker, day, **fields) -> None:
+    columns = ["company_id", "ticker_id", "effective_date", "fiscal_year"]
+    columns += ["fy1_start", "fy1_end", "approximate", *fields]
+    conn.execute(
+        text(
+            f"INSERT INTO derived.forward_bases ({', '.join(columns)}) "
+            "SELECT company_id, id, :day, 2020, '2019-09-28', '2020-09-26', false"
+            + "".join(f", :{k}" for k in fields)
+            + " FROM core.tickers WHERE id = :id"
+        ),
+        {"id": ticker, "day": day, **fields},
+    )
+
+
+#: Fiscal 2020's consensus, on today's count: the provider's own split
+#: factor puts the closes before the split on it.
+CONSENSUS = dict(
+    eps_currency="USD",
+    eps_fy1=Decimal(3),
+    eps_fy2=Decimal(4),
+    eps_year_ago=Decimal("2.5"),
+    revenue_currency="USD",
+    revenue_fy1=Decimal(250),
+    revenue_fy2=Decimal(300),
+    eps_growth_long_term=Decimal("0.1"),
+)
+
+
+async def test_the_forward_ratios_divide_each_close_by_the_consensus_of_its_day(
+    db, priced, test_engine
+):
+    with test_engine.begin() as conn:
+        _forward(
+            conn, priced, date(2020, 8, 28), split_factor=Decimal("0.25"), **CONSENSUS
+        )
+        _forward(conn, priced, date(2020, 8, 31), split_factor=Decimal(1), **CONSENSUS)
+        # The consensus went stale: nothing to divide by.
+        _forward(conn, priced, date(2020, 9, 1), split_factor=Decimal(1))
+    rows = await db.ratios.daily(
+        priced, "as_known", START, END, "day", [FORWARD_PE, PEG, FORWARD_PS, GROWTH]
+    )
+
+    def ntm(first, second, day):
+        share = (date(2020, 9, 26) - day).days / 364
+        return first * share + second * (1 - share)
+
+    eps = ntm(3, 4, date(2020, 8, 28))
+    revenue = ntm(250, 300, date(2020, 8, 28))
+    assert rows[0] == (date(2020, 8, 27), None, None, None, None)
+    # 480 on the old count is 120 on today's.
+    assert rows[1] == (
+        date(2020, 8, 28),
+        pytest.approx(120 / eps),
+        pytest.approx(120 / eps / 10),
+        pytest.approx(12000 / revenue),
+        pytest.approx(20.0),
+    )
+    assert rows[2][1] == pytest.approx(125 / ntm(3, 4, date(2020, 8, 31)))
+    assert rows[3] == (date(2020, 9, 1), None, None, None, None)
+    latest = await db.ratios.latest([priced], "as_known", [FORWARD_PE, MARKET_CAP])
+    assert latest[priced]["forward_pe"] is None
+    assert latest[priced]["market_cap"] == pytest.approx(13000.0)
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "DELETE FROM derived.forward_bases WHERE effective_date = '2020-09-01'"
+            )
+        )
+    latest = await db.ratios.latest([priced], "as_known", [FORWARD_PE])
+    assert latest[priced]["forward_pe"] == pytest.approx(
+        130 / ntm(3, 4, date(2020, 9, 1))
+    )
+    stored = await db.ratios.forward_bases(priced)
+    assert [r["effective_date"] for r in stored] == [
+        date(2020, 8, 28),
+        date(2020, 8, 31),
+    ]
 
 
 async def test_latest_period_ratios_take_each_ratios_last_period(

@@ -43,6 +43,12 @@ ORIGINS: tuple[str, ...] = (PROVIDER, TREND, HISTORY, ARCHIVE)
 #: placed beside the stored ones, never stored in ``raw``.
 MANUAL: Literal["manual"] = "manual"
 
+#: A snapshot is read for a day up to this many days after the last day it
+#: was seen; after that the period has no consensus that day
+#: (docs/estimates.md, section 9): the API's consensus as known on a day,
+#: and the forward bases the daily ratios divide by.
+STALE_DAYS = 120
+
 
 @dataclass(frozen=True)
 class Estimate:

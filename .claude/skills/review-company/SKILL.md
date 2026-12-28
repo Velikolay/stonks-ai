@@ -72,7 +72,7 @@ fixing anything:
 | Extraction precision or recall, `make kpi-eval` | `improve-kpi-extraction` |
 | A raw fact that is right but normalized wrong in a way no override can express; a fact in the filing's XBRL that is missing from `financial_facts`; one override that behaves differently for two companies | `debug-pipeline-code` |
 | `20`: daily prices (no priced listing, a series failed or refused, a listing behind its exchange, days it lacks, a close moving more than 40%, a split the provider and the filings disagree on, prices in a shell period) | No specialist: each row's shape and fix is in `onboard-company` phase 1 step 6; how to read the rows is docs/market-data.md section 12; `failed` and `conflict` in AGENTS.md, Daily prices |
-| `22`: analyst estimates (a listing with no series or a failed one, provider dates no period takes, a missing quarter or year ahead, a jump with no release, actuals that follow neither EPS series, manual estimates off their anchor, listings due a reading) | `source-consensus-estimates` for the due listings and the manual rows; the rest is read as docs/estimates.md, sections 9, 10 and 13, say |
+| `22`: analyst estimates (a listing with no series or a failed one, provider dates no period takes, a missing quarter or year ahead, a jump with no release, actuals that follow neither EPS series, manual estimates off their anchor, listings due a reading, a last bar with no forward P/E or PEG to divide by) | `source-consensus-estimates` for the due listings, the manual rows and a missing growth rate; the rest is read as docs/estimates.md, sections 9, 10, 12 and 13, say (the trading days with a forward base are a count, not a defect) |
 | `21`: ratio inputs and ratios (an input in no period or with a hole, below zero, quarters off their year, the debt and share-count checks, release dates, ratios out of range or off their KPI), and `18`'s `ratio-input-sources.csv` rows; a ratio someone says looks wrong | No specialist: [references/reading-ratios.md](references/reading-ratios.md) says, section by section, whether the fix is a statement (`fix-statements`), a KPI (`fix-kpis`), the company's `ratio-input-sources.csv`, a price (`20`, the company's `price-listings.csv` or `price-splits.csv`) or the catalog's formula (`debug-pipeline-code`) |
 
 Work in this order: statements, then segments, then KPIs. Coverage gaps and
@@ -157,7 +157,9 @@ real move over 40%, a split the provider lists with a documented reason, a
 de-SPAC's SPAC bars), and `22` lists nothing for the company but
 explained rows: a listing due that `source-consensus-estimates`'
 sources.md says no free page covers, an actual on neither basis that
-docs/estimates.md section 10 explains, a jump at a release, and `21`
+docs/estimates.md section 10 explains, a jump at a release, a last bar
+with no forward base where the provider serves one fiscal year or the
+newest consensus takes effect after the last bar stored, and `21`
 lists nothing for the company but rows docs/ratios.md section 4, 6 or 10
 explains (reading-ratios.md says which kinds are not defects). Explain each remaining rollup,
 sign-flip, conflicting-fact, value-anomaly, and remainder row as a

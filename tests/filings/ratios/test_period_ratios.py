@@ -18,6 +18,7 @@ from filings.core.schemas import PERIOD_RATIOS, RATIO_INPUTS
 from filings.ratios import formulas
 from filings.ratios.catalog import (
     EXPRESSIONS,
+    FORWARD_INPUTS,
     INPUTS,
     MARKET_INPUTS,
     RATIO_LIST,
@@ -355,6 +356,59 @@ def test_inputs_in_two_currencies_give_no_ratio():
     assert _value(out, "gross_margin") is None
 
 
+def test_the_forward_ratios_divide_the_close_by_the_consensus():
+    out = _ratios(
+        _year("price", 2024, "200"),
+        _year("market_cap", 2024, "3000"),
+        _year("forward_eps", 2024, "8"),
+        _year("forward_eps_fy1", 2024, "7.5"),
+        _year("forward_eps_fy2", 2024, "9"),
+        _year("eps_year_ago", 2024, "6"),
+        _year("forward_revenue", 2024, "400"),
+        _year("forward_revenue_fy1", 2024, "380"),
+        _year("forward_revenue_fy2", 2024, "418"),
+        _year("revenue_year_ago", 2024, "350"),
+        _year("forward_eps_growth", 2024, "12.5", currency=None),
+    )
+    assert _value(out, "forward_pe") == pytest.approx(25.0)
+    assert _value(out, "forward_pe_fy1") == pytest.approx(200 / 7.5)
+    assert _value(out, "forward_pe_fy2") == pytest.approx(200 / 9)
+    assert _value(out, "forward_ps") == pytest.approx(7.5)
+    assert _value(out, "expected_eps_growth") == pytest.approx(25.0)
+    assert _value(out, "expected_eps_growth_next") == pytest.approx(20.0)
+    assert _value(out, "expected_revenue_growth") == pytest.approx(
+        380 / 350 * 100 - 100
+    )
+    assert _value(out, "expected_revenue_growth_next") == pytest.approx(10.0)
+    assert _value(out, "expected_eps_growth_long_term") == pytest.approx(12.5)
+    # PEG is the forward P/E over the growth in percent, both kept.
+    assert _value(out, "peg") == pytest.approx(2.0)
+    assert _value(out, "peg", column="numerator") == pytest.approx(25.0)
+    assert _value(out, "peg", column="denominator") == pytest.approx(12.5)
+    assert _value(out, "peg", column="currency") is None
+
+
+def test_a_loss_or_no_growth_ahead_gives_no_forward_pe_or_peg():
+    out = _ratios(
+        _year("price", 2024, "200"),
+        _year("forward_eps", 2024, "-1"),
+        _year("forward_eps_fy1", 2024, "2"),
+        _year("eps_year_ago", 2024, "-3"),
+        _year("forward_eps_growth", 2024, "20", currency=None),
+    )
+    assert _value(out, "forward_pe") is None
+    assert _value(out, "peg") is None
+    # Growth from a loss is no rate.
+    assert _value(out, "expected_eps_growth") is None
+    out = _ratios(
+        _year("price", 2024, "200"),
+        _year("forward_eps", 2024, "8"),
+        _year("forward_eps_growth", 2024, "-2", currency=None),
+    )
+    assert _value(out, "forward_pe") == pytest.approx(25.0)
+    assert _value(out, "peg") is None
+
+
 def test_a_count_has_no_currency_beside_an_amount():
     out = _ratios(
         _year("revenue", 2024, "391035000000"),
@@ -423,8 +477,12 @@ def test_every_ratio_reads_inputs_the_catalog_and_the_global_config_know():
         assert ratio.granularities and set(ratio.granularities) <= set(GRANULARITIES)
         for key in ratio_inputs_of(ratio):
             assert key in INPUTS, (ratio.key, key)
-            # A market input is read from the prices, for every company.
-            assert key in configured or key in MARKET_INPUTS, (ratio.key, key)
+            # A market input is read from the prices, and a forward input
+            # from the estimates, for every company.
+            assert key in configured or key in MARKET_INPUTS + FORWARD_INPUTS, (
+                ratio.key,
+                key,
+            )
         if isinstance(ratio.expression, Combination):
             for part, _ in ratio.expression.parts:
                 assert set(ratio.granularities) <= set(RATIOS[part].granularities)

@@ -29,7 +29,10 @@ Derived, rebuilt by the ``estimates`` refresh group:
   quarter or year, its per-share figures on today's share count;
 - ``estimate_surprises``: each fiscal quarter's final consensus against
   the provider's actual, and which of the company's EPS series the actual
-  follows.
+  follows;
+- ``forward_bases``: what each listing's forward ratios divide by, from
+  each day it changes: the consensus of its next fiscal years as known the
+  day before.
 
 Revision ID: 0013
 Revises: 0012
@@ -409,8 +412,52 @@ def upgrade() -> None:
         schema="derived",
     )
 
+    op.create_table(
+        "forward_bases",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("ticker_id", sa.Integer(), nullable=False),
+        sa.Column("effective_date", sa.Date(), nullable=False),
+        # fy1, the first fiscal year not yet reported, from the end of the
+        # year before it to its own: the twelve months ahead blend it with
+        # fy2 by the share still ahead on each day.
+        sa.Column("fiscal_year", sa.Integer(), nullable=False),
+        sa.Column("fy1_start", sa.Date(), nullable=True),
+        sa.Column("fy1_end", sa.Date(), nullable=False),
+        # What a close on the row's days is multiplied by to stand on
+        # today's share count, by the price provider's splits.
+        sa.Column("split_factor", FIGURE, nullable=False),
+        sa.Column("eps_currency", sa.String(length=3), nullable=True),
+        sa.Column("eps_fy1", FIGURE, nullable=True),
+        sa.Column("eps_fy2", FIGURE, nullable=True),
+        sa.Column("eps_year_ago", FIGURE, nullable=True),
+        # The furthest of fy3 to fy5 the consensus holds, and the yearly
+        # rate from fy1 to it.
+        sa.Column("far_year", sa.Integer(), nullable=True),
+        sa.Column("eps_far", FIGURE, nullable=True),
+        sa.Column("eps_growth_far", FIGURE, nullable=True),
+        sa.Column("eps_growth_long_term", FIGURE, nullable=True),
+        sa.Column("revenue_currency", sa.String(length=3), nullable=True),
+        sa.Column("revenue_fy1", FIGURE, nullable=True),
+        sa.Column("revenue_fy2", FIGURE, nullable=True),
+        sa.Column("revenue_year_ago", FIGURE, nullable=True),
+        # The latest day of the snapshots read, and where fy1's came from.
+        sa.Column("as_of", sa.Date(), nullable=True),
+        sa.Column("origin", sa.String(), nullable=True),
+        # An estimate read names no currency (Yahoo's pages before 2010).
+        sa.Column("approximate", sa.Boolean(), nullable=False),
+        sa.PrimaryKeyConstraint("ticker_id", "effective_date"),
+        schema="derived",
+    )
+    op.create_index(
+        "ix_forward_bases_company_id",
+        "forward_bases",
+        ["company_id"],
+        schema="derived",
+    )
+
 
 def downgrade() -> None:
+    op.drop_table("forward_bases", schema="derived")
     op.drop_table("estimate_surprises", schema="derived")
     op.drop_table("consensus_estimates", schema="derived")
     op.drop_table("manual_estimates", schema="config")

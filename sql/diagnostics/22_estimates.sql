@@ -1,8 +1,10 @@
 -- Analyst consensus estimates (docs/estimates.md): what make
 -- estimates-ingest stored in raw.estimate_series, raw.estimate_snapshots and
 -- raw.estimate_reports, and how the estimates refresh group placed it on the
--- company's fiscal periods in derived.consensus_estimates and set each
--- quarter's consensus against its actual in derived.estimate_surprises. A consensus cannot be fetched
+-- company's fiscal periods in derived.consensus_estimates, set each
+-- quarter's consensus against its actual in derived.estimate_surprises,
+-- and kept what the forward ratios divide by in derived.forward_bases. A
+-- consensus cannot be fetched
 -- again for a past day, so a listing that stops being asked loses days for
 -- good: the first two sections are the ones to clear at once.
 
@@ -452,6 +454,86 @@ SELECT *
 FROM due
 WHERE reasons <> ''
 ORDER BY company_id, ticker;
+
+\echo '--- Listings whose last bar has no forward P/E or PEG to divide by ---'
+-- derived.forward_bases on each priced listing's last trading day: the
+-- consensus the forward ratios divide its close by (docs/estimates.md,
+-- section 12). A forward P/E needs the next fiscal year's EPS and, once
+-- part of that year is behind, the year after's; PEG also a growth rate,
+-- the far year's (an agent's reading) or the long-term one. A row here is
+-- a listing the provider serves one year for (Broadcom's until it rolls),
+-- no growth rate read (make estimates-due lists it), or a base gone stale
+-- because the ingest stopped (the second section).
+WITH last_bar AS (
+    SELECT ticker_id, max(trade_date) AS trade_date
+    FROM raw.price_bars GROUP BY ticker_id
+)
+SELECT t.company_id,
+       t.ticker,
+       l.trade_date AS last_bar,
+       f.effective_date,
+       f.fiscal_year AS fy1,
+       f.as_of,
+       f.eps_fy1,
+       f.eps_fy2,
+       f.far_year,
+       f.eps_growth_far,
+       f.eps_growth_long_term,
+       f.revenue_fy1,
+       f.revenue_fy2
+FROM last_bar l
+JOIN core.tickers t ON t.id = l.ticker_id
+LEFT JOIN LATERAL (
+    SELECT * FROM derived.forward_bases f
+    WHERE f.ticker_id = l.ticker_id AND f.effective_date <= l.trade_date
+    ORDER BY f.effective_date DESC LIMIT 1
+) f ON true
+WHERE f.eps_fy1 IS NULL OR f.eps_fy2 IS NULL
+   OR coalesce(f.eps_growth_far, f.eps_growth_long_term) IS NULL
+   OR f.revenue_fy1 IS NULL OR f.revenue_fy2 IS NULL
+ORDER BY t.company_id, t.ticker;
+
+\echo '--- Trading days with a forward base, by company and year ---'
+-- The share of each year's trading days, from the listing's first forward
+-- base, on which the forward ratios have something to divide by: the next
+-- two years' EPS (forward P/E), with a growth rate (PEG), and the next two
+-- years' revenue (forward P/S). A snapshot is read for 120 days after it
+-- was last seen, so a year the Internet Archive kept few copies of the
+-- provider's page for has gaps (2017, which it kept none of); none is
+-- filled from later figures. Not a defect: read it for the years a forward
+-- ratio can be charted on.
+WITH days AS (
+    SELECT t.company_id, t.ticker, b.ticker_id, b.trade_date
+    FROM raw.price_bars b
+    JOIN core.tickers t ON t.id = b.ticker_id
+    JOIN (SELECT ticker_id, min(effective_date) AS first_base
+          FROM derived.forward_bases GROUP BY ticker_id) s
+      ON s.ticker_id = b.ticker_id AND b.trade_date >= s.first_base
+)
+SELECT d.company_id,
+       d.ticker,
+       extract(year FROM d.trade_date)::int AS year,
+       count(*) AS trading_days,
+       round(100.0 * count(*) FILTER (
+           WHERE f.eps_fy1 IS NOT NULL AND f.eps_fy2 IS NOT NULL) / count(*), 1)
+           AS pct_forward_pe,
+       round(100.0 * count(*) FILTER (
+           WHERE f.eps_fy1 IS NOT NULL AND f.eps_fy2 IS NOT NULL
+             AND coalesce(f.eps_growth_far, f.eps_growth_long_term) IS NOT NULL)
+           / count(*), 1) AS pct_peg,
+       round(100.0 * count(*) FILTER (
+           WHERE f.revenue_fy1 IS NOT NULL AND f.revenue_fy2 IS NOT NULL)
+           / count(*), 1) AS pct_forward_ps,
+       round(100.0 * count(*) FILTER (WHERE f.approximate) / count(*), 1)
+           AS pct_approximate
+FROM days d
+LEFT JOIN LATERAL (
+    SELECT * FROM derived.forward_bases f
+    WHERE f.ticker_id = d.ticker_id AND f.effective_date <= d.trade_date
+    ORDER BY f.effective_date DESC LIMIT 1
+) f ON true
+GROUP BY d.company_id, d.ticker, extract(year FROM d.trade_date)
+ORDER BY d.company_id, d.ticker, year;
 
 \echo '--- Coverage by company, origin and year ---'
 -- Every listing's placed snapshots by the year of their first day: how many

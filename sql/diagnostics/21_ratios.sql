@@ -63,6 +63,9 @@ ORDER BY c.company_id;
 -- them, so its first three quarters are left out where that year's fourth
 -- comes from an alternative with a tagged row (Amazon's intangibles,
 -- Costco's goodwill); a year missing whole is still a yearly row.
+-- The forward inputs, the consensus at a period's close, are left out:
+-- their gaps are the days the archive kept no copy of the provider's
+-- page, which 22 reads.
 WITH stated AS (
     SELECT DISTINCT company_id, granularity, fiscal_year, fiscal_quarter
     FROM derived.ratio_inputs
@@ -99,7 +102,7 @@ spans AS (
            min(fiscal_year * 10 + fiscal_quarter) AS first_period,
            max(fiscal_year * 10 + fiscal_quarter) AS last_period
     FROM derived.ratio_inputs
-    WHERE granularity IN ('quarterly', 'yearly')
+    WHERE granularity IN ('quarterly', 'yearly') AND source <> 'estimates'
     GROUP BY company_id, input, granularity
 )
 SELECT s.company_id,
@@ -620,9 +623,10 @@ ORDER BY company_id, fiscal_year, fiscal_quarter, granularity, basis;
 -- before the company's first XBRL filing (Amazon's 1997-1999 letters, Moody's
 -- 2000-2002 reports, Netflix's second quarter of 2003). A daily ratio does not
 -- take such a figure; a recent period here is a release or filing not stored.
--- The market inputs (a close, its market capitalisation, the dividends) are
--- left out: a listing trades in periods no stored release reports on, and a
--- close is public the day it trades.
+-- The market inputs (a close, its market capitalisation, the dividends) and
+-- the forward ones (the consensus at the close) are left out: a listing
+-- trades in periods no stored release reports on, and a close and the
+-- consensus beside it are public the day it trades.
 SELECT company_id,
        granularity,
        min(fiscal_year) AS from_year,
@@ -632,6 +636,7 @@ SELECT company_id,
 FROM derived.ratio_inputs
 WHERE published_on IS NULL
   AND input NOT IN ('price', 'market_cap', 'dividends_per_share')
+  AND source <> 'estimates'
 GROUP BY company_id, granularity
 ORDER BY company_id, granularity;
 
@@ -654,6 +659,7 @@ WITH quarters AS (
       AND period_end IS NOT NULL
       AND published_on <= period_end + 100
       AND input NOT IN ('price', 'market_cap', 'dividends_per_share')
+      AND source <> 'estimates'
     GROUP BY company_id, fiscal_year, fiscal_quarter, published_on
 ),
 released AS (
@@ -743,10 +749,11 @@ ORDER BY i.company_id;
 -- enterprise value above 20 trillion or below 10 million dollars, at the
 -- period end's USD rate where it is in another currency (TSMC's NT$33.6
 -- trillion of 2024 is $1.0 trillion), a price to sales or
--- EV to sales above 1,000, a dividend yield above 50% or a buyback yield
--- above 100% (a price per depositary receipt over ordinary shares, a count
--- or dividend at another scale). Earnings multiples are left out: near zero
--- earnings they are large and right. A dividend yield above 10% is mostly a
+-- EV to sales above 1,000, trailing or forward, a dividend yield above 50%
+-- or a buyback yield above 100% (a price per depositary receipt over
+-- ordinary shares, a count or dividend at another scale). Earnings
+-- multiples, PEG and expected growth are left out: near zero earnings they
+-- are large and right. A dividend yield above 10% is mostly a
 -- special dividend or a return of capital the provider lists as one
 -- (Microsoft's $3 of November 2004, ASML's 2007 and 2012 repayments). Read
 -- the row's numerator and denominator, then the inputs of that period.
@@ -781,7 +788,8 @@ WHERE b.x IS NOT NULL
     OR (ratio IN ('market_cap', 'enterprise_value')
         AND (b.x / coalesce(fx.units_per_usd, 1) > 20e12
              OR b.x / coalesce(fx.units_per_usd, 1) < 10e6))
-    OR (ratio IN ('ps', 'ev_sales') AND b.x > 1000)
+    OR (ratio IN ('ps', 'ev_sales', 'forward_ps', 'forward_ev_sales')
+        AND b.x > 1000)
     OR (ratio = 'dividend_yield' AND b.x > 50)
     OR (ratio = 'buyback_yield' AND b.x > 100))
 GROUP BY company_id, ratio, granularity, fiscal_year, fiscal_quarter, value,

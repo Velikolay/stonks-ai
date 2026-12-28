@@ -38,7 +38,7 @@ flowchart TD
     fs --> splits
     pricesraw["raw price_bars + price_actions (make prices-ingest)"] --> prices["prices group: price_adjustments, period_prices"]
     raw --> prices
-    estraw["raw estimate_snapshots + estimate_actuals + estimate_reports (make estimates-ingest)"] --> estimates["estimates group: consensus_estimates, estimate_surprises"]
+    estraw["raw estimate_snapshots + estimate_actuals + estimate_reports (make estimates-ingest)"] --> estimates["estimates group: consensus_estimates, estimate_surprises, forward_bases"]
     pricesraw --> estimates
     raw --> estimates
     kpi --> estimates
@@ -47,6 +47,7 @@ flowchart TD
     kpi --> ratios
     splits --> ratios
     prices --> ratios
+    estimates --> ratios
     csv["migrations/data/global + companies/&lt;ticker&gt;/*.csv"] --> overrides[config tables]
     overrides --> p1
     overrides --> p2
@@ -107,7 +108,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions`, `estimate_series`, `estimate_snapshots`, `estimate_actuals`, `estimate_reports`, `estimate_payloads` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)), and the analysts' consensus as it stood each day, written by `make estimates-ingest` alone ([docs/estimates.md](docs/estimates.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts`, `manual_estimates` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
-| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `consensus_estimates`, `estimate_surprises`, `ratio_inputs`, `period_ratios` | Rebuilt by `make refresh`; never hand-edited |
+| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `consensus_estimates`, `estimate_surprises`, `forward_bases`, `ratio_inputs`, `period_ratios` | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
 `public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
@@ -544,17 +545,23 @@ by its calendar, its per-share figures on today's share count by the
 provider's own split list, with the day the period's results came out,
 and `estimate_surprises`, each quarter's final consensus against the
 provider's actual, beside the company's own GAAP and non-GAAP diluted EPS
-from the KPI tables (Analyst estimates, below). It follows the KPIs, so
-`STAGES=kpi` runs it after them; `make estimates-ingest` runs the group
-for the companies whose estimates it changed.
+from the KPI tables (Analyst estimates, below), and `forward_bases`, what
+each listing's forward ratios divide its close by on each day: the next
+two fiscal years' EPS and revenue, a far year and a growth rate, as known
+that day. It follows the KPIs, so `STAGES=kpi` runs it after them; `make
+estimates-ingest` runs the group for the companies whose estimates it
+changed, and the ratios group only for those whose ratios read a base
+that moved (the base in effect on a closed period's close: `ratio_reads`
+in [db/estimates.py](filings/db/estimates.py)), since a day's new
+consensus is read by the daily query.
 After it runs the `ratios` group ([ratios/stages.py](filings/ratios/stages.py),
 [docs/ratios.md](docs/ratios.md)): `ratio_inputs`, each input a ratio is
 computed from (revenue, cost of revenue, total debt, cash, share counts,
-the period's closing price and market cap, 46 in
-[catalog.py](filings/ratios/catalog.py)) per company and fiscal quarter,
+the period's closing price and market cap, the consensus at that close,
+55 in [catalog.py](filings/ratios/catalog.py)) per company and fiscal quarter,
 trailing twelve months and year, on both bases, read from
 `statement_lines` and the KPI series by `ratio-input-sources.csv` (Ratio
-inputs, below) and from `period_prices` and the actions, each with its
+inputs, below) and from `period_prices`, the actions and `forward_bases`, each with its
 source and quote, the day its period was first published and the day its
 figure was printed; then `period_ratios`, each of the catalog's ratios
 per period on both bases, with the two figures it divides, which `GET
@@ -562,14 +569,14 @@ per period on both bases, with the two figures it divides, which `GET
 trailing figures and balances as known on each day they changed, which
 the daily valuation ratios divide that day's close by (`GET /ratios/`,
 `GET /ratios/latest`). It follows the statements, the KPIs, the splits
-(a per-share figure is put on today's share count by `stock_splits`) and
-the prices, so any refresh that selects a stage of any of them runs it
-last. A failing KPI, split, price,
+(a per-share figure is put on today's share count by `stock_splits`), the
+prices and the estimates, so any refresh that selects a stage of any of
+them runs it last. A failing KPI, split, price,
 estimate or ratio stage leaves its group's tables as they were and never
 blocks the statements. `STAGES=kpi`, `STAGES=splits`, `STAGES=prices`,
 `STAGES=estimates` or `STAGES=ratios` runs a group (and `STAGES=kpi`
-the estimates and the ratios after it, `STAGES=splits` or
-`STAGES=prices` the ratios).
+the estimates and the ratios after it, `STAGES=splits`, `STAGES=prices`
+or `STAGES=estimates` the ratios).
 
 Rules shared by several stages (override precedence, the two conflict rules,
 rounding tolerances, unit canonicalisation, hashed row ids, sort order and
@@ -1842,7 +1849,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell, trading days a listing in another currency than its company reports in has no exchange rate for |
 | `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, periods with no day they were published, quarters dated by a release that prints none of their results, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses (market ratios included), ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, daily bases far from their four quarters as first printed, and every input's coverage per company |
-| `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% within 14 days on today's share count with no release before it, quarters whose actual follows neither of the company's EPS series, the basis of the actuals by company, archived pages read as nothing, archived figures in another currency than the live ones, manual estimates off the provider consensus of their day, the listings the agent should source (`make estimates-due`), and coverage by company, origin and year |
+| `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% within 14 days on today's share count with no release before it, quarters whose actual follows neither of the company's EPS series, the basis of the actuals by company, archived pages read as nothing, archived figures in another currency than the live ones, manual estimates off the provider consensus of their day, the listings the agent should source (`make estimates-due`), listings whose last bar has no forward P/E or PEG to divide by, the share of each year's trading days with a forward base, and coverage by company, origin and year |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -3710,13 +3717,14 @@ Each priced listing's analyst consensus is stored as it stood on each
 day: EPS and revenue for the next two quarters and fiscal years, with
 range, analyst count and currency, from Yahoo (personal use only; the
 provider is one interface, chosen by `ESTIMATES_PROVIDER`), and placed on
-the company's fiscal periods. The forward ratios (forward P/E, PEG) will
-divide by it. The design, the phases still to build (the ratios) and the
-owner's decisions are in [docs/estimates.md](docs/estimates.md). Phases 1
-to 4, the store, the daily ingest, the placement, the API, diagnostic
-`22`, the history (Yahoo's quarterly record and the Internet Archive's
-copies of its page) and the agent tier (the third fiscal year and a
-five-year growth rate from public pages), are built.
+the company's fiscal periods. The forward ratios (forward P/E, PEG,
+forward P/S and EV/Sales, expected growth) divide by it. The design, the
+phases still to build (the UI) and the owner's decisions are in
+[docs/estimates.md](docs/estimates.md). Phases 1 to 5, the store, the
+daily ingest, the placement, the API, diagnostic `22`, the history
+(Yahoo's quarterly record and the Internet Archive's copies of its page),
+the agent tier (the third fiscal year and a five-year growth rate from
+public pages) and the forward ratios, are built.
 
 ```bash
 make estimates-ingest                  # every priced listing's consensus today, then the estimates group of those it changed
@@ -3788,6 +3796,16 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   as first printed, GAAP and non-GAAP, and `basis`: which of the two the
   provider's actual follows (`gaap`, `adjusted`, `unknown`), so a forward
   P/E is set beside the EPS the analysts forecast.
+- `derived.forward_bases` holds, per priced listing, each day its
+  forward figures changed: `fy1`, the first fiscal year whose results
+  were not out (the provider's actual, else its 10-K or 20-F, else 100
+  days after its end), and `fy2`, each the latest snapshot seen within
+  120 days, the year before `fy1` as the provider gives it, a far year
+  and its yearly EPS growth from `fy1`, the long-term rate, and
+  `split_factor`, what a close of its days is multiplied by to stand on
+  the provider's count. A base known on a day takes effect the next; the
+  query blends `fy1` and `fy2` by the share of `fy1` still ahead on each
+  bar's day (docs/estimates.md, section 12).
 - `GET /estimates/?ticker=&as_of=` serves the consensus as known on a
   day (by default the last stored): per period the latest snapshot seen
   within 120 days whose results were not out, so Yahoo's stale periods
@@ -3944,6 +3962,15 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   the quote names the rate. A period no rate converts has no market
   input, so no series mixes two currencies, and the daily query converts
   each bar the same way, its `currency` the reporting one.
+- The forward inputs are no CSV row either: the consensus in effect on
+  a period's close day, from `forward_bases`, with source `estimates`
+  (`forward_eps` the next twelve months, `forward_eps_fy1` and `_fy2`,
+  `eps_year_ago`, their revenue twins, `forward_eps_growth` in percent),
+  on the market inputs' share count and currency, so a forward P/E at a
+  period's end equals the daily one on that day
+  ([ratios/forward.py](filings/ratios/forward.py)). A period with no
+  base seen within 120 days of its close has none: the archive's gaps
+  stay gaps.
 - Today's share count for prices is the same as for the filings' figures:
   the splits of `stock_splits`, each on the price provider's ex-date where
   the provider lists it within the split's window or 30 days of its date

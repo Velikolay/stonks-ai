@@ -27,9 +27,14 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel
 
 from filings.db import AsyncFilingsDatabase
-from filings.db.estimates import OK, STALE_DAYS, Listed
+from filings.db.estimates import OK, Listed
 from filings.market.prices.ingest import resolve_listings
-from filings.models.estimates import EPS_GROWTH_LONG_TERM, METRICS, PERIODS
+from filings.models.estimates import (
+    EPS_GROWTH_LONG_TERM,
+    METRICS,
+    PERIODS,
+    STALE_DAYS,
+)
 
 router = APIRouter(prefix="/estimates", tags=["estimates"])
 admin_router = APIRouter(prefix="/admin/estimates", tags=["admin"])
