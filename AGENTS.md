@@ -198,7 +198,7 @@ starting that kind of task.
 | Task | Skill |
 | --- | --- |
 | Add a company or a batch of tickers, end to end | [onboard-company](.claude/skills/onboard-company/SKILL.md) |
-| Something looks wrong, or check a company or all of them; holds the stop condition | [review-company](.claude/skills/review-company/SKILL.md) |
+| Something looks wrong, or check a company or all of them; holds the stop condition; ratio inputs and ratios (`21`) | [review-company](.claude/skills/review-company/SKILL.md) |
 | Statement lines, labels, tree, signs, Balance Sheet (`01`-`12`) | [fix-statements](.claude/skills/fix-statements/SKILL.md) |
 | Segment, product and geographic splits and charts (`13`-`16`, chart-audit) | [fix-segments](.claude/skills/fix-segments/SKILL.md) |
 | KPI mapping, gaps, completeness, anchors, manual facts (`17`, `19`) | [fix-kpis](.claude/skills/fix-kpis/SKILL.md) |
@@ -1850,7 +1850,9 @@ How to read each file's rows, and which rows are not defects: `01`-`12` in
 `13`-`16` in [fix-segments](.claude/skills/fix-segments/references/reading-diagnostics.md),
 `17` and `19` in [fix-kpis](.claude/skills/fix-kpis/SKILL.md), `20` in
 [docs/market-data.md](docs/market-data.md) (Diagnostics and monitoring),
-`21` in [docs/ratios.md](docs/ratios.md) (sections 4, 6 and 10).
+`21` in [review-company](.claude/skills/review-company/references/reading-ratios.md),
+with the rows already read in [docs/ratios.md](docs/ratios.md) (sections 6
+and 10).
 
 ## Balance Sheet structure
 

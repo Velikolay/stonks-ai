@@ -14,7 +14,7 @@ there, once. Paths are relative to the repository root.
 | Skill | Holds |
 | --- | --- |
 | `onboard-company` | Phases of adding a company, checkpoints with the user, batches |
-| `review-company` | Triage to specialists, the stop condition, the every-company sweep, reporting |
+| `review-company` | Triage to specialists, the stop condition, the every-company sweep, reporting; references: reading `21` (ratio inputs and ratios) |
 | `fix-statements` | Procedure for `01`-`12`; references: reading the diagnostics, Balance Sheet, unlinked series, casebook |
 | `fix-segments` | Procedure for `13`-`16` and chart-audit; references: reading the diagnostics, chart-audit, casebook |
 | `fix-kpis` | Procedure for `17`, mapping, manual facts, KPI stop condition; references: catalog building, casebook |
@@ -35,6 +35,7 @@ Each fact has one home. A copy drifts, and then two places disagree.
 | --- | --- |
 | How the system behaves: a stage rule, a parser rule, a dedup or Q4 rule, a CSV column's meaning, what a diagnostic file finds | **AGENTS.md**, beside the stage or file it describes, in the same commit as the code that changed it |
 | A symptom, its cause and its fix (or why it stays explained), seen at a company | The specialist's **casebook**, as a row in the table it belongs to |
+| A kind of `21` row (ratio inputs and ratios, which have no specialist), and its fix | `review-company`'s **references/reading-ratios.md**, under its section; the company's row read, with its numbers, in docs/ratios.md section 6 or 10 |
 | A step that was missing, in the wrong order, or wasted time; a new check before stopping | The skill's **SKILL.md** procedure |
 | A new kind of task the skills don't cover | Ask the user whether to make a new specialist, then add it to the table above, to AGENTS.md's index and to `review-company`'s triage |
 | A user decision about policy or meaning (prefer restated segments, what a KPI counts) | The user's **memory**, plus the casebook row that applies it |

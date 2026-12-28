@@ -1,6 +1,6 @@
 ---
 name: review-company
-description: Find and fix everything wrong with a company's financial data in this SEC filings pipeline (statements, segment charts, KPIs, daily prices), and decide when it is clean. Use it whenever a user reports a number, quarter, chart or KPI that looks wrong ("Alphabet's Q4 2018 cloud revenue is off", "the NVDA segment chart has a gap", "Netflix's churn is missing for 2015"), asks to check, review, audit or clean up one company or all of them, or after an override or code change that needs re-checking. It runs the diagnostics, sends each finding to the specialist skill that fixes it (fix-statements, fix-segments, fix-kpis, debug-pipeline-code) and holds the stop condition. Use it even when the question names one period only.
+description: Find and fix everything wrong with a company's financial data in this SEC filings pipeline (statements, segment charts, KPIs, daily prices, analyst estimates, ratios), and decide when it is clean. Use it whenever a user reports a number, quarter, chart, KPI or ratio that looks wrong ("Alphabet's Q4 2018 cloud revenue is off", "the NVDA segment chart has a gap", "Netflix's churn is missing for 2015", "TSMC's P/E looks too high"), asks to check, review, audit or clean up one company or all of them, or after an override or code change that needs re-checking. It runs the diagnostics, sends each finding to the specialist skill that fixes it (fix-statements, fix-segments, fix-kpis, debug-pipeline-code) and holds the stop condition. Use it even when the question names one period only.
 ---
 
 # Review a company
@@ -73,13 +73,17 @@ fixing anything:
 | A raw fact that is right but normalized wrong in a way no override can express; a fact in the filing's XBRL that is missing from `financial_facts`; one override that behaves differently for two companies | `debug-pipeline-code` |
 | `20`: daily prices (no priced listing, a series failed or refused, a listing behind its exchange, days it lacks, a close moving more than 40%, a split the provider and the filings disagree on, prices in a shell period) | No specialist: each row's shape and fix is in `onboard-company` phase 1 step 6; how to read the rows is docs/market-data.md section 12; `failed` and `conflict` in AGENTS.md, Daily prices |
 | `22`: analyst estimates (a listing with no series or a failed one, provider dates no period takes, a missing quarter or year ahead, a jump with no release, actuals that follow neither EPS series, manual estimates off their anchor, listings due a reading) | `source-consensus-estimates` for the due listings and the manual rows; the rest is read as docs/estimates.md, sections 9, 10 and 13, say |
+| `21`: ratio inputs and ratios (an input in no period or with a hole, below zero, quarters off their year, the debt and share-count checks, release dates, ratios out of range or off their KPI), and `18`'s `ratio-input-sources.csv` rows; a ratio someone says looks wrong | No specialist: [references/reading-ratios.md](references/reading-ratios.md) says, section by section, whether the fix is a statement (`fix-statements`), a KPI (`fix-kpis`), the company's `ratio-input-sources.csv` or the catalog's formula (`debug-pipeline-code`) |
 
 Work in this order: statements, then segments, then KPIs. Coverage gaps and
 raw labels cause most of what the later sections report, and fixing them
 clears those rows for free. KPI anchors are checked against the statements,
-so they come last. Prices read only the ticker and the filings' fiscal
-calendar, so `20` can be settled at any point, and so can `22` but its
-quarters whose actual follows neither EPS series, which read the KPIs.
+so they come after the statements. Prices read only the ticker and the
+filings' fiscal calendar, so `20` can be settled at any point, and so can
+`22` but its quarters whose actual follows neither EPS series, which read
+the KPIs. The ratios read the statements, the KPIs, the splits and the
+prices, so `21` comes last: most of its rows are a figure upstream, and a
+fix there clears them.
 
 **Work one class of problem at a time.** Inside genuinely unmapped concepts,
 fix the most frequent one, refresh, and re-diagnose. A single concept
@@ -96,7 +100,9 @@ move another company's rows.
 1. `make overrides-check COMPANY_IDS=<ids>`, then
    `make overrides-load COMPANY_IDS=<ids>`, then
    `make refresh COMPANY_IDS=<ids>`, without `STAGES=`, so the KPI tables
-   are rebuilt on the fixed statements. A fix that changed a segment axis,
+   are rebuilt on the fixed statements, and the ratios after them. An edit
+   to `ratio-input-sources.csv` alone needs only `STAGES=ratios`. A fix
+   that changed a segment axis,
    a member or a member's name also changes what `kpi-propose` shows the
    model: ask the user whether to re-propose those companies.
 2. Re-run `make diagnose COMPANY_IDS=<ids>` and chart-audit with `BASE=`,
@@ -151,7 +157,9 @@ real move over 40%, a split the provider lists with a documented reason, a
 de-SPAC's SPAC bars), and `22` lists nothing for the company but
 explained rows: a listing due that `source-consensus-estimates`'
 sources.md says no free page covers, an actual on neither basis that
-docs/estimates.md section 10 explains, a jump at a release. Explain each remaining rollup,
+docs/estimates.md section 10 explains, a jump at a release, and `21`
+lists nothing for the company but rows docs/ratios.md section 6 or 10
+explains (reading-ratios.md says which kinds are not defects). Explain each remaining rollup,
 sign-flip, conflicting-fact, value-anomaly, and remainder row as a
 source-data artifact. Segments get their own pass once the rest holds (the
 `fix-segments` skill). For KPIs, the `fix-kpis` skill has its own stop
