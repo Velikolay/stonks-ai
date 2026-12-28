@@ -248,13 +248,24 @@ async def test_the_window_bounds_the_days_and_the_stats(db, priced):
             "max": 13000.0,
             "mean": 12500.0,
             "median": 12500.0,
+            # Interpolated between the three days: 12,000, 12,500, 13,000.
+            "p25": 12250.0,
+            "p75": 12750.0,
             # The last value is the highest of the three days with one.
             "percentile": 100.0,
         }
     )
     # The P/E's last value is that of its last day with one, a loss after it.
     assert stats["pe"] == pytest.approx(
-        {"min": 60.0, "max": 62.5, "mean": 61.25, "median": 61.25, "percentile": 100.0}
+        {
+            "min": 60.0,
+            "max": 62.5,
+            "mean": 61.25,
+            "median": 61.25,
+            "p25": 60.625,
+            "p75": 61.875,
+            "percentile": 100.0,
+        }
     )
 
 

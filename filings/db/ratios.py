@@ -387,9 +387,12 @@ class RatiosOperationsAsync:
         end: date,
         expressions: Sequence[tuple[str, str]],
     ) -> dict[str, dict[str, Optional[float]]]:
-        """Each ratio's minimum, maximum, mean and median over the window's
-        days, and the percentile of its last value among them: the share of
-        the window's days on which it was no higher."""
+        """Each ratio's minimum, maximum, mean, median and first and third
+        quartiles over the window's days, and the percentile of its last
+        value among them: the share of the window's days on which it was no
+        higher. The quartiles bound the middle half of the days, which a
+        spike (a P/E whose earnings neared zero) moves no more than the
+        median."""
         pairs = _checked(expressions)
         if not pairs:
             return {}
@@ -405,6 +408,8 @@ class RatiosOperationsAsync:
         aggregates = ", ".join(
             f"min(y.{k}), max(y.{k}), avg(y.{k}), "
             f"percentile_cont(0.5) WITHIN GROUP (ORDER BY y.{k}), "
+            f"percentile_cont(0.25) WITHIN GROUP (ORDER BY y.{k}), "
+            f"percentile_cont(0.75) WITHIN GROUP (ORDER BY y.{k}), "
             f"100.0 * count(*) FILTER (WHERE y.{k} <= l.{k}) "
             f"/ nullif(count(y.{k}), 0)"
             for k, _ in pairs
@@ -417,11 +422,12 @@ class RatiosOperationsAsync:
         params = {"ticker_id": ticker_id, "basis": basis, "start": start, "end": end}
         async with self.engine.connect() as conn:
             row = (await conn.execute(text(sql), params)).one()
-        names = ("min", "max", "mean", "median", "percentile")
+        names = ("min", "max", "mean", "median", "p25", "p75", "percentile")
+        width = len(names)
         return {
             key: {
                 name: None if v is None else float(v)
-                for name, v in zip(names, row[n * 5 : n * 5 + 5])
+                for name, v in zip(names, row[n * width : (n + 1) * width])
             }
             for n, (key, _) in enumerate(pairs)
         }

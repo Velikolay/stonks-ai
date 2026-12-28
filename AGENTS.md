@@ -3832,12 +3832,14 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
 The ratios pipeline computes ratios from the statements, the KPIs and
 the prices. Its design, the ratio catalog, the coverage measured per
 input, the data gaps and the build phases are in
-[docs/ratios.md](docs/ratios.md). Phases 1 to 6 are built: the inputs,
+[docs/ratios.md](docs/ratios.md). Phases 1 to 8 are built: the inputs,
 the period ratios computed from them, debt read as three blocks, the
 share counts (shares outstanding at a date, every per-share figure and
 count on today's share count, the per-share ratios), valuation: the
-market ratios at each period's end and every trading day, and the
-foreign filers, whose closes are put in their reporting currency.
+market ratios at each period's end and every trading day, the foreign
+filers, whose closes are put in their reporting currency, the skills, and
+stonks-ui's ratios page, which draws each market ratio's window over the
+band of its middle half from the first and third quartiles of `stats`.
 
 ```bash
 make refresh COMPANY_IDS=7 STAGES=ratios   # the ratio inputs, period ratios and valuation bases, from the statements, KPIs, splits and prices as stored
