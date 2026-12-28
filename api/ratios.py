@@ -104,6 +104,11 @@ class RatioInput(BaseModel):
 
     input: str
     label: str
+    #: currency (an amount in ``currency``), per_share (one per share, in
+    #: ``currency``), shares, count or percent (the consensus' expected EPS
+    #: growth, which PEG divides by), so a reader formats it without
+    #: guessing from its size.
+    unit: str
     granularity: str
     fiscal_year: int
     fiscal_quarter: int
@@ -222,6 +227,7 @@ def _input(row: Dict[str, Any], original: bool) -> RatioInput:
     return RatioInput(
         input=row["input"],
         label=INPUTS[row["input"]].label,
+        unit=INPUTS[row["input"]].unit,
         granularity=row["granularity"],
         fiscal_year=row["fiscal_year"],
         fiscal_quarter=row["fiscal_quarter"],
@@ -344,6 +350,10 @@ class RatioStats(BaseModel):
     max: Optional[float]
     mean: Optional[float]
     median: Optional[float]
+    #: The first and third quartiles: the middle half of the window's days,
+    #: the band a valuation chart shades.
+    p25: Optional[float] = None
+    p75: Optional[float] = None
     #: The share of the window's days, in percent, on which the ratio was
     #: no higher than its last value.
     percentile: Optional[float]
@@ -493,7 +503,8 @@ async def get_daily_ratios(
         "period as the statement tables show it now",
     ),
     stats: bool = Query(
-        False, description="Each ratio's range, mean, median and last percentile"
+        False,
+        description=("Each ratio's range, mean, median, quartiles and last percentile"),
     ),
 ) -> Union[DailyRatios, Response]:
     """A listing's market ratios by day over a window, sampled for a chart."""

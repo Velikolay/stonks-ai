@@ -349,7 +349,7 @@ changed (a period taking effect, a dividend going ex):
  "columns": ["date", "pe", "ev_ebitda"],
  "rows": [["2021-12-31", 31.6524, 24.7537], ["2022-01-31", 28.9851, 22.7051]],
  "bases": [{"effective_date": "2026-11-12", "fiscal_year": 2026, "fiscal_quarter": 4, "approximate": false}],
- "stats": {"pe": {"min": 20.4615, "max": 42.602, "mean": 31.6957, "median": 31.7886, "percentile": 90.0398}}}
+ "stats": {"pe": {"min": 20.4615, "max": 42.602, "mean": 31.6957, "median": 31.7886, "p25": 28.0066, "p75": 35.5915, "percentile": 90.0398}}}
 ```
 
 The forward ratios divide the same close by the analysts' consensus as

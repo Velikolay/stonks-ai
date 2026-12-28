@@ -83,6 +83,8 @@ def _client(rows=(), inputs=(), company=True, listings=None, bases=BASES, forwar
                         "max": 40.0,
                         "mean": 35.0,
                         "median": 34.5,
+                        "p25": 32.1234567,
+                        "p75": 37.0,
                         "percentile": 62.123456,
                     },
                     "market_cap": {
@@ -209,6 +211,7 @@ def test_components_give_the_figures_divided_and_each_input_row_read():
         ("equity", 2024),
     ]
     assert value["inputs"][0]["label"] == "Net income"
+    assert value["inputs"][0]["unit"] == "currency"
     # A statement line links to its filing; a KPI's quote scrolls to its row.
     assert value["inputs"][0]["source_link"] == "https://www.sec.gov/10k.htm"
     assert value["inputs"][1]["source_link"].startswith(
@@ -308,6 +311,7 @@ def test_stats_and_the_restated_basis_are_asked_for():
     assert db.ratios.daily.await_args.args[1] == "restated"
     assert db.ratios.bases.await_args.args == (1, "restated")
     assert body["stats"]["pe"]["percentile"] == 62.1235
+    assert (body["stats"]["pe"]["p25"], body["stats"]["pe"]["p75"]) == (32.1235, 37.0)
     assert body["range"] == "1y" and body["interval"] in ("1d", "1w")
 
 
