@@ -13,9 +13,18 @@ from decimal import Decimal
 from pathlib import Path
 from typing import Dict, List, Optional
 
+import pytest
+
 from filings.db.estimates import Written
 from filings.market.estimates import yahoo_archive
-from filings.market.estimates.ingest import Backfill, backfill_archive, backfill_record
+from filings.market.estimates.ingest import (
+    Backfill,
+    backfill_archive,
+    backfill_record,
+    reread_archive,
+)
+from filings.market.estimates.provider import ProviderError
+from filings.market.estimates.symbols import FormerSymbol
 from filings.market.estimates.yahoo import parse_record
 from filings.models.estimates import (
     ARCHIVE,
@@ -51,6 +60,10 @@ class BackfillStore(FakeStore):
 
     async def payload_days(self, ticker_id: int, source: str, kind: str) -> list[date]:
         return [p.observed_on for p in self.payloads if p.kind == kind]
+
+    async def payloads_of(self, ticker_id: int, source: str, kind: str):
+        found = [p for p in self.payloads if p.kind == kind]
+        return sorted(found, key=lambda p: p.observed_on)
 
     @asynccontextmanager
     async def write_lock(self):
@@ -127,6 +140,9 @@ class FakeArchive:
             else b"<html><body>Oops</body></html>"
         )
         return body, yahoo_archive.read_page(capture, body, symbol, year_end_month)
+
+    def reread(self, data: bytes, symbol: str, as_of: date, year_end_month=None):
+        return yahoo_archive.read_payload(data, symbol, as_of, year_end_month)
 
 
 async def test_the_record_is_stored_once_and_read_again_unchanged():
@@ -239,3 +255,137 @@ async def test_the_archives_rows_carry_the_page_and_the_text_they_were_read_from
         "https://finance.yahoo.com/quote/AAPL/analysis"
     )
     assert row.quote and row.quote.startswith("Earnings Estimate | Current Year")
+
+
+async def test_stored_copies_read_again_add_only_the_periods_their_day_lacked():
+    store, blobs = BackfillStore(), Blobs()
+    store.rows["snapshots"].append(_live_year(date(2027, 9, 30)))
+    archive = FakeArchive({"20031008222533": "aapl_2003"})
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, Backfill(AAPL))
+    # As the parser read the page before: its years were left out.
+    store.rows["snapshots"] = [
+        r for r in store.rows["snapshots"] if r.origin != ARCHIVE or r.group[1] != YEAR
+    ]
+    kept = {r.id: r for r in store.rows["snapshots"] if r.origin == ARCHIVE}
+    archive.fetched.clear()
+    outcome = Backfill(AAPL)
+    await reread_archive(store, archive, AAPL, "AAPL", blobs, outcome)
+    assert archive.fetched == []  # nothing downloaded
+    assert (outcome.pages, outcome.read) == (1, 1) and outcome.changed
+    years = sorted(
+        (r.group[0], r.group[2])
+        for r in store.rows["snapshots"]
+        if r.origin == ARCHIVE and r.group[1] == YEAR
+    )
+    assert years == [
+        (EPS, date(2003, 9, 30)),
+        (EPS, date(2004, 9, 30)),
+        ("revenue", date(2003, 9, 30)),
+        ("revenue", date(2004, 9, 30)),
+    ]
+    assert outcome.snapshots == 4
+    # The rows stored before stay as they were, and the new ones name the
+    # stored payload.
+    assert all(kept[i] == r for r in store.rows["snapshots"] if (i := r.id) in kept)
+    assert store.shas[-1] == store.payloads[-1].sha256
+
+    again = Backfill(AAPL)
+    await reread_archive(store, archive, AAPL, "AAPL", blobs, again)
+    assert again.snapshots == 0 and not again.changed
+
+
+class SymbolArchive(FakeArchive):
+    """Lists each symbol's own copies; a symbol in ``failing`` is refused."""
+
+    def __init__(self, by_symbol: Dict[str, Dict[str, str]], failing=()) -> None:
+        super().__init__(
+            {t: n for listed in by_symbol.values() for t, n in listed.items()}
+        )
+        self.by_symbol = by_symbol
+        self.failing = set(failing)
+        self.asked: List[tuple] = []
+
+    def captures(self, symbol: str) -> list[Capture]:
+        if symbol in self.failing:
+            raise TimeoutError(f"the archive did not list {symbol}")
+        url = f"https://finance.yahoo.com/quote/{symbol}/analysis"
+        return [Capture(t, url) for t in sorted(self.by_symbol.get(symbol, {}))]
+
+    def page(self, capture: Capture, symbol: str, year_end_month: Optional[int]):
+        self.asked.append((capture.timestamp, symbol))
+        return super().page(capture, symbol, year_end_month)
+
+
+#: The listing traded as OLD from 2020 to mid 2024.
+OLD = FormerSymbol("OLD", date(2020, 1, 1), date(2024, 6, 30))
+
+
+async def test_a_former_symbols_pages_stand_for_the_listing_inside_its_dates():
+    store, blobs = BackfillStore(), Blobs()
+    store.rows["snapshots"].append(_live_year(date(2027, 9, 30)))
+    archive = SymbolArchive(
+        {
+            # The listing's own symbol was someone else's before mid 2024.
+            "AAPL": {"20230104160642": "aapl_2023", "20250112150805": "aapl_2025"},
+            # The former symbol is read inside its dates only.
+            "OLD": {"20230111160642": "aapl_2023", "20250119150805": "aapl_2025"},
+        }
+    )
+    outcome = Backfill(AAPL)
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, outcome, formers=[OLD])
+    assert archive.asked == [("20230111160642", "OLD"), ("20250112150805", "AAPL")]
+    assert outcome.status == "ok" and outcome.read == 2
+    archived = [r for r in store.rows["snapshots"] if r.origin == ARCHIVE]
+    assert {r.as_of for r in archived} == {date(2023, 1, 11), date(2025, 1, 12)}
+    assert [p.url for p in store.payloads if p.kind == ARCHIVE_PAYLOAD] == [
+        "https://web.archive.org/web/20230111160642/"
+        "https://finance.yahoo.com/quote/OLD/analysis",
+        "https://web.archive.org/web/20250112150805/"
+        "https://finance.yahoo.com/quote/AAPL/analysis",
+    ]
+
+    # Read again, a stored copy of the former symbol's day is its page.
+    asked: List[str] = []
+    reread = archive.reread
+
+    def keep(data, symbol, as_of, year_end_month=None):
+        asked.append(symbol)
+        return reread(data, symbol, as_of, year_end_month)
+
+    archive.reread = keep  # type: ignore[method-assign]
+    await reread_archive(
+        store, archive, AAPL, "AAPL", blobs, Backfill(AAPL), formers=[OLD]
+    )
+    assert asked == ["OLD", "AAPL"]
+
+
+async def test_a_former_symbol_the_archive_does_not_list_fails_the_listing_only_after_the_rest():
+    store, blobs = BackfillStore(), Blobs()
+    archive = SymbolArchive({"AAPL": {"20250112150805": "aapl_2025"}}, failing={"OLD"})
+    outcome = Backfill(AAPL)
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, outcome, formers=[OLD])
+    # The listing's own weeks are read, and the run says the rest was not.
+    assert archive.asked == [("20250112150805", "AAPL")] and outcome.read == 1
+    assert outcome.status == "failed" and "OLD" in outcome.message
+    assert outcome.warnings and "TimeoutError" in outcome.warnings[0]
+
+
+async def test_a_listing_whose_own_symbol_is_not_listed_still_reads_its_former_one():
+    store, blobs = BackfillStore(), Blobs()
+    store.rows["snapshots"].append(_live_year(date(2027, 9, 30)))
+    archive = SymbolArchive({"OLD": {"20230111160642": "aapl_2023"}}, failing={"AAPL"})
+    outcome = Backfill(AAPL)
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, outcome, formers=[OLD])
+    assert archive.asked == [("20230111160642", "OLD")] and outcome.read == 1
+    assert outcome.status == "failed" and "AAPL" in outcome.message
+
+
+async def test_a_listing_none_of_whose_symbols_is_listed_fails_its_archive_step():
+    store, blobs = BackfillStore(), Blobs()
+    archive = SymbolArchive({}, failing={"AAPL", "OLD"})
+    outcome = Backfill(AAPL)
+    with pytest.raises(ProviderError, match="listed no copies"):
+        await backfill_archive(
+            store, archive, AAPL, "AAPL", blobs, outcome, formers=[OLD]
+        )
+    assert archive.asked == []

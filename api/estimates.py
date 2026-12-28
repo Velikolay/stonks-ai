@@ -346,6 +346,24 @@ class SeriesStatus(BaseModel):
     error: Optional[str] = None
 
 
+class DueListing(BaseModel):
+    """A listing the agent tier should read public pages for
+    (``make estimates-due``, docs/estimates.md section 11)."""
+
+    company_id: int
+    ticker: str
+    #: Why, ``; `` between: never read, read before the last results, read
+    #: over 100 days ago, provider failing for 3 days.
+    reasons: str
+    #: The fiscal years the provider names on its last day, and those the
+    #: pages add past them.
+    provider_years: Optional[str] = None
+    far_years: Optional[str] = None
+    has_long_term_rate: bool = False
+    last_read: Optional[str] = None
+    last_release: Optional[str] = None
+
+
 class EstimatesStatus(BaseModel):
     #: The last time any listing was asked: when a run last went.
     checked_at: Optional[str]
@@ -354,12 +372,15 @@ class EstimatesStatus(BaseModel):
     #: Days a snapshot is read after the last day it was seen.
     stale_days: int
     series: List[SeriesStatus]
+    #: The listings the agent tier should read pages for.
+    due: List[DueListing] = []
 
 
 @admin_router.get("/status", response_model=EstimatesStatus)
 async def get_status() -> EstimatesStatus:
     """Every priced listing's estimates as the last run left them: how
-    fresh they are, and the error of a run that failed."""
+    fresh they are, the error of a run that failed, and the listings the
+    agent tier should read pages for."""
     database = _database()
     listings, _ = await resolve_listings(database.prices)
     stored = await database.estimates.all_series()
@@ -404,9 +425,23 @@ async def get_status() -> EstimatesStatus:
     for row in series:
         counts[row.status] = counts.get(row.status, 0) + 1
     checked = [s.checked_at for s in stored]
+    due = [
+        DueListing(
+            company_id=r["company_id"],
+            ticker=r["ticker"],
+            reasons=r["reasons"],
+            provider_years=r["provider_years"],
+            far_years=r["far_years"],
+            has_long_term_rate=bool(r["has_long_term_rate"]),
+            last_read=_iso(r["last_read"]),
+            last_release=_iso(r["last_release"]),
+        )
+        for r in await database.estimates.due()
+    ]
     return EstimatesStatus(
         checked_at=_iso(max(checked)) if checked else None,
         counts=counts,
         stale_days=STALE_DAYS,
         series=series,
+        due=due,
     )

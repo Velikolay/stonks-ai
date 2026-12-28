@@ -49,7 +49,10 @@ ORDER BY t.company_id, t.ticker;
 -- refresh left it out (placement.py, section 9 of docs/estimates.md). The
 -- company's fiscal calendar moved (a new year end), or the provider dates
 -- the period on another calendar. Run make refresh STAGES=estimates first:
--- a snapshot stored since the last refresh shows here too.
+-- a snapshot stored since the last refresh shows here too. A snapshot
+-- dated before its listing's first trading day is another issuer's under
+-- the same ticker (Vivendi Universal's V, 2003-2006, before Visa listed),
+-- which the refresh leaves out by design, and is not listed.
 SELECT t.company_id,
        t.ticker,
        r.source,
@@ -64,6 +67,12 @@ JOIN core.tickers t ON t.id = r.ticker_id
 WHERE r.period <> 'long_term'
   AND NOT EXISTS (
       SELECT 1 FROM derived.consensus_estimates c WHERE c.snapshot_id = r.id
+  )
+  AND NOT EXISTS (
+      SELECT 1 FROM raw.price_series s
+      WHERE s.ticker_id = r.ticker_id
+      GROUP BY s.ticker_id
+      HAVING r.as_of < min(s.first_bar_date)
   )
   -- the same day's snapshot of the same provider date from an origin that
   -- ranks first was placed instead: a duplicate, not a date left out
@@ -253,7 +262,10 @@ ORDER BY s.company_id, t.ticker, basis;
 -- the provider's page it fetched; one that gave no consensus is stored as
 -- archive_unread, so its week is not fetched again. A year whose copies
 -- mostly read as nothing is a layout yahoo_archive.py does not read (or a
--- consent page the archive captured): open one by its URL.
+-- consent page the archive captured): open one by its URL. A copy from
+-- before the listing's first trading day is another issuer's page, or none
+-- (Visa's V in 2006 and 2007), which the refresh never reads, and is left
+-- out.
 SELECT t.company_id,
        t.ticker,
        extract(year FROM p.observed_on)::int AS year,
@@ -263,6 +275,12 @@ SELECT t.company_id,
 FROM raw.estimate_payloads p
 JOIN core.tickers t ON t.id = p.ticker_id
 WHERE p.kind IN ('archive', 'archive_unread')
+  AND NOT EXISTS (
+      SELECT 1 FROM raw.price_series s
+      WHERE s.ticker_id = p.ticker_id
+      GROUP BY s.ticker_id
+      HAVING p.observed_on < min(s.first_bar_date)
+  )
 GROUP BY t.company_id, t.ticker, extract(year FROM p.observed_on)
 HAVING count(*) FILTER (WHERE p.kind = 'archive_unread') > 0
 ORDER BY t.company_id, t.ticker, year;
@@ -300,12 +318,149 @@ WHERE a.origin = 'archive'
 GROUP BY t.company_id, t.ticker, a.metric, a.currency, l.currency
 ORDER BY t.company_id, t.ticker, a.metric, a.currency;
 
+\echo '--- Manual estimates off the provider consensus of their day ---'
+-- A figure an agent read from a public page (config.manual_estimates, the
+-- source-consensus-estimates skill) for a period the provider's own rows
+-- cover on the same day: the page's anchors, which the refresh leaves out
+-- beside the provider's figure. Off by more than 5% for EPS or 3% for
+-- revenue, or in another currency, the page is on another basis, fiscal
+-- year or currency than the provider, and every far year read from it with
+-- the same day is suspect: delete those rows from the company's
+-- manual-estimates.csv (docs/estimates.md, section 11).
+WITH covering AS (
+    SELECT DISTINCT ON (m.id)
+           m.id, t.id AS ticker_id, c.mean / c.split_factor::numeric AS provider_mean,
+           c.currency AS provider_currency, c.origin AS provider_origin
+    FROM config.manual_estimates m
+    JOIN core.tickers t ON t.company_id = m.company_id AND upper(t.ticker) = upper(m.ticker)
+    JOIN derived.consensus_estimates c
+      ON c.ticker_id = t.id AND c.metric = m.metric
+     AND c.fiscal_year = m.fiscal_year AND c.fiscal_quarter = m.fiscal_quarter
+     AND c.origin <> 'manual'
+     AND m.as_of BETWEEN c.as_of AND c.seen_through
+    WHERE m.metric IN ('eps', 'revenue')
+    ORDER BY m.id,
+             CASE c.origin WHEN 'provider' THEN 0 WHEN 'trend' THEN 1
+                           WHEN 'history' THEN 2 ELSE 3 END,
+             c.as_of DESC
+)
+SELECT m.company_id,
+       m.ticker,
+       m.id,
+       m.as_of,
+       m.source,
+       m.metric,
+       m.fiscal_year,
+       m.fiscal_quarter,
+       m.mean,
+       m.currency,
+       round(v.provider_mean, 4) AS provider_mean,
+       v.provider_currency,
+       v.provider_origin,
+       round(100 * (m.mean / v.provider_mean - 1), 2) AS off_pct
+FROM config.manual_estimates m
+JOIN covering v ON v.id = m.id
+WHERE v.provider_mean <> 0
+  AND (abs(m.mean / v.provider_mean - 1)
+         > CASE m.metric WHEN 'eps' THEN 0.05 ELSE 0.03 END
+       OR m.currency IS DISTINCT FROM v.provider_currency)
+ORDER BY m.company_id, m.ticker, m.as_of, m.metric, m.fiscal_year, m.fiscal_quarter;
+
+\echo '--- Listings the agent should source (make estimates-due) ---'
+-- The provider serves two fiscal years; years past them and a long-term
+-- growth rate come from the source-consensus-estimates skill, read from
+-- public pages into the company's manual-estimates.csv. A listing is due
+-- when no page was ever read for it, when its latest page was read before
+-- the company's last results (the provider's day for its latest actual,
+-- else the company's latest 10-Q, 10-K or 20-F) or more than 100 days ago, or when the provider has failed for it for 3 days
+-- (the agent then records Yahoo's own page). provider_years are the fiscal
+-- years the provider's consensus names on the series' last day, far_years
+-- those the pages add past them. A listing no free page covers stays here;
+-- the skill's sources.md says which, and reading it again after each
+-- release (rows that record what the pages print) clears it.
+WITH series AS (
+    SELECT t.company_id, s.ticker_id, t.ticker, s.status, s.last_as_of
+    FROM raw.estimate_series s
+    JOIN core.tickers t ON t.id = s.ticker_id
+),
+provider_years AS (
+    SELECT c.ticker_id,
+           string_agg(DISTINCT c.fiscal_year::text, ', ') AS years,
+           max(c.fiscal_year) AS last_year
+    FROM derived.consensus_estimates c
+    JOIN series s ON s.ticker_id = c.ticker_id
+    WHERE c.origin <> 'manual'
+      AND c.period = 'year'
+      AND c.metric = 'eps'
+      AND c.as_of <= s.last_as_of
+      AND c.seen_through >= s.last_as_of - 120
+      AND (c.reported_on IS NULL OR c.reported_on > s.last_as_of)
+    GROUP BY c.ticker_id
+),
+released AS (
+    -- The provider's own day for its latest actual, else the company's
+    -- latest periodic report.
+    SELECT s.ticker_id,
+           coalesce(
+               (SELECT max(a.reported_on) FROM raw.estimate_actuals a
+                 WHERE a.ticker_id = s.ticker_id AND a.reported_on <= current_date),
+               (SELECT max(f.filing_date) FROM core.filings f
+                 WHERE f.company_id = s.company_id AND NOT f.is_shell
+                   AND f.form_type ~ '^(10-Q|10-K|20-F|40-F)')
+           ) AS last_release
+    FROM series s
+),
+read AS (
+    SELECT s.ticker_id,
+           max(m.as_of) AS last_read,
+           string_agg(DISTINCT m.fiscal_year::text, ', ')
+               FILTER (WHERE m.fiscal_quarter = 0 AND m.fiscal_year > p.last_year)
+               AS far_years,
+           bool_or(m.metric = 'eps_growth_long_term') AS has_rate
+    FROM series s
+    JOIN config.manual_estimates m
+      ON m.company_id = s.company_id AND upper(m.ticker) = upper(s.ticker)
+    LEFT JOIN provider_years p ON p.ticker_id = s.ticker_id
+    GROUP BY s.ticker_id
+),
+due AS (
+    SELECT s.company_id,
+           s.ticker,
+           concat_ws('; ',
+               CASE WHEN r.last_read IS NULL THEN 'never read' END,
+               CASE WHEN r.last_read < d.last_release
+                    THEN 'read before the last results' END,
+               CASE WHEN r.last_read < current_date - 100
+                    THEN 'read over 100 days ago' END,
+               CASE WHEN s.status = 'failed'
+                     AND (s.last_as_of IS NULL OR s.last_as_of < current_date - 3)
+                    THEN 'provider failing for 3 days' END
+           ) AS reasons,
+           p.years AS provider_years,
+           r.far_years,
+           coalesce(r.has_rate, false) AS has_long_term_rate,
+           r.last_read,
+           d.last_release,
+           s.status AS provider_status,
+           s.last_as_of AS provider_last_day
+    FROM series s
+    LEFT JOIN provider_years p ON p.ticker_id = s.ticker_id
+    LEFT JOIN released d ON d.ticker_id = s.ticker_id
+    LEFT JOIN read r ON r.ticker_id = s.ticker_id
+)
+SELECT *
+FROM due
+WHERE reasons <> ''
+ORDER BY company_id, ticker;
+
 \echo '--- Coverage by company, origin and year ---'
 -- Every listing's placed snapshots by the year of their first day: how many
 -- periods they cover and on how many days a consensus was seen. provider
 -- is a day the ingest asked for; trend the provider's own EPS means 7 to 90
 -- days back, which seed a new series and heal a missed run; archive a copy
--- of the provider's page the Internet Archive kept, at most one a week.
+-- of the provider's page the Internet Archive kept, at most one a week;
+-- manual a figure an agent read from a public page (section 11 of
+-- docs/estimates.md), placed where none of the others covers its day.
 -- Not a defect: read it for the years a forward ratio can be computed on.
 SELECT c.company_id,
        t.ticker,

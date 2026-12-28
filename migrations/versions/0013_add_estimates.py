@@ -18,6 +18,11 @@ A consensus cannot be fetched again for a past day, so these tables refer
 to ``core.tickers`` on delete restrict: a ticker that has estimates is not
 deleted with them.
 
+Config, loaded from ``migrations/data/companies/*/manual-estimates.csv`` by
+``make overrides-load``: ``manual_estimates``, the consensus an agent read
+from a public page where the provider serves none (the
+``source-consensus-estimates`` skill).
+
 Derived, rebuilt by the ``estimates`` refresh group:
 
 - ``consensus_estimates``: each snapshot placed on the company's fiscal
@@ -252,6 +257,62 @@ def upgrade() -> None:
         schema="raw",
     )
 
+    # The consensus an agent read from a public page where the provider
+    # serves none (fiscal years past its two, a long-term growth rate, a
+    # listing it fails for), loaded from each company's
+    # manual-estimates.csv by make overrides-load (docs/estimates.md,
+    # section 11). Each row is one figure as the page printed it on as_of.
+    op.create_table(
+        "manual_estimates",
+        sa.Column("id", sa.Integer(), autoincrement=False, nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("ticker", sa.String(), nullable=False),
+        # The day the page was read.
+        sa.Column("as_of", sa.Date(), nullable=False),
+        sa.Column("metric", sa.String(), nullable=False),
+        # The fiscal quarter (1-4) or year (0) as the company's calendar
+        # names it; none for a long-term rate.
+        sa.Column("fiscal_year", sa.Integer(), nullable=True),
+        sa.Column("fiscal_quarter", sa.Integer(), nullable=True),
+        # On the share count of as_of; a long-term rate as a fraction.
+        sa.Column("mean", FIGURE, nullable=False),
+        sa.Column("low", FIGURE, nullable=True),
+        sa.Column("high", FIGURE, nullable=True),
+        sa.Column("analysts", sa.Integer(), nullable=True),
+        sa.Column("currency", sa.String(length=3), nullable=True),
+        # The site the page is on: 'wallstreetzen', 'finviz', 'yahoo'.
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("source_url", sa.String(), nullable=False),
+        # The page's own words for the figure.
+        sa.Column("quote", sa.String(), nullable=False),
+        # The second source and its figures, or why there is none.
+        sa.Column("note", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("id"),
+        sa.ForeignKeyConstraint(
+            ["company_id"],
+            ["core.companies.id"],
+            name="fk_manual_estimates_company_id",
+        ),
+        sa.CheckConstraint(
+            "metric IN ('eps', 'revenue', 'eps_growth_long_term')",
+            name="ck_manual_estimates_metric",
+        ),
+        sa.CheckConstraint(
+            "(metric = 'eps_growth_long_term' AND fiscal_year IS NULL "
+            "AND fiscal_quarter IS NULL) OR (metric <> 'eps_growth_long_term' "
+            "AND fiscal_year IS NOT NULL AND fiscal_quarter BETWEEN 0 AND 4)",
+            name="ck_manual_estimates_period",
+        ),
+        sa.CheckConstraint(
+            "(low IS NULL OR low <= mean) AND (high IS NULL OR high >= mean)",
+            name="ck_manual_estimates_range",
+        ),
+        sa.CheckConstraint(
+            "analysts IS NULL OR analysts > 0", name="ck_manual_estimates_analysts"
+        ),
+        schema="config",
+    )
+
     op.create_table(
         "consensus_estimates",
         sa.Column("company_id", sa.Integer(), nullable=False),
@@ -352,6 +413,7 @@ def upgrade() -> None:
 def downgrade() -> None:
     op.drop_table("estimate_surprises", schema="derived")
     op.drop_table("consensus_estimates", schema="derived")
+    op.drop_table("manual_estimates", schema="config")
     for table in (
         "estimate_payloads",
         "estimate_reports",

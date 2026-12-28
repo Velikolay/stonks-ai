@@ -106,7 +106,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends ([filings/market/](filings/market/)); `exchange_rates` converts by them |
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions`, `estimate_series`, `estimate_snapshots`, `estimate_actuals`, `estimate_reports`, `estimate_payloads` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)), and the analysts' consensus as it stood each day, written by `make estimates-ingest` alone ([docs/estimates.md](docs/estimates.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
-| `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
+| `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts`, `manual_estimates` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
 | `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `consensus_estimates`, `estimate_surprises`, `ratio_inputs`, `period_ratios` | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
@@ -205,6 +205,7 @@ starting that kind of task.
 | Decide the model's proposed KPI facts, file their issues, fix their causes | [review-kpi-proposals](.claude/skills/review-kpi-proposals/SKILL.md) |
 | The model tier's precision and recall (`kpi-eval`) | [improve-kpi-extraction](.claude/skills/improve-kpi-extraction/SKILL.md) |
 | Parser and refresh code, when no override can express the fix | [debug-pipeline-code](.claude/skills/debug-pipeline-code/SKILL.md) |
+| Analyst estimates past the provider's two years, the long-term growth rate, the provider's fallback (`22`'s due listings) | [source-consensus-estimates](.claude/skills/source-consensus-estimates/SKILL.md) |
 | Record what a task taught in the right place | [update-pipeline-skills](.claude/skills/update-pipeline-skills/SKILL.md) |
 
 This file says what the system does; the skills say how to work on it. A
@@ -1421,15 +1422,19 @@ them): `concept-normalization-overrides.csv` (`concept`),
 `financial-facts-overrides.csv` (`facts`),
 `dimension-breakdown-overrides.csv` (`breakdowns`),
 `financial-rewrites.csv` (`rewrites`), `kpi-definitions.csv`,
-`kpi-mappings.csv`, `kpi-manual-facts.csv`, `stock-split-overrides.csv` and
-`ratio-input-sources.csv` (`ratio_input_sources`; see Ratio inputs below).
-Four more are read where they are used and checked by the same loader:
+`kpi-mappings.csv`, `kpi-manual-facts.csv`, `stock-split-overrides.csv`,
+`ratio-input-sources.csv` (`ratio_input_sources`; see Ratio inputs below) and
+`manual-estimates.csv` (`manual_estimates`; see Analyst estimates below).
+Five more are read where they are used and checked by the same loader:
 `company-ids.csv` (migration 0002 and ingest), `ir-sources.csv`
-(`make documents-ingest SOURCES=ir`), and `price-listings.csv` and
+(`make documents-ingest SOURCES=ir`), `price-listings.csv` and
 `price-splits.csv` (`make prices-ingest`: a listing priced beside or
 instead of the company's first ticker, and a split the price provider
 applies without listing it, with its source; see
-[docs/market-data.md](docs/market-data.md)). This section covers the first five;
+[docs/market-data.md](docs/market-data.md)), and `archive-symbols.csv`
+(`make estimates-ingest BACKFILL=1`: the symbols a listing traded under
+before its own, with their dates; see Analyst estimates below).
+This section covers the first five;
 the KPI files are in [fix-kpis](.claude/skills/fix-kpis/SKILL.md) and the
 split overrides under Stock splits above. `make overrides-load` replaces the
 table contents with the CSVs, so deleting a line removes the override.
@@ -1463,7 +1468,8 @@ mappings and manual facts name, and fails on one it no longer defines.
 Without `COMPANY_IDS` every table is replaced whole.
 
 **Ids per company.** Where a file carries `id` (`financial-facts-overrides.csv`,
-`kpi-mappings.csv`, `kpi-manual-facts.csv`, `stock-split-overrides.csv`),
+`kpi-mappings.csv`, `kpi-manual-facts.csv`, `stock-split-overrides.csv`,
+`manual-estimates.csv`),
 each company takes ids from its own block, `company_id × 100,000` to the
 next: global rows keep 1 to 99,999, Walmart's run from 1,500,000. Take the
 next id of the company's own file; the loader refuses an id outside the
@@ -1836,7 +1842,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell |
 | `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, periods with no day they were published, quarters dated by a release that prints none of their results, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses (market ratios included), ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, daily bases far from their four quarters as first printed, and every input's coverage per company |
-| `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% within 14 days on today's share count with no release before it, quarters whose actual follows neither of the company's EPS series, the basis of the actuals by company, archived pages read as nothing, archived figures in another currency than the live ones, and coverage by company, origin and year |
+| `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% within 14 days on today's share count with no release before it, quarters whose actual follows neither of the company's EPS series, the basis of the actuals by company, archived pages read as nothing, archived figures in another currency than the live ones, manual estimates off the provider consensus of their day, the listings the agent should source (`make estimates-due`), and coverage by company, origin and year |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -3700,23 +3706,26 @@ day: EPS and revenue for the next two quarters and fiscal years, with
 range, analyst count and currency, from Yahoo (personal use only; the
 provider is one interface, chosen by `ESTIMATES_PROVIDER`), and placed on
 the company's fiscal periods. The forward ratios (forward P/E, PEG) will
-divide by it. The design, the phases still to build (the agent tier for
-fiscal years three to five, the ratios) and the owner's decisions are in
-[docs/estimates.md](docs/estimates.md). Phases 1 to 3, the store, the
-daily ingest, the placement, the API, diagnostic `22` and the history
-(Yahoo's quarterly record and the Internet Archive's copies of its page),
-are built.
+divide by it. The design, the phases still to build (the ratios) and the
+owner's decisions are in [docs/estimates.md](docs/estimates.md). Phases 1
+to 4, the store, the daily ingest, the placement, the API, diagnostic
+`22`, the history (Yahoo's quarterly record and the Internet Archive's
+copies of its page) and the agent tier (the third fiscal year and a
+five-year growth rate from public pages), are built.
 
 ```bash
 make estimates-ingest                  # every priced listing's consensus today, then the estimates group of those it changed
 make estimates-ingest TICKERS=AAPL     # some listings (or COMPANY_IDS=1)
 make estimates-ingest TICKERS=AAPL BACKFILL=1   # also Yahoo's quarterly record and every archived week not read before
 make estimates-ingest TICKERS=AAPL BACKFILL=1 WEEKS=10   # only the latest 10 of those weeks
+make estimates-reread TICKERS=AAPL     # after a parser change: the stored archived copies read again, nothing downloaded
 make refresh COMPANY_IDS=1 STAGES=estimates   # the placed consensus, from what is stored
 make diagnose COMPANY_IDS=1 FILES=22   # listings unasked or failing, dates not placed, periods missing, jumps, coverage
 make estimates-schedule                # print the daily crontab line for this checkout
 make estimates-backup DEST=backups     # dump raw.estimate_* by ticker; make db-reset does so first
 make estimates-restore SRC=<file>      # merge a dump back, in one transaction, then the estimates group of the companies it names
+make estimates-due                     # the listings the agent tier should read pages for, and why (COMPANY_IDS=)
+make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print the report and the rows; WRITE=1 appends them
 ```
 
 - A day's consensus cannot be fetched again later, so the store is the
@@ -3728,7 +3737,11 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction, 
   day a provider row covers and a day on or after the period's results
   (a year's come with its fourth quarter's).
 - Each response is kept gzipped in the blob store, its hash in
-  `raw.estimate_payloads`, so a parser change re-reads them.
+  `raw.estimate_payloads`. After a parser change `make estimates-reread`
+  reads the archived copies stored again from those payloads and adds
+  only the periods a copy's day lacked, since raw rows are never changed:
+  Yahoo's 2003-2004 pages print "Current Year" with no date, dated by the
+  listing's year-end month since 2026-12-28.
 - A listing the provider fails for is marked `failed` in
   `raw.estimate_series` with its error, and the others are written. A
   mean that moves more than 40% in a day is stored and warned about: a
@@ -3739,7 +3752,10 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction, 
   places it on the fiscal quarter or year of the company's calendar
   that ends within 31 days (Costco's third quarter ends 21 days before
   the May 31 Yahoo gives it), with fiscal years up to six ahead, and
-  keeps both ends; a date no period takes is left out and listed by `22`.
+  keeps both ends; a date no period takes is left out and listed by `22`,
+  and a snapshot dated before the listing's first trading day is another
+  issuer's under the same ticker (Vivendi Universal's V, before Visa
+  listed) and is left out.
   An EPS figure is put on today's share count by the splits the provider
   lists (`raw.price_actions`, the list the price charts apply), each
   period switching to a split's new count on the day its own means step.
@@ -3758,6 +3774,10 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction, 
   day. Apple's took 48 minutes (414 weeks), Moody's a few (54). The
   archive's listing often answers 503: a listing whose archive step
   failed keeps its record, and the next backfill reads the weeks left.
+  A company that changed its ticker is read under each symbol it traded
+  under, inside the dates its `archive-symbols.csv` gives (Meta's FB to
+  June 2022, Alphabet's GOOG to April 2014, S&P Global's MHP and MHFI
+  to April 2016), and its own symbol's pages there are not read.
 - `derived.estimate_surprises` holds each quarter's final consensus and
   the provider's actual on today's count, the company's own diluted EPS
   as first printed, GAAP and non-GAAP, and `basis`: which of the two the
@@ -3770,7 +3790,19 @@ make estimates-restore SRC=<file>      # merge a dump back, in one transaction, 
   `GET /estimates/history` serves one period's snapshots by day (and a
   quarter's actual), `GET /estimates/surprises` every quarter's
   consensus against its actual, and `GET /admin/estimates/status` every
-  series as the last run left it.
+  series as the last run left it, and the listings due a reading.
+- The provider serves two fiscal years. The third and a five-year EPS
+  growth rate come from public pages into each company's
+  `manual-estimates.csv`, read by the `source-consensus-estimates` skill
+  through `make estimates-pages`, and loaded into `config.manual_estimates`
+  by `make overrides-load`. A page is read only where its figures for the
+  provider's two years agree with the provider's of that day within 5%
+  (EPS) or 3% (revenue), and every row keeps its URL, the day read and the
+  printed words. The refresh places the rows as origin `manual`; one whose
+  period a provider row covers on its day is left out, so the provider's
+  figure wins and the page's figures for its years stand only where it
+  failed. No free page found prints years 4 and 5 (docs/estimates.md,
+  section 11).
 
 ## Ratio inputs
 
@@ -3944,6 +3976,7 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
 - Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
 - Never hand-edit `financial_facts_normalized`, `quarterly_financials`, `yearly_financials`, or any `*_normalization` table. They are rebuilt on every refresh and your edit will vanish.
 - Never edit the seeded override rows inside `migrations/versions/`. Edit the CSVs and run `make overrides-load`.
+- Never record a consensus figure no page prints, nor work a year out of others: `manual-estimates.csv` holds what a page printed on a day, with its URL and quote, written through the `source-consensus-estimates` skill.
 - Load what you changed: `make overrides-load COMPANY_IDS=<ids>` for a company's own rows, `COMPANY_IDS=0` for global rows, and a whole load only when every company is yours. Each load records a hash per table and company (`config.override_loads`), and a company whose rows were edited since, through the admin API or by hand, is refused: the load lists the rows it would remove, and `make overrides-check` reports the drift and exits non-zero. Export the edits with `GET /admin/*/export?company_id=<id>`, which writes the repo's CSV format (the export parses back to the same rows), and replace that company's file with it (`companies/<ticker>/`, or `global/` for 0). `FORCE=1` discards the edits.
 - Edit only the files of the companies your task is about, and never another company's folder or `global/` without saying so: runs on other companies may be working in theirs at the same time.
 - Always `make refresh` after changing overrides, and always re-run `make diagnose COMPANY_IDS=...` after refreshing. An unrefreshed database shows stale results and looks like the override failed.

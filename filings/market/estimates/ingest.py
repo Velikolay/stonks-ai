@@ -48,6 +48,7 @@ from filings.models.estimates import (
     YEAR,
     ArchivedPage,
     Capture,
+    Estimate,
     Payload,
     Record,
     RowChanges,
@@ -61,6 +62,7 @@ from filings.models.estimates import (
 from ..prices.ingest import Listing
 from .provider import EstimatesProvider, ProviderError, UnknownSymbol
 from .snapshots import jumps, merge, merge_dated
+from .symbols import FormerSymbol, symbol_on
 
 logger = logging.getLogger(__name__)
 
@@ -81,6 +83,10 @@ class EstimateStore(Protocol):
         self, ticker_id: int, source: str, kind: str
     ) -> set[date]: ...
 
+    async def payloads_of(
+        self, ticker_id: int, source: str, kind: str
+    ) -> list[Payload]: ...
+
     def write_lock(self) -> AbstractAsyncContextManager[bool]: ...
 
     async def store(
@@ -96,6 +102,7 @@ class EstimateStore(Protocol):
         next_earnings_estimated: Optional[bool],
         reports: Optional[RowChanges] = None,
         live: bool = True,
+        sha256: Optional[str] = None,
     ) -> Written: ...
 
     async def mark(
@@ -107,6 +114,8 @@ class PayloadStore(Protocol):
     """Where responses are kept: the blob store (``filings.documents.store``)."""
 
     def put(self, data: bytes) -> str: ...
+
+    def get(self, sha256: str) -> Optional[bytes]: ...
 
 
 @dataclass
@@ -268,6 +277,17 @@ class ArchiveProvider(Protocol):
         """What is kept of a copy that gave no consensus."""
         ...
 
+    def reread(
+        self,
+        data: bytes,
+        symbol: str,
+        as_of: date,
+        year_end_month: Optional[int] = None,
+    ) -> list[tuple[Estimate, str]]:
+        """What a stored payload of a copy says, read again, each estimate
+        with its quote."""
+        ...
+
 
 def by_week(
     captures: Sequence[Capture], day_of: Callable[[Capture], date]
@@ -372,6 +392,43 @@ async def backfill_record(
     outcome.changed |= written.changed
 
 
+async def _captures(
+    archive: ArchiveProvider,
+    symbol: str,
+    formers: Sequence[FormerSymbol],
+    outcome: Backfill,
+) -> list[Capture]:
+    """The copies of the listing's page under each symbol it traded under,
+    each only on the days that symbol stood for it. A symbol whose pages
+    the archive does not list is a warning and marks the listing failed, so
+    the next run asks again, while the other symbols' weeks are read; where
+    it lists no symbol's, the backfill fails as for a listing with none."""
+    if not formers:
+        return await asyncio.to_thread(archive.captures, symbol)
+    found: list[Capture] = []
+    refused: list[str] = []
+    for name, holds in [
+        (symbol, lambda d: symbol_on(d, symbol, formers) == symbol),
+        *[(f.symbol, f.holds) for f in formers],
+    ]:
+        try:
+            listed = await asyncio.to_thread(archive.captures, name)
+        except Exception as exc:  # noqa: BLE001 - the other symbols are read
+            outcome.warnings.append(f"{name}: {type(exc).__name__}: {exc}")
+            refused.append(name)
+            continue
+        found += [c for c in listed if holds(archive.day_of(c))]
+    if len(refused) == 1 + len(formers):
+        raise ProviderError(
+            "the archive listed no copies: "
+            + "; ".join(outcome.warnings[-len(refused) :])
+        )
+    if refused:
+        outcome.status = FAILED
+        outcome.message = f"the archive did not list {', '.join(refused)}'s pages"
+    return found
+
+
 async def backfill_archive(
     store: EstimateStore,
     archive: ArchiveProvider,
@@ -381,12 +438,14 @@ async def backfill_archive(
     outcome: Backfill,
     *,
     weeks: Optional[int] = None,
+    formers: Sequence[FormerSymbol] = (),
 ) -> None:
     """Read the archived pages of every week not read before, or of the
     latest ``weeks`` of them, in order of their days, so a week's copy that
     repeats the week before only extends its row; only days before the
     listing's first live response, which the archive's copies of later
-    days only repeat."""
+    days only repeat. A day inside a span of ``formers`` reads that
+    symbol's page, not the listing's (``archive-symbols.csv``)."""
     source = archive.name
     stored = await store.snapshots(listing.ticker_id, source)
     live = [r.as_of for r in stored if r.origin == PROVIDER]
@@ -397,7 +456,7 @@ async def backfill_archive(
         for kind in (ARCHIVE_PAYLOAD, ARCHIVE_UNREAD)
         for d in await store.payload_days(listing.ticker_id, source, kind)
     }
-    captures = await asyncio.to_thread(archive.captures, symbol)
+    captures = await _captures(archive, symbol, formers, outcome)
     weekly = by_week(
         [c for c in captures if first_live is None or archive.day_of(c) < first_live],
         archive.day_of,
@@ -408,7 +467,10 @@ async def backfill_archive(
         for capture in weekly[week][: archive.per_week]:
             try:
                 body, page = await asyncio.to_thread(
-                    archive.page, capture, symbol, hint
+                    archive.page,
+                    capture,
+                    symbol_on(archive.day_of(capture), symbol, formers),
+                    hint,
                 )
             except Exception as exc:  # noqa: BLE001 - a copy that fails is skipped
                 outcome.warnings.append(f"{capture.link}: {type(exc).__name__}: {exc}")
@@ -469,3 +531,66 @@ async def backfill_archive(
                         ]
                     )
                 break
+
+
+async def reread_archive(
+    store: EstimateStore,
+    archive: ArchiveProvider,
+    listing: Listing,
+    symbol: str,
+    payloads: PayloadStore,
+    outcome: Backfill,
+    *,
+    formers: Sequence[FormerSymbol] = (),
+) -> None:
+    """Read the listing's stored copies again, oldest first, with the parser
+    as it is now, and keep what each gives that its day lacks. A period that
+    already has a row of that day keeps it, since raw rows are never
+    changed, so a parser fix adds only the periods it read for the first
+    time. Nothing is downloaded: a copy is read from the text its payload
+    kept. Copies read as nothing before are not read again. A copy of a day
+    a former symbol stood for is read as that symbol's page."""
+    source = archive.name
+    stored = await store.snapshots(listing.ticker_id, source)
+    hint = year_end_month(stored)
+    for payload in await store.payloads_of(listing.ticker_id, source, ARCHIVE_PAYLOAD):
+        data = await asyncio.to_thread(payloads.get, payload.sha256)
+        if data is None:
+            outcome.warnings.append(f"{payload.url}: its payload is not stored")
+            continue
+        found = archive.reread(
+            gzip.decompress(data),
+            symbol_on(payload.observed_on, symbol, formers),
+            payload.observed_on,
+            hint,
+        )
+        outcome.pages += 1
+        if not found:
+            continue
+        outcome.read += 1
+        observed = [(e.group, snapshot_values(e), q or None) for e, q in found]
+        if not merge_dated(stored, observed, payload.observed_on, ARCHIVE, payload.url):
+            continue
+        async with store.write_lock() as held:
+            if not held:
+                raise ProviderError("the estimates lock stayed held: try again later")
+            stored = await store.snapshots(listing.ticker_id, source)
+            changes = merge_dated(
+                stored, observed, payload.observed_on, ARCHIVE, payload.url
+            )
+            written = await store.store(
+                listing.ticker_id,
+                source=source,
+                symbol=symbol,
+                snapshots=changes,
+                actuals=RowChanges(),
+                payload=None,
+                next_earnings=None,
+                next_earnings_estimated=None,
+                live=False,
+                sha256=payload.sha256,
+            )
+        stored = await store.snapshots(listing.ticker_id, source)
+        outcome.snapshots += written.inserted
+        outcome.extended += written.extended
+        outcome.changed |= written.changed

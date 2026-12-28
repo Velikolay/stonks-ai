@@ -4,7 +4,9 @@ fiscal periods (docs/estimates.md, section 9).
 - ``consensus_estimates``: each snapshot of ``raw.estimate_snapshots``
   placed on a fiscal quarter or year by the company's calendar, its
   per-share figures on today's share count by the provider's own split
-  list, with the day the period's results came out.
+  list, with the day the period's results came out; and each figure an
+  agent read from a public page (``config.manual_estimates``, origin
+  ``manual``) where no stored row of the same period covers its day.
 - ``estimate_surprises``: each quarter's final consensus against the
   provider's actual, from its live response or its quarterly record, on
   today's count, beside the company's own EPS as first printed (the KPI
@@ -33,22 +35,37 @@ import polars as pl
 from filings.core.inputs import CompanyData
 from filings.core.periods import calendar_of
 from filings.core.pipelines import Pipeline, Stage
-from filings.core.schemas import CONSENSUS_ESTIMATES, ESTIMATE_SURPRISES
+from filings.core.schemas import (
+    CONSENSUS_ESTIMATES,
+    ESTIMATE_SURPRISES,
+    MANUAL_ESTIMATES,
+)
 from filings.fiscal_periods import FiscalCalendar
 from filings.models.estimates import (
     ARCHIVE,
     EPS,
+    EPS_GROWTH_LONG_TERM,
     HISTORY,
     LONG_TERM,
+    MANUAL,
     PER_SHARE,
     PROVIDER,
     QUARTER,
     TREND,
+    YEAR,
 )
 from filings.models.prices import SPLIT
 from filings.splits.counts import Switch, per_share_factor
 
-from .placement import Key, Mean, ahead, place, reported_on, switches
+from .placement import (
+    WHOLE_YEAR,
+    Key,
+    Mean,
+    ahead,
+    place,
+    reported_on,
+    switches,
+)
 from .surprises import (
     ADJUSTED_KPI,
     GAAP_KPI,
@@ -58,8 +75,9 @@ from .surprises import (
     unit_currency,
 )
 
-#: One period and day takes the first origin in this order.
-ORIGIN_RANK = {PROVIDER: 0, TREND: 1, HISTORY: 2, ARCHIVE: 3}
+#: One period and day takes the first origin in this order; a manual row
+#: only stands where none of them covers its day (:func:`_manual`).
+ORIGIN_RANK = {PROVIDER: 0, TREND: 1, HISTORY: 2, ARCHIVE: 3, MANUAL: 4}
 #: The places a figure on today's count keeps (``numeric`` columns).
 _PLACES = Decimal("1e-10")
 
@@ -211,15 +229,143 @@ def _factors(
     return found
 
 
+#: A fiscal period of one listing: ticker, metric, period, year, quarter.
+PeriodKey = tuple[int, str, str, Optional[int], Optional[int]]
+
+
+def _covered(rows: list[dict[str, Any]]) -> dict[PeriodKey, list[tuple[date, date]]]:
+    """Per listing and fiscal period, the days its stored rows stand."""
+    spans: dict[PeriodKey, list[tuple[date, date]]] = defaultdict(list)
+    for r in rows:
+        key = (
+            r["ticker_id"],
+            r["metric"],
+            r["period"],
+            r["fiscal_year"],
+            r["fiscal_quarter"],
+        )
+        spans[key].append((r["as_of"], r["seen_through"]))
+    return spans
+
+
+def _manual(
+    data: CompanyData,
+    reach: FiscalCalendar,
+    covered: dict[PeriodKey, list[tuple[date, date]]],
+    exdates: dict[int, list[Switch]],
+) -> list[dict[str, Any]]:
+    """The company's manual estimates as placed rows: each on the period
+    its fiscal year and quarter name, its figures on today's share count
+    by the splits after its day, its id negated. A row whose period a
+    stored row covers on its day is the agent's check against the provider
+    (docs/estimates.md, section 11) and is left out; a listing the
+    company-ids file no longer lists, or a period the calendar does not
+    reach, is too."""
+    rows = data.table(MANUAL_ESTIMATES.name).filter(
+        pl.col("company_id") == data.company_id
+    )
+    if rows.is_empty():
+        return []
+    tickers = {
+        r["ticker"].upper(): r["id"]
+        for r in data.table("tickers").iter_rows(named=True)
+        if r["company_id"] == data.company_id
+    }
+    out = []
+    for r in rows.iter_rows(named=True):
+        ticker_id = tickers.get(r["ticker"].upper())
+        if ticker_id is None:
+            continue
+        period: str = LONG_TERM
+        end: Optional[date] = None
+        if r["metric"] != EPS_GROWTH_LONG_TERM:
+            quarter = r["fiscal_quarter"]
+            period = YEAR if quarter == WHOLE_YEAR else QUARTER
+            end = reach.period_end_of(
+                r["fiscal_year"], 4 if quarter == WHOLE_YEAR else quarter
+            )
+            if end is None:
+                continue
+        key = (ticker_id, r["metric"], period, r["fiscal_year"], r["fiscal_quarter"])
+        if any(first <= r["as_of"] <= last for first, last in covered.get(key, ())):
+            continue
+        factor = (
+            per_share_factor(r["as_of"], exdates.get(ticker_id, []))
+            if r["metric"] in PER_SHARE
+            else Fraction(1)
+        )
+        out.append(
+            {
+                "id": -r["id"],
+                "ticker_id": ticker_id,
+                "source": r["source"],
+                "origin": MANUAL,
+                "metric": r["metric"],
+                "period": period,
+                "fiscal_year": r["fiscal_year"],
+                "fiscal_quarter": r["fiscal_quarter"],
+                "calendar_end": end,
+                "period_end": None,
+                "as_of": r["as_of"],
+                "seen_through": r["as_of"],
+                "mean": r["mean"],
+                "low": r["low"],
+                "high": r["high"],
+                "analysts": r["analysts"],
+                "year_ago": None,
+                "currency": r["currency"],
+                "source_url": r["source_url"],
+                "quote": r["quote"],
+                "factor": factor,
+            }
+        )
+    return out
+
+
+def _listed(snapshots: pl.DataFrame, series: pl.DataFrame) -> pl.DataFrame:
+    """The snapshots dated on or after their listing's first trading day.
+
+    A ticker can name another issuer before the listing: Visa listed on
+    2008-03-19, and the archive's pages for V from 2003 to 2006 are
+    Vivendi Universal's, on December years. A listing with no price series
+    keeps every row, since nothing says when it began to trade.
+    """
+    first: dict[int, date] = {}
+    for row in series.iter_rows(named=True):
+        day = row["first_bar_date"]
+        if day is not None and (
+            row["ticker_id"] not in first or day < first[row["ticker_id"]]
+        ):
+            first[row["ticker_id"]] = day
+    if not first or snapshots.is_empty():
+        return snapshots
+    bound = pl.col("ticker_id").replace_strict(
+        first, default=None, return_dtype=pl.Date
+    )
+    return snapshots.filter(bound.is_null() | (pl.col("as_of") >= bound))
+
+
 def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
     """One row per stored snapshot a fiscal period takes (and each
-    long-term rate), on today's share count."""
-    snapshots = data.table("estimate_snapshots")
+    long-term rate), and per manual estimate no stored row covers, on
+    today's share count. A snapshot dated before its listing traded is
+    another issuer's and is left out (``_listed``)."""
+    snapshots = _listed(data.table("estimate_snapshots"), data.table("price_series"))
     calendar = calendar_of(data.table("filings"))
-    if calendar is None or snapshots.is_empty():
+    if calendar is None:
         return CONSENSUS_ESTIMATES.empty()
-    rows = _placed(snapshots, calendar)
-    factors = _factors(rows, split_lists(data.table("price_actions")))
+    rows = _placed(snapshots, calendar) if not snapshots.is_empty() else []
+    splits = split_lists(data.table("price_actions"))
+    factors = _factors(rows, splits)
+    exdates = {
+        t: [Switch(ex, new, old) for ex, new, old in found]
+        for t, found in splits.items()
+    }
+    for row in _manual(data, ahead(calendar), _covered(rows), exdates):
+        factors[row["id"]] = row.pop("factor")
+        rows.append(row)
+    if not rows:
+        return CONSENSUS_ESTIMATES.empty()
     reported = provider_reported(
         data.table("estimate_actuals"), ahead(calendar), data.table("estimate_reports")
     )
@@ -400,7 +546,9 @@ ESTIMATES = Pipeline(
                 "estimate_actuals",
                 "estimate_reports",
                 "price_actions",
+                "price_series",
                 "filings",
+                "tickers",
             ),
             run_consensus_estimates,
         ),
@@ -417,7 +565,7 @@ ESTIMATES = Pipeline(
             run_estimate_surprises,
         ),
     ),
-    config=(),
+    config=(MANUAL_ESTIMATES,),
     publishes=("consensus_estimates", "estimate_surprises"),
     follows=("kpi",),
 )

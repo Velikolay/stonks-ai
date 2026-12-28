@@ -72,12 +72,14 @@ fixing anything:
 | Extraction precision or recall, `make kpi-eval` | `improve-kpi-extraction` |
 | A raw fact that is right but normalized wrong in a way no override can express; a fact in the filing's XBRL that is missing from `financial_facts`; one override that behaves differently for two companies | `debug-pipeline-code` |
 | `20`: daily prices (no priced listing, a series failed or refused, a listing behind its exchange, days it lacks, a close moving more than 40%, a split the provider and the filings disagree on, prices in a shell period) | No specialist: each row's shape and fix is in `onboard-company` phase 1 step 6; how to read the rows is docs/market-data.md section 12; `failed` and `conflict` in AGENTS.md, Daily prices |
+| `22`: analyst estimates (a listing with no series or a failed one, provider dates no period takes, a missing quarter or year ahead, a jump with no release, actuals that follow neither EPS series, manual estimates off their anchor, listings due a reading) | `source-consensus-estimates` for the due listings and the manual rows; the rest is read as docs/estimates.md, sections 9, 10 and 13, say |
 
 Work in this order: statements, then segments, then KPIs. Coverage gaps and
 raw labels cause most of what the later sections report, and fixing them
 clears those rows for free. KPI anchors are checked against the statements,
 so they come last. Prices read only the ticker and the filings' fiscal
-calendar, so `20` can be settled at any point.
+calendar, so `20` can be settled at any point, and so can `22` but its
+quarters whose actual follows neither EPS series, which read the KPIs.
 
 **Work one class of problem at a time.** Inside genuinely unmapped concepts,
 fix the most frequent one, refresh, and re-diagnose. A single concept
@@ -146,7 +148,10 @@ the company (a cut wider than the palette is a finding to report), and `18` list
 company you have not explained, and `20` lists nothing for the company
 but explained rows (docs/market-data.md section 12 holds the ones known: a
 real move over 40%, a split the provider lists with a documented reason, a
-de-SPAC's SPAC bars). Explain each remaining rollup,
+de-SPAC's SPAC bars), and `22` lists nothing for the company but
+explained rows: a listing due that `source-consensus-estimates`'
+sources.md says no free page covers, an actual on neither basis that
+docs/estimates.md section 10 explains, a jump at a release. Explain each remaining rollup,
 sign-flip, conflicting-fact, value-anomaly, and remainder row as a
 source-data artifact. Segments get their own pass once the rest holds (the
 `fix-segments` skill). For KPIs, the `fix-kpis` skill has its own stop

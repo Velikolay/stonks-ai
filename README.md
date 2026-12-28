@@ -79,6 +79,7 @@ make run
 | `make documents-ingest`, `make documents-extract`, `make kpi-propose` | The KPI pipeline (see AGENTS.md) |
 | `make prices-ingest TICKERS= COMPANY_IDS= PROBE=1 FULL=1`, `make prices-schedule` | Daily prices: store new bars, the schedule's cheap run, whole histories again, the crontab lines |
 | `make estimates-ingest TICKERS= COMPANY_IDS= BACKFILL=1 WEEKS=`, `make estimates-schedule` | Analyst consensus: today's snapshot placed on fiscal periods; with `BACKFILL=1` Yahoo's quarterly record and the Internet Archive's copies of its page; the daily crontab line |
+| `make estimates-due COMPANY_IDS=`, `make estimates-pages TICKERS= WRITE=1` | The agent tier: the listings due a reading, and WallStreetZen's and Finviz's figures past the provider's years, checked against it, as `manual-estimates.csv` rows |
 | `make review-backup DEST=`, `make estimates-backup DEST=` | Dump what nothing rebuilds: the review decisions and reported issues; the consensus snapshots |
 | `make test`, `make lint`, `make format`, `make typecheck` | Development checks |
 
@@ -389,5 +390,8 @@ consensus against the provider's actual, both on today's share count,
 beside the company's own GAAP and non-GAAP diluted EPS, and `basis`, the
 one the actual follows. `GET
 /admin/estimates/status` lists every series as the last
-`make estimates-ingest` left it, and `missing` for a priced listing never
-stored.
+`make estimates-ingest` left it, `missing` for a priced listing never
+stored, and `due`, the listings whose pages the agent tier should read.
+A fiscal year past the provider's two, and the long-term growth rate,
+come with `origin` `manual`: read from a public page on the day in
+`as_of`, with its `source_url` and `quote` (docs/estimates.md, section 11).

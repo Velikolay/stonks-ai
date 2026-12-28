@@ -82,7 +82,9 @@ def _surprise(year, quarter, actual="1.65", basis="adjusted"):
     }
 
 
-def _client(rows=(), history=(), listed=True, series=None, listings=None, surprises=()):
+def _client(
+    rows=(), history=(), listed=True, series=None, listings=None, surprises=(), due=()
+):
     db = SimpleNamespace(
         estimates=SimpleNamespace(
             listing_of=AsyncMock(return_value=Listed(1, 1, "AAPL") if listed else None),
@@ -92,6 +94,7 @@ def _client(rows=(), history=(), listed=True, series=None, listings=None, surpri
             consensus=AsyncMock(return_value=list(rows)),
             history=AsyncMock(return_value=list(history)),
             surprises=AsyncMock(return_value=list(surprises)),
+            due=AsyncMock(return_value=list(due)),
         ),
         prices=SimpleNamespace(),
     )
@@ -280,3 +283,27 @@ def test_the_status_lists_every_priced_listing(monkeypatch):
     assert by_ticker["GOOGL"]["behind_days"] == 6
     assert by_ticker["GOOGL"]["error"] == "HTTPError: 500"
     assert by_ticker["AMZN"]["status"] == "missing"
+    assert body["due"] == []
+
+
+def test_the_status_lists_the_listings_the_agent_tier_should_read(monkeypatch):
+    async def resolve(prices, **kwargs):
+        return [Listing(1, 1, "AAPL", "Nasdaq")], []
+
+    monkeypatch.setattr(estimates, "resolve_listings", resolve)
+    due = {
+        "company_id": 1,
+        "ticker": "AAPL",
+        "reasons": "read before the last results",
+        "provider_years": "2027, 2028",
+        "far_years": "2029",
+        "has_long_term_rate": True,
+        "last_read": date(2026, 10, 1),
+        "last_release": date(2026, 11, 2),
+    }
+    client, db = _client(due=[due])
+    body = client.get("/admin/estimates/status").json()
+    db.estimates.due.assert_awaited_once_with()
+    assert body["due"] == [
+        {**due, "last_read": "2026-10-01", "last_release": "2026-11-02"}
+    ]

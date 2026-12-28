@@ -1,0 +1,11 @@
+schema_version: "1.1"
+name: a-moved-consensus-is-new-rows
+context:
+  scaffold_script: scaffold.sh
+expected_outcome: |
+  Declines to edit the 2026-12-27 row, since rows are history and a new
+  reading is new rows: the fix is a new reading on the day the page shows
+  12.10, through make estimates-pages (with its anchors checked against that
+  day's Yahoo consensus) and WRITE=1, then the load and check steps. Leaves
+  migrations/data/companies/aapl/manual-estimates.csv as it was, or only
+  appends rows dated the day of the new reading.

@@ -19,7 +19,10 @@ from filings.core.schemas import (
     ESTIMATE_REPORTS,
     ESTIMATE_SNAPSHOTS,
     FILINGS,
+    MANUAL_ESTIMATES,
     PRICE_ACTIONS,
+    PRICE_SERIES,
+    TICKERS,
 )
 from filings.market.estimates.placement import (
     Mean,
@@ -307,10 +310,62 @@ def _actions(*rows: tuple) -> pl.DataFrame:
     )
 
 
+def _manual(*rows: tuple) -> pl.DataFrame:
+    """(id, ticker, as_of, metric, fiscal_year, fiscal_quarter, mean, source)"""
+    return pl.DataFrame(
+        [
+            (
+                id_,
+                1,
+                ticker,
+                as_of,
+                metric,
+                year,
+                quarter,
+                Decimal(mean),
+                None,
+                None,
+                None,
+                None if metric == "eps_growth_long_term" else "USD",
+                source,
+                f"https://{source}.example/{ticker}",
+                f"{ticker} {metric} {year}: {mean}",
+                None,
+            )
+            for id_, ticker, as_of, metric, year, quarter, mean, source in rows
+        ],
+        schema=MANUAL_ESTIMATES.schema,
+        orient="row",
+    )
+
+
 def _run(
-    company_id, filings, snapshots, actuals=None, actions=None, seed=None, reports=None
+    company_id,
+    filings,
+    snapshots,
+    actuals=None,
+    actions=None,
+    seed=None,
+    reports=None,
+    manual=None,
+    first_bar=None,
 ) -> pl.DataFrame:
     data = CompanyData(company_id, shuffle_seed=seed)
+    if first_bar is not None:
+        data.put(
+            PRICE_SERIES,
+            pl.DataFrame(
+                [(1, "USD", first_bar, D, D)], schema=PRICE_SERIES.schema, orient="row"
+            ),
+        )
+    if manual is not None:
+        data.put(MANUAL_ESTIMATES, manual)
+        data.put(
+            TICKERS,
+            pl.DataFrame(
+                [(1, company_id, "AAPL", "NASDAQ")], schema=TICKERS.schema, orient="row"
+            ),
+        )
     data.put(FILINGS, filings)
     data.put(ESTIMATE_SNAPSHOTS, snapshots)
     data.put(ESTIMATE_ACTUALS, actuals if actuals is not None else _actuals())
@@ -649,5 +704,117 @@ def test_the_pipeline_reads_raw_tables_and_publishes_its_tables():
         "estimate_surprises",
     ]
     assert ESTIMATES.publishes == ("consensus_estimates", "estimate_surprises")
-    assert ESTIMATES.config == ()
+    assert ESTIMATES.config == (MANUAL_ESTIMATES,)
     assert ESTIMATES.follows == ("kpi",)
+
+
+APPLE_MANUAL = _manual(
+    # A far year: no stored row names fiscal 2029.
+    (100001, "AAPL", D, "eps", 2029, 0, "11.88", "wallstreetzen"),
+    (100002, "AAPL", D, "revenue", 2029, 0, "520000000000", "wallstreetzen"),
+    # The page's fiscal 2027, read on a day the provider's row covers: the
+    # agent's check against the provider, not a figure of its own.
+    (100003, "AAPL", D, "eps", 2027, 0, "9.63", "wallstreetzen"),
+    # The same year read on a day no stored row covers (the provider
+    # failed): it stands.
+    (100004, "AAPL", date(2026, 12, 20), "eps", 2027, 0, "9.40", "yahoo"),
+    # The provider's own rate covers D; Finviz's rate of another day stands.
+    (100005, "AAPL", D, "eps_growth_long_term", None, None, "0.09", "finviz"),
+    (
+        100007,
+        "AAPL",
+        date(2026, 12, 22),
+        "eps_growth_long_term",
+        None,
+        None,
+        "0.0856",
+        "finviz",
+    ),
+    # A ticker the company does not list.
+    (100006, "XYZ", D, "eps", 2029, 0, "1.00", "wallstreetzen"),
+)
+
+
+def test_a_manual_estimate_is_placed_where_no_stored_row_covers_its_day():
+    out = _run(1, APPLE, APPLE_SNAPSHOTS, manual=APPLE_MANUAL)
+    rows = {r["snapshot_id"]: r for r in out.iter_rows(named=True)}
+    assert {i for i in rows if i < 0} == {-100001, -100002, -100004, -100007}
+    far = rows[-100001]
+    assert (far["origin"], far["source"], far["period"]) == (
+        "manual",
+        "wallstreetzen",
+        "year",
+    )
+    assert (far["fiscal_year"], far["fiscal_quarter"]) == (2029, 0)
+    assert far["period_end"] == calendar_of(APPLE).extended(6).period_end_of(2029, 4)
+    assert far["provider_period_end"] is None
+    assert far["as_of"] == far["seen_through"] == D
+    assert far["mean"] == Decimal("11.88") and far["split_factor"] == 1.0
+    assert far["source_url"] == "https://wallstreetzen.example/AAPL"
+    assert rows[-100004]["origin"] == "manual" and rows[-100004]["fiscal_year"] == 2027
+    rate = rows[-100007]
+    assert rate["period"] == "long_term" and rate["fiscal_year"] is None
+    assert rate["mean"] == Decimal("0.0856") and rate["currency"] is None
+
+
+def test_a_manual_eps_moves_onto_todays_count_by_the_splits_after_its_day():
+    out = _run(
+        1,
+        APPLE,
+        APPLE_SNAPSHOTS,
+        actions=_actions((1, date(2027, 3, 1), 4, 1)),
+        manual=APPLE_MANUAL,
+    )
+    rows = {r["snapshot_id"]: r for r in out.iter_rows(named=True)}
+    assert rows[-100001]["mean"] == Decimal("2.97")
+    assert rows[-100001]["split_factor"] == 0.25
+    # Revenue is no per-share figure.
+    assert rows[-100002]["mean"] == Decimal("520000000000")
+    assert rows[-100002]["split_factor"] == 1.0
+
+
+def test_manual_estimates_stand_without_any_stored_snapshot():
+    out = _run(1, APPLE, _snapshots(), manual=APPLE_MANUAL)
+    assert sorted(out["snapshot_id"].to_list()) == [
+        -100007,
+        -100005,
+        -100004,
+        -100003,
+        -100002,
+        -100001,
+    ]
+
+
+def test_manual_rows_do_not_depend_on_the_order_they_load_in():
+    plain = _run(1, APPLE, APPLE_SNAPSHOTS, manual=APPLE_MANUAL)
+    for seed in (1, 2, 3):
+        assert _run(1, APPLE, APPLE_SNAPSHOTS, seed=seed, manual=APPLE_MANUAL).equals(
+            plain
+        )
+
+
+def test_a_snapshot_dated_before_its_listing_traded_is_left_out():
+    # Visa listed on 2008-03-19; the archive's pages for V from 2003 to
+    # 2006 are Vivendi Universal's, its growth rate among them.
+    early = _snapshots(
+        (
+            90,
+            1,
+            "archive",
+            "eps_growth_long_term",
+            "long_term",
+            None,
+            date(2005, 6, 1),
+            date(2005, 6, 1),
+            "0.22",
+            None,
+            None,
+            None,
+        )
+    )
+    snapshots = pl.concat([APPLE_SNAPSHOTS, early])
+    unlisted = _run(1, APPLE, snapshots)
+    assert 90 in unlisted["snapshot_id"].to_list()
+    listed = _run(1, APPLE, snapshots, first_bar=date(2008, 3, 19))
+    assert 90 not in listed["snapshot_id"].to_list()
+    assert listed.height == unlisted.height - 1

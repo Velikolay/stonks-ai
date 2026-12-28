@@ -196,7 +196,7 @@ def test_a_2005_table_page_names_its_periods_by_month():
     )
 
 
-def test_a_2003_page_names_no_period_so_quarters_follow_its_history():
+def test_a_2003_page_names_no_period_so_its_periods_follow_its_history():
     page = _page("aapl_2003", "20031008222533")
     quarters = sorted(
         (e.period_end, e.mean)
@@ -209,9 +209,44 @@ def test_a_2003_page_names_no_period_so_quarters_follow_its_history():
         (date(2003, 9, 30), Decimal("0.07")),
         (date(2003, 12, 31), Decimal("0.13")),
     ]
-    # A year with no period printed is left out.
-    assert not [e for e in page.estimates if e.period == YEAR]
+    # The current year is the one the current quarter closes, fiscal 2003.
+    eps = _by(page, EPS, YEAR, date(2003, 9, 30))
+    assert (eps.mean, eps.analysts, eps.year_ago) == (
+        Decimal("0.19"),
+        13,
+        Decimal("0.33"),
+    )
+    assert _by(page, EPS, YEAR, date(2004, 9, 30)).mean == Decimal("0.35")
+    assert _by(page, REVENUE, YEAR, date(2004, 9, 30)).mean == Decimal("6800000000")
+    assert dict(page.quotes)[eps.group] == (
+        "Earnings Est | Current Year: Avg. Estimate 0.19; No. of Analysts 13; "
+        "Low Estimate 0.17; High Estimate 0.20; Year Ago EPS 0.33"
+    )
     assert _by(page, EPS_GROWTH_LONG_TERM, LONG_TERM).mean == Decimal("0.125")
+
+
+def test_an_undated_year_ends_in_the_listings_year_end_month():
+    # Years ending in January: the September quarter falls in the year
+    # ending January 2004.
+    page = _page("aapl_2003", "20031008222533", year_end=1)
+    years = sorted(
+        e.period_end for e in page.estimates if e.metric == EPS and e.period == YEAR
+    )
+    assert years == [date(2004, 1, 31), date(2005, 1, 31)]
+    # Without the month a year with no period printed is left out.
+    page = _page("aapl_2003", "20031008222533", year_end=None)
+    assert not [e for e in page.estimates if e.period == YEAR]
+    assert len([e for e in page.estimates if e.period == QUARTER]) == 4
+
+
+def test_a_stored_payload_reads_as_its_page_did():
+    page = _page("aapl_2003", "20031008222533")
+    again = archive.read_payload(page.payload, "AAPL", page.as_of, 9)
+    assert sorted(str(e) for e, _ in again) == sorted(str(e) for e in page.estimates)
+    assert dict((e.group, q) for e, q in again) == dict(page.quotes)
+    json_page = _page("aapl_2020", "20200128032341")
+    again = archive.read_payload(json_page.payload, "AAPL", json_page.as_of)
+    assert {e.group for e, _ in again} == {e.group for e in json_page.estimates}
 
 
 def test_a_page_whose_quarters_do_not_follow_its_history_gives_none():
@@ -314,6 +349,9 @@ def test_a_page_with_no_consensus_reads_as_nothing():
         ("N/A", None),
         ("", None),
         ("n.m.", None),
+        ("NaN", None),
+        ("Infinity", None),
+        ("-inf", None),
     ],
 )
 def test_printed_figures(text, value):

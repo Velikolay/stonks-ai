@@ -15,7 +15,8 @@ the "next 5 years" growth rate:
   Est(imate)" and "Growth Est(imates)" tables. A column names its period
   as a month and year ("Mar-05", "Dec 12", "(Dec 2022)"), a year alone
   ("(2023)", the year it ends), or nothing (2003 and 2004), where a quarter
-  follows the "Earnings History" table's last and a year is left out.
+  follows the "Earnings History" table's last and a year is the one that
+  quarter falls in, and the next, by the listing's year-end month.
 - ``app_main``: ``/quote/<symbol>/analysis``, 2018 to 2022, whose
   ``root.App.main`` holds the quoteSummary modules the live API answers
   (``QuoteSummaryStore``), with no currency on an estimate.
@@ -206,7 +207,9 @@ def text_of(body: bytes) -> list[str]:
 
 def figure(text: str) -> Optional[Decimal]:
     """A printed figure: "0.43", "-1.05", "(0.05)", "1.70B", "45.00",
-    "12.5%" (as 0.125); "N/A" and anything else is None."""
+    "12.5%" (as 0.125); "N/A", "NaN" and anything else is None. Tesla's
+    2010 pages print "Year Ago Sales NaN" for the quarters before its
+    first public one, which Decimal reads as a number."""
     t = text.strip().replace(",", "")
     if not t or t.upper() in ("N/A", "NA", "-", "--"):
         return None
@@ -220,6 +223,8 @@ def figure(text: str) -> Optional[Decimal]:
     try:
         value = Decimal(t) * scale
     except InvalidOperation:
+        return None
+    if not value.is_finite():
         return None
     if scale > 1:
         value = value.quantize(Decimal(1))  # whole units of the currency
@@ -264,8 +269,9 @@ def _columns(
 ) -> list[tuple[str, Period, Optional[date], bool]]:
     """The four columns' names, spans, period ends, and whether the end was
     inferred. A column that names no period ends three and six months after
-    the history's last quarter (a quarter), or is left without an end (a
-    year)."""
+    the history's last quarter (a quarter), or, given the listing's
+    ``year_end_month``, at the year end that closes the current quarter and
+    a year after it (a year), else is left without an end."""
     columns: list[list[str]] = []
     for token in header:
         if _COLUMN.match(token):
@@ -280,10 +286,15 @@ def _columns(
         period: Period = QUARTER if span.group(2) == "Qtr" else YEAR
         end = _period_label(label, span.group(2), year_end_month) if label else None
         inferred = False
+        current = span.group(1) == "Current"
         if end is None and not label and period == QUARTER and history_last:
-            end = _plus_months(
-                history_last, 3 * (1 if span.group(1) == "Current" else 2)
-            )
+            end = _plus_months(history_last, 3 * (1 if current else 2))
+            inferred = True
+        elif end is None and not label and history_last and year_end_month:
+            # The current year is the one the current quarter falls in.
+            quarter = _plus_months(history_last, 3)
+            ahead = (year_end_month - quarter.month) % 12
+            end = _plus_months(quarter, ahead + (0 if current else 12))
             inferred = True
         out.append((f"{name} {label}".strip(), period, end, inferred))
     return out
@@ -537,6 +548,24 @@ def unread(capture: Capture, body: bytes) -> bytes:
     )
 
 
+def read_payload(
+    data: bytes, symbol: str, as_of: date, year_end_month: Optional[int] = None
+) -> list[tuple[Estimate, str]]:
+    """What a stored payload of a copy says, read again: the page's text of
+    a table layout, or the quoteSummary of a JSON one. Each estimate comes
+    with its quote, empty for the JSON layouts."""
+    stored = json.loads(data)
+    if not isinstance(stored, dict):
+        return []
+    answer = stored.get("quoteSummary")
+    if isinstance(answer, dict):
+        return _from_json(answer, symbol, as_of, str(stored.get("capture") or ""))
+    tokens = stored.get("text")
+    if not isinstance(tokens, list):
+        return []
+    return read_tables([str(t) for t in tokens], year_end_month)
+
+
 class YahooArchive:
     """Yahoo's estimates page from the Internet Archive."""
 
@@ -585,3 +614,13 @@ class YahooArchive:
         """A copy as received, and what it says."""
         body = self.client.get_bytes([capture.url])
         return body, read_page(capture, body, symbol, year_end_month)
+
+    def reread(
+        self,
+        data: bytes,
+        symbol: str,
+        as_of: date,
+        year_end_month: Optional[int] = None,
+    ) -> list[tuple[Estimate, str]]:
+        """A stored payload read again (:func:`read_payload`)."""
+        return read_payload(data, symbol, as_of, year_end_month)

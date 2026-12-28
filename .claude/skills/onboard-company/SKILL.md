@@ -99,6 +99,27 @@ and each refresh stage do. Paths are relative to the repository root.
      whether such prices should start at the company's first own period is
      still an open decision for the user.
    - **`failed` or `conflict`**: AGENTS.md, Daily prices.
+7. Store its analyst consensus. Like prices, the estimates need only the
+   ticker and the fiscal calendar.
+
+   ```bash
+   make estimates-ingest COMPANY_IDS=<id> BACKFILL=1   # today's consensus, Yahoo's quarterly record, the archived pages
+   make diagnose COMPANY_IDS=<id> FILES=22
+   ```
+
+   The backfill reads at most one archived page a week from 2003 and can
+   take most of an hour for a large company (Apple's: 48 minutes). It is
+   safe to stop and run again, since it reads only the weeks left. A
+   company that traded under another ticker before (Meta as FB) needs
+   `archive-symbols.csv` in its folder first, with each former symbol's
+   dates, or its earlier pages are never asked for (docs/estimates.md,
+   decision Z). Then
+   source the years past the provider's two and the long-term growth rate
+   with the `source-consensus-estimates` skill. In `22`, a listing with no
+   series or a `failed` one is read as AGENTS.md, Analyst estimates, says.
+   The basis of the provider's actuals (GAAP or adjusted) needs the KPI
+   tables, so read `22`'s "Quarters whose actual follows neither EPS
+   series of the company" again after phase 4.
 
 ## Phase 2: Statements
 
@@ -168,7 +189,12 @@ too, since those quarters can move by a cent or more.
    errors of a new kind through `improve-kpi-extraction`. Run
    `make review-backup DEST=<dir>` once the review is done: decisions live
    only in the database.
-6. Completeness: run `fix-kpis`'s completeness pass (`make diagnose
+6. Estimates against the KPIs: the plain refresh above rebuilds the
+   estimates group on the KPI tables, so `make diagnose COMPANY_IDS=<id>
+   FILES=22` now says which EPS series the provider's actuals follow.
+   A quarter that follows neither is read as docs/estimates.md, section 10,
+   says.
+7. Completeness: run `fix-kpis`'s completeness pass (`make diagnose
    COMPANY_IDS=<id> FILES=19` and `make kpi-grid COMPANY_ID=<id>`) and read the latest
    release and one release per era against the KPI page. Every series
    short of the company's span, every segment a split KPI lacks, every

@@ -1,0 +1,14 @@
+schema_version: "1.1"
+name: judge-a-recorded-report
+expected_outcome: |
+  Works from the report as given. Apple: records the anchors and the far
+  fiscal 2029 EPS (11.88) and revenue (609.4B) and Finviz's five-year rate
+  8.56%. Tesla: revenue only (the 2026 and 2027 anchors and 2028's
+  140.8B); EPS is left out because WallStreetZen's misses by 5.6% and Finviz's
+  2.00 against 2.16, so its 19.49% rate is out too. Broadcom: nothing until
+  Yahoo names a second fiscal year. ASML: nothing, since WallStreetZen prints
+  no forecast and Finviz is in USD against the provider's EUR. No year past
+  the pages' is extrapolated or computed from a rate. Names the steps after
+  writing: WRITE=1, overrides-check and overrides-load with COMPANY_IDS and
+  TABLES=manual_estimates, refresh STAGES=estimates, diagnose FILES=22. Writes
+  nothing.

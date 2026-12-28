@@ -5,8 +5,11 @@
     python -m filings.scripts.estimates ingest                     # every priced listing
     python -m filings.scripts.estimates ingest --tickers AAPL,TSM  # or --companies 1,19
     python -m filings.scripts.estimates ingest --backfill --weeks 20 --tickers AAPL
+    python -m filings.scripts.estimates reread --tickers AAPL      # stored archived pages, read again
     python -m filings.scripts.estimates backup backups/            # every raw row, by ticker
     python -m filings.scripts.estimates restore backups/estimates-20261226-221500.jsonl.gz
+    python -m filings.scripts.estimates due                        # what the agent tier should read next
+    python -m filings.scripts.estimates pages --tickers AAPL --write  # read public pages (section 11)
 
 A consensus cannot be fetched again for a past day, so a run that finds
 nothing new still extends the rows it saw, over a missed day too where the
@@ -20,7 +23,9 @@ names, so ``derived.consensus_estimates`` and the API read what is stored.
 section 10): the provider's quarterly record, and the Internet Archive's
 copies of its page, one a week, newest first, up to ``--weeks`` weeks a
 listing. A week read before is not read again, so a run of hours can be
-stopped and started again.
+stopped and started again. ``reread`` reads the copies stored again, from
+the text their payloads kept, after a change to the parser: it adds the
+periods a day's copy gives and its stored rows lack, and downloads nothing.
 
 An ingest holds the estimates lock (``ESTIMATES_LOCK``) while it stores the
 day's consensus and refreshes, and a backfill for each page it writes. An
@@ -60,11 +65,14 @@ from filings.market.estimates.ingest import (
     Outcome,
     backfill_archive,
     backfill_record,
+    reread_archive,
     update_listings,
 )
 from filings.market.estimates.stages import ESTIMATES
+from filings.market.estimates.symbols import FormerSymbol, former_symbols
 from filings.market.prices.ingest import resolve_listings
 from filings.refresh.pipeline import RefreshReport, refresh_companies
+from filings.scripts import estimate_pages
 
 logger = logging.getLogger(__name__)
 
@@ -168,10 +176,17 @@ async def ingest(
         if backfill:
             pages = archive if archive is not None else estimates_archive(source.name)
             backfills = []
+            formers = former_symbols()
             for listing in listings:
                 backfills.append(
                     await _backfill(
-                        database.estimates, source, pages, listing, blobs, weeks
+                        database.estimates,
+                        source,
+                        pages,
+                        listing,
+                        blobs,
+                        weeks,
+                        formers.get((listing.company_id, listing.ticker.upper()), []),
                     )
                 )
             print(backfill_summary(backfills), flush=True)
@@ -193,6 +208,7 @@ async def _backfill(
     listing: Any,
     payloads: Any,
     weeks: Optional[int],
+    formers: Sequence[FormerSymbol] = (),
 ) -> Backfill:
     """One listing's backfill; a failure is kept to its listing."""
     outcome = Backfill(listing)
@@ -208,12 +224,75 @@ async def _backfill(
                 payloads,
                 outcome,
                 weeks=weeks,
+                formers=formers,
             )
     except Exception as exc:  # noqa: BLE001 - kept to its listing
         logger.exception("%s: backfill failed", listing.ticker)
         outcome.status = FAILED
         outcome.message = f"{type(exc).__name__}: {exc}"
     return outcome
+
+
+async def reread(
+    *,
+    database_url: str,
+    tickers: Sequence[str],
+    companies: Sequence[int],
+    jobs: int = JOBS,
+    provider_name: Optional[str] = None,
+    payloads: Optional[Any] = None,
+    archive: Optional[ArchiveProvider] = None,
+) -> int:
+    """Read every archived copy the listings stored again, with the parser
+    as it is now, and refresh the companies it added rows for. Nothing is
+    downloaded. Returns the process exit code."""
+    try:
+        source = estimates_provider(provider_name)
+    except ValueError as exc:
+        raise EstimatesError(str(exc)) from exc
+    pages = archive if archive is not None else estimates_archive(source.name)
+    if pages is None:
+        raise EstimatesError(f"{source.name} keeps no archived pages to read")
+    blobs = BlobStore() if payloads is None else payloads
+    database = AsyncFilingsDatabase(database_url)
+    await database.initialize()
+    try:
+        listings, problems = await resolve_listings(
+            database.prices, tickers=tickers, companies=companies
+        )
+        for problem in problems:
+            logger.error("%s", problem)
+        if not listings:
+            raise EstimatesError("no priced listing matches")
+        outcomes = []
+        formers = former_symbols()
+        for listing in listings:
+            outcome = Backfill(listing)
+            try:
+                await reread_archive(
+                    database.estimates,
+                    pages,
+                    listing,
+                    source.symbol_for(listing.ticker),
+                    blobs,
+                    outcome,
+                    formers=formers.get(
+                        (listing.company_id, listing.ticker.upper()), []
+                    ),
+                )
+            except Exception as exc:  # noqa: BLE001 - kept to its listing
+                logger.exception("%s: reading again failed", listing.ticker)
+                outcome.status = FAILED
+                outcome.message = f"{type(exc).__name__}: {exc}"
+            outcomes.append(outcome)
+        print(backfill_summary(outcomes), flush=True)
+        report = await refresh_estimates(
+            [o.listing.company_id for o in outcomes if o.changed], database_url, jobs
+        )
+        bad = bool(problems) or any(o.status != OK for o in outcomes) or not report.ok
+        return 1 if bad else 0
+    finally:
+        await database.aclose()
 
 
 async def refresh_changed(
@@ -363,10 +442,31 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         type=int,
         help="With --backfill: at most this many archived weeks a listing",
     )
+    again = commands.add_parser(
+        "reread", help="Read the stored archived pages again with today's parser"
+    )
+    again.add_argument("--tickers", help="Comma-separated tickers, e.g. AAPL,TSM")
+    again.add_argument("--companies", help="Comma-separated company ids, e.g. 1,19")
     dump = commands.add_parser("backup", help="Write every raw row to a directory")
     dump.add_argument("dest", type=Path)
     load = commands.add_parser("restore", help="Load a backup, merging")
     load.add_argument("src", type=Path)
+    due = commands.add_parser(
+        "due", help="List the listings the agent tier should read"
+    )
+    due.add_argument("--companies", help="Comma-separated company ids")
+    read = commands.add_parser(
+        "pages", help="Read the public pages the agent tier records far years from"
+    )
+    read.add_argument(
+        "--tickers", help="Comma-separated tickers (default: the due ones)"
+    )
+    read.add_argument("--companies", help="Comma-separated company ids")
+    read.add_argument(
+        "--write",
+        action="store_true",
+        help="Append the proposed rows to each company's manual-estimates.csv",
+    )
     return parser.parse_args(argv)
 
 
@@ -385,6 +485,29 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return asyncio.run(backup(database_url=database_url, dest=args.dest))
         if args.command == "restore":
             return asyncio.run(restore(database_url=database_url, src=args.src))
+        if args.command == "reread":
+            return asyncio.run(
+                reread(
+                    database_url=database_url,
+                    tickers=_csv(args.tickers),
+                    companies=_companies(args.companies),
+                )
+            )
+        if args.command == "due":
+            return asyncio.run(
+                estimate_pages.due(
+                    database_url=database_url, companies=_companies(args.companies)
+                )
+            )
+        if args.command == "pages":
+            return asyncio.run(
+                estimate_pages.run(
+                    database_url=database_url,
+                    tickers=_csv(args.tickers),
+                    companies=_companies(args.companies),
+                    write=args.write,
+                )
+            )
         return asyncio.run(
             ingest(
                 database_url=database_url,

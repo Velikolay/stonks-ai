@@ -10,16 +10,20 @@ from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
+import asyncpg
 import pytest
 from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
+from filings.core import db as refresh_db
+from filings.core.schemas import TABLES
 from filings.db.companies import TickerInUse
 from filings.db.estimates import FAILED, OK
 from filings.market.estimates.ingest import (
     Backfill,
     backfill_archive,
     backfill_record,
+    reread_archive,
     update_listing,
 )
 from filings.market.estimates.yahoo import parse
@@ -404,6 +408,46 @@ async def test_the_history_is_stored_beside_the_live_rows(db, listing, test_engi
     assert again.reports == 0 and again.weeks == 0
 
 
+async def test_stored_copies_read_again_name_their_payload(db, listing, test_engine):
+    from ..market.test_estimates_backfill import FakeArchive
+    from ..market.test_estimates_ingest import Blobs
+
+    await update_listing(db.estimates, _Provider(_consensus()), listing, _Blobs())
+    blobs = Blobs()
+    archive = FakeArchive({"20031008222533": "aapl_2003"})
+    await backfill_archive(
+        db.estimates, archive, listing, "AAPL", blobs, Backfill(listing)
+    )
+    year_rows = (
+        "FROM raw.estimate_snapshots WHERE origin = 'archive' AND period = 'year'"
+    )
+    with test_engine.begin() as conn:  # as the parser before the years were read
+        conn.execute(text(f"DELETE {year_rows}"))
+    (stored,) = await db.estimates.payloads_of(listing.ticker_id, "yahoo", "archive")
+    assert stored.observed_on == date(2003, 10, 8)
+
+    outcome = Backfill(listing)
+    await reread_archive(db.estimates, archive, listing, "AAPL", blobs, outcome)
+    assert outcome.snapshots == 4 and outcome.changed
+    with test_engine.connect() as conn:
+        rows = conn.execute(
+            text(
+                f"SELECT period_end, mean, payload_sha256, source_url {year_rows} "
+                "AND metric = 'eps' ORDER BY period_end"
+            )
+        ).all()
+        payloads = conn.execute(
+            text("SELECT count(*) FROM raw.estimate_payloads")
+        ).scalar()
+    assert [(r.period_end, r.mean) for r in rows] == [
+        (date(2003, 9, 30), Decimal("0.19")),
+        (date(2004, 9, 30), Decimal("0.35")),
+    ]
+    assert {r.payload_sha256 for r in rows} == {stored.sha256}
+    assert {r.source_url for r in rows} == {stored.url}
+    assert payloads == 2  # the live response's and the copy's: none added
+
+
 async def test_the_refresh_places_the_history_and_the_api_reads_it(
     db, listing, test_engine, test_db_url
 ):
@@ -425,6 +469,22 @@ async def test_the_refresh_places_the_history_and_the_api_reads_it(
     )
     assert q2["basis"] is None  # no KPI tables in this database
     assert {r["origin"] for r in surprises} == {"history", "provider"}
+    # The page reader sets Finviz's next quarter after the latest one out.
+    latest = max(
+        (r["fiscal_year"], r["fiscal_quarter"])
+        for r in surprises
+        if r["reported_on"] is not None
+    )
+    assert await db.estimates.last_reported_quarter(
+        listing.ticker_id, date.today()
+    ) == (latest)
+    assert await db.estimates.last_reported_quarter(
+        listing.ticker_id, date(2025, 5, 1)
+    ) == (2025, 2)
+    assert (
+        await db.estimates.last_reported_quarter(listing.ticker_id, date(1990, 1, 1))
+        is None
+    )
 
     # The archive's 2023 page, as known in early 2023.
     early = await db.estimates.consensus(listing.ticker_id, date(2023, 2, 1))
@@ -489,3 +549,36 @@ def test_a_backup_written_before_the_record_existed_reads(tmp_path):
         )
     with pytest.raises(script.EstimatesError):
         script.read_backup(path)
+
+
+async def test_a_stored_nan_loads_as_no_figure(listing, test_engine, test_db_url):
+    # Tesla's 2010 pages were stored with "Year Ago Sales NaN" as a NaN
+    # before the parser read it as none; a Polars decimal cannot hold one.
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO raw.estimate_series (ticker_id, source, symbol, "
+                "status) VALUES (:t, 'yahoo', 'TSLA', 'ok')"
+            ),
+            {"t": listing.ticker_id},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO raw.estimate_snapshots (ticker_id, source, origin, "
+                "metric, period, period_end, as_of, seen_through, mean, low, "
+                "high, analysts, year_ago, currency) VALUES (:t, 'yahoo', "
+                "'archive', 'revenue', 'quarter', '2010-12-31', '2010-09-02', "
+                "'2010-09-02', 31300000, 30290000, 32300000, 2, 'NaN', 'USD')"
+            ),
+            {"t": listing.ticker_id},
+        )
+    conn = await asyncpg.connect(refresh_db.to_dsn(test_db_url))
+    try:
+        frame = await refresh_db.load(
+            conn, TABLES["estimate_snapshots"], listing.company_id
+        )
+    finally:
+        await conn.close()
+    (row,) = frame.to_dicts()
+    assert row["year_ago"] is None
+    assert row["mean"] == Decimal("31300000") and row["analysts"] == 2
