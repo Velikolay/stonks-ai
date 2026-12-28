@@ -42,6 +42,7 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 0,stock_based_compensation,1,statement,Cash Flow Statement,us-gaap:ShareBasedCompensation,,,,,,
 0,stock_based_compensation,2,statement,Cash Flow Statement,us-gaap:AllocatedShareBasedCompensationExpense,,,,,,
 0,stock_based_compensation,3,statement,Cash Flow Statement,ifrs-full:AdjustmentsForSharebasedPayments,,,,,,
+0,stock_based_compensation,4,tagged,Cash Flow Statement,tagged_stock_based_compensation,,,,,,"The stock compensation note's expense, where the cash flow statement prints no add-back (Walmart's, inside other operating activities; Mastercard's 2013-2016, its own rows)"
 0,capital_expenditures,1,statement,Cash Flow Statement,us-gaap:PaymentsToAcquirePropertyPlantAndEquipment,,,,,,Purchases of property and equipment
 0,capital_expenditures,2,statement,Cash Flow Statement,us-gaap:PaymentsToAcquireProductiveAssets,,,,,,
 0,capital_expenditures,3,statement,Cash Flow Statement,ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities,,,,,,
@@ -103,14 +104,20 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 0,receivables,1,statement,Balance Sheet,us-gaap:AccountsReceivableNetCurrent,,,,,,
 0,receivables,2,statement,Balance Sheet,us-gaap:ReceivablesNetCurrent,,,,,,
 0,receivables,3,statement,Balance Sheet,ifrs-full:CurrentTradeReceivables,,,,,,
+0,receivables,4,tagged,Balance Sheet,tagged_receivables,,,,,,Receivables the notes tag where the balance sheet folds them into other current assets
 0,inventory,1,statement,Balance Sheet,us-gaap:InventoryNet,,,,,,
 0,inventory,2,statement,Balance Sheet,ifrs-full:Inventories,,,,,,
 0,payables,1,statement,Balance Sheet,us-gaap:AccountsPayableCurrent,,,,,,
 0,payables,2,statement,Balance Sheet,ifrs-full:TradeAndOtherCurrentPayablesToTradeSuppliers,,,,,,
 0,payables,3,statement,Balance Sheet,us-gaap:AccountsPayableTradeCurrent,,,,,,"Trade payables, where the filer tags them so"
+0,payables,4,tagged,Balance Sheet,tagged_payables,,,,,,"Accounts payable the notes tag where the balance sheet prints them with accrued liabilities (Moody's)"
 0,goodwill,1,statement,Balance Sheet,us-gaap:Goodwill,,,,,,
+0,goodwill,2,tagged,Balance Sheet,tagged_goodwill,,,,,,"Goodwill the notes tag where the balance sheet folds it into other assets (Costco's, Palantir's 2021-2022)"
 0,intangibles,1,statement,Balance Sheet,us-gaap:IntangibleAssetsNetExcludingGoodwill,,,,,,
 0,intangibles,2,statement,Balance Sheet,us-gaap:FiniteLivedIntangibleAssetsNet,,,,,,
+0,intangibles,3,tagged,Balance Sheet,tagged_intangibles,,,,,,"Intangible assets the notes tag where the balance sheet folds them into other assets (Amazon's from 2016)"
+0,intangibles,4,tagged,Balance Sheet,tagged_finite_lived_intangibles,,True,,,,"Finite-lived intangible assets with the indefinite-lived beside them, where no total is tagged (Amazon's to 2015)"
+0,intangibles,4,tagged,Balance Sheet,tagged_indefinite_lived_intangibles,,,,,,
 0,total_debt,1,input,,long_term_debt,,,,,,"Long-term debt, short-term debt and finance leases, each read once; operating leases left out"
 0,total_debt,1,input,,short_term_debt,,,,,,
 0,total_debt,1,input,,finance_lease_liabilities,,,,,,

@@ -41,3 +41,9 @@ company_id,input,alternative,source,statement,concept,weight,required,from_year,
 7,long_term_debt,2,statement,Balance Sheet,ifrs-full:NoncurrentPortionOfNoncurrentBondsIssued,,,,,,
 7,long_term_debt,2,statement,Balance Sheet,us-gaap:RelatedPartyTransactionDueFromToRelatedParty,-1,,2011,2012,,"Long-term debt due to related party (the TCV convertible notes), printed as a negative amount"
 7,debt_principal,1,none,,,,,,,,"Netflix's maturity tags hold interest beside principal (2019's buckets add to 20,723 million against 14,873 of notes at face) and from 2019 use the rolling-window concepts; its debt has no reference"
+7,receivables,1,statement,Balance Sheet,us-gaap:AccountsReceivableNetCurrent,,,,,,"The global alternatives, then the trade receivables the other current assets note prints (company KPI tagged_trade_receivables)"
+7,receivables,2,statement,Balance Sheet,us-gaap:ReceivablesNetCurrent,,,,,,
+7,receivables,3,tagged,Balance Sheet,tagged_receivables,,,,,,
+7,receivables,4,tagged,Balance Sheet,tagged_trade_receivables,,,,,,
+7,goodwill,,none,,,,,,,,"Netflix's filings print and tag no goodwill: no 10-K or 10-Q of its tagged facts holds a goodwill concept"
+7,intangibles,,none,,,,,,,,"Netflix tags no intangible assets but its content: FiniteLivedIntangibleAssetsNet holds its content assets from 2024 (32,778 million at December 31, 2025, its balance sheet's Content assets, net), which tangible book value does not subtract"
