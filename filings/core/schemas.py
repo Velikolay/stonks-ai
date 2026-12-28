@@ -180,6 +180,7 @@ PRICE_SERIES = Table(
         {
             "ticker_id": INT,
             "currency": STR,
+            "ordinary_per_unit": DECIMAL,
             "first_bar_date": DATE,
             "last_bar_date": DATE,
             "final_through": DATE,
@@ -187,6 +188,27 @@ PRICE_SERIES = Table(
     ),
     company_column=None,
     company_filter=_OWN_TICKERS,
+)
+
+#: The daily USD rates (``core.usd_exchange_rates``): those of the
+#: currencies the company's listings trade in or its facts are tagged in,
+#: by which the ratios put a close in the reporting currency. A fact's
+#: currency is the three letters that end its unit ref, before any
+#: ``PerShare`` (``eur``, ``twdPerShare``, ``iso4217_JPY``, ``U_EUR``), as
+#: ``canonical_unit`` and ``currency_code`` read it: the raw facts keep
+#: the ref as filed.
+USD_EXCHANGE_RATES = Table(
+    "usd_exchange_rates",
+    pl.Schema({"currency": STR, "rate_date": DATE, "units_per_usd": DECIMAL}),
+    company_column=None,
+    company_filter=(
+        "(currency IN (SELECT upper(s.currency) FROM raw.price_series s "
+        "JOIN core.tickers t ON t.id = s.ticker_id WHERE t.company_id = $1 "
+        "AND s.currency IS NOT NULL) "
+        "OR currency IN (SELECT DISTINCT upper(substring(lower(btrim(unit)) "
+        "FROM '([a-z]{3})(?:pershare)?$')) "
+        "FROM raw.financial_facts WHERE company_id = $1 AND unit IS NOT NULL))"
+    ),
 )
 
 PRICE_BARS = Table(
@@ -1207,6 +1229,7 @@ TABLES: dict[str, Table] = {
         DOCUMENT_SPLIT_MENTIONS,
         TICKERS,
         PRICE_SERIES,
+        USD_EXCHANGE_RATES,
         PRICE_BARS,
         PRICE_ACTIONS,
         ESTIMATE_SNAPSHOTS,

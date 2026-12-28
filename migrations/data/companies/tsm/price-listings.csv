@@ -1,0 +1,2 @@
+company_id,ticker,priced,ordinary_per_unit,note
+19,TSM,true,5,"One ADS is five common shares, so the ADS close over 5 is a share's price beside the statements' per-share figures. TSMC's Q2 2010 release (6-K, https://www.sec.gov/Archives/edgar/data/1046179/000095012310070122/h04381e6vk.htm): ""(2) 1 ADR equals 5 ordinary shares."""

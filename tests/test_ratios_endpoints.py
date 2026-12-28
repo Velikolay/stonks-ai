@@ -324,6 +324,25 @@ def test_an_etag_moves_with_the_bases_and_a_repeat_is_not_modified():
     assert later.status_code == 200 and later.headers["etag"] != etag
 
 
+def test_a_listing_in_another_currency_is_served_in_the_bases_and_versioned_by_rates():
+    """TSMC's ADS trades in dollars beside bases in TWD: the response is in
+    TWD, and its tag moves with the rates its closes are converted by."""
+    in_twd = [{**b, "currency": "TWD"} for b in BASES]
+    client, db = _client(listings={"TSM": _listing("TSM")}, bases=in_twd)
+    db.ratios.rates_version = AsyncMock(return_value="r1")
+    first = client.get("/ratios/", params={"ticker": "TSM", "ratios": "pe"})
+    assert first.status_code == 200 and first.json()["currency"] == "TWD"
+    codes = db.ratios.rates_version.await_args.args[0]
+    assert sorted(codes) == ["TWD", "USD"]
+    db.ratios.rates_version = AsyncMock(return_value="r2")
+    later = client.get(
+        "/ratios/",
+        params={"ticker": "TSM", "ratios": "pe"},
+        headers={"If-None-Match": first.headers["etag"]},
+    )
+    assert later.status_code == 200 and later.headers["etag"] != first.headers["etag"]
+
+
 def test_daily_requests_are_refused_where_they_name_no_market_ratio():
     client, _ = _client()
 

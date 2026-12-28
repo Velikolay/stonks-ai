@@ -355,7 +355,9 @@ def _run(
         data.put(
             PRICE_SERIES,
             pl.DataFrame(
-                [(1, "USD", first_bar, D, D)], schema=PRICE_SERIES.schema, orient="row"
+                [(1, "USD", Decimal(1), first_bar, D, D)],
+                schema=PRICE_SERIES.schema,
+                orient="row",
             ),
         )
     if manual is not None:

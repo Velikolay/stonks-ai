@@ -103,7 +103,7 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 
 | Schema | Tables | Rule |
 | --- | --- | --- |
-| `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends ([filings/market/](filings/market/)); `exchange_rates` converts by them |
+| `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends, and `make prices-ingest` the daily rates of each currency a priced listing needs, from one source per currency ([filings/market/](filings/market/)); `exchange_rates` converts the API's amounts by them, and the ratios a foreign listing's closes |
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions`, `estimate_series`, `estimate_snapshots`, `estimate_actuals`, `estimate_reports`, `estimate_payloads` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)), and the analysts' consensus as it stood each day, written by `make estimates-ingest` alone ([docs/estimates.md](docs/estimates.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts`, `manual_estimates` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
@@ -1840,7 +1840,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `17_kpis.sql` | KPI quarters with no release, documents not extracted, unmapped row labels, mapped rows never placed in a period, gaps in quarterly, half-yearly and yearly KPI series, prints that disagree, slots filled from a later document that restated the period by 5% or more, anchors that do not tie to XBRL, flows whose quarters miss the year, one quarter off its neighbours, facts awaiting review, guidance with no result |
 | `18_override_coverage.sql` | Override rows that match nothing: concept rows whose concept no fact reports, dimension rows whose axis and member no fact carries, fact overrides that rewrote no fact (or were shadowed by a more specific row), rewrites that name no row of their layer, ratio input rows whose concept or KPI the company never prints. A row under the wrong company's id, or on `us-gaap:` where the facts are on `srt:`, lands here |
 | `19_kpi_coverage.sql` | KPI completeness: series short of their span, the company's or a segment's own (late starts, early stops, gaps, quarters the company or a sibling segment has), table rows naming a KPI that nothing reads (a change column on a KPI's line counts for its `_growth` key), a series' own label left unread in another table or column, segment rows in tables that name a KPI, rejected prose facts in slots a series lacks, splits whose every member stops a year or more before the company series, segments a split KPI lacks, years missing beside four quarters, guidance that stopped. A series explained as not printed is a dismissed `gap` issue and drops out. `make kpi-grid COMPANY_ID=` draws every series, one character per fiscal year |
-| `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell |
+| `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell, trading days a listing in another currency than its company reports in has no exchange rate for |
 | `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, periods with no day they were published, quarters dated by a release that prints none of their results, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses (market ratios included), ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, daily bases far from their four quarters as first printed, and every input's coverage per company |
 | `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% within 14 days on today's share count with no release before it, quarters whose actual follows neither of the company's EPS series, the basis of the actuals by company, archived pages read as nothing, archived figures in another currency than the live ones, manual estimates off the provider consensus of their day, the listings the agent should source (`make estimates-due`), and coverage by company, origin and year |
 
@@ -3683,9 +3683,12 @@ make refresh COMPANY_IDS=7 STAGES=prices   # the derived price tables, from what
   correction of its own history is taken with `FORCE=1` for that ticker.
 - Two CSVs in the company's folder, read by the ingest when it runs and
   checked by `make overrides-check` and CI, never loaded by
-  `overrides-load`: `price-listings.csv` (`company_id,ticker,priced,note`)
-  prices another listing beside the first ticker, or stops pricing the
-  first; `price-splits.csv`
+  `overrides-load`: `price-listings.csv`
+  (`company_id,ticker,priced,ordinary_per_unit,note`) prices another
+  listing beside the first ticker, or stops pricing the first, and gives
+  the company's shares one traded unit stands for, blank for 1 (TSMC's
+  ADS is five), which every run copies to `raw.price_series`;
+  `price-splits.csv`
   (`company_id,ticker,ex_date,new_shares,old_shares,source_url,quote,note`)
   holds a split the provider applies without listing it, with the
   document that states it (ASML's 77-for-100 consolidation of 2012). A
@@ -3809,12 +3812,12 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
 The ratios pipeline computes ratios from the statements, the KPIs and
 the prices. Its design, the ratio catalog, the coverage measured per
 input, the data gaps and the build phases are in
-[docs/ratios.md](docs/ratios.md). Phases 1 to 5 are built: the inputs,
+[docs/ratios.md](docs/ratios.md). Phases 1 to 6 are built: the inputs,
 the period ratios computed from them, debt read as three blocks, the
 share counts (shares outstanding at a date, every per-share figure and
-count on today's share count, the per-share ratios), and valuation: the
-market ratios at each period's end and every trading day, for the
-listings that report in their own currency.
+count on today's share count, the per-share ratios), valuation: the
+market ratios at each period's end and every trading day, and the
+foreign filers, whose closes are put in their reporting currency.
 
 ```bash
 make refresh COMPANY_IDS=7 STAGES=ratios   # the ratio inputs, period ratios and valuation bases, from the statements, KPIs, splits and prices as stored
@@ -3923,8 +3926,14 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   the cash dividends that went ex in the period (from `raw.price_actions`),
   each of the company's first priced listing, on today's share count, and
   with source `price`. A listing whose reporting currency is not its
-  own (TSMC in TWD, ASML in EUR, both priced in USD) has no market cap
-  until daily exchange rates exist.
+  own (TSMC in TWD, ASML in EUR, both priced in USD) has its close and
+  each dividend divided by its `ordinary_per_unit` (TSMC's ADS is five
+  shares) and converted at the USD rate of that day or the latest within
+  14 days before it, from `core.usd_exchange_rates`, which `make
+  prices-ingest` keeps daily for every currency a priced listing needs;
+  the quote names the rate. A period no rate converts has no market
+  input, so no series mixes two currencies, and the daily query converts
+  each bar the same way, its `currency` the reporting one.
 - Today's share count for prices is the same as for the filings' figures:
   the splits of `stock_splits`, each on the price provider's ex-date where
   the provider lists it within the split's window or 30 days of its date

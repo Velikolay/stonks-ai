@@ -19,11 +19,14 @@ from filings.core.schemas import (
     PRICE_ACTIONS,
     RATIO_INPUTS,
     STOCK_SPLITS,
+    TABLES,
     VALUATION_BASES,
 )
 from filings.ratios.inputs import Source, Split
+from filings.ratios.market import Rates
 from filings.ratios.valuation import (
     STALE_DAYS,
+    Listing,
     trailing_dividends,
     valuation_bases,
 )
@@ -203,6 +206,8 @@ def _bases(
     splits=(),
     currency="USD",
     first_bar=date(2020, 1, 2),
+    rates=None,
+    units=Decimal(1),
 ) -> pl.DataFrame:
     return valuation_bases(
         COMPANY,
@@ -210,11 +215,12 @@ def _bases(
         _filings() if filings is None else filings,
         SOURCES,
         list(splits),
-        [(TICKER, currency, first_bar)],
+        [Listing(TICKER, currency, first_bar, units)],
         _actions() if actions is None else actions,
         _stock_splits(splits),
         date(2019, 12, 31),
         VALUATION_BASES.schema,
+        rates=rates,
     )
 
 
@@ -388,9 +394,40 @@ def test_dividends_leave_for_their_successor_a_year_on_or_after_a_year():
         assert _on(bases, day)["dividends_ttm"] == Decimal(expected), day
 
 
-def test_a_listing_in_another_currency_than_the_statements_has_no_bases():
+def test_a_listing_in_another_currency_with_no_rates_has_no_bases():
     assert _bases(inputs=_inputs(currency="TWD")).is_empty()
     assert not _bases().is_empty()
+
+
+def test_a_listing_in_another_currency_has_its_dividends_on_a_share_in_it():
+    """TSMC's ADS of five shares pays dollars beside statements in TWD:
+    with the TWD rates stored the bases are in TWD, and each dividend is
+    per common share at its ex-date's rate."""
+    rates = Rates(
+        pl.DataFrame(
+            [
+                {
+                    "currency": "TWD",
+                    "rate_date": date(2024, 3, 1),
+                    "units_per_usd": Decimal(31),
+                },
+                {
+                    "currency": "TWD",
+                    "rate_date": date(2024, 6, 3),
+                    "units_per_usd": Decimal(32),
+                },
+            ],
+            schema=TABLES["usd_exchange_rates"].schema,
+        )
+    )
+    paid = _actions((date(2024, 3, 1), "0.50"), (date(2024, 6, 3), "0.50"))
+    bases = _bases(
+        inputs=_inputs(currency="TWD"), actions=paid, rates=rates, units=Decimal(5)
+    )
+    row = _on(bases, date(2024, 6, 3))
+    assert row["currency"] == "TWD"
+    assert row["dividends_ttm"] == Decimal("0.1") * 31 + Decimal("0.1") * 32
+    assert row["revenue_ttm"] is not None
 
 
 def test_statements_that_move_to_another_currency_end_the_bases_before():

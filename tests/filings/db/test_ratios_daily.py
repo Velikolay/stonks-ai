@@ -154,6 +154,63 @@ async def test_each_day_divides_its_close_on_todays_count_by_its_base(db, priced
     assert [r[1] for r in pb] == [None, None, None, None]
 
 
+async def test_a_close_in_another_currency_is_put_on_a_share_and_the_bases_currency(
+    db, priced, test_engine
+):
+    """TSMC's case: an ADS of five shares in dollars beside bases in TWD.
+    Each close is divided by the five shares and converted by the TWD rate
+    of its own day, the latest within 14 days; a day the rates do not
+    reach has no value."""
+    assert await db.prices.set_units({priced: Decimal(5)}) == {priced}
+    assert await db.prices.set_units({priced: Decimal(5)}) == set()
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE derived.valuation_bases SET currency = 'TWD' WHERE ticker_id = :id"
+            ),
+            {"id": priced},
+        )
+        conn.execute(text("DELETE FROM core.usd_exchange_rates WHERE currency = 'TWD'"))
+        conn.execute(
+            text(
+                "INSERT INTO core.usd_exchange_rates (currency, rate_date, units_per_usd) "
+                "VALUES ('TWD', '2020-08-14', 30), ('TWD', '2020-08-31', 32)"
+            )
+        )
+    try:
+        rows = await db.ratios.daily(
+            priced, "as_known", START, END, "day", [PE, MARKET_CAP]
+        )
+        assert rows == [
+            (date(2020, 8, 27), None, None),
+            # 480 on the old count is 120 on today's, 24 a share, NT$720 at
+            # the 14th's rate, 14 days back.
+            (date(2020, 8, 28), pytest.approx(360.0), pytest.approx(72000.0)),
+            (date(2020, 8, 31), pytest.approx(400.0), pytest.approx(80000.0)),
+            (date(2020, 9, 1), None, pytest.approx(83200.0)),
+        ]
+        latest = await db.ratios.latest([priced], "as_known", [MARKET_CAP])
+        assert latest[priced]["currency"] == "TWD"
+        assert latest[priced]["market_cap"] == pytest.approx(83200.0)
+        assert await db.ratios.rates_version(["TWD", "USD"], START, END) != ""
+        assert await db.ratios.rates_version(["USD"], START, END) == ""
+        with test_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "DELETE FROM core.usd_exchange_rates WHERE currency = 'TWD' "
+                    "AND rate_date = '2020-08-14'"
+                )
+            )
+        rows = await db.ratios.daily(priced, "as_known", START, END, "day", [PE])
+        # The 28th has no rate within 14 days.
+        assert rows[1] == (date(2020, 8, 28), None)
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM core.usd_exchange_rates WHERE currency = 'TWD'")
+            )
+
+
 async def test_a_bucket_takes_its_last_bars_value(db, priced):
     weeks = await db.ratios.daily(priced, "as_known", START, END, "week", [MARKET_CAP])
     assert weeks == [

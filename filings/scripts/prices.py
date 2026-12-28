@@ -33,7 +33,8 @@ import asyncio
 import logging
 import os
 import sys
-from typing import Dict, List, Mapping, Optional, Protocol, Sequence
+from decimal import Decimal
+from typing import Collection, Dict, List, Mapping, Optional, Protocol, Sequence, Set
 
 from dotenv import load_dotenv
 
@@ -42,14 +43,17 @@ from filings.db.prices import OK
 from filings.market.prices import provider as price_provider
 from filings.market.prices.ingest import (
     JOBS,
+    Listing,
     Outcome,
     Probe,
     probe_listings,
     resolve_listings,
     update_listings,
 )
+from filings.market.prices.listings import ordinary_per_unit
 from filings.market.prices.provider import PriceProvider
 from filings.market.prices.stages import PRICES
+from filings.market.store import ListingRates, store_listing_rates
 from filings.ratios.stages import RATIOS
 from filings.refresh.pipeline import RefreshReport, refresh_companies
 
@@ -198,11 +202,62 @@ async def _ingest(
             database.prices, source, listings, full=full, force=force, jobs=jobs
         )
     print(summary(outcomes), flush=True)
+    # The bars are stored: a failure below must not keep the run from
+    # refreshing them, or the next run, which finds them stored, never does.
+    inputs_failed = False
+    try:
+        others = await _store_listing_units(database, listings)
+    except Exception:  # noqa: BLE001 - reported, and the refresh still runs
+        logger.exception("the listings' shares per unit could not be stored")
+        others, inputs_failed = set(), True
+    # A probe that stored no bar asks no rate source: the schedule probes
+    # every half hour, and the rates matter for the days a bar brings (the
+    # next run that stores one tops them up, H.10's week included).
+    rates = ListingRates(changed=set(), failed=set())
+    if not probe or any(o.changed for o in outcomes):
+        try:
+            rates = await store_listing_rates(
+                database,
+                {listing.ticker_id: listing.company_id for listing in listings},
+            )
+        except Exception:  # noqa: BLE001 - reported, and the refresh still runs
+            logger.exception("the daily exchange rates could not be stored")
+            inputs_failed = True
+    for currency in sorted(rates.failed):
+        logger.error("%s: the daily exchange rates could not be read", currency)
     report = await refresh_changed(
-        outcomes, database_url, jobs, database.prices, before=before
+        outcomes,
+        database_url,
+        jobs,
+        database.prices,
+        before=before,
+        others=others | rates.changed,
     )
-    bad = problems or any(o.status != OK for o in outcomes) or not report.ok
+    bad = (
+        problems
+        or inputs_failed
+        or rates.failed
+        or any(o.status != OK for o in outcomes)
+        or not report.ok
+    )
     return 1 if bad else 0
+
+
+async def _store_listing_units(
+    database: AsyncFilingsDatabase, listings: Sequence[Listing]
+) -> Set[int]:
+    """Copy each listing's ``ordinary_per_unit`` from ``price-listings.csv``
+    to its series row; returns the companies whose units changed."""
+    units = ordinary_per_unit()
+    changed = await database.prices.set_units(
+        {
+            listing.ticker_id: units.get(
+                (listing.company_id, listing.ticker.upper()), Decimal(1)
+            )
+            for listing in listings
+        }
+    )
+    return {listing.company_id for listing in listings if listing.ticker_id in changed}
 
 
 async def refresh_changed(
@@ -212,6 +267,7 @@ async def refresh_changed(
     store: Optional[RatioReads] = None,
     *,
     before: Optional[Mapping[int, str]] = None,
+    others: Collection[int] = (),
 ) -> RefreshReport:
     """Rebuild the derived prices of the companies whose prices changed,
     then the ratios of those whose ratios read something that moved.
@@ -224,20 +280,28 @@ async def refresh_changed(
     moved. ``before`` is that hash as it stood before the run wrote its
     bars and actions (else it is read now, which sees the raw actions
     already stored). Without a ``store`` the ratios follow every company
-    refreshed.
+    refreshed. ``others`` are companies whose prices did not change but
+    whose ratios may read something that did (a listing's units, the
+    exchange rates of its currency): their ratios run where the hash
+    moved.
     """
     companies = sorted({o.listing.company_id for o in outcomes if o.changed})
-    if not companies:
+    candidates = sorted(
+        set(companies) | set(others) if store is not None else companies
+    )
+    if not candidates:
         return RefreshReport()
     if before is None:
-        before = await store.ratio_reads(companies) if store is not None else {}
-    report = await refresh_companies(
-        companies,
-        database_url,
-        stages=[PRICES.name],
-        jobs=jobs,
-        follow=store is None,
-    )
+        before = await store.ratio_reads(candidates) if store is not None else {}
+    report = RefreshReport()
+    if companies:
+        report = await refresh_companies(
+            companies,
+            database_url,
+            stages=[PRICES.name],
+            jobs=jobs,
+            follow=store is None,
+        )
     failed = {f.company_id for f in report.failures}
     for failure in report.failures:
         logger.error("%s", failure)
@@ -248,8 +312,8 @@ async def refresh_changed(
     )
     if store is None:
         return report
-    after = await store.ratio_reads(companies)
-    moved = [c for c in companies if c not in failed and before.get(c) != after.get(c)]
+    after = await store.ratio_reads(candidates)
+    moved = [c for c in candidates if c not in failed and before.get(c) != after.get(c)]
     if moved:
         ratios = await refresh_companies(
             moved, database_url, stages=[RATIOS.name], jobs=jobs

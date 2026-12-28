@@ -703,7 +703,9 @@ ORDER BY i.company_id;
 -- are right (Tesla's 2012 capital expenditures at 218% of revenue,
 -- Palantir's 2024 ROIC on almost no invested capital), so returns, growth
 -- and coverage are left out. Of the market ratios: a market capitalisation or
--- enterprise value above 20 trillion or below 10 million, a price to sales or
+-- enterprise value above 20 trillion or below 10 million dollars, at the
+-- period end's USD rate where it is in another currency (TSMC's NT$33.6
+-- trillion of 2024 is $1.0 trillion), a price to sales or
 -- EV to sales above 1,000, a dividend yield above 50% or a buyback yield
 -- above 100% (a price per depositary receipt over ordinary shares, a count
 -- or dividend at another scale). Earnings multiples are left out: near zero
@@ -722,6 +724,12 @@ SELECT company_id,
        denominator
 FROM derived.period_ratios r
 CROSS JOIN LATERAL (VALUES (value), (original_value)) AS b(x)
+LEFT JOIN LATERAL (
+    SELECT units_per_usd FROM core.usd_exchange_rates x
+    WHERE x.currency = r.currency AND x.rate_date <= r.period_end
+      AND x.rate_date >= r.period_end - 14
+    ORDER BY x.rate_date DESC LIMIT 1
+) fx ON r.currency IS NOT NULL AND r.currency <> 'USD'
 WHERE b.x IS NOT NULL
   AND ((ratio IN ('gross_margin', 'operating_margin', 'net_margin',
                   'ebitda_margin', 'fcf_margin', 'rd_to_revenue',
@@ -734,7 +742,8 @@ WHERE b.x IS NOT NULL
     OR (ratio = 'asset_turnover' AND b.x > 20)
     OR (ratio = 'liabilities_to_assets' AND (b.x < 0 OR b.x > 1000))
     OR (ratio IN ('market_cap', 'enterprise_value')
-        AND (b.x > 20e12 OR b.x < 10e6))
+        AND (b.x / coalesce(fx.units_per_usd, 1) > 20e12
+             OR b.x / coalesce(fx.units_per_usd, 1) < 10e6))
     OR (ratio IN ('ps', 'ev_sales') AND b.x > 1000)
     OR (ratio = 'dividend_yield' AND b.x > 50)
     OR (ratio = 'buyback_yield' AND b.x > 100))

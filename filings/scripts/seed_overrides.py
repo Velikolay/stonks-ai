@@ -1149,9 +1149,25 @@ def price_listing_errors(
     """What is wrong with ``price-listings.csv``, read by ``make
     prices-ingest``. ``path`` reads one file, else every company's
     (``scope``'s when given)."""
-    from filings.market.prices.listings import FALSE, LISTINGS_CSV, TRUE
+    from filings.market.prices.listings import (
+        FALSE,
+        LISTINGS_CSV,
+        LISTINGS_HEADER,
+        TRUE,
+    )
 
     errors: List[str] = []
+    paths = (
+        [path]
+        if path is not None
+        else [f.path for f in _owned_files(LISTINGS_CSV, scope)]
+    )
+    for read in paths:
+        if tuple(_header(read)) != LISTINGS_HEADER:
+            errors.append(
+                f"{read.parent.name}/{read.name}: header is not "
+                f"{','.join(LISTINGS_HEADER)}"
+            )
     seen: Set[tuple] = set()
     for row_num, row in _source_rows(path, LISTINGS_CSV, scope, comments=True):
         where = str(row_num)
@@ -1161,6 +1177,12 @@ def price_listing_errors(
         priced = (row.get("priced") or "").strip().lower()
         if priced not in (TRUE, FALSE):
             errors.append(f"{where}: priced {priced!r} is not true or false")
+        units = (row.get("ordinary_per_unit") or "").strip()
+        if units and not _positive(units):
+            errors.append(
+                f"{where}: ordinary_per_unit {units!r} is not a positive number "
+                "(blank is 1)"
+            )
         key = ((row.get("company_id") or "").strip(), (row.get("ticker") or "").upper())
         if key in seen:
             errors.append(f"{where}: ticker {key[1]} is listed twice")

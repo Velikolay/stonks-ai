@@ -24,10 +24,14 @@ charts', for returns, and can hold what is no share count: S&P Global's
 2026 spin-off of Mobility, which it lists as a 1057:1000 split and which
 put every earlier close 5.4% low beside its EPS.
 
-A price is in the listing's currency, which a ratio sets beside the
-company's amounts: where the two differ (TSMC's and ASML's ADRs beside
-statements in TWD and EUR), no ratio is computed across them until daily
-exchange rates are stored (phase 6).
+A price is put on one share the statements count, in the currency they
+report in: a close is divided by the shares one traded unit stands for
+(``ordinary_per_unit``, five for TSMC's ADS) and converted by the USD
+rates of its day (:class:`Rates`), so TSMC's ADS close in US dollars is a
+share's price in TWD beside its EPS in TWD, and a dividend is converted
+on its ex-date. A day the rates do not reach within ``LOOKBACK_DAYS``
+keeps the listing's currency, where a ratio across two currencies has no
+value (docs/ratios.md, section 5).
 """
 
 from __future__ import annotations
@@ -41,9 +45,11 @@ from typing import Mapping, Optional, Sequence
 
 import polars as pl
 
+from filings.exchange_rates import LOOKBACK_DAYS
+
 from .catalog import INPUTS
 from .formulas import QUARTERLY, YEARLY
-from .inputs import YEAR, Figure, Period, trailing_twelve_months
+from .inputs import YEAR, Figure, Period, Split, trailing_twelve_months
 
 #: The kinds of price action a cash dividend and a split are.
 DIVIDEND = "dividend"
@@ -98,6 +104,11 @@ class PriceSplit:
     new_shares: Fraction
     old_shares: Fraction
     pending: bool = False
+    #: Listed by the provider alone, before the company's first fiscal
+    #: period: the filings could not show it, so the per-share figures
+    #: printed before it are put on today's count by it too
+    #: (:func:`provider_splits`).
+    provider_only: bool = False
 
 
 def _shares(value: object) -> Fraction:
@@ -151,7 +162,14 @@ def valuation_splits(
       period end, is no share count the filings show and is left out: S&P
       Global's 2026 spin-off, ASML's 2012 consolidation with a capital
       repayment, which IFRS does not restate EPS for. Before it the
-      filings cannot show a split, and the provider's stands.
+      filings cannot show a split, and the provider's stands
+      (``provider_only``): TSMC's stock dividends of 1998 to 2009.
+    - Wherever it falls, a provider's consolidation (fewer new shares than
+      old) on the ex-date of a cash dividend is a repayment of capital,
+      which IAS 33.29 counts as a repurchase at fair value from that day,
+      never restating earlier EPS: ASML's 8-for-9 of October 2007 beside
+      its 2.84 dividend, and its 77-for-100 of 2012
+      (:func:`_is_capital_repayment`).
     - Nor can they show one after the company's last periodic report
       (``last_filed``): until the next 10-Q prints on the new count, the
       bases' EPS and shares are on the count before it, so the provider's
@@ -223,14 +241,49 @@ def valuation_splits(
             continue
         taken.add(other)
         out.append(PriceSplit(provider[other][0], s.new_shares, s.old_shares))
+    paid_on = _dividend_days(actions)
     for i, (day, new, old) in enumerate(provider):
-        if i in taken:
+        if i in taken or _is_capital_repayment(day, new, old, paid_on):
             continue
         if first_period_end is None or day <= first_period_end:
-            out.append(PriceSplit(day, new, old))
+            out.append(PriceSplit(day, new, old, provider_only=True))
         elif last_filed is not None and day > last_filed:
             out.append(PriceSplit(day, new, old, pending=True))
     return sorted(out, key=lambda s: (s.ex_date, s.new_shares, s.old_shares))
+
+
+def _dividend_days(actions: pl.DataFrame) -> set[date]:
+    return set(
+        actions.filter(
+            (pl.col("kind") == DIVIDEND)
+            & pl.col("amount").is_not_null()
+            & (pl.col("amount") > 0)
+        )["ex_date"].to_list()
+    )
+
+
+def _is_capital_repayment(
+    day: date, new: Fraction, old: Fraction, dividend_days: set[date]
+) -> bool:
+    """A consolidation on a cash dividend's ex-date: shares given up for
+    cash at fair value, not a share count (:func:`valuation_splits`)."""
+    return new < old and day in dividend_days
+
+
+def provider_splits(splits: Sequence[PriceSplit]) -> list[Split]:
+    """The splits the provider alone lists before the company's first
+    fiscal period, as the inputs' per-share figures and share counts are
+    put on today's count by (``count_factor`` in inputs.py): a figure
+    printed before such a split is on the count before it, as a close of
+    that day is. TSMC's releases printed its EPS before each of its stock
+    dividends of 2000 to 2009, which no filing of its own shows."""
+    out = []
+    for s in splits:
+        if not s.provider_only:
+            continue
+        ratio = s.new_shares / s.old_shares
+        out.append(Split(s.ex_date, ratio.numerator, ratio.denominator))
+    return out
 
 
 class SplitFactors:
@@ -261,6 +314,72 @@ class SplitFactors:
 
 def _exactly(factor: Fraction) -> Decimal:
     return Decimal(factor.numerator) / Decimal(factor.denominator)
+
+
+class Rates:
+    """The stored USD rates by currency (``core.usd_exchange_rates``): a
+    currency's rate on a day is the latest on or before it within
+    ``LOOKBACK_DAYS``, as the API converts by (filings/exchange_rates.py),
+    and the US dollar's is 1."""
+
+    def __init__(self, rates: Optional[pl.DataFrame] = None):
+        self._days: dict[str, list[date]] = {}
+        self._values: dict[str, list[Decimal]] = {}
+        if rates is None or rates.is_empty():
+            return
+        for currency, day, value in rates.sort("currency", "rate_date").iter_rows():
+            code = str(currency).upper()
+            self._days.setdefault(code, []).append(day)
+            self._values.setdefault(code, []).append(Decimal(str(value)))
+
+    def has(self, currency: str) -> bool:
+        """Whether any rate of the currency is stored."""
+        return currency == "USD" or currency in self._days
+
+    def on(self, currency: str, day: date) -> Optional[tuple[date, Decimal]]:
+        """The rate in effect on ``day`` and its own date: units per USD."""
+        if currency == "USD":
+            return day, Decimal(1)
+        days = self._days.get(currency)
+        if not days:
+            return None
+        i = bisect_right(days, day) - 1
+        if i < 0 or (day - days[i]).days > LOOKBACK_DAYS:
+            return None
+        return days[i], self._values[currency][i]
+
+
+@dataclass(frozen=True)
+class Conversion:
+    """What an amount in one currency is multiplied by to be in another on
+    a day, and the rates it is from, for the quote."""
+
+    factor: Decimal
+    quote: str
+
+
+def conversion(
+    rates: Rates, source: str, target: str, day: date
+) -> Optional[Conversion]:
+    """From ``source`` into ``target`` at the rates of ``day``; None where
+    one of them is not stored that close to it."""
+    if source == target:
+        return Conversion(Decimal(1), "")
+    to, of = rates.on(target, day), rates.on(source, day)
+    if to is None or of is None:
+        return None
+    parts = [
+        f"{_plain(rate)} {code} per USD ({rate_day})"
+        for code, (rate_day, rate) in ((target, to), (source, of))
+        if code != "USD"
+    ]
+    if source == "USD":
+        quote = f", times {parts[0]}"
+    elif target == "USD":
+        quote = f", over {parts[0]}"
+    else:
+        quote = f", times {parts[0]} over {parts[1]}"
+    return Conversion(to[1] / of[1], quote)
 
 
 def dividends(
@@ -324,19 +443,23 @@ def market_figures(
     currency: Optional[str],
     shares: Mapping[Period, Figure],
     reporting: Optional[Mapping[Period, str]] = None,
+    rates: Optional[Rates] = None,
+    units: Decimal = Decimal(1),
 ) -> dict[str, dict[Period, Figure]]:
     """The market inputs of the listing ``period_prices`` holds, per fiscal
     quarter and year it has a close for (:data:`MARKET_INPUTS`).
 
-    A market capitalisation needs a price per share the statements count:
-    where the company reports in another currency than the listing trades
-    in (TSMC's TWD, ASML's EUR), the listing is a depositary receipt of
-    some number of shares (five for TSMC), and neither the rate nor the
-    ratio is stored yet, so there is none (docs/ratios.md, gaps 2 and 3).
-    The price and dividends, both the listing's own, stay."""
+    Each is per share the statements count, ``units`` of them to a traded
+    unit, and in the period's reporting currency (where it has none, the
+    latest period's), converted from the listing's by ``rates`` on the
+    close's day (a dividend's, on its ex-date). A period they do not
+    convert has no market input, so no series mixes two currencies: TSMC's
+    closes before H.10's first rate of January 2000."""
     if period_prices.is_empty():
         return {}
     name = symbol or "the listing"
+    rates = rates or Rates()
+    latest = reporting[max(reporting, key=lambda p: p[1:])] if reporting else None
     factors = SplitFactors(splits)
     paid = dividends(actions, factors)
     paid_days = [day for day, _ in paid]
@@ -346,16 +469,27 @@ def market_figures(
     for r in period_prices.sort("fiscal_year", "fiscal_quarter").iter_rows(named=True):
         period = _period(r)
         factor = factors.on(r["close_date"])
-        close = _decimal(r["close"]) * factor
+        close = _decimal(r["close"]) * factor / units
         quote = f"close of {name} on {r['close_date']}: {_plain(_decimal(r['close']))}"
         if factor != 1:
             quote += f", times {_plain(factor)} for the splits since"
+        if units != 1:
+            quote += f", over {_plain(units)} shares a unit"
+        reported = (reporting or {}).get(period, latest)
+        target = currency
+        if reported is not None and currency is not None and reported != currency:
+            converted = conversion(rates, currency, reported, r["close_date"])
+            if converted is None:
+                continue
+            close *= converted.factor
+            quote += converted.quote
+            target = reported
         price[period] = Figure(
             period=period,
             period_end=r["period_end"],
             value=close,
             original_value=close,
-            currency=currency,
+            currency=target,
             source="price",
             concept=None,
             filing_id=None,
@@ -366,9 +500,6 @@ def market_figures(
             original_source="price",
         )
         count = shares.get(period)
-        reported = (reporting or {}).get(period)
-        if reported is not None and currency is not None and reported != currency:
-            count = None
         if count is not None:
             amounts = {
                 basis: (
@@ -384,7 +515,7 @@ def market_figures(
                     period_end=r["period_end"],
                     value=amounts["value"],
                     original_value=amounts["original_value"],
-                    currency=currency,
+                    currency=target,
                     source="calculated",
                     concept=None,
                     filing_id=None,
@@ -400,21 +531,41 @@ def market_figures(
         start, end = r["period_start"], r["period_end"]
         lo = bisect_right(paid_days, start - timedelta(days=1))
         hi = bisect_right(paid_days, end)
-        within = paid[lo:hi]
+        within = [(day, amount / units) for day, amount in paid[lo:hi]]
+        if target != currency:
+            each = [
+                conversion(rates, currency or "", target or "", d) for d, _ in within
+            ]
+            if any(c is None for c in each):
+                continue
+            within = [
+                (d, a * c.factor) for (d, a), c in zip(within, each) if c is not None
+            ]
         total = sum((amount for _, amount in within), Decimal(0))
         per_share[period] = Figure(
             period=period,
             period_end=end,
             value=total,
             original_value=total,
-            currency=currency,
+            currency=target,
             source="price",
             concept=None,
             filing_id=None,
             original_filing_id=None,
             source_url=None,
             source_quote=(
-                f"dividends of {name} ex {start} to {end}: "
+                f"dividends of {name} ex {start} to {end}"
+                + (
+                    f", per share at {_plain(units)} shares a unit"
+                    if units != 1
+                    else ""
+                )
+                + (
+                    f", in {target} at each ex-date's rate"
+                    if target != currency
+                    else ""
+                )
+                + ": "
                 + (
                     " + ".join(f"{_plain(a)} ({d})" for d, a in within)
                     if within
@@ -440,6 +591,17 @@ def listing_of(
         symbol[0] if symbol else None,
         currency[0].upper() if currency and currency[0] else None,
     )
+
+
+def units_of(series: pl.DataFrame, ticker_id: Optional[int]) -> Decimal:
+    """The company's shares one traded unit of the listing stands for
+    (``price-listings.csv``, which the price ingest copies)."""
+    if ticker_id is None or "ordinary_per_unit" not in series.columns:
+        return Decimal(1)
+    units = series.filter(pl.col("ticker_id") == ticker_id)[
+        "ordinary_per_unit"
+    ].to_list()
+    return Decimal(str(units[0])) if units and units[0] is not None else Decimal(1)
 
 
 def own_rows(frame: pl.DataFrame, ticker_id: Optional[int]) -> pl.DataFrame:
