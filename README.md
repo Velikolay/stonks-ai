@@ -99,7 +99,7 @@ at once); they never touch `rag_db`.
 | `GET /prices/`, `GET /prices/latest` | Daily prices for a chart over any range, and the last close of several tickers (below) |
 | `GET /prices/periods`, `GET /prices/events` | Prices per fiscal quarter or year, and the dates a price chart marks (releases, filings, splits, dividends) |
 | `GET /ratios/catalog`, `GET /ratios/periods` | The ratios computed (margins, returns, leverage, liquidity, efficiency, cash flow, growth, payout, valuation) and their series per fiscal quarter, trailing twelve months or year, on both bases (below) |
-| `GET /ratios/`, `GET /ratios/latest` | The market ratios (P/E, EV/EBITDA, dividend yield and the rest) by day for a chart over any range, and the latest of several tickers (below) |
+| `GET /ratios/`, `GET /ratios/latest` | The market ratios (P/E, EV/EBITDA, dividend yield, forward P/E, PEG and the rest) by day for a chart over any range, and the latest of several tickers (below) |
 | `GET /estimates/`, `GET /estimates/history`, `GET /estimates/surprises` | The analysts' consensus as known on a day, per fiscal quarter and year, how one period's consensus moved, and each quarter's consensus against its actual (below) |
 | `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues, price status (`/admin/prices/status`), estimates status (`/admin/estimates/status`) |
 
@@ -351,6 +351,20 @@ changed (a period taking effect, a dividend going ex):
  "bases": [{"effective_date": "2026-11-12", "fiscal_year": 2026, "fiscal_quarter": 4, "approximate": false}],
  "stats": {"pe": {"min": 20.4615, "max": 42.602, "mean": 31.6957, "median": 31.7886, "percentile": 90.0398}}}
 ```
+
+The forward ratios divide the same close by the analysts' consensus as
+known that day, on the same share count (docs/estimates.md, section 12):
+`forward_pe` by the next twelve months' EPS, a blend of the first two
+fiscal years whose results are not out, `forward_pe_fy1` and
+`forward_pe_fy2` by each year alone, `peg` by the expected yearly EPS
+growth as well (to the furthest fiscal year the consensus names, else
+the five-year rate), `forward_ps` and `forward_ev_sales` by the twelve
+months' revenue, and the `expected_*` growth rates are the consensus
+itself. A day whose newest consensus was last seen more than 120 days
+before has none, so the archive's gaps (2017 for every company) stay
+gaps. The consensus is mostly on the analysts' adjusted basis, where
+`pe` divides by GAAP EPS: `GET /estimates/surprises` says which basis a
+company's actuals follow.
 
 `GET /ratios/latest?tickers=AAPL,MSFT` gives each ticker's market ratios
 on its last bar beside its trailing-twelve-month ratios at their latest
