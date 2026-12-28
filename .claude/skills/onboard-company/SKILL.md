@@ -1,12 +1,12 @@
 ---
 name: onboard-company
-description: Add a new company (or a batch of tickers) to the SEC filings pipeline end to end. It covers pinning its id, ingesting its full 10-K/10-Q/20-F XBRL history, normalizing statements, aligning segments, and ingesting documents to extract and review KPIs, until every stop condition holds. Use it whenever the user wants to add, onboard, load, backfill or "bring in" a ticker or a list of tickers, mentions a company that isn't in migrations/data/company-ids.csv yet, or asks how to get a new company to clean charts and KPIs, even if they only say "ingest XYZ".
+description: Add a new company (or a batch of tickers) to the SEC filings pipeline end to end. It covers pinning its id, ingesting its full 10-K/10-Q/20-F XBRL history, normalizing statements, aligning segments, pricing it, ingesting documents to extract and review KPIs, and checking its ratio inputs, until every stop condition holds. Use it whenever the user wants to add, onboard, load, backfill or "bring in" a ticker or a list of tickers, mentions a company that isn't in migrations/data/company-ids.csv yet, or asks how to get a new company to clean charts and KPIs, even if they only say "ingest XYZ".
 ---
 
 # Onboard a company
 
 Takes a ticker that isn't in the database yet to clean statements, segment
-charts and KPIs. This skill orders the phases and holds the checkpoints. The
+charts, KPIs and ratios. This skill orders the phases and holds the checkpoints. The
 specialist skills do the fixing. AGENTS.md describes what ingest, the parser
 and each refresh stage do. Paths are relative to the repository root.
 
@@ -81,7 +81,17 @@ and each refresh stage do. Paths are relative to the repository root.
      `company-ids.csv` under the same id, and a `price-listings.csv` row
      in the company's folder pricing it (`priced` true), with the first
      ticker's row at `priced` false. A second listing to price beside the
-     first (another share class) is a `priced` true row alone.
+     first (another share class) is a `priced` true row alone. A
+     depositary share (an ADS) stands for some number of the company's
+     shares: its row's `ordinary_per_unit` gives it, quoting the document
+     that states it (TSMC's ADS is five shares, from its Q2 2010
+     release), or every market cap and per-share ratio is off by that
+     factor.
+   - **Trading days a listing in another currency than its company's
+     reports has no exchange rate for**: `make prices-ingest` stores the
+     daily USD rates of every currency a priced listing needs (the ECB
+     for EUR, the Federal Reserve's H.10 for TWD, Yahoo otherwise), so a
+     row means a source failed: read the run's log and run it again.
    - **A split only the filings show**, with no move in the bars: the
      provider applies it to its prices without listing it. Add a
      `price-splits.csv` row quoting the document that states it (ASML's
@@ -203,6 +213,45 @@ too, since those quarters can move by a cent or more.
    documents. A new company is the cheapest time to find these, before
    the owner has to.
 
+## Phase 5: Ratios
+
+The ratios read the statements, the KPIs, the splits and the prices, so
+they come last, and the plain refresh of phase 4 has already built them.
+The global rows of `ratio-input-sources.csv` read each input by concept, so
+most of a new company's inputs resolve without a row of its own; what
+`21` lists is what they did not reach.
+
+```bash
+make diagnose COMPANY_IDS=<id> FILES=18,21
+```
+
+1. **Inputs a company resolves in no period**: search the company's
+   statement lines and its `xbrl` documents' tags for the figure. Write a
+   row in `migrations/data/companies/<ticker>/ratio-input-sources.csv`
+   (the header of the global file) reading the concept or KPI it prints,
+   restating the global alternatives beside it, since a company's rows for
+   an input replace the global ones. Where the input does not apply (an
+   unclassified balance sheet, no inventory, no cost of revenue at a bank
+   or a payments network), a `none` row with a `note` that says why
+   (SoFi's, Visa's).
+2. **Total debt**: read the debt sections. A new filer's balance sheet
+   may fold its current portion, short-term borrowings or finance leases
+   into wider lines, which the notes' tags fill; a block counted twice
+   (leases inside a debt line) needs a company row
+   ([review-company's reading-ratios.md](../review-company/references/reading-ratios.md),
+   Debt).
+3. **Every other section**, read as that reference says: fix upstream
+   what is a statement or KPI figure, write the row for what is a choice
+   of line, and explain the rest naming the filing.
+4. **Check one recent year by hand** against the 10-K: `gross_margin`,
+   `operating_margin`, `roe`, `debt_to_equity` and `pe` at the year's last
+   close, from `derived.period_ratios` (`original_value` is the year as
+   first printed, with the two figures it divides beside it). A ratio off
+   where its inputs are right is a formula, and a finding for every
+   company.
+5. After each edit, load, refresh `STAGES=ratios` and read `18` and `21`
+   again, as the reference's "Changing an input row" says.
+
 ## Checkpoints with the user
 
 Stop and ask before:
@@ -218,8 +267,8 @@ Stop and ask before:
 
 ## Done
 
-The company is done when `review-company`'s stop condition holds for it and
-`fix-kpis`'s stop condition holds for it. Report it in the same form as
+The company is done when `review-company`'s stop condition holds for it
+(its `21` clause included) and `fix-kpis`'s stop condition holds for it. Report it in the same form as
 `review-company` step 7: fixed (override ids) and explained (filing and
 period).
 
