@@ -61,8 +61,11 @@ ORDER BY c.company_id;
 -- and Costco's 10-Qs tag no finance leases). A balance read from a 10-K's
 -- note in a year whose 10-Qs give it in no quarter has nothing to read in
 -- them, so its first three quarters are left out where that year's fourth
--- comes from an alternative with a tagged row (Amazon's intangibles,
--- Costco's goodwill); a year missing whole is still a yearly row.
+-- is first printed by an alternative with a tagged row (Amazon's
+-- intangibles, Costco's goodwill); a year missing whole is still a yearly
+-- row. A year end known only as a later filing's reprint (Costco's fiscal
+-- 2025 goodwill, from its fiscal 2026 10-K) is no 10-K's note: no filing of
+-- the year tagged the balance, so its quarters stay.
 -- The forward inputs, the consensus at a period's close, are left out:
 -- their gaps are the days the archive kept no copy of the provider's
 -- page, which 22 reads.
@@ -88,7 +91,7 @@ year_end_notes AS (
       AND EXISTS (
           SELECT 1 FROM applied a
           WHERE a.company_id = r.company_id AND a.input = r.input
-            AND a.alternative = r.alternative AND a.source = 'tagged'
+            AND a.alternative = r.original_alternative AND a.source = 'tagged'
       )
       AND NOT EXISTS (
           SELECT 1 FROM derived.ratio_inputs q
