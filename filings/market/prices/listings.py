@@ -4,10 +4,14 @@ Two optional files in a company's folder (``migrations/data/companies/
 <ticker>/``), read where they are used and checked by ``make
 overrides-check``, as ``ir-sources.csv`` is:
 
-- ``price-listings.csv`` (``company_id,ticker,priced,note``): a company is
-  priced on the first ticker ``company-ids.csv`` lists for it. ``true``
-  prices another of its tickers (GOOG beside GOOGL), ``false`` the
-  primary not.
+- ``price-listings.csv`` (``company_id,ticker,priced,ordinary_per_unit,
+  note``): a company is priced on the first ticker ``company-ids.csv``
+  lists for it. ``true`` prices another of its tickers (GOOG beside
+  GOOGL), ``false`` the primary not. ``ordinary_per_unit`` is how many of
+  the company's shares one traded unit stands for, blank for 1: TSMC's
+  ADS is five ordinary shares, so its close over 5 is a share's price
+  beside the statements' per-share figures. The ingest copies it to
+  ``raw.price_series``, which the ratios read.
 - ``price-splits.csv`` (``company_id,ticker,ex_date,new_shares,
   old_shares,source_url,quote,note``): a split the provider applies to its
   prices but does not list, with the document that states it. ASML's
@@ -29,7 +33,7 @@ from filings.models.prices import OVERRIDE, SPLIT, PriceAction
 
 LISTINGS_CSV = "price-listings.csv"
 SPLITS_CSV = "price-splits.csv"
-LISTINGS_HEADER = ("company_id", "ticker", "priced", "note")
+LISTINGS_HEADER = ("company_id", "ticker", "priced", "ordinary_per_unit", "note")
 SPLITS_HEADER = (
     "company_id",
     "ticker",
@@ -72,6 +76,22 @@ def priced_tickers(rows: Optional[Sequence[Row]] = None) -> Dict[int, List[str]]
         elif ticker not in tickers:
             tickers.append(ticker)
     return {cid: tickers for cid, tickers in priced.items() if tickers}
+
+
+def ordinary_per_unit(
+    rows: Optional[Sequence[Row]] = None,
+) -> Dict[Tuple[int, str], Decimal]:
+    """Each listing's shares per traded unit where a ``price-listings.csv``
+    row gives other than 1, by company and ticker. ``rows`` replaces the
+    repository's files."""
+    found: Dict[Tuple[int, str], Decimal] = {}
+    for row in _rows(LISTINGS_CSV, rows):
+        units = _cell(row, "ordinary_per_unit")
+        if units and Decimal(units) != 1:
+            found[(int(_cell(row, "company_id")), _cell(row, "ticker").upper())] = (
+                Decimal(units)
+            )
+    return found
 
 
 def unlisted_splits(

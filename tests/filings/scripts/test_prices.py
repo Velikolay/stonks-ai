@@ -122,6 +122,25 @@ def test_the_ratios_run_only_where_the_prices_they_read_moved(monkeypatch, capsy
     )
 
 
+def test_a_company_whose_rates_or_units_moved_gets_its_ratios_alone(monkeypatch):
+    """TSMC's prices did not change, but the run stored the TWD rate of a
+    closed quarter's last day: its ratios run where their hash moved, and
+    its prices group does not."""
+    calls = []
+
+    async def refresh(companies, database_url, *, stages, jobs, follow=True):
+        calls.append((companies, stages))
+        return RefreshReport()
+
+    monkeypatch.setattr(prices, "refresh_companies", refresh)
+    outcomes = [Outcome(AAPL, "ok"), Outcome(NVDA, "ok", changed=True)]
+    report = asyncio.run(
+        prices.refresh_changed(outcomes, "db", 2, _Reads([19]), others={19, 20})
+    )
+    assert report.ok
+    assert calls == [([8], ["prices"]), ([19], ["ratios"])]
+
+
 def test_the_hash_before_the_run_wrote_its_actions_decides(monkeypatch):
     """A provider's correction of a dividend's amount moves only the raw
     action, which the run had stored before the prices refresh: the hash
@@ -225,3 +244,59 @@ def test_a_run_that_finds_another_going_stops(monkeypatch, probe, code):
         )
     )
     assert exit_code == code
+
+
+@pytest.mark.parametrize(
+    "probe, changed, asked",
+    [(True, False, False), (True, True, True), (False, False, True)],
+)
+def test_a_quiet_probe_asks_no_rate_source(monkeypatch, probe, changed, asked):
+    """The schedule probes every half hour: a probe that stored no bar
+    leaves the daily rates to the next run that stores one."""
+    rates_asked = []
+
+    async def resolve(store, *, tickers, companies):
+        return [AAPL], []
+
+    async def probe_listings(store, source, listings, *, force, jobs):
+        return [Outcome(AAPL, "ok", changed=changed)], []
+
+    async def update_listings(store, source, listings, *, full, force, jobs):
+        return [Outcome(AAPL, "ok", changed=changed)]
+
+    async def units(database, listings):
+        return set()
+
+    async def store_rates(database, listings):
+        rates_asked.append(listings)
+        return prices.ListingRates(changed=set(), failed=set())
+
+    async def refresh(outcomes, database_url, jobs, store, *, before, others):
+        return RefreshReport()
+
+    async def ratio_reads(company_ids):
+        return {}
+
+    monkeypatch.setattr(prices, "resolve_listings", resolve)
+    monkeypatch.setattr(prices, "probe_listings", probe_listings)
+    monkeypatch.setattr(prices, "update_listings", update_listings)
+    monkeypatch.setattr(prices, "_store_listing_units", units)
+    monkeypatch.setattr(prices, "store_listing_rates", store_rates)
+    monkeypatch.setattr(prices, "refresh_changed", refresh)
+    monkeypatch.setattr(prices, "probe_lines", lambda probes: "")
+    database = SimpleNamespace(prices=SimpleNamespace(ratio_reads=ratio_reads))
+    code = asyncio.run(
+        prices._ingest(
+            database,
+            None,
+            database_url="db",
+            tickers=[],
+            companies=[],
+            full=False,
+            force=False,
+            jobs=1,
+            probe=probe,
+        )
+    )
+    assert code == 0
+    assert bool(rates_asked) is asked

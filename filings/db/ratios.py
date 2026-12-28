@@ -7,7 +7,12 @@ on or before it, found by binary search over their days; its close is put
 on today's share count by that row's ``split_factor`` and divided by the
 row's bases. The factor is the bases' own splits (``stock_splits``, on the
 provider's ex-dates), not the price charts' ``price_adjustments``, whose
-list can hold what is no share count (a spin-off). Only the ratios asked for are selected, each from the SQL
+list can hold what is no share count (a spin-off). A close is also
+divided by the shares one traded unit stands for (``ordinary_per_unit``)
+and, where the bases are in another currency than the listing's (TSMC's
+ADS beside its statements in TWD), converted by the USD rates of its own
+day, the latest within ``LOOKBACK_DAYS`` (:func:`_price`): a day the rates
+do not reach has no value. Only the ratios asked for are selected, each from the SQL
 expression the catalog holds beside its formula (``Ratio.daily``), over the
 close ``p`` and the base's columns; the caller passes them in, since the
 storage layer does not read the catalog. Nothing is stored per day.
@@ -22,12 +27,15 @@ from typing import Any, Optional, Sequence
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from ..exchange_rates import LOOKBACK_DAYS
 from ..pg_schemas import qualified
 
 PERIOD_RATIOS = qualified("period_ratios")
 RATIO_INPUTS = qualified("ratio_inputs")
 VALUATION_BASES = qualified("valuation_bases")
 BARS = qualified("price_bars")
+SERIES = qualified("price_series")
+RATES = qualified("usd_exchange_rates")
 
 #: The columns of a base a daily expression may name, beside the close ``p``.
 BASE_COLUMNS = (
@@ -68,24 +76,56 @@ def _checked(expressions: Sequence[tuple[str, str]]) -> list[tuple[str, str]]:
     return out
 
 
+def _rate(currency: str, day: str) -> str:
+    """SQL for the USD rate of ``currency`` on ``day``: 1 for the dollar,
+    else the latest stored on or before it within ``LOOKBACK_DAYS``."""
+    return (
+        f"(CASE WHEN {currency} = 'USD' THEN 1.0 ELSE (SELECT units_per_usd::float8 "
+        f"FROM {RATES} WHERE currency = {currency} AND rate_date <= {day} "
+        f"AND rate_date >= {day} - {LOOKBACK_DAYS} "
+        "ORDER BY rate_date DESC LIMIT 1) END)"
+    )
+
+
+def _price(close: str, factor: str, currency: str, day: str) -> str:
+    """SQL for ``p``: a close on today's share count (``factor``), per share
+    the statements count (``s.units``) and in the bases' ``currency``
+    (``s.currency`` is the listing's)."""
+    return (
+        f"{close} * {factor}::float8 / s.units * (CASE WHEN {currency} IS NULL "
+        f"OR {currency} = s.currency THEN 1.0 ELSE {_rate(currency, day)} "
+        f"/ {_rate('s.currency', day)} END)"
+    )
+
+
+def _listing(ticker: str) -> str:
+    """SQL for ``s``: the listing's currency and shares per unit."""
+    return (
+        "(SELECT upper(coalesce(currency, 'USD')) AS currency, "
+        f"ordinary_per_unit::float8 AS units FROM {SERIES} WHERE ticker_id = {ticker})"
+    )
+
+
 def _on_a_day(ticker: str, day: str, basis: str) -> str:
     """SQL for the close ``p`` of each bar and the base in effect that day,
     as a FROM item named ``x``: ``v`` the bases as arrays, ``d`` each bar
     with the index of its base (0 before the first, where ``p`` is null)."""
     bases = ", ".join(
         f"array_agg({c} ORDER BY effective_date) AS {c}"
-        for c in ("split_factor", *BASE_COLUMNS)
+        for c in ("split_factor", "currency", *BASE_COLUMNS)
     )
     columns = ", ".join(f"v.{c}[d.i]::float8 AS {c}" for c in BASE_COLUMNS)
+    price = _price("d.close", "v.split_factor[d.i]", "v.currency[d.i]", "d.trade_date")
     return (
         "(WITH v AS MATERIALIZED (SELECT array_agg(effective_date ORDER BY "
         f"effective_date) AS bounds, {bases} FROM {VALUATION_BASES} "
         f"WHERE ticker_id = {ticker} AND basis = {basis}), "
+        f"s AS MATERIALIZED {_listing(ticker)}, "
         "d AS MATERIALIZED (SELECT b.trade_date, b.close::float8 AS close, "
         "width_bucket(b.trade_date, v.bounds) AS i "
         f"FROM {BARS} b, v WHERE b.ticker_id = {ticker} AND {day}) "
-        "SELECT d.trade_date, d.close * v.split_factor[d.i]::float8 AS p, "
-        f"{columns} FROM d, v) x"
+        f"SELECT d.trade_date, {price} AS p, "
+        f"{columns} FROM d, v, s) x"
     )
 
 
@@ -140,6 +180,26 @@ class RatiosOperationsAsync:
         async with self.engine.connect() as conn:
             result = await conn.execute(sql, params)
             return [dict(r._mapping) for r in result]
+
+    async def rates_version(
+        self, currencies: Sequence[str], start: date, end: date
+    ) -> str:
+        """A digest of the stored USD rates of ``currencies`` the daily
+        ratios from ``start`` through ``end`` convert by, for the ETag: H.10
+        replaces a week's Yahoo rates without a new bar."""
+        codes = sorted({c for c in currencies if c and c != "USD"})
+        if not codes:
+            return ""
+        sql = text(
+            "SELECT coalesce(md5(string_agg(concat_ws('|', currency, rate_date, "
+            "units_per_usd), ',' ORDER BY currency, rate_date)), '') "
+            f"FROM {RATES} WHERE currency = ANY(:codes) "
+            f"AND rate_date BETWEEN CAST(:start AS date) - {LOOKBACK_DAYS} AND :end"
+        )
+        async with self.engine.connect() as conn:
+            return str(
+                await conn.scalar(sql, {"codes": codes, "start": start, "end": end})
+            )
 
     async def bases(self, ticker_id: int, basis: str) -> list[dict[str, Any]]:
         """The listing's valuation bases on ``basis``, by day: the steps a
@@ -263,14 +323,17 @@ class RatiosOperationsAsync:
         columns = ", ".join(f"v.{c}::float8 AS {c}" for c in BASE_COLUMNS)
         sql = (
             "SELECT ticker_id, trade_date, fiscal_year, fiscal_quarter, "
-            f"approximate{values} FROM (SELECT l.ticker_id, last.trade_date, "
-            "last.close::float8 * v.split_factor::float8 AS p, "
+            f"currency, approximate{values} FROM (SELECT l.ticker_id, "
+            "last.trade_date, "
+            f"{_price('last.close::float8', 'v.split_factor', 'v.currency', 'last.trade_date')} "
+            "AS p, coalesce(v.currency, s.currency) AS currency, "
             f"v.fiscal_year, v.fiscal_quarter, coalesce(v.approximate, false) "
             f"AS approximate, {columns} "
             "FROM unnest(CAST(:ids AS int[])) AS l(ticker_id) "
             "CROSS JOIN LATERAL (SELECT trade_date, close "
             f"FROM {BARS} b WHERE b.ticker_id = l.ticker_id "
             "ORDER BY trade_date DESC LIMIT 1) last "
+            f"CROSS JOIN LATERAL {_listing('l.ticker_id')} s "
             f"LEFT JOIN LATERAL (SELECT * FROM {VALUATION_BASES} vb "
             "WHERE vb.ticker_id = l.ticker_id AND vb.basis = :basis "
             "AND vb.effective_date <= last.trade_date "

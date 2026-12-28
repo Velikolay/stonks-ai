@@ -28,13 +28,14 @@ from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, AsyncIterator, Dict, Optional, Sequence
+from typing import Any, AsyncIterator, Dict, Mapping, Optional, Sequence
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from ..core.locks import PRICES_LOCK
 from ..core.releases import QuarterPrint, by_day, prints_sql
+from ..exchange_rates import LOOKBACK_DAYS
 from ..fiscal_periods import PERIODIC_FORMS, FiscalCalendar, calendar_from_db
 from ..models.prices import PROVIDER, PriceAction, PriceBar
 from ..pg_schemas import qualified
@@ -47,6 +48,8 @@ PERIOD_PRICES = qualified("period_prices")
 TICKERS = qualified("tickers")
 FILINGS = qualified("filings")
 DOCUMENTS = qualified("source_documents")
+RATES = qualified("usd_exchange_rates")
+RATIO_INPUTS = qualified("ratio_inputs")
 
 #: The bases a price is served on: as traded, on today's share count, and
 #: with every dividend since reinvested too.
@@ -134,6 +137,9 @@ class PricedListing:
     #: A digest of the listing's factors, which the refresh rewrites after
     #: the fetch that brought a split or a dividend.
     adjustments: Optional[str]
+    #: The company's shares one traded unit stands for, which the daily
+    #: ratios divide each close by: what their responses are cached by too.
+    ordinary_per_unit: Decimal = Decimal(1)
 
     @property
     def version(self) -> str:
@@ -477,7 +483,8 @@ class PriceOperationsAsync:
             "s.first_bar_date, s.last_bar_date, s.final_through, s.fetched_at, "
             "(SELECT md5(string_agg(concat_ws(':', a.ex_date, a.split_factor, "
             "a.total_factor), ',' ORDER BY a.ex_date)) "
-            f"FROM {ADJUSTMENTS} a WHERE a.ticker_id = t.id) AS adjustments "
+            f"FROM {ADJUSTMENTS} a WHERE a.ticker_id = t.id) AS adjustments, "
+            "s.ordinary_per_unit "
             f"FROM {TICKERS} t JOIN {SERIES} s ON s.ticker_id = t.id "
             "WHERE s.last_bar_date IS NOT NULL AND t.company_id = "
             f"(SELECT company_id FROM {TICKERS} WHERE upper(ticker) = q.requested "
@@ -576,21 +583,64 @@ class PriceOperationsAsync:
         )
         return {r[0]: LatestClose(*r) for r in rows}
 
+    async def set_units(self, units: Mapping[int, Decimal]) -> set[int]:
+        """Set each listing's ``ordinary_per_unit`` (ticker id to the
+        company's shares one traded unit stands for), where its series row
+        exists and holds another; returns the ticker ids changed."""
+        if not units:
+            return set()
+        ids = sorted(units)
+        async with self.engine.begin() as conn:
+            rows = await conn.execute(
+                text(
+                    f"UPDATE {SERIES} AS s SET ordinary_per_unit = u.units "
+                    "FROM unnest(CAST(:ids AS integer[]), CAST(:units AS numeric[])) "
+                    "AS u(ticker_id, units) "
+                    "WHERE s.ticker_id = u.ticker_id "
+                    "AND s.ordinary_per_unit <> u.units RETURNING s.ticker_id"
+                ),
+                {"ids": ids, "units": [units[i] for i in ids]},
+            )
+            return {r[0] for r in rows}
+
     async def ratio_reads(self, company_ids: Sequence[int]) -> Dict[int, str]:
         """A hash per company of what its ratios read of the prices: its
-        listings' symbols and currencies, actions, split factors and period
-        prices. ``make prices-ingest`` refreshes the ratios of a company
-        whose hash a run moved, and of no other: a new bar inside an open
-        fiscal period changes none of them (docs/ratios.md, section 8)."""
+        listings' symbols, currencies and shares per unit, actions, split
+        factors and period prices, and the exchange rates its ratio inputs
+        convert them by on the days they read (a period's close, a
+        dividend's ex-date). ``make prices-ingest`` refreshes the ratios
+        of a company whose hash a run moved, and of no other: a new bar or
+        rate inside an open fiscal period changes none of them
+        (docs/ratios.md, section 8)."""
         if not company_ids:
             return {}
         rows = await self._all(
-            "WITH listing AS (SELECT t.company_id, t.id, t.ticker, s.currency "
+            "WITH listing AS (SELECT t.company_id, t.id, t.ticker, s.currency, "
+            "s.ordinary_per_unit "
             f"FROM {TICKERS} t LEFT JOIN {SERIES} s ON s.ticker_id = t.id "
             "WHERE t.company_id = ANY(:ids)), "
+            # The currencies the company's inputs are in, beside the listings'.
+            "currencies AS (SELECT DISTINCT company_id, currency "
+            f"FROM {RATIO_INPUTS} WHERE company_id = ANY(:ids) "
+            "AND currency IS NOT NULL AND currency <> 'USD' "
+            "UNION SELECT company_id, currency FROM listing "
+            "WHERE currency IS NOT NULL AND currency <> 'USD'), "
+            "read_days AS (SELECT l.company_id, p.close_date AS day "
+            f"FROM listing l JOIN {PERIOD_PRICES} p ON p.ticker_id = l.id "
+            "UNION SELECT l.company_id, a.ex_date "
+            f"FROM listing l JOIN {ACTIONS} a ON a.ticker_id = l.id "
+            "WHERE a.kind = 'dividend'), "
             "parts AS ("
-            "SELECT l.company_id, concat_ws('|', 'l', l.id, l.ticker, l.currency) AS part "
+            "SELECT l.company_id, concat_ws('|', 'l', l.id, l.ticker, l.currency, "
+            "l.ordinary_per_unit) AS part "
             "FROM listing l "
+            "UNION ALL SELECT c.company_id, concat_ws('|', 'r', c.currency, d.day, "
+            "r.rate_date, r.units_per_usd) "
+            "FROM currencies c JOIN read_days d ON d.company_id = c.company_id "
+            "CROSS JOIN LATERAL (SELECT rate_date, units_per_usd "
+            f"FROM {RATES} WHERE currency = c.currency AND rate_date <= d.day "
+            f"AND rate_date >= d.day - {LOOKBACK_DAYS} "
+            "ORDER BY rate_date DESC LIMIT 1) r "
             "UNION ALL SELECT l.company_id, concat_ws('|', 'a', a.ticker_id, a.ex_date, "
             "a.kind, a.new_shares, a.old_shares, a.amount, a.origin) "
             f"FROM listing l JOIN {ACTIONS} a ON a.ticker_id = l.id "

@@ -369,19 +369,31 @@ def test_an_ir_source_of_an_unknown_kind_is_reported(tmp_path):
 def test_a_price_listing_names_a_ticker_of_its_company_and_says_priced(tmp_path):
     path = tmp_path / "price-listings.csv"
     path.write_text(
-        "company_id,ticker,priced,note\n"
-        "2,GOOG,true,the class C shares\n"
-        "2,AAPL,true,\n"
-        "2,GOOGL,maybe,\n"
-        "2,goog,false,\n"
-        "#2,NOPE,true,commented out, with a comma\n",
+        "company_id,ticker,priced,ordinary_per_unit,note\n"
+        "2,GOOG,true,,the class C shares\n"
+        "2,AAPL,true,1,\n"
+        "2,GOOGL,maybe,0,\n"
+        "2,goog,false,five,\n"
+        "#2,NOPE,true,,commented out, with a comma\n",
         encoding="utf-8",
     )
     errors = seed_overrides.price_listing_errors(path, {0, 1, 2})
     assert [e.removeprefix("price-listings.csv ") for e in errors] == [
         "row 3: ticker 'AAPL' is not one company-ids.csv lists for company 2",
         "row 4: priced 'maybe' is not true or false",
+        "row 4: ordinary_per_unit '0' is not a positive number (blank is 1)",
+        "row 5: ordinary_per_unit 'five' is not a positive number (blank is 1)",
         "row 5: ticker GOOG is listed twice",
+    ]
+
+
+def test_a_price_listing_file_has_the_listing_header(tmp_path):
+    path = tmp_path / "price-listings.csv"
+    path.write_text("company_id,ticker,priced,note\n2,GOOG,true,\n", encoding="utf-8")
+    errors = seed_overrides.price_listing_errors(path, {0, 2})
+    assert errors == [
+        f"{tmp_path.name}/price-listings.csv: header is not "
+        "company_id,ticker,priced,ordinary_per_unit,note"
     ]
 
 

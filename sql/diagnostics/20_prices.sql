@@ -282,3 +282,60 @@ JOIN core.tickers t ON t.id = s.ticker_id
 JOIN shells sh ON sh.company_id = t.company_id
 WHERE s.first_bar_date <= sh.shell_through
 ORDER BY t.company_id, t.ticker;
+
+\echo '--- Trading days a listing in another currency has no exchange rate for ---'
+-- A listing that trades in another currency than its company's statements
+-- (TSMC's and ASML's US listings) has each close converted by the USD rates
+-- make prices-ingest stores daily (docs/ratios.md, section 5): the latest
+-- on or before the day, within 14 days. A day none reaches has no daily
+-- ratio and no period close. Rows are the years since the currency's first
+-- rate that hold such days, and a currency with no rate at all
+-- (first_rate null): a source that failed, which the run logged, or a
+-- currency H.10 and the ECB do not publish. Expected: none.
+WITH foreign_listing AS (
+    SELECT DISTINCT t.company_id,
+           t.id AS ticker_id,
+           t.ticker,
+           upper(coalesce(s.currency, 'USD')) AS listed,
+           i.currency AS reported
+    FROM raw.price_series s
+    JOIN core.tickers t ON t.id = s.ticker_id
+    JOIN derived.ratio_inputs i ON i.company_id = t.company_id
+    WHERE i.currency IS NOT NULL
+      AND i.input NOT IN ('price', 'market_cap', 'dividends_per_share')
+      AND i.currency <> upper(coalesce(s.currency, 'USD'))
+),
+needed AS (
+    SELECT DISTINCT f.company_id, f.ticker_id, f.ticker, c.currency
+    FROM foreign_listing f
+    CROSS JOIN LATERAL (VALUES (f.reported), (f.listed)) AS c(currency)
+    WHERE c.currency <> 'USD'
+),
+first_rate AS (
+    SELECT currency, min(rate_date) AS first_day
+    FROM core.usd_exchange_rates
+    GROUP BY currency
+)
+SELECT n.company_id,
+       n.ticker,
+       n.currency,
+       r.first_day AS first_rate,
+       extract(year FROM b.trade_date)::int AS year,
+       count(*) AS bars,
+       count(*) FILTER (WHERE x.rate_date IS NULL) AS bars_without_rate,
+       min(b.trade_date) FILTER (WHERE x.rate_date IS NULL) AS first_day_without
+FROM needed n
+LEFT JOIN first_rate r ON r.currency = n.currency
+JOIN raw.price_bars b
+  ON b.ticker_id = n.ticker_id
+ AND (r.first_day IS NULL OR b.trade_date >= r.first_day)
+LEFT JOIN LATERAL (
+    SELECT x.rate_date FROM core.usd_exchange_rates x
+    WHERE x.currency = n.currency AND x.rate_date <= b.trade_date
+      AND x.rate_date >= b.trade_date - 14
+    ORDER BY x.rate_date DESC LIMIT 1
+) x ON true
+GROUP BY n.company_id, n.ticker, n.currency, r.first_day,
+         extract(year FROM b.trade_date)
+HAVING count(*) FILTER (WHERE x.rate_date IS NULL) > 0
+ORDER BY n.company_id, n.ticker, n.currency, year;

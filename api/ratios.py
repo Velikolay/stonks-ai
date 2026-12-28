@@ -353,8 +353,9 @@ class DailyRatios(BaseModel):
     ticker: str
     requested: str
     company_id: int
-    #: The listing's, which the bases are in: a base in another currency is
-    #: not stored.
+    #: The bases', the company's reporting currency, which each close is
+    #: converted into by the USD rates of its day where the listing trades
+    #: in another (TSMC's ADS, in TWD per common share).
     currency: Optional[str]
     basis: str
     #: The preset, or none where ``start`` or ``end`` replaced it.
@@ -521,9 +522,26 @@ async def get_daily_ratios(
     )
     database = _database().ratios
     bases = await database.bases(listing.ticker_id, basis)
+    currency = next(
+        (b["currency"] for b in reversed(bases) if b.get("currency")),
+        listing.currency,
+    )
+    # A close in another currency than the bases' is converted by the rates
+    # of its day, which can move without a new bar.
+    rates = (
+        await database.rates_version(
+            [c for c in {b.get("currency") for b in bases} | {listing.currency} if c],
+            first,
+            last,
+        )
+        if currency != listing.currency
+        else ""
+    )
     etag = _etag(
         listing.version,
+        listing.ordinary_per_unit,
         _digest(bases),
+        rates,
         requested,
         ",".join(r.key for r in asked),
         first,
@@ -549,7 +567,7 @@ async def get_daily_ratios(
         ticker=listing.ticker,
         requested=requested,
         company_id=listing.company_id,
-        currency=listing.currency,
+        currency=currency,
         basis=basis,
         range=None if start is not None or end is not None else period,
         start=first.isoformat(),
@@ -658,7 +676,7 @@ async def get_latest_ratios(
                 ticker=listing.ticker,
                 requested=name,
                 company_id=listing.company_id,
-                currency=listing.currency,
+                currency=bar.get("currency") or listing.currency,
                 basis=basis,
                 date=bar["trade_date"].isoformat(),
                 fiscal_year=bar["fiscal_year"],

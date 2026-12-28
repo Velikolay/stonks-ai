@@ -39,6 +39,15 @@ def upgrade() -> None:
         sa.Column("source", sa.String(), nullable=False),
         sa.Column("symbol", sa.String(), nullable=False),
         sa.Column("currency", sa.String(length=3), nullable=True),
+        # The company's shares one traded unit stands for: 5 for TSMC's
+        # ADS, 1 for a listing of the shares themselves
+        # (price-listings.csv, which the ingest copies here).
+        sa.Column(
+            "ordinary_per_unit",
+            sa.Numeric(precision=18, scale=6),
+            nullable=False,
+            server_default=sa.text("1"),
+        ),
         sa.Column("first_bar_date", sa.Date(), nullable=True),
         sa.Column("last_bar_date", sa.Date(), nullable=True),
         # The last day whose bar is final; none after it is stored.
@@ -63,6 +72,9 @@ def upgrade() -> None:
         ),
         sa.CheckConstraint(
             "status IN ('ok', 'failed', 'conflict')", name="ck_price_series_status"
+        ),
+        sa.CheckConstraint(
+            "ordinary_per_unit > 0", name="ck_price_series_ordinary_per_unit"
         ),
         schema="raw",
     )

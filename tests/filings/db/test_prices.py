@@ -595,5 +595,58 @@ async def test_ratio_reads_move_with_what_the_ratios_read_and_not_with_a_bar(
             ),
             {"c": company, "t": ticker},
         )
-    assert await db.prices.ratio_reads([company]) != with_dividend
+    with_period = await db.prices.ratio_reads([company])
+    assert with_period != with_dividend
     assert await db.prices.ratio_reads([]) == {}
+
+    # The shares a unit stands for move it.
+    assert await db.prices.set_units({ticker: Decimal(5)}) == {ticker}
+    with_units = await db.prices.ratio_reads([company])
+    assert with_units != with_period
+
+    # A rate of a currency the company's inputs are in moves it on a day
+    # the ratios read (a period's close), and not on another.
+    with test_engine.begin() as conn:
+        conn.execute(text("DELETE FROM core.usd_exchange_rates WHERE currency = 'TWD'"))
+        conn.execute(
+            text(
+                "INSERT INTO derived.ratio_inputs (company_id, input, granularity, "
+                "fiscal_year, fiscal_quarter, currency, source) VALUES (:c, "
+                "'revenue', 'quarterly', 2020, 4, 'TWD', 'statement')"
+            ),
+            {"c": company},
+        )
+        conn.execute(
+            text(
+                "INSERT INTO core.usd_exchange_rates (currency, rate_date, "
+                "units_per_usd) VALUES ('TWD', '2020-07-01', 29.5)"
+            )
+        )
+    try:
+        with_currency = await db.prices.ratio_reads([company])
+        with test_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO core.usd_exchange_rates (currency, rate_date, "
+                    "units_per_usd) VALUES ('TWD', '2020-09-25', 29.4)"
+                )
+            )
+        with_rate = await db.prices.ratio_reads([company])
+        assert with_rate != with_currency
+        with test_engine.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO core.usd_exchange_rates (currency, rate_date, "
+                    "units_per_usd) VALUES ('TWD', '2020-09-28', 29.3)"
+                )
+            )
+        assert await db.prices.ratio_reads([company]) == with_rate
+    finally:
+        with test_engine.begin() as conn:
+            conn.execute(
+                text("DELETE FROM core.usd_exchange_rates WHERE currency = 'TWD'")
+            )
+            conn.execute(
+                text("DELETE FROM derived.ratio_inputs WHERE company_id = :c"),
+                {"c": company},
+            )

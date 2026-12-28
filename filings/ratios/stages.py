@@ -6,9 +6,11 @@ It follows the statements, the KPIs, the splits and the prices: a refresh
 that selects a stage of any of them runs this group after them
 (``Pipeline.follows``), so its tables never lag what they are computed
 from. Per-share figures and share counts are put on today's share count
-by the splits the splits pipeline publishes (``stock_splits``), and so
-are the market inputs' closes and dividends, read from the prices
-pipeline's period closes and the listing's actions.
+by the splits the splits pipeline publishes (``stock_splits``), with the
+splits the price provider alone lists before the company's first fiscal
+period, and so are the market inputs' closes and dividends, read from the
+prices pipeline's period closes and the listing's actions, per share the
+statements count and in their currency by the stored USD rates.
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from filings.core.schemas import (
 from filings.market.prices.periods import YEAR, fiscal_periods, releases
 
 from .inputs import (
+    Split,
     frame,
     next_quarter_ends,
     own_filing_days,
@@ -38,17 +41,50 @@ from .inputs import (
     splits_of,
 )
 from .market import (
+    PriceSplit,
+    Rates,
     first_listing,
     first_period_end,
     last_filing_date,
     listing_of,
     market_figures,
     own_rows,
+    provider_splits,
     reporting_currencies,
+    units_of,
     valuation_splits,
 )
 from .period_ratios import compute
-from .valuation import valuation_bases
+from .valuation import Listing, valuation_bases
+
+#: The currency of a listing ``raw.price_series`` states none for: the
+#: daily query's (``_listing`` in filings/db/ratios.py) and the price
+#: ingest's (``store_listing_rates``).
+LISTED_DEFAULT = "USD"
+
+
+def _listing_splits(data: CompanyData) -> list[PriceSplit]:
+    """The splits the company's first listing's closes are put on today's
+    count by (:func:`valuation_splits`)."""
+    filings = data.table("filings")
+    return valuation_splits(
+        own_rows(
+            data.table("price_actions"), first_listing(data.table("period_prices"))
+        ),
+        data.table("stock_splits"),
+        first_period_end(filings),
+        last_filing_date(filings),
+    )
+
+
+def _applied_splits(data: CompanyData, listing: list[PriceSplit]) -> list[Split]:
+    """The splits per-share figures are put on today's count by: those the
+    splits pipeline applies, and those the provider alone lists before the
+    first fiscal period (:func:`provider_splits`)."""
+    return sorted(
+        splits_of(data.table("stock_splits")) + provider_splits(listing),
+        key=lambda s: s.effective,
+    )
 
 
 def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
@@ -56,6 +92,7 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
     fiscal year, on both bases, with the day its period was published."""
     filings = data.table("filings")
     documents = data.table("source_documents")
+    listing_splits = _listing_splits(data)
     calendar = calendar_of(filings)
     quarters = [
         p
@@ -74,27 +111,25 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
                 [(p.fiscal_year, p.fiscal_quarter, p.end) for p in quarters]
             ),
         ),
-        splits_of(data.table("stock_splits")),
+        _applied_splits(data, listing_splits),
     )
     prices = data.table("period_prices")
     listing = first_listing(prices)
-    symbol, currency = listing_of(
-        data.table("tickers"), data.table("price_series"), listing
-    )
+    series = data.table("price_series")
+    symbol, currency = listing_of(data.table("tickers"), series, listing)
     resolved.update(
         market_figures(
             own_rows(prices, listing),
             own_rows(data.table("price_actions"), listing),
-            valuation_splits(
-                own_rows(data.table("price_actions"), listing),
-                data.table("stock_splits"),
-                first_period_end(filings),
-                last_filing_date(filings),
-            ),
+            listing_splits,
             symbol,
-            currency,
+            # A listing of no stated currency trades in dollars, as the
+            # daily query and the rates the price ingest stores read it.
+            currency or LISTED_DEFAULT,
             resolved.get("shares_outstanding", {}),
             reporting_currencies(resolved),
+            Rates(data.table("usd_exchange_rates")),
+            units_of(series, listing),
         )
     )
     released = {
@@ -129,12 +164,13 @@ def run_valuation_bases(data: CompanyData) -> pl.DataFrame:
         data.table("ratio_inputs"),
         data.table("year_to_date_lines"),
         sources_of(data.table("ratio_input_sources"), data.company_id),
-        splits_of(data.table("stock_splits")),
+        _applied_splits(data, _listing_splits(data)),
         [
-            (
+            Listing(
                 r["ticker_id"],
-                r["currency"].upper() if r["currency"] else None,
+                r["currency"].upper() if r["currency"] else LISTED_DEFAULT,
                 r["first_bar_date"],
+                units_of(series, r["ticker_id"]),
             )
             for r in series.iter_rows(named=True)
         ],
@@ -143,6 +179,7 @@ def run_valuation_bases(data: CompanyData) -> pl.DataFrame:
         first_period_end(data.table("filings")),
         VALUATION_BASES.schema,
         last_filing_date(data.table("filings")),
+        Rates(data.table("usd_exchange_rates")),
     )
 
 
@@ -164,6 +201,7 @@ RATIOS = Pipeline(
                 "price_series",
                 "price_actions",
                 "period_prices",
+                "usd_exchange_rates",
             ),
             run_ratio_inputs,
         ),
@@ -178,6 +216,8 @@ RATIOS = Pipeline(
                 "filings",
                 "price_series",
                 "price_actions",
+                "period_prices",
+                "usd_exchange_rates",
             ),
             run_valuation_bases,
         ),

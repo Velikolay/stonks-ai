@@ -62,6 +62,13 @@ reads no factor of the provider's, whose list can hold a spin-off. Dividends are
 from its ex-date to the ex-date of its successor a year on, else for 365
 days (:func:`trailing_dividends`), so four quarterly dividends stay four
 when an ex-date moves a few days in the year.
+
+A row's ``currency`` is the company's reporting currency, which its bases
+are in. A listing in another (TSMC's and ASML's US listings) has rows
+where the USD rates of both currencies are stored: its dividends are per
+share the statements count (``ordinary_per_unit``) and converted at each
+ex-date's rate, and the daily query puts each close on that share and
+currency by the rates of its own day (filings/db/ratios.py).
 """
 
 from __future__ import annotations
@@ -86,7 +93,7 @@ from .inputs import (
     Split,
     count_factor,
 )
-from .market import SplitFactors, dividends, valuation_splits
+from .market import Rates, SplitFactors, conversion, dividends, valuation_splits
 
 AS_KNOWN = "as_known"
 RESTATED = "restated"
@@ -591,6 +598,37 @@ def _from_first_bar(
     return rows[start:]
 
 
+@dataclass(frozen=True)
+class Listing:
+    """A priced listing as its bases read it: its currency, first bar and
+    the company's shares one traded unit stands for."""
+
+    ticker_id: int
+    currency: Optional[str]
+    first_bar: Optional[date]
+    units: Decimal = Decimal(1)
+
+
+def _converted(
+    trailing: Sequence[tuple[date, date, Decimal]],
+    source: Optional[str],
+    target: Optional[str],
+    rates: Rates,
+    units: Decimal,
+) -> list[tuple[date, date, Optional[Decimal]]]:
+    """Each trailing dividend per share the statements count and in
+    ``target``, at its ex-date's rates: None where they are not stored."""
+    out: list[tuple[date, date, Optional[Decimal]]] = []
+    for ex, leaves, amount in trailing:
+        per_share = amount / units
+        if source is None or target is None or source == target:
+            out.append((ex, leaves, per_share))
+            continue
+        rate = conversion(rates, source, target, ex)
+        out.append((ex, leaves, None if rate is None else per_share * rate.factor))
+    return out
+
+
 def listing_bases(
     company_id: int,
     ticker_id: int,
@@ -600,6 +638,8 @@ def listing_bases(
     bases: Bases,
     published: Mapping[Quarter, tuple[date, date]],
     factors: Optional[SplitFactors] = None,
+    rates: Optional[Rates] = None,
+    units: Decimal = Decimal(1),
 ) -> list[dict[str, Any]]:
     """The listing's rows, on each basis, one per day a base changes: the
     day after a period's publication or an amendment's filing, the day a
@@ -607,6 +647,7 @@ def listing_bases(
     trailing dividends, and a split's ex-date, from which a close takes
     another factor to today's share count (``split_factor``)."""
     factors = factors if factors is not None else SplitFactors([])
+    rates = rates or Rates()
     if first_bar is None or not published:
         return []
     events: dict[str, set[date]] = {basis: set() for basis in BASES}
@@ -619,6 +660,7 @@ def listing_bases(
     for filing in bases.years_to_date.amendments():
         events[AS_KNOWN].add(filing.filing_date + one_day)
     trailing = trailing_dividends(paid)
+    in_currency: dict[Optional[str], list[tuple[date, date, Optional[Decimal]]]] = {}
     for day, leaves, _ in trailing:
         for when in (day, leaves):
             for basis in BASES:
@@ -638,24 +680,28 @@ def listing_bases(
             quarter = max(known)
             current = day < published[quarter][1] + stale
             reporting = bases.currency(quarter)
-            # A price in another currency than the statements: phase 6. A
-            # listing never in its own has no rows; one whose statements
-            # moved to another currency gets a row of no bases, so the one
-            # before it does not stay in effect.
+            # A price in another currency than the statements, where the
+            # rates of the two are not stored: a listing never convertible
+            # has no rows; one whose statements moved to such a currency
+            # gets a row of no bases, so the one before it does not stay in
+            # effect.
             foreign = (
-                currency is not None and reporting is not None and reporting != currency
+                currency is not None
+                and reporting is not None
+                and reporting != currency
+                and not (rates.has(reporting) and rates.has(currency))
             )
             if foreign and last is None:
                 continue
+            if reporting not in in_currency:
+                in_currency[reporting] = _converted(
+                    trailing, currency, reporting, rates, units
+                )
+            held = [a for ex, leaves, a in in_currency[reporting] if ex <= day < leaves]
             dividends_ttm = (
                 None
-                if foreign
-                else _stored(
-                    sum(
-                        (a for ex, leaves, a in trailing if ex <= day < leaves),
-                        Decimal(0),
-                    )
-                )
+                if foreign or any(a is None for a in held)
+                else _stored(sum((a for a in held if a is not None), Decimal(0)))
             )
             fields = {
                 name: (
@@ -703,21 +749,29 @@ def valuation_bases(
     year_to_date_lines: pl.DataFrame,
     sources: Mapping[str, Sequence[Source]],
     splits: Sequence[Split],
-    listings: Iterable[tuple[int, Optional[str], Optional[date]]],
+    listings: Iterable[Listing | tuple[int, Optional[str], Optional[date]]],
     actions: pl.DataFrame,
     stock_splits: pl.DataFrame,
     first_period_end: Optional[date],
     schema: pl.Schema,
     last_filed: Optional[date] = None,
+    rates: Optional[Rates] = None,
 ) -> pl.DataFrame:
     """Every priced listing's bases (``derived.valuation_bases``): each
-    listing as its ticker id, currency and first bar, its closes and
-    dividends put on today's count by :func:`valuation_splits`, a split
-    after the last periodic report (``last_filed``) pending."""
+    listing as its ticker id, currency, first bar and shares per unit, its
+    closes and dividends put on today's count by :func:`valuation_splits`,
+    a split after the last periodic report (``last_filed``) pending, and
+    its dividends into the reporting currency by ``rates``."""
     published = published_quarters(inputs)
     bases = Bases(inputs, YearsToDate(year_to_date_lines), sources, splits)
     out: list[dict[str, Any]] = []
-    for ticker_id, currency, first_bar in sorted(listings, key=lambda kv: kv[0]):
+    read = [x if isinstance(x, Listing) else Listing(*x) for x in listings]
+    for listing in sorted(read, key=lambda x: x.ticker_id):
+        ticker_id, currency, first_bar = (
+            listing.ticker_id,
+            listing.currency,
+            listing.first_bar,
+        )
         own = actions.filter(pl.col("ticker_id") == ticker_id)
         factors = SplitFactors(
             valuation_splits(own, stock_splits, first_period_end, last_filed)
@@ -733,6 +787,8 @@ def valuation_bases(
                 bases,
                 published,
                 factors,
+                rates,
+                listing.units,
             )
         )
     if not out:
