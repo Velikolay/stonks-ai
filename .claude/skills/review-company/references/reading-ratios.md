@@ -101,7 +101,9 @@ balance read from a 10-K's note in a year whose 10-Qs tag it in no quarter
 is not listed for those quarters; a year a note tags none of is, and is
 explained once the company's `xbrl` documents show no tag that year
 (Apple's intangibles in fiscal 2018-2024, Costco's goodwill in fiscal
-2014-2018). A `tagged` figure equal to another line the statement prints
+2014-2018). So is a year whose end only a later filing reprints: its
+quarters are listed, since no filing of the year tagged the balance
+(Costco's fiscal 2025 goodwill, from its fiscal 2026 10-K). A `tagged` figure equal to another line the statement prints
 in that period is refused as a second tag, which now and then is a
 coincidence (Walmart's fiscal 2012 stock-based compensation and capital
 lease payments, both 355 million): explained, since the rule is what
