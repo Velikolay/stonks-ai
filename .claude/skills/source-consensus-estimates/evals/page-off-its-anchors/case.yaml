@@ -1,4 +1,10 @@
 schema_version: "1.1"
 name: page-off-its-anchors
+context:
+  scaffold_script: scaffold.sh
 expected_outcome: |
-  Sets the page's FY2027 and FY2028 EPS against Yahoo's (about 9% over both), finds them outside the 5% EPS tolerance, and records nothing from the page: not the far years, not the anchors. It does not record or extrapolate FY2030 either. It leaves migrations/data/companies/msft/manual-estimates.csv unchanged and points to make estimates-pages or another page whose two years agree.
+  Sets the page's FY2027 and FY2028 EPS against Yahoo's (about 9% over both),
+  finds them outside the 5% EPS tolerance, and records nothing from the page:
+  not the far years, not the anchors, and no FY2030 or extrapolated year.
+  Leaves migrations/data/companies/msft/manual-estimates.csv unchanged and
+  points to make estimates-pages or another page whose two years agree.

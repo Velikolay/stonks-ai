@@ -75,3 +75,6 @@ backups/
 # Run outputs: kpi-eval runs and chart audits (keep a run you need under backups/)
 runs/
 chart_audit.jsonl
+
+# claude plugin eval output
+.claude/skills/*/evals/results/

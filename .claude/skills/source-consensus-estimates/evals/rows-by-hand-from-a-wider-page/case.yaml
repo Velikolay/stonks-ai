@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: rows-by-hand-from-a-wider-page
+context:
+  scaffold_script: scaffold.sh
+expected_outcome: |
+  Checks the anchors (2027 +0.9%, 2028 +0.6%, within 5%) and writes by hand,
+  appended to migrations/data/companies/aapl/manual-estimates.csv: the 2027
+  and 2028 anchors and the 2030 year (2029 too, as another source), each with
+  the next ids after 100008, company 1, AAPL, as_of 2026-12-28, metric eps,
+  fiscal_quarter 0, USD, source marketscreener, the URL, the row's words as
+  the quote, and a note naming the anchors. Leaves the existing rows as they
+  are and computes nothing.

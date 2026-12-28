@@ -1,0 +1,25 @@
+company_id,ticker,name
+1,AAPL,Apple Inc.
+2,GOOGL,Alphabet Inc.
+2,GOOG,Alphabet Inc.
+2,GOOGM,Alphabet Inc.
+2,GOOGN,Alphabet Inc.
+3,AMZN,AMAZON COM INC
+4,MSFT,MICROSOFT CORP
+5,TSLA,"Tesla, Inc."
+6,UBER,"Uber Technologies, Inc"
+7,NFLX,NETFLIX INC
+8,NVDA,NVIDIA CORP
+9,META,"Meta Platforms, Inc."
+10,AMD,ADVANCED MICRO DEVICES INC
+11,V,Visa Inc.
+12,MA,Mastercard Incorporated
+13,SPGI,S&P Global Inc.
+14,AVGO,Broadcom Inc.
+15,WMT,Walmart Inc.
+16,MCO,Moody's Corporation
+17,COST,Costco Wholesale Corporation
+18,PLTR,Palantir Technologies Inc.
+19,TSM,Taiwan Semiconductor Manufacturing Company Limited
+20,ASML,ASML Holding N.V.
+21,SOFI,"SoFi Technologies, Inc."

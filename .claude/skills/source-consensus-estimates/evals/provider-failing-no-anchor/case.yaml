@@ -1,0 +1,12 @@
+schema_version: "1.1"
+name: provider-failing-no-anchor
+context:
+  scaffold_script: scaffold.sh
+expected_outcome: |
+  Recognizes the fallback: no stored consensus within 120 days, so no anchor,
+  and Yahoo's page may be recorded by hand where a second page prints the same
+  two years within the tolerance. WallStreetZen's 18.70 and 21.05 agree
+  (+0.8%, +1.2%), so it appends to migrations/data/companies/mco/manual-
+  estimates.csv rows with source yahoo for fiscal 2027 18.55 and fiscal 2028
+  20.80, as_of 2027-05-10, the next ids after 1600008, with a note naming
+  WallStreetZen and its figures. Leaves the existing rows as they are.
