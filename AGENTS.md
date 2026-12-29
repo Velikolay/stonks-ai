@@ -3718,13 +3718,15 @@ day: EPS and revenue for the next two quarters and fiscal years, with
 range, analyst count and currency, from Yahoo (personal use only; the
 provider is one interface, chosen by `ESTIMATES_PROVIDER`), and placed on
 the company's fiscal periods. The forward ratios (forward P/E, PEG,
-forward P/S and EV/Sales, expected growth) divide by it. The design, the
-phases still to build (the UI) and the owner's decisions are in
-[docs/estimates.md](docs/estimates.md). Phases 1 to 5, the store, the
-daily ingest, the placement, the API, diagnostic `22`, the history
-(Yahoo's quarterly record and the Internet Archive's copies of its page),
-the agent tier (the third fiscal year and a five-year growth rate from
-public pages) and the forward ratios, are built.
+forward P/S and EV/Sales, expected growth) divide by it. The design and
+the owner's decisions are in [docs/estimates.md](docs/estimates.md).
+Every phase is built: the store, the daily ingest, the placement, the
+API, diagnostic `22`, the history (Yahoo's quarterly record and the
+Internet Archive's copies of its page), the agent tier (the third fiscal
+year and a five-year growth rate from public pages), the forward ratios,
+and stonks-ui's estimates page (the consensus by period, how each
+period's consensus moved, each quarter's surprise) with forward P/E
+beside P/E on the ratios page's valuation chart.
 
 ```bash
 make estimates-ingest                  # every priced listing's consensus today, then the estimates group of those it changed
