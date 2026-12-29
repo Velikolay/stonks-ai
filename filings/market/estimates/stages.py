@@ -78,7 +78,9 @@ from .surprises import (
     ADJUSTED_KPI,
     GAAP_KPI,
     Company,
+    RecordRow,
     basis,
+    record_switches,
     reported_quarter,
     unit_currency,
 )
@@ -480,21 +482,74 @@ def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
         if placed is not None:
             key = (r["ticker_id"], r["source"], r["metric"], placed[0], placed[1])
             chosen.setdefault(key, {**r, "origin": PROVIDER, "calendar_end": placed[2]})
+    record: list[tuple[dict[str, Any], tuple[int, int, date]]] = []
     for r in _latest(
         data.table("estimate_reports").filter(pl.col("metric") == EPS),
         ["ticker_id", "source", "metric", "reported_on"],
     ):
         quarter = reported_quarter(calendar, r["reported_on"])
         if quarter is not None:
+            record.append((r, quarter))
             key = (r["ticker_id"], r["source"], r["metric"], quarter[0], quarter[1])
-            chosen.setdefault(key, {**r, "origin": HISTORY, "calendar_end": quarter[2]})
+            chosen.setdefault(
+                key,
+                {
+                    **r,
+                    "origin": HISTORY,
+                    "record_origin": r["origin"],
+                    "calendar_end": quarter[2],
+                },
+            )
     if not chosen:
         return ESTIMATE_SURPRISES.empty()
     company = _company_eps(data.table("quarterly_kpis"))
+
+    def own_eps(
+        quarter: Key, currency: Optional[str], printed_on: date, ticker_id: int
+    ) -> Company:
+        """The company's EPS for a quarter on today's count, in the
+        provider's currency."""
+        factor = per_share_factor(printed_on, exdates.get(ticker_id, []))
+        own = company.get(quarter, {})
+
+        def on_today(kpi: str) -> Optional[Decimal]:
+            value, own_currency = own.get(kpi, (None, None))
+            if value is None or (
+                currency and own_currency and own_currency != currency
+            ):
+                return None
+            return _times(value, factor)
+
+        return Company(on_today(GAAP_KPI), on_today(ADJUSTED_KPI), factor)
+
+    record_rows: dict[tuple[int, str], list[RecordRow]] = defaultdict(list)
+    for r, (fiscal_year, fiscal_quarter, _) in record:
+        if r["origin"] == HISTORY:
+            record_rows[(r["ticker_id"], r["source"])].append(
+                RecordRow(
+                    r["reported_on"],
+                    r["estimate"],
+                    r["actual"],
+                    own_eps(
+                        (fiscal_year, fiscal_quarter),
+                        r["currency"],
+                        r["reported_on"],
+                        r["ticker_id"],
+                    ),
+                )
+            )
+    record_counts = {
+        key: record_switches(rows, splits.get(key[0], []))
+        for key, rows in record_rows.items()
+    }
     out = []
     for (ticker_id, source, metric, fiscal_year, fiscal_quarter), r in chosen.items():
-        switched = exdates.get(ticker_id, [])
-        factor = per_share_factor(r["as_of"], switched)
+        if r.get("record_origin") == HISTORY:
+            factor = per_share_factor(
+                r["reported_on"], record_counts.get((ticker_id, source), [])
+            )
+        else:
+            factor = per_share_factor(r["as_of"], exdates.get(ticker_id, []))
         estimate, actual = _times(r["estimate"], factor), _times(r["actual"], factor)
         surprise = None if estimate is None or actual is None else actual - estimate
         pct = (
@@ -503,18 +558,10 @@ def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
             else None
         )
         printed_on = r["reported_on"] or r["calendar_end"]
-        own_factor = per_share_factor(printed_on, switched)
-        own = company.get((fiscal_year, fiscal_quarter), {})
-
-        def on_today(kpi: str) -> Optional[Decimal]:
-            value, currency = own.get(kpi, (None, None))
-            if value is None or (
-                r["currency"] and currency and currency != r["currency"]
-            ):
-                return None
-            return _times(value, own_factor)
-
-        gaap, adjusted = on_today(GAAP_KPI), on_today(ADJUSTED_KPI)
+        own = own_eps(
+            (fiscal_year, fiscal_quarter), r["currency"], printed_on, ticker_id
+        )
+        gaap, adjusted, own_factor = own.gaap, own.adjusted, own.factor
         out.append(
             (
                 data.company_id,

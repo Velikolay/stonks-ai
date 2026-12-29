@@ -26,11 +26,14 @@ from filings.market.estimates.surprises import (
     GAAP,
     UNKNOWN,
     Company,
+    RecordRow,
     basis,
     follows,
+    record_switches,
     reported_quarter,
     unit_currency,
 )
+from filings.splits.counts import Switch, per_share_factor
 
 from .test_estimates_placement import TESLA, _actions, _calendar
 
@@ -165,6 +168,78 @@ def test_the_basis_is_the_series_the_actual_follows():
     assert basis(None, Company(Decimal("1.07"), None, one)) is None
 
 
+NVDA_SPLIT = (date(2024, 6, 10), 10, 1)
+
+
+def _record(*rows: tuple, factor: Fraction = Fraction(1)) -> list[RecordRow]:
+    """(reported_on, estimate, actual, company's non-GAAP EPS on today's
+    count) per quarter."""
+    return [
+        RecordRow(
+            on,
+            Decimal(estimate),
+            Decimal(actual),
+            Company(None, Decimal(own), factor),
+        )
+        for on, estimate, actual, own in rows
+    ]
+
+
+def test_a_split_the_record_left_on_the_old_count_switches_at_its_step():
+    # NVIDIA's record: the three quarters before its 2024 10-for-1 split on
+    # the old count, the one reported 19 days before it already on the new.
+    rows = _record(
+        (date(2023, 8, 23), "2.09", "2.70", "0.270"),
+        (date(2023, 11, 21), "3.37", "4.02", "0.402"),
+        (date(2024, 2, 21), "4.64", "5.16", "0.516"),
+        (date(2024, 5, 22), "0.56", "0.61", "0.612"),
+        (date(2024, 8, 28), "0.64", "0.68", "0.675"),
+        factor=Fraction(1, 10),
+    )
+    (switch,) = record_switches(rows, [NVDA_SPLIT])
+    assert switch == Switch(date(2024, 5, 22), 10, 1)
+    assert per_share_factor(date(2024, 2, 21), [switch]) == Fraction(1, 10)
+    assert per_share_factor(date(2024, 5, 22), [switch]) == 1
+
+
+def test_a_split_the_record_applies_switches_before_its_first_quarter():
+    rows = _record(
+        (date(2023, 8, 23), "0.21", "0.27", "0.270"),
+        (date(2023, 11, 21), "0.34", "0.40", "0.402"),
+        (date(2024, 2, 21), "0.46", "0.52", "0.516"),
+        (date(2024, 8, 28), "0.64", "0.68", "0.675"),
+        factor=Fraction(1, 10),
+    )
+    assert record_switches(rows, [NVDA_SPLIT]) == [Switch(date.min, 10, 1)]
+
+
+def test_a_split_stays_applied_without_enough_evidence_against_it():
+    split = (date(2006, 4, 7), 2, 1)
+    # Figures of a cent follow the company's either way: no evidence.
+    cents = _record(
+        (date(2005, 5, 12), "0.01", "0.01", "0.0075"),
+        (date(2005, 8, 11), "0.01", "0.01", "0.0075"),
+        (date(2005, 11, 9), "0.01", "0.01", "0.0075"),
+        factor=Fraction(1, 2),
+    )
+    assert record_switches(cents, [split]) == [Switch(date.min, 2, 1)]
+    # Two quarters on the old count are fewer than three.
+    two = _record(
+        (date(2005, 8, 11), "0.60", "0.64", "0.32"),
+        (date(2005, 11, 9), "0.70", "0.76", "0.38"),
+        factor=Fraction(1, 2),
+    )
+    assert record_switches(two, [split]) == [Switch(date.min, 2, 1)]
+    # No company EPS to set the record against: as served.
+    bare = [
+        RecordRow(
+            r.reported_on, r.estimate, r.actual, Company(None, None, r.company.factor)
+        )
+        for r in two + two
+    ]
+    assert record_switches(bare, [split]) == [Switch(date.min, 2, 1)]
+
+
 def test_a_kpi_units_currency():
     assert unit_currency("usd_per_share") == "USD"
     assert unit_currency("twd_per_share") == "TWD"
@@ -237,6 +312,44 @@ def test_each_quarter_takes_the_live_actual_else_the_record_on_todays_count():
         date(2022, 12, 31),
     )
     assert q4["basis"] == UNKNOWN and q4["non_gaap_eps_diluted"] is None
+
+
+def test_a_record_left_on_the_old_count_is_put_on_todays():
+    # The record read after the split, its three quarters before it still on
+    # the old count, as the company printed them.
+    out = _run(
+        reports=_reports(
+            (11, date(2022, 1, 26), "2.54", "2.36"),
+            (12, date(2022, 4, 20), "3.22", "2.26"),
+            (13, date(2022, 7, 20), "2.27", "1.81"),
+            (14, date(2022, 10, 19), "1.05", "0.99"),
+        ),
+        kpis=_kpis(
+            ("eps_diluted", 2021, 4, "2.05", "usd_per_share"),
+            ("non_gaap_eps_diluted", 2021, 4, "2.54", "usd_per_share"),
+            ("eps_diluted", 2022, 1, "3.20", "usd_per_share"),
+            ("non_gaap_eps_diluted", 2022, 1, "3.22", "usd_per_share"),
+            ("eps_diluted", 2022, 2, "2.27", "usd_per_share"),
+            ("non_gaap_eps_diluted", 2022, 2, "2.27", "usd_per_share"),
+            ("eps_diluted", 2022, 3, "0.95", "usd_per_share"),
+            ("non_gaap_eps_diluted", 2022, 3, "1.05", "usd_per_share"),
+        ),
+    )
+    rows = {
+        (r["fiscal_year"], r["fiscal_quarter"]): r for r in out.iter_rows(named=True)
+    }
+    q4 = rows[(2021, 4)]
+    assert q4["split_factor"] == 1 / 3
+    assert q4["actual"] == Decimal("0.8466666667")
+    assert q4["estimate"] == Decimal("0.7866666667")
+    assert q4["basis"] == ADJUSTED
+    assert rows[(2022, 2)]["basis"] == GAAP
+    q3 = rows[(2022, 3)]
+    assert (q3["split_factor"], q3["actual"], q3["basis"]) == (
+        1.0,
+        Decimal("1.05"),
+        ADJUSTED,
+    )
 
 
 def test_a_kpi_in_another_currency_is_not_compared():

@@ -3797,7 +3797,13 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   the provider's actual on today's count, the company's own diluted EPS
   as first printed, GAAP and non-GAAP, and `basis`: which of the two the
   provider's actual follows (`gaap`, `adjusted`, `unknown`), so a forward
-  P/E is set beside the EPS the analysts forecast.
+  P/E is set beside the EPS the analysts forecast. Yahoo's record is read
+  on one day but stands on that day's count only for the splits it
+  applied: a split is read as not applied where the record's actuals
+  before it follow the company's EPS only once divided by its ratio
+  (`record_switches` in [surprises.py](filings/market/estimates/surprises.py)),
+  as NVIDIA's, Broadcom's and Walmart's 2024 splits, Netflix's of 2025
+  and S&P Global's 2026 spin-off are.
 - `derived.forward_bases` holds, per priced listing, each day its
   forward figures changed: `fy1`, the first fiscal year whose results
   were not out (the provider's actual, else its 10-K or 20-F, else 100
