@@ -37,7 +37,7 @@ from collections import defaultdict
 from datetime import date
 from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
-from typing import Any, Optional
+from typing import Any, Iterable, Optional
 
 import polars as pl
 
@@ -163,7 +163,10 @@ def provider_lists(actions: pl.DataFrame) -> dict[int, list[SplitRow]]:
 
 
 def split_lists(
-    actions: pl.DataFrame, stock_splits: pl.DataFrame, filings: pl.DataFrame
+    actions: pl.DataFrame,
+    stock_splits: pl.DataFrame,
+    filings: pl.DataFrame,
+    listings: Iterable[int] = (),
 ) -> dict[int, list[SplitRow]]:
     """Per listing, the splits its per-share figures are put on today's
     share count by, by ex-date: those the ratios put its closes on today's
@@ -173,12 +176,18 @@ def split_lists(
     period, after its last periodic report). A split the provider lists
     that the filings never show is no share count and moves no figure: S&P
     Global's 2026 spin-off of Mobility, a 1057:1000 split to the provider,
-    had put every earlier consensus, actual and EPS of its 5.4% low."""
+    had put every earlier consensus, actual and EPS of its 5.4% low.
+
+    Every listing ``actions`` names and every one of ``listings`` has its
+    list, so a listing the provider lists no split or dividend for still
+    takes the filings' splits on their own dates, as the ratios put its
+    closes on them (``valuation_bases``)."""
     found: dict[int, list[SplitRow]] = defaultdict(list)
-    if actions.is_empty():
+    tickers = set(actions["ticker_id"].unique().to_list()) | set(listings)
+    if not tickers:
         return found
     first, last = first_period_end(filings), last_filing_date(filings)
-    for ticker_id in sorted(actions["ticker_id"].unique().to_list()):
+    for ticker_id in sorted(tickers):
         own = actions.filter(pl.col("ticker_id") == ticker_id)
         for split in valuation_splits(own, stock_splits, first, last):
             ratio = Fraction(split.new_shares) / Fraction(split.old_shares)
@@ -409,8 +418,13 @@ def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
     if calendar is None:
         return CONSENSUS_ESTIMATES.empty()
     rows = _placed(snapshots, calendar) if not snapshots.is_empty() else []
+    tickers = data.table("tickers")
     splits = split_lists(
-        data.table("price_actions"), data.table("stock_splits"), data.table("filings")
+        data.table("price_actions"),
+        data.table("stock_splits"),
+        data.table("filings"),
+        [r["ticker_id"] for r in rows]
+        + tickers.filter(pl.col("company_id") == data.company_id)["id"].to_list(),
     )
     factors = _factors(rows, splits)
     exdates = {
@@ -534,7 +548,11 @@ def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
     if calendar is None:
         return ESTIMATE_SURPRISES.empty()
     splits = split_lists(
-        data.table("price_actions"), data.table("stock_splits"), data.table("filings")
+        data.table("price_actions"),
+        data.table("stock_splits"),
+        data.table("filings"),
+        data.table("estimate_actuals")["ticker_id"].to_list()
+        + data.table("estimate_reports")["ticker_id"].to_list(),
     )
     exdates = {
         t: [Switch(ex, new, old) for ex, new, old in rows] for t, rows in splits.items()
@@ -726,7 +744,10 @@ def run_forward_bases(data: CompanyData) -> pl.DataFrame:
     )
     filed = own_filing_days(data.table("filings"))
     splits = split_lists(
-        data.table("price_actions"), data.table("stock_splits"), data.table("filings")
+        data.table("price_actions"),
+        data.table("stock_splits"),
+        data.table("filings"),
+        by_listing,
     )
     currencies = {
         r["ticker_id"]: (r["currency"] or "USD").upper()

@@ -867,3 +867,12 @@ def test_a_per_share_figure_moves_only_by_a_split_the_filings_show():
         (date(2022, 8, 25), 3, 1),
         (date(2023, 3, 1), 4, 1),
     ]
+
+
+def test_a_listing_the_provider_lists_no_action_for_takes_the_filings_splits():
+    """A listing with no split or dividend from the provider still takes the
+    splits the filings show, on their own dates, as the ratios put its
+    closes on them."""
+    filed = filed_splits(_actions((5, date(2022, 8, 25), "3", "1")), 5)
+    assert split_lists(_actions(), filed, TESLA) == {}
+    assert split_lists(_actions(), filed, TESLA, [5])[5] == [(date(2022, 8, 25), 3, 1)]
