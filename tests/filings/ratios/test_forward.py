@@ -14,7 +14,8 @@ import polars as pl
 from filings.core.schemas import FORWARD_BASES, PERIOD_PRICES
 from filings.ratios.formulas import QUARTERLY, YEARLY
 from filings.ratios.forward import ESTIMATES_SOURCE, forward_figures
-from filings.ratios.market import PriceSplit, Rates
+from filings.ratios.market import Rates
+from filings.splits.listing import PriceSplit
 
 Q3 = (QUARTERLY, 2019, 3)
 FY = (YEARLY, 2019, 0)

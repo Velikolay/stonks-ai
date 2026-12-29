@@ -29,12 +29,19 @@ from filings.core.schemas import (
     VALUATION_BASES,
 )
 from filings.market.prices.periods import YEAR, fiscal_periods, releases
+from filings.splits.listing import (
+    PriceSplit,
+    first_period_end,
+    last_filing_date,
+    valuation_splits,
+)
 
 from .forward import forward_figures
 from .inputs import (
     Split,
     frame,
     next_quarter_ends,
+    not_applying,
     own_filing_days,
     readers,
     release_days,
@@ -44,18 +51,14 @@ from .inputs import (
     splits_of,
 )
 from .market import (
-    PriceSplit,
     Rates,
     first_listing,
-    first_period_end,
-    last_filing_date,
     listing_of,
     market_figures,
     own_rows,
     provider_splits,
     reporting_currencies,
     units_of,
-    valuation_splits,
 )
 from .period_ratios import compute
 from .valuation import Listing, valuation_bases
@@ -167,7 +170,12 @@ def run_ratio_inputs(data: CompanyData) -> pl.DataFrame:
 def run_period_ratios(data: CompanyData) -> pl.DataFrame:
     """Every ratio of the catalog per quarter, trailing twelve months and
     year, on both bases, from the company's inputs."""
-    return compute(data.company_id, data.table("ratio_inputs"), PERIOD_RATIOS.schema)
+    return compute(
+        data.company_id,
+        data.table("ratio_inputs"),
+        PERIOD_RATIOS.schema,
+        not_applying(data.table("ratio_input_sources"), data.company_id),
+    )
 
 
 def run_valuation_bases(data: CompanyData) -> pl.DataFrame:

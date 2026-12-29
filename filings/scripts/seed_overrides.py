@@ -811,9 +811,10 @@ def parse_ratio_input_source_rows(
     ``none`` (the input does
     not apply to the company, in the row's years where it names any, which
     names nothing else). ``alternative`` and ``weight`` default to 1, a
-    ``required`` row must have a figure for its alternative to apply, and
-    ``agrees_with`` names an input the alternative's figure must agree with
-    (:mod:`filings.ratios.inputs`).
+    ``required`` row must have a figure for its alternative to apply,
+    ``agrees_with`` names an input the alternative's figure must agree with,
+    and ``approximate`` marks an alternative that stands in for a figure
+    the company does not state (:mod:`filings.ratios.inputs`).
     """
     parsed: List[dict] = []
     for row_num, row in _source_rows(path, RATIO_INPUT_SOURCES_CSV, companies):
@@ -826,11 +827,14 @@ def parse_ratio_input_source_rows(
             )
         statement = _optional(row.get("statement"))
         concept = _optional(row.get("concept"))
+        approximate = _parse_bool(row.get("approximate"), row_num, "approximate")
         if source == ratio_inputs.NONE:
             if statement or concept or _optional(row.get("weight")):
                 raise SeedError(
                     f"{row_num}: a none row names no statement, concept or weight"
                 )
+            if approximate:
+                raise SeedError(f"{row_num}: a none row is not approximate")
         else:
             _require(row, ["concept"], row_num)
         if source in (ratio_inputs.STATEMENT, ratio_inputs.TAGGED):
@@ -870,6 +874,7 @@ def parse_ratio_input_source_rows(
                 "from_year": from_year,
                 "to_year": to_year,
                 "agrees_with": _optional(row.get("agrees_with")),
+                "approximate": approximate,
                 "note": _optional(row.get("note")),
             },
         )
@@ -1511,6 +1516,7 @@ def _ratio_input_errors(rows: List[dict], label: str) -> List[str]:
                     to_year=r["to_year"],
                     note=r["note"],
                     agrees_with=r.get("agrees_with"),
+                    approximate=bool(r.get("approximate")),
                 )
                 for r in found
             ]

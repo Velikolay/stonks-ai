@@ -57,7 +57,7 @@ already are, and a year to date read from a filing is divided by every
 split effective after that filing's day, as the inputs' rule 1 does
 (section 5). A row's ``split_factor`` puts a close of any day it is in
 effect on the same count, by the same splits on the provider's ex-dates
-(:func:`~filings.ratios.market.valuation_splits`), so the daily query
+(:func:`~filings.splits.listing.valuation_splits`), so the daily query
 reads no factor of the provider's, whose list can hold a spin-off. Dividends are the listing's own, each on today's share count,
 from its ex-date to the ex-date of its successor a year on, else for 365
 days (:func:`trailing_dividends`), so four quarterly dividends stay four
@@ -81,6 +81,8 @@ from typing import Any, Iterable, Mapping, Optional, Sequence
 
 import polars as pl
 
+from filings.splits.listing import valuation_splits
+
 from .inputs import (
     LINE,
     NONE,
@@ -93,7 +95,7 @@ from .inputs import (
     Split,
     count_factor,
 )
-from .market import Rates, SplitFactors, conversion, dividends, valuation_splits
+from .market import Rates, SplitFactors, conversion, dividends
 
 AS_KNOWN = "as_known"
 RESTATED = "restated"

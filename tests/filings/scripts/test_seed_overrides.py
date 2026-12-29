@@ -707,6 +707,29 @@ def test_parse_ratio_input_sources_refuses_a_malformed_row(tmp_path, body, messa
         _ratio_sources(tmp_path, body)
 
 
+def test_an_alternative_marked_approximate_and_a_none_row_that_cannot_be(tmp_path):
+    path = tmp_path / "ratio-input-sources.csv"
+    header = (
+        "company_id,input,alternative,source,statement,concept,weight,required,"
+        "from_year,to_year,agrees_with,approximate,note\n"
+    )
+    path.write_text(
+        header
+        + "15,intangibles,4,kpi,,tagged_indefinite_lived_intangibles,,True,,,,True,"
+        "Indefinite-lived alone\n" + "15,intangibles,1,statement,Balance Sheet,"
+        "us-gaap:IntangibleAssetsNetExcludingGoodwill,,,,,,,\n",
+        encoding="utf-8",
+    )
+    rows = seed_overrides.parse_ratio_input_source_rows(path)
+    assert [(r["alternative"], r["approximate"]) for r in rows] == [
+        (4, True),
+        (1, False),
+    ]
+    path.write_text(header + "7,inventory,,none,,,,,,,,True,Holds no inventory\n")
+    with pytest.raises(SeedError, match="a none row is not approximate"):
+        seed_overrides.parse_ratio_input_source_rows(path)
+
+
 def test_ratio_input_rows_are_checked_against_the_catalogs_and_each_other(tmp_path):
     rows = _ratio_sources(
         tmp_path,

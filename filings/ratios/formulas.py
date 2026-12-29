@@ -129,9 +129,20 @@ class AfterTax:
 @dataclass(frozen=True)
 class Combination:
     """Other ratios of the same period added up, each times its weight (the
-    cash conversion cycle)."""
+    cash conversion cycle). A part ``zero_where`` names, beside an input,
+    counts as zero in a period where that input does not apply to the
+    company (a ``none`` row of ``ratio-input-sources.csv`` says so for the
+    period's fiscal year), and is not read: days inventory where a company
+    holds no inventory. Missing elsewhere, the part leaves the combination
+    with no value."""
 
     parts: tuple[tuple[str, int], ...]
+    zero_where: tuple[tuple[str, str], ...] = ()
+
+
+#: Whether an input applies to the company in a fiscal year: False where a
+#: ``none`` row says it does not (:class:`Combination`).
+Applies = Callable[[str, int], bool]
 
 
 @dataclass(frozen=True)
@@ -192,8 +203,11 @@ def references(
     expression: Expression,
     period: Period,
     expressions: Mapping[str, Expression],
+    zero: frozenset[str] = frozenset(),
 ) -> list[Ref]:
-    """Every input row the expression reads for the period, in order, once."""
+    """Every input row the expression reads for the period, in order, once,
+    leaving out a combination's parts that count as zero there
+    (:func:`zero_parts`)."""
     if isinstance(expression, Quotient):
         found = _sum_refs(expression.numerator, period) + _sum_refs(
             expression.denominator, period
@@ -225,9 +239,23 @@ def references(
         found = [
             r
             for key, _ in expression.parts
+            if key not in zero
             for r in references(expressions[key], period, expressions)
         ]
     return list(dict.fromkeys(found))
+
+
+def zero_parts(
+    expression: Expression, period: Period, applies: Optional[Applies]
+) -> frozenset[str]:
+    """The parts of a combination that count as zero in the period: those
+    whose named input does not apply to the company in its fiscal year
+    (:class:`Combination`). None without ``applies``."""
+    if not isinstance(expression, Combination) or applies is None:
+        return frozenset()
+    return frozenset(
+        key for key, needed in expression.zero_where if not applies(needed, period[1])
+    )
 
 
 def inputs_of(
@@ -303,10 +331,14 @@ def evaluate(
     lookup: Lookup,
     basis: str,
     expressions: Mapping[str, Expression],
+    applies: Optional[Applies] = None,
 ) -> Optional[Result]:
     """The expression for the period on one basis (``value`` or
-    ``original_value``), or None where it has no value there."""
-    rows = [lookup(r) for r in references(expression, period, expressions)]
+    ``original_value``), or None where it has no value there. ``applies``
+    says where an input does not apply to the company, which makes a
+    combination's part zero (:class:`Combination`)."""
+    zero = zero_parts(expression, period, applies)
+    rows = [lookup(r) for r in references(expression, period, expressions, zero)]
     if any(r is None for r in rows):
         return None
     same, _ = _currency([r for r in rows if r is not None])
@@ -380,6 +412,8 @@ def evaluate(
         return Result(part.value / by, part.value, by)
     total = ZERO
     for key, weight in expression.parts:
+        if key in zero:
+            continue
         part = evaluate(expressions[key], period, lookup, basis, expressions)
         if part is None:
             return None

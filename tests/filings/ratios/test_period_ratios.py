@@ -33,6 +33,7 @@ from filings.ratios.formulas import (
     Combination,
     references,
 )
+from filings.ratios.inputs import not_applying
 from filings.ratios.period_ratios import compute
 from filings.ratios.stages import RATIOS as RATIOS_PIPELINE
 from filings.ratios.stages import run_period_ratios
@@ -236,6 +237,46 @@ def test_the_cash_conversion_cycle_needs_all_three_parts():
     out = _ratios(*[r for r in rows if r["input"] != "inventory"])
     assert _value(out, "days_sales_outstanding") == pytest.approx(30.0)
     assert _value(out, "cash_conversion_cycle") is None
+
+
+def test_days_inventory_is_zero_where_the_company_holds_none():
+    """A company whose none row says it holds no inventory (Uber, Meta,
+    S&P Global from 2013) has a cycle of receivables less payables, and
+    no days inventory of its own; in a year the row does not cover, a
+    missing inventory still leaves the cycle empty."""
+    config = pl.DataFrame(
+        [
+            {"company_id": COMPANY, "input": "inventory", "source": "none"}
+            | {"from_year": 2024, "to_year": None},
+            {"company_id": 2, "input": "inventory", "source": "none"}
+            | {"from_year": None, "to_year": None},
+        ],
+        schema={
+            "company_id": pl.Int64,
+            "input": pl.Utf8,
+            "source": pl.Utf8,
+            "from_year": pl.Int64,
+            "to_year": pl.Int64,
+        },
+    )
+    applies = not_applying(config, COMPANY)
+    assert not applies("inventory", 2024)
+    assert applies("inventory", 2023)
+    assert applies("receivables", 2024)
+    rows = [_year("revenue", year, "365") for year in (2023, 2024)] + [
+        _year(key, year, value)
+        for year in (2022, 2023, 2024)
+        for key, value in (
+            ("cost_of_revenue", "365"),
+            ("receivables", "30"),
+            ("payables", "60"),
+        )
+    ]
+    frame = pl.DataFrame(rows, schema=RATIO_INPUTS.schema, orient="row")
+    out = compute(COMPANY, frame, PERIOD_RATIOS.schema, applies)
+    assert _value(out, "cash_conversion_cycle") == pytest.approx(30 - 60)
+    assert _value(out, "days_inventory") is None
+    assert _value(out, "cash_conversion_cycle", year=2023) is None
 
 
 def test_growth_needs_a_positive_base_a_year_before():

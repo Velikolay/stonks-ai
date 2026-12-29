@@ -84,10 +84,11 @@ def test_a_narrow_refresh_loads_only_its_pipelines_config():
         "manual_estimates",
         "ratio_input_sources",
     ]
-    # The ratios follow the splits too: a per-share input is put on today's
-    # share count by them.
+    # The estimates and the ratios follow the splits too: a per-share figure
+    # is put on today's share count by them.
     assert pipeline.config_tables(pipeline.select_stages(["splits"])) == [
         "stock_split_overrides",
+        "manual_estimates",
         "ratio_input_sources",
     ]
     everything = pipeline.config_tables(pipeline.STAGES)
@@ -121,7 +122,9 @@ def _groups(names):
 def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
     """The ratios follow the statements, the KPIs, the splits, the prices
     and the estimates: one stage of any brings the whole group, after
-    them. The estimates follow the KPIs, whose EPS their surprises read."""
+    them. The estimates follow the KPIs, whose EPS their surprises read,
+    and the splits, which say which of the provider's splits are a share
+    count."""
     assert _groups(["kpi"]) == ["kpi", "estimates", "ratios"]
     assert _groups(["quarterly_financials"]) == ["financials", "ratios"]
     assert [s.name for s in pipeline.select_stages(["quarterly_financials"])] == [
@@ -130,7 +133,7 @@ def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
         "period_ratios",
         "valuation_bases",
     ]
-    assert _groups(["splits"]) == ["splits", "ratios"]
+    assert _groups(["splits"]) == ["splits", "estimates", "ratios"]
     assert _groups(["prices"]) == ["prices", "ratios"]
     assert _groups(["estimates"]) == ["estimates", "ratios"]
     assert _groups(["ratios"]) == ["ratios"]

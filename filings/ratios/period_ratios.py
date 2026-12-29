@@ -21,6 +21,7 @@ from .formulas import (
     QUARTERLY,
     TTM,
     YEARLY,
+    Applies,
     Period,
     Ref,
     Result,
@@ -83,8 +84,16 @@ def _period_end(
     return None
 
 
-def compute(company_id: int, inputs: pl.DataFrame, schema: pl.Schema) -> pl.DataFrame:
-    """Every ratio the company's inputs give, per period, on both bases."""
+def compute(
+    company_id: int,
+    inputs: pl.DataFrame,
+    schema: pl.Schema,
+    applies: Optional[Applies] = None,
+) -> pl.DataFrame:
+    """Every ratio the company's inputs give, per period, on both bases.
+    ``applies`` says where an input does not apply to the company, which
+    makes a combination's part zero (the cash conversion cycle's days
+    inventory where it holds none)."""
     rows = rows_of(inputs)
     periods = {g: periods_of(rows, g) for g in (QUARTERLY, TTM, YEARLY)}
     out: list[dict[str, Any]] = []
@@ -92,10 +101,15 @@ def compute(company_id: int, inputs: pl.DataFrame, schema: pl.Schema) -> pl.Data
         for granularity in ratio.granularities:
             for period in periods[granularity]:
                 shown: Optional[Result] = evaluate(
-                    ratio.expression, period, rows.get, "value", EXPRESSIONS
+                    ratio.expression, period, rows.get, "value", EXPRESSIONS, applies
                 )
                 first: Optional[Result] = evaluate(
-                    ratio.expression, period, rows.get, "original_value", EXPRESSIONS
+                    ratio.expression,
+                    period,
+                    rows.get,
+                    "original_value",
+                    EXPRESSIONS,
+                    applies,
                 )
                 if shown is None and first is None:
                     continue

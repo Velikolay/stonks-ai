@@ -9,8 +9,11 @@
   before (:func:`reported_quarter`). A quarter takes the live actual where
   there is one, else the record's, each as last read.
 - **Share count.** A live actual stands on the count of the day it was
-  read; it is put on today's by every split the provider lists with an
-  ex-date after that day. The record is read whole on one day, and the
+  read; it is put on today's by every split with an ex-date after that
+  day, of the splits the filings show on the provider's ex-dates
+  (``split_lists`` in the stage): a split the provider lists and the
+  filings never show is no share count (S&P Global's 2026 spin-off). The
+  record is read whole on one day, and the
   provider has put most of its history on that day's count, but not all:
   NVIDIA's quarters before its 2024 10-for-1 split, Broadcom's and
   Walmart's before theirs, and every Netflix quarter before its 2025

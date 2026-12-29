@@ -889,10 +889,12 @@ RATIO_LIST: tuple[Ratio, ...] = (
                 ("days_sales_outstanding", 1),
                 ("days_inventory", 1),
                 ("days_payable", -1),
-            )
+            ),
+            zero_where=(("days_inventory", "inventory"),),
         ),
-        "Days sales outstanding plus days inventory less days payable; none "
-        "where a company holds no inventory",
+        "Days sales outstanding plus days inventory less days payable; days "
+        "inventory counts as zero where the company holds no inventory (a "
+        "none row says so), and days inventory itself stays empty there",
     ),
     _ratio(
         "revenue_per_employee",

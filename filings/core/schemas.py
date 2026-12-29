@@ -573,6 +573,7 @@ RATIO_INPUT_SOURCES = _table(
     from_year=INT,
     to_year=INT,
     agrees_with=STR,
+    approximate=BOOL,
     note=STR,
 )
 

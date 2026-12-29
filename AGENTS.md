@@ -542,14 +542,16 @@ Then the `estimates` group
 [docs/estimates.md](docs/estimates.md)): `consensus_estimates`, each
 stored consensus snapshot placed on the company's fiscal quarter or year
 by its calendar, its per-share figures on today's share count by the
-provider's own split list, with the day the period's results came out,
+splits the filings show (the ratios' rule, below), with the day the
+period's results came out,
 and `estimate_surprises`, each quarter's final consensus against the
 provider's actual, beside the company's own GAAP and non-GAAP diluted EPS
 from the KPI tables, in the currency its `statement_lines` report in
 (Analyst estimates, below), and `forward_bases`, what
 each listing's forward ratios divide its close by on each day: the next
 two fiscal years' EPS and revenue, a far year and a growth rate, as known
-that day. It follows the KPIs, so `STAGES=kpi` runs it after them; `make
+that day. It follows the KPIs and the splits, so `STAGES=kpi` and
+`STAGES=splits` run it after them; `make
 estimates-ingest` runs the group for the companies whose estimates it
 changed, and the ratios group only for those whose ratios read a base
 that moved (the base in effect on a closed period's close: `ratio_reads`
@@ -575,8 +577,8 @@ prices and the estimates, so any refresh that selects a stage of any of
 them runs it last. A failing KPI, split, price,
 estimate or ratio stage leaves its group's tables as they were and never
 blocks the statements. `STAGES=kpi`, `STAGES=splits`, `STAGES=prices`,
-`STAGES=estimates` or `STAGES=ratios` runs a group (and `STAGES=kpi`
-the estimates and the ratios after it, `STAGES=splits`, `STAGES=prices`
+`STAGES=estimates` or `STAGES=ratios` runs a group (and `STAGES=kpi` or
+`STAGES=splits` the estimates and the ratios after it, `STAGES=prices`
 or `STAGES=estimates` the ratios).
 
 Rules shared by several stages (override precedence, the two conflict rules,
@@ -3772,9 +3774,17 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   and a snapshot dated before the listing's first trading day is another
   issuer's under the same ticker (Vivendi Universal's V, before Visa
   listed) and is left out.
-  An EPS figure is put on today's share count by the splits the provider
-  lists (`raw.price_actions`, the list the price charts apply), each
-  period switching to a split's new count on the day its own means step.
+  An EPS figure is put on today's share count by the splits the ratios
+  put a close on it by (`valuation_splits` in
+  [splits/listing.py](filings/splits/listing.py), below): the splits of
+  `stock_splits` on the provider's ex-dates, and a split only the
+  provider lists where no filing could show one (before the company's
+  first fiscal period, after its last report), each period switching to
+  a split's new count on the day its own means step. A split only the
+  provider lists between them is none: S&P Global's 2026 spin-off of
+  Mobility, 1,057-for-1,000 to the provider, had put every earlier
+  consensus, actual and EPS of its 5.4% below the figures printed
+  (Q1 2024's adjusted EPS read 3.79, where it reported 4.01).
   `reported_on` is the day the period's results came out (the provider's
   date, else its own 10-Q or 10-K filing).
 - `BACKFILL=1` reads, after the day's run and one listing at a time,
@@ -3804,7 +3814,11 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   before it follow the company's EPS only once divided by its ratio
   (`record_switches` in [surprises.py](filings/market/estimates/surprises.py)),
   as NVIDIA's, Broadcom's and Walmart's 2024 splits, Netflix's of 2025
-  and S&P Global's 2026 spin-off are.
+  and S&P Global's 2026 spin-off are. The record is judged on the
+  provider's own list, the one it was adjusted by, then put on the
+  filings' count: ASML's record applied its 2007 and 2012 capital
+  repayments, 8-for-9 and 77-for-100 to the provider, which no filing
+  shows, and its actuals move with the company's EPS as printed.
 - `derived.forward_bases` holds, per priced listing, each day its
   forward figures changed: `fy1`, the first fiscal year whose results
   were not out (the provider's actual, else its 10-K or 20-F, else 100
@@ -3812,7 +3826,7 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   120 days, the year before `fy1` as the provider gives it, a far year
   and its yearly EPS growth from `fy1`, the long-term rate, and
   `split_factor`, what a close of its days is multiplied by to stand on
-  the provider's count. A base known on a day takes effect the next; the
+  the count the estimates are on (the ratios' split list). A base known on a day takes effect the next; the
   query blends `fy1` and `fy2` by the share of `fy1` still ahead on each
   bar's day (docs/estimates.md, section 12).
 - `GET /estimates/?ticker=&as_of=` serves the consensus as known on a
@@ -3863,7 +3877,12 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   months, and the granularities it is computed for. The stage computes
   each basis alone; a ratio has no value where an input is missing, where
   its inputs are in two currencies, or where its denominator (a growth
-  rate's year before) is not positive. A new ratio is a row there and a
+  rate's year before) is not positive. A sum of ratios can count a part
+  as zero where the company's `none` row says the input it names does not
+  apply in that year: the cash conversion cycle's days inventory, for a
+  company that holds none (Uber, Meta, Netflix, Moody's, Palantir, S&P
+  Global from 2013), whose days inventory itself stays empty; where
+  inventory is merely missing, the cycle has no value. A new ratio is a row there and a
   refresh; a ratio wrong where its inputs are right is a formula to fix
   there, and one wrong because an input is wrong is fixed at the input.
 
@@ -3871,7 +3890,7 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   (`flow`, `balance`, `average`) and unit (`currency`, `per_share`,
   `shares`, `count`). Which line, concept or KPI it is read from is
   `ratio-input-sources.csv`, in `global/` and each company's folder:
-  `company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note`.
+  `company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,approximate,note`.
 - `source` is `line` (a key of `standard_lines`), `statement` (a concept on
   the statement `statement` names), `kpi` (a KPI key, the company's
   undimensioned series), `members` (a KPI key, the sum of its members on
@@ -3918,7 +3937,11 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   dividends of a company that never paid one. `from_year` and `to_year`
   bound a row by fiscal year, as where a filer changed a concept's sign or
   meaning (S&P Global's net interest line in 2018-2022, Mastercard's
-  stock-based compensation).
+  stock-based compensation). `approximate` on an alternative's rows says
+  its figure stands in for one the company does not state, and marks its
+  figures and every ratio that reads them so (Walmart's intangible
+  assets, of which it tags the indefinite-lived alone, 4.3 billion); a
+  `none` row is never approximate.
 - A company's rows for an input replace the global rows for it, so a
   company that adds a concept restates the global ones beside it.
 - Read by concept, not label: a label reaches a few companies, a list of
@@ -3941,7 +3964,13 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   weighted count a filer tagged in thousands is read on shares where the
   period's net income over its diluted EPS says so (NVIDIA's fiscal 2010-2012
   filings), and its fourth quarter, which the statements give as the
-  year's count, is backed out of the year by days. `shares_outstanding`
+  year's count, is backed out of the year by days, where the result is
+  within a quarter of the third quarter's count, or of the next year's
+  first quarter's on the same side of the third (a listing at the third
+  quarter's end: Palantir's 2020, 905 million in the third quarter, 1,768
+  backed out, 1,821 in the first of 2021). On a basis that lacks one of
+  the first three quarters (a reprint, as first printed) the fourth
+  quarter has none there. `shares_outstanding`
   takes the cover's count (a cover fact is placed in its filing's own
   period by the KPI stage), else the balance sheet's, else the weighted
   basic count, marked `approximate` on the input and every ratio that
@@ -3985,7 +4014,8 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
 - Today's share count for prices is the same as for the filings' figures:
   the splits of `stock_splits`, each on the price provider's ex-date where
   the provider lists it within the split's window or 30 days of its date
-  (`valuation_splits` in [market.py](filings/ratios/market.py)). A split
+  (`valuation_splits` in [splits/listing.py](filings/splits/listing.py),
+  which the estimates read too). A split
   the provider lists and the filings never show, after the company's
   first period, moves no close: S&P Global's 1,057-for-1,000 of July
   2026 is the Mobility spin-off, which the provider adjusts its history
