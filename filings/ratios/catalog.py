@@ -21,6 +21,7 @@ by the SQL expression it holds beside its formula (:attr:`Ratio.daily`).
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Literal, Optional
 
@@ -425,6 +426,43 @@ class Ratio:
     daily: Optional[str] = None
 
     @property
+    def daily_positive(self) -> tuple[str, ...]:
+        """The figures the daily value needs above zero, as SQL: the terms of
+        its leading ``CASE WHEN ... > 0`` (a quotient's denominator, PEG's
+        two, a growth rate's base year). A day with no value where one of
+        them is at or below zero is a loss or a deficit, not a day without
+        figures; a ratio with no condition gives none."""
+        found = _CONDITION.match(self.daily or "")
+        if not found:
+            return ()
+        terms = found.group(1).split(" AND ")
+        out = []
+        for term in terms:
+            positive = _POSITIVE.fullmatch(term)
+            if not positive:
+                raise ValueError(f"{self.key}: no positive term in {term!r}")
+            out.append(positive.group(1))
+        return tuple(out)
+
+    @property
+    def daily_below_zero(self) -> Optional[str]:
+        """SQL that is 1 on a day where a figure of :attr:`daily_positive` is
+        at or below zero, else 0 (a day with no such figure too), over the
+        columns ``daily`` reads; none for a ratio with no condition."""
+        terms = self.daily_positive
+        if not terms:
+            return None
+        whens = " ".join(f"WHEN {t} <= 0 THEN 1" for t in terms)
+        return f"CASE {whens} ELSE 0 END"
+
+    @property
+    def daily_figures(self) -> Optional[str]:
+        """:attr:`daily_positive` in words (:data:`DAILY_FIGURES`): "trailing
+        EPS" for a P/E."""
+        terms = self.daily_positive
+        return " or ".join(DAILY_FIGURES[t] for t in terms) if terms else None
+
+    @property
     def family(self) -> str:
         """``period``: computed per fiscal period from fundamentals alone;
         ``market``: a price over a base, per fiscal period at its last
@@ -503,6 +541,34 @@ _EV = "(p * shares + total_debt - cash_and_investments + noncontrolling_interest
 def _over(numerator: str, denominator: str) -> str:
     """SQL for a quotient whose denominator must be positive."""
     return f"CASE WHEN {denominator} > 0 THEN {numerator} / {denominator} END"
+
+
+#: A daily expression's condition, and one of its terms (``Ratio.daily_positive``).
+_CONDITION = re.compile(r"CASE WHEN (.+?) THEN ")
+_POSITIVE = re.compile(r"(.+) > 0")
+
+#: Each figure a daily value needs above zero, in words: what the daily
+#: chart says a day with no value lacked (``GET /ratios/``, its gaps).
+DAILY_FIGURES: dict[str, str] = {
+    "p": "the close",
+    _MARKET_CAP: "market capitalization",
+    "eps_ttm": "trailing EPS",
+    "revenue_ttm": "trailing revenue",
+    "equity": "book equity",
+    "tangible_equity": "tangible book equity",
+    "fcf_ttm": "trailing free cash flow",
+    "ocf_ttm": "trailing operating cash flow",
+    "ebitda_ttm": "trailing EBITDA",
+    "ebit_ttm": "trailing EBIT",
+    "eps_ntm": "consensus EPS of the next twelve months",
+    "eps_fy1": "consensus EPS of the current fiscal year",
+    "eps_fy2": "consensus EPS of the next fiscal year",
+    "eps_growth": "expected EPS growth",
+    "eps_year_ago": "EPS of the year before",
+    "revenue_ntm": "consensus revenue of the next twelve months",
+    "revenue_fy1": "consensus revenue of the current fiscal year",
+    "revenue_year_ago": "revenue of the year before",
+}
 
 
 def _market(
