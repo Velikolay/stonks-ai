@@ -222,7 +222,11 @@ ORDER BY o.company_id, t.ticker, o.metric, o.period, o.fiscal_year,
 -- (surprises.py): where the company prints both and the actual is neither,
 -- within their rounding. A one-off the street adjusts that the company's
 -- non-GAAP figure keeps (or the reverse), a KPI EPS read wrong, or a split
--- the provider applied on another day than it lists. Quarters where the
+-- the provider applied on another day than it lists. A split the record
+-- left on the old count is read as such where most of its quarters follow
+-- the company's EPS once divided by its ratio (record_switches); a run of
+-- quarters ending at a split, each off by its ratio, is one it missed
+-- (fewer than three quarters to read it by). Quarters where the
 -- company prints only one series are in the next section, as unknown.
 SELECT s.company_id,
        t.ticker,
