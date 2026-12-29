@@ -10,7 +10,8 @@ fiscal periods (docs/estimates.md, section 9).
 - ``estimate_surprises``: each quarter's final consensus against the
   provider's actual, from its live response or its quarterly record, on
   today's count, beside the company's own EPS as first printed (the KPI
-  tables), and which of the two the actual follows.
+  tables, in the currency the published ``statement_lines`` report in),
+  and which of the two the actual follows.
 
 - ``forward_bases``: what each listing's forward ratios divide by, from
   each day it changes: the consensus of its next fiscal years and the
@@ -79,9 +80,11 @@ from .surprises import (
     GAAP_KPI,
     Company,
     RecordRow,
+    ReportingCurrency,
     basis,
     record_switches,
     reported_quarter,
+    reporting_currency,
     unit_currency,
 )
 
@@ -444,11 +447,24 @@ def _latest(rows: pl.DataFrame, group: list[str]) -> list[dict[str, Any]]:
     )
 
 
+def _reporting_currency(lines: pl.DataFrame) -> Optional[ReportingCurrency]:
+    """The currency the company's statements report in (the published
+    ``statement_lines``), or None where it has no statement lines."""
+    if lines.is_empty():
+        return None
+    return reporting_currency(
+        list(zip(lines.get_column("fiscal_year"), lines.get_column("unit")))
+    )
+
+
 def _company_eps(
     kpis: pl.DataFrame,
+    reporting: Optional[ReportingCurrency] = None,
 ) -> dict[Key, dict[str, tuple[Decimal, Optional[str]]]]:
     """The company's own diluted EPS per fiscal quarter, GAAP and non-GAAP,
-    each with its currency."""
+    each with its currency: the statements' for its year (the KPI tables
+    print it in that currency, whatever the catalog's unit says), else, for
+    a company with no statement lines, the unit's."""
     found: dict[Key, dict[str, tuple[Decimal, Optional[str]]]] = defaultdict(dict)
     rows = kpis.filter(
         pl.col("kpi").is_in([GAAP_KPI, ADJUSTED_KPI])
@@ -459,7 +475,12 @@ def _company_eps(
     )
     for r in rows.sort("id").iter_rows(named=True):
         key = (r["fiscal_year"], r["fiscal_quarter"])
-        found[key].setdefault(r["kpi"], (r["value"], unit_currency(r["unit"])))
+        currency = (
+            reporting.of(r["fiscal_year"])
+            if reporting is not None
+            else unit_currency(r["unit"])
+        )
+        found[key].setdefault(r["kpi"], (r["value"], currency))
     return found
 
 
@@ -502,7 +523,10 @@ def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
             )
     if not chosen:
         return ESTIMATE_SURPRISES.empty()
-    company = _company_eps(data.table("quarterly_kpis"))
+    company = _company_eps(
+        data.table("quarterly_kpis"),
+        _reporting_currency(data.table("statement_lines")),
+    )
 
     def own_eps(
         quarter: Key, currency: Optional[str], printed_on: date, ticker_id: int
@@ -695,6 +719,7 @@ ESTIMATES = Pipeline(
                 "price_actions",
                 "filings",
                 "quarterly_kpis",
+                "statement_lines",
             ),
             run_estimate_surprises,
         ),
