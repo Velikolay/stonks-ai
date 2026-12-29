@@ -31,8 +31,11 @@ from filings.market.estimates.surprises import (
     follows,
     record_switches,
     reported_quarter,
+    reporting_currency,
+    statement_currency,
     unit_currency,
 )
+from filings.refresh.published import STATEMENT_LINES
 from filings.splits.counts import Switch, per_share_factor
 
 from .test_estimates_placement import TESLA, _actions, _calendar
@@ -41,7 +44,7 @@ TODAY = date(2026, 12, 26)
 SPLIT = (5, date(2022, 8, 25), "3", "1")
 
 
-def _reports(*rows: tuple) -> pl.DataFrame:
+def _reports(*rows: tuple, currency: str = "USD") -> pl.DataFrame:
     """(id, reported_on, actual, estimate), read today, on today's count."""
     return pl.DataFrame(
         [
@@ -55,7 +58,7 @@ def _reports(*rows: tuple) -> pl.DataFrame:
                 TODAY,
                 Decimal(a),
                 Decimal(e),
-                "USD",
+                currency,
             )
             for id_, on, a, e in rows
         ],
@@ -118,13 +121,44 @@ def _kpis(*rows: tuple) -> pl.DataFrame:
     )
 
 
-def _run(actuals=None, reports=None, kpis=None, actions=None) -> pl.DataFrame:
+def _lines(*rows: tuple) -> pl.DataFrame:
+    """(fiscal_year, unit): one published statement line each."""
+    return pl.DataFrame(
+        [
+            (
+                None,
+                "Income Statement",
+                "us-gaap:Revenues",
+                "Revenue",
+                unit,
+                Decimal(1),
+                Decimal(1),
+                False,
+                False,
+                1,
+                1,
+                date(fy, 12, 31),
+                fy,
+                4,
+                12,
+            )
+            for fy, unit in rows
+        ],
+        schema=STATEMENT_LINES,
+        orient="row",
+    )
+
+
+def _run(
+    actuals=None, reports=None, kpis=None, actions=None, lines=None
+) -> pl.DataFrame:
     data = CompanyData(5)
     data.put(FILINGS, TESLA)
     data.put(ESTIMATE_ACTUALS, actuals if actuals is not None else _live())
     data.put(ESTIMATE_REPORTS, reports if reports is not None else _reports())
     data.put(QUARTERLY_KPIS, kpis if kpis is not None else _kpis())
     data.put(PRICE_ACTIONS, actions if actions is not None else _actions(SPLIT))
+    data.put("statement_lines", lines if lines is not None else _lines())
     return run_estimate_surprises(data)
 
 
@@ -247,6 +281,32 @@ def test_a_kpi_units_currency():
     assert unit_currency(None) is None
 
 
+def test_a_statement_units_currency():
+    assert statement_currency("twd") == "TWD"
+    assert statement_currency("twdPerShare") == "TWD"
+    assert statement_currency("shares") is None
+    assert statement_currency("pure") is None
+    assert statement_currency(None) is None
+
+
+def test_the_reporting_currency_is_the_years_else_the_most_named():
+    reporting = reporting_currency(
+        [
+            (2024, "twd"),
+            (2024, "twdPerShare"),
+            (2024, "usd"),
+            (2024, "shares"),
+            (2025, "twd"),
+            (2025, "usd"),
+        ]
+    )
+    # Most of 2024's lines are in TWD; 2025's tie goes to the first code.
+    assert (reporting.of(2024), reporting.of(2025)) == ("TWD", "TWD")
+    # A year the statements do not reach takes the one most lines name.
+    assert reporting.of(2010) == "TWD"
+    assert reporting_currency([(2024, "shares")]).of(2024) is None
+
+
 # --- The stage ------------------------------------------------------------------
 
 
@@ -359,6 +419,31 @@ def test_a_kpi_in_another_currency_is_not_compared():
     )
     (row,) = out.iter_rows(named=True)
     assert row["eps_diluted"] is None and row["basis"] is None
+
+
+def test_a_kpi_is_in_the_statements_currency_whatever_its_unit_says():
+    # TSMC's shape: the catalog's unit says dollars, the statements report
+    # in New Taiwan dollars, and Yahoo's actual is in dollars per ADR.
+    out = _run(
+        reports=_reports((11, date(2022, 10, 19), "1.05", "0.99")),
+        kpis=_kpis(("eps_diluted", 2022, 3, "1.05", "usd_per_share")),
+        lines=_lines((2022, "twd"), (2022, "twdPerShare"), (2022, "shares")),
+    )
+    (row,) = out.iter_rows(named=True)
+    assert row["eps_diluted"] is None and row["basis"] is None
+
+
+def test_a_kpi_in_the_actuals_currency_is_compared_whatever_its_unit_says():
+    # ASML's shape: the catalog's unit says dollars, and the statements and
+    # Yahoo's actual are both in euros.
+    out = _run(
+        reports=_reports((11, date(2022, 10, 19), "1.05", "0.99"), currency="EUR"),
+        kpis=_kpis(("eps_diluted", 2022, 3, "1.05", "usd_per_share")),
+        lines=_lines((2021, "eur"), (2021, "eurPerShare")),
+    )
+    (row,) = out.iter_rows(named=True)
+    # 2022 is past the statements' reach: their currency over all years.
+    assert row["eps_diluted"] == Decimal("1.05") and row["basis"] == GAAP
 
 
 def test_no_report_and_no_actual_give_no_rows():

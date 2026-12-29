@@ -43,10 +43,20 @@
   alone, the nearer where it follows both, and ``unknown`` where it follows
   neither. Where the company prints neither in the actual's currency, the
   basis is not read.
+- **The company's currency.** The KPI tables print the company's EPS in
+  the currency its statements report in, whatever the catalog's unit says
+  (``usd_per_share`` for every company), so that currency is read from the
+  statements' lines (:func:`reporting_currency`), the year's, else the
+  one most of them name. TSMC's EPS is in New Taiwan dollars per share
+  and Yahoo's actual in US dollars per ADR, so the two are not compared;
+  ASML's are both in euros, and are. A company with no statement lines
+  falls back to the KPI's unit.
 """
 
 from __future__ import annotations
 
+import re
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -228,3 +238,54 @@ def unit_currency(unit: Optional[str]) -> Optional[str]:
         return None
     code = unit[: -len("_per_share")]
     return code.upper() if len(code) == 3 and code.isalpha() else None
+
+
+#: A statement line's canonical unit that names a currency: ``twd``,
+#: ``twdPerShare`` (``canonical_unit`` in filings/refresh/rules/units.py).
+_STATEMENT_CURRENCY = re.compile(r"^([a-z]{3})(?:PerShare)?$")
+
+
+def statement_currency(unit: Optional[str]) -> Optional[str]:
+    """The currency a statement line's unit names: ``twdPerShare`` is TWD;
+    ``shares`` and units without a currency name none."""
+    match = _STATEMENT_CURRENCY.match(unit or "")
+    return match.group(1).upper() if match else None
+
+
+@dataclass(frozen=True)
+class ReportingCurrency:
+    """The currency a company's statements report in: each fiscal year's,
+    and the one most of its lines name over all years, for a year the
+    statements do not reach (a quarter before the first XBRL filing)."""
+
+    by_year: dict[int, str]
+    overall: Optional[str]
+
+    def of(self, fiscal_year: int) -> Optional[str]:
+        return self.by_year.get(fiscal_year, self.overall)
+
+
+def reporting_currency(
+    lines: Sequence[tuple[int, Optional[str]]],
+) -> ReportingCurrency:
+    """The currency most of the statement lines name, per fiscal year and
+    over all years, from ``(fiscal_year, unit)`` pairs; a tie goes to the
+    code first in the alphabet. The KPI tables print a company's figures
+    in it, whatever the catalog's unit says: TSMC's diluted EPS is in New
+    Taiwan dollars under ``usd_per_share``."""
+    per_year: dict[int, Counter[str]] = defaultdict(Counter)
+    for fiscal_year, unit in lines:
+        code = statement_currency(unit)
+        if code is not None:
+            per_year[fiscal_year][code] += 1
+
+    def most(counts: Counter[str]) -> str:
+        return sorted(counts.items(), key=lambda kv: (-kv[1], kv[0]))[0][0]
+
+    overall: Counter[str] = Counter()
+    for counts in per_year.values():
+        overall.update(counts)
+    return ReportingCurrency(
+        {year: most(counts) for year, counts in per_year.items()},
+        most(overall) if overall else None,
+    )

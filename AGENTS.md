@@ -545,7 +545,8 @@ by its calendar, its per-share figures on today's share count by the
 provider's own split list, with the day the period's results came out,
 and `estimate_surprises`, each quarter's final consensus against the
 provider's actual, beside the company's own GAAP and non-GAAP diluted EPS
-from the KPI tables (Analyst estimates, below), and `forward_bases`, what
+from the KPI tables, in the currency its `statement_lines` report in
+(Analyst estimates, below), and `forward_bases`, what
 each listing's forward ratios divide its close by on each day: the next
 two fiscal years' EPS and revenue, a far year and a growth rate, as known
 that day. It follows the KPIs, so `STAGES=kpi` runs it after them; `make
