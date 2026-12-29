@@ -12,7 +12,7 @@ from fastapi.testclient import TestClient
 
 from api import ratios
 from filings.db.prices import PricedListing
-from filings.ratios.catalog import MARKET_RATIOS, RATIO_LIST
+from filings.ratios.catalog import DAILY_FIGURES, MARKET_RATIOS, RATIO_LIST, RATIOS
 
 
 def _listing(ticker="AAPL", ticker_id=1, version="v1"):
@@ -70,10 +70,11 @@ def _client(rows=(), inputs=(), company=True, listings=None, bases=BASES, forwar
             get_inputs=AsyncMock(return_value=list(inputs)),
             bases=AsyncMock(return_value=list(bases)),
             forward_bases=AsyncMock(return_value=list(forward)),
+            # Each value, then whether P/E's EPS was at or below zero.
             daily=AsyncMock(
                 return_value=[
-                    (date(2026, 1, 2), 3.81234567e12, 36.123456789),
-                    (date(2026, 1, 9), 3.9e12, None),
+                    (date(2026, 1, 2), 3.81234567e12, 36.123456789, 0),
+                    (date(2026, 1, 9), 3.9e12, None, 1),
                 ]
             ),
             daily_stats=AsyncMock(
@@ -255,6 +256,16 @@ def test_unknown_ratios_tickers_and_granularities_are_refused():
     )
 
 
+def test_every_figure_a_market_ratio_holds_above_zero_has_words():
+    for ratio in MARKET_RATIOS:
+        for term in ratio.daily_positive:
+            assert term in DAILY_FIGURES, (ratio.key, term)
+    assert RATIOS["peg"].daily_figures == (
+        "consensus EPS of the next twelve months or expected EPS growth"
+    )
+    assert RATIOS["market_cap"].daily_positive == ()
+
+
 def test_the_catalog_names_the_market_family():
     client, _ = _client()
     body = {r["key"]: r for r in client.get("/ratios/catalog").json()}
@@ -280,13 +291,33 @@ def test_daily_ratios_are_rows_under_columns_with_the_bases_inside_the_window():
     body = response.json()
     assert body["columns"] == ["date", "market_cap", "pe"]
     # Catalog order, whatever order the request names them in.
+    # The market cap needs no figure above zero, so it has no flag.
     expressions = db.ratios.daily.await_args.args[5]
-    assert [k for k, _ in expressions] == ["market_cap", "pe"]
+    assert [k for k, _ in expressions] == [
+        "market_cap",
+        "pe",
+        "pe__at_or_below_zero",
+    ]
     assert dict(expressions)["pe"] == "CASE WHEN eps_ttm > 0 THEN p / eps_ttm END"
+    assert (
+        dict(expressions)["pe__at_or_below_zero"]
+        == "CASE WHEN eps_ttm <= 0 THEN 1 ELSE 0 END"
+    )
+    # The flags say why a bar has no value, and stay out of the rows.
     assert body["rows"] == [
         ["2026-01-02", 3.81235e12, 36.1235],
         ["2026-01-09", 3.9e12, None],
     ]
+    assert body["gaps"] == {
+        "pe": [
+            {
+                "start": "2026-01-09",
+                "end": "2026-01-09",
+                "reason": "not_positive",
+                "figures": "trailing EPS",
+            }
+        ]
+    }
     assert body["basis"] == "as_known" and body["range"] is None
     assert body["currency"] == "USD" and body["requested"] == "AAPL"
     # The base that took effect in the window, not the one before it.
@@ -300,6 +331,39 @@ def test_daily_ratios_are_rows_under_columns_with_the_bases_inside_the_window():
     ]
     assert body["stats"] is None and not db.ratios.daily_stats.await_count
     assert response.headers["cache-control"] == "max-age=60"
+
+
+def test_gaps_run_over_bars_with_no_value_and_break_where_the_reason_changes():
+    """Amazon's 2023: no base before the window's first figures, then a
+    trailing loss, a P/E again, and a forward P/E with no consensus."""
+    pe, forward = ratios.RATIOS["pe"], ratios.RATIOS["forward_pe"]
+    rows = [
+        # day, P/E, forward P/E, P/E's flag, the forward P/E's flag
+        (date(2023, 1, 27), None, None, 0, 0),
+        (date(2023, 2, 3), None, 58.8, 1, 0),
+        (date(2023, 2, 10), None, 59.0, 1, 0),
+        (date(2023, 4, 28), 251.0, None, 0, 0),
+        (date(2023, 5, 5), None, None, 1, 0),
+    ]
+    gaps = ratios.gaps_of([pe, forward], rows)
+    assert [(g.start, g.end, g.reason, g.figures) for g in gaps["pe"]] == [
+        ("2023-01-27", "2023-01-27", "no_figure", None),
+        ("2023-02-03", "2023-02-10", "not_positive", "trailing EPS"),
+        ("2023-05-05", "2023-05-05", "not_positive", "trailing EPS"),
+    ]
+    # A bar with a value between two without breaks the run.
+    assert [(g.start, g.end, g.reason) for g in gaps["forward_pe"]] == [
+        ("2023-01-27", "2023-01-27", "no_figure"),
+        ("2023-04-28", "2023-05-05", "no_figure"),
+    ]
+    # A ratio with no figure to hold above zero has no flag: every gap is
+    # one without figures.
+    growth = ratios.RATIOS["expected_eps_growth_long_term"]
+    assert growth.daily_below_zero is None
+    (only,) = ratios.gaps_of([growth], [(date(2023, 1, 27), None)])[
+        "expected_eps_growth_long_term"
+    ]
+    assert only.reason == "no_figure"
 
 
 def test_stats_and_the_restated_basis_are_asked_for():

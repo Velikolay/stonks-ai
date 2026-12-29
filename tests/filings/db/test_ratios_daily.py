@@ -278,6 +278,22 @@ async def test_every_market_ratio_of_the_catalog_runs_in_the_daily_query(db, pri
     assert by_key["market_cap"][1] == pytest.approx(12000.0)
 
 
+async def test_a_flag_says_where_a_figure_held_above_zero_was_not(db, priced):
+    """The loss quarter from September: no P/E, and its flag says the EPS
+    was at or below zero; before the first base the flag is 0, since there
+    was no figure at all. Every market ratio's flag runs in the query."""
+    flags = [
+        (f"{r.key}_flag", r.daily_below_zero)
+        for r in MARKET_RATIOS
+        if r.daily_below_zero is not None
+    ]
+    rows = await db.ratios.daily(priced, "as_known", START, END, "day", flags)
+    by_key = dict(zip((k for k, _ in flags), zip(*(r[1:] for r in rows))))
+    assert by_key["pe_flag"] == (0, 0, 0, 1)
+    # An equity at zero is at or below it too.
+    assert by_key["pb_flag"] == (0, 0, 0, 1)
+
+
 async def test_an_expression_may_name_only_the_close_and_the_bases(db, priced):
     for sql in ("pg_sleep(1)", "p; DROP TABLE x", "p -- comment", "(SELECT 1)"):
         with pytest.raises(ValueError):

@@ -11,7 +11,10 @@ row's source, so a reader can follow any ratio to the documents.
 ``GET /ratios/`` returns a listing's market ratios by day, sampled as
 ``/prices`` samples its bars, each day's close over the base in effect
 that day (``derived.valuation_bases``): as known that day by default, or
-with every period as the statement tables show it now. ``GET
+with every period as the statement tables show it now, and the runs of
+bars with no value, each with its reason: a figure the ratio needs above
+zero at or below it (a trailing loss under a P/E), or no figures to divide
+(before the first base, no consensus seen within 120 days). ``GET
 /ratios/latest`` gives several tickers' market ratios on their last bar
 and their trailing twelve months' period ratios, for a header or a
 watchlist.
@@ -73,6 +76,14 @@ SIGNIFICANT = 6
 Range = Literal["1w", "1m", "3m", "6m", "ytd", "1y", "5y", "all"]
 Interval = Literal["auto", "1d", "1w", "1mo", "3mo", "1y"]
 Basis = Literal["as_known", "restated"]
+#: Why a run of bars has no value (``RatioGap.reason``).
+GapReason = Literal["not_positive", "no_figure"]
+#: The suffix of the column that says whether a bar's figures are at or
+#: below zero, beside each ratio's own.
+_BELOW = "__at_or_below_zero"
+#: Moves the daily response's tag where its shape changed, so a client
+#: holding a response without gaps asks again.
+DAILY_SHAPE = 2
 
 
 def set_filings_db(db: AsyncFilingsDatabase) -> None:
@@ -345,6 +356,23 @@ class RatioBase(BaseModel):
     approximate: bool
 
 
+class RatioGap(BaseModel):
+    """A run of bars on which a ratio has no value, and why."""
+
+    #: The run's first and last bar, as ``rows`` dates them.
+    start: str
+    end: str
+    #: ``not_positive``: a figure the ratio needs above zero is at or below
+    #: it (a trailing loss under a P/E, a deficit under P/B), so the ratio
+    #: means nothing there. ``no_figure``: the day has nothing to divide
+    #: (before the first base, no consensus seen within 120 days, a figure
+    #: the base lacks).
+    reason: GapReason
+    #: For ``not_positive``, the figures the ratio needs above zero, in
+    #: words ("trailing EPS").
+    figures: Optional[str] = None
+
+
 class RatioStats(BaseModel):
     min: Optional[float]
     max: Optional[float]
@@ -380,6 +408,9 @@ class DailyRatios(BaseModel):
     rows: List[List[Union[str, float, None]]]
     bases: List[RatioBase]
     stats: Optional[Dict[str, RatioStats]] = None
+    #: Each ratio's runs of bars with no value, oldest first; a ratio with
+    #: a value on every bar is left out.
+    gaps: Dict[str, List[RatioGap]] = {}
 
 
 class LatestPeriodRatio(BaseModel):
@@ -449,6 +480,44 @@ def _not_modified_response(etag: str) -> Response:
     response = Response(status_code=304)
     _cached(response, etag)
     return response
+
+
+def gaps_of(
+    asked: Sequence[Ratio], rows: Sequence[Sequence[Any]]
+) -> Dict[str, List[RatioGap]]:
+    """Each ratio's runs of bars with no value, from rows of the day, each
+    ratio's value in ``asked`` order, and then the below-zero flag of each
+    ratio that has one, in the same order. A run breaks where its reason
+    changes, so a loss beside the days before the first base is two runs."""
+    flagged = [r.key for r in asked if r.daily_below_zero is not None]
+    width = 1 + len(asked)
+    out: Dict[str, List[RatioGap]] = {}
+    for n, ratio in enumerate(asked):
+        flag = width + flagged.index(ratio.key) if ratio.key in flagged else None
+        runs: List[RatioGap] = []
+        open_run = False
+        for row in rows:
+            if row[1 + n] is not None:
+                open_run = False
+                continue
+            below = flag is not None and bool(row[flag])
+            reason: GapReason = "not_positive" if below else "no_figure"
+            day = row[0].isoformat()
+            if open_run and runs[-1].reason == reason:
+                runs[-1].end = day
+            else:
+                runs.append(
+                    RatioGap(
+                        start=day,
+                        end=day,
+                        reason=reason,
+                        figures=ratio.daily_figures if below else None,
+                    )
+                )
+            open_run = True
+        if runs:
+            out[ratio.key] = runs
+    return out
 
 
 def _keys(text: Optional[str]) -> list[str]:
@@ -565,14 +634,28 @@ async def get_daily_ratios(
         chosen,
         basis,
         stats,
+        DAILY_SHAPE,
     )
     if _not_modified(request, etag):
         return _not_modified_response(etag)
 
     expressions = [(r.key, r.daily or "") for r in asked]
+    # Beside each value, whether its figures were at or below zero, which
+    # says why a bar has none.
+    flags = [
+        (f"{r.key}{_BELOW}", sql)
+        for r in asked
+        if (sql := r.daily_below_zero) is not None
+    ]
     rows = await database.daily(
-        listing.ticker_id, basis, first, last, sampling.UNIT_OF[chosen], expressions
+        listing.ticker_id,
+        basis,
+        first,
+        last,
+        sampling.UNIT_OF[chosen],
+        expressions + flags,
     )
+    width = 1 + len(asked)
     figures = (
         await database.daily_stats(listing.ticker_id, basis, first, last, expressions)
         if stats
@@ -590,7 +673,9 @@ async def get_daily_ratios(
         end=last.isoformat(),
         interval=chosen,
         columns=["date", *(r.key for r in asked)],
-        rows=[[row[0].isoformat(), *(rounded(v) for v in row[1:])] for row in rows],
+        rows=[
+            [row[0].isoformat(), *(rounded(v) for v in row[1:width])] for row in rows
+        ],
         bases=[
             RatioBase(
                 effective_date=b["effective_date"].isoformat(),
@@ -609,6 +694,7 @@ async def get_daily_ratios(
                 for key, values in figures.items()
             }
         ),
+        gaps=gaps_of(asked, rows),
     )
 
 
