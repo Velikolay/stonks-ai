@@ -3,8 +3,9 @@ fiscal periods (docs/estimates.md, section 9).
 
 - ``consensus_estimates``: each snapshot of ``raw.estimate_snapshots``
   placed on a fiscal quarter or year by the company's calendar, its
-  per-share figures on today's share count by the provider's own split
-  list, with the day the period's results came out; and each figure an
+  per-share figures on today's share count by the splits the filings show,
+  on the provider's ex-dates (:func:`split_lists`), with the day the
+  period's results came out; and each figure an
   agent read from a public page (``config.manual_estimates``, origin
   ``manual``) where no stored row of the same period covers its day.
 - ``estimate_surprises``: each quarter's final consensus against the
@@ -22,7 +23,9 @@ The rules are in :mod:`filings.market.estimates.placement`,
 :mod:`filings.market.estimates.surprises` and
 :mod:`filings.market.estimates.forward`. A snapshot no period takes is
 left out, and diagnostic ``22`` lists it. The group follows the KPIs,
-whose EPS the surprises read, so ``STAGES=kpi`` runs it too.
+whose EPS the surprises read, so ``STAGES=kpi`` runs it too, and the
+splits, whose ``stock_splits`` say which of the provider's splits are a
+share count, so ``STAGES=splits`` does.
 ``make estimates-ingest`` runs the group for the companies whose
 estimates it changed, and every refresh of a company runs it after the
 prices, so a filing that moves a quarter's end moves its estimates too.
@@ -62,8 +65,12 @@ from filings.models.estimates import (
     TREND,
     YEAR,
 )
-from filings.models.prices import SPLIT
 from filings.splits.counts import Switch, per_share_factor
+from filings.splits.listing import (
+    first_period_end,
+    last_filing_date,
+    valuation_splits,
+)
 
 from .forward import Snapshot, bases
 from .placement import (
@@ -94,7 +101,8 @@ ORIGIN_RANK = {PROVIDER: 0, TREND: 1, HISTORY: 2, ARCHIVE: 3, MANUAL: 4}
 #: The places a figure on today's count keeps (``numeric`` columns).
 _PLACES = Decimal("1e-10")
 
-#: A split as the provider lists it: ex-date, new and old shares.
+#: A split per-share figures are put on today's count by: the provider's
+#: ex-date, new and old shares (:func:`split_lists`).
 SplitRow = tuple[date, int, int]
 
 
@@ -136,15 +144,48 @@ def provider_reported(
     return found
 
 
-def split_lists(actions: pl.DataFrame) -> dict[int, list[SplitRow]]:
-    """Per listing, the splits its provider lists, by ex-date."""
+def provider_lists(actions: pl.DataFrame) -> dict[int, list[SplitRow]]:
+    """Per listing, the splits its provider lists, by ex-date: what the
+    provider's own figures stand on (its quarterly record,
+    :func:`run_estimate_surprises`)."""
     found: dict[int, list[SplitRow]] = defaultdict(list)
-    rows = actions.filter(pl.col("kind") == SPLIT).sort("ex_date")
-    for r in rows.iter_rows(named=True):
+    for r in (
+        actions.filter(pl.col("kind") == "split").sort("ex_date").iter_rows(named=True)
+    ):
         if not r["new_shares"] or not r["old_shares"]:
             continue
         ratio = Fraction(r["new_shares"]) / Fraction(r["old_shares"])
-        found[r["ticker_id"]].append((r["ex_date"], ratio.numerator, ratio.denominator))
+        if ratio != 1:
+            found[r["ticker_id"]].append(
+                (r["ex_date"], ratio.numerator, ratio.denominator)
+            )
+    return found
+
+
+def split_lists(
+    actions: pl.DataFrame, stock_splits: pl.DataFrame, filings: pl.DataFrame
+) -> dict[int, list[SplitRow]]:
+    """Per listing, the splits its per-share figures are put on today's
+    share count by, by ex-date: those the ratios put its closes on today's
+    count by (:func:`~filings.splits.listing.valuation_splits`), the splits
+    the filings show on the provider's ex-dates, and the provider's own
+    only where no filing could show one (before the company's first fiscal
+    period, after its last periodic report). A split the provider lists
+    that the filings never show is no share count and moves no figure: S&P
+    Global's 2026 spin-off of Mobility, a 1057:1000 split to the provider,
+    had put every earlier consensus, actual and EPS of its 5.4% low."""
+    found: dict[int, list[SplitRow]] = defaultdict(list)
+    if actions.is_empty():
+        return found
+    first, last = first_period_end(filings), last_filing_date(filings)
+    for ticker_id in sorted(actions["ticker_id"].unique().to_list()):
+        own = actions.filter(pl.col("ticker_id") == ticker_id)
+        for split in valuation_splits(own, stock_splits, first, last):
+            ratio = Fraction(split.new_shares) / Fraction(split.old_shares)
+            if ratio != 1:
+                found[ticker_id].append(
+                    (split.ex_date, ratio.numerator, ratio.denominator)
+                )
     return found
 
 
@@ -368,7 +409,9 @@ def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
     if calendar is None:
         return CONSENSUS_ESTIMATES.empty()
     rows = _placed(snapshots, calendar) if not snapshots.is_empty() else []
-    splits = split_lists(data.table("price_actions"))
+    splits = split_lists(
+        data.table("price_actions"), data.table("stock_splits"), data.table("filings")
+    )
     factors = _factors(rows, splits)
     exdates = {
         t: [Switch(ex, new, old) for ex, new, old in found]
@@ -490,9 +533,19 @@ def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
     calendar = calendar_of(data.table("filings"))
     if calendar is None:
         return ESTIMATE_SURPRISES.empty()
-    splits = split_lists(data.table("price_actions"))
+    splits = split_lists(
+        data.table("price_actions"), data.table("stock_splits"), data.table("filings")
+    )
     exdates = {
         t: [Switch(ex, new, old) for ex, new, old in rows] for t, rows in splits.items()
+    }
+    # The provider's record stands on its own split list, which can hold what
+    # no filing shows (ASML's consolidations of 2007 and 2012, which it
+    # applies) or miss what it has not applied yet: read on that list, then
+    # put on today's count by ours.
+    listed = provider_lists(data.table("price_actions"))
+    listed_exdates = {
+        t: [Switch(ex, new, old) for ex, new, old in rows] for t, rows in listed.items()
     }
     chosen: dict[tuple, dict[str, Any]] = {}
     for r in _latest(
@@ -529,11 +582,16 @@ def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
     )
 
     def own_eps(
-        quarter: Key, currency: Optional[str], printed_on: date, ticker_id: int
+        quarter: Key,
+        currency: Optional[str],
+        printed_on: date,
+        ticker_id: int,
+        on: Optional[dict[int, list[Switch]]] = None,
     ) -> Company:
         """The company's EPS for a quarter on today's count, in the
-        provider's currency."""
-        factor = per_share_factor(printed_on, exdates.get(ticker_id, []))
+        provider's currency: today's by our splits, or by the provider's
+        list ``on``."""
+        factor = per_share_factor(printed_on, (on or exdates).get(ticker_id, []))
         own = company.get(quarter, {})
 
         def on_today(kpi: str) -> Optional[Decimal]:
@@ -559,18 +617,22 @@ def run_estimate_surprises(data: CompanyData) -> pl.DataFrame:
                         r["currency"],
                         r["reported_on"],
                         r["ticker_id"],
+                        listed_exdates,
                     ),
                 )
             )
     record_counts = {
-        key: record_switches(rows, splits.get(key[0], []))
+        key: record_switches(rows, listed.get(key[0], []))
         for key, rows in record_rows.items()
     }
     out = []
     for (ticker_id, source, metric, fiscal_year, fiscal_quarter), r in chosen.items():
         if r.get("record_origin") == HISTORY:
-            factor = per_share_factor(
-                r["reported_on"], record_counts.get((ticker_id, source), [])
+            day = r["reported_on"]
+            factor = (
+                per_share_factor(day, record_counts.get((ticker_id, source), []))
+                * per_share_factor(day, exdates.get(ticker_id, []))
+                / per_share_factor(day, listed_exdates.get(ticker_id, []))
             )
         else:
             factor = per_share_factor(r["as_of"], exdates.get(ticker_id, []))
@@ -663,7 +725,9 @@ def run_forward_bases(data: CompanyData) -> pl.DataFrame:
         data.table("estimate_actuals"), calendar, data.table("estimate_reports")
     )
     filed = own_filing_days(data.table("filings"))
-    splits = split_lists(data.table("price_actions"))
+    splits = split_lists(
+        data.table("price_actions"), data.table("stock_splits"), data.table("filings")
+    )
     currencies = {
         r["ticker_id"]: (r["currency"] or "USD").upper()
         for r in data.table("price_series").iter_rows(named=True)
@@ -707,6 +771,7 @@ ESTIMATES = Pipeline(
                 "price_series",
                 "filings",
                 "tickers",
+                "stock_splits",
             ),
             run_consensus_estimates,
         ),
@@ -720,6 +785,7 @@ ESTIMATES = Pipeline(
                 "filings",
                 "quarterly_kpis",
                 "statement_lines",
+                "stock_splits",
             ),
             run_estimate_surprises,
         ),
@@ -733,11 +799,12 @@ ESTIMATES = Pipeline(
                 "price_actions",
                 "price_series",
                 "filings",
+                "stock_splits",
             ),
             run_forward_bases,
         ),
     ),
     config=(MANUAL_ESTIMATES,),
     publishes=("consensus_estimates", "estimate_surprises", "forward_bases"),
-    follows=("kpi",),
+    follows=("kpi", "splits"),
 )

@@ -1,9 +1,9 @@
-company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,note
-11,cost_of_revenue,,none,,,,,,,,"Visa prints operating expenses, no cost of revenue"
-11,gross_profit,,none,,,,,,,,Visa prints no cost of revenue
-11,inventory,,none,,,,,,,,Visa holds no inventory
-11,research_development,,none,,,,,,,,Visa prints no research and development line
-11,interest_expense,1,statement,Income Statement,us-gaap:InterestExpense,-1,,,,,"Visa prints interest expense negative, as it adds into non-operating income. Its fiscal 2012 10-K prints net interest income of 29 million under Interest income (expense): total other income of 68 million is 29 + 36 + 3, as the fiscal 2013 10-K reprints it, after nine months of 28 million of expense, so that year (-29) and its fourth quarter (-57) read below zero, as the first quarter of fiscal 2011 does"
-11,interest_expense,2,statement,Income Statement,us-gaap:InterestExpenseNonoperating,-1,,,,,
-11,interest_expense,3,statement,Income Statement,us-gaap:InterestIncomeExpenseNet,-1,,,,,"Captioned interest expense, tagged as the net line, fiscal 2016-2024"
-11,shares_outstanding,1,input,,diluted_shares,,True,,,,"Visa's Class B and C shares convert into Class A at rates that change with its litigation escrow, so its classes do not add up: its count is the weighted diluted Class A count, which counts them as converted (approximate)"
+company_id,input,alternative,source,statement,concept,weight,required,from_year,to_year,agrees_with,approximate,note
+11,cost_of_revenue,,none,,,,,,,,,"Visa prints operating expenses, no cost of revenue"
+11,gross_profit,,none,,,,,,,,,Visa prints no cost of revenue
+11,inventory,,none,,,,,,,,,Visa holds no inventory
+11,research_development,,none,,,,,,,,,Visa prints no research and development line
+11,interest_expense,1,statement,Income Statement,us-gaap:InterestExpense,-1,,,,,,"Visa prints interest expense negative, as it adds into non-operating income. Its fiscal 2012 10-K prints net interest income of 29 million under Interest income (expense): total other income of 68 million is 29 + 36 + 3, as the fiscal 2013 10-K reprints it, after nine months of 28 million of expense, so that year (-29) and its fourth quarter (-57) read below zero, as the first quarter of fiscal 2011 does"
+11,interest_expense,2,statement,Income Statement,us-gaap:InterestExpenseNonoperating,-1,,,,,,
+11,interest_expense,3,statement,Income Statement,us-gaap:InterestIncomeExpenseNet,-1,,,,,,"Captioned interest expense, tagged as the net line, fiscal 2016-2024"
+11,shares_outstanding,1,input,,diluted_shares,,True,,,,,"Visa's Class B and C shares convert into Class A at rates that change with its litigation escrow, so its classes do not add up: its count is the weighted diluted Class A count, which counts them as converted (approximate)"

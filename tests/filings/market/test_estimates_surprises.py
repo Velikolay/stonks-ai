@@ -19,6 +19,7 @@ from filings.core.schemas import (
     FILINGS,
     PRICE_ACTIONS,
     QUARTERLY_KPIS,
+    STOCK_SPLITS,
 )
 from filings.market.estimates.stages import run_estimate_surprises
 from filings.market.estimates.surprises import (
@@ -38,6 +39,7 @@ from filings.market.estimates.surprises import (
 from filings.refresh.published import STATEMENT_LINES
 from filings.splits.counts import Switch, per_share_factor
 
+from .filed_splits import filed_splits
 from .test_estimates_placement import TESLA, _actions, _calendar
 
 TODAY = date(2026, 12, 26)
@@ -150,14 +152,19 @@ def _lines(*rows: tuple) -> pl.DataFrame:
 
 
 def _run(
-    actuals=None, reports=None, kpis=None, actions=None, lines=None
+    actuals=None, reports=None, kpis=None, actions=None, lines=None, stock_splits=None
 ) -> pl.DataFrame:
     data = CompanyData(5)
     data.put(FILINGS, TESLA)
     data.put(ESTIMATE_ACTUALS, actuals if actuals is not None else _live())
     data.put(ESTIMATE_REPORTS, reports if reports is not None else _reports())
     data.put(QUARTERLY_KPIS, kpis if kpis is not None else _kpis())
-    data.put(PRICE_ACTIONS, actions if actions is not None else _actions(SPLIT))
+    listed = actions if actions is not None else _actions(SPLIT)
+    data.put(PRICE_ACTIONS, listed)
+    data.put(
+        STOCK_SPLITS,
+        stock_splits if stock_splits is not None else filed_splits(listed, 5),
+    )
     data.put("statement_lines", lines if lines is not None else _lines())
     return run_estimate_surprises(data)
 
@@ -410,6 +417,36 @@ def test_a_record_left_on_the_old_count_is_put_on_todays():
         Decimal("1.05"),
         ADJUSTED,
     )
+
+
+def test_a_record_on_a_split_the_filings_never_show_is_put_back_as_printed():
+    """A record that applied a split only the provider lists (ASML's 2012
+    capital repayment, 77:100 to the provider) stands on a count no filing
+    is on: it is judged on the provider's list, then put back onto the
+    count the company printed, so its actual and the company's EPS move
+    together and the surprise is the provider's."""
+    out = _run(
+        reports=_reports(
+            (11, date(2022, 1, 26), "3.30", "3.06"),
+            (14, date(2022, 10, 19), "1.05", "0.99"),
+        ),
+        kpis=_kpis(
+            ("eps_diluted", 2021, 4, "2.05", "usd_per_share"),
+            ("non_gaap_eps_diluted", 2021, 4, "2.54", "usd_per_share"),
+            ("eps_diluted", 2022, 3, "0.95", "usd_per_share"),
+            ("non_gaap_eps_diluted", 2022, 3, "1.05", "usd_per_share"),
+        ),
+        actions=_actions((5, date(2022, 8, 25), "77", "100")),
+        stock_splits=filed_splits(_actions(), 5),
+    )
+    rows = {
+        (r["fiscal_year"], r["fiscal_quarter"]): r for r in out.iter_rows(named=True)
+    }
+    q4 = rows[(2021, 4)]
+    assert q4["split_factor"] == 0.77
+    assert (q4["actual"], q4["basis"]) == (Decimal("2.541"), ADJUSTED)
+    q3 = rows[(2022, 3)]
+    assert (q3["split_factor"], q3["actual"]) == (1.0, Decimal("1.05"))
 
 
 def test_a_kpi_in_another_currency_is_not_compared():

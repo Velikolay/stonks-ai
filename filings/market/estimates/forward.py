@@ -25,11 +25,12 @@ them to the placed snapshots.
   ``fy1`` is the provider's own figure beside it (``year_ago``, the
   analysts' basis), from the latest snapshot that gives one: Yahoo's trend
   points give a mean alone.
-- **Share count.** The estimates are on today's share count by the price
-  provider's split list. ``split_factor`` is what a close on the row's
-  days is multiplied by to stand on it, by the same list, so a forward
-  P/E reads the close and the estimate on one count; a split's ex-date
-  starts a row.
+- **Share count.** The estimates are on today's share count by the
+  splits the filings show, on the price provider's ex-dates (the ratios'
+  list, :func:`~filings.splits.listing.valuation_splits`). ``split_factor``
+  is what a close on the row's days is multiplied by to stand on it, by
+  the same list, so a forward P/E reads the close and the estimate on one
+  count; a split's ex-date starts a row.
 - **Currency.** Each metric keeps its own (TSMC's EPS per ADR in dollars,
   its revenue in New Taiwan dollars). An estimate that names none is in
   the listing's (Yahoo's pages before about 2010), and so ``approximate``.

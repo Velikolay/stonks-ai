@@ -9,11 +9,10 @@ that day:
 
 - per share the statements count, ``units`` to a traded unit, and on
   today's share count by the same splits the close is put on
-  (:func:`~filings.ratios.market.valuation_splits`): the base's figures
-  stand on the price provider's count, so each is multiplied by the
-  close's factor over the base's ``split_factor``, which is 1 but where
-  the two lists differ (S&P Global's spin-off, which the provider lists as
-  a split);
+  (:func:`~filings.splits.listing.valuation_splits`): the base's figures
+  stand on the estimates' count, which the same splits give, so each is
+  multiplied by the close's factor over the base's ``split_factor``, 1
+  but on a listing the ratios do not read;
 - in the period's reporting currency, converted from the estimate's own
   (the listing's where it names none) at the rates of the close's day; a
   period the rates do not reach has no forward input;
@@ -33,10 +32,11 @@ from typing import Any, Mapping, Optional, Sequence
 import polars as pl
 
 from filings.market.estimates.forward import ahead_share, twelve_months
+from filings.splits.listing import PriceSplit
 
 from .formulas import QUARTERLY, YEARLY, Period
 from .inputs import Figure
-from .market import PriceSplit, Rates, SplitFactors, conversion
+from .market import Rates, SplitFactors, conversion
 
 ESTIMATES_SOURCE = "estimates"
 _YEAR = 0

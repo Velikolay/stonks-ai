@@ -197,6 +197,7 @@ class Config:
         from_year: Optional[int] = None,
         to_year: Optional[int] = None,
         agrees_with: Optional[str] = None,
+        approximate: bool = False,
         note: Optional[str] = None,
     ) -> "Config":
         self.rows.append(
@@ -213,6 +214,7 @@ class Config:
                 "from_year": from_year,
                 "to_year": to_year,
                 "agrees_with": agrees_with,
+                "approximate": approximate,
                 "note": note,
             }
         )
@@ -1265,6 +1267,51 @@ def test_a_restated_value_is_on_the_share_count_of_the_filing_that_restated_it()
     assert (figure.value, figure.original_value) == (Decimal(1), Decimal(1))
 
 
+def test_an_alternative_marked_approximate_marks_its_figures():
+    """An alternative its row marks approximate stands in for a figure the
+    company does not state (Walmart's intangible assets, of which it tags
+    the indefinite-lived alone), and its figures say so; another
+    alternative's do not."""
+    config = (
+        Config()
+        .add(
+            "intangibles",
+            1,
+            "statement",
+            "us-gaap:IntangibleAssetsNetExcludingGoodwill",
+            statement=BS,
+        )
+        .add(
+            "intangibles",
+            2,
+            "statement",
+            "us-gaap:IndefiniteLivedIntangibleAssetsExcludingGoodwill",
+            statement=BS,
+            required=True,
+            approximate=True,
+        )
+    )
+    lines = _lines(
+        _year(
+            "us-gaap:IntangibleAssetsNetExcludingGoodwill", 2021, "500", statement=BS
+        ),
+        _year(
+            "us-gaap:IndefiniteLivedIntangibleAssetsExcludingGoodwill",
+            2022,
+            "430",
+            statement=BS,
+        ),
+    )
+    found = _resolve(config, lines)["intangibles"]
+    stated, standing_in = found[(YEARLY, 2021, YEAR)], found[(YEARLY, 2022, YEAR)]
+    assert (stated.value, stated.approximate) == (Decimal(500), False)
+    assert (standing_in.value, standing_in.alternative, standing_in.approximate) == (
+        Decimal(430),
+        2,
+        True,
+    )
+
+
 def test_a_cover_count_by_class_adds_up_and_a_weighted_count_is_approximate():
     """Alphabet's cover tags shares outstanding by class, which a members
     row adds up; where no count at a date is tagged, the weighted basic
@@ -1806,3 +1853,51 @@ def test_a_weighted_count_s_fourth_quarter_is_backed_out_of_its_year():
     # The trailing twelve months average the quarters, the fourth backed out.
     ttm = found[(inputs.TTM, 2020, 4)]
     assert ttm.value == (454 + 1111 + 1700 + q4.value) / 4
+
+
+def _listing_lines(next_first: str) -> pl.DataFrame:
+    return _lines(
+        _year(DILUTED, 2019, "400", unit="shares"),
+        _year(DILUTED, 2020, "871", unit="shares"),
+        _line(DILUTED, 2020, 1, "400", unit="shares"),
+        _line(DILUTED, 2020, 2, "400", unit="shares"),
+        _line(DILUTED, 2020, 3, "905", unit="shares"),
+        _line(DILUTED, 2020, 4, "871", unit="shares"),
+        _line(DILUTED, 2021, 1, next_first, unit="shares"),
+    )
+
+
+def test_a_listing_s_fourth_quarter_count_follows_the_next_year():
+    """A listing at the third quarter's end moves the count from the fourth
+    quarter on: backed out of the year, Q4 is twice Q3's, which is no
+    quarter's beside the third, and is one beside the next year's first
+    (Palantir's 2020: 905 million in Q3, 1,768 backed out, 1,821 in Q1
+    2021). A next first quarter that does not confirm it leaves no count."""
+    found = _resolve(_share_config(), _listing_lines("1821"), years=range(2019, 2022))
+    q4 = found["diluted_shares"][(QUARTERLY, 2020, 4)]
+    expected = (Decimal(871) * 366 - 400 * 91 - 400 * 91 - 905 * 92) / 92
+    assert q4.value == q4.original_value == expected.quantize(Decimal(1)) == 1769
+    found = _resolve(_share_config(), _listing_lines("1000"), years=range(2019, 2022))
+    assert (QUARTERLY, 2020, 4) not in found["diluted_shares"]
+
+
+def test_a_fourth_quarter_count_with_a_quarter_never_first_printed():
+    """Where Q1-Q3 are there but one has no first print (a reprint), the
+    fourth quarter's figure as first printed is the year's count, no
+    quarter's, so it has none, and nothing names where it came from; the
+    value shown is still backed out (Palantir's 979 million of 2020, its
+    year as first printed)."""
+    lines = _lines(
+        _year(DILUTED, 2019, "1000", unit="shares"),
+        _year(DILUTED, 2020, "1248", unit="shares"),
+        _line(DILUTED, 2020, 1, "454", unit="shares"),
+        _line(DILUTED, 2020, 2, "1111", unit="shares", original=None),
+        _line(DILUTED, 2020, 3, "1700", unit="shares"),
+        _line(DILUTED, 2020, 4, "1248", unit="shares"),
+    )
+    found = _resolve(_share_config(), lines, years=range(2019, 2021))["diluted_shares"]
+    q4 = found[(QUARTERLY, 2020, 4)]
+    expected = (Decimal(1248) * 366 - 454 * 91 - 1111 * 91 - 1700 * 92) / 92
+    assert q4.value == expected.quantize(Decimal(1))
+    assert q4.original_value is None
+    assert (q4.original_source, q4.original_alternative) == (None, None)

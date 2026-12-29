@@ -84,6 +84,7 @@ from filings.core.releases import (
 )
 
 from .catalog import INPUTS, Input
+from .formulas import Applies
 
 QUARTERLY = "quarterly"
 TTM = "ttm"
@@ -160,6 +161,10 @@ class Source:
     note: Optional[str]
     #: An input the alternative's figure must agree with (:data:`AGREEMENT`).
     agrees_with: Optional[str] = None
+    #: The alternative stands in for a figure the company does not state, so
+    #: its figures are ``approximate`` (Walmart's intangible assets, of which
+    #: it tags the indefinite-lived alone).
+    approximate: bool = False
 
     def reads(self, fiscal_year: int) -> bool:
         return (self.from_year is None or fiscal_year >= self.from_year) and (
@@ -239,6 +244,7 @@ def sources_of(config: pl.DataFrame, company_id: int) -> dict[str, list[Source]]
             to_year=r["to_year"],
             note=r["note"],
             agrees_with=r.get("agrees_with"),
+            approximate=bool(r.get("approximate")),
         )
         for r in config.filter(pl.col("company_id").is_in([0, company_id]))
         .sort("id")
@@ -263,6 +269,30 @@ def sources_of(config: pl.DataFrame, company_id: int) -> dict[str, list[Source]]
         for key, found in by_input.items()
         if not any(s.source == NONE and not s.masks_years for s in found)
     }
+
+
+def not_applying(config: pl.DataFrame, company_id: int) -> "Applies":
+    """Whether an input applies to the company in a fiscal year: not where
+    one of its own ``none`` rows says so, unbounded or bounded to years
+    holding it. What makes a combination's part zero there (the cash
+    conversion cycle's days inventory, for a company that holds none:
+    :class:`~filings.ratios.formulas.Combination`)."""
+    rows = [
+        (r["input"], r["from_year"], r["to_year"])
+        for r in config.filter(
+            (pl.col("company_id") == company_id) & (pl.col("source") == NONE)
+        ).iter_rows(named=True)
+    ]
+
+    def applies(key: str, fiscal_year: int) -> bool:
+        return not any(
+            k == key
+            and (start is None or fiscal_year >= start)
+            and (end is None or fiscal_year <= end)
+            for k, start, end in rows
+        )
+
+    return applies
 
 
 def in_order(sources: Mapping[str, Sequence[Source]]) -> list[str]:
@@ -1449,63 +1479,115 @@ def fourth_quarter_counts(figures: Mapping[Period, Figure]) -> dict[Period, Figu
     its year of listing: 1,248 million for the year, 1,728 million for the
     fourth quarter. Each basis is backed out on its own, where the fourth
     quarter equals the year and Q1-Q3 are known; with no year end before it,
-    the quarters count as equal. A result more than a quarter off the third
+    the quarters count as equal. Where Q1-Q3 are there but a basis lacks
+    one of them (a first filing's earlier quarters, reprints with no first
+    print), the fourth quarter's figure there is the year's count, no
+    quarter's, and it has none on that basis: Palantir's 979 million of 2020
+    as first printed, SoFi's 527 million of 2021. A year with a quarter
+    missing on both (the year before the first 10-K, from its comparatives)
+    keeps the year's count as its fourth quarter's. A result more than a quarter off the third
     quarter's count is no quarter's (a quarter on another basis than the
-    year), and the fourth quarter then has none on that basis; a listing
-    moves the year's count, not one quarter's from the next."""
+    year), and the fourth quarter then has none on that basis, unless it
+    is within a quarter of the next year's first quarter, on the same side
+    of the third: a listing at the third quarter's end moves the count
+    from the fourth on (Palantir's, on September 30, 2020: 905 million in
+    the third quarter, 1,768 backed out of the year for the fourth, as its
+    release printed 1,764, and 1,821 in the first of 2021)."""
     out = dict(figures)
     for (granularity, year, quarter), q4 in figures.items():
         if granularity != QUARTERLY or quarter != 4:
             continue
         annual = figures.get((YEARLY, year, YEAR))
-        quarters = [figures.get((QUARTERLY, year, q)) for q in (1, 2, 3)]
-        if annual is None or any(f is None for f in quarters):
+        if annual is None:
             continue
-        before = figures.get((YEARLY, year - 1, YEAR))
-        ends = [
-            before.period_end if before else None,
-            *(f.period_end for f in quarters if f is not None),
-            q4.period_end,
-        ]
-        known = [e for e in ends if e is not None]
-        if len(known) == len(ends):
-            days = [Decimal((b - a).days) for a, b in zip(known, known[1:])]
-        else:
-            days = [Decimal(1)] * 4
+        quarters = [figures.get((QUARTERLY, year, q)) for q in (1, 2, 3)]
+        if any(f is None for f in quarters):
+            continue
+        following = figures.get((QUARTERLY, year + 1, 1))
+        days = _quarter_days(figures.get((YEARLY, year - 1, YEAR)), quarters, q4)
         moved: dict[str, Optional[Decimal]] = {}
+        backed_out = False
         for basis in ("value", "original_value"):
             own = getattr(q4, basis)
             whole = getattr(annual, basis)
-            parts = [getattr(f, basis) for f in quarters]
+            parts = [getattr(f, basis) for f in quarters if f is not None]
             moved[basis] = own
-            if own is None or whole is None or own != whole or None in parts:
+            if own is None or whole is None or own != whole:
                 continue
-            total = sum(days, Decimal(0))
+            if None in parts:
+                moved[basis] = None
+                continue
             backed = (
-                Decimal(str(whole)) * total
+                Decimal(str(whole)) * sum(days, Decimal(0))
                 - sum((Decimal(str(v)) * d for v, d in zip(parts, days)), Decimal(0))
             ) / days[3]
-            third = Decimal(str(parts[2]))
-            ok = third > 0 and abs(backed - third) <= third / 4
-            moved[basis] = backed.quantize(Decimal(1)) if ok else None
+            after = getattr(following, basis) if following is not None else None
+            if _a_quarters_count(backed, Decimal(str(parts[2])), after):
+                moved[basis] = backed.quantize(Decimal(1))
+                backed_out = True
+            else:
+                moved[basis] = None
         if moved["value"] == q4.value and moved["original_value"] == q4.original_value:
             continue
         if moved["value"] is None and moved["original_value"] is None:
             del out[(granularity, year, quarter)]
             continue
-        out[(granularity, year, quarter)] = replace(
-            q4,
-            value=moved["value"],
-            original_value=moved["original_value"],
-            source_quote=(
-                f"{q4.source_quote}; the year's count, backed out to the fourth "
-                f"quarter's over {days[3]} of {sum(days, Decimal(0))} days"
-                if days[3] != 1
-                else f"{q4.source_quote}; the year's count, backed out to the "
-                "fourth quarter's"
-            ),
+        figure = replace(
+            q4, value=moved["value"], original_value=moved["original_value"]
         )
+        if moved["original_value"] is None:
+            figure = replace(figure, original_source=None, original_alternative=None)
+        if backed_out:
+            total = sum(days, Decimal(0))
+            figure = replace(
+                figure,
+                source_quote=(
+                    f"{q4.source_quote}; the year's count, backed out to the fourth "
+                    f"quarter's over {days[3]} of {total} days"
+                    if days[3] != 1
+                    else f"{q4.source_quote}; the year's count, backed out to the "
+                    "fourth quarter's"
+                ),
+            )
+        out[(granularity, year, quarter)] = figure
     return out
+
+
+def _quarter_days(
+    before: Optional[Figure], quarters: Sequence[Optional[Figure]], q4: Figure
+) -> list[Decimal]:
+    """The days of each quarter of the year, from the year end before it to
+    the fourth quarter's end; all 1 where an end is not dated."""
+    ends = [
+        before.period_end if before else None,
+        *(f.period_end if f is not None else None for f in quarters),
+        q4.period_end,
+    ]
+    known = [e for e in ends if e is not None]
+    if len(known) != len(ends):
+        return [Decimal(1)] * 4
+    return [Decimal((b - a).days) for a, b in zip(known, known[1:])]
+
+
+def _a_quarters_count(
+    backed: Decimal, third: Decimal, following: Optional[Decimal]
+) -> bool:
+    """Whether a fourth quarter's count backed out of its year is a
+    quarter's (:func:`fourth_quarter_counts`): within a quarter of the third
+    quarter's count, or of the next year's first quarter's on the same side
+    of the third (a listing at the third quarter's end)."""
+    if third <= 0:
+        return False
+    if abs(backed - third) <= third / 4:
+        return True
+    if following is None:
+        return False
+    after = Decimal(str(following))
+    return (
+        after > 0
+        and abs(backed - after) <= after / 4
+        and (backed - third) * (after - third) > 0
+    )
 
 
 def on_todays_count(
@@ -1566,18 +1648,21 @@ def on_todays_count(
 def _approximate(
     spec: Input, rows: Sequence[Source], figures: Mapping[Period, Figure]
 ) -> dict[Period, Figure]:
-    """A balance read from an average stands in for it: shares outstanding
-    from the weighted average count, where a filing tags no count at a
-    date. Such a figure is ``approximate``, on either basis."""
-    if spec.kind != "balance":
-        return dict(figures)
-    standing_in = {
-        row.alternative
-        for row in rows
-        if row.source == INPUT
-        and row.concept in INPUTS
-        and INPUTS[row.concept].kind == "average"
-    }
+    """A figure of an alternative that stands in for one the company does
+    not state is ``approximate``, on either basis: an alternative a row
+    marks so (``approximate`` in ``ratio-input-sources.csv``: Walmart's
+    intangible assets, of which it tags the indefinite-lived alone), and a
+    balance read from an average (shares outstanding from the weighted
+    average count, where a filing tags no count at a date)."""
+    standing_in = {row.alternative for row in rows if row.approximate}
+    if spec.kind == "balance":
+        standing_in |= {
+            row.alternative
+            for row in rows
+            if row.source == INPUT
+            and row.concept in INPUTS
+            and INPUTS[row.concept].kind == "average"
+        }
     if not standing_in:
         return dict(figures)
     return {

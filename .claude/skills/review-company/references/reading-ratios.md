@@ -85,8 +85,12 @@ receivables, Moody's payables). Where no note tags it either, search the
 company's `xbrl` documents for the concept family (`row_label ilike
 '%Intangible%'`) before writing the `none` row: a tag that holds something
 else is no source (Netflix's `FiniteLivedIntangibleAssetsNet` is its
-content), and one part alone is no total (Walmart's indefinite-lived
-intangibles).
+content), and one part alone is no total, unless the owner takes it as a
+stand-in, an alternative marked `approximate` (Walmart's indefinite-lived
+intangibles, decision 14 of docs/ratios.md). A balance the company holds
+none of, whose filings never name it, is 0 by a weight-0 condition row,
+not `none` (Netflix's goodwill), so the ratios over it still have a
+value.
 
 **Periods inside an input series that the input lacks.** A quarter or year
 the company's other inputs have. Look at the same period upstream first:
@@ -175,7 +179,10 @@ plan section 6, gap 5). The checks catch a block missing or counted twice.
   mapping; a count at another scale is refused by the rule already.
 - **Diluted EPS off net income over diluted shares.** A definition:
   preferred dividends, income allocated to participating securities before a
-  listing, convertible interest added back, a loss quarter's count. A
+  listing, convertible interest added back, a loss quarter's count, a
+  payment to one class of shares (Alphabet's Class C adjustment payment in
+  the second quarter of 2015, which the printed Class A and B EPS leaves
+  out). A
   statement EPS that is wrong (a year less nine months across a listing) is
   a `financial-rewrites.csv` delete in `fix-statements`, as Palantir's and
   Tesla's fourth quarters were.
@@ -217,9 +224,11 @@ plan section 6, gap 5). The checks catch a block missing or counted twice.
   read, or growth across a change of basis.
 - **Ratios a company has in no period.** An input missing or `none`. By
   nature: gross margin without a cost of revenue (Visa, Mastercard, SoFi),
-  inventory ratios for the companies that hold none (decision 11 keeps the
-  cash conversion cycle empty there), liquidity for an unclassified balance
-  sheet.
+  inventory ratios for the companies that hold none (decision 11 counts
+  their days inventory as 0 in the cash conversion cycle, so only days
+  inventory and inventory turnover stay empty; the cycle itself is empty
+  where a company prints no cost of revenue, as Visa and Mastercard),
+  liquidity for an unclassified balance sheet.
 
 **Coverage of each input, by company** is no defect list. Read it for an
 input that starts years after the company's others, an alternative the

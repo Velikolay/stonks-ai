@@ -22,6 +22,7 @@ from filings.core.schemas import (
     MANUAL_ESTIMATES,
     PRICE_ACTIONS,
     PRICE_SERIES,
+    STOCK_SPLITS,
     TICKERS,
 )
 from filings.market.estimates.placement import (
@@ -31,8 +32,14 @@ from filings.market.estimates.placement import (
     reported_on,
     switch_day,
 )
-from filings.market.estimates.stages import ESTIMATES, run_consensus_estimates
+from filings.market.estimates.stages import (
+    ESTIMATES,
+    run_consensus_estimates,
+    split_lists,
+)
 from filings.splits.counts import Switch, per_share_factor
+
+from .filed_splits import filed_splits
 
 
 def _filings(company_id: int, rows: list[tuple]) -> pl.DataFrame:
@@ -349,6 +356,7 @@ def _run(
     reports=None,
     manual=None,
     first_bar=None,
+    stock_splits=None,
 ) -> pl.DataFrame:
     data = CompanyData(company_id, shuffle_seed=seed)
     if first_bar is not None:
@@ -374,7 +382,12 @@ def _run(
     data.put(
         ESTIMATE_REPORTS, reports if reports is not None else ESTIMATE_REPORTS.empty()
     )
-    data.put(PRICE_ACTIONS, actions if actions is not None else _actions())
+    listed = actions if actions is not None else _actions()
+    data.put(PRICE_ACTIONS, listed)
+    data.put(
+        STOCK_SPLITS,
+        stock_splits if stock_splits is not None else filed_splits(listed, company_id),
+    )
     return run_consensus_estimates(data)
 
 
@@ -712,7 +725,9 @@ def test_the_pipeline_reads_raw_tables_and_publishes_its_tables():
         "forward_bases",
     )
     assert ESTIMATES.config == (MANUAL_ESTIMATES,)
-    assert ESTIMATES.follows == ("kpi",)
+    # The KPIs give the surprises' EPS, the splits which of the provider's
+    # splits are a share count.
+    assert ESTIMATES.follows == ("kpi", "splits")
 
 
 APPLE_MANUAL = _manual(
@@ -825,3 +840,30 @@ def test_a_snapshot_dated_before_its_listing_traded_is_left_out():
     listed = _run(1, APPLE, snapshots, first_bar=date(2008, 3, 19))
     assert 90 not in listed["snapshot_id"].to_list()
     assert listed.height == unlisted.height - 1
+
+
+def test_a_per_share_figure_moves_only_by_a_split_the_filings_show():
+    """The estimates put a per-share figure on today's count by the splits
+    the ratios put closes on it by: a split the filings show, on the
+    provider's ex-date and at the filings' ratio (Alphabet's 2014 Class C
+    dividend, 1998:1000 to the provider, 2:1 in the filings), and the
+    provider's own only before the first fiscal period or after the last
+    report. A split only the provider lists between them is none (S&P
+    Global's 2026 spin-off of Mobility, 1057:1000)."""
+    actions = _actions(
+        (5, date(2020, 6, 1), "2", "1"),
+        (5, date(2022, 4, 1), "1998", "1000"),
+        (5, date(2022, 8, 25), "3", "1"),
+        (5, date(2022, 11, 15), "1057", "1000"),
+        (5, date(2023, 3, 1), "4", "1"),
+    )
+    filed = filed_splits(
+        _actions((5, date(2022, 3, 30), "2", "1"), (5, date(2022, 8, 25), "3", "1")),
+        5,
+    )
+    assert split_lists(actions, filed, TESLA)[5] == [
+        (date(2020, 6, 1), 2, 1),
+        (date(2022, 4, 1), 2, 1),
+        (date(2022, 8, 25), 3, 1),
+        (date(2023, 3, 1), 4, 1),
+    ]

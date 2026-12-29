@@ -58,6 +58,9 @@ def upgrade() -> None:
         sa.Column("to_year", sa.Integer(), nullable=True),
         # An input the alternative's figure must agree with, within 1%.
         sa.Column("agrees_with", sa.String(), nullable=True),
+        # The alternative stands in for a figure the company does not state
+        # (part of it), so its figures are marked approximate.
+        sa.Column("approximate", sa.Boolean(), nullable=False, server_default="false"),
         sa.Column("note", sa.String(), nullable=True),
         sa.PrimaryKeyConstraint("id"),
         sa.ForeignKeyConstraint(
