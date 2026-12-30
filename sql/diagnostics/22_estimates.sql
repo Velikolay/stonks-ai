@@ -88,10 +88,11 @@ WHERE r.period <> 'long_term'
         AND c.as_of = r.as_of
   )
   -- a trend point on a day a provider row of the same provider date
-  -- covers, which the refresh leaves out as the merge does (a restore
-  -- merges a backup beside what a fresh ingest wrote)
+  -- covers (an archived page's trend point, a day an archived page's own
+  -- row covers too), which the refresh leaves out as the merge does (a
+  -- restore merges a backup beside what a fresh ingest wrote)
   AND NOT (
-      r.origin = 'trend'
+      r.origin IN ('trend', 'archive_trend')
       AND EXISTS (
           SELECT 1 FROM raw.estimate_snapshots p
           WHERE p.ticker_id = r.ticker_id
@@ -99,8 +100,24 @@ WHERE r.period <> 'long_term'
             AND p.metric = r.metric
             AND p.period = r.period
             AND p.period_end = r.period_end
-            AND p.origin = 'provider'
+            AND (p.origin = 'provider'
+                 OR (r.origin = 'archive_trend' AND p.origin = 'archive'))
             AND r.as_of BETWEEN p.as_of AND p.seen_through
+      )
+  )
+  -- an archived page's trend point dated on or after its period's
+  -- results, which the refresh leaves out: the period placed, its
+  -- results day known from its other rows
+  AND NOT (
+      r.origin = 'archive_trend'
+      AND EXISTS (
+          SELECT 1 FROM derived.consensus_estimates c
+          WHERE c.ticker_id = r.ticker_id
+            AND c.source = r.source
+            AND c.metric = r.metric
+            AND c.period = r.period
+            AND c.provider_period_end = r.period_end
+            AND c.reported_on <= r.as_of
       )
   )
 GROUP BY t.company_id, t.ticker, r.source, r.metric, r.period, r.period_end
@@ -318,7 +335,7 @@ FROM raw.estimate_snapshots a
 JOIN live l ON l.ticker_id = a.ticker_id AND l.source = a.source
            AND l.metric = a.metric
 JOIN core.tickers t ON t.id = a.ticker_id
-WHERE a.origin = 'archive'
+WHERE a.origin IN ('archive', 'archive_trend')
   AND a.currency IS NOT NULL
   AND a.currency <> l.currency
 GROUP BY t.company_id, t.ticker, a.metric, a.currency, l.currency
@@ -347,7 +364,8 @@ WITH covering AS (
     WHERE m.metric IN ('eps', 'revenue')
     ORDER BY m.id,
              CASE c.origin WHEN 'provider' THEN 0 WHEN 'trend' THEN 1
-                           WHEN 'history' THEN 2 ELSE 3 END,
+                           WHEN 'history' THEN 2 WHEN 'archive' THEN 3
+                           ELSE 4 END,
              c.as_of DESC
 )
 SELECT m.company_id,

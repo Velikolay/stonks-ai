@@ -34,7 +34,7 @@ prices, so a filing that moves a quarter's end moves its estimates too.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from fractions import Fraction
 from typing import Any, Iterable, Optional
@@ -53,6 +53,7 @@ from filings.core.schemas import (
 from filings.fiscal_periods import FiscalCalendar
 from filings.models.estimates import (
     ARCHIVE,
+    ARCHIVE_TREND,
     EPS,
     EPS_GROWTH_LONG_TERM,
     HISTORY,
@@ -64,6 +65,7 @@ from filings.models.estimates import (
     REVENUE,
     TREND,
     YEAR,
+    Capture,
 )
 from filings.splits.counts import Switch, per_share_factor
 from filings.splits.listing import (
@@ -78,6 +80,7 @@ from .placement import (
     Key,
     Mean,
     ahead,
+    distance,
     place,
     reported_on,
     switches,
@@ -94,10 +97,18 @@ from .surprises import (
     reporting_currency,
     unit_currency,
 )
+from .yahoo_archive import day_of
 
 #: One period and day takes the first origin in this order; a manual row
 #: only stands where none of them covers its day (:func:`_manual`).
-ORIGIN_RANK = {PROVIDER: 0, TREND: 1, HISTORY: 2, ARCHIVE: 3, MANUAL: 4}
+ORIGIN_RANK = {
+    PROVIDER: 0,
+    TREND: 1,
+    HISTORY: 2,
+    ARCHIVE: 3,
+    ARCHIVE_TREND: 4,
+    MANUAL: 5,
+}
 #: The places a figure on today's count keeps (``numeric`` columns).
 _PLACES = Decimal("1e-10")
 
@@ -209,10 +220,13 @@ def _group(r: dict[str, Any]) -> tuple:
     return (r["ticker_id"], r["source"], r["metric"], r["period"], r["period_end"])
 
 
-def _seen_whole(snapshots: pl.DataFrame) -> dict[tuple, list[tuple[date, date]]]:
-    """Per listing and provider date, the days its provider rows cover."""
+def _seen_whole(
+    snapshots: pl.DataFrame, origins: tuple[str, ...] = (PROVIDER,)
+) -> dict[tuple, list[tuple[date, date]]]:
+    """Per listing and provider date, the days its rows of ``origins``
+    cover."""
     spans: dict[tuple, list[tuple[date, date]]] = defaultdict(list)
-    for r in snapshots.filter(pl.col("origin") == PROVIDER).iter_rows(named=True):
+    for r in snapshots.filter(pl.col("origin").is_in(origins)).iter_rows(named=True):
         spans[_group(r)].append((r["as_of"], r["seen_through"]))
     return spans
 
@@ -222,14 +236,18 @@ def _placed(snapshots: pl.DataFrame, calendar: FiscalCalendar) -> list[dict[str,
     day: the first origin, then the provider's date nearest the period's
     end, then the first stored. A trend point on a day a provider row of
     its provider date covers is left out, as the merge leaves it out: a
-    restore merges a backup's rows beside those a fresh ingest wrote."""
+    restore merges a backup's rows beside those a fresh ingest wrote. An
+    archived page's trend point is left out on a day an archived page's
+    own row covers too."""
     reach = ahead(calendar)
     seen = _seen_whole(snapshots)
+    copied = _seen_whole(snapshots, (PROVIDER, ARCHIVE))
     places: dict[tuple[str, date], Optional[tuple[int, int, date]]] = {}
     best: dict[tuple, tuple[tuple, dict[str, Any]]] = {}
     for r in snapshots.iter_rows(named=True):
-        if r["origin"] == TREND and any(
-            first <= r["as_of"] <= last for first, last in seen.get(_group(r), ())
+        covering = {TREND: seen, ARCHIVE_TREND: copied}.get(r["origin"])
+        if covering is not None and any(
+            first <= r["as_of"] <= last for first, last in covering.get(_group(r), ())
         ):
             continue
         if r["period"] == LONG_TERM:
@@ -267,9 +285,11 @@ def _placed(snapshots: pl.DataFrame, calendar: FiscalCalendar) -> list[dict[str,
 
 def _factors(
     rows: list[dict[str, Any]], splits: dict[int, list[SplitRow]]
-) -> dict[int, Fraction]:
+) -> dict[int, Optional[Fraction]]:
     """Each per-share snapshot's factor onto today's share count, by the
-    switch its own period's means show."""
+    switch its own period's means show. An archived page's trend point
+    takes no part in finding the switch, and its factor is
+    :func:`_recalled_factor`'s: None leaves it out."""
     series: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         if row["metric"] in PER_SHARE and splits.get(row["ticker_id"]):
@@ -283,13 +303,65 @@ def _factors(
                     row["fiscal_quarter"],
                 )
             ].append(row)
-    found: dict[int, Fraction] = {}
+    found: dict[int, Optional[Fraction]] = {}
     for key, members in series.items():
-        means = [Mean(m["as_of"], m["mean"]) for m in members]
-        switched = switches(means, splits[key[0]])
+        own = [m for m in members if m["origin"] != ARCHIVE_TREND]
+        switched = switches([Mean(m["as_of"], m["mean"]) for m in own], splits[key[0]])
+        levels: list[tuple[date, Decimal]] = []
+        for m in sorted(own, key=lambda m: m["as_of"]):
+            factor = per_share_factor(m["as_of"], switched)
+            found[m["id"]] = factor
+            level = _times(m["mean"], factor)
+            if level is not None:
+                levels.append((m["as_of"], level))
         for m in members:
-            found[m["id"]] = per_share_factor(m["as_of"], switched)
+            if m["origin"] == ARCHIVE_TREND:
+                found[m["id"]] = _recalled_factor(m, switched, levels)
     return found
+
+
+#: How far a page's EPS trend reaches back: a split this near a trend
+#: point may have left it on either side's count (:func:`_recalled_factor`).
+RECALL_REACH = timedelta(days=90)
+
+
+def _recalled_factor(
+    row: dict[str, Any], switched: list[Switch], levels: list[tuple[date, Decimal]]
+) -> Optional[Fraction]:
+    """An archived page's trend point stands on the share count of its own
+    day, of the copy that printed it (whose address the row keeps), or of
+    either side of a split within :data:`RECALL_REACH` of it. Yahoo's pages
+    of June 2014, after Apple's 7-for-1 split, recall March's EPS at a
+    seventh of what March's own pages printed; its pages of September 2020,
+    after the 4-for-1 split, recall June's on June's count; Broadcom's page
+    of July 27, 2024 recalls July 20, five days after its 10-for-1 split, on
+    the count before it. Where those counts differ, the point is on the one
+    that puts it nearest, on today's count, the period's other snapshot
+    nearest its day (``levels``: each day and mean on today's count), its
+    own day's on a tie. With no such snapshot, or a sign that tells
+    nothing, it is left out (None). A zero is on every count."""
+    on_own = per_share_factor(row["as_of"], switched)
+    days = {row["as_of"]}
+    capture = Capture.from_link(row["source_url"])
+    if capture is not None:
+        days.add(day_of(capture))
+    for switch in switched:
+        if abs(switch.day - row["as_of"]) <= RECALL_REACH:
+            days.update((switch.day, switch.day - timedelta(days=1)))
+    counts = {per_share_factor(day, switched) for day in days}
+    if counts == {on_own} or row["mean"] == 0:
+        return on_own
+    if not levels:
+        return None
+    _, level = min(levels, key=lambda lv: (abs((lv[0] - row["as_of"]).days), lv[0]))
+    scored = []
+    for factor in counts:
+        mean = _times(row["mean"], factor)
+        apart = None if mean is None else distance(mean, level)
+        if apart is None:
+            return None
+        scored.append((apart, factor != on_own, factor))
+    return min(scored)[2]
 
 
 #: A fiscal period of one listing: ticker, metric, period, year, quarter.
@@ -408,6 +480,27 @@ def _listed(snapshots: pl.DataFrame, series: pl.DataFrame) -> pl.DataFrame:
     return snapshots.filter(bound.is_null() | (pl.col("as_of") >= bound))
 
 
+def _recalled_after_results(
+    row: dict[str, Any],
+    reported: dict[int, dict[Key, date]],
+    filed: dict[Key, date],
+) -> bool:
+    """An archived page's trend point dated on or after its period's
+    results: Yahoo serves a period for a while after it reports, and its
+    trend then is no consensus of the day. The live trend leaves such a
+    point out by the response's actuals (``yahoo.parse``); a page's text
+    prints no day a period was reported, so the placed period's is read
+    here (:func:`reported_on`)."""
+    if row["origin"] != ARCHIVE_TREND or row["period"] == LONG_TERM:
+        return False
+    day = reported_on(
+        (row["fiscal_year"], row["fiscal_quarter"]),
+        reported.get(row["ticker_id"], {}),
+        filed,
+    )
+    return day is not None and row["as_of"] >= day
+
+
 def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
     """One row per stored snapshot a fiscal period takes (and each
     long-term rate), and per manual estimate no stored row covers, on
@@ -417,7 +510,12 @@ def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
     calendar = calendar_of(data.table("filings"))
     if calendar is None:
         return CONSENSUS_ESTIMATES.empty()
+    reported = provider_reported(
+        data.table("estimate_actuals"), ahead(calendar), data.table("estimate_reports")
+    )
+    filed = own_filing_days(data.table("filings"))
     rows = _placed(snapshots, calendar) if not snapshots.is_empty() else []
+    rows = [r for r in rows if not _recalled_after_results(r, reported, filed)]
     tickers = data.table("tickers")
     splits = split_lists(
         data.table("price_actions"),
@@ -427,6 +525,7 @@ def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
         + tickers.filter(pl.col("company_id") == data.company_id)["id"].to_list(),
     )
     factors = _factors(rows, splits)
+    rows = [r for r in rows if factors.get(r["id"], Fraction(1)) is not None]
     exdates = {
         t: [Switch(ex, new, old) for ex, new, old in found]
         for t, found in splits.items()
@@ -436,13 +535,9 @@ def run_consensus_estimates(data: CompanyData) -> pl.DataFrame:
         rows.append(row)
     if not rows:
         return CONSENSUS_ESTIMATES.empty()
-    reported = provider_reported(
-        data.table("estimate_actuals"), ahead(calendar), data.table("estimate_reports")
-    )
-    filed = own_filing_days(data.table("filings"))
     out = []
     for row in rows:
-        factor = factors.get(row["id"], Fraction(1))
+        factor = factors.get(row["id"]) or Fraction(1)
         key = (
             (row["fiscal_year"], row["fiscal_quarter"])
             if row["period"] != LONG_TERM

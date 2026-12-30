@@ -20,7 +20,9 @@ to its listing, which is marked ``failed`` with its error.
 keep of earlier days (section 10): the provider's quarterly record, then
 the archived pages, newest week first, one copy a week, each page written
 in a transaction of its own under the lock, so a run of hours can stop
-anywhere and the next goes on from the weeks it has not read.
+anywhere and the next goes on from the weeks it has not read. A page's
+EPS trend is kept beside its figures, as origin ``archive_trend``
+(:func:`~.snapshots.merge_recalled`).
 """
 
 from __future__ import annotations
@@ -53,6 +55,7 @@ from filings.models.estimates import (
     Record,
     RowChanges,
     StoredRow,
+    TrendPoint,
     actual_values,
     report_values,
     snapshot_values,
@@ -61,7 +64,7 @@ from filings.models.estimates import (
 
 from ..prices.ingest import Listing
 from .provider import EstimatesProvider, ProviderError, UnknownSymbol
-from .snapshots import jumps, merge, merge_dated
+from .snapshots import jumps, merge, merge_dated, merge_recalled, pending
 from .symbols import FormerSymbol, symbol_on
 
 logger = logging.getLogger(__name__)
@@ -288,6 +291,37 @@ class ArchiveProvider(Protocol):
         with its quote."""
         ...
 
+    def recall(
+        self,
+        data: bytes,
+        symbol: str,
+        as_of: date,
+        year_end_month: Optional[int] = None,
+    ) -> list[tuple[TrendPoint, str]]:
+        """The EPS trend a stored payload of a copy printed, read again,
+        each point with its quote."""
+        ...
+
+
+def with_recalled(
+    stored: Sequence[StoredRow],
+    changes: RowChanges,
+    recalled: Sequence[tuple[TrendPoint, str]],
+    day: date,
+    url: Optional[str],
+) -> RowChanges:
+    """``changes`` (a page's own figures) and the rows its EPS trend adds,
+    merged on the rows as they stand once ``changes`` are written."""
+    points = [(p.group, p.day, trend_values(p), q or None) for p, q in recalled]
+    if not points:
+        return changes
+    more = merge_recalled(pending(stored, changes), points, day, url)
+    return RowChanges(
+        inserted=changes.inserted + more.inserted,
+        extended=changes.extended + [(i, d) for i, d in more.extended if i > 0],
+        replaced=changes.replaced,
+    )
+
 
 def by_week(
     captures: Sequence[Capture], day_of: Callable[[Capture], date]
@@ -496,14 +530,20 @@ async def backfill_archive(
                 changes = RowChanges()
                 if page is not None:
                     quotes = dict(page.quotes)
-                    changes = merge_dated(
+                    changes = with_recalled(
                         stored,
-                        [
-                            (e.group, snapshot_values(e), quotes.get(e.group))
-                            for e in page.estimates
-                        ],
+                        merge_dated(
+                            stored,
+                            [
+                                (e.group, snapshot_values(e), quotes.get(e.group))
+                                for e in page.estimates
+                            ],
+                            page.as_of,
+                            ARCHIVE,
+                            capture.link,
+                        ),
+                        page.recalled,
                         page.as_of,
-                        ARCHIVE,
                         capture.link,
                     )
                 written = await store.store(
@@ -549,7 +589,9 @@ async def reread_archive(
     changed, so a parser fix adds only the periods it read for the first
     time. Nothing is downloaded: a copy is read from the text its payload
     kept. Copies read as nothing before are not read again. A copy of a day
-    a former symbol stood for is read as that symbol's page."""
+    a former symbol stood for is read as that symbol's page. A copy's EPS
+    trend is merged after its figures (:func:`with_recalled`), so a re-read
+    adds the trend of copies stored before it was read."""
     source = archive.name
     stored = await store.snapshots(listing.ticker_id, source)
     hint = year_end_month(stored)
@@ -558,26 +600,32 @@ async def reread_archive(
         if data is None:
             outcome.warnings.append(f"{payload.url}: its payload is not stored")
             continue
-        found = archive.reread(
-            gzip.decompress(data),
-            symbol_on(payload.observed_on, symbol, formers),
-            payload.observed_on,
-            hint,
-        )
+        body = gzip.decompress(data)
+        page_symbol = symbol_on(payload.observed_on, symbol, formers)
+        found = archive.reread(body, page_symbol, payload.observed_on, hint)
         outcome.pages += 1
         if not found:
             continue
         outcome.read += 1
+        recalled = archive.recall(body, page_symbol, payload.observed_on, hint)
         observed = [(e.group, snapshot_values(e), q or None) for e, q in found]
-        if not merge_dated(stored, observed, payload.observed_on, ARCHIVE, payload.url):
+
+        def changes_to(rows: Sequence[StoredRow]) -> RowChanges:
+            return with_recalled(
+                rows,
+                merge_dated(rows, observed, payload.observed_on, ARCHIVE, payload.url),
+                recalled,
+                payload.observed_on,
+                payload.url,
+            )
+
+        if not changes_to(stored):
             continue
         async with store.write_lock() as held:
             if not held:
                 raise ProviderError("the estimates lock stayed held: try again later")
             stored = await store.snapshots(listing.ticker_id, source)
-            changes = merge_dated(
-                stored, observed, payload.observed_on, ARCHIVE, payload.url
-            )
+            changes = changes_to(stored)
             written = await store.store(
                 listing.ticker_id,
                 source=source,

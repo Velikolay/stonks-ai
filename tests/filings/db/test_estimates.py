@@ -361,7 +361,8 @@ async def test_the_history_is_stored_beside_the_live_rows(db, listing, test_engi
     outcome = await _backfilled(db, listing, live=False)
     assert (outcome.reports, outcome.read) == (6, 2) and outcome.changed
     # A backfill leaves the series' state as the live run left it; its first
-    # day is the earliest its snapshots hold.
+    # day is the earliest its snapshots hold, the first copy's EPS trend 90
+    # days before it.
     after = await db.estimates.series(listing.ticker_id, "yahoo")
     assert live is not None and after is not None
     assert (after.checked_at, after.status, after.next_earnings, after.last_as_of) == (
@@ -370,7 +371,7 @@ async def test_the_history_is_stored_beside_the_live_rows(db, listing, test_engi
         live.next_earnings,
         live.last_as_of,
     )
-    assert after.first_as_of == date(2023, 1, 11)
+    assert after.first_as_of == date(2022, 10, 13)
 
     with test_engine.connect() as conn:
         reports = conn.execute(
@@ -398,6 +399,22 @@ async def test_the_history_is_stored_beside_the_live_rows(db, listing, test_engi
         (date(2023, 1, 11), Decimal("6.74")),
     ]
     assert archived[0].source_url.startswith("https://web.archive.org/web/20230111")
+    with test_engine.connect() as conn:
+        recalled = conn.execute(
+            text(
+                "SELECT as_of, mean, source_url, quote FROM raw.estimate_snapshots "
+                "WHERE origin = 'archive_trend' AND metric = 'eps' AND period = 'year' "
+                "AND period_end = '2024-09-30' ORDER BY as_of"
+            )
+        ).all()
+    assert [(r.as_of, r.mean) for r in recalled] == [
+        (date(2022, 10, 13), Decimal("6.89")),
+        (date(2022, 11, 12), Decimal("6.81")),
+        (date(2022, 12, 12), Decimal("6.8")),
+        (date(2023, 1, 4), Decimal("6.75")),
+    ]
+    assert recalled[0].source_url.startswith("https://web.archive.org/web/20230111")
+    assert recalled[0].quote == "EPS Trend | Next Year 2024: 90 Days Ago 6.89"
     assert archived[0].quote.startswith("Earnings Estimate | Current Year")
     assert await db.estimates.payload_days(listing.ticker_id, "yahoo", "archive") == {
         date(2023, 1, 11),

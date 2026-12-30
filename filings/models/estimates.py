@@ -32,13 +32,15 @@ PERIODS: tuple[str, ...] = (QUARTER, YEAR, LONG_TERM)
 
 #: How a stored row was observed: the live response, the provider's own
 #: record of an earlier day's mean (Yahoo's EPS trend), its per-quarter
-#: history, an archived copy of its page.
+#: history, an archived copy of its page, and the EPS trend that copy
+#: printed, the mean 7, 30, 60 and 90 days before it.
 PROVIDER: Literal["provider"] = "provider"
 TREND: Literal["trend"] = "trend"
 HISTORY: Literal["history"] = "history"
 ARCHIVE: Literal["archive"] = "archive"
-Origin = Literal["provider", "trend", "history", "archive"]
-ORIGINS: tuple[str, ...] = (PROVIDER, TREND, HISTORY, ARCHIVE)
+ARCHIVE_TREND: Literal["archive_trend"] = "archive_trend"
+Origin = Literal["provider", "trend", "history", "archive", "archive_trend"]
+ORIGINS: tuple[str, ...] = (PROVIDER, TREND, HISTORY, ARCHIVE, ARCHIVE_TREND)
 #: A figure an agent read from a public page (``config.manual_estimates``):
 #: placed beside the stored ones, never stored in ``raw``.
 MANUAL: Literal["manual"] = "manual"
@@ -130,6 +132,9 @@ class Record:
     url: str
 
 
+_ARCHIVE_WEB = "https://web.archive.org/web/"
+
+
 @dataclass(frozen=True)
 class Capture:
     """A copy of the provider's page an archive holds: its 14-digit UTC
@@ -155,6 +160,18 @@ class Capture:
         """The copy as a reader opens it."""
         return f"https://web.archive.org/web/{self.timestamp}/{self.original}"
 
+    @classmethod
+    def from_link(cls, link: Optional[str]) -> Optional["Capture"]:
+        """The copy a :attr:`link` or :attr:`url` names, or None where the
+        address is not the archive's."""
+        if not link or not link.startswith(_ARCHIVE_WEB):
+            return None
+        timestamp, _, original = link[len(_ARCHIVE_WEB) :].partition("/")
+        timestamp = timestamp.removesuffix("id_")
+        if len(timestamp) < 14 or not timestamp[:14].isdigit() or not original:
+            return None
+        return cls(timestamp, original)
+
 
 @dataclass(frozen=True)
 class ArchivedPage:
@@ -172,6 +189,10 @@ class ArchivedPage:
     #: What the parser read, kept in the blob store: the quoteSummary JSON
     #: the page carried, or its text.
     payload: bytes
+    #: The page's EPS trend: each period's mean 7, 30, 60 and 90 days
+    #: before the copy, each with the text it was read from ("" for the
+    #: JSON layouts).
+    recalled: tuple[tuple[TrendPoint, str], ...] = ()
 
 
 @dataclass(frozen=True)

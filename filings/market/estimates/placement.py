@@ -100,7 +100,7 @@ class Mean:
     mean: Decimal
 
 
-def _distance(mean: Decimal, reference: Decimal) -> Optional[float]:
+def distance(mean: Decimal, reference: Decimal) -> Optional[float]:
     """How far apart two means are in ratio, or None where a sign or a
     zero leaves the ratio meaningless."""
     if mean == 0 or reference == 0 or (mean > 0) != (reference > 0):
@@ -138,7 +138,7 @@ def switch_day(means: Sequence[Mean], ex_date: date, ratio: float) -> date:
         return ex_date
 
     def on_new(m: Mean) -> bool:
-        to_old, to_new = _distance(m.mean, old), _distance(m.mean, new)
+        to_old, to_new = distance(m.mean, old), distance(m.mean, new)
         if to_old is None or to_new is None:
             return m.as_of >= ex_date
         return to_new < to_old
