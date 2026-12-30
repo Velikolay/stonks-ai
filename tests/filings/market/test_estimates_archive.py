@@ -1,13 +1,13 @@
 """Yahoo's history (docs/estimates.md, section 10): its quarterly record,
 and its estimates page as the Internet Archive kept it, in each of the four
-layouts Yahoo printed it in. The pages are cut from real copies: Apple's of
-October 2003, February 2005, January 2020, January 2023 and January 2025,
-and TSMC's of April 2014."""
+layouts Yahoo printed it in, with the EPS trend each page printed. The
+pages are cut from real copies: Apple's of October 2003, February 2005,
+January 2020, January 2023 and January 2025, and TSMC's of April 2014."""
 
 from __future__ import annotations
 
 import json
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import Optional
@@ -25,7 +25,9 @@ from filings.models.estimates import (
     REVENUE,
     YEAR,
     Capture,
+    Estimate,
     StoredRow,
+    TrendPoint,
 )
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -405,3 +407,131 @@ def test_a_listing_that_fails_for_one_page_reads_the_other():
     )
     with pytest.raises(ProviderError, match="listed no copies"):
         down.captures("AAPL")
+
+
+# --- The page's EPS trend ---------------------------------------------------
+
+
+def _recalled(page, end: date) -> dict:
+    return {
+        p.day: (p.mean, p.currency, q)
+        for p, q in page.recalled
+        if p.group == (EPS, YEAR, end)
+    }
+
+
+def test_a_table_page_gives_its_eps_trend_with_the_row_it_was_read_from():
+    page = _page("aapl_2023", "20230111160642")
+    assert _recalled(page, date(2024, 9, 30)) == {
+        date(2023, 1, 4): (
+            Decimal("6.75"),
+            "USD",
+            "EPS Trend | Next Year 2024: 7 Days Ago 6.75",
+        ),
+        date(2022, 12, 12): (
+            Decimal("6.8"),
+            "USD",
+            "EPS Trend | Next Year 2024: 30 Days Ago 6.8",
+        ),
+        date(2022, 11, 12): (
+            Decimal("6.81"),
+            "USD",
+            "EPS Trend | Next Year 2024: 60 Days Ago 6.81",
+        ),
+        date(2022, 10, 13): (
+            Decimal("6.89"),
+            "USD",
+            "EPS Trend | Next Year 2024: 90 Days Ago 6.89",
+        ),
+    }
+    # Four days before the copy for each of its four periods, EPS only: the
+    # current estimate is the page's own figure.
+    assert len(page.recalled) == 16
+    assert {p.metric for p, _ in page.recalled} == {EPS}
+
+
+def test_a_page_to_2016_heads_its_trend_eps_trends():
+    page = _page("aapl_2003", "20031008222533")
+    found = _recalled(page, date(2004, 9, 30))
+    assert {day: mean for day, (mean, _, _) in found.items()} == {
+        date(2003, 10, 1): Decimal("0.35"),
+        date(2003, 9, 8): Decimal("0.35"),
+        date(2003, 8, 9): Decimal("0.34"),
+        date(2003, 7, 10): Decimal("0.28"),
+    }
+    # The page names no currency, as its estimates have none.
+    assert {currency for _, currency, _ in found.values()} == {None}
+    assert found[date(2003, 7, 10)][2] == "EPS Trends | Next Year: 90 Days Ago 0.28"
+
+
+def test_a_json_page_gives_its_eps_trend_in_the_price_currency():
+    page = _page("aapl_2020", "20200128032341")
+    found = _recalled(page, date(2021, 9, 30))
+    assert found[date(2019, 10, 29)] == (Decimal("14.61"), "USD", "")
+    assert len(page.recalled) == 16
+    assert len(_page("aapl_2025", "20250112150805").recalled) == 16
+
+
+def test_a_trend_column_that_does_not_line_up_with_the_estimates_is_left_out():
+    body = (FIXTURES / "yahoo_archive_aapl_2023.html").read_text()
+    # The trend's current estimate of the next year is no longer the EPS
+    # table's 6.74: the column is not read, the others are.
+    at = body.index("<span>Current Estimate</span>")
+    cut = at + body[at:].index("<span>6.74</span>")
+    broken = body[:cut] + "<span>6.70</span>" + body[cut + len("<span>6.74</span>") :]
+    capture = Capture("20230111160642", "https://finance.yahoo.com/quote/AAPL/analysis")
+    page = archive.read_page(capture, broken.encode(), "AAPL", 9)
+    assert page is not None
+    ends = {p.period_end for p, _ in page.recalled}
+    assert date(2024, 9, 30) not in ends and date(2023, 9, 30) in ends
+    # A year the estimates do not date (no year-end month) is not read either.
+    page = _page("aapl_2023", "20230111160642", year_end=None)
+    assert {p.period for p, _ in page.recalled} == {QUARTER}
+
+
+def test_a_stored_payload_recalls_what_its_page_did():
+    for name, timestamp in (
+        ("aapl_2023", "20230111160642"),
+        ("aapl_2020", "20200128032341"),
+    ):
+        page = _page(name, timestamp)
+        again = archive.recall_payload(page.payload, "AAPL", page.as_of, 9)
+        assert again == list(page.recalled)
+
+
+def test_a_recalled_mean_its_own_neighbours_contradict_is_left_out():
+    end = date(2023, 12, 31)
+    copy = date(2023, 6, 27)
+
+    def point(days: int, mean: str) -> tuple:
+        day = copy - timedelta(days=days)
+        return (TrendPoint(EPS, YEAR, end, day, Decimal(mean), "USD"), f"{days}")
+
+    estimate = Estimate(EPS, YEAR, end, Decimal("9.86"), None, None, 20, None, "USD")
+    # Moody's page of 2023-06-27: 66.67 sixty days back, 9.85 and 9.29 beside.
+    points = [point(7, "9.86"), point(30, "9.85"), point(60, "66.67")]
+    points.append(point(90, "9.29"))
+    kept = archive.without_misprints(points, [estimate])
+    assert [q for _, q in kept] == ["7", "30", "90"]
+    # A move stands: the farthest figure, and a figure whose neighbours
+    # disagree too.
+    moved = [point(7, "9.86"), point(30, "9.85"), point(60, "9.80")]
+    moved.append(point(90, "3.00"))
+    assert archive.without_misprints(moved, [estimate]) == moved
+    stepped = [point(7, "9.86"), point(30, "3.10"), point(60, "3.00")]
+    assert archive.without_misprints(stepped, [estimate]) == stepped
+    # The current estimate is the 7 days' neighbour.
+    early = [point(7, "30.0"), point(30, "9.80")]
+    assert archive.without_misprints(early, [estimate]) == early[1:]
+
+
+def test_a_rows_address_names_the_copy_it_was_read_from():
+    link = "https://web.archive.org/web/20140611183011/https://finance.yahoo.com/q/ae?s=AAPL"
+    capture = Capture.from_link(link)
+    assert capture == Capture("20140611183011", "https://finance.yahoo.com/q/ae?s=AAPL")
+    assert capture is not None and capture.link == link
+    assert Capture.from_link(capture.url) == capture
+    assert archive.day_of(capture) == date(2014, 6, 11)
+    for other in (None, "", "https://finance.yahoo.com/q/ae?s=AAPL"):
+        assert Capture.from_link(other) is None
+    assert Capture.from_link("https://web.archive.org/web/2014/x") is None

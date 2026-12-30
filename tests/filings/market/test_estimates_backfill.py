@@ -29,6 +29,7 @@ from filings.market.estimates.yahoo import parse_record
 from filings.models.estimates import (
     ARCHIVE,
     ARCHIVE_PAYLOAD,
+    ARCHIVE_TREND,
     ARCHIVE_UNREAD,
     EPS,
     HISTORY,
@@ -144,6 +145,9 @@ class FakeArchive:
     def reread(self, data: bytes, symbol: str, as_of: date, year_end_month=None):
         return yahoo_archive.read_payload(data, symbol, as_of, year_end_month)
 
+    def recall(self, data: bytes, symbol: str, as_of: date, year_end_month=None):
+        return yahoo_archive.recall_payload(data, symbol, as_of, year_end_month)
+
 
 async def test_the_record_is_stored_once_and_read_again_unchanged():
     store, blobs, provider = BackfillStore(), Blobs(), FakeRecord()
@@ -228,9 +232,12 @@ async def test_a_week_that_repeats_the_week_before_extends_its_row():
     }
     assert all(r.as_of == date(2025, 1, 5) for r in archived)
     assert timedelta(days=7) == archived[0].seen_through - archived[0].as_of
-    # The summary counts the rows the first page wrote once, and the second
-    # page's extensions apart.
-    assert outcome.snapshots == len(archived) == outcome.extended
+    # The summary counts the rows the pages wrote once, their EPS trend's
+    # among them, and the extensions apart.
+    recalled = [r for r in store.rows["snapshots"] if r.origin == ARCHIVE_TREND]
+    assert recalled and all(r.as_of < date(2025, 1, 12) for r in recalled)
+    assert outcome.snapshots == len(archived) + len(recalled)
+    assert outcome.extended >= len(archived)
 
 
 async def test_the_archives_rows_carry_the_page_and_the_text_they_were_read_from():
@@ -289,6 +296,64 @@ async def test_stored_copies_read_again_add_only_the_periods_their_day_lacked():
     assert all(kept[i] == r for r in store.rows["snapshots"] if (i := r.id) in kept)
     assert store.shas[-1] == store.payloads[-1].sha256
 
+    again = Backfill(AAPL)
+    await reread_archive(store, archive, AAPL, "AAPL", blobs, again)
+    assert again.snapshots == 0 and not again.changed
+
+
+async def test_a_copys_eps_trend_is_kept_beside_its_figures_and_read_again():
+    store, blobs = BackfillStore(), Blobs()
+    captured: List[RowChanges] = []
+    original = store.store
+
+    async def keep(ticker_id, **kwargs):
+        captured.append(kwargs["snapshots"])
+        return await original(ticker_id, **kwargs)
+
+    store.store = keep  # type: ignore[method-assign]
+    store.rows["snapshots"].append(_live_year(date(2027, 9, 30)))
+    archive = FakeArchive({"20230111160642": "aapl_2023"})
+    await backfill_archive(store, archive, AAPL, "AAPL", blobs, Backfill(AAPL))
+    (changes,) = captured
+    next_year = sorted(
+        (
+            r
+            for r in changes.inserted
+            if r.origin == ARCHIVE_TREND and r.group == (EPS, YEAR, date(2024, 9, 30))
+        ),
+        key=lambda r: r.as_of,
+    )
+    assert [(r.as_of, r.values[0]) for r in next_year] == [
+        (date(2022, 10, 13), Decimal("6.89")),
+        (date(2022, 11, 12), Decimal("6.81")),
+        (date(2022, 12, 12), Decimal("6.8")),
+        (date(2023, 1, 4), Decimal("6.75")),
+    ]
+    assert next_year[0].source_url == (
+        "https://web.archive.org/web/20230111160642/"
+        "https://finance.yahoo.com/quote/AAPL/analysis"
+    )
+    assert next_year[0].quote == "EPS Trend | Next Year 2024: 90 Days Ago 6.89"
+    recalled = {
+        (r.group, r.as_of, r.seen_through, r.values)
+        for r in store.rows["snapshots"]
+        if r.origin == ARCHIVE_TREND
+    }
+
+    # A copy stored before its trend was read: the re-read adds the trend,
+    # and nothing else, from the payload alone.
+    store.rows["snapshots"] = [
+        r for r in store.rows["snapshots"] if r.origin != ARCHIVE_TREND
+    ]
+    archive.fetched.clear()
+    outcome = Backfill(AAPL)
+    await reread_archive(store, archive, AAPL, "AAPL", blobs, outcome)
+    assert archive.fetched == [] and outcome.snapshots == len(recalled)
+    assert recalled == {
+        (r.group, r.as_of, r.seen_through, r.values)
+        for r in store.rows["snapshots"]
+        if r.origin == ARCHIVE_TREND
+    }
     again = Backfill(AAPL)
     await reread_archive(store, archive, AAPL, "AAPL", blobs, again)
     assert again.snapshots == 0 and not again.changed

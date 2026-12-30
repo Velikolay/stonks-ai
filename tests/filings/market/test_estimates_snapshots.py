@@ -6,8 +6,22 @@ from __future__ import annotations
 from datetime import date, timedelta
 from decimal import Decimal
 
-from filings.market.estimates.snapshots import MAX_GAP, jumps, merge, merge_dated
-from filings.models.estimates import ARCHIVE, HISTORY, PROVIDER, TREND, StoredRow
+from filings.market.estimates.snapshots import (
+    MAX_GAP,
+    jumps,
+    merge,
+    merge_dated,
+    merge_recalled,
+    pending,
+)
+from filings.models.estimates import (
+    ARCHIVE,
+    ARCHIVE_TREND,
+    HISTORY,
+    PROVIDER,
+    TREND,
+    StoredRow,
+)
 
 FY27 = ("eps", "year", date(2027, 9, 30))
 Q1 = ("eps", "quarter", date(2026, 12, 31))
@@ -214,6 +228,75 @@ def test_an_archived_page_leaves_other_origins_alone():
     ]
     changes = merge_dated(stored, [(FY27, _values("12.62"), None)], JUNE)
     assert [r.origin for r in changes.inserted] == [ARCHIVE]
+
+
+# --- An archived page's EPS trend -------------------------------------------
+
+
+def _ago(days: int) -> date:
+    return JUNE - timedelta(days=days)
+
+
+def _recall(mean: str, days: int, quote=None) -> tuple:
+    return (FY27, _ago(days), _trend(mean), quote)
+
+
+def test_an_archived_trend_point_is_a_row_of_its_day_with_the_copy_and_its_row():
+    quote = "EPS Trend | Current Year 2019: 30 Days Ago 12.40"
+    changes = merge_recalled([], [_recall("12.40", 30, quote)], JUNE, PAGE)
+    (row,) = changes.inserted
+    assert (row.origin, row.as_of, row.seen_through, row.values) == (
+        ARCHIVE_TREND,
+        _ago(30),
+        _ago(30),
+        _trend("12.40"),
+    )
+    assert (row.source_url, row.quote) == (PAGE, quote)
+
+
+def test_an_archived_trend_point_on_a_day_a_page_or_the_provider_saw_is_skipped():
+    for origin in (ARCHIVE, PROVIDER):
+        stored = [_row(1, _ago(35), _ago(28), _values("12.62"), origin=origin)]
+        assert not merge_recalled(stored, [_recall("12.40", 30)], JUNE)
+    # A live trend row spans no day it was not read for.
+    stored = [_row(1, _ago(35), _ago(28), _trend("12.62"), origin=TREND)]
+    assert merge_recalled(stored, [_recall("12.40", 30)], JUNE).inserted
+
+
+def test_an_archived_trend_point_repeating_the_consensus_extends_only_its_own_rows():
+    # The consensus in effect, of any origin, already says so.
+    stored = [_row(1, _ago(60), _ago(60), _values("12.40"), origin=ARCHIVE)]
+    assert not merge_recalled(stored, [_recall("12.40", 30)], JUNE)
+    # One copy's points: a run of one mean is one row.
+    points = [_recall("12.0", 90), _recall("12.0", 60), _recall("12.4", 30)]
+    points.append(_recall("12.4", 7))
+    changes = merge_recalled([], points, JUNE)
+    assert [(r.as_of, r.seen_through) for r in changes.inserted] == [
+        (_ago(90), _ago(60)),
+        (_ago(30), _ago(7)),
+    ]
+    # An earlier copy's row is extended.
+    stored = [_row(5, _ago(95), _ago(95), _trend("12.0"), origin=ARCHIVE_TREND)]
+    changes = merge_recalled(stored, [_recall("12.0", 90)], JUNE)
+    assert changes.extended == [(5, _ago(90))] and not changes.inserted
+
+
+def test_an_archived_trend_point_leaves_a_day_that_has_a_row_and_its_own_day():
+    stored = [_row(1, _ago(30), _ago(30), _trend("12.10"), origin=TREND)]
+    assert not merge_recalled(stored, [_recall("12.40", 30)], JUNE)
+    assert not merge_recalled([], [_recall("12.40", 0)], JUNE)
+
+
+def test_pending_rows_are_the_stored_rows_once_a_pages_figures_are_written():
+    stored = [_row(1, _ago(7), _ago(7), _values("12.62"), origin=ARCHIVE)]
+    observed = [(FY27, _values("12.62"), None), (Q1, _values("3.00"), None)]
+    rows = pending(stored, merge_dated(stored, observed, JUNE))
+    assert rows[0].seen_through == JUNE
+    assert [(r.id, r.origin, r.group, r.as_of) for r in rows[1:]] == [
+        (-1, ARCHIVE, Q1, JUNE)
+    ]
+    # So the page's own week is seen, and its trend adds nothing there.
+    assert not merge_recalled(rows, [_recall("12.40", 3)], JUNE)
 
 
 def test_the_record_extends_unchanged_reports_and_adds_new_ones():

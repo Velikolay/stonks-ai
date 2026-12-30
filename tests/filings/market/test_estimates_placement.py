@@ -702,6 +702,173 @@ def test_a_trend_point_on_a_day_the_provider_saw_is_left_out():
     assert sorted(out["snapshot_id"].to_list()) == [1, 3, 4]
 
 
+def _year_row(id_, origin, as_of, seen, mean, end=date(2027, 9, 30)) -> tuple:
+    return (id_, 1, origin, "eps", "year", end, as_of, seen, mean, None, None, None)
+
+
+def test_an_archived_trend_point_stands_only_where_no_page_covers_its_day():
+    snapshots = _snapshots(
+        _year_row(1, "archive", date(2026, 11, 1), date(2026, 11, 8), "9.4"),
+        # Inside the page's week: the page saw the day itself.
+        _year_row(2, "archive_trend", date(2026, 11, 4), date(2026, 11, 4), "9.3"),
+        # Before it, on no other row's day: the point stands.
+        _year_row(3, "archive_trend", date(2026, 10, 2), date(2026, 10, 25), "9.5"),
+        # On the day of another origin's row, that row stands.
+        _year_row(4, "archive_trend", date(2026, 9, 2), date(2026, 9, 2), "9.6"),
+        _year_row(5, "history", date(2026, 9, 2), date(2026, 9, 2), "9.7"),
+        # A live trend point on the page's days is not the page's to cover.
+        _year_row(6, "trend", date(2026, 11, 5), date(2026, 11, 5), "9.2"),
+    )
+    out = _run(1, APPLE, snapshots)
+    assert sorted(out["snapshot_id"].to_list()) == [1, 3, 5, 6]
+    assert out.filter(pl.col("snapshot_id") == 3)["origin"].to_list() == [
+        "archive_trend"
+    ]
+
+
+def test_an_archived_trend_point_from_the_periods_results_on_is_left_out():
+    # Apple's quarter to June 2026 is reported by its filing on July 31: a
+    # page of August still prints its trend, which is no forecast then.
+    quarter = date(2026, 6, 30)
+    snapshots = _snapshots(
+        (
+            1,
+            1,
+            "archive_trend",
+            "eps",
+            "quarter",
+            quarter,
+            date(2026, 7, 30),
+            date(2026, 7, 30),
+            "1.4",
+            None,
+            None,
+            None,
+        ),
+        (
+            2,
+            1,
+            "archive_trend",
+            "eps",
+            "quarter",
+            quarter,
+            date(2026, 7, 31),
+            date(2026, 7, 31),
+            "1.41",
+            None,
+            None,
+            None,
+        ),
+        (
+            3,
+            1,
+            "archive_trend",
+            "eps",
+            "quarter",
+            quarter,
+            date(2026, 8, 6),
+            date(2026, 8, 6),
+            "1.42",
+            None,
+            None,
+            None,
+        ),
+        # An archived page's own row of that day is the page's, and stays.
+        (
+            4,
+            1,
+            "archive",
+            "eps",
+            "quarter",
+            quarter,
+            date(2026, 8, 13),
+            date(2026, 8, 13),
+            "1.42",
+            None,
+            None,
+            None,
+        ),
+    )
+    out = _run(1, APPLE, snapshots)
+    assert sorted(out["snapshot_id"].to_list()) == [1, 4]
+    # The provider's actual, where it has one, dates the results.
+    out = _run(
+        1, APPLE, snapshots, actuals=_actuals((1, 1, quarter, date(2026, 7, 29)))
+    )
+    assert sorted(out["snapshot_id"].to_list()) == [4]
+
+
+def _copied(snapshots: pl.DataFrame, copies: dict[int, str]) -> pl.DataFrame:
+    """The rows' addresses: the archived copy each was read from, by id."""
+    links = {
+        i: f"https://web.archive.org/web/{stamp}/https://finance.yahoo.com/quote/TSLA/analysis"
+        for i, stamp in copies.items()
+    }
+    return snapshots.with_columns(
+        pl.col("id")
+        .replace_strict(links, default=None, return_dtype=pl.String)
+        .alias("source_url")
+    )
+
+
+def test_an_archived_trend_point_is_on_the_count_that_puts_it_beside_its_period():
+    # Tesla's 3-for-1 split went ex on 2022-08-25. The pages of June and of
+    # late September give the year on the counts of their days.
+    year = date(2023, 12, 31)
+    NEXT, AFTER = date(2025, 12, 31), date(2024, 12, 31)
+    snapshots = _copied(
+        _snapshots(
+            _year_row(1, "archive", date(2022, 6, 1), date(2022, 6, 8), "12.0", year),
+            _year_row(2, "archive", date(2022, 9, 20), date(2022, 9, 27), "4.2", year),
+            # A copy after the split recalls July on the new count,
+            _year_row(
+                3, "archive_trend", date(2022, 7, 1), date(2022, 7, 1), "4.1", year
+            ),
+            # one before it June on June's,
+            _year_row(
+                4, "archive_trend", date(2022, 6, 15), date(2022, 6, 15), "12.1", year
+            ),
+            # and one after it the days after the split on the old count.
+            _year_row(
+                5, "archive_trend", date(2022, 8, 30), date(2022, 8, 30), "12.3", year
+            ),
+            # A recalled day with no page of its period to say which count.
+            _year_row(
+                6, "archive_trend", date(2022, 7, 1), date(2022, 7, 1), "4.1", NEXT
+            ),
+            # A period's own page the point stands beside on its own count.
+            _year_row(7, "archive", date(2022, 6, 1), date(2022, 6, 1), "12.6", AFTER),
+            _year_row(
+                8, "archive_trend", date(2022, 7, 1), date(2022, 7, 1), "4.3", AFTER
+            ),
+        ),
+        {
+            1: "20220601150000",
+            2: "20220920150000",
+            3: "20220920150000",
+            4: "20220715150000",
+            5: "20220906150000",
+            6: "20220920150000",
+            7: "20220601150000",
+            8: "20220920150000",
+        },
+    )
+    out = _run(5, TESLA, snapshots, actions=_actions((5, EX, 3, 1)))
+    means = dict(zip(out["snapshot_id"].to_list(), out["mean"].to_list()))
+    assert means == {
+        1: Decimal("4"),
+        2: Decimal("4.2"),
+        3: Decimal("4.1"),
+        4: Decimal("4.0333333333"),
+        5: Decimal("4.1"),
+        7: Decimal("4.2"),
+        8: Decimal("4.3"),
+    }
+    # The points take no part in the switch: the pages' own counts stand.
+    factors = dict(zip(out["snapshot_id"].to_list(), out["split_factor"].to_list()))
+    assert (factors[1], factors[2]) == (1 / 3, 1.0)
+
+
 def test_a_company_without_a_calendar_or_snapshots_has_no_rows():
     assert _run(1, APPLE, _snapshots()).is_empty()
     assert _run(1, APPLE.clear(), APPLE_SNAPSHOTS).is_empty()

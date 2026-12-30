@@ -21,6 +21,10 @@ consensus on day D is the latest row with ``as_of <= D``.
   provider row covers; else it extends the row of its origin in effect
   that day where the values are the same and it was seen at most
   :data:`MAX_GAP` days before, else it is a row of its own day.
+- An archived page's trend point (:func:`merge_recalled`) follows a trend
+  point's rules as origin ``archive_trend``, and is skipped on a day an
+  archived page's own row covers as well: a copy's figure for its day
+  ranks before a later copy's memory of it.
 
 Nothing is ever deleted, and no stored row but one first seen on D changes
 its values.
@@ -35,6 +39,7 @@ from typing import Iterable, List, Optional, Sequence, Tuple
 
 from filings.models.estimates import (
     ARCHIVE,
+    ARCHIVE_TREND,
     PROVIDER,
     TREND,
     NewRow,
@@ -178,6 +183,95 @@ def merge_dated(
                 changes.extended.append((before.id, day))
             continue
         changes.inserted.append(NewRow(origin, group, day, day, values, url, quote))
+    changes.inserted.sort(key=lambda r: (str(r.group), r.as_of, r.origin))
+    return changes
+
+
+def pending(stored: Iterable[StoredRow], changes: RowChanges) -> list[StoredRow]:
+    """``stored`` as it stands once ``changes`` are written: its extended
+    rows to their new day, its replaced rows with their new values, and the
+    inserted rows (with ids below zero, which no stored row has)."""
+    extended = dict(changes.extended)
+    replaced = dict(changes.replaced)
+    out = [
+        StoredRow(
+            s.id,
+            s.origin,
+            s.group,
+            s.as_of,
+            extended.get(s.id, s.seen_through),
+            replaced.get(s.id, s.values),
+        )
+        for s in stored
+    ]
+    for n, row in enumerate(changes.inserted, start=1):
+        out.append(
+            StoredRow(
+                -n, row.origin, row.group, row.as_of, row.seen_through, row.values
+            )
+        )
+    return out
+
+
+def merge_recalled(
+    stored: Iterable[StoredRow],
+    recalled: Sequence[Tuple[tuple, date, tuple, Optional[str]]],
+    day: date,
+    url: Optional[str] = None,
+) -> RowChanges:
+    """The changes that the EPS trend an archived page of ``day`` printed
+    (group, the earlier day, values and the text each was read from) makes
+    to ``stored``, as origin ``archive_trend``: a trend point's rules
+    (:func:`merge`), and a day an archived page's own row covers is skipped
+    too. Each row keeps the copy's address and its first point's text."""
+    original = {s.id: s for s in stored}
+    views: dict[tuple, List[_View]] = {}
+    for s in original.values():
+        views.setdefault(s.group, []).append(
+            _View(s.id, s.origin, s.group, s.as_of, s.seen_through, s.values)
+        )
+    quotes: dict[tuple[tuple, date], Optional[str]] = {}
+    for group, when, values, quote in sorted(recalled, key=lambda t: t[1]):
+        if when >= day:
+            continue
+        rows = views.setdefault(group, [])
+        if any(
+            r.origin in (PROVIDER, ARCHIVE) and r.as_of <= when <= r.seen_through
+            for r in rows
+        ):
+            continue
+        before = [r for r in rows if r.as_of <= when]
+        effective = max(
+            before,
+            key=lambda r: (r.as_of, -ORIGIN_RANK.get(r.origin, len(ORIGIN_RANK))),
+            default=None,
+        )
+        if effective is not None and _same_mean(effective.values, values):
+            if effective.origin == ARCHIVE_TREND and effective.seen_through < when:
+                effective.seen_through = when
+            continue
+        if effective is not None and effective.as_of == when:
+            continue  # the first sighting of the day stays
+        rows.append(_View(None, ARCHIVE_TREND, group, when, when, values))
+        quotes[(group, when)] = quote
+
+    changes = RowChanges()
+    for rows in views.values():
+        for r in rows:
+            if r.id is None:
+                changes.inserted.append(
+                    NewRow(
+                        ARCHIVE_TREND,
+                        r.group,
+                        r.as_of,
+                        r.seen_through,
+                        r.values,
+                        url,
+                        quotes.get((r.group, r.as_of)),
+                    )
+                )
+            elif r.seen_through != original[r.id].seen_through:
+                changes.extended.append((r.id, r.seen_through))
     changes.inserted.sort(key=lambda r: (str(r.group), r.as_of, r.origin))
     return changes
 

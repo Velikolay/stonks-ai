@@ -24,7 +24,9 @@ the "next 5 years" growth rate:
   the page fetched it.
 
 Both JSON layouts are read by the live adapter's own parser. A page's
-trend points and actuals are kept in its payload only. An estimate takes
+EPS trend, each period's mean 7, 30, 60 and 90 days before the copy, is
+read too (:func:`read_trend`, origin ``archive_trend``); its actuals are
+kept in its payload only. An estimate takes
 its own currency, else the page's ("Currency in USD", which Yahoo prints
 from about 2010, or the price's in the JSON), else none: TSMC's pages
 print its revenue in US dollars where the live API gives it in New Taiwan
@@ -43,7 +45,7 @@ import calendar
 import json
 import logging
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Any, Iterable, Optional, Sequence
 from urllib.parse import parse_qs, unquote, urlsplit
@@ -63,6 +65,7 @@ from filings.models.estimates import (
     Estimate,
     Metric,
     Period,
+    TrendPoint,
 )
 
 from ..http import Client, NotFound
@@ -195,6 +198,16 @@ _SECTIONS: dict[str, Metric] = {
     "Revenue Estimate": REVENUE,
 }
 _LONG_TERM_ROW = "Next 5 Years (per annum)"
+#: The EPS trend table's heading ("EPS Trends" on the pages to 2016) and
+#: its rows, each the days before the copy it gives the mean of.
+_TREND_SECTIONS = ("EPS Trend", "EPS Trends")
+_TREND_ROWS = {
+    "Current Estimate": 0,
+    "7 Days Ago": 7,
+    "30 Days Ago": 30,
+    "60 Days Ago": 60,
+    "90 Days Ago": 90,
+}
 
 
 def text_of(body: bytes) -> list[str]:
@@ -428,6 +441,106 @@ def read_tables(
     return found
 
 
+def read_trend(
+    tokens: Sequence[str],
+    as_of: date,
+    estimates: Sequence[Estimate],
+    year_end_month: Optional[int] = None,
+) -> list[tuple[TrendPoint, str]]:
+    """The page's "EPS Trend" table: each period's mean 7, 30, 60 and 90
+    days before the copy's day, each with the text it was read from. A
+    column is read only where it is a period of the page's EPS table
+    (``estimates``, as :func:`read_tables` kept them) and its current
+    estimate is that period's mean, so a column dated otherwise than the
+    estimates, or a table that does not line up with them, adds nothing.
+    Its currency is the estimate's."""
+    start = next((n for n, t in enumerate(tokens) if t in _TREND_SECTIONS), None)
+    if start is None:
+        return []
+    n = start + 1
+    header: list[str] = []
+    while n < len(tokens) and tokens[n] not in _TREND_ROWS:
+        header.append(tokens[n])
+        n += 1
+        if len(header) > 16:
+            return []
+    columns = _columns(header, year_end_month, _history_last(tokens))
+    if len(columns) != 4:
+        return []
+    if not _years_ok(columns):
+        columns = [(c, p, e if p == QUARTER else None, i) for c, p, e, i in columns]
+    rows: dict[str, list[str]] = {}
+    while n + 4 < len(tokens) and tokens[n] in _TREND_ROWS:
+        rows[tokens[n]] = list(tokens[n + 1 : n + 5])
+        n += 5
+    current = rows.get("Current Estimate")
+    if current is None:
+        return []
+    kept = {e.group: e for e in estimates if e.metric == EPS}
+    out: list[tuple[TrendPoint, str]] = []
+    for i, (name, period, end, _) in enumerate(columns):
+        estimate = kept.get((EPS, period, end))
+        if estimate is None or figure(current[i]) != estimate.mean:
+            continue
+        for label, values in rows.items():
+            days = _TREND_ROWS[label]
+            mean = figure(values[i])
+            if days == 0 or mean is None:
+                continue
+            point = TrendPoint(
+                EPS, period, end, as_of - timedelta(days=days), mean, estimate.currency
+            )
+            out.append((point, f"{tokens[start]} | {name}: {label} {values[i]}"))
+    return without_misprints(out, estimates)
+
+
+#: How far from both its neighbours a recalled mean is a misprint, where the
+#: two agree within it (:func:`without_misprints`).
+MISPRINT = Decimal("1.5")
+
+
+def _apart(a: Decimal, b: Decimal) -> Optional[bool]:
+    """Whether two means are more than :data:`MISPRINT` times apart, or
+    None where a zero or a sign leaves it unsaid."""
+    if a == 0 or b == 0 or (a > 0) != (b > 0):
+        return None
+    return max(a / b, b / a) > MISPRINT
+
+
+def without_misprints(
+    points: Sequence[tuple[TrendPoint, str]], estimates: Sequence[Estimate]
+) -> list[tuple[TrendPoint, str]]:
+    """A page's EPS trend without the means its own neighbours contradict:
+    a period's figure 7, 30 or 60 days back that is more than
+    :data:`MISPRINT` times from the figures on either side of it in the
+    page's trend (the current estimate after the 7 days), where those two
+    agree within it. Moody's page of 2023-06-27 prints its 2023 EPS 60
+    days back as 66.67, between 9.85 thirty days back and 9.29 ninety, and
+    the pages of those days printed 9.3 to 9.9. The farthest figure has one
+    neighbour only and stands, as a move does."""
+    current = {e.group: e.mean for e in estimates if e.metric == EPS}
+    paths: dict[tuple, list[TrendPoint]] = {}
+    for point, _ in points:
+        paths.setdefault(point.group, []).append(point)
+    left: set[tuple] = set()
+    for group, path in paths.items():
+        path = sorted(path, key=lambda p: p.day, reverse=True)
+        means = [current.get(group)] + [p.mean for p in path]
+        for k, point in enumerate(path, start=1):
+            if k + 1 >= len(means):
+                continue
+            before, after = means[k - 1], means[k + 1]
+            if before is None or after is None:
+                continue
+            if (
+                _apart(before, after) is False
+                and _apart(point.mean, before)
+                and _apart(point.mean, after)
+            ):
+                left.add((group, point.day))
+    return [(p, q) for p, q in points if (p.group, p.day) not in left]
+
+
 _APP_MAIN = re.compile(rb"root\.App\.main\s*=\s*(\{.*?\});\s*\n", re.S)
 
 
@@ -470,11 +583,14 @@ def _sveltekit(body: bytes) -> Optional[dict]:
 
 def _from_json(
     answer: dict, symbol: str, as_of: date, url: str
-) -> list[tuple[Estimate, str]]:
+) -> tuple[list[tuple[Estimate, str]], list[tuple[TrendPoint, str]]]:
+    """A JSON layout's estimates and EPS trend, read as the live response
+    is (a trend point dated on or after its period's reported day left
+    out), each in the price's currency where the page gives it none."""
     try:
         consensus = yahoo.parse(answer, symbol, as_of, url)
     except ProviderError:
-        return []
+        return [], []
     result = answer["quoteSummary"]["result"][0] or {}
     price = (result.get("price") or {}).get("currency") or None
     out = []
@@ -492,7 +608,18 @@ def _from_json(
                 price,
             )
         out.append((e, ""))
-    return out
+    trend = [
+        (
+            (
+                p
+                if p.currency is not None or not price
+                else TrendPoint(p.metric, p.period, p.period_end, p.day, p.mean, price)
+            ),
+            "",
+        )
+        for p in consensus.trend
+    ]
+    return out, without_misprints(trend, [e for e, _ in out])
 
 
 def read_page(
@@ -508,7 +635,7 @@ def read_page(
     for layout, find in ((APP_MAIN, _app_main), (SVELTEKIT, _sveltekit)):
         answer = find(body)
         if answer is not None:
-            found = _from_json(answer, symbol, as_of, capture.url)
+            found, recalled = _from_json(answer, symbol, as_of, capture.url)
             payload: Any = {
                 "layout": layout,
                 "capture": capture.url,
@@ -521,6 +648,7 @@ def read_page(
         except (ValueError, TypeError):
             return None
         found = read_tables(tokens, year_end_month)
+        recalled = read_trend(tokens, as_of, [e for e, _ in found], year_end_month)
         layout = TABLE
         payload = {"layout": layout, "capture": capture.url, "text": tokens}
     if not found:
@@ -532,6 +660,7 @@ def read_page(
         estimates=tuple(e for e, _ in found),
         quotes=tuple((e.group, q) for e, q in found if q),
         payload=yahoo.canonical(payload),
+        recalled=tuple(recalled),
     )
 
 
@@ -548,22 +677,46 @@ def unread(capture: Capture, body: bytes) -> bytes:
     )
 
 
+def _stored(data: bytes) -> Optional[dict]:
+    stored = json.loads(data)
+    return stored if isinstance(stored, dict) else None
+
+
 def read_payload(
     data: bytes, symbol: str, as_of: date, year_end_month: Optional[int] = None
 ) -> list[tuple[Estimate, str]]:
     """What a stored payload of a copy says, read again: the page's text of
     a table layout, or the quoteSummary of a JSON one. Each estimate comes
     with its quote, empty for the JSON layouts."""
-    stored = json.loads(data)
-    if not isinstance(stored, dict):
+    stored = _stored(data)
+    if stored is None:
         return []
     answer = stored.get("quoteSummary")
     if isinstance(answer, dict):
-        return _from_json(answer, symbol, as_of, str(stored.get("capture") or ""))
+        return _from_json(answer, symbol, as_of, str(stored.get("capture") or ""))[0]
     tokens = stored.get("text")
     if not isinstance(tokens, list):
         return []
     return read_tables([str(t) for t in tokens], year_end_month)
+
+
+def recall_payload(
+    data: bytes, symbol: str, as_of: date, year_end_month: Optional[int] = None
+) -> list[tuple[TrendPoint, str]]:
+    """The EPS trend a stored payload of a copy printed, read again
+    (:func:`read_trend`, or the JSON layouts' ``epsTrend``)."""
+    stored = _stored(data)
+    if stored is None:
+        return []
+    answer = stored.get("quoteSummary")
+    if isinstance(answer, dict):
+        return _from_json(answer, symbol, as_of, str(stored.get("capture") or ""))[1]
+    tokens = stored.get("text")
+    if not isinstance(tokens, list):
+        return []
+    text = [str(t) for t in tokens]
+    estimates = [e for e, _ in read_tables(text, year_end_month)]
+    return read_trend(text, as_of, estimates, year_end_month)
 
 
 class YahooArchive:
@@ -624,3 +777,13 @@ class YahooArchive:
     ) -> list[tuple[Estimate, str]]:
         """A stored payload read again (:func:`read_payload`)."""
         return read_payload(data, symbol, as_of, year_end_month)
+
+    def recall(
+        self,
+        data: bytes,
+        symbol: str,
+        as_of: date,
+        year_end_month: Optional[int] = None,
+    ) -> list[tuple[TrendPoint, str]]:
+        """The EPS trend of a stored payload (:func:`recall_payload`)."""
+        return recall_payload(data, symbol, as_of, year_end_month)

@@ -3757,7 +3757,8 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
 - Each response is kept gzipped in the blob store, its hash in
   `raw.estimate_payloads`. After a parser change `make estimates-reread`
   reads the archived copies stored again from those payloads and adds
-  only the periods a copy's day lacked, since raw rows are never changed:
+  only the periods a copy's day lacked, and the EPS trend of copies
+  stored before it was read, since raw rows are never changed:
   Yahoo's 2003-2004 pages print "Current Year" with no date, dated by the
   listing's year-end month since 2026-12-28.
 - A listing the provider fails for is marked `failed` in
@@ -3792,7 +3793,14 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   1993 to May 2025, into `raw.estimate_reports`) and the Internet
   Archive's copies of Yahoo's estimates page from 2003, at most one a
   week and only before the listing's first live day, as origin `archive`
-  snapshots with the copy's address and the text they were read from.
+  snapshots with the copy's address and the text they were read from,
+  and each copy's EPS trend, the mean 7 to 90 days before it, as origin
+  `archive_trend` on the days no page or provider row covers: left out
+  after its period's results, where its own trend contradicts it, and
+  on the share count that puts it beside its period's pages, since
+  Yahoo restated it across a split on some pages and not others
+  (docs/estimates.md, section 10). On the five years to 2026-12-29 it
+  takes the trading days with a forward P/E from 59.4% to 72.9%.
   Every copy downloaded is kept as a payload, read or not, so a week is
   never downloaded again and a backfill can be stopped and run again. It
   takes the estimates lock for each write only, and the scheduled run
