@@ -764,3 +764,63 @@ def test_a_line_printed_beside_a_rollup_of_its_concept_reads_the_print():
             ("operating_cash_flow", Decimal(13335)),
             (None, Decimal(13335)),
         ]
+
+
+def test_revenue_breakdowns_are_the_revenue_lines_stored_sets_with_their_years():
+    stored = pl.DataFrame(
+        [
+            (
+                "Income Statement",
+                "Revenue",
+                "Product",
+                "",
+                ["Services", "Products"],
+                [2019, 2025, 2020],
+                "inferred",
+            ),
+            (
+                "Income Statement",
+                "Revenue",
+                "Product",
+                "Products",
+                ["iPhone", "Mac", "iPad"],
+                [2019, 2020],
+                "override",
+            ),
+            ("Income Statement", "Revenue", "Product", None, [], [2019], "override"),
+            (
+                "Income Statement",
+                "Cost of Revenue",
+                "Product",
+                "",
+                ["Services", "Products"],
+                [2019],
+                "inferred",
+            ),
+            (
+                "Balance Sheet",
+                "Revenue",
+                "Product",
+                "",
+                ["Services", "Products"],
+                [2019],
+                "inferred",
+            ),
+        ],
+        schema={
+            "statement": pl.String,
+            "normalized_label": pl.String,
+            "axis": pl.String,
+            "parent_member": pl.String,
+            "members": pl.List(pl.String),
+            "fiscal_years": pl.List(pl.Int32),
+            "source": pl.String,
+        },
+        orient="row",
+    )
+    out = published.revenue_breakdowns(stored)
+    assert out.schema == published.REVENUE_BREAKDOWNS
+    assert out.rows() == [
+        ("Product", "", ["Products", "Services"], 2019, 2025, "inferred"),
+        ("Product", "Products", ["Mac", "iPad", "iPhone"], 2019, 2020, "override"),
+    ]

@@ -23,8 +23,10 @@ from dotenv import load_dotenv
 from edgar import set_identity
 
 from filings.db import AsyncFilingsDatabase
+from filings.graph.stages import GRAPH
 from filings.market.store import store_foreign_rates
 from filings.refresh import refresh_companies
+from filings.scripts.entities import store_registrants
 from filings.sec_xbrl_filings_loader import FilingProblem, SECXBRLFilingsLoader
 
 logger = logging.getLogger(__name__)
@@ -186,6 +188,25 @@ async def _store_rates_or_report(database: AsyncFilingsDatabase, ids: set[int]) 
     return 0
 
 
+async def _store_registrants_or_report(
+    database: AsyncFilingsDatabase, ids: set[int]
+) -> tuple[set[int], int]:
+    """Store the run's companies' registrants' profiles (SIC code, every
+    name filed under) from EDGAR's submissions files; a failure is
+    reported, never fatal, since only the graph group reads them. Returns
+    the companies whose profiles changed and the number of failures."""
+    if not ids:
+        return set(), 0
+    try:
+        changed, failed = await store_registrants(database, sorted(ids))
+    except Exception:
+        logger.exception("Storing registrants failed; refreshing anyway")
+        return set(), 1
+    for failure in failed:
+        logger.error("Registrant not stored: %s", failure)
+    return changed, len(failed)
+
+
 def _summarize(results: Sequence[dict]) -> None:
     """Log a per-ticker/form summary table of the run, then every filing problem."""
     header = f"{'TICKER':<14} {'FORM':<8} {'FILINGS':>7} {'FACTS':>9}  STATUS"
@@ -279,6 +300,8 @@ async def ingest(
 
         ids = await _run_company_ids(database, tickers, company_ids)
         failures += await _store_rates_or_report(database, ids)
+        profiled, failed = await _store_registrants_or_report(database, ids)
+        failures += failed
         if refresh and company_ids:
             logger.info("Refreshing financials for company_ids=%s", sorted(company_ids))
             report = await refresh_companies(
@@ -289,6 +312,17 @@ async def ingest(
             failures += len(report.failures)
         elif refresh:
             logger.info("Nothing ingested; skipping refresh")
+        # A company with nothing new whose registrant changed (a new name,
+        # a SIC code) needs its graph only.
+        graph_only = sorted(profiled - company_ids)
+        if refresh and graph_only:
+            logger.info("Refreshing the graph for company_ids=%s", graph_only)
+            report = await refresh_companies(
+                graph_only, database_url=database.database_url, stages=[GRAPH.name]
+            )
+            for failure in report.failures:
+                logger.error("Refresh failed: %s", failure)
+            failures += len(report.failures)
     finally:
         await database.aclose()
 

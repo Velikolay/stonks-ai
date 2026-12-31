@@ -118,6 +118,7 @@ STATEMENTS = Pipeline(
         "segment_lines",
         "segment_members",
         "member_renames",
+        "revenue_breakdowns",
         "statement_lines",
         "year_to_date_lines",
     ),

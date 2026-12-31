@@ -29,7 +29,8 @@ flowchart TD
     docsrc["EDGAR exhibits, MD&A, company facts, IR sites"] --> docs["source_documents + document_cells"]
     docs -->|"Q4 EPS a 10-K tagged"| p6
     docs --> kpi["KPI group: kpi_facts_normalized, quarterly/yearly_kpis, kpi_guidance"]
-    p4 --> pub["published frames: standard_lines, segment_members, member_renames"]
+    p4 --> pub["published frames: standard_lines, segment_members, member_renames, revenue_breakdowns"]
+    p5b --> pub
     p6 --> pub
     p7 --> pub
     pub --> kpi
@@ -48,6 +49,10 @@ flowchart TD
     splits --> ratios
     prices --> ratios
     estimates --> ratios
+    subm["EDGAR submissions files (make entities-ingest)"] --> registrants["core.registrants"]
+    registrants --> graph["graph group: graph_nodes, graph_names, graph_edges"]
+    pub --> graph
+    kpi --> graph
     csv["migrations/data/global + companies/&lt;ticker&gt;/*.csv"] --> overrides[config tables]
     overrides --> p1
     overrides --> p2
@@ -104,11 +109,11 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 
 | Schema | Tables | Rule |
 | --- | --- | --- |
-| `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends, and `make prices-ingest` the daily rates of each currency a priced listing needs, from one source per currency ([filings/market/](filings/market/)); `exchange_rates` converts the API's amounts by them, and the ratios a foreign listing's closes |
+| `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates`, `registrants`, `registrant_names` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends, and `make prices-ingest` the daily rates of each currency a priced listing needs, from one source per currency ([filings/market/](filings/market/)); `exchange_rates` converts the API's amounts by them, and the ratios a foreign listing's closes. `make ingest` and `make entities-ingest` store each registry number's profile from EDGAR's submissions file: its SIC code, and every name it filed under ([docs/entity-graph.md](docs/entity-graph.md)) |
 | `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `price_series`, `price_bars`, `price_actions`, `estimate_series`, `estimate_snapshots`, `estimate_actuals`, `estimate_reports`, `estimate_payloads` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)), and the analysts' consensus as it stood each day, written by `make estimates-ingest` alone ([docs/estimates.md](docs/estimates.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts`, `manual_estimates` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
-| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `consensus_estimates`, `estimate_surprises`, `forward_bases`, `ratio_inputs`, `period_ratios` | Rebuilt by `make refresh`; never hand-edited |
+| `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `consensus_estimates`, `estimate_surprises`, `forward_bases`, `ratio_inputs`, `period_ratios`, `graph_nodes`, `graph_names`, `graph_edges` | Rebuilt by `make refresh`; never hand-edited |
 | `review` | `kpi_fact_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
 `public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
@@ -129,8 +134,8 @@ between them:
 | --- | --- | --- |
 | core | `pg_schemas`, `fiscal_periods`, `company_ids`, `models`, `exchange_rates`, `fx`, `core` (the table registry, database helpers, `CompanyData`, row ids, the fiscal calendar from `filings` rows) | core |
 | storage | `db`, the prose-fact store `kpis/facts_store` | core, storage |
-| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends, the daily prices of `market/prices`, and the analyst consensus of `market/estimates`) | core, storage, sources; no cycle among source packages |
-| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`), prices (`market/prices/stages`), estimates (`market/estimates/stages`), ratios (`ratios`) | core, sources, their own modules, and another pipeline only through its published module |
+| sources | `parsers`, `documents`, `sec_xbrl_filings_loader`, the split library `splits` (all but `splits/stages`), market data `market` (the USD rates `make ingest` stores for a foreign filer's period ends, the daily prices of `market/prices`, and the analyst consensus of `market/estimates`), the registrants' profiles `entities` (EDGAR's submissions file) | core, storage, sources; no cycle among source packages |
+| pipelines | statements (`refresh/stages`, `refresh/rules`, `refresh/records`, `refresh/published`), KPIs (`kpis`, with its stages in `kpis/stages`), splits (`splits/stages`), prices (`market/prices/stages`), estimates (`market/estimates/stages`), ratios (`ratios`), the entity graph (`graph`) | core, sources, their own modules, and another pipeline only through its published module |
 | composition | the package roots `filings` and `refresh`, `refresh/pipeline`, the CLI (`refresh/__main__`), `refresh/parity`, `scripts`, `api`, `app` | anything; the `kpi_*` scripts reach the statements only through `refresh/published` |
 
 A new module takes the layer of its package, except directly under
@@ -148,7 +153,8 @@ Each pipeline declares itself in one record, a `Pipeline` of
 [splits/stages.py](filings/splits/stages.py), `PRICES` in
 [market/prices/stages.py](filings/market/prices/stages.py), `ESTIMATES` in
 [market/estimates/stages.py](filings/market/estimates/stages.py), `RATIOS` in
-[ratios/stages.py](filings/ratios/stages.py). A record lists the
+[ratios/stages.py](filings/ratios/stages.py), `GRAPH` in
+[graph/stages.py](filings/graph/stages.py). A record lists the
 pipeline's stages in order, the config tables they read, what it
 publishes to the pipelines after it, whether its failure leaves the
 others written, and the pipelines it `follows`: a refresh that selects
@@ -272,6 +278,13 @@ process exits non-zero if anything failed. Pass `--override` (via
 `python -m filings.scripts.ingest`) to re-download filings already stored, which
 is what you need after fixing a parser bug.
 
+After the filings, the ingest stores the profile of each registry number
+its companies filed under, from EDGAR's submissions file
+(`core.registrants`: the SIC code and every name filed under), and
+refreshes the graph of each company whose profile changed. A failed
+request is logged and fails nothing. `make entities-ingest` does the same
+for companies already ingested (Entity graph, below).
+
 A filing's fiscal year and quarter come from its cover, and after every load
 [fiscal_periods.py](filings/fiscal_periods.py) checks them against the
 company's year ends. The year ends are the period ends of its annual reports.
@@ -391,11 +404,11 @@ Notes other than segments (income tax, leases) are not stored.
 
 Run in this order; each stage reads the previous one.
 [pipeline.py](filings/refresh/pipeline.py) chains the nine below per company,
-then the KPI, split, price, estimate and ratio stages, keeps
+then the KPI, split, price, estimate, ratio and graph stages, keeps
 each stage's output in memory for the next, and writes the company's rows of
-each group (the statements, `kpi`, `splits`, `prices`, `estimates`, `ratios`) in one transaction. Several
+each group (the statements, `kpi`, `splits`, `prices`, `estimates`, `ratios`, `graph`) in one transaction. Several
 companies run at once (`--jobs`, default 4). A company that fails keeps the
-rows it had, and so does a failed `kpi`, `splits`, `prices`, `estimates` or `ratios` group; the others are
+rows it had, and so does a failed `kpi`, `splits`, `prices`, `estimates`, `ratios` or `graph` group; the others are
 written, and the run lists every failure last and exits non-zero. A stage
 that reads a table a failed group of the run was to build is not run
 either and is listed with the failures (`_unbuilt` in
@@ -406,8 +419,8 @@ config tables: reading another raises, since run alone it would read that
 table as empty.
 
 **What the statements publish.** Another pipeline never reads a statement
-table. What the KPI and ratio pipelines need of the statements they read
-as six frames with fixed columns, built by
+table. What the KPI, ratio and graph pipelines need of the statements they read
+as seven frames with fixed columns, built by
 [published.py](filings/refresh/published.py) from the statement tables and
 stored nowhere:
 
@@ -429,6 +442,10 @@ stored nowhere:
   member there and is no member's own name (Moody's MIS and MA). The KPI
   refresh renames a member by it, and the extractor reads the same rows as
   a segment's other names.
+- `revenue_breakdowns`, for the graph: each set of members of an axis
+  that adds up to revenue or to a member of that axis, as
+  `dimension_breakdowns` stores it, with its first and last fiscal year
+  (Apple's iPhone, iPad, Mac and Wearables to Products from fiscal 2019).
 - `statement_lines`, for the ratios: every undimensioned line of the five
   statements by statement, concept and label, per quarter and year, with
   its unit, `value` as the tables show it and `original_value` as first
@@ -456,7 +473,7 @@ What a column of `quarterly_financials` means is known in that module
 only: tests hold that no KPI stage declares a statement table, that KPI
 code (the stages, [filings/kpis/](filings/kpis/), the `kpi_*` scripts)
 imports no statement stage and names no statement table, and that the
-six frames keep their columns. The same holds for the ratios. A new reader of the statements gets a
+seven frames keep their columns. The same holds for the ratios and the graph. A new reader of the statements gets a
 frame there, not a query of its own.
 
 **Statements first, then KPIs.** The KPIs depend on the statements and
@@ -574,12 +591,26 @@ the daily valuation ratios divide that day's close by (`GET /ratios/`,
 `GET /ratios/latest`). It follows the statements, the KPIs, the splits
 (a per-share figure is put on today's share count by `stock_splits`), the
 prices and the estimates, so any refresh that selects a stage of any of
-them runs it last. A failing KPI, split, price,
-estimate or ratio stage leaves its group's tables as they were and never
-blocks the statements. `STAGES=kpi`, `STAGES=splits`, `STAGES=prices`,
-`STAGES=estimates` or `STAGES=ratios` runs a group (and `STAGES=kpi` or
-`STAGES=splits` the estimates and the ratios after it, `STAGES=prices`
-or `STAGES=estimates` the ratios).
+them runs it after them.
+Last runs the `graph` group ([graph/stages.py](filings/graph/stages.py),
+[docs/entity-graph.md](docs/entity-graph.md)): `graph_nodes`, the
+company, each segment, product line and region it reports revenue on
+(from `segment_members` and `revenue_breakdowns`) or a KPI series is
+split by, and each KPI series; `graph_names`, every name a node goes by
+(its registrants' names, current and former, a label as filed, a short
+name); and `graph_edges`, the company's segments, product lines and
+regions, a line that is part of another, and the node each metric
+measures, each with its fiscal years and what shows it, which `GET
+/graph/` serves. It follows the statements and the KPIs, so a refresh
+that selects a stage of either runs it after them, and `make
+entities-ingest` runs it for the companies whose registrants changed.
+A failing KPI, split, price, estimate, ratio or graph stage leaves its
+group's tables as they were and never blocks the statements.
+`STAGES=kpi`, `STAGES=splits`, `STAGES=prices`, `STAGES=estimates`,
+`STAGES=ratios` or `STAGES=graph` runs a group (and `STAGES=kpi` the
+estimates, the ratios and the graph after it, `STAGES=splits` the
+estimates and the ratios, `STAGES=prices` or `STAGES=estimates` the
+ratios).
 
 Rules shared by several stages (override precedence, the two conflict rules,
 rounding tolerances, unit canonicalisation, hashed row ids, sort order and
@@ -1853,6 +1884,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell, trading days a listing in another currency than its company reports in has no exchange rate for |
 | `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, periods with no day they were published, quarters dated by a release that prints none of their results, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses (market ratios included), ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, daily bases far from their four quarters as first printed, and every input's coverage per company |
 | `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% within 14 days on today's share count with no release before it, quarters whose actual follows neither of the company's EPS series, the basis of the actuals by company, archived pages read as nothing, archived figures in another currency than the live ones, manual estimates off the provider consensus of their day, the listings the agent should source (`make estimates-due`), listings whose last bar has no forward P/E or PEG to divide by, the share of each year's trading days with a forward base, and coverage by company, origin and year |
+| `23_graph.sql` | The entity graph: companies with filings and no graph or no SIC code, members with revenue on a segment, product or region cut that no node goes by, KPI-only lines beside a statement line whose name holds theirs (one line under two names, or two lines), and KPI series on a cut that measure the company because the cut names no node |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -1862,7 +1894,7 @@ How to read each file's rows, and which rows are not defects: `01`-`12` in
 [docs/market-data.md](docs/market-data.md) (Diagnostics and monitoring),
 `21` in [review-company](.claude/skills/review-company/references/reading-ratios.md),
 with the rows already read in [docs/ratios.md](docs/ratios.md) (sections 4,
-6 and 10).
+6 and 10), `23` in [docs/entity-graph.md](docs/entity-graph.md) (section 8).
 
 ## Balance Sheet structure
 
@@ -4058,6 +4090,40 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
 - Statement or KPI figures that are wrong are fixed there, not here: `21`
   lists them (a negative quarter, four quarters that miss the year), and
   docs/ratios.md section 6 lists those found when the lists were tuned.
+
+## Entity graph
+
+Each company's graph of what it reports on: the company, its segments,
+product lines and regions, and its KPI series as nodes, every name each
+goes by, and the edges between them, each with its fiscal years and a
+basis that says what shows it. It is the core dataset for comp sets,
+metric matching and the money flow between companies; the design, the
+owner's decisions and the phases are in
+[docs/entity-graph.md](docs/entity-graph.md). Phase 1 is built: the
+registrants and the structural graph. No model reads anything yet.
+
+```bash
+make entities-ingest                     # every company's registrants (SIC code, names), then the graph of those that changed
+make refresh COMPANY_IDS=7 STAGES=graph  # the graph alone, from what is stored
+make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, revenue members no node goes by, KPI lines beside a statement line, cuts that measure the company
+```
+
+- A member of revenue's segment, product or region cut is a node where
+  it is a line of the business: in a stored revenue breakdown, a
+  reporting segment with revenue, or a member with two fiscal years of
+  revenue or more. Bookkeeping members never are (`is_bookkeeping` in
+  [published.py](filings/refresh/published.py), which the KPI segment
+  list reads too). A member a KPI series alone names is a node as well.
+  There is one node per name in the company, whichever axis holds it.
+- A name is joined to a node by the node's own name, a label as filed
+  the statements rename (Moody's "MIS"), a label without its footnote
+  mark, or a half of a name that ends in its short name (Netflix's
+  "UCAN"). A name two nodes go by means neither.
+- A nested split's label ("Non-U.S. - MA - Data and Information") is no
+  node: its steps give `part_of` and `operates_in` edges, and a line
+  that two segments cut is part of neither.
+- `GET /graph/?ticker=&kinds=` serves the nodes, their names and the
+  edges.
 
 ## Guardrails
 

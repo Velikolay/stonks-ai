@@ -19,6 +19,8 @@ from api.estimates import router as estimates_router
 from api.estimates import set_filings_db as set_estimates_filings_db
 from api.financials import router as financials_router
 from api.financials import set_filings_db
+from api.graph import router as graph_router
+from api.graph import set_filings_db as set_graph_filings_db
 from api.issues import router as issues_router
 from api.issues import set_filings_db as set_issues_filings_db
 from api.kpi_review import router as kpi_review_router
@@ -67,6 +69,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_ratios_filings_db,
         set_kpi_review_filings_db,
         set_issues_filings_db,
+        set_graph_filings_db,
     ):
         set_db(filings_db)
     logger.info("FilingsDatabase initialized")
@@ -81,7 +84,7 @@ app = FastAPI(
     title="Stonks AI filings API",
     description=(
         "Statements, segments, KPIs and stock splits from SEC filings, "
-        "daily prices, analyst consensus and ratios"
+        "daily prices, analyst consensus, ratios and each company's entity graph"
     ),
     version="1.0.0",
     lifespan=lifespan,
@@ -121,3 +124,4 @@ app.include_router(estimates_admin_router)
 app.include_router(ratios_router)
 app.include_router(kpi_review_router)
 app.include_router(issues_router)
+app.include_router(graph_router)

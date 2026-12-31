@@ -1,0 +1,124 @@
+-- The entity graph (docs/entity-graph.md): each company's nodes in
+-- derived.graph_nodes (the company, its segments, product lines, regions and
+-- KPI series), every name each goes by in derived.graph_names, and the
+-- edges between them in derived.graph_edges, rebuilt by the refresh's graph
+-- group from what the statements publish, the KPI tables and the
+-- registrants make entities-ingest stores.
+
+\echo '--- Companies with filings and no graph, or no SIC code ---'
+-- No company node: the graph group has not run since the company was
+-- ingested (make refresh COMPANY_IDS=<id>). No SIC code: its registrants'
+-- profiles are not stored (make entities-ingest COMPANY_IDS=<id>), or EDGAR
+-- gives the registry number of its latest filing none.
+SELECT c.id AS company_id,
+       c.name,
+       n.id IS NOT NULL AS has_graph,
+       n.sic,
+       (SELECT count(*) FROM core.registrants r
+        JOIN core.filing_entities e ON e.registry = r.registry AND e.number = r.number
+        WHERE e.company_id = c.id) AS registrants
+FROM core.companies c
+LEFT JOIN derived.graph_nodes n ON n.company_id = c.id AND n.kind = 'company'
+WHERE EXISTS (SELECT 1 FROM core.filings f WHERE f.company_id = c.id AND NOT f.is_shell)
+  AND (n.id IS NULL OR n.sic IS NULL)
+ORDER BY c.id;
+
+\echo '--- Revenue members that are no node ---'
+-- A member of revenue on a segment, product or region cut that no node goes
+-- by. The rule leaves out bookkeeping members (corporate, eliminations,
+-- hedging, reconciling items: Corporate and Other, Hedging gains (losses))
+-- and a member of one fiscal year in no breakdown (Apple's one-off
+-- adjustments), and a nested split ("Americas - MA") names lines, not one.
+-- Any other row is a line the graph lacks.
+WITH members AS (
+    SELECT company_id,
+           axis,
+           member,
+           count(DISTINCT fiscal_year) AS years,
+           min(fiscal_year) AS first_year,
+           max(fiscal_year) AS last_year
+    FROM derived.yearly_financials
+    WHERE statement = 'Income Statement'
+      AND normalized_label = 'Revenue'
+      AND axis IN ('Business Segment', 'Geographical', 'Product')
+      AND member <> ''
+      AND member NOT LIKE '% - %'
+      AND value IS NOT NULL
+    GROUP BY company_id, axis, member
+)
+SELECT m.company_id,
+       m.axis,
+       m.member,
+       m.years,
+       m.first_year,
+       m.last_year,
+       EXISTS (
+           SELECT 1 FROM derived.dimension_breakdowns b
+           WHERE b.company_id = m.company_id
+             AND b.statement = 'Income Statement'
+             AND b.normalized_label = 'Revenue'
+             AND b.axis = m.axis
+             AND (b.parent_member = m.member OR m.member = ANY(b.members))
+       ) AS in_breakdown
+FROM members m
+WHERE EXISTS (SELECT 1 FROM derived.graph_nodes g WHERE g.company_id = m.company_id)
+  AND NOT EXISTS (
+      SELECT 1 FROM derived.graph_names n
+      JOIN derived.graph_nodes g ON g.id = n.node_id AND g.company_id = n.company_id
+      WHERE n.company_id = m.company_id
+        AND g.kind IN ('segment', 'product', 'region')
+        AND lower(n.name) = lower(m.member)
+  )
+ORDER BY m.company_id, m.axis, m.member;
+
+\echo '--- KPI lines beside a statement line whose name holds theirs ---'
+-- A segment, product line or region only a KPI series names, of the same
+-- kind as a node of the statements whose name holds its name as whole words
+-- (or the reverse): one line under two names that the naming rules do not
+-- join (TSMC's releases' EMEA beside its 20-F's "Europe, the Middle East
+-- and Africa" is joined by neither), or two lines (Microsoft's fiscal 2027
+-- Devices and Consumer beside its fiscal 2013-2015 segment, "Devices and
+-- Consumer (FY2013-FY2015)").
+WITH lines AS (
+    SELECT company_id, id, kind, name, source, first_year, last_year,
+           ' ' || trim(regexp_replace(lower(name), '[^a-z0-9]+', ' ', 'g')) || ' ' AS words
+    FROM derived.graph_nodes
+    WHERE kind IN ('segment', 'product', 'region')
+)
+SELECT k.company_id,
+       k.kind,
+       k.name AS kpi_line,
+       k.first_year AS kpi_first_year,
+       k.last_year AS kpi_last_year,
+       s.name AS statement_line,
+       s.first_year AS statement_first_year,
+       s.last_year AS statement_last_year
+FROM lines k
+JOIN lines s
+  ON s.company_id = k.company_id
+ AND s.kind = k.kind
+ AND s.source = 'statements'
+ AND (s.words LIKE '%' || k.words || '%' OR k.words LIKE '%' || s.words || '%')
+WHERE k.source = 'kpis'
+ORDER BY k.company_id, k.kind, k.name, s.name;
+
+\echo '--- KPI series on a cut that measure the company ---'
+-- A KPI series split by a segment, product or region member that names no
+-- node, so its measures edge goes to the company: a bookkeeping member
+-- (Corporate), or a name of a line the naming rules do not read as that
+-- line's.
+SELECT m.company_id,
+       m.metric,
+       m.axis,
+       m.member,
+       m.first_year,
+       m.last_year
+FROM derived.graph_nodes m
+JOIN derived.graph_edges e
+  ON e.company_id = m.company_id AND e.subject_id = m.id AND e.predicate = 'measures'
+JOIN derived.graph_nodes c
+  ON c.company_id = e.company_id AND c.id = e.object_id AND c.kind = 'company'
+WHERE m.kind = 'metric'
+  AND m.member <> ''
+  AND m.axis IN ('Business Segment', 'Geographical', 'Product')
+ORDER BY m.company_id, m.metric, m.axis, m.member;

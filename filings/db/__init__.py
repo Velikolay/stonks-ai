@@ -23,11 +23,13 @@ from .exchange_rates import ExchangeRateOperationsAsync
 from .filings import FilingOperationsAsync
 from .financial_facts import FinancialFactOperationsAsync
 from .financial_facts_overrides import FinancialFactsOverridesOperationsAsync
+from .graph import GraphOperationsAsync
 from .issues import IssueOperationsAsync
 from .kpis import KpiReviewOperationsAsync, KpisOperationsAsync
 from .prices import PriceOperationsAsync
 from .quarterly_financials import QuarterlyFinancialsOperationsAsync
 from .ratios import RatiosOperationsAsync
+from .registrants import RegistrantOperationsAsync
 from .splits import SplitsOperationsAsync
 from .yearly_financials import YearlyFinancialsOperationsAsync
 
@@ -91,6 +93,8 @@ class AsyncFilingsDatabase:
         self.splits = SplitsOperationsAsync(self._engine)
         self.prices = PriceOperationsAsync(self._engine)
         self.ratios = RatiosOperationsAsync(self._engine)
+        self.registrants = RegistrantOperationsAsync(self._engine)
+        self.graph = GraphOperationsAsync(self._engine)
         self.estimates = EstimateOperationsAsync(self._engine)
         self.issues = IssueOperationsAsync(self._engine)
 
