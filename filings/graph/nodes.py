@@ -11,17 +11,31 @@
   revenue in two fiscal years or more (Costco's Fresh Foods, Moody's
   Corporate Finance (CFG) on its segment axis, which no breakdown holds).
   A member of one year in no breakdown is no line: Apple's one-off revenue
-  adjustments on its product axis. Bookkeeping members (corporate,
-  eliminations, hedging) never are (``published.is_bookkeeping``).
+  adjustments on its product axis. A bookkeeping member
+  (``published.is_bookkeeping``) is no line.
+- A bookkeeping member that reconciles the lines to the whole (corporate,
+  eliminations, hedging, unallocated and reconciling items: Microsoft's
+  Corporate and Other, Alphabet's Hedging gains (losses), Moody's
+  Eliminations) is a ``reconciling`` node where revenue, operating income
+  or a segment note's measure is reported on it, dated by the years any
+  line is (S&P Global's equity in income of unconsolidated subsidiaries
+  reports operating income alone). A whole of lines (a total, the whole of
+  the segments: :data:`filings.graph.naming.WHOLE`) is none: it is the
+  company, or the line it totals.
 - A member label of a nested split names a path of lines ("Americas -
   MA"), and is no node (:mod:`filings.graph.naming`); the edges read it.
 - A member a KPI series alone names, on a segment, product or region
   axis, is a node too (Visa's credit and debit, Microsoft's fiscal
-  2003-2009 divisions): the lines a company reports figures for. A KPI
-  member that is another name of a node is that node: a label as filed
-  the statements show under another name, or a half of a short name
-  (Netflix's letters' "UCAN" is its statements' "United States and Canada
-  (UCAN)", Moody's "Corporate Finance" its "Corporate finance (CFG)").
+  2003-2009 divisions): the lines a company reports figures for, and a
+  reconciling node where it is bookkeeping and no whole (Uber's
+  "Corporate G&A and Platform R&D", which its Adjusted EBITDA is split
+  by). A KPI member that is another name of a node is that node: a label
+  as filed the statements show under another name, a half of a short
+  name (Netflix's letters' "UCAN" is its statements' "United States and
+  Canada (UCAN)", Moody's "Corporate Finance" its "Corporate finance
+  (CFG)"), or a total of the line (Walmart's "Total U.S." comparable
+  sales, its statements' "U.S." region). A whole of lines that names no
+  node is none.
 - Each KPI series, by key and cut, except the notes' figures only the
   ratio inputs read (category ``input``).
 
@@ -47,12 +61,13 @@ from filings.core.ids import positive_hash
 from filings.core.schemas import GRAPH_NODES
 from filings.refresh.published import MEMBER_AXES, is_bookkeeping
 
-from .naming import is_path, name_index, other_names, resolve
+from .naming import is_path, is_whole, name_index, other_names, resolve
 
 COMPANY = "company"
 SEGMENT = "segment"
 PRODUCT = "product"
 REGION = "region"
+RECONCILING = "reconciling"
 METRIC = "metric"
 #: The kind of a member that is no reporting segment, by its axis.
 AXIS_KINDS = {"Business Segment": SEGMENT, "Product": PRODUCT, "Geographical": REGION}
@@ -63,8 +78,11 @@ SEGMENT_AXIS = "Business Segment"
 #: the whole line, is a line of one (Moody's Corporate Finance (CFG), of
 #: Moody's Investors Service).
 LINE_KINDS = {**AXIS_KINDS, SEGMENT_AXIS: PRODUCT}
-#: Member nodes' kinds.
+#: The kinds of a line of the business, which comp sets and breakdowns
+#: read.
 MEMBER_KINDS = (SEGMENT, PRODUCT, REGION)
+#: The kinds of node a member of a cut is: a line, or a reconciling item.
+CUT_KINDS = (*MEMBER_KINDS, RECONCILING)
 #: The fiscal years of revenue that make a member in no breakdown a line.
 LINE_YEARS = 2
 #: KPI categories that are no metric of the business: a note's figure only
@@ -156,6 +174,12 @@ def _breakdown_members(
     return named
 
 
+def is_reconciling(member: str) -> bool:
+    """Whether a member is bookkeeping that reconciles the lines to the
+    whole: bookkeeping, and no whole of lines."""
+    return is_bookkeeping(member) and not is_whole(member)
+
+
 def _axis_rank(axis: str) -> int:
     return MEMBER_AXES.index(axis) if axis in MEMBER_AXES else len(MEMBER_AXES)
 
@@ -163,7 +187,8 @@ def _axis_rank(axis: str) -> int:
 def statement_member_nodes(
     company_id: int, segment_members: pl.DataFrame, revenue_breakdowns: pl.DataFrame
 ) -> list[dict]:
-    """The members of revenue's cuts that are lines of the business."""
+    """The members of revenue's cuts that are lines of the business, and
+    the reconciling items reported beside them."""
     in_breakdown = _breakdown_members(revenue_breakdowns)
     of_whole = _breakdown_members(revenue_breakdowns, whole_only=True)
     lines = []
@@ -171,17 +196,21 @@ def statement_member_nodes(
         axis, member = r["axis"], r["member"]
         if axis not in MEMBER_AXES or not member or is_path(member):
             continue
-        if is_bookkeeping(member):
-            continue
         reporting = bool(r["has_operating_income"] or r["reports_segment_measure"])
         years = r["revenue_rows"] or 0
         revenue = years > 0
+        if is_bookkeeping(member):
+            if is_reconciling(member) and (revenue or reporting):
+                lines.append({**r, "reporting": False, "reconciling": True})
+            continue
         if (
             (axis, member) in in_breakdown
             or (reporting and revenue)
             or years >= LINE_YEARS
         ):
-            lines.append({**r, "reporting": reporting and revenue})
+            lines.append(
+                {**r, "reporting": reporting and revenue, "reconciling": False}
+            )
     by_name: dict[str, list[dict]] = {}
     for r in lines:
         by_name.setdefault(r["member"].casefold(), []).append(r)
@@ -201,13 +230,21 @@ def statement_member_nodes(
             r["axis"] == SEGMENT_AXIS and (r["axis"], r["member"]) in of_whole
             for r in group
         )
-        firsts = [r["first_revenue_year"] for r in group if r["first_revenue_year"]]
-        lasts = [r["last_revenue_year"] for r in group if r["last_revenue_year"]]
+        if head["reconciling"]:
+            # Dated by any line reported on it, since a corporate member may
+            # report operating income alone.
+            kind = RECONCILING
+            firsts = [r["first_year"] for r in group if r["first_year"]]
+            lasts = [r["last_year"] for r in group if r["last_year"]]
+        else:
+            kind = SEGMENT if segment else LINE_KINDS[head["axis"]]
+            firsts = [r["first_revenue_year"] for r in group if r["first_revenue_year"]]
+            lasts = [r["last_revenue_year"] for r in group if r["last_revenue_year"]]
         nodes.append(
             _row(
                 company_id,
                 id=member_node_id(company_id, head["member"]),
-                kind=SEGMENT if segment else LINE_KINDS[head["axis"]],
+                kind=kind,
                 name=head["member"],
                 axis=head["axis"],
                 member=head["member"],
@@ -272,13 +309,12 @@ def kpi_member_nodes(
 ) -> list[dict]:
     """The members KPI series name on a segment, product or region axis
     that name no node of ``index``, which gains each node made; the member
-    of more rows first."""
+    of more rows first. A whole of lines that names no node is none, and a
+    reconciling member is a reconciling node."""
     by_name: dict[str, list[dict]] = {}
     for r in series.iter_rows(named=True):
         axis, member = r["axis"], r["member"]
         if axis not in MEMBER_AXES or not member or is_path(member):
-            continue
-        if is_bookkeeping(member):
             continue
         by_name.setdefault(member.casefold(), []).append(r)
     groups = []
@@ -289,7 +325,7 @@ def kpi_member_nodes(
     nodes = []
     for group in groups:
         head = group[0]
-        if resolve(index, head["member"]) is not None:
+        if resolve(index, head["member"]) is not None or is_whole(head["member"]):
             continue
         node = member_node_id(company_id, head["member"])
         for name in (head["member"], *other_names(head["member"])):
@@ -298,7 +334,11 @@ def kpi_member_nodes(
             _row(
                 company_id,
                 id=node,
-                kind=AXIS_KINDS[head["axis"]],
+                kind=(
+                    RECONCILING
+                    if is_reconciling(head["member"])
+                    else AXIS_KINDS[head["axis"]]
+                ),
                 name=head["member"],
                 axis=head["axis"],
                 member=head["member"],

@@ -3,9 +3,10 @@
 Status (2026-12-31): phase 1 is built. It covers the registrants (each
 registry number's SIC code and every name it filed under, from EDGAR's
 submissions file) and the `graph` refresh group. That group builds each
-company's nodes (the company, its segments, product lines, regions and
-KPI series), every name each node goes by, and the edges between them
-(`has_segment`, `has_product`, `operates_in`, `part_of`, `measures`).
+company's nodes (the company, its segments, product lines, regions,
+reconciling items and KPI series), every name each node goes by, and the
+edges between them (`has_segment`, `has_product`, `operates_in`,
+`has_reconciling_item`, `part_of`, `measures`).
 It also adds `GET /graph/` and diagnostic `23`. Phases 2 to 8 (section 9)
 add the counterparties, the comp sets, metric matching, customers and
 suppliers, and investors; section 10 designs them.
@@ -113,6 +114,7 @@ hashed from what it is, so a refresh gives it the same id every time.
 | `segment` | name in the company | a member of revenue's cuts that is a reporting segment with revenue, or a part of a breakdown of the whole line on the segment axis |
 | `product` | name in the company | a member of the product axis, or of the segment axis that is no segment, that is a line of the business (below) |
 | `region` | name in the company | a member of the geographic axis that is a line of the business |
+| `reconciling` | name in the company | a bookkeeping member that reconciles the lines to the whole, where revenue, operating income or a segment note's measure is reported on it, or a KPI series is cut by it (below) |
 | `metric` | KPI series (key and cut) | the KPI period tables, without the category `input`, the notes' figures that only the ratio inputs read |
 
 **A member is a line of the business** where it is in a stored revenue
@@ -123,10 +125,26 @@ it), or a member with revenue in two fiscal years or more
 (`LINE_YEARS`): Costco's Fresh Foods, and Moody's Corporate Finance (CFG)
 on its segment axis, which no breakdown holds. A member with one year of
 revenue and in no breakdown is not a line: Apple's one-off revenue
-adjustments on its product axis. Bookkeeping members (corporate,
-eliminations, reconciling items, hedging, the whole of the segments)
-never are lines (`published.is_bookkeeping`, the rule the KPI segment
-list reads too).
+adjustments on its product axis. A bookkeeping member
+(`published.is_bookkeeping`, the rule the KPI segment list reads too) is
+never a line.
+
+**Reconciling items.** Of the bookkeeping members, those that reconcile
+the lines to the whole (corporate, eliminations, hedging, unallocated and
+reconciling items) are nodes of their own kind, `reconciling`, where
+revenue, operating income or a segment note's measure is reported on
+them: Microsoft's Corporate and Other, Alphabet's Hedging gains (losses),
+Moody's Eliminations, Walmart's Corporate and support. A segment's
+figures and the reconciling items beside it add up to the company's, so
+a segment comp table and the money flow graph can say where the rest
+went. A reconciling node is dated by the years any line is reported on
+it, since one may report operating income alone (S&P Global's equity in
+income of unconsolidated subsidiaries), and it is no reporting segment
+though a segment note's measure is reported on it (Walmart's). It is
+part of no line, cuts none, and never enters a comp set. The rest of the
+bookkeeping members are a whole of lines (`naming.WHOLE`: a total,
+Netflix's "Reportable Segment", Alphabet's 2011-2013 "Operating
+Segments"), which is no node: it is the company, or the line it totals.
 
 **One node per name.** A reporting segment sits on revenue's axis (Amazon's
 North America, International and AWS are on Product), so a member is one
@@ -148,8 +166,14 @@ reads it. It is a cut of several lines, so the edges read it instead
 **KPI members.** A member that only a KPI series names, on a segment,
 product or region axis, is a node too (Visa's credit and debit,
 Microsoft's fiscal 2003-2009 divisions): it is a line the company reports
-figures for. A KPI member that is another name of a node is that node
-(below), and its kind is its axis's (`AXIS_KINDS`).
+figures for, and its kind is its axis's (`AXIS_KINDS`). A bookkeeping
+member that reconciles is a reconciling node (Uber's "Corporate G&A and
+Platform R&D", which its Adjusted EBITDA is split by beside its
+segments'). A KPI member that is another name of a node is that node
+(below), and so is a total of a node's line: Walmart's releases split
+comparable sales by Walmart U.S., Sam's Club and "Total U.S.", the two
+together, which is its statements' "U.S." region. A whole that totals no
+node is no node, and its series measures the company.
 
 **Names a member goes by** ([naming.py](../filings/graph/naming.py)):
 
@@ -182,7 +206,7 @@ that gives it, in this order:
 | `registrant` | each registry number's current name, from the first filing of that number (or the end of its last former name, where later: S&P Global Inc. from 2016-05-03) to its last filing, and open-ended for the number of the company's latest filing (Google Inc.'s holds until the quarter before Alphabet); a name the number took after the company's last filing under it is none of the company's (Broadcom Pte. Ltd.) |
 | `former_name` | a former name, over the days EDGAR gives it |
 | `company` | the name the company is pinned under |
-| `statements`, `kpis` | a member node's own name |
+| `statements`, `kpis` | a member or reconciling node's own name |
 | `filed_label` | a label as filed that the statements show under the node's name, without its footnote mark |
 | `short_name` | a half of a name that ends in its short name |
 
@@ -199,9 +223,10 @@ it:
 | Predicate | Subject to object | Shown by |
 | --- | --- | --- |
 | `has_segment`, `has_product`, `operates_in` | company to its member node, by the node's kind | the years the member has revenue (a KPI member's, the years its series runs) |
+| `has_reconciling_item` | company to its reconciling node | the years any line is reported on it (a KPI member's, the years its series runs). A reconciling item has no `part_of` and is cut by no path |
 | `part_of` | member to the member a revenue breakdown adds it up to | Apple's iPhone to Products from fiscal 2019, Mac desktops to Mac in fiscal 2008-2012, over the years the breakdown held |
 | `part_of`, `operates_in` | product line to segment, segment to region, read from a nested split's path | Moody's "Non-U.S. - MA - Data and Information": Data and Information is part of Moody's Analytics, which operates outside the U.S., over the years the path has revenue |
-| `measures` | metric to the member node its cut names (by any of the node's names), else to the company | the KPI series' years. A cut that names no node (a class of stock) measures the company |
+| `measures` | metric to the member or reconciling node its cut names (by any of the node's names, or as the total of it), else to the company | the KPI series' years. A cut that names no node (a class of stock, a whole that totals none) measures the company |
 
 A path's step names a node by any name the node goes by. A product line
 is `part_of` a segment only where every path that names it names that
@@ -214,40 +239,45 @@ and a path show one edge, the breakdown's basis is kept.
 
 ## 7. Coverage
 
-Built in memory from the live database for every company on 2026-12-31,
-with nothing written:
+Built on rag_db for every company on 2026-12-31:
 
-| Company | SIC | Segments | Products | Regions | Metrics | Names | `part_of` | Cross cuts |
-| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Apple | 3571 Electronic Computers | 6 | 15 | 4 | 63 | 35 | 8 | 0 |
-| Alphabet | 7370 Computer Programming, Data Processing | 5 | 9 | 6 | 104 | 39 | 6 | 0 |
-| Amazon | 5961 Catalog & Mail-Order | 3 | 10 | 5 | 55 | 29 | 0 | 0 |
-| Microsoft | 7372 Prepackaged Software | 20 | 29 | 2 | 123 | 60 | 4 | 0 |
-| Tesla | 3711 Motor Vehicles | 2 | 16 | 8 | 56 | 37 | 5 | 0 |
-| Uber | 7389 Business Services, NEC | 3 | 5 | 8 | 72 | 31 | 0 | 0 |
-| Netflix | 7841 Video Tape Rental | 5 | 2 | 5 | 107 | 22 | 0 | 0 |
-| NVIDIA | 3674 Semiconductors | 7 | 10 | 7 | 68 | 35 | 2 | 0 |
-| Meta | 7370 Computer Programming, Data Processing | 2 | 3 | 6 | 46 | 15 | 2 | 0 |
-| AMD | 3674 Semiconductors | 10 | 8 | 7 | 87 | 35 | 2 | 0 |
-| Visa | 7389 Business Services, NEC | 0 | 12 | 8 | 76 | 27 | 0 | 0 |
-| Mastercard | 7389 Business Services, NEC | 0 | 9 | 11 | 157 | 24 | 0 | 0 |
-| S&P Global | 7320 Consumer Credit Reporting | 14 | 6 | 4 | 110 | 44 | 4 | 0 |
-| Broadcom | 3674 Semiconductors | 7 | 3 | 11 | 51 | 26 | 3 | 0 |
-| Walmart | 5331 Variety Stores | 3 | 2 | 2 | 83 | 17 | 0 | 0 |
-| Moody's | 7320 Consumer Credit Reporting | 3 | 29 | 6 | 108 | 69 | 17 | 10 |
-| Costco | 5331 Variety Stores | 3 | 8 | 14 | 65 | 34 | 2 | 0 |
-| Palantir | 7372 Prepackaged Software | 2 | 0 | 4 | 48 | 13 | 0 | 0 |
-| TSMC | 3674 Semiconductors | 0 | 2 | 11 | 48 | 16 | 0 | 0 |
-| ASML | 3559 Special Industry Machinery | 0 | 13 | 9 | 48 | 37 | 11 | 0 |
-| SoFi | 6199 Finance Services | 3 | 14 | 2 | 80 | 22 | 0 | 0 |
-| **All** | | **98** | **205** | **140** | **1,655** | **667** | **66** | **10** |
+| Company | SIC | Segments | Products | Regions | Reconciling | Metrics | Names | `part_of` | Cross cuts |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Apple | 3571 Electronic Computers | 6 | 15 | 4 | 1 | 63 | 36 | 8 | 0 |
+| Alphabet | 7370 Computer Programming, Data Processing | 5 | 9 | 6 | 2 | 104 | 42 | 6 | 0 |
+| Amazon | 5961 Catalog & Mail-Order | 3 | 10 | 5 | 0 | 55 | 29 | 0 | 0 |
+| Microsoft | 7372 Prepackaged Software | 20 | 29 | 2 | 2 | 123 | 62 | 4 | 0 |
+| Tesla | 3711 Motor Vehicles | 2 | 16 | 8 | 0 | 56 | 37 | 5 | 0 |
+| Uber | 7389 Business Services, NEC | 3 | 5 | 8 | 1 | 72 | 32 | 0 | 0 |
+| Netflix | 7841 Video Tape Rental | 5 | 2 | 5 | 0 | 107 | 22 | 0 | 0 |
+| NVIDIA | 3674 Semiconductors | 7 | 10 | 7 | 1 | 68 | 36 | 2 | 0 |
+| Meta | 7370 Computer Programming, Data Processing | 2 | 3 | 6 | 0 | 46 | 15 | 2 | 0 |
+| AMD | 3674 Semiconductors | 10 | 8 | 7 | 1 | 87 | 36 | 2 | 0 |
+| Visa | 7389 Business Services, NEC | 0 | 12 | 8 | 0 | 76 | 27 | 0 | 0 |
+| Mastercard | 7389 Business Services, NEC | 0 | 9 | 11 | 0 | 157 | 24 | 0 | 0 |
+| S&P Global | 7320 Consumer Credit Reporting | 14 | 6 | 4 | 3 | 110 | 52 | 4 | 0 |
+| Broadcom | 3674 Semiconductors | 7 | 3 | 11 | 1 | 51 | 27 | 3 | 0 |
+| Walmart | 5331 Variety Stores | 3 | 2 | 2 | 1 | 83 | 20 | 0 | 0 |
+| Moody's | 7320 Consumer Credit Reporting | 3 | 29 | 6 | 1 | 108 | 70 | 17 | 10 |
+| Costco | 5331 Variety Stores | 3 | 8 | 14 | 0 | 65 | 34 | 2 | 0 |
+| Palantir | 7372 Prepackaged Software | 2 | 0 | 4 | 0 | 48 | 13 | 0 | 0 |
+| TSMC | 3674 Semiconductors | 0 | 2 | 11 | 0 | 48 | 16 | 0 | 0 |
+| ASML | 3559 Special Industry Machinery | 0 | 13 | 9 | 0 | 48 | 37 | 11 | 0 |
+| SoFi | 6199 Finance Services | 3 | 14 | 2 | 1 | 80 | 26 | 0 | 0 |
+| **All** | | **98** | **205** | **140** | **15** | **1,655** | **693** | **66** | **10** |
 
 Cross cuts are the `operates_in` edges from a segment to a region that a
 path shows. Moody's are its only ones, since only Moody's statements cut
 revenue by nested splits. Microsoft's 20 segments are each segment it has
 reported since fiscal 2003, its fiscal 2003-2009 divisions among them.
 Visa, Mastercard, TSMC and ASML report one segment and get no segment
-node.
+node. The 15 reconciling items are the statements' corporate,
+elimination, hedging and unallocated members at 12 companies (S&P
+Global's three: Corporate, Intersegment Elimination and its equity in
+income of unconsolidated subsidiaries), and Uber's corporate G&A and
+platform R&D, which only its KPI series cut by. Their 11 names beyond
+their own are labels as filed the statements show under them (S&P
+Global's "General corporate expense" under Corporate).
 
 ## 8. Reading it
 
@@ -277,13 +307,15 @@ Diagnostic `23` ([23_graph.sql](../sql/diagnostics/23_graph.sql)) lists:
 2. **Revenue members that are no node.** A member with revenue on a
    segment, product or region cut that the node rule counts as a line
    (two fiscal years of revenue or more, a breakdown, or operating
-   income) and that no node goes by. The section leaves out what the rule
-   leaves out: bookkeeping members, by the same pattern
-   (`published.BOOKKEEPING`, which a test holds the SQL to), and a member
-   of one fiscal year in no breakdown (Apple's revenue adjustments,
+   income) or as a reconciling item (any bookkeeping member with
+   revenue), and that no node goes by. The section leaves out what the
+   rule leaves out: a whole of lines (`naming.WHOLE`), and a member of
+   one fiscal year in no breakdown (Apple's revenue adjustments,
    Netflix's Non-US of 2017, Broadcom's Taiwan of 2025, TSMC's Foundry of
-   2015, Costco's Topic 606 columns). Every row is a line the graph
-   lacks; on 2026-12-31 it has none.
+   2015, Costco's Topic 606 columns). It reads both patterns as the rule
+   does (`naming.WHOLE`, `published.BOOKKEEPING`; a test holds the SQL to
+   them). Every row is a line or a reconciling item the graph lacks; on
+   2026-12-31 it has none.
 3. **KPI lines beside a statement line whose name holds theirs.** A
    KPI-only node of the same kind as a statement node, where one name
    holds the other as whole words. Either one line goes by two names
@@ -298,9 +330,13 @@ Diagnostic `23` ([23_graph.sql](../sql/diagnostics/23_graph.sql)) lists:
    rules. An alias joins such a pair in phase 2.
 4. **KPI series on a cut that measure the company.** A series split by a
    member that names no node, so its `measures` edge goes to the
-   company: a bookkeeping member (Uber's "Corporate G&A and Platform
-   R&D", Walmart's "Total U.S." comparable sales), or a line under a name
-   the rules do not read as that line's.
+   company: a whole that totals no node ("Total International" beside a
+   node named "Walmart International"), or a line under a name the rules
+   do not read as that line's. A whole that is the company's own line
+   ("Total revenues") is right there. On 2026-12-31 it has none: Uber's
+   two series on its corporate G&A and platform R&D measure that
+   reconciling item, and Walmart's two "Total U.S." comparable sales
+   series its U.S. region.
 
 ## 9. Phases
 
@@ -403,6 +439,7 @@ SIC codes (phase 1 adds the last).
 | --- | --- | --- |
 | Entity | `entity_id`; `company_id` where the entity is onboarded | `core.entities`. An SEC registrant is registered by its CIK (phase 1's `core.registrants` holds its profile); an entity with no CIK (OpenAI, Foxconn) is pinned in `migrations/data/global/entities.csv` |
 | Segment, product line, region | company and name, on the statements' axis and member | `segment_members`, the KPI members (built in phase 1) |
+| Reconciling item | company and name | the corporate, elimination, hedging and unallocated members beside the lines (built in phase 1); never a comp |
 | Metric | company, key (KPI, standard line or ratio), optional axis and member | the KPI catalog and tables (phase 1), `standard_lines` and the ratio catalog (phase 4) |
 | Activity | a key of `activities.csv` (cloud infrastructure, card network, digital advertising, foundry, warehouse retail ...) | a small taxonomy of our own: what makes two segments comparable when no filing names the pair |
 | Metric concept | a key of `metric-concepts.csv` (paid subscribers, payment volume, backlog, take rate ...) | the measure a company's metric is an instance of |
@@ -510,7 +547,11 @@ evidence, so the UI can say why two are comparable:
 The weights are set on a golden set of comp pairs (`make graph-eval`),
 not by hand per company. `comp_sets` are the pairs above the threshold or
 pinned, less the vetoed ones, ranked, per fiscal year. A comp outside the
-21 is a light node with its evidence and no metrics.
+21 is a light node with its evidence and no metrics. A segment comp pairs
+lines (`segment`, `product`, `region`) alone: a reconciling item is no
+business, but a segment comp table shows each company's reconciling
+items beside its segments, so the segments and the rest add up to the
+company.
 
 ### Verification of the later phases
 
@@ -550,9 +591,11 @@ pinned, less the vetoed ones, ranked, per fiscal year. A comp outside the
 
 ## 12. Tests and verification
 
-- [tests/filings/graph/](../tests/filings/graph/): the naming rules, the
-  nodes (Costco's two-year line, SoFi's segments from a whole-line
-  breakdown, Moody's CFG as a product line), the names and the edges
+- [tests/filings/graph/](../tests/filings/graph/): the naming rules (a
+  total names the line it totals), the nodes (Costco's two-year line,
+  SoFi's segments from a whole-line breakdown, Moody's CFG as a product
+  line, reconciling items from the statements and the KPIs, and no node
+  for a whole), the names and the edges
   (Moody's cross cuts: Data and Information part of MA in 2021-2024,
   Corporate Finance (CFG) part of MIS in 2019-2024, MA in Non-U.S. in
   2022-2024, and recurring revenue part of neither).
@@ -583,3 +626,12 @@ names, 21 of them former):
   and nothing else, and the graph group again compares equal under seeds
   7 and 13. A number EDGAR has no file for raises, so edgartools'
   placeholder never replaces a stored profile.
+- Reconciling items and totals: with the check constraints of `0014`
+  widened on rag_db by hand to the migration's, the graph gained 15
+  reconciling nodes, their 15 `has_reconciling_item` edges and 26 names,
+  and four `measures` edges moved off the company (Uber's Adjusted EBITDA
+  and non-GAAP operating income on its corporate G&A and platform R&D,
+  Walmart's two comparable sales series on "Total U.S."); no other node,
+  edge or name changed. The graph group compares equal under seeds 7 and
+  13, and `23` prints its section 3 alone. `segment_members` gained each
+  member's first and last year of any line, which no other reader reads.

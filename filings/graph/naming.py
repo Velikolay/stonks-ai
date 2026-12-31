@@ -14,6 +14,11 @@
 - A label as filed may end in a footnote mark ("Online stores (1)"), which
   is no part of it (the statements' ``FOOTNOTE_MARK`` in
   ``refresh/rules/facts.py``).
+- A total names the line it totals: Walmart's releases split comparable
+  sales by "Walmart U.S.", "Sam's Club" and "Total U.S.", the two together,
+  which is the statements' "U.S." region. A whole of lines is no line of
+  its own (:data:`WHOLE`): a total, the whole of the segments (Netflix's
+  "Reportable Segment", Alphabet's 2011-2013 "Operating Segments").
 """
 
 from __future__ import annotations
@@ -29,6 +34,13 @@ _SHORT_NAME = re.compile(
 )
 #: The statements' footnote mark (``refresh/rules/facts.FOOTNOTE_MARK``).
 _FOOTNOTE_MARK = re.compile(r"\s*\(\d{1,2}\)\s*$")
+#: The members that are a whole of lines, of the bookkeeping members
+#: (``published.BOOKKEEPING``, which holds each of these): the others
+#: (corporate, eliminations, hedging, unallocated and reconciling items)
+#: reconcile the lines to the whole.
+WHOLE = r"^total\b|reportable segment|^operating segments?$"
+_WHOLE = re.compile(WHOLE, re.I)
+_TOTAL = re.compile(r"^total\s+(?P<whole>\S.*)$", re.I)
 
 
 def text_key(text: str) -> str:
@@ -59,6 +71,17 @@ def short_names(name: str) -> tuple[str, ...]:
     if not found or sum(c.isupper() for c in found["short"]) < 2:
         return ()
     return (found["long"], found["short"])
+
+
+def is_whole(name: str) -> bool:
+    """Whether a member names a whole of lines (:data:`WHOLE`)."""
+    return bool(_WHOLE.search(name))
+
+
+def total_of(name: str) -> Optional[str]:
+    """The line a total names ("Total U.S." is the U.S.), else none."""
+    found = _TOTAL.match(name)
+    return found["whole"] if found else None
 
 
 def other_names(name: str) -> tuple[str, ...]:
@@ -93,8 +116,13 @@ def name_index(
 
 
 def resolve(index: dict[str, int], name: str) -> Optional[int]:
-    """The node a name means, by the name or a name it stands for."""
-    for candidate in (name, *other_names(name)):
+    """The node a name means, by the name or a name it stands for, or, for
+    a total, by the name of the line it totals."""
+    candidates = (name, *other_names(name))
+    total = total_of(name)
+    if total is not None:
+        candidates += (total, *other_names(total))
+    for candidate in candidates:
         node = index.get(candidate.casefold())
         if node is not None:
             return node

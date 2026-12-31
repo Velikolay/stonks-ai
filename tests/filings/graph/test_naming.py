@@ -1,12 +1,16 @@
 from filings.graph.naming import (
+    WHOLE,
     is_path,
+    is_whole,
     name_index,
     other_names,
     resolve,
     short_names,
     steps,
+    total_of,
     without_mark,
 )
+from filings.refresh.published import BOOKKEEPING, is_bookkeeping
 
 
 def test_a_nested_split_names_its_path():
@@ -63,3 +67,24 @@ def test_a_name_resolves_by_the_halves_of_its_short_name():
     assert resolve(index, "Corporate finance (CFG)") == 7
     assert resolve(index, "mis") == 8
     assert resolve(index, "Structured finance (SFG)") is None
+
+
+def test_a_total_names_the_line_it_totals():
+    assert total_of("Total U.S.") == "U.S."
+    assert total_of("Total") is None
+    assert total_of("Totally new") is None
+    index = name_index([("U.S.", 3)])
+    assert resolve(index, "Total U.S.") == 3
+    # By a name it stands for too: without its footnote mark.
+    assert resolve(index, "Total U.S. (1)") == 3
+    assert resolve(index, "Total revenues from sales and services") is None
+
+
+def test_a_whole_of_lines_is_bookkeeping_and_no_reconciling_item():
+    # Every whole is one of the statements' bookkeeping alternatives, so a
+    # reconciling item is bookkeeping and no whole.
+    assert set(WHOLE.split("|")) <= set(BOOKKEEPING.split("|"))
+    for name in ("Total U.S.", "Reportable Segment", "Operating Segments"):
+        assert is_whole(name) and is_bookkeeping(name)
+    for name in ("Corporate and Other", "Eliminations", "Hedging gains (losses)"):
+        assert is_bookkeeping(name) and not is_whole(name)

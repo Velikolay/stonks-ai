@@ -192,6 +192,10 @@ SEGMENT_MEMBERS = pl.Schema(
         "revenue_rows": pl.Int64,
         "first_revenue_year": pl.Int64,
         "last_revenue_year": pl.Int64,
+        # The first and last year any line is reported on the member: a
+        # corporate or elimination member may report operating income alone.
+        "first_year": pl.Int64,
+        "last_year": pl.Int64,
         # Operating income is reported on a member of this name, on any axis.
         "has_operating_income": pl.Boolean,
         # A segment note's own measure is reported on the member, on this
@@ -928,6 +932,8 @@ def segment_members(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFra
             revenue.sum().alias("revenue_rows"),
             pl.col("fiscal_year").filter(revenue).min().alias("first_revenue_year"),
             pl.col("fiscal_year").filter(revenue).max().alias("last_revenue_year"),
+            pl.col("fiscal_year").min().alias("first_year"),
+            pl.col("fiscal_year").max().alias("last_year"),
         )
         .with_columns(pl.col("member").is_in(earning).alias("has_operating_income"))
         .join(measured, on=["axis", "member"], how="left")

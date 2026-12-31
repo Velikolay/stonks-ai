@@ -35,7 +35,7 @@ class NodeName(BaseModel):
 class Node(BaseModel):
     #: Ids are hashed from what the node is, so they hold across refreshes.
     id: str
-    #: company, segment, product, region or metric.
+    #: company, segment, product, region, reconciling or metric.
     kind: str
     name: str
     axis: str
@@ -58,7 +58,8 @@ class Node(BaseModel):
 class Edge(BaseModel):
     id: str
     subject: str
-    #: has_segment, has_product, operates_in, part_of or measures.
+    #: has_segment, has_product, operates_in, has_reconciling_item, part_of
+    #: or measures.
     predicate: str
     object: str
     first_year: Optional[int] = None

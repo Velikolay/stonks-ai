@@ -14,10 +14,11 @@ from what the filings declare:
   name taken after the company's last filing under the number is none
   of its names. A former name holds over the days EDGAR gives it (Meta's
   "Facebook Inc" to 2021-10-27).
-- a segment, product line or region: its name, each label as filed that
-  the statements show under it (``member_renames``: Moody's "MIS" and
-  "MA"), without a footnote mark, and the halves of a name that ends in
-  its short name (Netflix's "UCAN"; :mod:`filings.graph.naming`).
+- a segment, product line, region or reconciling item: its name, each
+  label as filed that the statements show under it (``member_renames``:
+  Moody's "MIS" and "MA"), without a footnote mark, and the halves of a
+  name that ends in its short name (Netflix's "UCAN";
+  :mod:`filings.graph.naming`).
 
 A name is kept once per node, case aside, from the first source that
 gives it: a registrant (it has days), a former name, the pinned name, the
@@ -36,7 +37,7 @@ import polars as pl
 from filings.core.schemas import GRAPH_NAMES
 
 from .naming import other_names, short_names, text_key, without_mark
-from .nodes import COMPANY, MEMBER_KINDS, member_node_id
+from .nodes import COMPANY, CUT_KINDS, member_node_id
 
 REGISTRANT = "registrant"
 FORMER_NAME = "former_name"
@@ -130,7 +131,7 @@ def _name(node: int, name: str, source: str) -> dict:
 def _member_names(
     company_id: int, nodes: pl.DataFrame, member_renames: pl.DataFrame
 ) -> list[dict]:
-    members = nodes.filter(pl.col("kind").is_in(MEMBER_KINDS))
+    members = nodes.filter(pl.col("kind").is_in(CUT_KINDS))
     rows = []
     for r in members.iter_rows(named=True):
         rows.append(_name(r["id"], r["name"], r["source"]))

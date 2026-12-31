@@ -34,13 +34,19 @@ def segment_member(
     years: tuple[Optional[int], Optional[int]] = (2020, 2024),
     operating_income: bool = False,
     segment_measure: bool = False,
+    line_years: Optional[tuple[Optional[int], Optional[int]]] = None,
 ) -> dict[str, Any]:
+    """A member of ``segment_members``; ``line_years``, the years any line
+    is reported on it, are its revenue's unless given."""
+    line_years = line_years or years
     return dict(
         axis=axis,
         member=member,
         revenue_rows=revenue_rows,
         first_revenue_year=years[0],
         last_revenue_year=years[1],
+        first_year=line_years[0],
+        last_year=line_years[1],
         has_operating_income=operating_income,
         reports_segment_measure=segment_measure,
     )

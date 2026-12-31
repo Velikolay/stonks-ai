@@ -6,6 +6,7 @@ from filings.graph.nodes import COMPANY as COMPANY_KIND
 from filings.graph.nodes import (
     METRIC,
     PRODUCT,
+    RECONCILING,
     REGION,
     SEGMENT,
     company_node_id,
@@ -122,6 +123,7 @@ def test_a_member_is_a_node_where_a_breakdown_names_it_or_it_is_a_reporting_segm
             segment_member(
                 "Business Segment", "Shell", revenue_rows=0, operating_income=True
             ),
+            # Bookkeeping: a reconciling item, no line.
             segment_member(
                 "Business Segment", "Corporate and Other", operating_income=True
             ),
@@ -133,6 +135,95 @@ def test_a_member_is_a_node_where_a_breakdown_names_it_or_it_is_a_reporting_segm
         "Products": (PRODUCT, "Product", False, "statements"),
         "Fresh Foods": (PRODUCT, "Product", False, "statements"),
         "Americas": (SEGMENT, "Geographical", True, "statements"),
+    }
+
+
+def _reconciling(frame: pl.DataFrame) -> dict[str, tuple]:
+    rows = frame.filter(pl.col("kind") == RECONCILING)
+    return {
+        r["name"]: (
+            r["axis"],
+            r["first_year"],
+            r["last_year"],
+            r["is_reporting_segment"],
+            r["source"],
+        )
+        for r in rows.iter_rows(named=True)
+    }
+
+
+def test_a_bookkeeping_member_that_reconciles_the_lines_is_a_reconciling_node():
+    frame = _nodes(
+        members=[
+            segment_member("Business Segment", "Cloud", operating_income=True),
+            # Operating income alone (Microsoft's Corporate and Other), dated
+            # by the years it is reported.
+            segment_member(
+                "Business Segment",
+                "Corporate and Other",
+                revenue_rows=0,
+                years=(None, None),
+                operating_income=True,
+                line_years=(2008, 2026),
+            ),
+            # Revenue on two cuts (Alphabet's hedging), one node.
+            segment_member("Product", "Hedging gains (losses)", 7, (2019, 2025)),
+            segment_member("Geographical", "Hedging gains (losses)", 7, (2019, 2025)),
+            # A segment note's measure on it is no reporting segment
+            # (Walmart's Corporate and support).
+            segment_member(
+                "Product",
+                "Corporate and support",
+                4,
+                (2023, 2026),
+                operating_income=True,
+                segment_measure=True,
+            ),
+            # Another line alone (goodwill) reconciles neither.
+            segment_member(
+                "Business Segment",
+                "Corporate",
+                revenue_rows=0,
+                years=(None, None),
+                line_years=(2020, 2024),
+            ),
+            # A whole of lines is no node.
+            segment_member(
+                "Business Segment", "Reportable Segment", 3, operating_income=True
+            ),
+            segment_member("Product", "Total revenues from sales and services", 8),
+        ],
+    )
+    assert _reconciling(frame) == {
+        "Corporate and Other": (
+            "Business Segment",
+            2008,
+            2026,
+            False,
+            "statements",
+        ),
+        "Hedging gains (losses)": ("Geographical", 2019, 2025, False, "statements"),
+        "Corporate and support": ("Product", 2023, 2026, False, "statements"),
+    }
+    assert set(_members(frame)) == {"Cloud"}
+
+
+def test_a_kpi_cut_by_a_total_is_its_line_and_by_a_reconciling_item_a_node():
+    frame = _nodes(
+        members=[segment_member("Geographical", "U.S.", years=(2012, 2026))],
+        kpis=[
+            # Walmart's comparable sales of Walmart U.S. and Sam's Club.
+            kpi_row("comparable_sales_growth", 2020, "Product", "Total U.S."),
+            # Uber's Adjusted EBITDA beside its segments'.
+            kpi_row("adjusted_ebitda", 2020, "Product", "Corporate G&A and R&D"),
+            kpi_row("adjusted_ebitda", 2021, "Product", "Corporate G&A and R&D"),
+            # A whole that names no line is the company.
+            kpi_row("revenue", 2020, "Product", "Total revenues"),
+        ],
+    )
+    assert set(_members(frame)) == {"U.S."}
+    assert _reconciling(frame) == {
+        "Corporate G&A and R&D": ("Product", 2020, 2021, False, "kpis"),
     }
 
 

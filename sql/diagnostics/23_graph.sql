@@ -25,17 +25,24 @@ ORDER BY c.id;
 
 \echo '--- Revenue members that are no node ---'
 -- A member of revenue on a segment, product or region cut that no node goes
--- by. The rule leaves out bookkeeping members (corporate, eliminations,
--- hedging, reconciling items: Corporate and Other, Hedging gains (losses);
--- published.BOOKKEEPING, mirrored below with \y for \b, so change the two
--- together) and a member of one fiscal year in no breakdown with no
--- operating income (Apple's one-off adjustments), and a nested split
--- ("Americas - MA") names lines, not one, so this query leaves them out
--- too. Every row is a line the graph lacks.
+-- by. The rule leaves out a whole of lines (a total, the whole of the
+-- segments: naming.WHOLE) and a member of one fiscal year in no breakdown
+-- with no operating income (Apple's one-off adjustments), and a nested
+-- split ("Americas - MA") names lines, not one, so this query leaves them
+-- out too. A bookkeeping member (corporate, eliminations, hedging,
+-- unallocated and reconciling items: published.BOOKKEEPING) is a
+-- reconciling node wherever revenue is reported on it. Both patterns are
+-- mirrored below with \y for \b, so change each with its mirror. Every row
+-- is a line or a reconciling item the graph lacks.
 WITH members AS (
     SELECT company_id,
            axis,
            member,
+           member ~* (
+               'corporate(?! financ)|eliminat|reconcil|unallocated|hedg|intersegment'
+               '|reportable segment|^total\y'
+               '|^operating segments?$|^equity in (?:net )?(?:income|earnings|loss)'
+           ) AS is_reconciling,
            count(DISTINCT fiscal_year) AS years,
            min(fiscal_year) AS first_year,
            max(fiscal_year) AS last_year
@@ -47,9 +54,7 @@ WITH members AS (
       AND member NOT LIKE '% - %'
       AND value IS NOT NULL
       AND member !~* (
-          'corporate(?! financ)|eliminat|reconcil|unallocated|hedg|intersegment'
-          '|reportable segment|^total\y'
-          '|^operating segments?$|^equity in (?:net )?(?:income|earnings|loss)'
+          '^total\y|reportable segment|^operating segments?$'
       )
     GROUP BY company_id, axis, member
 )
@@ -58,6 +63,7 @@ FROM (
     SELECT m.company_id,
            m.axis,
            m.member,
+           m.is_reconciling,
            m.years,
            m.first_year,
            m.last_year,
@@ -81,11 +87,11 @@ FROM (
           SELECT 1 FROM derived.graph_names n
           JOIN derived.graph_nodes g ON g.id = n.node_id AND g.company_id = n.company_id
           WHERE n.company_id = m.company_id
-            AND g.kind IN ('segment', 'product', 'region')
+            AND g.kind IN ('segment', 'product', 'region', 'reconciling')
             AND lower(n.name) = lower(m.member)
       )
 ) lacking
-WHERE years >= 2 OR in_breakdown OR has_operating_income
+WHERE years >= 2 OR in_breakdown OR has_operating_income OR is_reconciling
 ORDER BY company_id, axis, member;
 
 \echo '--- KPI lines beside a statement line whose name holds theirs ---'
@@ -121,9 +127,11 @@ ORDER BY k.company_id, k.kind, k.name, s.name;
 
 \echo '--- KPI series on a cut that measure the company ---'
 -- A KPI series split by a segment, product or region member that names no
--- node, so its measures edge goes to the company: a bookkeeping member
--- (Corporate), or a name of a line the naming rules do not read as that
--- line's.
+-- node, so its measures edge goes to the company: a whole of lines whose
+-- total names no node ("Total International" beside a node named "Walmart
+-- International"), or a name of a line the naming rules do not read as
+-- that line's. A whole that is the company's own line ("Total revenues")
+-- is right where it is.
 SELECT m.company_id,
        m.metric,
        m.axis,

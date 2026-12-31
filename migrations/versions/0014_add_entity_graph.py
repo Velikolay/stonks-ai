@@ -28,8 +28,15 @@ down_revision = "0013"
 branch_labels = None
 depends_on = None
 
-NODE_KINDS = ("company", "segment", "product", "region", "metric")
-PREDICATES = ("has_segment", "has_product", "operates_in", "part_of", "measures")
+NODE_KINDS = ("company", "segment", "product", "region", "reconciling", "metric")
+PREDICATES = (
+    "has_segment",
+    "has_product",
+    "operates_in",
+    "has_reconciling_item",
+    "part_of",
+    "measures",
+)
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:

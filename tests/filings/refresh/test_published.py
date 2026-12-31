@@ -83,6 +83,8 @@ def test_the_published_columns_are_fixed():
         "revenue_rows": pl.Int64,
         "first_revenue_year": pl.Int64,
         "last_revenue_year": pl.Int64,
+        "first_year": pl.Int64,
+        "last_year": pl.Int64,
         "has_operating_income": pl.Boolean,
         "reports_segment_measure": pl.Boolean,
     }
@@ -395,8 +397,9 @@ def test_members_say_what_they_carry():
                 _member(3, "Operating Income", "Business Segment", "Cloud"),
                 # A product line: revenue, and no operating income.
                 _member(4, "Revenue", "Product", "Search"),
-                # On another line only.
-                _member(5, "Goodwill", "Business Segment", "Devices"),
+                # On another line only, dated by it.
+                _member(5, "Goodwill", "Business Segment", "Devices", 2023),
+                _member(7, "Goodwill", "Business Segment", "Devices", 2024),
                 # The undimensioned line is no member.
                 _line(6, "Revenue", "c", 1),
             ]
@@ -404,9 +407,9 @@ def test_members_say_what_they_carry():
     )
     assert members.schema == published.SEGMENT_MEMBERS
     assert members.rows() == [
-        ("Business Segment", "Cloud", 2, 2024, 2025, True, False),
-        ("Business Segment", "Devices", 0, None, None, False, False),
-        ("Product", "Search", 1, 2025, 2025, False, False),
+        ("Business Segment", "Cloud", 2, 2024, 2025, 2024, 2025, True, False),
+        ("Business Segment", "Devices", 0, None, None, 2023, 2024, False, False),
+        ("Product", "Search", 1, 2025, 2025, 2025, 2025, False, False),
     ]
 
 

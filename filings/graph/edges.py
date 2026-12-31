@@ -2,7 +2,10 @@
 
 - The company to each of its member nodes: ``has_segment``,
   ``has_product`` or ``operates_in`` by the node's kind, over the years it
-  has revenue (a KPI node's, the years its series runs).
+  has revenue (a KPI node's, the years its series runs), and
+  ``has_reconciling_item`` to each reconciling node, over the years a line
+  is reported on it. A reconciling item is part of no line and cuts none,
+  so it has no other edge but the metrics that measure it.
 - A member to the member a revenue breakdown adds it up to: ``part_of``
   (Apple's iPhone to Products from fiscal 2019, Mac desktops to Mac in
   fiscal 2008-2012), over the years the breakdown held.
@@ -13,8 +16,8 @@
   which operates outside the U.S.), over the years the path has revenue.
   A step names a node by any name the node goes by (``graph_names``).
 - A metric to what it measures: ``measures`` the member node its cut
-  names, by any of its names, or the company where its cut is none or no
-  node's (a class of stock).
+  names, by any of its names or as the total of it, or the company where
+  its cut is none or no node's (a class of stock, a whole of lines).
 
 Each edge says in ``basis`` what shows it.
 """
@@ -33,9 +36,11 @@ from .names import OWN_NAMES
 from .naming import PATH, name_index, resolve, steps, text_key
 from .nodes import (
     COMPANY,
+    CUT_KINDS,
     MEMBER_KINDS,
     METRIC,
     PRODUCT,
+    RECONCILING,
     REGION,
     SEGMENT,
     STATEMENTS,
@@ -48,8 +53,14 @@ HAS_PRODUCT = "has_product"
 OPERATES_IN = "operates_in"
 PART_OF = "part_of"
 MEASURES = "measures"
+HAS_RECONCILING_ITEM = "has_reconciling_item"
 #: The company's edge to a member node, by the node's kind.
-OWNS = {SEGMENT: HAS_SEGMENT, PRODUCT: HAS_PRODUCT, REGION: OPERATES_IN}
+OWNS = {
+    SEGMENT: HAS_SEGMENT,
+    PRODUCT: HAS_PRODUCT,
+    REGION: OPERATES_IN,
+    RECONCILING: HAS_RECONCILING_ITEM,
+}
 
 
 def edge_id(subject: int, predicate: str, object_: int) -> int:
@@ -92,7 +103,9 @@ def _edge(
 
 
 def _owns(company_id: int, node: dict) -> dict:
-    if node["source"] == STATEMENTS:
+    if node["source"] == STATEMENTS and node["kind"] == RECONCILING:
+        basis = f"reported on {node['axis']} reconciling item {node['member']}"
+    elif node["source"] == STATEMENTS:
         what = "reporting segment" if node["is_reporting_segment"] else "member"
         basis = f"revenue on {node['axis']} {what} {node['member']}"
     else:
@@ -165,9 +178,9 @@ def _parts(
 
 
 def member_names(nodes: pl.DataFrame, graph_names: pl.DataFrame) -> dict[str, int]:
-    """Every name of the member nodes, to its node
+    """Every name of the member and reconciling nodes, to its node
     (:func:`filings.graph.naming.name_index`)."""
-    ids = nodes.filter(pl.col("kind").is_in(MEMBER_KINDS))["id"]
+    ids = nodes.filter(pl.col("kind").is_in(CUT_KINDS))["id"]
     rows = graph_names.filter(pl.col("node_id").is_in(ids.implode()))
     own = rows.filter(pl.col("source").is_in(OWN_NAMES))
     others = rows.filter(~pl.col("source").is_in(OWN_NAMES))
@@ -269,10 +282,12 @@ def edges(
 ) -> pl.DataFrame:
     """Every edge of the company's graph, in id order."""
     members = [r for r in nodes.iter_rows(named=True) if r["kind"] in OWNS]
-    ids = {r["id"] for r in members}
+    # A breakdown's reconciling item (Moody's eliminations) is part of no
+    # line.
+    lines = {r["id"] for r in members if r["kind"] in MEMBER_KINDS}
     index = member_names(nodes, graph_names)
     rows = [_owns(company_id, r) for r in members]
-    rows += _parts(company_id, ids, revenue_breakdowns)
+    rows += _parts(company_id, lines, revenue_breakdowns)
     rows += _cross_cuts(
         company_id, {r["id"]: r for r in members}, index, segment_members
     )

@@ -434,9 +434,10 @@ stored nowhere:
   member operating income is reported on, on its axis, or a segment note's
   own measure: see below), read like `standard_lines`, as first printed.
 - `segment_members`: each axis and member the yearly statements split a
-  line by, its rows and last year of revenue, whether operating income
-  is reported on it, and whether a segment note's own measure is (the
-  rule `segment_lines` reads, so the extractor lists the same segments).
+  line by, its rows and last year of revenue, the first and last year of
+  any line on it, whether operating income is reported on it, and
+  whether a segment note's own measure is (the rule `segment_lines`
+  reads, so the extractor lists the same segments).
 - `member_renames`: each label as filed that the statements show under
   another name, on the axis they show the member on, where it names one
   member there and is no member's own name (Moody's MIS and MA). The KPI
@@ -596,11 +597,12 @@ Last runs the `graph` group ([graph/stages.py](filings/graph/stages.py),
 [docs/entity-graph.md](docs/entity-graph.md)): `graph_nodes`, the
 company, each segment, product line and region it reports revenue on
 (from `segment_members` and `revenue_breakdowns`) or a KPI series is
-split by, and each KPI series; `graph_names`, every name a node goes by
-(its registrants' names, current and former, a label as filed, a short
-name); and `graph_edges`, the company's segments, product lines and
-regions, a line that is part of another, and the node each metric
-measures, each with its fiscal years and what shows it, which `GET
+split by, each corporate, elimination, hedging or unallocated member
+beside them as a reconciling item, and each KPI series; `graph_names`,
+every name a node goes by (its registrants' names, current and former, a
+label as filed, a short name); and `graph_edges`, the company's
+segments, product lines, regions and reconciling items, a line that is
+part of another, and the node each metric measures, each with its fiscal years and what shows it, which `GET
 /graph/` serves. It follows the statements and the KPIs, so a refresh
 that selects a stage of either runs it after them, and `make
 entities-ingest` runs it for the companies whose registrants changed.
@@ -1884,7 +1886,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell, trading days a listing in another currency than its company reports in has no exchange rate for |
 | `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, periods with no day they were published, quarters dated by a release that prints none of their results, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses (market ratios included), ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, daily bases far from their four quarters as first printed, and every input's coverage per company |
 | `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% within 14 days on today's share count with no release before it, quarters whose actual follows neither of the company's EPS series, the basis of the actuals by company, archived pages read as nothing, archived figures in another currency than the live ones, manual estimates off the provider consensus of their day, the listings the agent should source (`make estimates-due`), listings whose last bar has no forward P/E or PEG to divide by, the share of each year's trading days with a forward base, and coverage by company, origin and year |
-| `23_graph.sql` | The entity graph: companies with filings and no graph or no SIC code, members with revenue on a segment, product or region cut that the node rule counts as a line and no node goes by, KPI-only lines beside a statement line whose name holds theirs (one line under two names, or two lines), and KPI series on a cut that measure the company because the cut names no node |
+| `23_graph.sql` | The entity graph: companies with filings and no graph or no SIC code, members with revenue on a segment, product or region cut that the node rule counts as a line or a reconciling item and no node goes by, KPI-only lines beside a statement line whose name holds theirs (one line under two names, or two lines), and KPI series on a cut that measure the company because the cut names no node (a whole that totals none, a name the rules do not read) |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -4111,10 +4113,20 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, revenue members
 - A member of revenue's segment, product or region cut is a node where
   it is a line of the business: in a stored revenue breakdown, a
   reporting segment with revenue, or a member with two fiscal years of
-  revenue or more. Bookkeeping members never are (`is_bookkeeping` in
+  revenue or more. A bookkeeping member never is (`is_bookkeeping` in
   [published.py](filings/refresh/published.py), which the KPI segment
   list reads too). A member a KPI series alone names is a node as well.
   There is one node per name in the company, whichever axis holds it.
+- A bookkeeping member that reconciles the lines to the whole
+  (Microsoft's Corporate and Other, Moody's Eliminations, Uber's KPI cut
+  "Corporate G&A and Platform R&D") is a `reconciling` node, with a
+  `has_reconciling_item` edge from the company, where revenue, operating
+  income or a segment note's measure is reported on it or a KPI series is
+  cut by it. It is part of no line and never a comp. A whole of lines
+  (`WHOLE` in [naming.py](filings/graph/naming.py): a total, Netflix's
+  "Reportable Segment") is no node: its series measures the line it
+  totals (Walmart's "Total U.S." comparable sales, its U.S. region), else
+  the company.
 - A name is joined to a node by the node's own name, a label as filed
   the statements rename (Moody's "MIS"), a label without its footnote
   mark, or a half of a name that ends in its short name (Netflix's

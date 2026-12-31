@@ -2,6 +2,7 @@ import polars as pl
 
 from filings.graph.edges import (
     HAS_PRODUCT,
+    HAS_RECONCILING_ITEM,
     HAS_SEGMENT,
     MEASURES,
     OPERATES_IN,
@@ -261,4 +262,58 @@ def test_a_part_names_the_earliest_breakdown_whichever_comes_first():
             "Automotive leasing, Automotive regulatory credits, Automotive sales add up "
             "to Automotive revenues on Product, FY2016-FY2025"
         ]
+    )
+
+
+def test_a_reconciling_item_is_the_companys_part_of_no_line_and_measured():
+    n, e = _graph(
+        members=[
+            segment_member("Business Segment", "MIS", operating_income=True),
+            segment_member("Business Segment", "MA", operating_income=True),
+            segment_member(
+                "Business Segment",
+                "Eliminations",
+                18,
+                (2008, 2025),
+                operating_income=True,
+            ),
+            segment_member("Geographical", "U.S.", years=(2012, 2024)),
+        ],
+        splits=[
+            breakdown("Business Segment", "", ["MIS", "MA", "Eliminations"]),
+            # Moody's eliminations add up with MIS's lines to MIS, and are
+            # part of it no more than of MA.
+            breakdown("Business Segment", "MIS", ["MA", "Eliminations"]),
+        ],
+        kpis=[
+            kpi_row("adjusted_ebitda", 2020, "Product", "Corporate G&A and R&D"),
+            kpi_row("comparable_sales_growth", 2020, "Product", "Total U.S."),
+            kpi_row("revenue", 2020, "Product", "Total revenues"),
+        ],
+    )
+    named = _named(n, e)
+    assert ("Example Corp", HAS_RECONCILING_ITEM, "Eliminations", 2008, 2025) in named
+    assert (
+        "Example Corp",
+        HAS_RECONCILING_ITEM,
+        "Corporate G&A and R&D",
+        2020,
+        2020,
+    ) in named
+    assert {x for x in named if x[1] == PART_OF} == {("MA", PART_OF, "MIS", 2020, 2024)}
+    measures = {(s, o) for s, p, o, *_ in named if p == MEASURES}
+    assert measures == {
+        (
+            "Adjusted Ebitda: Corporate G&A and R&D",
+            "Corporate G&A and R&D",
+        ),
+        ("Comparable Sales Growth: Total U.S.", "U.S."),
+        ("Revenue: Total revenues", "Example Corp"),
+    }
+    eliminations = e.filter(
+        (pl.col("predicate") == HAS_RECONCILING_ITEM)
+        & (pl.col("source") == "statements")
+    ).row(0, named=True)
+    assert eliminations["basis"] == (
+        "reported on Business Segment reconciling item Eliminations, FY2008-FY2025"
     )
