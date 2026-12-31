@@ -105,6 +105,7 @@ def test_each_pipeline_names_its_stages_group():
         "prices",
         "estimates",
         "ratios",
+        "graph",
     )
     assert pipeline.ISOLATED_GROUPS == (
         "kpi",
@@ -112,6 +113,7 @@ def test_each_pipeline_names_its_stages_group():
         "prices",
         "estimates",
         "ratios",
+        "graph",
     )
 
 
@@ -125,19 +127,25 @@ def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
     them. The estimates follow the KPIs, whose EPS their surprises read,
     and the splits, which say which of the provider's splits are a share
     count."""
-    assert _groups(["kpi"]) == ["kpi", "estimates", "ratios"]
-    assert _groups(["quarterly_financials"]) == ["financials", "ratios"]
+    assert _groups(["kpi"]) == ["kpi", "estimates", "ratios", "graph"]
+    assert _groups(["quarterly_financials"]) == ["financials", "ratios", "graph"]
     assert [s.name for s in pipeline.select_stages(["quarterly_financials"])] == [
         "quarterly_financials",
         "ratio_inputs",
         "period_ratios",
         "valuation_bases",
+        "graph_nodes",
+        "graph_names",
+        "graph_edges",
     ]
     assert _groups(["splits"]) == ["splits", "estimates", "ratios"]
     assert _groups(["prices"]) == ["prices", "ratios"]
     assert _groups(["estimates"]) == ["estimates", "ratios"]
     assert _groups(["ratios"]) == ["ratios"]
-    assert _groups(["ratios", "kpi"]) == ["kpi", "estimates", "ratios"]
+    assert _groups(["ratios", "kpi"]) == ["kpi", "estimates", "ratios", "graph"]
+    # The graph follows the statements and the KPIs, whose members and
+    # series it is built from, and nothing after them.
+    assert _groups(["graph"]) == ["graph"]
     # A caller that decides the followers itself: make prices-ingest.
     assert [s.name for s in pipeline.select_stages(["prices"], follow=False)] == [
         "price_adjustments",

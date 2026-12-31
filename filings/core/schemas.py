@@ -174,6 +174,56 @@ _OWN_TICKERS = "ticker_id IN (SELECT id FROM core.tickers WHERE company_id = $1)
 #: days its bars cover (``make prices-ingest``).
 TICKERS = _table("tickers", id=INT, company_id=INT, ticker=STR, exchange=STR)
 
+#: Each registry number (an SEC CIK) a company files under: Alphabet's two,
+#: Google Inc.'s and its own.
+FILING_ENTITIES = _table(
+    "filing_entities", id=INT, registry=STR, number=STR, status=STR, company_id=INT
+)
+#: A registry number's own filings: its ``filing_entities`` rows.
+_OWN_REGISTRANTS = (
+    "(registry, number) IN "
+    "(SELECT registry, number FROM core.filing_entities WHERE company_id = $1)"
+)
+#: Each registrant's profile as EDGAR's submissions file gives it
+#: (``make entities-ingest``): its name, kind, SIC code and fiscal year end.
+REGISTRANTS = Table(
+    "registrants",
+    pl.Schema(
+        {
+            "registry": STR,
+            "number": STR,
+            "name": STR,
+            "entity_type": STR,
+            "sic": STR,
+            "sic_description": STR,
+            "state_of_incorporation": STR,
+            "fiscal_year_end": STR,
+            "category": STR,
+            "fetched_on": DATE,
+        }
+    ),
+    company_column=None,
+    company_filter=_OWN_REGISTRANTS,
+)
+#: Every name a registrant filed under: its current one and its former
+#: ones, with the days EDGAR gives them (Meta's "Facebook Inc" to
+#: 2021-10-27).
+REGISTRANT_NAMES = Table(
+    "registrant_names",
+    pl.Schema(
+        {
+            "registry": STR,
+            "number": STR,
+            "name": STR,
+            "is_current": BOOL,
+            "from_date": DATE,
+            "to_date": DATE,
+        }
+    ),
+    company_column=None,
+    company_filter=_OWN_REGISTRANTS,
+)
+
 PRICE_SERIES = Table(
     "price_series",
     pl.Schema(
@@ -1144,6 +1194,61 @@ VALUATION_BASES = _table(
     approximate=BOOL,
 )
 
+# --- The entity graph (filings/graph/) ----------------------------------------
+
+#: A company, and each of its segments, product lines, regions and metrics.
+GRAPH_NODES = _table(
+    "graph_nodes",
+    id=BIGINT,
+    company_id=INT,
+    # company, segment, product, region or metric.
+    kind=STR,
+    name=STR,
+    # A member's axis and name, a metric's cut; '' for none.
+    axis=STR,
+    member=STR,
+    # A metric's KPI key, unit and category; null for the others.
+    metric=STR,
+    unit=STR,
+    category=STR,
+    # Operating income or a segment note's measure is reported on it.
+    is_reporting_segment=BOOL,
+    # A company's SIC code, of the registry number of its latest filing.
+    sic=STR,
+    sic_description=STR,
+    first_year=INT,
+    last_year=INT,
+    # What the node is read from: filings, statements or kpis.
+    source=STR,
+)
+#: Every name a node goes by: a company's registrants' names, current and
+#: former, and a member's labels as filed.
+GRAPH_NAMES = _table(
+    "graph_names",
+    company_id=INT,
+    node_id=BIGINT,
+    name=STR,
+    # company, registrant, former_name, statements, kpis or filed_label.
+    source=STR,
+    valid_from=DATE,
+    valid_to=DATE,
+)
+#: A relation of two nodes, in the fiscal years it held, and what shows it.
+GRAPH_EDGES = _table(
+    "graph_edges",
+    id=BIGINT,
+    company_id=INT,
+    subject_id=BIGINT,
+    # has_segment, has_product, operates_in, part_of or measures.
+    predicate=STR,
+    object_id=BIGINT,
+    first_year=INT,
+    last_year=INT,
+    source=STR,
+    # What shows it, in words: the breakdown or series it is read from.
+    basis=STR,
+)
+
 #: Override tables, loaded once per run and shared by every company.
 OVERRIDE_TABLES: tuple[Table, ...] = (
     FINANCIAL_FACTS_OVERRIDES,
@@ -1186,6 +1291,9 @@ DERIVED_TABLES: tuple[Table, ...] = (
     RATIO_INPUTS,
     PERIOD_RATIOS,
     VALUATION_BASES,
+    GRAPH_NODES,
+    GRAPH_NAMES,
+    GRAPH_EDGES,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -1254,6 +1362,9 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     ),
     "valuation_bases": ("ticker_id", "basis", "effective_date"),
     "forward_bases": ("ticker_id", "effective_date"),
+    "graph_nodes": ("id",),
+    "graph_names": ("company_id", "node_id", "name", "source"),
+    "graph_edges": ("id",),
 }
 
 TABLES: dict[str, Table] = {
@@ -1267,6 +1378,9 @@ TABLES: dict[str, Table] = {
         DOCUMENT_CELLS,
         DOCUMENT_SPLIT_MENTIONS,
         TICKERS,
+        FILING_ENTITIES,
+        REGISTRANTS,
+        REGISTRANT_NAMES,
         PRICE_SERIES,
         USD_EXCHANGE_RATES,
         PRICE_BARS,

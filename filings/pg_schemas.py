@@ -26,6 +26,8 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "filing_entities",
         "filings",
         "usd_exchange_rates",
+        "registrants",
+        "registrant_names",
     ),
     "raw": (
         "financial_facts",
@@ -80,6 +82,9 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "ratio_inputs",
         "period_ratios",
         "valuation_bases",
+        "graph_nodes",
+        "graph_names",
+        "graph_edges",
     ),
     "review": ("kpi_fact_decisions", "data_issues"),
 }

@@ -12,6 +12,8 @@ fixed columns:
   by, with what each carries.
 - :func:`member_renames`: the labels as filed that the statements show
   under another name ("MIS" for Moody's Investors Service).
+- :func:`revenue_breakdowns`: the sets of members that add up to revenue
+  or to a member of revenue's axis, with the years they did.
 - :func:`segment_lines`: revenue and operating income by reporting
   segment, read like the eight lines: by axis, member and period, as first
   printed.
@@ -63,6 +65,7 @@ comparative, is marked ``reprint``.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Callable, Optional, Sequence
 
@@ -106,6 +109,28 @@ LINES: dict[str, Line] = {
 #: stand on another basis than their 10-Qs: income before tax near zero
 #: overshoots its 10-K in years whose other lines add up (Uber's).
 RATE_PARTS = frozenset({"income_tax", "pretax_income"})
+
+
+#: The axes a segment, product line or region is drawn on.
+MEMBER_AXES = ("Business Segment", "Geographical", "Product")
+#: Members that are bookkeeping, not a line of the business: corporate
+#: costs, eliminations, reconciling items, hedging results, the whole of the
+#: segments (Alphabet's 2011-2013 "Operating Segments") and a reconciling
+#: line (S&P Global's "Equity in income of unconsolidated subsidiaries").
+#: Moody's "Corporate Finance" is a line of business (issue 584). A reader
+#: adds its own words: the KPI segment list leaves "Other" and the lines of
+#: revenue itself out as well (:mod:`filings.kpis.segments`).
+BOOKKEEPING = (
+    r"corporate(?! financ)|eliminat|reconcil|unallocated|hedg|intersegment"
+    r"|reportable segment|^total\b"
+    r"|^operating segments?$|^equity in (?:net )?(?:income|earnings|loss)"
+)
+_BOOKKEEPING = re.compile(BOOKKEEPING, re.I)
+
+
+def is_bookkeeping(member: str) -> bool:
+    """Whether ``member`` is bookkeeping (:data:`BOOKKEEPING`)."""
+    return bool(_BOOKKEEPING.search(member))
 
 
 #: The statements ``statement_lines`` holds the lines of, as its
@@ -167,6 +192,10 @@ SEGMENT_MEMBERS = pl.Schema(
         "revenue_rows": pl.Int64,
         "first_revenue_year": pl.Int64,
         "last_revenue_year": pl.Int64,
+        # The first and last year any line is reported on the member: a
+        # corporate or elimination member may report operating income alone.
+        "first_year": pl.Int64,
+        "last_year": pl.Int64,
         # Operating income is reported on a member of this name, on any axis.
         "has_operating_income": pl.Boolean,
         # A segment note's own measure is reported on the member, on this
@@ -179,6 +208,19 @@ SEGMENT_MEMBERS = pl.Schema(
 #: name: the name the statements show.
 MEMBER_RENAMES = pl.Schema(
     {"axis": pl.String, "filed_label": pl.String, "member": pl.String}
+)
+#: One row per set of members of an axis that adds up to revenue (an empty
+#: ``parent_member``) or to another member of that axis.
+REVENUE_BREAKDOWNS = pl.Schema(
+    [
+        ("axis", pl.String),
+        ("parent_member", pl.String),
+        ("members", pl.List(pl.String)),
+        ("first_year", pl.Int64),
+        ("last_year", pl.Int64),
+        # inferred, override or interim: how dimension_breakdowns found it.
+        ("source", pl.String),
+    ]
 )
 #: One row per undimensioned statement line and period, on both bases: by
 #: statement, concept and label, and for the lines of :data:`LINES` also by
@@ -890,6 +932,8 @@ def segment_members(quarterly: pl.DataFrame, yearly: pl.DataFrame) -> pl.DataFra
             revenue.sum().alias("revenue_rows"),
             pl.col("fiscal_year").filter(revenue).min().alias("first_revenue_year"),
             pl.col("fiscal_year").filter(revenue).max().alias("last_revenue_year"),
+            pl.col("fiscal_year").min().alias("first_year"),
+            pl.col("fiscal_year").max().alias("last_year"),
         )
         .with_columns(pl.col("member").is_in(earning).alias("has_operating_income"))
         .join(measured, on=["axis", "member"], how="left")
@@ -928,6 +972,41 @@ def member_renames(dimension_normalization: pl.DataFrame) -> pl.DataFrame:
     ).cast(dtypes_of(MEMBER_RENAMES))
 
 
+def revenue_breakdowns(dimension_breakdowns: pl.DataFrame) -> pl.DataFrame:
+    """The breakdowns of revenue (:data:`REVENUE_BREAKDOWNS`): each set of
+    members that adds up to the line or to a member, in the fiscal years it
+    did, as ``dimension_breakdowns`` stores them.
+
+    Apple's Mac desktops and Mac portables add up to Mac in fiscal 2008 to
+    2012, and iPhone, iPad, Mac and Wearables to Products from 2019. A
+    member in none is no line of the split: Apple's one-off revenue
+    adjustments on its product axis ("Change in estimate based on the
+    availability of ...") are in none.
+    """
+    revenue = LINES["revenue"]
+    rows = dimension_breakdowns.filter(
+        (pl.col("statement") == revenue.statement)
+        & (pl.col("normalized_label") == revenue.label)
+        & (pl.col("members").list.len() > 0)
+    )
+    return ordering.sort(
+        rows.select(
+            "axis",
+            pl.col("parent_member").fill_null(""),
+            pl.col("members").list.sort(),
+            pl.col("fiscal_years").list.min().cast(pl.Int64).alias("first_year"),
+            pl.col("fiscal_years").list.max().cast(pl.Int64).alias("last_year"),
+            "source",
+        ),
+        [
+            "axis",
+            ordering.by_text("parent_member"),
+            "first_year",
+            ordering.by_text(pl.col("members").list.join(";")),
+        ],
+    ).cast(dtypes_of(REVENUE_BREAKDOWNS))
+
+
 #: Every published frame, by the name a stage declares in ``Stage.reads``.
 VIEWS: dict[str, View] = {
     view.name: view
@@ -955,6 +1034,12 @@ VIEWS: dict[str, View] = {
             ("dimension_normalization",),
             member_renames,
             MEMBER_RENAMES,
+        ),
+        View(
+            "revenue_breakdowns",
+            ("dimension_breakdowns",),
+            revenue_breakdowns,
+            REVENUE_BREAKDOWNS,
         ),
         View(
             "statement_lines",

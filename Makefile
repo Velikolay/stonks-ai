@@ -2,7 +2,7 @@
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
 	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore \
-	estimates-due estimates-pages estimates-reread
+	estimates-due estimates-pages estimates-reread entities-ingest
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -52,6 +52,7 @@ help:
 	@echo "  diagnose        - Run the data-quality queries in sql/diagnostics (COMPANY_IDS=, FILES=)"
 	@echo ""
 	@echo "KPI commands (see docs/kpi-pipeline.md):"
+	@echo "  entities-ingest   - Store each company's registrants' profiles (SIC code, every name filed under) from EDGAR, then refresh their graph (COMPANY_IDS=, NO_REFRESH=1)"
 	@echo "  documents-ingest  - Store earnings exhibits, MD&A sections, tagged facts and IR documents (COMPANY_IDS=, SOURCES=edgar,mdna,xbrl,ir)"
 	@echo "  documents-extract - Parse stored documents' tables into document_cells (COMPANY_IDS=, FORCE=1)"
 	@echo "  documents-backup  - Copy the document blob store to DEST= (rsync)"
@@ -295,6 +296,12 @@ else
 		psql "$(DATABASE_URL)" -v ON_ERROR_STOP=1 -f "$$f" || exit 1; \
 	done
 endif
+
+entities-ingest:
+	@echo "🏢 Storing registrants' profiles from EDGAR..."
+	python -m filings.scripts.entities \
+		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
+		$(if $(NO_REFRESH),--no-refresh)
 
 documents-ingest:
 	python -m filings.scripts.documents ingest \

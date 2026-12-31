@@ -109,16 +109,16 @@ def test_the_switch_off_asks_for_the_companys_figures_alone(monkeypatch):
 def test_a_reporting_segment_carries_revenue_and_operating_income():
     members = pl.DataFrame(
         [
-            ("Business Segment", "AWS", 10, 2019, 2025, True, False),
+            ("Business Segment", "AWS", 10, 2019, 2025, 2019, 2025, True, False),
             # A segment note's measure, and no operating income (Uber's
             # Segment Adjusted EBITDA).
-            ("Product", "Mobility", 8, 2018, 2025, False, True),
+            ("Product", "Mobility", 8, 2018, 2025, 2018, 2025, False, True),
             # A product line: revenue, no operating income.
-            ("Product", "Online stores", 10, 2016, 2025, False, False),
+            ("Product", "Online stores", 10, 2016, 2025, 2016, 2025, False, False),
             # Operating income on a member of no cut of revenue.
-            ("Business Segment", "Corporate", 0, None, None, True, False),
+            ("Business Segment", "Corporate", 0, None, None, 2019, 2025, True, False),
             # Not an axis a segment's figure is drawn on.
-            ("Customer", "Government", 3, 2020, 2025, True, False),
+            ("Customer", "Government", 3, 2020, 2025, 2020, 2025, True, False),
         ],
         schema=published.SEGMENT_MEMBERS,
         orient="row",

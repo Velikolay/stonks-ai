@@ -3,7 +3,7 @@
 Per company: load the tables the selected stages read, run the stages in
 order in memory (each one's output feeds the next), then replace the
 company's rows in each group's tables (financials, kpi, splits, prices,
-estimates, ratios), one transaction per group. A stage run on its own reads its upstream tables from
+estimates, ratios, graph), one transaction per group. A stage run on its own reads its upstream tables from
 the database instead, which is how a single stage is rerun or debugged.
 Companies never read each other's rows, so several run at once, and one
 company's failure never stops another's: every failure is returned in the
@@ -26,6 +26,7 @@ from filings.core import db
 from filings.core.inputs import CompanyData, Trace
 from filings.core.pipelines import Pipeline, Stage
 from filings.core.schemas import TABLES
+from filings.graph.stages import GRAPH
 from filings.kpis.stages import KPIS
 from filings.market.estimates.stages import ESTIMATES
 from filings.market.prices.stages import PRICES
@@ -49,6 +50,7 @@ PIPELINES: tuple[Pipeline, ...] = (
     PRICES,
     ESTIMATES,
     RATIOS,
+    GRAPH,
 )
 PIPELINE_OF = {pipeline.name: pipeline for pipeline in PIPELINES}
 

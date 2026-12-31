@@ -83,6 +83,8 @@ def test_the_published_columns_are_fixed():
         "revenue_rows": pl.Int64,
         "first_revenue_year": pl.Int64,
         "last_revenue_year": pl.Int64,
+        "first_year": pl.Int64,
+        "last_year": pl.Int64,
         "has_operating_income": pl.Boolean,
         "reports_segment_measure": pl.Boolean,
     }
@@ -395,8 +397,9 @@ def test_members_say_what_they_carry():
                 _member(3, "Operating Income", "Business Segment", "Cloud"),
                 # A product line: revenue, and no operating income.
                 _member(4, "Revenue", "Product", "Search"),
-                # On another line only.
-                _member(5, "Goodwill", "Business Segment", "Devices"),
+                # On another line only, dated by it.
+                _member(5, "Goodwill", "Business Segment", "Devices", 2023),
+                _member(7, "Goodwill", "Business Segment", "Devices", 2024),
                 # The undimensioned line is no member.
                 _line(6, "Revenue", "c", 1),
             ]
@@ -404,9 +407,9 @@ def test_members_say_what_they_carry():
     )
     assert members.schema == published.SEGMENT_MEMBERS
     assert members.rows() == [
-        ("Business Segment", "Cloud", 2, 2024, 2025, True, False),
-        ("Business Segment", "Devices", 0, None, None, False, False),
-        ("Product", "Search", 1, 2025, 2025, False, False),
+        ("Business Segment", "Cloud", 2, 2024, 2025, 2024, 2025, True, False),
+        ("Business Segment", "Devices", 0, None, None, 2023, 2024, False, False),
+        ("Product", "Search", 1, 2025, 2025, 2025, 2025, False, False),
     ]
 
 
@@ -764,3 +767,63 @@ def test_a_line_printed_beside_a_rollup_of_its_concept_reads_the_print():
             ("operating_cash_flow", Decimal(13335)),
             (None, Decimal(13335)),
         ]
+
+
+def test_revenue_breakdowns_are_the_revenue_lines_stored_sets_with_their_years():
+    stored = pl.DataFrame(
+        [
+            (
+                "Income Statement",
+                "Revenue",
+                "Product",
+                "",
+                ["Services", "Products"],
+                [2019, 2025, 2020],
+                "inferred",
+            ),
+            (
+                "Income Statement",
+                "Revenue",
+                "Product",
+                "Products",
+                ["iPhone", "Mac", "iPad"],
+                [2019, 2020],
+                "override",
+            ),
+            ("Income Statement", "Revenue", "Product", None, [], [2019], "override"),
+            (
+                "Income Statement",
+                "Cost of Revenue",
+                "Product",
+                "",
+                ["Services", "Products"],
+                [2019],
+                "inferred",
+            ),
+            (
+                "Balance Sheet",
+                "Revenue",
+                "Product",
+                "",
+                ["Services", "Products"],
+                [2019],
+                "inferred",
+            ),
+        ],
+        schema={
+            "statement": pl.String,
+            "normalized_label": pl.String,
+            "axis": pl.String,
+            "parent_member": pl.String,
+            "members": pl.List(pl.String),
+            "fiscal_years": pl.List(pl.Int32),
+            "source": pl.String,
+        },
+        orient="row",
+    )
+    out = published.revenue_breakdowns(stored)
+    assert out.schema == published.REVENUE_BREAKDOWNS
+    assert out.rows() == [
+        ("Product", "", ["Products", "Services"], 2019, 2025, "inferred"),
+        ("Product", "Products", ["Mac", "iPad", "iPhone"], 2019, 2020, "override"),
+    ]

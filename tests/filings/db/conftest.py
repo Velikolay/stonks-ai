@@ -160,6 +160,9 @@ def clean_tables(test_engine: Engine):
             conn.execute(text("TRUNCATE TABLE core.filings CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.filing_entities CASCADE"))
             conn.execute(text("TRUNCATE TABLE core.tickers CASCADE"))
+            conn.execute(text("TRUNCATE TABLE core.registrants CASCADE"))
+            for table in ("graph_nodes", "graph_names", "graph_edges"):
+                conn.execute(text(f"TRUNCATE TABLE derived.{table}"))
             conn.execute(text("TRUNCATE TABLE core.companies RESTART IDENTITY CASCADE"))
             conn.execute(text("TRUNCATE TABLE review.kpi_fact_decisions CASCADE"))
             conn.execute(text("TRUNCATE TABLE review.data_issues CASCADE"))

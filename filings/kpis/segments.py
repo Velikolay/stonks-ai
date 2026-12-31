@@ -44,21 +44,17 @@ from .llm import Segment
 
 LIMIT = 15
 #: The axes a segment's figure is drawn on.
-AXES = ("Business Segment", "Geographical", "Product")
-#: Members that are bookkeeping, not a segment a figure is stated for.
+AXES = published.MEMBER_AXES
+#: Members that are bookkeeping, not a segment a figure is stated for: the
+#: statements' bookkeeping (:data:`filings.refresh.published.BOOKKEEPING`),
+#: and the words a segment's figure is never stated for.
 _NOT_A_SEGMENT = re.compile(
-    # "Corporate", "Corporate and Other", "Corporate/Other" are bookkeeping;
-    # Moody's "Corporate Finance" is a line of business (issue 584).
-    r"corporate(?! financ)|eliminat|reconcil|unallocated|hedg|intersegment"
-    r"|reportable segment"
+    published.BOOKKEEPING
     # "Other" is the rest of the segments, unless it names a region
     # (Costco's "Other International", which reports operating income).
-    r"|^(all )?other\b(?! international\b)|^total\b|^net sales$|^membership and other income$"
-    r"|^products?$|^services?( and other)?$"
-    # Bookkeeping a segment axis carries: the whole of the segments
-    # (Alphabet's 2011-2013 "Operating Segments") and a reconciling line
-    # (S&P Global's "Equity in income of unconsolidated subsidiaries").
-    r"|^operating segments?$|^equity in (?:net )?(?:income|earnings|loss)",
+    + r"|^(all )?other\b(?! international\b)|^net sales$|^membership and other income$"
+    # The lines of revenue itself.
+    + r"|^products?$|^services?( and other)?$",
     re.I,
 )
 

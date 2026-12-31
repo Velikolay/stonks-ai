@@ -48,7 +48,8 @@ SPLITS = "splits"
 PRICES = "prices"
 ESTIMATES = "estimates"
 RATIOS = "ratios"
-PIPELINES = (STATEMENTS, KPIS, SPLITS, PRICES, ESTIMATES, RATIOS)
+GRAPH = "graph"
+PIPELINES = (STATEMENTS, KPIS, SPLITS, PRICES, ESTIMATES, RATIOS, GRAPH)
 
 #: Module prefix -> layer; the longest prefix that matches wins.
 LAYERS: dict[str, str] = {
@@ -66,6 +67,7 @@ LAYERS: dict[str, str] = {
     "filings.kpis.facts_store": STORAGE,
     "filings.parsers": SOURCES,
     "filings.documents": SOURCES,
+    "filings.entities": SOURCES,
     "filings.sec_xbrl_filings_loader": SOURCES,
     "filings.splits": SOURCES,
     "filings.refresh.stages": STATEMENTS,
@@ -75,6 +77,7 @@ LAYERS: dict[str, str] = {
     "filings.kpis": KPIS,
     "filings.splits.stages": SPLITS,
     "filings.ratios": RATIOS,
+    "filings.graph": GRAPH,
     # Composition, each module or package named: a new module elsewhere in
     # filings/ or filings/refresh/ has no layer until it is given one.
     "filings": COMPOSITION,
@@ -99,6 +102,7 @@ PUBLISHED: dict[str, tuple[str, ...]] = {
     PRICES: (),
     ESTIMATES: (),
     RATIOS: (),
+    GRAPH: (),
 }
 
 ALLOWED_FROM: dict[str, frozenset[str]] = {
