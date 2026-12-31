@@ -271,11 +271,11 @@ path shows. Moody's are its only ones, since only Moody's statements cut
 revenue by nested splits. Microsoft's 20 segments are each segment it has
 reported since fiscal 2003, its fiscal 2003-2009 divisions among them.
 Visa, Mastercard, TSMC and ASML report one segment and get no segment
-node. The 15 reconciling items are the statements' corporate,
-elimination, hedging and unallocated members at 12 companies (S&P
-Global's three: Corporate, Intersegment Elimination and its equity in
-income of unconsolidated subsidiaries), and Uber's corporate G&A and
-platform R&D, which only its KPI series cut by. Their 11 names beyond
+node. The 15 reconciling items, at 11 companies, are 14 of the
+statements' corporate, elimination, hedging and unallocated members at
+10 (S&P Global's three: Corporate, Intersegment Elimination and its
+equity in income of unconsolidated subsidiaries), and Uber's corporate
+G&A and platform R&D, which only its KPI series cut by. Their 11 names beyond
 their own are labels as filed the statements show under them (S&P
 Global's "General corporate expense" under Corporate).
 
