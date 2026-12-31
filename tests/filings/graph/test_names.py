@@ -107,6 +107,92 @@ def test_a_company_goes_by_each_name_its_registry_numbers_filed_under():
     ]
 
 
+def test_a_current_name_holds_from_the_end_of_the_numbers_former_names():
+    # S&P Global's number filed as McGraw Hill Financial to 2016-05-03 and
+    # as S&P Global Inc. after; Broadcom's 1649338 took "Broadcom Pte. Ltd."
+    # after the company's last filing under it.
+    filings = [
+        dict(
+            id=1,
+            company_id=COMPANY,
+            filing_entity_id=10,
+            filing_date=date(2016, 3, 10),
+            fiscal_year=2016,
+        ),
+        dict(
+            id=2,
+            company_id=COMPANY,
+            filing_entity_id=10,
+            filing_date=date(2018, 3, 15),
+            fiscal_year=2018,
+        ),
+        dict(
+            id=3,
+            company_id=COMPANY,
+            filing_entity_id=11,
+            filing_date=date(2018, 6, 14),
+            fiscal_year=2018,
+        ),
+    ]
+    entities = [
+        dict(id=10, registry="SEC", number="1649338", company_id=COMPANY),
+        dict(id=11, registry="SEC", number="1730168", company_id=COMPANY),
+    ]
+    registrant_names = [
+        dict(
+            registry="SEC", number="1649338", name="Broadcom Pte. Ltd.", is_current=True
+        ),
+        dict(
+            registry="SEC",
+            number="1649338",
+            name="Broadcom Ltd",
+            is_current=False,
+            from_date=date(2016, 1, 22),
+            to_date=date(2018, 4, 4),
+        ),
+        dict(registry="SEC", number="1730168", name="Broadcom Inc.", is_current=True),
+        dict(
+            registry="SEC",
+            number="1730168",
+            name="Broadcom Holdings Inc.",
+            is_current=False,
+            from_date=date(2017, 1, 1),
+            to_date=date(2019, 1, 1),
+        ),
+    ]
+    t = company_tables(filings, entities, name="Broadcom")
+    n = nodes(
+        COMPANY,
+        t["companies"],
+        t["filings"],
+        t["filing_entities"],
+        table("registrants"),
+        segment_members(),
+        breakdowns(),
+        renames(),
+        kpi_series(
+            table("quarterly_kpis"), table("half_yearly_kpis"), table("yearly_kpis")
+        ),
+    )
+    frame = names(
+        COMPANY,
+        n,
+        t["companies"],
+        t["filings"],
+        t["filing_entities"],
+        table("registrant_names", registrant_names),
+        renames(),
+    )
+    assert frame.filter(pl.col("source") != PINNED).sort("name").select(
+        "name", "source", "valid_from", "valid_to"
+    ).rows() == [
+        # Its first filing under the number came before its former name ended.
+        ("Broadcom Holdings Inc.", FORMER_NAME, date(2017, 1, 1), date(2019, 1, 1)),
+        ("Broadcom Inc.", REGISTRANT, date(2019, 1, 1), None),
+        ("Broadcom Ltd", FORMER_NAME, date(2016, 1, 22), date(2018, 4, 4)),
+    ]
+
+
 def test_a_member_goes_by_its_labels_as_filed_and_its_short_name():
     n, frame = _names(
         members=[

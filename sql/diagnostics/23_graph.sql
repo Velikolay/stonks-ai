@@ -26,10 +26,12 @@ ORDER BY c.id;
 \echo '--- Revenue members that are no node ---'
 -- A member of revenue on a segment, product or region cut that no node goes
 -- by. The rule leaves out bookkeeping members (corporate, eliminations,
--- hedging, reconciling items: Corporate and Other, Hedging gains (losses))
--- and a member of one fiscal year in no breakdown (Apple's one-off
--- adjustments), and a nested split ("Americas - MA") names lines, not one.
--- Any other row is a line the graph lacks.
+-- hedging, reconciling items: Corporate and Other, Hedging gains (losses);
+-- published.BOOKKEEPING, mirrored below with \y for \b, so change the two
+-- together) and a member of one fiscal year in no breakdown with no
+-- operating income (Apple's one-off adjustments), and a nested split
+-- ("Americas - MA") names lines, not one, so this query leaves them out
+-- too. Every row is a line the graph lacks.
 WITH members AS (
     SELECT company_id,
            axis,
@@ -44,32 +46,47 @@ WITH members AS (
       AND member <> ''
       AND member NOT LIKE '% - %'
       AND value IS NOT NULL
+      AND member !~* (
+          'corporate(?! financ)|eliminat|reconcil|unallocated|hedg|intersegment'
+          '|reportable segment|^total\y'
+          '|^operating segments?$|^equity in (?:net )?(?:income|earnings|loss)'
+      )
     GROUP BY company_id, axis, member
 )
-SELECT m.company_id,
-       m.axis,
-       m.member,
-       m.years,
-       m.first_year,
-       m.last_year,
-       EXISTS (
-           SELECT 1 FROM derived.dimension_breakdowns b
-           WHERE b.company_id = m.company_id
-             AND b.statement = 'Income Statement'
-             AND b.normalized_label = 'Revenue'
-             AND b.axis = m.axis
-             AND (b.parent_member = m.member OR m.member = ANY(b.members))
-       ) AS in_breakdown
-FROM members m
-WHERE EXISTS (SELECT 1 FROM derived.graph_nodes g WHERE g.company_id = m.company_id)
-  AND NOT EXISTS (
-      SELECT 1 FROM derived.graph_names n
-      JOIN derived.graph_nodes g ON g.id = n.node_id AND g.company_id = n.company_id
-      WHERE n.company_id = m.company_id
-        AND g.kind IN ('segment', 'product', 'region')
-        AND lower(n.name) = lower(m.member)
-  )
-ORDER BY m.company_id, m.axis, m.member;
+SELECT *
+FROM (
+    SELECT m.company_id,
+           m.axis,
+           m.member,
+           m.years,
+           m.first_year,
+           m.last_year,
+           EXISTS (
+               SELECT 1 FROM derived.dimension_breakdowns b
+               WHERE b.company_id = m.company_id
+                 AND b.statement = 'Income Statement'
+                 AND b.normalized_label = 'Revenue'
+                 AND b.axis = m.axis
+                 AND (b.parent_member = m.member OR m.member = ANY(b.members))
+           ) AS in_breakdown,
+           EXISTS (
+               SELECT 1 FROM derived.yearly_financials o
+               WHERE o.company_id = m.company_id
+                 AND o.normalized_label = 'Operating Income'
+                 AND o.member = m.member
+           ) AS has_operating_income
+    FROM members m
+    WHERE EXISTS (SELECT 1 FROM derived.graph_nodes g WHERE g.company_id = m.company_id)
+      AND NOT EXISTS (
+          SELECT 1 FROM derived.graph_names n
+          JOIN derived.graph_nodes g ON g.id = n.node_id AND g.company_id = n.company_id
+          WHERE n.company_id = m.company_id
+            AND g.kind IN ('segment', 'product', 'region')
+            AND lower(n.name) = lower(m.member)
+      )
+) lacking
+WHERE years >= 2 OR in_breakdown OR has_operating_income
+ORDER BY company_id, axis, member;
 
 \echo '--- KPI lines beside a statement line whose name holds theirs ---'
 -- A segment, product line or region only a KPI series names, of the same

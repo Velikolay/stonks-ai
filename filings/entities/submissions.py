@@ -108,7 +108,16 @@ def registrant(cik: int, data: Any) -> Registrant:
 
 
 def fetch(cik: int) -> Registrant:
-    """``cik``'s profile from EDGAR (blocking: run it in a thread)."""
+    """``cik``'s profile from EDGAR (blocking: run it in a thread).
+
+    Raises :class:`LookupError` where EDGAR has no submissions file for
+    ``cik``: edgartools then gives a placeholder ("Entity 320193", no SIC
+    code, no former names), which stored would replace the profile a
+    number had.
+    """
     from edgar import Company
 
-    return registrant(cik, Company(cik).data)
+    company = Company(cik)
+    if company.not_found:
+        raise LookupError(f"EDGAR has no submissions file for CIK {cik}")
+    return registrant(cik, company.data)

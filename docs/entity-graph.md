@@ -179,7 +179,7 @@ that gives it, in this order:
 
 | Source | Names |
 | --- | --- |
-| `registrant` | each registry number's current name, from the first to the last filing of that number, and open-ended for the number of the company's latest filing (Google Inc.'s holds until the quarter before Alphabet) |
+| `registrant` | each registry number's current name, from the first filing of that number (or the end of its last former name, where later: S&P Global Inc. from 2016-05-03) to its last filing, and open-ended for the number of the company's latest filing (Google Inc.'s holds until the quarter before Alphabet); a name the number took after the company's last filing under it is none of the company's (Broadcom Pte. Ltd.) |
 | `former_name` | a former name, over the days EDGAR gives it |
 | `company` | the name the company is pinned under |
 | `statements`, `kpis` | a member node's own name |
@@ -232,7 +232,7 @@ with nothing written:
 | Visa | 7389 Business Services, NEC | 0 | 12 | 8 | 76 | 27 | 0 | 0 |
 | Mastercard | 7389 Business Services, NEC | 0 | 9 | 11 | 157 | 24 | 0 | 0 |
 | S&P Global | 7320 Consumer Credit Reporting | 14 | 6 | 4 | 110 | 44 | 4 | 0 |
-| Broadcom | 3674 Semiconductors | 7 | 3 | 11 | 51 | 27 | 3 | 0 |
+| Broadcom | 3674 Semiconductors | 7 | 3 | 11 | 51 | 26 | 3 | 0 |
 | Walmart | 5331 Variety Stores | 3 | 2 | 2 | 83 | 17 | 0 | 0 |
 | Moody's | 7320 Consumer Credit Reporting | 3 | 29 | 6 | 108 | 69 | 17 | 10 |
 | Costco | 5331 Variety Stores | 3 | 8 | 14 | 65 | 34 | 2 | 0 |
@@ -240,7 +240,7 @@ with nothing written:
 | TSMC | 3674 Semiconductors | 0 | 2 | 11 | 48 | 16 | 0 | 0 |
 | ASML | 3559 Special Industry Machinery | 0 | 13 | 9 | 48 | 37 | 11 | 0 |
 | SoFi | 6199 Finance Services | 3 | 14 | 2 | 80 | 22 | 0 | 0 |
-| **All** | | **98** | **205** | **140** | **1,655** | **668** | **66** | **10** |
+| **All** | | **98** | **205** | **140** | **1,655** | **667** | **66** | **10** |
 
 Cross cuts are the `operates_in` edges from a segment to a region that a
 path shows. Moody's are its only ones, since only Moody's statements cut
@@ -275,13 +275,15 @@ Diagnostic `23` ([23_graph.sql](../sql/diagnostics/23_graph.sql)) lists:
    are not stored (`make entities-ingest COMPANY_IDS=<id>`), or EDGAR
    gives the number of its latest filing none.
 2. **Revenue members that are no node.** A member with revenue on a
-   segment, product or region cut that no node goes by. Most rows are
-   expected: bookkeeping ("Corporate and Other", "Hedging gains
-   (losses)", "Reportable Segment", "Total revenues from sales and
-   services"), or a member with one fiscal year in no breakdown (Apple's
-   revenue adjustments, Netflix's Non-US of 2017, Broadcom's Taiwan of
-   2025, TSMC's Foundry of 2015, Costco's Topic 606 columns). Any other
-   row is a line the graph lacks.
+   segment, product or region cut that the node rule counts as a line
+   (two fiscal years of revenue or more, a breakdown, or operating
+   income) and that no node goes by. The section leaves out what the rule
+   leaves out: bookkeeping members, by the same pattern
+   (`published.BOOKKEEPING`, which a test holds the SQL to), and a member
+   of one fiscal year in no breakdown (Apple's revenue adjustments,
+   Netflix's Non-US of 2017, Broadcom's Taiwan of 2025, TSMC's Foundry of
+   2015, Costco's Topic 606 columns). Every row is a line the graph
+   lacks; on 2026-12-31 it has none.
 3. **KPI lines beside a statement line whose name holds theirs.** A
    KPI-only node of the same kind as a statement node, where one name
    holds the other as whole words. Either one line goes by two names
@@ -574,3 +576,10 @@ names, 21 of them former):
   rested on the order of their input rows; with the two tie-breaks above
   (tests `..._whichever_comes_first`), the graph group compares equal
   under seeds 7 and 13.
+- After review: a current name now starts where its number's last
+  former name ended, and a name taken after the company left the number
+  is dropped. On rag_db that moved 6 name rows (Apple, Tesla, Meta, S&P
+  Global and Walmart start later; Broadcom loses "Broadcom Pte. Ltd.")
+  and nothing else, and the graph group again compares equal under seeds
+  7 and 13. A number EDGAR has no file for raises, so edgartools'
+  placeholder never replaces a stored profile.

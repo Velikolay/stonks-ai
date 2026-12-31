@@ -6,11 +6,14 @@ from what the filings declare:
 
 - a company: the name it is pinned under (``company-ids.csv``), and every
   name each of its registry numbers filed under, from EDGAR's submissions
-  file. A registrant's current name holds from the first to the last
-  filing of that number (Google Inc.'s to the quarter before Alphabet),
-  open-ended for the number of the company's latest filing; a former
-  name holds over the days EDGAR gives it (Meta's "Facebook Inc" to
-  2021-10-27).
+  file. A registrant's current name holds from the first filing of that
+  number, or from the end of its last former name where that is later
+  (S&P Global Inc. from 2016-05-03, McGraw Hill Financial before), to
+  its last filing (Google Inc.'s to the quarter before Alphabet),
+  open-ended for the number of the company's latest filing; a current
+  name taken after the company's last filing under the number is none
+  of its names. A former name holds over the days EDGAR gives it (Meta's
+  "Facebook Inc" to 2021-10-27).
 - a segment, product line or region: its name, each label as filed that
   the statements show under it (``member_renames``: Moody's "MIS" and
   "MA"), without a footnote mark, and the halves of a name that ends in
@@ -24,6 +27,9 @@ first by ``naming.text_key`` is kept.
 """
 
 from __future__ import annotations
+
+from datetime import date
+from typing import Optional
 
 import polars as pl
 
@@ -73,20 +79,34 @@ def _company_names(
         named=True
     ):
         days = own.filter(pl.col("filing_entity_id") == entity["id"])["filing_date"]
-        first = days.min() if days.len() else None
-        last = days.max() if days.len() and entity["id"] != latest_entity else None
+        filed: list[date] = days.to_list()
+        first = min(filed) if filed else None
+        last = max(filed) if filed and entity["id"] != latest_entity else None
         names = registrant_names.filter(
             (pl.col("registry") == entity["registry"])
             & (pl.col("number") == entity["number"])
         )
+        # The current name holds from the day the number's last former name
+        # ended, where that is after its first filing: S&P Global's number
+        # filed as McGraw Hill Financial to 2016-05-03.
+        ends: list[date] = (
+            names.filter(~pl.col("is_current"))["to_date"].drop_nulls().to_list()
+        )
+        known: list[date] = [d for d in (first, *ends) if d is not None]
+        start: Optional[date] = max(known) if known else None
         for r in names.sort("is_current", "from_date", "name").iter_rows(named=True):
             if r["is_current"]:
+                if last is not None and start is not None and start > last:
+                    # Taken after the company's last filing under the
+                    # number (Broadcom Pte. Ltd., the name 1649338 took
+                    # after Broadcom moved to 1730168): never the company's.
+                    continue
                 rows.append(
                     dict(
                         node_id=node_id,
                         name=r["name"],
                         source=REGISTRANT,
-                        valid_from=first,
+                        valid_from=start,
                         valid_to=last,
                     )
                 )
