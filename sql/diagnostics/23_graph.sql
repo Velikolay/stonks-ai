@@ -5,22 +5,44 @@
 -- group from what the statements publish, the KPI tables and the
 -- registrants make entities-ingest stores.
 
-\echo '--- Companies with filings and no graph, or no SIC code ---'
+\echo '--- Companies with filings and no graph, or a graph off their profile ---'
 -- No company node: the graph group has not run since the company was
 -- ingested (make refresh COMPANY_IDS=<id>). No SIC code: its registrants'
 -- profiles are not stored (make entities-ingest COMPANY_IDS=<id>), or EDGAR
--- gives the registry number of its latest filing none.
+-- gives the registry number of its latest filing none. A SIC code, or a
+-- current name of that number, that the graph does not hold: the profile
+-- was stored and the graph not rebuilt since (a rebuild that failed, or
+-- NO_REFRESH=1); make entities-ingest COMPANY_IDS=<id> rebuilds it. The
+-- latest filing is the company node's (nodes.company_node): by filing date,
+-- then id, of the filings the refresh reads (no shell's).
+WITH latest AS (
+    SELECT DISTINCT ON (f.company_id) f.company_id, e.registry, e.number
+    FROM core.filings f
+    JOIN core.filing_entities e ON e.id = f.filing_entity_id
+    WHERE NOT f.is_shell
+    ORDER BY f.company_id, f.filing_date DESC, f.id DESC
+)
 SELECT c.id AS company_id,
        c.name,
        n.id IS NOT NULL AS has_graph,
        n.sic,
-       (SELECT count(*) FROM core.registrants r
-        JOIN core.filing_entities e ON e.registry = r.registry AND e.number = r.number
+       r.sic AS profile_sic,
+       r.name AS profile_name,
+       (SELECT count(*) FROM core.registrants rr
+        JOIN core.filing_entities e ON e.registry = rr.registry AND e.number = rr.number
         WHERE e.company_id = c.id) AS registrants
 FROM core.companies c
 LEFT JOIN derived.graph_nodes n ON n.company_id = c.id AND n.kind = 'company'
+LEFT JOIN latest l ON l.company_id = c.id
+LEFT JOIN core.registrants r ON r.registry = l.registry AND r.number = l.number
 WHERE EXISTS (SELECT 1 FROM core.filings f WHERE f.company_id = c.id AND NOT f.is_shell)
-  AND (n.id IS NULL OR n.sic IS NULL)
+  AND (n.id IS NULL
+       OR n.sic IS NULL
+       OR n.sic IS DISTINCT FROM r.sic
+       OR (r.name IS NOT NULL AND NOT EXISTS (
+           SELECT 1 FROM derived.graph_names g
+           WHERE g.company_id = c.id AND g.node_id = n.id AND lower(g.name) = lower(r.name)
+       )))
 ORDER BY c.id;
 
 \echo '--- Revenue members that are no node ---'

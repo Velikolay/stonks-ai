@@ -4,9 +4,13 @@ For every registry number a company files under (``core.filing_entities``:
 Alphabet's two CIKs, Broadcom's three), read EDGAR's submissions file
 through edgartools (:mod:`filings.entities.submissions`) and store the
 profile in ``core.registrants`` and every name it filed under in
-``core.registrant_names``. The refresh's ``graph`` group then rebuilds the
-companies whose profiles changed. ``make ingest`` stores the profiles of
-the companies it loads before its own refresh.
+``core.registrant_names``. The refresh's ``graph`` group then rebuilds
+every company the run covers, whether its profile changed or not: a
+rebuild that failed after its profile was stored is tried again, and so
+is one that ``--no-refresh`` or a failed refresh of ``make ingest`` left
+undone. The graph alone takes about a tenth of a second a company.
+``make ingest`` stores the profiles of the companies it loads before its
+own refresh.
 
     python -m filings.scripts.entities                  # every company
     python -m filings.scripts.entities --companies 1,9  # some
@@ -80,17 +84,20 @@ async def ingest(
     database = AsyncFilingsDatabase(database_url)
     await database.initialize()
     try:
+        filers = await database.registrants.filers(companies)
         changed, failures = await store_registrants(database, companies)
     finally:
         await database.aclose()
+    covered = sorted({company_id for company_id, _, _ in filers})
     print(f"registrants changed for {len(changed)} companies: {sorted(changed)}")
     for failure in failures:
         print(f"FAILED: {failure}")
     status = 1 if failures else 0
-    if refresh and changed:
-        report = await refresh_companies(
-            sorted(changed), database_url, stages=[GRAPH.name]
-        )
+    if refresh and covered:
+        # Every company covered, not only those whose profile changed, so a
+        # graph left behind by a failed rebuild catches up on the next run.
+        print(f"rebuilding the graph of {len(covered)} companies")
+        report = await refresh_companies(covered, database_url, stages=[GRAPH.name])
         for refresh_failure in report.failures:
             print(f"FAILED: {refresh_failure}")
         status = status or (0 if report.ok else 1)

@@ -1,6 +1,7 @@
 """Registrants' profiles: storing them, and the graph refresh reading them."""
 
 import asyncio
+from dataclasses import replace
 from datetime import date
 
 import pytest
@@ -8,6 +9,9 @@ from sqlalchemy import text
 from sqlalchemy.engine import Engine
 
 from filings.entities.submissions import Registrant, RegistrantName
+from filings.refresh.parity.snapshot import diagnostic_queries
+from filings.refresh.pipeline import RefreshFailure, RefreshReport
+from filings.scripts import entities
 from filings.scripts.entities import store_registrants
 
 ALPHABET = Registrant(
@@ -179,3 +183,90 @@ def test_the_graph_refresh_reads_the_companys_registrants(
         # A number no later filing used holds to its last filing.
         ("GOOGLE INC.", "registrant", date(2015, 2, 1), date(2015, 2, 1)),
     ]
+
+
+def test_every_run_rebuilds_the_graph_of_every_company_it_covers(
+    test_db_url, test_engine, monkeypatch
+):
+    # Profiles stored and their rebuild failed: the next run finds nothing
+    # changed and still rebuilds, so the graph catches up.
+    _seed(test_engine)
+    calls: list[tuple[list[int], list[str]]] = []
+    reports = [
+        RefreshReport(failures=[RefreshFailure(1, "graph", "graph_nodes", "boom")]),
+        RefreshReport(),
+    ]
+
+    async def unchanged(database, company_ids=None):
+        return set(), []
+
+    async def refresh(company_ids, database_url, stages):
+        calls.append((list(company_ids), list(stages)))
+        return reports.pop(0)
+
+    monkeypatch.setattr(entities, "store_registrants", unchanged)
+    monkeypatch.setattr(entities, "refresh_companies", refresh)
+    assert asyncio.run(entities.ingest(test_db_url, [1], refresh=True)) == 1
+    assert asyncio.run(entities.ingest(test_db_url, [1], refresh=True)) == 0
+    assert calls == [([1], ["graph"]), ([1], ["graph"])]
+    assert asyncio.run(entities.ingest(test_db_url, [1], refresh=False)) == 0
+    assert len(calls) == 2
+
+
+def _store(url: str, *profiles: Registrant) -> None:
+    """Store ``profiles`` as company 1's filers' (by number)."""
+    from filings.db import AsyncFilingsDatabase
+
+    by_number = {int(p.number): p for p in profiles}
+
+    async def store() -> None:
+        database = AsyncFilingsDatabase(url)
+        await database.initialize()
+        try:
+            await store_registrants(database, [1], by_number.__getitem__)
+        finally:
+            await database.aclose()
+
+    asyncio.run(store())
+
+
+def _off_their_profile(engine: Engine) -> list[tuple]:
+    """Diagnostic 23's first section, as it reads the test database."""
+    sql = next(
+        q
+        for f, title, q in diagnostic_queries()
+        if f == "23_graph.sql" and title.startswith("Companies with filings")
+    )
+    with engine.connect() as conn:
+        rows = conn.execute(
+            text(f"SELECT company_id, sic, profile_sic, profile_name FROM ({sql}) q")
+        )
+        return [tuple(r) for r in rows]
+
+
+def test_23_lists_a_graph_off_its_stored_profile_until_it_is_rebuilt(
+    test_db_url, test_engine, refresh
+):
+    _seed(test_engine)
+    _store(test_db_url, ALPHABET, GOOGLE)
+    refresh(stages=["graph"])
+    assert _off_their_profile(test_engine) == []
+    # A new current name of the latest filing's number, stored and not built.
+    renamed = replace(
+        ALPHABET,
+        name="Alphabet Holdings Inc.",
+        names=(RegistrantName("Alphabet Holdings Inc.", True), *ALPHABET.names[1:]),
+    )
+    _store(test_db_url, renamed, GOOGLE)
+    assert _off_their_profile(test_engine) == [
+        (1, "7370", "7370", "Alphabet Holdings Inc.")
+    ]
+    refresh(stages=["graph"])
+    assert _off_their_profile(test_engine) == []
+    # A new SIC code likewise.
+    _store(test_db_url, replace(renamed, sic="7372"), GOOGLE)
+    assert _off_their_profile(test_engine) == [
+        (1, "7370", "7372", "Alphabet Holdings Inc.")
+    ]
+    refresh(stages=["graph"])
+    assert _off_their_profile(test_engine) == []

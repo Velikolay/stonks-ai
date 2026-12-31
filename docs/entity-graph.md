@@ -90,8 +90,14 @@ companies it loads after their filings, and then refreshes the graph of
 those whose profile changed and that its own refresh did not cover. A
 failed request is logged and the ingest goes on. `make entities-ingest`
 (all companies, or `COMPANY_IDS=`) stores them for companies already
-ingested, then refreshes the `graph` group of those whose profile changed
-(`NO_REFRESH=1` skips that). The table has no key to `filing_entities`,
+ingested, then rebuilds the graph of every company it covers, whether its
+profile changed or not (`NO_REFRESH=1` skips that). A rebuild that failed
+after its profile was stored, or that `NO_REFRESH=1` or a failed refresh
+of `make ingest` left undone, is so made by the next run, with nothing
+stored to say which graphs are behind. The graph alone takes about a
+tenth of a second a company (2 seconds for the 21), a minute or two at
+1,000 companies, beside the profiles' download that every run makes
+anyway. The table has no key to `filing_entities`,
 since a counterparty that files with the SEC (a fund, a supplier) gets a
 profile too from phase 2.
 
@@ -282,7 +288,7 @@ Global's "General corporate expense" under Corporate).
 ## 8. Reading it
 
 ```bash
-make entities-ingest                       # every company's registrants, then the graph of those that changed
+make entities-ingest                       # every company's registrants, then every company's graph
 make entities-ingest COMPANY_IDS=7 NO_REFRESH=1
 make refresh COMPANY_IDS=7 STAGES=graph    # the graph alone, from what is stored
 make diagnose COMPANY_IDS=7 FILES=23
@@ -299,11 +305,16 @@ curl 'localhost:8000/graph/?ticker=MCO&kinds=company,segment,product,region'
 
 Diagnostic `23` ([23_graph.sql](../sql/diagnostics/23_graph.sql)) lists:
 
-1. **Companies with filings and no graph, or no SIC code.** No company
-   node means the group has not run since the company was ingested
-   (`make refresh COMPANY_IDS=<id>`). No SIC code means its registrants
-   are not stored (`make entities-ingest COMPANY_IDS=<id>`), or EDGAR
-   gives the number of its latest filing none.
+1. **Companies with filings and no graph, or a graph off their
+   profile.** No company node means the group has not run since the
+   company was ingested (`make refresh COMPANY_IDS=<id>`). No SIC code
+   means its registrants are not stored (`make entities-ingest
+   COMPANY_IDS=<id>`), or EDGAR gives the number of its latest filing
+   none. A SIC code, or a current name of that number, that the graph
+   does not hold means the profile was stored and the graph not rebuilt
+   since; `make entities-ingest COMPANY_IDS=<id>` rebuilds it. The latest
+   filing is the company node's, by filing date and then id, of the
+   filings the refresh reads.
 2. **Revenue members that are no node.** A member with revenue on a
    segment, product or region cut that the node rule counts as a line
    (two fiscal years of revenue or more, a breakdown, or operating
@@ -635,3 +646,9 @@ names, 21 of them former):
   edge or name changed. The graph group compares equal under seeds 7 and
   13, and `23` prints its section 3 alone. `segment_members` gained each
   member's first and last year of any line, which no other reader reads.
+- `make entities-ingest` rebuilds every company's graph: on rag_db it
+  ran in 7 seconds, found no profile changed, rebuilt all 21 graphs, and
+  left the graph equal to the one before. A test stores a profile, lets
+  its rebuild fail, and sees the next run rebuild it; another sees `23`
+  list a graph off a renamed profile, and one off a new SIC code, until
+  the graph is rebuilt.
