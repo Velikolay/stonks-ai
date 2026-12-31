@@ -8,7 +8,7 @@ KPI series), every name each node goes by, and the edges between them
 (`has_segment`, `has_product`, `operates_in`, `part_of`, `measures`).
 It also adds `GET /graph/` and diagnostic `23`. Phases 2 to 8 (section 9)
 add the counterparties, the comp sets, metric matching, customers and
-suppliers, and investors.
+suppliers, and investors; section 10 designs them.
 
 ## 1. Context
 
@@ -318,32 +318,38 @@ other pipeline's snapshot stays equal.
    KPIs. Counterparty entities (`core.entities`, `entity_identifiers`)
    and `entities.csv` and `entity-aliases.csv` start here, with the
    first edge that names one. A review endpoint and page, a golden set
-   and `make graph-eval`. Each model run is estimated and approved first.
+   and `make graph-eval`. Each model run is estimated and approved first
+   (a batch of $0.20 or more is asked for).
 3. **Comp sets (the first slice).** `entity_profiles`, `make
    comps-build`, `comp_scores`, `comp_sets` and `comp-overrides.csv` (pin
    or veto a pair, with a reason). `GET /comps?ticker=&level=&as_of=`
    returns each pair with the signals behind it, and `24_comps.sql`
    lists a company with no comp, a one-sided pair, a segment with no
    activity, and a pinned pair with no evidence.
-4. **Metric matching.** `metric-concepts.csv`, seeded from the KPI keys
-   two companies or more share; links for the keys one company holds,
-   proposed by the model from the catalog's descriptions and quotes, and
-   reviewed; `metric_matches`; `GET /comps/table`, a comp set's matched
+4. **Metric matching.** `metric-concepts.csv`, seeded from the 72 KPI
+   keys two companies or more share; links for the 203 keys one company
+   holds, proposed by the model from the catalog's descriptions and
+   quotes, and reviewed; `metric_matches`; `GET /comps/table`, a comp set's matched
    metrics per period with each column's tier and difference.
 5. **Customers and suppliers.** Tagged facts first (`MajorCustomersAxis`,
    and the concentration and RPO members of the stored instance
-   documents), then concentration sentences, 8-K Item 1.01 agreements
-   and releases. An unnamed customer ("Customer A, 13%") stays an
+   documents), then concentration sentences from the `business` and
+   `risk_factors` documents and the MD&A, 8-K Item 1.01 agreements and
+   releases. An unnamed customer ("Customer A, 13%") stays an
    anonymous node of the company until a later document names it.
    `graph_edge_amounts`; `GET /graph/flows`.
-6. **Investors.** Strategic stakes (equity-method and investment axes,
-   the notes, 8-Ks, either party's release, Form D); 13D/G, the proxy's
-   ownership table and Forms 3/4/5 from EDGAR's structured XML; 13F
-   holdings of tracked issuers only, by CUSIP, each quarter (`make
-   holdings-ingest`).
+6. **Investors.** (a) Strategic stakes: the equity-method and investment
+   axes, the notes' sentences, 8-Ks, either party's release, and Form D
+   for a round's size. (b) 13D/G, the proxy's ownership table and Forms
+   3/4/5, from EDGAR's structured XML. (c) 13F: the holdings of tracked
+   issuers only, by CUSIP, each quarter, so the store holds who owns the
+   onboarded companies, not whole portfolios (`make holdings-ingest`,
+   scheduled quarterly).
 7. **UI, skills and AGENTS.md.** In stonks-ui: a comps page, a comp table
    and a flow graph. Two skills: `fix-graph` (the triage of `23` and
    `24`, aliases, pins and vetoes) and `review-relationship-proposals`.
+   AGENTS.md gains the later stages and tables, and the guardrails that
+   `raw.relationship_mentions` and `raw.holdings` are never edited.
 8. **History and scale.** Phases 2 to 6 run on the latest three years
    first; this phase backfills every stored year, and measures the cost
    per company of onboarding the next ones.
@@ -352,7 +358,182 @@ Left out of phase 1 on purpose: counterparty entities and their CSVs
 (phase 2, where the first edge needs one), evidence and amount tables
 (phases 2 and 5), and ratios as metric nodes (phase 4).
 
-## 10. Assumptions to confirm
+## 10. Design of the later phases
+
+What phases 2 to 6 build on, and the shape they fill in. Phase 1 holds
+to it: its nodes, names and edges are the structural part of the same
+tables.
+
+### What it builds on
+
+- Segment and product members per company: the published
+  `segment_members`, `member_renames`, `segment_lines` and
+  `revenue_breakdowns` frames ([published.py](../filings/refresh/published.py)),
+  and the segment vocabulary and bookkeeping rule
+  ([kpis/segments.py](../filings/kpis/segments.py)).
+- Metrics: the KPI catalog (72 keys two companies or more share, 203 one
+  company holds), `standard_lines`, and the ratio catalog
+  ([ratios/catalog.py](../filings/ratios/catalog.py)).
+- Relationships already tagged in the stored `xbrl` instance documents
+  ([xbrl_instance.py](../filings/documents/xbrl_instance.py)):
+  `MajorCustomersAxis` (4 filers, Amazon's RPO by OpenAI among them), the
+  equity-method investee axes (7 filers) and the related-party axes (7
+  filers).
+- Sections cut from 10-K and 20-F HTML: `mdna.bounds` and the headcount
+  section ([employees.py](../filings/documents/employees.py)), with the
+  memory of misses per `SECTION_VERSION`.
+- The propose, check, verify and decide loop for prose:
+  [llm.py](../filings/kpis/llm.py), [proposals.py](../filings/kpis/proposals.py)
+  and [facts_store.py](../filings/kpis/facts_store.py) (`fact_key`,
+  `raw.kpi_prose_facts` beside `review.kpi_fact_decisions`), the golden
+  set and `make kpi-eval`.
+- Pipeline records, per-company override CSVs, the architecture test and
+  the numbered diagnostics.
+
+Not stored before this work: 10-K Item 1 (business, competition,
+customers), the risk factors, the notes' text, 8-K Item 1.01
+agreements, Exhibit 21, DEF 14A, 13F, 13D/G, Forms 3/4/5, Form D, and
+SIC codes (phase 1 adds the last).
+
+### Nodes
+
+| Node | Key | Comes from |
+| --- | --- | --- |
+| Entity | `entity_id`; `company_id` where the entity is onboarded | `core.entities`. An SEC registrant is registered by its CIK (phase 1's `core.registrants` holds its profile); an entity with no CIK (OpenAI, Foxconn) is pinned in `migrations/data/global/entities.csv` |
+| Segment, product line, region | company and name, on the statements' axis and member | `segment_members`, the KPI members (built in phase 1) |
+| Metric | company, key (KPI, standard line or ratio), optional axis and member | the KPI catalog and tables (phase 1), `standard_lines` and the ratio catalog (phase 4) |
+| Activity | a key of `activities.csv` (cloud infrastructure, card network, digital advertising, foundry, warehouse retail ...) | a small taxonomy of our own: what makes two segments comparable when no filing names the pair |
+| Metric concept | a key of `metric-concepts.csv` (paid subscribers, payment volume, backlog, take rate ...) | the measure a company's metric is an instance of |
+
+**Entity resolution.** `core.entity_identifiers` holds each entity's
+identifiers by scheme (`cik`, `ticker`, `lei`, `cusip`), with the days
+each held. `config.entity_aliases`, from `entity-aliases.csv`, holds each
+name as printed with its entity, optionally scoped to a company and to
+years. A mention whose counterparty resolves to no entity is listed by
+the diagnostic, and is no edge until an alias or an entity row exists.
+The model may propose an alias, and a person accepts it into the CSV.
+Phase 1's `graph_names` and the rules of
+[naming.py](../filings/graph/naming.py) resolve names within one
+company; aliases resolve them across companies.
+
+### Edges
+
+One table, `derived.graph_edges`: subject node, predicate, object node,
+the fiscal years it held (as in phase 1), the days where the evidence
+dates them (`valid_from`, `valid_to`), and a status.
+`derived.graph_edge_evidence` holds what shows each edge, one row per
+mention or fact: the document's URL, the quote, the day published, and
+the period. `derived.graph_edge_amounts` holds the amounts: edge,
+period, measure, value, unit, currency, and basis (`exact`, `floor`,
+`share`).
+
+| Predicate | Subject to object | Amount measures | Primary sources |
+| --- | --- | --- | --- |
+| `has_segment`, `has_product`, `operates_in`, `part_of` (phase 1) | company to segment, product line or region; a line to the one it is part of | revenue and operating income by period | the published frames |
+| `measures` (phase 1) | metric to segment, line, region or company | none | the KPI catalog and tables |
+| `engaged_in` | company or segment to activity | share of revenue | activity tags the model proposes from Item 1, reviewed; the SIC code for companies |
+| `instance_of` | metric to metric concept, tier `same` or `comparable` with the difference | none | `metric-concept-links.csv`, model-proposed, reviewed |
+| `competes_with` | company or segment to entity or segment, directed: who named whom | none | 10-K Item 1 (Competition), 20-F Item 4, the risk factors |
+| `benchmarks_against` | company to entity | none | the DEF 14A's compensation peer group |
+| `customer_of` / `supplies` | entity to company, one edge read both ways | revenue, share of revenue, share of receivables, RPO, contract value, purchase commitment | `MajorCustomersAxis` facts, concentration sentences, 8-K Item 1.01, releases, transcripts |
+| `invests_in` | entity to entity | amount invested, carrying value, ownership %, round size | the equity-method axes and notes, 8-Ks, either party's own release, Form D |
+| `holds` | fund or person to company | shares, value, % of class, by quarter | 13F, 13D/G, the proxy's ownership table, Forms 3/4/5 |
+| `subsidiary_of`, `acquired` | entity to entity | purchase price | Exhibit 21, 8-K Item 2.01 |
+
+### Tables
+
+Phase 1's migration `0014` is the graph's own revision; the later phases
+add their tables to it and align the live database by hand, as the other
+domains do.
+
+| Schema | Tables |
+| --- | --- |
+| `core` | `registrants`, `registrant_names` (phase 1); `entities`, `entity_identifiers` |
+| `raw` | `relationship_mentions` (append-only, keyed by a `mention_key` built as `fact_key` is), `holdings` (13F rows of tracked issuers), `ownership_reports` (13D/G, Forms 3/4/5 and the proxy table's rows) |
+| `docs` | new `source_documents` types: `business`, `risk_factors`, `agreement`, `proxy`, `subsidiaries` |
+| `config` | `entities`, `entity_aliases`, `activities`, `activity_tags`, `metric_concepts`, `metric_concept_links`, `comp_overrides` (pin or veto a pair, with a reason), `graph_manual_edges` (URL and quote required) |
+| `review` | `relationship_decisions` (accept or reject by `mention_key`, with a reason and `decided_by`), dumped by `make review-backup` |
+| `derived` | `graph_nodes`, `graph_names`, `graph_edges` (phase 1); `graph_edge_evidence`, `graph_edge_amounts`, `entity_profiles`, `comp_scores`, `comp_sets`, `metric_matches` |
+
+Every table is registered in [pg_schemas.py](../filings/pg_schemas.py)
+and [core/schemas.py](../filings/core/schemas.py), and every CSV in
+[override_files.py](../filings/core/override_files.py) and
+[seed_overrides.py](../filings/scripts/seed_overrides.py), with the
+id-block and per-company-folder rules of the other files.
+
+### Code layout
+
+```
+filings/graph/                 pipeline layer `graph`
+  stages.py                    GRAPH: nodes, names, edges (phase 1); amounts, entity_profiles
+  naming.py nodes.py names.py edges.py   built in phase 1
+  resolve.py                   a name to an entity (identifiers, aliases)
+  mentions.py checks.py        candidate sentences and the deterministic checks, as kpis/llm.py and proposals.py
+  comps.py                     the signals and the score
+  metrics.py                   concept links to metric_matches
+  mentions_store.py            storage layer, as kpis/facts_store.py
+filings/entities/              sources layer: submissions.py (phase 1)
+filings/documents/             sources layer
+  business.py                  Item 1 and 20-F Item 4 (mdna.bounds, the headcount section's heading rule)
+  agreements.py proxy.py ownership.py holdings.py subsidiaries.py
+filings/scripts/               entities.py (phase 1); graph_propose.py graph_accept.py graph_eval.py comps_build.py holdings.py
+api/                           graph.py (phase 1); comps.py graph_review.py
+sql/diagnostics/               23_graph.sql (phase 1); 24_comps.sql
+```
+
+The refresh runs per company, and a comp score needs every company. So
+the per-company `graph` group writes each company's nodes, its outgoing
+edges and `entity_profiles` (its features), and a cross-company step,
+`make comps-build` (composition, under a lock like `PRICES_LOCK`), reads
+every profile and writes `comp_scores`, `comp_sets` and `metric_matches`.
+A plain `make refresh` ends by running it for the companies it touched.
+Still to decide when phase 3 builds it: whether
+[pipeline.py](../filings/refresh/pipeline.py) gains a hook after the run
+or the Makefile chains the two.
+
+### Comp score
+
+Per pair and level (company or segment), each signal is stored with its
+evidence, so the UI can say why two are comparable:
+
+| Signal | Reads |
+| --- | --- |
+| A named competitor, in either direction; a mutual one counts more | accepted `competes_with` |
+| A proxy peer | `benchmarks_against` |
+| Shared activities, weighted by their share of revenue | `engaged_in` |
+| Shared metric concepts | `instance_of` |
+| The same SIC code | `core.registrants` |
+| Similar size and mix (revenue, margin, growth), as a tie-break only | `standard_lines`, `segment_lines` |
+
+The weights are set on a golden set of comp pairs (`make graph-eval`),
+not by hand per company. `comp_sets` are the pairs above the threshold or
+pinned, less the vetoed ones, ranked, per fiscal year. A comp outside the
+21 is a light node with its evidence and no metrics.
+
+### Verification of the later phases
+
+- Each phase takes snapshots before and after: the statement, KPI and
+  ratio tables compare equal, and a `SHUFFLE=` refresh equals a plain
+  one for the graph tables. `make overrides-check` passes for every new
+  CSV, and `make diagnose FILES=23,24` is clean or explained for all 21.
+- Known answers, as tests on the derived tables:
+  - Visa and Mastercard, Moody's and S&P Global, and Walmart and Costco
+    are mutual comps.
+  - AWS, Intelligent Cloud (Azure) and Google Cloud are segment comps.
+  - Netflix's paid memberships link to the subscribers concept.
+  - Amazon's RPO shows a `customer_of` edge from OpenAI with its tagged
+    amount.
+  - TSMC's and NVIDIA's customers of 10% or more appear, year by year.
+  - Microsoft's stake in OpenAI is an `invests_in` edge with a carrying
+    value.
+- `make graph-eval` reports the precision and recall of mentions on the
+  dev and test golden documents, and the comp sets' precision at 5
+  against the golden pairs, in this document each round.
+- The API: `GET /comps`, `/comps/table` and `/graph/flows`, on a second
+  API on port 8011, for three tickers, each edge's `source_link` opening
+  on its quote.
+
+## 11. Assumptions to confirm
 
 - A private company's own announcement (OpenAI's or Anthropic's
   newsroom) counts as a company document. Funding rounds then come from
@@ -365,7 +546,7 @@ Left out of phase 1 on purpose: counterparty entities and their CSVs
 - The CUSIPs of the 21 issuers come from the SEC's official list of 13F
   securities, matched by issuer name and checked by hand once.
 
-## 11. Tests and verification
+## 12. Tests and verification
 
 - [tests/filings/graph/](../tests/filings/graph/): the naming rules, the
   nodes (Costco's two-year line, SoFi's segments from a whole-line
