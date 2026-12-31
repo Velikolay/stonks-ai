@@ -38,6 +38,7 @@ Taken by the owner (2026-12-31):
 | Metric matching | Two tiers: `same`, and `comparable`, which states the difference |
 | History | Dated edges, with full history back to the first stored filing |
 | Products | The lines a company reports figures for (statement and KPI members), not product names it never reports a figure for |
+| Reference data (2027-01-01) | GLEIF's LEI records may identify an entity and match its names: its legal name, other names, LEI, and its direct and ultimate parents as GLEIF records them. They are reference data only, never the evidence for an edge: a `subsidiary_of` edge still needs Exhibit 21 or a company's own document, and GLEIF's parent record only helps find and match it |
 
 ## 3. The design in one page
 
@@ -456,8 +457,15 @@ SIC codes (phase 1 adds the last).
 | Metric concept | a key of `metric-concepts.csv` (paid subscribers, payment volume, backlog, take rate ...) | the measure a company's metric is an instance of |
 
 **Entity resolution.** `core.entity_identifiers` holds each entity's
-identifiers by scheme (`cik`, `ticker`, `lei`, `cusip`), with the days
-each held. `config.entity_aliases`, from `entity-aliases.csv`, holds each
+identifiers by scheme (`cik`, `ticker`, `lei`, `cusip`, `ein`), with the
+days each held. The CIK, the tickers and the EIN (the IRS's employer
+number, for a US filer) come with EDGAR's submissions file, which phase 1
+already reads; its LEI field is empty for the filers checked (Amazon,
+Netflix). An LEI, and the legal and other names that go with it, come
+from GLEIF's records as reference data (section 2): they match a name
+printed in a filing to an entity, private companies and foreign firms
+included, and say nothing on their own about who deals with whom. Each
+identifier keeps where it came from and the day it was read. `config.entity_aliases`, from `entity-aliases.csv`, holds each
 name as printed with its entity, optionally scoped to a company and to
 years. A mention whose counterparty resolves to no entity is listed by
 the diagnostic, and is no edge until an alias or an entity row exists.
