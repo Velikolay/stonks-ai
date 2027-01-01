@@ -700,8 +700,7 @@ network), left as labelled.
 On the 21 companies' latest three business sections (2027-01-01), 622
 requests, then 606 with the activity questions, $0.10 in all, no
 reasoning tokens: 361 competitor mentions (188 pairs, at 9 companies)
-and 576 activity mentions (250 pairs, at 21), all awaiting review (`23`
-lists them). Twelve companies give no competitor, each checked in its
+and 576 activity mentions (250 pairs, at 21). Twelve companies give no competitor, each checked in its
 latest section: its Item 1 names kinds of competitors only (Apple,
 Alphabet, Amazon, Tesla, Meta, Moody's, Palantir, SoFi; TSMC's "other
 foundry service providers"; ASML's FY2016 20-F, the factors it competes on), holds no competition section (Netflix's),
@@ -712,6 +711,49 @@ sources, section 11). ASML's latest business section is its FY2016
 20-F's, since its integrated annual reports print no Item 4 heading, and
 TSMC's stored section opens inside Item 3, at the risk factor that
 refers to Item 4.
+
+All 937 were decided by a reader through `/admin/graph-review` on
+2027-01-01, each against its sentence and the activity's description:
+
+- All 361 competitor mentions were accepted. Each is a name the
+  10-K's own competition sentence lists, filed under the segment that
+  sentence names. On rag_db they give 106 `competes_with` edges at 8
+  companies. 139 accepted mentions (71 names) resolve to no entity, and
+  `23` lists them. Some are counterparties with no CIK (OpenAI,
+  Anthropic, Databricks, Bolt, Deliveroo, JCB, UnionPay), some were
+  bought or taken private (Splunk, New Relic, Discover, Microsemi), and
+  some are short forms of a listed issuer's name. Walmart's "Costco" is
+  short for "COSTCO WHOLESALE CORP", and Costco's "Target" is also
+  Target Group's and Target Hospitality's name. Each needs an alias.
+  Costco's "Sam's Club" is a segment of Walmart, which the resolver does
+  not read yet.
+- 421 of the 576 activity mentions were accepted (73%) and 155
+  rejected: 149 as `another activity`, 3 as `subject`, 3 as `other`.
+  They give 176 `engaged_in` edges at all 21 companies. The rejections
+  fall into a few kinds:
+  - a chip tagged as the product it goes into: AMD's and NVIDIA's PC
+    and console processors as personal computers and consoles,
+    Broadcom's connectivity chips as phones and wearables;
+  - a channel for the company's own goods tagged as a business of its
+    own: Apple's and Microsoft's online stores as online retail, and
+    Walmart's pickup and delivery as `delivery`, whose businesses
+    deliver for other merchants;
+  - what a company uses and does not sell: Google's TPUs and Azure
+    Maia as accelerators, Tesla's inference chips, AI used in its own
+    products, and free software that enables a company's chips (CUDA,
+    ROCm, drivers);
+  - the payment networks' and the financial data companies' products,
+    read as the activities their words match: ACH and open banking as
+    digital banking, gateways as online retail, tools for lenders as
+    lending, Capital IQ and Moody's Analytics as data and AI platforms.
+    Visa kept 3 of 19 and Mastercard 6 of 20.
+
+  Some lines fit no activity in the catalog: S&P Global's Mobility
+  (automotive data), Broadcom's Fibre Channel switches (networking
+  equipment), and the card networks' security and fraud products.
+  Mastercard has no `payment_networks` tag: the one sentence the model
+  gave for it describes ACH. These are the next round of the activity
+  questions and the catalog, measured on the golden set.
 
 ## 10. Phases
 
