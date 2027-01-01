@@ -1,15 +1,19 @@
 # Entity graph: companies, segments, products and metrics
 
-Status (2026-12-31): phase 1 is built. It covers the registrants (each
-registry number's SIC code and every name it filed under, from EDGAR's
-submissions file) and the `graph` refresh group. That group builds each
-company's nodes (the company, its segments, product lines, regions,
-reconciling items and KPI series), every name each node goes by, and the
-edges between them (`has_segment`, `has_product`, `operates_in`,
-`has_reconciling_item`, `part_of`, `measures`).
-It also adds `GET /graph/` and diagnostic `23`. Phases 2 to 8 (section 9)
-add the counterparties, the comp sets, metric matching, customers and
-suppliers, and investors; section 10 designs them.
+Status (2027-01-01): phases 1 and 2 are built. Phase 1 covers the
+registrants (each registry number's SIC code and every name it filed
+under, from EDGAR's submissions file) and the `graph` refresh group. That
+group builds each company's nodes (the company, its segments, product
+lines, regions, reconciling items and KPI series), every name each node
+goes by, and the edges between them (`has_segment`, `has_product`,
+`operates_in`, `has_reconciling_item`, `part_of`, `measures`), with `GET
+/graph/` and diagnostic `23`. Phase 2 (section 9) adds the first relations
+read from documents: the competitors a 10-K names, the proxy's
+compensation peer group and the activities of a business, as mentions a
+rule or a reader accepts, the counterparties they name, a review API, a
+golden set and `make graph-eval`. Phases 3 to 8 (section 10) add the comp
+sets, metric matching, customers and suppliers, and investors; section 11
+designs them.
 
 ## 1. Context
 
@@ -45,9 +49,9 @@ Taken by the owner (2026-12-31):
 | Question | Decision |
 | --- | --- |
 | Store | Postgres tables, not a graph database. An edge is a row, a traversal is a recursive CTE, and the API exports nodes and edges as JSON |
-| Raw stays raw | A relationship read from a document is an append-only mention (phase 2). A wrong mention is rejected, never edited, as with prose KPI facts |
+| Raw stays raw | A relationship read from a document is an append-only mention (`raw.relationship_mentions`, phase 2). A wrong mention is rejected, never edited, as with prose KPI facts |
 | What makes an edge | A tagged fact, a structured filing (13F, Form 4) or an accepted mention. A comp score is computed, never typed in |
-| Sources | Every edge says what shows it: in phase 1 the `basis` text (the breakdown or the path it was read from), from phase 2 evidence rows with the document's URL, date and quote |
+| Sources | Every edge says what shows it: a structural edge the `basis` text (the breakdown or the path it was read from), a relation read from documents evidence rows with each document's URL, date and quote (`derived.graph_edge_evidence`) |
 | Order | Deterministic sources first (XBRL axes, structured ownership forms, tables), prose after |
 | Pipeline | `graph`, in [filings/graph/](../filings/graph/), a `Pipeline` record. It reads the statements only through published frames and follows the statements and the KPIs |
 | Cross-company | Comp scores need every company at once, so a composition step (`make comps-build`, phase 3) reads every company's graph after the per-company refresh |
@@ -65,7 +69,9 @@ flowchart TD
     nodes --> edges
     pub --> edges
     edges --> api["GET /graph/"]
-    edges -.->|phase 2-6| later["mentions, comps, metric matches, flows"]
+    men["accepted mentions (section 9)"] --> nodes
+    men --> edges
+    edges -.->|phase 3-6| later["comps, metric matches, flows"]
 ```
 
 ## 4. Registrants
@@ -339,7 +345,9 @@ Diagnostic `23` ([23_graph.sql](../sql/diagnostics/23_graph.sql)) lists:
    Moody's Public Finance beside "Public finance / sovereign"; TSMC's
    Asia Pacific beside Asia and its Europe beside "Europe, the Middle
    East and Africa". TSMC's releases' "EMEA" is joined by none of the
-   rules. An alias joins such a pair in phase 2.
+   rules. Phase 2's aliases name counterparties, not a company's own
+   lines, so such a pair is joined where the KPI series is cut: the
+   member label of TSMC's mapping (the `fix-kpis` skill).
 4. **KPI series on a cut that measure the company.** A series split by a
    member that names no node, so its `measures` edge goes to the
    company: a whole that totals no node ("Total International" beside a
@@ -349,8 +357,405 @@ Diagnostic `23` ([23_graph.sql](../sql/diagnostics/23_graph.sql)) lists:
    two series on its corporate G&A and platform R&D measure that
    reconciling item, and Walmart's two "Total U.S." comparable sales
    series its U.S. region.
+5. **Accepted mentions whose name is no entity.** An accepted competitor
+   or peer that no rule resolves, so it is no edge. Give the name an
+   alias where the entity exists, pin the counterparty in `entities.csv`,
+   or alias it to `none` where it is no one entity ("regional banks"). A
+   name two entities share lands here too, and an `engaged_in` mention
+   whose key `activities.csv` no longer holds.
+6. **Accepted mentions that state no edge.** A mention that resolves, to
+   another entity than the company, and that no edge cites: its subject
+   names no line of the company's graph, as a segment renamed since the
+   mention was proposed.
+7. **Mentions awaiting review.** Per company, predicate and document type,
+   the mentions no decision accepts or rejects yet, for
+   `/admin/graph-review`.
 
-## 9. Phases
+## 9. Relations: competitors, peers and activities
+
+Phase 2 adds the first relations read from documents: the competitors a
+10-K's business section names (`competes_with`), the companies a proxy
+sets its executives' pay against (`benchmarks_against`), and the
+activities a business section describes a company's or a segment's
+business as (`engaged_in`). Each is a mention first, and an edge only once
+a rule or a reader accepts it.
+
+```mermaid
+flowchart TD
+    tenk["10-K Item 1, 20-F Item 4 (make documents-ingest SOURCES=mdna)"] --> biz["docs: business"]
+    def14a["DEF 14A (SOURCES=proxy)"] --> prx["docs: proxy"]
+    prx -->|"peer group rule, no model"| raw["raw.relationship_mentions"]
+    biz -->|"make graph-propose: candidates, model, checks, verifier"| raw
+    raw --> dec["review.relationship_decisions (rule or reader)"]
+    ids["core.entity_identifiers (make entities-ingest)"] --> gm["derived.graph_mentions"]
+    csv["entities.csv, entity-aliases.csv, activities.csv"] --> gm
+    raw --> gm
+    dec --> gm
+    gm --> nodes["entity and activity nodes"]
+    gm --> edges["competes_with, benchmarks_against, engaged_in"]
+    gm --> ev["derived.graph_edge_evidence"]
+```
+
+### Documents
+
+| Type | What | Stored by |
+| --- | --- | --- |
+| `business` | A 10-K's Item 1 or a 20-F's Item 4, up to the next item, found as the MD&A is (`mdna.bounds`: the heading followed by the longest stretch, which skips the table of contents) ([business.py](../filings/documents/business.py)) | `make documents-ingest SOURCES=mdna`, from the same download as the filing's MD&A and headcount sections |
+| `proxy` | A DEF 14A's Compensation Discussion and Analysis, up to the committee's report or the compensation tables ([proxy.py](../filings/documents/proxy.py)) | `make documents-ingest SOURCES=proxy` |
+
+A cut of 3,000 characters or fewer is a stub and is not stored (ASML's
+integrated annual reports print a cross-reference for every item from
+about 2020). A filing read and found to have no section is remembered
+per `SECTION_VERSION`, as the MD&A and headcount sections are. Neither
+type is a table source: `make documents-extract` leaves them out
+(`UNEXTRACTED` in [documents.py](../filings/scripts/documents.py)), so the
+KPI tables are the same with them stored or not, and `17` does not list
+them as documents not extracted. TSMC and ASML file no proxy.
+
+### Entities
+
+There is no entity table. An entity is a key: `cik:<number>` for an SEC
+registrant, or the key `entities.csv` pins for a counterparty with no CIK
+(`huawei`). `core.entity_identifiers` holds every name, ticker and number
+an entity goes by, with the source that gives it and the days it held
+([identifiers.py](../filings/entities/identifiers.py)):
+
+| Source | Gives | Read by |
+| --- | --- | --- |
+| `sec_tickers` | each listed issuer's CIK, name and tickers, from the SEC's `company_tickers_exchange.json` (9,390 issuers on 2027-01-01) | `make entities-ingest`, one request, replaced whole |
+| `registrant` | a stored registrant's CIK, names now and before with EDGAR's days, EIN and tickers | `make entities-ingest` and `make ingest`, with the profile |
+| `gleif` | the LEI, legal name and other names of each LEI `entities.csv` pins | `make entities-ingest`; reference data only (section 2), and only a pinned LEI is read, since GLEIF's search by name is a loose text match |
+
+`company_id` is set on an onboarded company's identifiers, so a name that
+resolves to one of its numbers is that company. Two CSVs are checked and
+loaded as the other override files are (`make overrides-load`, tables
+`entities` and `entity_aliases`):
+
+- `entities.csv` (`company_id,key,name,kind,country,lei,note`), global
+  rows only: a counterparty no SEC number names, one entity for every
+  company; `kind` is `company`, `fund`, `person`, `government` or
+  `organization`.
+- `entity-aliases.csv` (`company_id,name,entity,from_year,to_year,note`),
+  global or in a company's folder: a name as printed and the entity it
+  means (`cik:<number>`, a key of `entities.csv`, or `none` for a name
+  that is no one entity), for every company or the folder's alone, in
+  some fiscal years or all.
+
+Both start empty. A name resolves by the first rule that gives one
+entity ([resolve.py](../filings/graph/resolve.py)):
+
+1. an alias: the company's own for the document's year, then the global
+   ones;
+2. a ticker printed beside the name;
+3. the name's key, where one entity goes by a name of that key. The key
+   leaves out case, punctuation, a leading "The", corporate suffixes with
+   the "and" of "& Co." ("Merck & Co., Inc." is `merck`), generic last
+   words such as "Holdings" or "Technologies", and the state of
+   incorporation EDGAR sets after a registrant's name ("QUALCOMM INC/DE",
+   "COSTCO WHOLESALE CORP /NEW"). A name printed with its legal form is
+   matched on its legal key first, the generic words kept, so "Target
+   Corporation" is TARGET CORP, where a bare "Target" is Target Group
+   Inc.'s short name too and resolves to neither. A registrant's former
+   name holds only in the fiscal years EDGAR dates it to and the year
+   after, since a proxy filed early in a year still prints it (NVIDIA's
+   2018 "Tesla Motors, Inc."); so Moody's 2014 "Dun & Bradstreet Corp." is
+   the Dun & Bradstreet of 2000, not Moody's, which filed under that name
+   from 1998 to 2000. No name of a registrant holds before its first name
+   begins, so AMD's 2011 "Broadcom" is not Broadcom Inc., first filed in
+   2018;
+4. a name in capitals, two to five letters, alone or with a legal form
+   alone after it ("IBM Corporation"), as a ticker.
+
+A former name the document notes after the name ("Meta Platforms, Inc.
+(previously Facebook, Inc.)", "Block, Inc. (fka Square)") is read past. A
+name two entities share resolves to neither, and nothing is guessed from
+size or likeness. Resolution runs at every refresh, so an alias takes
+effect without asking anything again.
+
+### Mentions and decisions
+
+`raw.relationship_mentions` holds what a document says, written once and
+never edited: the company, the predicate, the subject (a segment's name,
+or blank for the company), the object as printed (a name, or an
+activity's key), a ticker printed beside it, the document's URL, type,
+day and fiscal year, the quote, and the method (`rule:peer-group`, or
+`llm:<model>:<prompt version>`). `review.relationship_decisions` holds
+whether it is used: `accepted` or `rejected`, by a rule or a reader, with
+the reason for a rejection (`not a competitor`, `not an entity`,
+`another activity`, `subject`, `not read`, `other`). Both are keyed by `mention_key`,
+a hash of the company, predicate, subject, object, ticker and document,
+so a mention read again from the same document keeps its decision,
+whatever its quote ([mentions_store.py](../filings/graph/mentions_store.py)).
+A mention with no decision is proposed, and the graph reads the accepted
+ones only. A rule decides again only what it decided itself: after a
+change to its reader, a mention it accepted and no longer reads from its
+document (a heading, half of a wrapped name) is rejected by the rule as
+`not read`, and accepted again if a later reader reads it again
+(`settle_by_rule`); a reader's decision is never changed, and the raw row
+stays. `make review-backup` dumps both tables with the prose facts,
+and `make review-restore` loads them back.
+
+### The readers
+
+`make graph-propose COMPANY_IDS=<ids>`
+([graph_propose.py](../filings/scripts/graph_propose.py)) runs two:
+
+- **The peer group rule**, no model. [peer_groups.py](../filings/documents/peer_groups.py)
+  reads each list the proxy's discussion prints after a line that names
+  its peer group (a heading, a sentence, or the last sentence of a
+  paragraph that ends on a colon, as Moody's prints it), one company per
+  cell, item or line, or after a colon in the sentence itself.
+  A list printed in a table keeps each cell's place (row and column) and
+  ends with its table, so the percentile ranks printed after it are no
+  names (Broadcom's), and a line repeated down the table is no page
+  furniture (AMD's "Semiconductors"). A legal form set on the line after
+  a comma is its name's ("The PNC Financial Services Group," over
+  "Inc."), two names joined after a legal form are two ("FactSet Research
+  Systems Inc. and MSCI Inc."), a block that ends on the word for the
+  peers is a row's label ("Large Peers", "Equivalent-Sized" over
+  "Peers", Visa's 2009-2015 tables), and a name may open in lower case
+  ("eBay Inc.", "salesforce.com").
+  [peers.py](../filings/graph/peers.py) matches the names to entities. Two
+  lines of a cell, or a cell and the one below it in its column, are one
+  name where the first ends unfinished ("Johnson &"), the second is a
+  legal form alone, or the two joined match an entity and the two alone
+  do not both match one ("International Business" over "Machines
+  Corporation"). A table's rows before its first row that names an
+  entity are its headings or its title ("Direct Peers | Related Industry
+  Peers", "Retail Industry Survey"), and in a table whose matched names
+  all sit in one column, another column that names none and repeats a
+  value is each company's attribute (AMD's 2011-2013 GICS
+  sub-industries). A list is the peer group where it holds four names or
+  more and at least 40% of them match an entity: measured on every stored
+  proxy, a list of criteria, percentile ranks or marks matches 27% at
+  most, and a peer group of years whose companies were since bought or
+  renamed 45% or more. Each name is a `benchmarks_against` mention,
+  accepted by the rule as it is written: the proxy prints the list as
+  the company's own. Amazon and Tesla print no peer group.
+- **The model**, unless `RULES_ONLY=1`, on the business sections of the
+  company's latest three fiscal years (`YEARS=`)
+  ([propose.py](../filings/graph/propose.py)). Code picks the sentences
+  that can name a competitor (they say compete, competitor or
+  competition, or sit under such a heading) or describe an activity
+  (they match the activity's `pattern`), numbers them, and the model
+  answers by sentence number: a competitor's name as printed or an
+  activity's key, and the segment it is about. The quote is the sentence
+  itself. The checks then hold that a competitor's name is printed in its
+  sentence and is neither the company nor one of its segments, that an
+  activity is in the catalog and its pattern matches the sentence, and
+  that a segment is one the company reports that year. The verifier then
+  asks one question per competitor (does the sentence say the two
+  compete?) and one per activity and segment (does the sentence make it
+  the company's own business, what it makes, sells or operates for its
+  customers?); an activity it turns down is asked again at the next
+  sentence the model gave for it. An activity's words match many a
+  sentence about something else: Palantir's "delivery of new features",
+  Visa's "embedded finance", the video games and jewelry Walmart stocks,
+  Apple's online store, a co-branded card a bank issues. A full stop after
+  an initial that follows another ends no sentence ("C.H. Robinson",
+  "J.P. Morgan"). The prompts' version is in each mention's method
+  (`llm:<model>:2`; 2 added the activity questions). What survives stays
+  proposed until a reader decides it. The model is the KPI tier's (`KPI_LLM_*`, reasoning
+  off), its answers cached as that tier's are. `DRY_RUN=1` asks nothing
+  and writes nothing: it counts the peer group mentions and the model's
+  requests with their prompt characters, for an estimate before a run is
+  approved. `REPLACE=1` first deletes the company's undecided model
+  mentions.
+
+`activities.csv` (`company_id,key,name,parent,description,pattern,naics`)
+is the activity taxonomy: 43 activities in a tree (semiconductors, then AI
+and data center accelerators, PC and gaming processors, networking
+chips ...), each with the pattern its candidate sentences match and the
+closest NAICS 2022 code for a standard label (`make overrides-load`,
+table `activities`). It holds global rows only, so two companies' lines
+are tagged from one list, and it is a draft of our own for the owner to
+review.
+
+### In the graph
+
+The `graph` group gains two stages and reads the mentions, the
+identifiers and the three CSVs:
+
+- `graph_mentions` ([mentions.py](../filings/graph/mentions.py)): each
+  accepted mention of the company with the entity or activity it names,
+  the rule that resolved it (`alias`, `ticker`, `name`, `activity`), the
+  name its node shows, and the onboarded company it is, if any. A name no
+  rule resolves keeps an empty entity.
+- `graph_nodes` gains a node for each entity (kind `entity`) and activity
+  (kind `activity`) the mentions name, over the fiscal years they name
+  it, with `ref` holding the entity or activity key. An onboarded
+  company has no entity node: an edge to it points at its own company
+  node, which its own graph holds.
+- `graph_edges` gains one edge per subject, predicate and object, over
+  the fiscal years of its documents, with a basis such as "named as a
+  competitor in 3 documents, FY2024-FY2026". A mention that resolves to
+  `none` or to the company itself is no edge.
+- `graph_edge_evidence`: each mention behind each edge, with its URL,
+  type, day, fiscal year, quote and method.
+
+`GET /graph/?ticker=` now serves each edge with its evidence (the quote,
+and a `source_link` that scrolls to it), and the nodes of other companies
+its edges name; `incoming=true` adds the edges other companies' graphs
+point at the company, with their subjects.
+
+### Review
+
+`/admin/graph-review` ([graph_review.py](../api/graph_review.py)):
+
+- `GET /admin/graph-review/?ticker=&status=&predicate=`: the company's
+  mentions with their status (`proposed`, `accepted`, `rejected` or
+  `all`), each with its quote, URL, `source_link` and decision;
+- `POST /admin/graph-review/decide?ticker=` with `{ids, status, reason}`:
+  accept, reject (with a reason of the list above) or reopen them
+  (`proposed`), one company's mentions only;
+- `POST /admin/graph-review/apply?ticker=`: rebuild the company's graph,
+  so the edges follow the decisions.
+
+A reader's decision replaces the rule's. The review page in stonks-ui is
+phase 7's.
+
+### Golden set
+
+[filings/graph/golden/](../filings/graph/golden/) holds documents
+labelled by hand from the document alone ([evaluation.py](../filings/graph/evaluation.py)):
+`documents.csv` lists each with its set, split and the predicates it is
+scored on, and `mentions.csv` every mention it states for them, a row
+`optional` where either answer is right (a company-level copy of a
+segment's activity, an activity's parent). A found mention is right where
+a golden row of its document has the same predicate, subject and object,
+a name compared by its key. Every error is named by the layer that fixes
+it: `not stored` (documents-ingest), `not shown` (no candidate sentence or
+peer list held it), `missed`, `wrong segment` and `not golden` (the
+prompt, the checks, or the label).
+
+| Set | Split | Documents | Rows |
+| --- | --- | --- | --- |
+| `peer-groups` | dev | the latest proxies of Apple, Alphabet, Amazon, Microsoft, Tesla, Netflix, NVIDIA, Mastercard, Walmart and Moody's | the names of each peer group (Amazon's and Tesla's none) |
+| `peer-groups` | test | Uber, Meta, AMD, Visa, S&P Global, Broadcom, Costco, Palantir, SoFi | the same (Uber's none) |
+| `business-2025` | dev | the fiscal 2025 10-Ks of NVIDIA, Netflix, Moody's and Mastercard | competitors and activities |
+| `business-2025` | test | AMD, Costco and Uber | competitors by segment and activities |
+
+No company is in both splits of a set. `make graph-eval SPLIT=dev`
+scores a split; `RULES_ONLY=1` scores the proxies alone and asks the
+model nothing; `OUT=run.json` and `BASE=earlier.json` list what a change
+fixed and broke. Nothing is written to the database.
+
+### Measured
+
+Stored on rag_db (2027-01-01): 414 business sections at the 21
+companies, and 265 proxies at the 19 that file one (TSMC and ASML do
+not). `make documents-ingest SOURCES=proxy` asks EDGAR again each run for
+Walmart's one 10-K before its XBRL filings whose document answers 404.
+
+The peer group rule, first on the 19 golden proxies as cut before they
+were stored: 258 names right, 5 wrong and 10 missed (dev all right; on
+test, Meta's list of 15 stopped after 5, and Visa's table read 5 of its
+column headings as names). Those errors and the others found by reading
+every stored proxy again were then fixed (the table rules, the labels,
+the joins across rows, the 40% share, the resolver's dated names and
+legal keys above), and the rule now reads the golden proxies without an
+error: dev 132 names right, test 136, none wrong or missed. The test
+split is no longer unseen for the rule, since the fixes came from
+reading all stored proxies, the test documents' among them; an unseen
+measure needs proxies labelled afresh, of companies not yet onboarded.
+
+On all 265 stored proxies the rule accepts 3,522 mentions from 178
+proxies of 17 companies, and rejected 91 it had accepted under the first
+reader as `not read` (headings, fragments, percentile ranks, "Became a
+private company in February 2019."). Of the 3,522, 2,935 resolve to an
+entity (2,783 by name, 152 by ticker; 548 are onboarded companies), which
+gives 581 `benchmarks_against` edges. 587 mentions of 198 names resolve
+to none, which `23` lists: mostly companies since bought or delisted
+(Yahoo!, EMC, Discover, Time Warner, VMware, LinkedIn), names EDGAR
+conforms inverted ("SCHWAB CHARLES CORP", "PRICE T ROWE GROUP INC"),
+short names ("Disney", "Wal-Mart", "JP Morgan Chase"), and Exxon Mobil,
+whose listed issuer is now its holding company. Each needs an alias or a
+pinned entity.
+
+The rule reads no list from 61 proxies of companies that print one:
+a list run into a sentence with no colon (Netflix's 2009-2018,
+"…Century Fox, Twitter, Viacom, Walt Disney and Workday"; AMD's
+2014-2022), and peers drawn in a chart alone (Apple's 2022 and 2023
+primary peers). Microsoft's FY2026 10-K names no competitor, and ASML's
+20-F gives no business section.
+
+The model (DeepSeek V4.1 Flash, reasoning off), on the golden business
+sections, the activities verified:
+
+| Split | Competitors right / wrong / missed | Precision, recall | Activities right / wrong / missed | Precision, recall |
+| --- | --- | --- | --- | --- |
+| dev (4) | 23 / 0 / 1 | 100%, 95.8% | 7 / 7 / 0 | 50.0%, 100% |
+| test (3) | 37 / 2 / 4 | 94.9%, 90.2% | 8 / 6 / 0 | 57.1%, 100% |
+
+Without the activity question dev's activities were 6 right and 15 wrong
+(28.6%), 13 of the wrong at Mastercard. The test split was scored once,
+after the change, and is still unseen. Its errors are mostly the segment:
+AMD's 2025 10-K splits Client and Gaming, which its earlier filings
+reported as one, and Uber's autonomous vehicle developers, labelled under
+the company, were put under Mobility ("Alphabet (Waymo)", parenthetical
+included). The dev activities still wrong are mostly Mastercard's smaller
+lines (open banking, cybersecurity ratings, its 2025 Commerce Media
+network), left as labelled.
+
+On the 21 companies' latest three business sections (2027-01-01), 622
+requests, then 606 with the activity questions, $0.10 in all, no
+reasoning tokens: 361 competitor mentions (188 pairs, at 9 companies)
+and 576 activity mentions (250 pairs, at 21). Twelve companies give no competitor, each checked in its
+latest section: its Item 1 names kinds of competitors only (Apple,
+Alphabet, Amazon, Tesla, Meta, Moody's, Palantir, SoFi; TSMC's "other
+foundry service providers"; ASML's FY2016 20-F, the factors it competes on), holds no competition section (Netflix's),
+or refers elsewhere: Alphabet to its risk factors, S&P Global to its
+MD&A's segment review. Those are
+the sources to read next for `competes_with` (Item 1A is in the plan's
+sources, section 11). ASML's latest business section is its FY2016
+20-F's, since its integrated annual reports print no Item 4 heading, and
+TSMC's stored section opens inside Item 3, at the risk factor that
+refers to Item 4.
+
+All 937 were decided by a reader through `/admin/graph-review` on
+2027-01-01, each against its sentence and the activity's description:
+
+- All 361 competitor mentions were accepted. Each is a name the
+  10-K's own competition sentence lists, filed under the segment that
+  sentence names. On rag_db they give 106 `competes_with` edges at 8
+  companies. 139 accepted mentions (71 names) resolve to no entity, and
+  `23` lists them. Some are counterparties with no CIK (OpenAI,
+  Anthropic, Databricks, Bolt, Deliveroo, JCB, UnionPay), some were
+  bought or taken private (Splunk, New Relic, Discover, Microsemi), and
+  some are short forms of a listed issuer's name. Walmart's "Costco" is
+  short for "COSTCO WHOLESALE CORP", and Costco's "Target" is also
+  Target Group's and Target Hospitality's name. Each needs an alias.
+  Costco's "Sam's Club" is a segment of Walmart, which the resolver does
+  not read yet.
+- 421 of the 576 activity mentions were accepted (73%) and 155
+  rejected: 149 as `another activity`, 3 as `subject`, 3 as `other`.
+  They give 176 `engaged_in` edges at all 21 companies. The rejections
+  fall into a few kinds:
+  - a chip tagged as the product it goes into: AMD's and NVIDIA's PC
+    and console processors as personal computers and consoles,
+    Broadcom's connectivity chips as phones and wearables;
+  - a channel for the company's own goods tagged as a business of its
+    own: Apple's and Microsoft's online stores as online retail, and
+    Walmart's pickup and delivery as `delivery`, whose businesses
+    deliver for other merchants;
+  - what a company uses and does not sell: Google's TPUs and Azure
+    Maia as accelerators, Tesla's inference chips, AI used in its own
+    products, and free software that enables a company's chips (CUDA,
+    ROCm, drivers);
+  - the payment networks' and the financial data companies' products,
+    read as the activities their words match: ACH and open banking as
+    digital banking, gateways as online retail, tools for lenders as
+    lending, Capital IQ and Moody's Analytics as data and AI platforms.
+    Visa kept 3 of 19 and Mastercard 6 of 20.
+
+  Some lines fit no activity in the catalog: S&P Global's Mobility
+  (automotive data), Broadcom's Fibre Channel switches (networking
+  equipment), and the card networks' security and fraud products.
+  Mastercard has no `payment_networks` tag: the one sentence the model
+  gave for it describes ACH. These are the next round of the activity
+  questions and the catalog, measured on the golden set.
+
+## 10. Phases
 
 Each phase is one PR from a worktree branch, and ends with its docs, its
 tests and its diagnostic clean or explained for all 21 companies. Every
@@ -360,18 +765,27 @@ other pipeline's snapshot stays equal.
    the registrants; the `graph` group with its nodes, names and
    structural edges from the published frames; `GET /graph/`; `23`. No
    model.
-2. **Comp evidence sources.** Store 10-K Item 1 and 20-F Item 4 as
-   `business` documents, and the proxy's compensation peer group. `make
-   graph-propose` proposes `competes_with`, `benchmarks_against` and
-   activity tags: code picks the candidate sentences, the model answers
-   by sentence number, then the checks and the verifier run, as for the
-   KPIs. Counterparty entities (`core.entities`, `entity_identifiers`)
-   and `entities.csv` and `entity-aliases.csv` start here, with the
-   first edge that names one. A review endpoint and page, a golden set
-   and `make graph-eval`. Each model run is estimated and approved first
-   (a batch of $0.20 or more is asked for).
-3. **Comp sets (the first slice).** `entity_profiles`, `make
-   comps-build`, `comp_scores`, `comp_sets` and `comp-overrides.csv` (pin
+2. **Comp evidence sources** (built, section 9). 10-K Item 1 and 20-F
+   Item 4 stored as `business` documents, and the proxy's compensation
+   discussion as `proxy`; the peer group rule; `make graph-propose` for
+   `competes_with`, `benchmarks_against` and activity tags (code picks the
+   candidate sentences, the model answers by sentence number, then the
+   checks and the verifier run, as for the KPIs); the counterparties'
+   identifiers, `entities.csv` and `entity-aliases.csv`; the review API;
+   a golden set and `make graph-eval`. Each model run is estimated and
+   approved first (a batch of $0.20 or more is asked for). Built
+   otherwise than planned: an entity is a key, so there is no
+   `core.entities` table; the model reads the latest three fiscal years
+   (phase 8 backfills the rest); the review page waits for phase 7's UI;
+   the SIC codes of counterparties wait for phase 3, where the comp score
+   reads them.
+3. **Comp sets (the first slice).** First the entity linker (section
+   11, Entity linking): deterministic matches on filed data, then the
+   model choosing among the index's candidates for the names still
+   unmatched, each link accepted by a rule or a reader and exported to
+   `entity-aliases.csv` or `entities.csv`, measured on a golden set of
+   links before the comp score reads the edges it adds. Then
+   `entity_profiles`, `make comps-build`, `comp_scores`, `comp_sets` and `comp-overrides.csv` (pin
    or veto a pair, with a reason). `GET /comps?ticker=&level=&as_of=`
    returns each pair with the signals behind it, and `24_comps.sql`
    lists a company with no comp, a one-sided pair, a segment with no
@@ -404,11 +818,11 @@ other pipeline's snapshot stays equal.
    first; this phase backfills every stored year, and measures the cost
    per company of onboarding the next ones.
 
-Left out of phase 1 on purpose: counterparty entities and their CSVs
-(phase 2, where the first edge needs one), evidence and amount tables
-(phases 2 and 5), and ratios as metric nodes (phase 4).
+Left out of phase 1 on purpose, and since built in phase 2: counterparty
+entities and their CSVs, and the evidence table. Still left out: the
+amount table (phase 5) and ratios as metric nodes (phase 4).
 
-## 10. Design of the later phases
+## 11. Design of the later phases
 
 What phases 2 to 6 build on, and the shape they fill in. Phase 1 holds
 to it: its nodes, names and edges are the structural part of the same
@@ -449,7 +863,7 @@ SIC codes (phase 1 adds the last).
 
 | Node | Key | Comes from |
 | --- | --- | --- |
-| Entity | `entity_id`; `company_id` where the entity is onboarded | `core.entities`. An SEC registrant is registered by its CIK (phase 1's `core.registrants` holds its profile); an entity with no CIK (OpenAI, Foxconn) is pinned in `migrations/data/global/entities.csv` |
+| Entity | a key: `cik:<number>`, or an `entities.csv` key; `company_id` where the entity is onboarded | built in phase 2 (section 9): no table of its own, its names and numbers in `core.entity_identifiers`. An SEC registrant is keyed by its CIK (phase 1's `core.registrants` holds its profile); an entity with no CIK (OpenAI, Foxconn) is pinned in `entities.csv` |
 | Segment, product line, region | company and name, on the statements' axis and member | `segment_members`, the KPI members (built in phase 1) |
 | Reconciling item | company and name | the corporate, elimination, hedging and unallocated members beside the lines (built in phase 1); never a comp |
 | Metric | company, key (KPI, standard line or ratio), optional axis and member | the KPI catalog and tables (phase 1), `standard_lines` and the ratio catalog (phase 4) |
@@ -469,10 +883,85 @@ identifier keeps where it came from and the day it was read. `config.entity_alia
 name as printed with its entity, optionally scoped to a company and to
 years. A mention whose counterparty resolves to no entity is listed by
 the diagnostic, and is no edge until an alias or an entity row exists.
-The model may propose an alias, and a person accepts it into the CSV.
+Those rows are written by the linker below, not by hand.
 Phase 1's `graph_names` and the rules of
 [naming.py](../filings/graph/naming.py) resolve names within one
 company; aliases resolve them across companies.
+
+### Entity linking
+
+Phase 3's first step. Detecting a counterparty's name is done: the peer
+group rule reads it from the proxy's list and the model from the
+sentence. What fails is linking it to one entity. Of the 71 competitor
+names accepted and unmatched after the review of 2027-01-01 (section 9),
+by a reading of the list: about half have no SEC number (OpenAI,
+Anthropic, Bolt, JCB, UnionPay, Huawei, Murata); about a fifth filed
+with the SEC and were since bought, delisted or renamed (Splunk, New
+Relic, Microsemi, Discover, II-VI, XPO Logistics); the rest are a short,
+spaced or brand form of a listed issuer ("Costco", "C.H. Robinson",
+"Service Now", "UI Path", OpenText, Instacart for Maplebear), a parent
+with its subsidiary in parentheses ("Alphabet (Waymo)"), another
+onboarded company's segment (Costco's "Sam's Club"), or a name several
+issuers share ("Target", "Hewlett-Packard"). The proxies' peer lists
+leave 198 more names unmatched, of the same kinds.
+
+A general recognizer does not close that: an entity linker links to
+Wikipedia or Wikidata, which the sources rule out (section 2), knows no
+CIK, cannot make an entity for a company with none, and gives no result
+a refresh can reproduce. So the linker proposes, a rule or a reader
+decides, and the resolver reads only what was decided, as the readers
+of section 9 do:
+
+1. **Deterministic, in the resolver** ([resolve.py](../filings/graph/resolve.py)),
+   on filed data alone, after the rules of section 9:
+   - keys compared with their spaces left out ("Service Now" is
+     ServiceNow, "Open Text" OpenText);
+   - a name that opens exactly one entity's key, a word boundary after
+     it, is that entity ("Costco" is COSTCO WHOLESALE CORP); two entities
+     or more, and it is none ("Target");
+   - a name followed by another in parentheses is the outer name
+     ("Alphabet (Waymo)" is Alphabet), and the inner one is kept as the
+     mention's detail;
+   - an onboarded company's line names (`graph_names`) resolve to that
+     company's node, so Costco's "Sam's Club" is Walmart's segment and a
+     segment comp has an edge to read;
+   - EDGAR's full list of filer names by CIK joins the index
+     (`sec_names`, every name each CIK filed under), so a filer since
+     bought or delisted is matched; a candidate's dated names come from
+     its submissions file, read for the candidates the list matches
+     alone, so a former name still holds only in its own years.
+2. **The model, for the names still unmatched.** For each, the index
+   gives its candidates (the entities whose keys share the name's first
+   word, with each one's name, SIC code, state and years), GLEIF's search
+   adds its own for a name no SEC number may carry, and the model is
+   shown the mention's sentence, the mentioning company and the
+   candidates, and answers one of them or none. It never names an
+   entity the candidates do not hold. Each answer is a link proposal
+   (`raw.entity_link_proposals`, append-only, keyed by the name, the
+   mentioning company and the candidate), with the sentence it was read
+   from.
+3. **The decision.** `review.entity_link_decisions` holds each
+   proposal's accept or reject, by a rule or a reader, through the
+   review API. A rule accepts only where the index's single candidate
+   and the model agree; an ambiguous name waits for a reader. An
+   accepted link is exported by `make graph-links-export` as a row of
+   `entity-aliases.csv`, scoped to the mentioning company where the
+   name is ambiguous across the index and global where it is not, or as
+   an `entities.csv` row with its LEI for an entity with no SEC number,
+   its `note` naming the sentence and the decision. The CSVs stay the
+   record the resolver reads, reviewed in git, so a refresh never reads
+   the model.
+
+`make graph-link COMPANY_IDS=<ids>` runs steps 1 and 2 with
+`DRY_RUN=1` first for its estimate (about one request a name: a few
+cents for the 269 names unmatched today). A golden set of links
+(`golden/links.csv`: the name, the mentioning company and the entity it
+is, or `none`) measures both steps, `make graph-eval LINKS=1`, before
+the comp score reads the edges they add. `23` lists each unmatched name
+with its proposal, if any, and a proposal awaiting review. The sources
+whose names are filers' numbers (13F, Forms 3/4/5, 13D/G) need no
+linking; the names read from prose (competitors here, customers and
+suppliers in phase 5) do.
 
 ### Edges
 
@@ -506,12 +995,12 @@ domains do.
 
 | Schema | Tables |
 | --- | --- |
-| `core` | `registrants`, `registrant_names` (phase 1); `entities`, `entity_identifiers` |
-| `raw` | `relationship_mentions` (append-only, keyed by a `mention_key` built as `fact_key` is), `holdings` (13F rows of tracked issuers), `ownership_reports` (13D/G, Forms 3/4/5 and the proxy table's rows) |
-| `docs` | new `source_documents` types: `business`, `risk_factors`, `agreement`, `proxy`, `subsidiaries` |
-| `config` | `entities`, `entity_aliases`, `activities`, `activity_tags`, `metric_concepts`, `metric_concept_links`, `comp_overrides` (pin or veto a pair, with a reason), `graph_manual_edges` (URL and quote required) |
-| `review` | `relationship_decisions` (accept or reject by `mention_key`, with a reason and `decided_by`), dumped by `make review-backup` |
-| `derived` | `graph_nodes`, `graph_names`, `graph_edges` (phase 1); `graph_edge_evidence`, `graph_edge_amounts`, `entity_profiles`, `comp_scores`, `comp_sets`, `metric_matches` |
+| `core` | `registrants`, `registrant_names` (phase 1); `entity_identifiers` (phase 2; phase 3 adds the source `sec_names`) |
+| `raw` | `relationship_mentions` (phase 2; append-only, keyed by a `mention_key` built as `fact_key` is), `entity_link_proposals` (phase 3; append-only), `holdings` (13F rows of tracked issuers), `ownership_reports` (13D/G, Forms 3/4/5 and the proxy table's rows) |
+| `docs` | new `source_documents` types: `business` and `proxy` (phase 2), `risk_factors`, `agreement`, `subsidiaries` |
+| `config` | `entities`, `entity_aliases`, `activities` (phase 2), `activity_tags`, `metric_concepts`, `metric_concept_links`, `comp_overrides` (pin or veto a pair, with a reason), `graph_manual_edges` (URL and quote required) |
+| `review` | `relationship_decisions` (phase 2; accept or reject by `mention_key`, with a reason and `decided_by`), `entity_link_decisions` (phase 3), both dumped by `make review-backup` |
+| `derived` | `graph_nodes`, `graph_names`, `graph_edges` (phase 1); `graph_mentions`, `graph_edge_evidence` (phase 2); `graph_edge_amounts`, `entity_profiles`, `comp_scores`, `comp_sets`, `metric_matches` |
 
 Every table is registered in [pg_schemas.py](../filings/pg_schemas.py)
 and [core/schemas.py](../filings/core/schemas.py), and every CSV in
@@ -525,16 +1014,17 @@ id-block and per-company-folder rules of the other files.
 filings/graph/                 pipeline layer `graph`
   stages.py                    GRAPH: nodes, names, edges (phase 1); amounts, entity_profiles
   naming.py nodes.py names.py edges.py   built in phase 1
-  resolve.py                   a name to an entity (identifiers, aliases)
+  resolve.py                   a name to an entity (identifiers, aliases; phase 3's deterministic matches)
+  link.py                      phase 3: the candidates for an unmatched name, the model's question, the rule that accepts
   mentions.py checks.py        candidate sentences and the deterministic checks, as kpis/llm.py and proposals.py
   comps.py                     the signals and the score
   metrics.py                   concept links to metric_matches
   mentions_store.py            storage layer, as kpis/facts_store.py
-filings/entities/              sources layer: submissions.py (phase 1)
+filings/entities/              sources layer: submissions.py (phase 1); sec_names.py (phase 3: EDGAR's filer names by CIK)
 filings/documents/             sources layer
   business.py                  Item 1 and 20-F Item 4 (mdna.bounds, the headcount section's heading rule)
   agreements.py proxy.py ownership.py holdings.py subsidiaries.py
-filings/scripts/               entities.py (phase 1); graph_propose.py graph_accept.py graph_eval.py comps_build.py holdings.py
+filings/scripts/               entities.py (phase 1); graph_propose.py graph_eval.py (phase 2); graph_link.py (phase 3, with graph-links-export) graph_accept.py comps_build.py holdings.py
 api/                           graph.py (phase 1); comps.py graph_review.py
 sql/diagnostics/               23_graph.sql (phase 1); 24_comps.sql
 ```
@@ -580,7 +1070,13 @@ company.
   CSV, and `make diagnose FILES=23,24` is clean or explained for all 21.
 - Known answers, as tests on the derived tables:
   - Visa and Mastercard, Moody's and S&P Global, and Walmart and Costco
-    are mutual comps.
+    are mutual comps. Walmart and Costco need the linker: Walmart's 10-K
+    names "Costco" and Costco's names "Sam's Club", neither matched
+    today.
+  - The linker's golden links: every link right, and on the names
+    unmatched today at least the short forms, the parent names and the
+    onboarded segments matched, the shared names ("Target") left to a
+    reader.
   - AWS, Intelligent Cloud (Azure) and Google Cloud are segment comps.
   - Netflix's paid memberships link to the subscribers concept.
   - Amazon's RPO shows a `customer_of` edge from OpenAI with its tagged
@@ -595,7 +1091,7 @@ company.
   API on port 8011, for three tickers, each edge's `source_link` opening
   on its quote.
 
-## 11. Assumptions to confirm
+## 12. Assumptions to confirm
 
 - A private company's own announcement (OpenAI's or Anthropic's
   newsroom) counts as a company document. Funding rounds then come from
@@ -608,7 +1104,7 @@ company.
 - The CUSIPs of the 21 issuers come from the SEC's official list of 13F
   securities, matched by issuer name and checked by hand once.
 
-## 12. Tests and verification
+## 13. Tests and verification
 
 - [tests/filings/graph/](../tests/filings/graph/): the naming rules (a
   total names the line it totals), the nodes (Costco's two-year line,

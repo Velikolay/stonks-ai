@@ -37,13 +37,17 @@ import polars as pl
 from filings.core.schemas import GRAPH_NAMES
 
 from .naming import other_names, short_names, text_key, without_mark
-from .nodes import COMPANY, CUT_KINDS, member_node_id
+from .nodes import ACTIVITY, COMPANY, CUT_KINDS, ENTITY, member_node_id
+from .resolve import split_ticker
 
 REGISTRANT = "registrant"
 FORMER_NAME = "former_name"
 PINNED = "company"
 FILED_LABEL = "filed_label"
 SHORT_NAME = "short_name"
+#: An entity's or activity's name, and a name a document printed for it.
+ENTITY_NAME = "entity"
+PRINTED = "printed"
 #: Which source's row a name keeps, first first.
 PRIORITY = (
     REGISTRANT,
@@ -53,6 +57,8 @@ PRIORITY = (
     "kpis",
     FILED_LABEL,
     SHORT_NAME,
+    ENTITY_NAME,
+    PRINTED,
 )
 #: The sources of a member's own name, which always means its node.
 OWN_NAMES = ("statements", "kpis")
@@ -146,6 +152,27 @@ def _member_names(
     return rows
 
 
+def _mentioned_names(nodes: pl.DataFrame, mentions: pl.DataFrame) -> list[dict]:
+    """An entity's or activity's name, and each name a document printed
+    for an entity ("Cisco" and "Cisco Systems, Inc. (CSCO)" without the
+    ticker)."""
+    ids = {
+        r["ref"]: r["id"]
+        for r in nodes.iter_rows(named=True)
+        if r["kind"] in (ENTITY, ACTIVITY)
+    }
+    rows = [
+        _name(r["id"], r["name"], ENTITY_NAME)
+        for r in nodes.iter_rows(named=True)
+        if r["kind"] in (ENTITY, ACTIVITY)
+    ]
+    for m in mentions.iter_rows(named=True):
+        node = ids.get(m["entity"])
+        if node is not None and m["predicate"] != "engaged_in":
+            rows.append(_name(node, split_ticker(m["object"])[0], PRINTED))
+    return rows
+
+
 def names(
     company_id: int,
     nodes: pl.DataFrame,
@@ -154,10 +181,13 @@ def names(
     filing_entities: pl.DataFrame,
     registrant_names: pl.DataFrame,
     member_renames: pl.DataFrame,
+    mentions: Optional[pl.DataFrame] = None,
 ) -> pl.DataFrame:
     """Every name of the company's nodes, one per node and name."""
     company = nodes.filter(pl.col("kind") == COMPANY)["id"].to_list()
     rows = _member_names(company_id, nodes, member_renames)
+    if mentions is not None:
+        rows += _mentioned_names(nodes, mentions)
     if company:
         rows += _company_names(
             company_id,

@@ -74,8 +74,9 @@ def test_a_stage_cannot_read_another_pipelines_config():
 
 
 def test_a_narrow_refresh_loads_only_its_pipelines_config():
-    """``STAGES=kpi`` brings the estimates and the ratios, which follow the
-    KPIs, and their config; no statement override."""
+    """``STAGES=kpi`` brings the estimates, the ratios and the graph, which
+    follow the KPIs, and their config (the graph's accepted mentions and
+    its entity, alias and activity CSVs); no statement override."""
     assert pipeline.config_tables(pipeline.select_stages(["kpi"])) == [
         "kpi_definitions",
         "kpi_mappings",
@@ -83,6 +84,10 @@ def test_a_narrow_refresh_loads_only_its_pipelines_config():
         "kpi_manual_facts",
         "manual_estimates",
         "ratio_input_sources",
+        "relationship_mentions",
+        "entities",
+        "entity_aliases",
+        "activities",
     ]
     # The estimates and the ratios follow the splits too: a per-share figure
     # is put on today's share count by them.
@@ -134,9 +139,11 @@ def test_a_refresh_of_what_the_ratios_read_runs_the_ratios_too():
         "ratio_inputs",
         "period_ratios",
         "valuation_bases",
+        "graph_mentions",
         "graph_nodes",
         "graph_names",
         "graph_edges",
+        "graph_edge_evidence",
     ]
     assert _groups(["splits"]) == ["splits", "estimates", "ratios"]
     assert _groups(["prices"]) == ["prices", "ratios"]

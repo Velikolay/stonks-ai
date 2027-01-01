@@ -185,6 +185,19 @@ def test_the_graph_refresh_reads_the_companys_registrants(
     ]
 
 
+def _offline(monkeypatch) -> None:
+    """The run's two downloads (the SEC's listed issuers, GLEIF) as empty."""
+
+    async def no_listings(database, *args, **kwargs):
+        return 0
+
+    async def no_leis(database, *args, **kwargs):
+        return 0, []
+
+    monkeypatch.setattr(entities, "store_listings", no_listings)
+    monkeypatch.setattr(entities, "store_leis", no_leis)
+
+
 def test_every_run_rebuilds_the_graph_of_every_company_it_covers(
     test_db_url, test_engine, monkeypatch
 ):
@@ -204,6 +217,7 @@ def test_every_run_rebuilds_the_graph_of_every_company_it_covers(
         calls.append((list(company_ids), list(stages)))
         return reports.pop(0)
 
+    _offline(monkeypatch)
     monkeypatch.setattr(entities, "store_registrants", unchanged)
     monkeypatch.setattr(entities, "refresh_companies", refresh)
     assert asyncio.run(entities.ingest(test_db_url, [1], refresh=True)) == 1
@@ -211,6 +225,30 @@ def test_every_run_rebuilds_the_graph_of_every_company_it_covers(
     assert calls == [([1], ["graph"]), ([1], ["graph"])]
     assert asyncio.run(entities.ingest(test_db_url, [1], refresh=False)) == 0
     assert len(calls) == 2
+
+
+def test_a_failed_download_is_reported_and_the_graph_still_rebuilt(
+    test_db_url, test_engine, monkeypatch
+):
+    _seed(test_engine)
+    calls: list[list[int]] = []
+
+    async def unchanged(database, company_ids=None):
+        return set(), []
+
+    async def unreachable(database, *args, **kwargs):
+        raise ConnectionError("sec.gov unreachable")
+
+    async def refresh(company_ids, database_url, stages):
+        calls.append(list(company_ids))
+        return RefreshReport()
+
+    _offline(monkeypatch)
+    monkeypatch.setattr(entities, "store_registrants", unchanged)
+    monkeypatch.setattr(entities, "store_listings", unreachable)
+    monkeypatch.setattr(entities, "refresh_companies", refresh)
+    assert asyncio.run(entities.ingest(test_db_url, [1], refresh=True)) == 1
+    assert calls == [[1]]
 
 
 def _store(url: str, *profiles: Registrant) -> None:

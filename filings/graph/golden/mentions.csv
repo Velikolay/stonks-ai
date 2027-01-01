@@ -1,0 +1,458 @@
+source_url,predicate,subject,object,optional,quote
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Alphabet,,Alphabet
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Cisco,,Cisco
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Mastercard,,Mastercard
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,NVIDIA,,NVIDIA
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Verizon,,Verizon
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Amazon,,Amazon
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Comcast,,Comcast
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Meta,,Meta
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Oracle,,Oracle
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Visa,,Visa
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,AT&T,,AT&T
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Disney,,Disney
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Microsoft,,Microsoft
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Qualcomm,,Qualcomm
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Warner Bros. Discovery,,Warner Bros. Discovery
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Broadcom,,Broadcom
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Intel,,Intel
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Netflix,,Netflix
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Salesforce,,Salesforce
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,AbbVie,true,AbbVie
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Coca-Cola,true,Coca-Cola
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Johnson & Johnson,true,Johnson & Johnson
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Nike,true,Nike
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Pfizer,true,Pfizer
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Procter & Gamble,true,Procter & Gamble
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,Starbucks,true,Starbucks
+https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,,UnitedHealth Group,true,UnitedHealth Group
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,"Amazon.com, Inc.",,"Amazon.com, Inc."
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,"Meta Platforms, Inc.",,"Meta Platforms, Inc."
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,Oracle Corporation,,Oracle Corporation
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,Apple Inc.,,Apple Inc.
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,Microsoft Corporation,,Microsoft Corporation
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,"Salesforce, Inc.",,"Salesforce, Inc."
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,"Cisco Systems, Inc.",,"Cisco Systems, Inc."
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,"Netflix, Inc.",,"Netflix, Inc."
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,The Walt Disney Company,,The Walt Disney Company
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,International Business Machines Corporation,,International Business Machines Corporation
+https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,,Nvidia,,Nvidia
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Adobe,,Adobe
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Alphabet,,Alphabet
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Amazon,,Amazon
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Apple,,Apple
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Broadcom,,Broadcom
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Cisco Systems,,Cisco Systems
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,IBM,,IBM
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Intel,,Intel
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Meta,,Meta
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,NVIDIA,,NVIDIA
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Oracle,,Oracle
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Qualcomm,,Qualcomm
+https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,,Salesforce,,Salesforce
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,"Adobe, Inc.",,"Adobe, Inc."
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Paramount Global,,Paramount Global
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,AT&T Inc.,,AT&T Inc.
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,"PayPal Holdings, Inc.",,"PayPal Holdings, Inc."
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Booking Holdings Inc.,,Booking Holdings Inc.
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,"Salesforce, Inc.",,"Salesforce, Inc."
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,"Charter Communications, Inc.",,"Charter Communications, Inc."
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,"ServiceNow, Inc.",,"ServiceNow, Inc."
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Comcast Corporation,,Comcast Corporation
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,"Sirius XM Holdings, Inc.",,"Sirius XM Holdings, Inc."
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Electronic Arts Inc.,,Electronic Arts Inc.
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,"Tesla, Inc.",,"Tesla, Inc."
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Fox Corporation,,Fox Corporation
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,The Walt Disney Company,,The Walt Disney Company
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Mastercard Incorporated,,Mastercard Incorporated
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Verizon Communications Inc.,,Verizon Communications Inc.
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,"Meta Platforms, Inc.",,"Meta Platforms, Inc."
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Visa Inc.,,Visa Inc.
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Oracle Corporation,,Oracle Corporation
+https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,,Warner Bros. Discovery,,Warner Bros. Discovery
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,Alphabet Inc.,,Alphabet Inc.
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,"Meta Platforms, Inc.",,"Meta Platforms, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,"Amazon.com, Inc.",,"Amazon.com, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,Microsoft Corporation,,Microsoft Corporation
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,Apple Inc.,,Apple Inc.
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,"Netflix, Inc.",,"Netflix, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,Broadcom Inc.,,Broadcom Inc.
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,Oracle Corporation,,Oracle Corporation
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,"Cisco Systems, Inc.",,"Cisco Systems, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,Qualcomm Incorporated,,Qualcomm Incorporated
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,International Business Machines Corporation,,International Business Machines Corporation
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,"Salesforce, Inc.",,"Salesforce, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,Intel Corporation,,Intel Corporation
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,,Visa Inc.,,Visa Inc.
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Alphabet,,Alphabet
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,NVIDIA,,NVIDIA
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Amazon.com,,Amazon.com
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Oracle,,Oracle
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Apple,,Apple
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,salesforce.com,,salesforce.com
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,AT&T,,AT&T
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,The Walt Disney Company,,The Walt Disney Company
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Cisco Systems,,Cisco Systems
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Uber Technologies,,Uber Technologies
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Comcast,,Comcast
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Verizon Communications,,Verizon Communications
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Microsoft,,Microsoft
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Visa,,Visa
+https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,,Netflix,,Netflix
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Adobe Inc.,,Adobe Inc.
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Marvell Technology Group Ltd.,,Marvell Technology Group Ltd.
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,"Analog Devices, Inc.",,"Analog Devices, Inc."
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,"Micron Technology, Inc.",,"Micron Technology, Inc."
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,"Applied Materials, Inc.",,"Applied Materials, Inc."
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,NXP Semiconductors N.V.,,NXP Semiconductors N.V.
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Broadcom Inc.,,Broadcom Inc.
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,NVIDIA Corporation,,NVIDIA Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,"Cisco Systems, Inc.",,"Cisco Systems, Inc."
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Oracle Corporation,,Oracle Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Intel Corporation,,Intel Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Qualcomm Inc.,,Qualcomm Inc.
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,International Business Machines Corporation,,International Business Machines Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,"Salesforce, Inc.",,"Salesforce, Inc."
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Intuit Inc.,,Intuit Inc.
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,SAP SE,,SAP SE
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Lam Research Corporation,,Lam Research Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,,Texas Instruments Incorporated,,Texas Instruments Incorporated
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,American Express Company,,American Express Company
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Capital One Financial Corporation,,Capital One Financial Corporation
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Mastercard Incorporated,,Mastercard Incorporated
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,"PayPal Holdings, Inc.",,"PayPal Holdings, Inc."
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Bank of America Corporation,,Bank of America Corporation
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,"BlackRock, Inc.",,"BlackRock, Inc."
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Citigroup Inc.,,Citigroup Inc.
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,JPMorgan Chase & Co.,,JPMorgan Chase & Co.
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Morgan Stanley,,Morgan Stanley
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,"The Goldman Sachs Group, Inc.",,"The Goldman Sachs Group, Inc."
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Wells Fargo & Company,,Wells Fargo & Company
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Accenture plc,,Accenture plc
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Adobe Inc.,,Adobe Inc.
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Alphabet Inc.,,Alphabet Inc.
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,IBM Corporation,,IBM Corporation
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Intuit Inc.,,Intuit Inc.
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,"Meta Platforms, Inc.",,"Meta Platforms, Inc."
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Microsoft Corporation,,Microsoft Corporation
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,Oracle Corporation,,Oracle Corporation
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,"Salesforce, Inc.",,"Salesforce, Inc."
+https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,,"Uber Technologies, Inc.",,"Uber Technologies, Inc."
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Accenture,,Accenture
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Adobe,,Adobe
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,American Express,,American Express
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Block,,Block
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Booking Holdings,,Booking Holdings
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Broadcom,,Broadcom
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Discover Financial Services,,Discover Financial Services
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Fiserv,,Fiserv
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,IBM,,IBM
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Intuit,,Intuit
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Microsoft,,Microsoft
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Oracle,,Oracle
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,PayPal Holdings,,PayPal Holdings
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Salesforce,,Salesforce
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,S&P Global,,S&P Global
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,,Visa,,Visa
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,American Express,,American Express
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Automatic Data Processing,,Automatic Data Processing
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,BlackRock,,BlackRock
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,CME Group,,CME Group
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Fidelity National Information Services,,Fidelity National Information Services
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Fiserv,,Fiserv
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Intercontinental Exchange,,Intercontinental Exchange
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Marsh & McLennan,,Marsh & McLennan
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Mastercard,,Mastercard
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Moody's Corporation,,Moody's Corporation
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,PayPal,,PayPal
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,State Street,,State Street
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,T. Rowe Price Group,,T. Rowe Price Group
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,The Charles Schwab Corporation,,The Charles Schwab Corporation
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Thomson Reuters,,Thomson Reuters
+https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,,Visa,,Visa
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Accenture plc,,Accenture plc
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Apple Inc.,,Apple Inc.
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,International Business Machines Corporation,,International Business Machines Corporation
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Oracle Corporation,,Oracle Corporation
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Adobe Inc.,,Adobe Inc.
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,"Applied Materials, Inc.",,"Applied Materials, Inc."
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Intuit Inc.,,Intuit Inc.
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Qualcomm Incorporated,,Qualcomm Incorporated
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,"Advanced Micro Devices, Inc.",,"Advanced Micro Devices, Inc."
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,"Cisco Systems, Inc.",,"Cisco Systems, Inc."
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,"Meta Platforms, Inc.",,"Meta Platforms, Inc."
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,"Salesforce, Inc.",,"Salesforce, Inc."
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Alphabet Inc.,,Alphabet Inc.
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Intel Corporation,,Intel Corporation
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,NVIDIA Corporation,,NVIDIA Corporation
+https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,,Texas Instruments Incorporated,,Texas Instruments Incorporated
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Albertsons Companies Inc.,,Albertsons Companies Inc.
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Alphabet Inc.,,Alphabet Inc.
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,"Amazon.com, Inc.",,"Amazon.com, Inc."
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,American Express Company,,American Express Company
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Apple Inc.,,Apple Inc.
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Comcast Corporation,,Comcast Corporation
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Costco Wholesale Corporation,,Costco Wholesale Corporation
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,CVS Health Corp,,CVS Health Corp
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,The Home Depot Inc.,,The Home Depot Inc.
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,JPMorgan Chase & Co.,,JPMorgan Chase & Co.
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,The Kroger Co.,,The Kroger Co.
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,McDonalds Corporation,,McDonalds Corporation
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,McKesson Corporation,,McKesson Corporation
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,"Meta Platforms, Inc.",,"Meta Platforms, Inc."
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Microsoft Corporation,,Microsoft Corporation
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,"Nike, Inc.",,"Nike, Inc."
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,"PepsiCo, Inc.",,"PepsiCo, Inc."
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,The Procter & Gamble Co.,,The Procter & Gamble Co.
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Target Corporation,,Target Corporation
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,"T-Mobile US, Inc.",,"T-Mobile US, Inc."
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,"United Parcel Service, Inc.",,"United Parcel Service, Inc."
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Verizon Communications Inc.,,Verizon Communications Inc.
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,"Walgreens Boots Alliance, Inc.",,"Walgreens Boots Alliance, Inc."
+https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,,Walt Disney Company,,Walt Disney Company
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,CME Group Inc.,,CME Group Inc.
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,Gartner Inc.,,Gartner Inc.
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,"Nasdaq, Inc.",,"Nasdaq, Inc."
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,Equifax Inc.,,Equifax Inc.
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,Global Payments Inc.,,Global Payments Inc.
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,S&P Global Inc.,,S&P Global Inc.
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,Fair Isaac Corporation,,Fair Isaac Corporation
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,"Intercontinental Exchange, Inc.",,"Intercontinental Exchange, Inc."
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,Thomson Reuters Corp.,,Thomson Reuters Corp.
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,"Fidelity National Information Services, Inc.",,"Fidelity National Information Services, Inc."
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,"Marsh & McLennan Companies, Inc.",,"Marsh & McLennan Companies, Inc."
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,"Verisk Analytics, Inc.",,"Verisk Analytics, Inc."
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,Fiserv Inc.,,Fiserv Inc.
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,MSCI Inc.,,MSCI Inc.
+https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,,"Workday, Inc.",,"Workday, Inc."
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,Walmart Inc.,,Walmart Inc.
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,"The Home Depot, Inc.",,"The Home Depot, Inc."
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,"Lowe's Companies, Inc.",,"Lowe's Companies, Inc."
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,"The TJX Companies, Inc.",,"The TJX Companies, Inc."
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,Target Corporation,,Target Corporation
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,The Kroger Co.,,The Kroger Co.
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,"Best Buy Co., Inc.",,"Best Buy Co., Inc."
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,"BJ's Wholesale Club Holdings, Inc.",,"BJ's Wholesale Club Holdings, Inc."
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,CVS Health Corporation,,CVS Health Corporation
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,"Ross Stores, Inc.",,"Ross Stores, Inc."
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,,Wesfarmers Limited,,Wesfarmers Limited
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"Palo Alto Networks, Inc.",,"Palo Alto Networks, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"Okta, Inc.",,"Okta, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"Autodesk, Inc.",,"Autodesk, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,Paycom Software Inc.,,Paycom Software Inc.
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"Cloudflare, Inc.",,"Cloudflare, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,Snowflake Inc.,,Snowflake Inc.
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"CrowdStrike Holdings, Inc.",,"CrowdStrike Holdings, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"The Trade Desk, Inc.",,"The Trade Desk, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"Datadog, Inc.",,"Datadog, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,Twilio Inc.,,Twilio Inc.
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"DocuSign, Inc.",,"DocuSign, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,UiPath Inc.,,UiPath Inc.
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"Fortinet, Inc.",,"Fortinet, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,Unity Software Inc.,,Unity Software Inc.
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"HubSpot, Inc.",,"HubSpot, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"Workday, Inc.",,"Workday, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"MongoDB, Inc.",,"MongoDB, Inc."
+https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,,"Zscaler, Inc.",,"Zscaler, Inc."
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Affirm Holdings,,Affirm Holdings
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,F.N.B.,,F.N.B.
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Pinnacle Financial Partners,,Pinnacle Financial Partners
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Ameriprise Financial,,Ameriprise Financial
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Fair Isaac,,Fair Isaac
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Pinterest,,Pinterest
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Block,,Block
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,First Horizon,,First Horizon
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Robinhood Markets,,Robinhood Markets
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Capital One Financial,,Capital One Financial
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Interactive Brokers Group,,Interactive Brokers Group
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Shift4 Payments,,Shift4 Payments
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Charles Schwab,,Charles Schwab
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Jack Henry & Associates,,Jack Henry & Associates
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,SLM,,SLM
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Equifax,,Equifax
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,OneMain Holdings,,OneMain Holdings
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Toast,,Toast
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Etsy,,Etsy
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,PayPal Holdings,,PayPal Holdings
+https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,,Zillow,,Zillow
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,"Advanced Micro Devices, Inc.",,"Advanced Micro Devices, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,AMD,true,AMD
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Huawei Technologies Co. Ltd.,,Huawei Technologies Co. Ltd.
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Intel Corporation,,Intel Corporation
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Alibaba Group,,Alibaba Group
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Alphabet Inc.,,Alphabet Inc.
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,"Amazon, Inc.",,"Amazon, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,"Baidu, Inc.",,"Baidu, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Microsoft Corporation,,Microsoft Corporation
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,"Ambarella, Inc.",,"Ambarella, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Broadcom,,Broadcom
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Qualcomm Incorporated,,Qualcomm Incorporated
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Renesas Electronics Corporation,,Renesas Electronics Corporation
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Samsung,,Samsung
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,"Tesla, Inc.",,"Tesla, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Arista Networks,,Arista Networks
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,"Cisco Systems, Inc.",,"Cisco Systems, Inc."
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Hewlett Packard Enterprise Company,,Hewlett Packard Enterprise Company
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,Lumentum Holdings Inc.,,Lumentum Holdings Inc.
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with,,"Marvell Technology, Inc",,"Marvell Technology, Inc"
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Compute & Networking,ai_accelerators,,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Compute & Networking,networking_chips,,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Compute & Networking,autonomous_driving,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Compute & Networking,embedded_semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Compute & Networking,cloud_infrastructure,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Compute & Networking,software,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Compute & Networking,ai_models,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Compute & Networking,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Graphics,pc_processors,,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Graphics,game_consoles,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Graphics,virtual_reality,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Graphics,software,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,Graphics,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,ai_accelerators,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,networking_chips,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,pc_processors,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,autonomous_driving,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,embedded_semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,cloud_infrastructure,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,software,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,ai_models,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,game_consoles,true,
+https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,engaged_in,,virtual_reality,true,
+https://www.sec.gov/Archives/edgar/data/1065280/000106528026000034/nflx-20251231.htm#business,engaged_in,,streaming_media,,
+https://www.sec.gov/Archives/edgar/data/1065280/000106528026000034/nflx-20251231.htm#business,engaged_in,,digital_advertising,true,
+https://www.sec.gov/Archives/edgar/data/1065280/000106528026000034/nflx-20251231.htm#business,engaged_in,,game_consoles,true,
+https://www.sec.gov/Archives/edgar/data/1065280/000106528026000034/nflx-20251231.htm#business,engaged_in,,subscription_memberships,true,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,Moody's Investors Service,credit_ratings,,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,Moody's Analytics,financial_data,,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,Moody's Analytics,software,true,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,Moody's Analytics,data_analytics_software,true,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,Moody's Analytics,business_applications,true,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,,credit_ratings,true,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,,financial_data,true,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,,software,true,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,,data_analytics_software,true,
+https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,engaged_in,,business_applications,true,
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with,,Visa,,Visa
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with,,American Express,,American Express
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with,,JCB,,JCB
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with,,China UnionPay,,China UnionPay
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with,,Discover,,Discover
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with,,Brazilian Instant Payment System-PIX,true,Brazilian Instant Payment System-PIX
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with,,FedNow,true,FedNow
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with,,United Payments Interface,true,United Payments Interface
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,engaged_in,,payment_networks,,
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,engaged_in,,payment_processing,true,
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,engaged_in,,financial_data,true,
+https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,engaged_in,,software,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Data Center,Intel Corporation,,Intel Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Data Center,Nvidia Corporation,,Nvidia Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Data Center,Altera,,Altera
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Client and Gaming,Intel,,Intel
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Client and Gaming,Nvidia,,Nvidia
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Client,Intel,true,Intel
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Client,Nvidia,true,Nvidia
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Gaming,Intel,true,Intel
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Gaming,Nvidia,true,Nvidia
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,Altera,,Altera
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,Lattice Semiconductor Corporation,,Lattice Semiconductor Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,Microsemi Corporation,,Microsemi Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,Broadcom Corporation,,Broadcom Corporation
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,"Marvell Technology Group, Ltd.",,"Marvell Technology Group, Ltd."
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,Analog Devices,,Analog Devices
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,Texas Instruments Incorporated,,Texas Instruments Incorporated
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,NXP Semiconductors N.V.,,NXP Semiconductors N.V.
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,Qualcomm Incorporated,,Qualcomm Incorporated
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,NVIDIA,,NVIDIA
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with,Embedded,Intel,,Intel
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Data Center,ai_accelerators,,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Client and Gaming,pc_processors,,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Embedded,embedded_semiconductors,,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Data Center,networking_chips,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Data Center,software,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Data Center,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Client and Gaming,game_consoles,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Client and Gaming,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Client,game_consoles,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Client,pc_processors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Client,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Gaming,game_consoles,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Gaming,pc_processors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Gaming,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,Embedded,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,,ai_accelerators,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,,pc_processors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,,embedded_semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,,networking_chips,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,,semiconductors,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,,game_consoles,true,
+https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,engaged_in,,software,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,United States,Walmart,,Walmart
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,United States,Target,,Target
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,United States,Kroger,,Kroger
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,United States,Amazon,,Amazon
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,United States,BJ's Wholesale Club,,BJ's Wholesale Club
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,,Walmart,true,Walmart
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,,Target,true,Target
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,,Kroger,true,Kroger
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,,Amazon,true,Amazon
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,,BJ's Wholesale Club,true,BJ's Wholesale Club
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,,Sam's Club,true,Sam's Club
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with,United States,Sam's Club,true,Sam's Club
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,,warehouse_clubs,,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,,online_retail,,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,,general_merchandise_retail,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,,subscription_memberships,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,United States,warehouse_clubs,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,United States,online_retail,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,United States,general_merchandise_retail,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,United States,subscription_memberships,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,Canada,warehouse_clubs,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,Canada,online_retail,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,Canada,general_merchandise_retail,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,Canada,subscription_memberships,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,Other International,warehouse_clubs,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,Other International,online_retail,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,Other International,general_merchandise_retail,true,
+https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,engaged_in,Other International,subscription_memberships,true,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Bolt,,Bolt
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Didi,,Didi
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Lyft,,Lyft
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Ola,,Ola
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Bolt,true,Bolt
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Didi,true,Didi
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Lyft,true,Lyft
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Ola,true,Ola
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Alphabet,,Alphabet
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Amazon,,Amazon
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Tesla,,Tesla
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Alphabet,true,Alphabet
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Amazon,true,Amazon
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Tesla,true,Tesla
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Waymo,true,Waymo
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Mobility,Zoox,true,Zoox
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Waymo,true,Waymo
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,,Zoox,true,Zoox
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Delivery,DoorDash,,DoorDash
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Delivery,Instacart,,Instacart
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Delivery,Gopuff,,Gopuff
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Delivery,Rappi,,Rappi
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Delivery,Delivery Hero,,Delivery Hero
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Delivery,Just Eat Takeaway,,Just Eat Takeaway
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Delivery,Amazon,,Amazon
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Freight,C.H. Robinson,,C.H. Robinson
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Freight,Total Quality Logistics,,Total Quality Logistics
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Freight,RXO,,RXO
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Freight,XPO,,XPO
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Freight,Echo Global Logistics,,Echo Global Logistics
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with,Freight,DHL,,DHL
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,Mobility,ride_hailing,,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,Delivery,delivery,,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,Freight,freight,,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,,autonomous_driving,true,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,Mobility,autonomous_driving,true,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,,digital_advertising,true,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,Delivery,digital_advertising,true,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,,ride_hailing,true,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,,delivery,true,
+https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,engaged_in,,freight,true,

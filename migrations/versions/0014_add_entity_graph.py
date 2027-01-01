@@ -1,17 +1,34 @@
-"""Add the entity graph: registrants, and each company's nodes and edges.
+"""Add the entity graph: registrants, entities, mentions, nodes and edges.
 
 Core, written by ``make entities-ingest`` and by ``make ingest`` for the
 companies it loads (filings/entities/): ``registrants``, each registry
 number's profile as EDGAR's submissions file gives it (name, kind, SIC
 code, fiscal year end), and ``registrant_names``, every name it filed
-under, current and former, with the days EDGAR gives them.
+under, current and former, with the days EDGAR gives them;
+``entity_identifiers``, every name, ticker and number an entity goes by
+(the SEC's list of listed issuers, the registrants' names, EINs and
+tickers, GLEIF's names for a pinned LEI), which a name printed in a
+document is matched against.
+
+Raw, written once by ``make graph-propose`` and never edited:
+``relationship_mentions``, a relation a document states (a competitor it
+names, a company of its peer group, an activity of a segment), with its
+quote. Review: ``relationship_decisions``, the accept or reject of each,
+by a reader or a rule. Config, from the CSVs: ``entities`` (counterparties
+no SEC filing number names), ``entity_aliases`` (a name as printed and its
+entity) and ``activities`` (the taxonomy a segment's business is tagged
+with).
 
 Derived, rebuilt by the refresh's ``graph`` group (filings/graph/):
-``graph_nodes``, a company and each of its segments, product lines,
-regions and KPI series; ``graph_names``, every name a node goes by; and
-``graph_edges``, the relations between them (a company's segments, a line
-that is part of another, the node a metric measures), each with the fiscal
-years it held and what shows it (docs/entity-graph.md).
+``graph_mentions``, each accepted mention with the entity its name
+resolves to; ``graph_nodes``, a company and each of its segments, product
+lines, regions and KPI series, and the entities and activities its
+mentions name; ``graph_names``, every name a node goes by; ``graph_edges``,
+the relations between them (a company's segments, a line that is part of
+another, the node a metric measures, a competitor, a peer, an activity),
+each with the fiscal years it held and what shows it; and
+``graph_edge_evidence``, the mentions behind each relation
+(docs/entity-graph.md).
 
 Revision ID: 0014
 Revises: 0013
@@ -28,7 +45,16 @@ down_revision = "0013"
 branch_labels = None
 depends_on = None
 
-NODE_KINDS = ("company", "segment", "product", "region", "reconciling", "metric")
+NODE_KINDS = (
+    "company",
+    "segment",
+    "product",
+    "region",
+    "reconciling",
+    "metric",
+    "entity",
+    "activity",
+)
 PREDICATES = (
     "has_segment",
     "has_product",
@@ -36,7 +62,16 @@ PREDICATES = (
     "has_reconciling_item",
     "part_of",
     "measures",
+    "competes_with",
+    "benchmarks_against",
+    "engaged_in",
 )
+#: What a mention states; ``graph_edges`` holds the same predicates.
+MENTION_PREDICATES = ("competes_with", "benchmarks_against", "engaged_in")
+#: The schemes of an entity's identifiers.
+SCHEMES = ("name", "ticker", "cik", "ein", "lei")
+#: What an entity of ``entities.csv`` is.
+ENTITY_KINDS = ("company", "fund", "person", "government", "organization")
 
 
 def _in(column: str, values: tuple[str, ...]) -> str:
@@ -84,6 +119,172 @@ def upgrade() -> None:
         ),
         schema="core",
     )
+    # Every name, ticker and number an entity goes by. An entity is an SEC
+    # registrant (``cik:320193``) or a key of ``entities.csv`` (``huawei``);
+    # ``company_id`` is set where the entity is an onboarded company.
+    op.create_table(
+        "entity_identifiers",
+        sa.Column("entity", sa.String(), nullable=False),
+        sa.Column("scheme", sa.String(), nullable=False),
+        sa.Column("value", sa.String(), nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=True),
+        # sec_tickers, registrant or gleif: where it was read.
+        sa.Column("source", sa.String(), nullable=False),
+        sa.Column("valid_from", sa.Date(), nullable=True),
+        sa.Column("valid_to", sa.Date(), nullable=True),
+        sa.Column("read_on", sa.Date(), nullable=False),
+        sa.PrimaryKeyConstraint("entity", "scheme", "value", "source"),
+        sa.CheckConstraint(_in("scheme", SCHEMES), name="ck_entity_identifiers_scheme"),
+        schema="core",
+    )
+    op.create_index(
+        "ix_entity_identifiers_value",
+        "entity_identifiers",
+        ["scheme", sa.text("lower(value)")],
+        schema="core",
+    )
+
+    # A relation one document states, as the model or a rule read it:
+    # written once by ``make graph-propose``, never edited. ``subject`` is
+    # '' for the company or the name of one of its lines; ``object`` the
+    # name as printed (a competitor, a peer) or an activity's key.
+    op.create_table(
+        "relationship_mentions",
+        sa.Column("id", sa.Integer(), sa.Identity(), nullable=False),
+        sa.Column("mention_key", sa.String(), nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("predicate", sa.String(), nullable=False),
+        sa.Column("subject", sa.String(), nullable=False, server_default=""),
+        sa.Column("object", sa.String(), nullable=False),
+        # A ticker printed beside the name: "Cisco Systems, Inc. (CSCO)".
+        sa.Column("ticker", sa.String(), nullable=False, server_default=""),
+        # What the document says of it: the market two compete in, the
+        # name of the peer group.
+        sa.Column("detail", sa.String(), nullable=False, server_default=""),
+        sa.Column("source_url", sa.String(), nullable=False),
+        sa.Column("document_type", sa.String(), nullable=False),
+        sa.Column("published_date", sa.Date(), nullable=False),
+        sa.Column("fiscal_year", sa.Integer(), nullable=True),
+        sa.Column("quote", sa.Text(), nullable=False),
+        # rule:peer-group, or llm:<model>:<prompt version>.
+        sa.Column("method", sa.String(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("mention_key", name="uq_relationship_mentions_key"),
+        sa.CheckConstraint(
+            _in("predicate", MENTION_PREDICATES),
+            name="ck_relationship_mentions_predicate",
+        ),
+        schema="raw",
+    )
+    op.create_index(
+        "ix_relationship_mentions_company",
+        "relationship_mentions",
+        ["company_id"],
+        schema="raw",
+    )
+    op.create_table(
+        "relationship_decisions",
+        sa.Column("mention_key", sa.String(), nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("predicate", sa.String(), nullable=False),
+        sa.Column("subject", sa.String(), nullable=False),
+        sa.Column("object", sa.String(), nullable=False),
+        sa.Column("source_url", sa.String(), nullable=False),
+        sa.Column("status", sa.String(), nullable=False),
+        sa.Column("decided_by", sa.String(), nullable=False),
+        sa.Column("reason", sa.String(), nullable=False, server_default=""),
+        sa.Column(
+            "decided_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.PrimaryKeyConstraint("mention_key"),
+        sa.CheckConstraint(
+            "status IN ('accepted', 'rejected')",
+            name="ck_relationship_decisions_status",
+        ),
+        schema="review",
+    )
+
+    # Counterparties no SEC filing number names (``entities.csv``, global).
+    op.create_table(
+        "entities",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("key", sa.String(), nullable=False),
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("kind", sa.String(), nullable=False),
+        sa.Column("country", sa.String(), nullable=True),
+        sa.Column("lei", sa.String(), nullable=True),
+        sa.Column("note", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("company_id", "key"),
+        sa.CheckConstraint(_in("kind", ENTITY_KINDS), name="ck_entities_kind"),
+        schema="config",
+    )
+    # A name as printed and its entity (``entity-aliases.csv``): a key of
+    # ``entities.csv``, ``cik:<number>``, or ``none`` for a name that is no
+    # entity. Company 0's rows hold for every document; a company's for its
+    # own, optionally for some fiscal years.
+    op.create_table(
+        "entity_aliases",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("entity", sa.String(), nullable=False),
+        sa.Column("from_year", sa.Integer(), nullable=False, server_default="0"),
+        sa.Column("to_year", sa.Integer(), nullable=True),
+        sa.Column("note", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("company_id", "name", "from_year"),
+        schema="config",
+    )
+    # The activities a segment's business is tagged with (``activities.csv``).
+    op.create_table(
+        "activities",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("key", sa.String(), nullable=False),
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("parent", sa.String(), nullable=True),
+        sa.Column("description", sa.String(), nullable=False),
+        # The words a document describes it with, a regular expression.
+        sa.Column("pattern", sa.String(), nullable=False),
+        # The closest NAIC System 2022 code, for a standard label.
+        sa.Column("naics", sa.String(), nullable=True),
+        sa.PrimaryKeyConstraint("company_id", "key"),
+        schema="config",
+    )
+
+    # Each accepted mention with the entity its name resolves to.
+    op.create_table(
+        "graph_mentions",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("mention_key", sa.String(), nullable=False),
+        sa.Column("predicate", sa.String(), nullable=False),
+        sa.Column("subject", sa.String(), nullable=False),
+        sa.Column("object", sa.String(), nullable=False),
+        sa.Column("ticker", sa.String(), nullable=False),
+        sa.Column("detail", sa.String(), nullable=False),
+        # The entity or activity it names; '' where the name resolves to
+        # none, which the diagnostic lists.
+        sa.Column("entity", sa.String(), nullable=False),
+        # alias, ticker, name, activity, or '' for none.
+        sa.Column("resolved_by", sa.String(), nullable=False),
+        # The name its node shows, and the onboarded company it is, if any.
+        sa.Column("entity_name", sa.String(), nullable=False),
+        sa.Column("entity_company_id", sa.Integer(), nullable=True),
+        sa.Column("source_url", sa.String(), nullable=False),
+        sa.Column("document_type", sa.String(), nullable=False),
+        sa.Column("published_date", sa.Date(), nullable=False),
+        sa.Column("fiscal_year", sa.Integer(), nullable=True),
+        sa.Column("quote", sa.Text(), nullable=False),
+        sa.Column("method", sa.String(), nullable=False),
+        sa.PrimaryKeyConstraint("company_id", "mention_key"),
+        schema="derived",
+    )
 
     op.create_table(
         "graph_nodes",
@@ -109,7 +310,11 @@ def upgrade() -> None:
         sa.Column("first_year", sa.Integer(), nullable=True),
         sa.Column("last_year", sa.Integer(), nullable=True),
         sa.Column("source", sa.String(), nullable=False),
-        sa.PrimaryKeyConstraint("id"),
+        # An entity node's entity (``cik:50863``, ``huawei``), an activity
+        # node's key; '' for the others.
+        sa.Column("ref", sa.String(), nullable=False, server_default=""),
+        # An entity or activity is a node of every company that names it.
+        sa.PrimaryKeyConstraint("company_id", "id"),
         sa.CheckConstraint(_in("kind", NODE_KINDS), name="ck_graph_nodes_kind"),
         schema="derived",
     )
@@ -156,9 +361,25 @@ def upgrade() -> None:
     op.create_index(
         "ix_graph_edges_object", "graph_edges", ["object_id"], schema="derived"
     )
+    # The mentions behind each relation an accepted mention shows.
+    op.create_table(
+        "graph_edge_evidence",
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("edge_id", sa.BigInteger(), nullable=False),
+        sa.Column("mention_key", sa.String(), nullable=False),
+        sa.Column("source_url", sa.String(), nullable=False),
+        sa.Column("document_type", sa.String(), nullable=False),
+        sa.Column("published_date", sa.Date(), nullable=False),
+        sa.Column("fiscal_year", sa.Integer(), nullable=True),
+        sa.Column("quote", sa.Text(), nullable=False),
+        sa.Column("method", sa.String(), nullable=False),
+        sa.PrimaryKeyConstraint("company_id", "edge_id", "mention_key"),
+        schema="derived",
+    )
 
 
 def downgrade() -> None:
+    op.drop_table("graph_edge_evidence", schema="derived")
     op.drop_index("ix_graph_edges_object", table_name="graph_edges", schema="derived")
     op.drop_index("ix_graph_edges_company", table_name="graph_edges", schema="derived")
     op.drop_table("graph_edges", schema="derived")
@@ -166,5 +387,20 @@ def downgrade() -> None:
     op.drop_table("graph_names", schema="derived")
     op.drop_index("ix_graph_nodes_company", table_name="graph_nodes", schema="derived")
     op.drop_table("graph_nodes", schema="derived")
+    op.drop_table("graph_mentions", schema="derived")
+    op.drop_table("activities", schema="config")
+    op.drop_table("entity_aliases", schema="config")
+    op.drop_table("entities", schema="config")
+    op.drop_table("relationship_decisions", schema="review")
+    op.drop_index(
+        "ix_relationship_mentions_company",
+        table_name="relationship_mentions",
+        schema="raw",
+    )
+    op.drop_table("relationship_mentions", schema="raw")
+    op.drop_index(
+        "ix_entity_identifiers_value", table_name="entity_identifiers", schema="core"
+    )
+    op.drop_table("entity_identifiers", schema="core")
     op.drop_table("registrant_names", schema="core")
     op.drop_table("registrants", schema="core")

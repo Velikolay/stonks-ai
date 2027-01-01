@@ -3,8 +3,9 @@
 EDGAR keeps one submissions file per CIK
 (``https://data.sec.gov/submissions/CIK##########.json``): the registrant's
 name now, its entity type, its Standard Industrial Classification code and
-title, state of incorporation, fiscal year end, filer category, and every
-former name with the days it was used. edgartools reads it (cached and
+title, state of incorporation, fiscal year end, filer category, its
+employer identification number (EIN) and tickers, and every former name
+with the days it was used. edgartools reads it (cached and
 throttled, with ``EDGAR_IDENTITY``), and :func:`registrant` keeps those
 fields as filed: Meta's file lists "Facebook Inc" from 2005-05-06 to
 2021-10-27, S&P Global's three McGraw-Hill names, Google Inc.'s none.
@@ -47,6 +48,9 @@ class Registrant:
     fiscal_year_end: Optional[str] = None
     category: Optional[str] = None
     names: tuple[RegistrantName, ...] = field(default_factory=tuple)
+    #: The IRS's employer identification number, nine digits, where filed.
+    ein: Optional[str] = None
+    tickers: tuple[str, ...] = field(default_factory=tuple)
 
 
 def _text(value: Any) -> Optional[str]:
@@ -86,6 +90,12 @@ def _former_names(
     return names
 
 
+def _ein(value: Any) -> Optional[str]:
+    """An EIN of nine digits; EDGAR's "000000000" for none is none."""
+    digits = "".join(c for c in str(value or "") if c.isdigit())
+    return digits if len(digits) == 9 and digits.strip("0") else None
+
+
 def registrant(cik: int, data: Any) -> Registrant:
     """The profile of ``cik`` from edgartools' ``Company(cik).data``."""
     name = _text(getattr(data, "name", None)) or str(cik)
@@ -104,6 +114,14 @@ def registrant(cik: int, data: Any) -> Registrant:
         fiscal_year_end=_text(getattr(data, "fiscal_year_end", None)),
         category=_text(getattr(data, "category", None)),
         names=names,
+        ein=_ein(getattr(data, "ein", None)),
+        tickers=tuple(
+            dict.fromkeys(
+                t.upper()
+                for t in (_text(v) for v in getattr(data, "tickers", None) or ())
+                if t
+            )
+        ),
     )
 
 

@@ -13,6 +13,7 @@ import pytest
 from sqlalchemy import text
 
 from filings.core import db as refresh_db
+from filings.graph import mentions_store
 from filings.scripts.review_restore import (
     TABLES,
     RestoreError,
@@ -78,6 +79,51 @@ async def test_a_backup_restores_whole_and_new_ids_follow_it(
 
     third = await db.issues.report(1, {**ISSUE, "fiscal_quarter": 2})
     assert third["id"] > max(first["id"], second["id"])
+
+
+def test_the_backup_holds_the_relationship_mentions_and_their_decisions():
+    assert "raw.relationship_mentions" in TABLES
+    assert "review.relationship_decisions" in TABLES
+
+
+@pytest.mark.asyncio
+async def test_a_decided_mention_restores_with_its_decision(
+    empty_review, test_db_url, tmp_path
+):
+    mention = {
+        "company_id": 1,
+        "predicate": "competes_with",
+        "subject": "",
+        "object": "Disney",
+        "ticker": "",
+        "detail": "",
+        "source_url": "https://example.com/10k.htm#business",
+        "document_type": "business",
+        "published_date": "2026-01-27",
+        "fiscal_year": 2025,
+        "quote": "We compete with Disney.",
+        "method": "llm:m:1",
+    }
+    conn = await asyncpg.connect(refresh_db.to_dsn(test_db_url))
+    try:
+        await mentions_store.insert(conn, [mention])
+        [row] = await mentions_store.load(conn, [1])
+        await mentions_store.decide(conn, [row["id"]], "accepted", "reader")
+    finally:
+        await conn.close()
+    dump = _dump(test_db_url, tmp_path)
+    with empty_review.begin() as sync:
+        for table in TABLES:
+            sync.execute(text(f"TRUNCATE {table} RESTART IDENTITY CASCADE"))
+    counts = await restore(dump, test_db_url)
+    assert counts["raw.relationship_mentions"] == 1
+    assert counts["review.relationship_decisions"] == 1
+    conn = await asyncpg.connect(refresh_db.to_dsn(test_db_url))
+    try:
+        [row] = await mentions_store.load(conn, [1])
+        assert (row["object"], row["status"]) == ("Disney", "accepted")
+    finally:
+        await conn.close()
 
 
 @pytest.mark.asyncio

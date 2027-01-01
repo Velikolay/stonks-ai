@@ -224,6 +224,22 @@ REGISTRANT_NAMES = Table(
     company_filter=_OWN_REGISTRANTS,
 )
 
+#: Every name, ticker and number an entity goes by, which a name printed in
+#: a document is matched against (:mod:`filings.graph.resolve`). Loaded
+#: whole: it names every listed issuer, not one company's filers.
+ENTITY_IDENTIFIERS = _table(
+    "entity_identifiers",
+    company_column=None,
+    entity=STR,
+    scheme=STR,
+    value=STR,
+    company_id=INT,
+    source=STR,
+    valid_from=DATE,
+    valid_to=DATE,
+    read_on=DATE,
+)
+
 PRICE_SERIES = Table(
     "price_series",
     pl.Schema(
@@ -1196,12 +1212,107 @@ VALUATION_BASES = _table(
 
 # --- The entity graph (filings/graph/) ----------------------------------------
 
+#: The refresh reads the mentions a reader or a rule accepted, never a
+#: proposal: the decision lives in ``review.relationship_decisions``.
+ACCEPTED_MENTIONS = (
+    "mention_key IN (SELECT mention_key FROM review.relationship_decisions "
+    "WHERE status = 'accepted')"
+)
+_MENTION_COLUMNS: dict[str, pl.DataType] = dict(
+    mention_key=STR,
+    company_id=INT,
+    # competes_with, benchmarks_against or engaged_in.
+    predicate=STR,
+    # '' for the company, else the name of one of its lines.
+    subject=STR,
+    # The name as printed, or an activity's key.
+    object=STR,
+    ticker=STR,
+    detail=STR,
+    source_url=STR,
+    document_type=STR,
+    published_date=DATE,
+    fiscal_year=INT,
+    quote=STR,
+    method=STR,
+)
+#: A relation a document states, as ``make graph-propose`` read it.
+RELATIONSHIP_MENTIONS = _table(
+    "relationship_mentions",
+    company_column=None,
+    scope=ACCEPTED_MENTIONS,
+    id=INT,
+    **_MENTION_COLUMNS,
+)
+#: Counterparties no SEC filing number names (``entities.csv``, global).
+ENTITIES = _table(
+    "entities",
+    company_column=None,
+    company_id=INT,
+    key=STR,
+    name=STR,
+    kind=STR,
+    country=STR,
+    lei=STR,
+    note=STR,
+)
+#: A name as printed and the entity it is (``entity-aliases.csv``).
+ENTITY_ALIASES = _table(
+    "entity_aliases",
+    company_column=None,
+    company_id=INT,
+    name=STR,
+    entity=STR,
+    from_year=INT,
+    to_year=INT,
+    note=STR,
+)
+#: The activities a company's or a line's business is tagged with
+#: (``activities.csv``, global).
+ACTIVITIES = _table(
+    "activities",
+    company_column=None,
+    company_id=INT,
+    key=STR,
+    name=STR,
+    parent=STR,
+    description=STR,
+    pattern=STR,
+    naics=STR,
+)
+
+#: Each accepted mention of the company, with the entity or activity its
+#: name resolves to ('' for none).
+GRAPH_MENTIONS = _table(
+    "graph_mentions",
+    company_id=INT,
+    mention_key=STR,
+    predicate=STR,
+    subject=STR,
+    object=STR,
+    ticker=STR,
+    detail=STR,
+    entity=STR,
+    # alias, ticker, name, activity, or '' where it resolves to none.
+    resolved_by=STR,
+    # The name its node shows, and the onboarded company it is, if any.
+    entity_name=STR,
+    entity_company_id=INT,
+    source_url=STR,
+    document_type=STR,
+    published_date=DATE,
+    fiscal_year=INT,
+    quote=STR,
+    method=STR,
+)
+
 #: A company, and each of its segments, product lines, regions and metrics.
 GRAPH_NODES = _table(
     "graph_nodes",
     id=BIGINT,
     company_id=INT,
-    # company, segment, product, region or metric.
+    # company, segment, product, region, reconciling, metric, entity or
+    # activity.
     kind=STR,
     name=STR,
     # A member's axis and name, a metric's cut; '' for none.
@@ -1218,8 +1329,10 @@ GRAPH_NODES = _table(
     sic_description=STR,
     first_year=INT,
     last_year=INT,
-    # What the node is read from: filings, statements or kpis.
+    # What the node is read from: filings, statements, kpis or mentions.
     source=STR,
+    # An entity node's entity (cik:50863, huawei), an activity's key; ''.
+    ref=STR,
 )
 #: Every name a node goes by: a company's registrants' names, current and
 #: former, and a member's labels as filed.
@@ -1239,7 +1352,8 @@ GRAPH_EDGES = _table(
     id=BIGINT,
     company_id=INT,
     subject_id=BIGINT,
-    # has_segment, has_product, operates_in, part_of or measures.
+    # has_segment, has_product, operates_in, has_reconciling_item, part_of,
+    # measures, competes_with, benchmarks_against or engaged_in.
     predicate=STR,
     object_id=BIGINT,
     first_year=INT,
@@ -1247,6 +1361,19 @@ GRAPH_EDGES = _table(
     source=STR,
     # What shows it, in words: the breakdown or series it is read from.
     basis=STR,
+)
+#: The accepted mentions behind each relation a document states.
+GRAPH_EDGE_EVIDENCE = _table(
+    "graph_edge_evidence",
+    company_id=INT,
+    edge_id=BIGINT,
+    mention_key=STR,
+    source_url=STR,
+    document_type=STR,
+    published_date=DATE,
+    fiscal_year=INT,
+    quote=STR,
+    method=STR,
 )
 
 #: Override tables, loaded once per run and shared by every company.
@@ -1263,6 +1390,10 @@ OVERRIDE_TABLES: tuple[Table, ...] = (
     STOCK_SPLIT_OVERRIDES,
     RATIO_INPUT_SOURCES,
     MANUAL_ESTIMATES,
+    RELATIONSHIP_MENTIONS,
+    ENTITIES,
+    ENTITY_ALIASES,
+    ACTIVITIES,
 )
 
 #: Tables the refresh writes, in pipeline order.
@@ -1291,9 +1422,11 @@ DERIVED_TABLES: tuple[Table, ...] = (
     RATIO_INPUTS,
     PERIOD_RATIOS,
     VALUATION_BASES,
+    GRAPH_MENTIONS,
     GRAPH_NODES,
     GRAPH_NAMES,
     GRAPH_EDGES,
+    GRAPH_EDGE_EVIDENCE,
 )
 
 #: Primary key per derived table, used to diff two refreshes row by row.
@@ -1362,9 +1495,11 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     ),
     "valuation_bases": ("ticker_id", "basis", "effective_date"),
     "forward_bases": ("ticker_id", "effective_date"),
-    "graph_nodes": ("id",),
+    "graph_mentions": ("company_id", "mention_key"),
+    "graph_nodes": ("company_id", "id"),
     "graph_names": ("company_id", "node_id", "name", "source"),
     "graph_edges": ("id",),
+    "graph_edge_evidence": ("company_id", "edge_id", "mention_key"),
 }
 
 TABLES: dict[str, Table] = {
@@ -1381,6 +1516,7 @@ TABLES: dict[str, Table] = {
         FILING_ENTITIES,
         REGISTRANTS,
         REGISTRANT_NAMES,
+        ENTITY_IDENTIFIERS,
         PRICE_SERIES,
         USD_EXCHANGE_RATES,
         PRICE_BARS,

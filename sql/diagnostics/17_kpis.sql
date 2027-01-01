@@ -56,9 +56,12 @@ SELECT
     MIN(published_date) AS first_published,
     MAX(published_date) AS last_published
 FROM docs.source_documents
-WHERE (content_type IN ('html', 'xlsx', 'text', 'json')
-       AND extracted_version IS NULL)
-   OR is_image_only
+-- The entity graph's sections are never extracted (UNEXTRACTED in
+-- filings/scripts/documents.py).
+WHERE document_type NOT IN ('business', 'proxy')
+  AND ((content_type IN ('html', 'xlsx', 'text', 'json')
+        AND extracted_version IS NULL)
+       OR is_image_only)
 GROUP BY company_id, document_type, content_type, is_image_only
 ORDER BY company_id, documents DESC
 LIMIT 100;
