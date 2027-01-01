@@ -3555,11 +3555,14 @@ Every proposal then passes the checks in
 [proposals.py](filings/kpis/proposals.py), all deterministic: the number is
 printed in the sentence ("0%" counts, a bare 0 does not; the value kept is the sentence's own number and
 scale, "97 billion", since the model is unreliable about scale; where the
-sentence prints the value twice, every check and the verifier read the
-print nearest a mention of the KPI, `locate_near` in
+sentence prints the value twice, the checks that place it and the verifier
+read the print nearest a mention of the KPI, `locate_near` in
 [grounding.py](filings/kpis/grounding.py): Walmart's flattened outlook
 line prints capital expenditures' "Approximately 3.5% of net sales" after
-net sales' "Increase 3.5% to 4.5%"), the
+net sales' "Increase 3.5% to 4.5%"; the value kept, and the plausibility
+and statement checks that read it, still take the first print
+(`value_in_units`), which differs where the two prints carry another
+scale, "$3.5 million" before "$3.5 billion"), the
 sentence matches the KPI's `quote_pattern`, a result's period had ended at
 publication and guidance's had not, and an anchor's result (revenue,
 operating income, net income) sits within 20% of the figure the filings
