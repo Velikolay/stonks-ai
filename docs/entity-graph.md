@@ -43,6 +43,7 @@ Taken by the owner (2026-12-31):
 | History | Dated edges, with full history back to the first stored filing |
 | Products | The lines a company reports figures for (statement and KPI members), not product names it never reports a figure for |
 | Reference data (2027-01-01) | GLEIF's LEI records may identify an entity and match its names: its legal name, other names, LEI, and its direct and ultimate parents as GLEIF records them. They are reference data only, never the evidence for an edge: a `subsidiary_of` edge still needs Exhibit 21 or a company's own document, and GLEIF's parent record only helps find and match it |
+| Description similarity (2027-01-01) | Two businesses described alike are a comp signal, scored by the method of Hoberg and Phillips' text-based industry classification (TNIC) on the business sections this database stores. Their published file is not used: it is keyed by Compustat's gvkey, covers US-listed firms only and ends in 2023. A trial on one fiscal year of every 10-K filer's Item 1 measures whether the score can propose comps outside the onboarded companies, before any decision on more years |
 
 ## 3. The design in one page
 
@@ -784,7 +785,11 @@ other pipeline's snapshot stays equal.
    model choosing among the index's candidates for the names still
    unmatched, each link accepted by a rule or a reader and exported to
    `entity-aliases.csv` or `entities.csv`, measured on a golden set of
-   links before the comp score reads the edges it adds. Then
+   links before the comp score reads the edges it adds. Then the
+   similarity of business descriptions (section 11, Description
+   similarity): each company's words per fiscal year, the score between
+   the onboarded companies, and a trial on one fiscal year of every 10-K
+   filer's Item 1, reported here before any decision on more years. Then
    `entity_profiles`, `make comps-build`, `comp_scores`, `comp_sets` and `comp-overrides.csv` (pin
    or veto a pair, with a reason). `GET /comps?ticker=&level=&as_of=`
    returns each pair with the signals behind it, and `24_comps.sql`
@@ -1017,6 +1022,7 @@ filings/graph/                 pipeline layer `graph`
   resolve.py                   a name to an entity (identifiers, aliases; phase 3's deterministic matches)
   link.py                      phase 3: the candidates for an unmatched name, the model's question, the rule that accepts
   mentions.py checks.py        candidate sentences and the deterministic checks, as kpis/llm.py and proposals.py
+  describe.py                  phase 3: the words of a business section, and the score of two
   comps.py                     the signals and the score
   metrics.py                   concept links to metric_matches
   mentions_store.py            storage layer, as kpis/facts_store.py
@@ -1024,7 +1030,7 @@ filings/entities/              sources layer: submissions.py (phase 1); sec_name
 filings/documents/             sources layer
   business.py                  Item 1 and 20-F Item 4 (mdna.bounds, the headcount section's heading rule)
   agreements.py proxy.py ownership.py holdings.py subsidiaries.py
-filings/scripts/               entities.py (phase 1); graph_propose.py graph_eval.py (phase 2); graph_link.py (phase 3, with graph-links-export) graph_accept.py comps_build.py holdings.py
+filings/scripts/               entities.py (phase 1); graph_propose.py graph_eval.py (phase 2); graph_link.py (phase 3, with graph-links-export) description_trial.py (phase 3: one fiscal year of every 10-K filer's Item 1) graph_accept.py comps_build.py holdings.py
 api/                           graph.py (phase 1); comps.py graph_review.py
 sql/diagnostics/               23_graph.sql (phase 1); 24_comps.sql
 ```
@@ -1039,6 +1045,127 @@ Still to decide when phase 3 builds it: whether
 [pipeline.py](../filings/refresh/pipeline.py) gains a hook after the run
 or the Makefile chains the two.
 
+### Description similarity
+
+Hoberg and Phillips' text-based network industry classification (TNIC;
+Journal of Political Economy, 2016) scores every pair of firms, year by
+year, by the words of their 10-K business descriptions. A firm is the
+set of nouns and proper nouns its Item 1 uses, less the common and the
+geographic ones, as a vector of unit length, and a pair's score is the
+cosine of the two. TNIC-3 calls a pair related above the threshold that
+relates 2.05% of all pairs, the share that have a three-digit SIC code
+in common (the data library's readme). A firm's peers are its own list
+for the year and are not transitive. The paper's own cutoffs (a word
+used by more than a quarter of the firms is common) were not read again
+here: its PDF refused the fetch.
+
+The method is adopted; the published file is not:
+
+- it is keyed by Compustat's gvkey, and the library publishes no map to
+  a CIK or a ticker (its readme points to WRDS);
+- it covers US-listed firms with Compustat and CRSP data, so neither
+  TSMC, ASML nor any private counterparty, and it ends in 2023;
+- it is a third party's dataset, outside the sources decision, and its
+  authors publish no code. The open projects found only download it.
+
+What phase 3 builds, on the `business` documents phase 2 stores:
+
+- **The words.** The `graph` stage writes each company's words per
+  fiscal year into `entity_profiles`, from the year's `business`
+  document (the largest where a year has two): every word that is no
+  function word or place name, with its count.
+- **The score.** `make comps-build` scores each pair of companies per
+  fiscal year and stores it in `comp_scores` as one signal, its evidence
+  the two documents and the words the pair has in common that weigh
+  most (Visa and Mastercard: interchange, acquirers, debit). No table
+  of its own.
+- **The weights.** Binary vectors, as TNIC builds them, and counts
+  weighted by rarity (TF-IDF) are both measured on the golden pairs,
+  and the one that separates them better is kept.
+- **Segments.** TNIC has no segment level, and a company of several
+  businesses is described as none of them. The same score on a
+  segment's own paragraphs is the segment signal (Segment level,
+  below); AWS, Intelligent Cloud and Google Cloud are its known answer.
+- **What it is not.** A score, never an edge: it states no
+  `competes_with`, and it resolves no name.
+
+Measured on a prototype (2027-01-01), the fiscal 2025 sections of 20
+companies (ASML has none that year), 190 pairs, no dictionary of nouns.
+The figure is the chance that a true pair outscores another pair (0.5
+is chance):
+
+| True pairs | Binary, as TNIC | TF-IDF | Same three-digit SIC |
+| --- | --- | --- | --- |
+| The 17 where one company names the other a competitor | 0.73 | 0.81 | 0.68 |
+| The 48 that are proxy peers only | 0.43 | 0.44 | not measured |
+
+- The closest rivals lead: Visa and Mastercard are first of 190, NVIDIA
+  and AMD third, Walmart and Costco fifth, AMD and Broadcom sixth.
+- It is independent of the proxy's peers, which are peers in size and
+  talent (Apple beside Walmart): a signal the graph does not hold yet.
+- A company of several businesses scores low with everyone: Amazon and
+  Microsoft are 102nd, Amazon and Costco 175th. That is the segment
+  score's job.
+- At TNIC-3's own cut, the 17 highest pairs (as many as share a
+  three-digit SIC), the score holds 5 of the named pairs, 6 with
+  TF-IDF, where the SIC code holds 7. The score ranks the whole list
+  better and the top no better, because 20 firms are no universe: the
+  common-word rule drops little, so SoFi's banking regulation and
+  TSMC's section, which starts inside its risk factors, sit near seven
+  companies each.
+
+**Segment level.** The same prototype on each business segment's own
+paragraphs: those under a heading that is the segment's name, and
+elsewhere those naming one segment alone. Geographic segments are left
+out (one business in several places), a company without business
+segments is one unit, and pairs are scored across companies, 38 units
+and 674 pairs.
+
+- The text is there for 29 of the 40 business segments. Amazon's Item 1
+  is organised by customer (consumers, sellers, developers) and names
+  AWS in three paragraphs; NVIDIA's by market, not by its two segments;
+  Palantir's by platform. Those three companies give no segment text,
+  nor does Meta's Family of Apps. The segment note, which must describe
+  what each segment sells, would be a second source; it is not stored.
+- Where the text is there and its words are the business's own, the
+  score finds the comp: Moody's Investors Service and S&P Global's
+  Ratings are each other's nearest unit; Costco is the nearest to Sam's
+  Club, and Walmart U.S. to Costco; NVIDIA is the nearest to AMD's Data
+  Center, AMD's Embedded to Broadcom's Semiconductor Solutions.
+- Intelligent Cloud and Google Cloud are each other's 10th and 7th: of
+  the 67 words they have in common, 64 count as common among 20
+  companies ("cloud" is used by 13 of them, "infrastructure" by 15) and
+  are dropped. Keeping more common words does not help, since every
+  word then weighs alike; the cloud pair cannot be judged before the
+  trial gives word counts over all filers.
+- A heading's reach needs the document's own heading levels: read from
+  plain lines, SoFi's Financial Services ran on through its regulation
+  text, 143 paragraphs.
+
+So the trial, before more is built on it. One fiscal year, the latest
+complete one (fiscal 2025): the Item 1 of every 10-K filed for it,
+listed from EDGAR's form index and read by
+[business.py](../filings/documents/business.py)'s rule, one request at
+a time under `EDGAR_IDENTITY`. It keeps its bytes in the blob store and
+its words in a local file by CIK: no table and no migration until the
+owner decides on the results. It reports here:
+
+1. the share of filers whose Item 1 the rule reads, and what the misses
+   look like;
+2. the onboarded companies' pairs scored with the universe's word
+   counts, where the common-word rule and the 2.05% threshold mean what
+   the paper means, beside the figures above;
+3. candidate proposal: each onboarded company's nearest filers, how
+   many of the entities its accepted competitors and proxy peers name
+   are among them, and a reader's look at the names that are new;
+4. the segment units scored again with the universe's word counts,
+   the three cloud segments first;
+5. the cost: requests, time, and bytes kept per filer.
+
+The 20-F filers are left out of the trial, so TSMC and ASML are scored
+against 10-K filers only. More years, the 20-F filers and any table for
+the universe wait for the owner's decision on those results.
+
 ### Comp score
 
 Per pair and level (company or segment), each signal is stored with its
@@ -1050,6 +1177,7 @@ evidence, so the UI can say why two are comparable:
 | A proxy peer | `benchmarks_against` |
 | Shared activities, weighted by their share of revenue | `engaged_in` |
 | Shared metric concepts | `instance_of` |
+| Business descriptions alike (Description similarity, above) | `entity_profiles`: the words of the `business` documents |
 | The same SIC code | `core.registrants` |
 | Similar size and mix (revenue, margin, growth), as a tie-break only | `standard_lines`, `segment_lines` |
 
@@ -1078,6 +1206,9 @@ company.
     onboarded segments matched, the shared names ("Target") left to a
     reader.
   - AWS, Intelligent Cloud (Azure) and Google Cloud are segment comps.
+  - By description similarity alone, Visa and Mastercard, NVIDIA and
+    AMD, and Walmart and Costco are each among the other's three
+    nearest onboarded companies.
   - Netflix's paid memberships link to the subscribers concept.
   - Amazon's RPO shows a `customer_of` edge from OpenAI with its tagged
     amount.
