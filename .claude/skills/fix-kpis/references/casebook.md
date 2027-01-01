@@ -142,7 +142,7 @@ reason.
 | Every in-the-quarter figure of an IR document a quarter late | The Q4 Inc feed's `ReportDate` was a later release's (Visa's fiscal Q3 2008 to Q2 2009 reports) and no XBRL filing gives those quarters an end | Fixed: the quarter's end is estimated from the company's year ends (`FiscalCalendar.period_end_of`) and the document dated by the next EDGAR earnings release; `make documents-ingest SOURCES=ir` re-dates stored documents |
 | A global KPI duplicating a company series (Uber's MAPCs as `monthly_active_users`) | The global key's words name the company's own table KPI | A company row of the global key with an empty `quote_pattern` (table-only) |
 | Segment figures with no member (Walmart U.S., International, Sam's Club growth: 236 rejected as parts) | Prose facts carry `axis`/`member` but the model never assigns one | Open: the largest recall gain left for Walmart |
-| Adjusted EPS guidance as GAAP `eps_diluted` (Walmart from FY2019; Visa's calls from FY2024 Q3) | Calls say "EPS" for the adjusted figure the release labels | Open (issue 34). Walmart's call figures are manual facts 1500149-1500152 under `non_gaap_eps_diluted` |
+| Adjusted EPS guidance as GAAP `eps_diluted` (Walmart from FY2019; Visa's calls from FY2024 Q3) | Calls say "EPS" for the adjusted figure the release labels | Open (issue 34). Walmart's call figures are manual facts 1500151-1500152 under `non_gaap_eps_diluted` |
 | A margin "of Gross Bookings" as `non_gaap_operating_margin` (Uber 2026) | Another denominator | Open: a margin's denominator other than revenue is another basis |
 | Split-adjusted and as-filed EPS in one series (Netflix 2004, 2015, 2025) | First print wins | Open: a split adjustment in the KPI stage |
 | A prior-year per-share comparative on the post-split count filed as that year's print (Alphabet's FY2014 releases: 2013 GAAP EPS 4.95 against 9.90 first printed) | A split falls between the period and the document; nothing checks it | Rejected `other basis`; open: drop such a comparative when `stock_splits` has a split between them (issue 28) |
@@ -293,15 +293,19 @@ that records it where `19` lists the series:
   figure as plain "EPS", and `kpi-accept` takes a table's range as GAAP,
   so read such guidance against the actual it is measured from before it
   stands as GAAP (issue 794: Q3 FY2022's $1.30 to $1.40, rejected). The
-  calls' figures are manual facts 1500149-1500152 (issue 34).
+  FY2021 range of $5.00 to $5.15 (2020-02-18) stays GAAP: the release
+  measures it against GAAP EPS as well and forecasts no adjustment (owner
+  decision 2027-01-01). The calls' figures are manual facts 1500151-1500152
+  (issue 34).
 - A company adjusted operating income before Q3 FY2020, and in Q3 FY2022
   (issue 790): "adjusted operating income" before is the numerator of
   ROI, a trailing twelve months, and Q3 FY2022 adjusted nothing.
 - A Walmart U.S. membership fee growth figure (issue 791): only
   "double-digits".
-- Sam's Club advertising growth outside Q2-Q4 FY2024 and Q1-Q2 FY2026:
-  FY2025 counts advertisers instead. Q1 FY2026's 21% is in its call as
-  "ad business", which Walmart's pattern does not match (issue 793, open).
+- Sam's Club advertising growth outside Q2-Q4 FY2024 and Q1-Q2 FY2026
+  (issue 795): FY2025 counts advertisers instead. Q1 FY2026's 21% is in
+  its call as "ad business", which Walmart's pattern does not match:
+  manual fact 1500162 (issue 793).
 - A non-GAAP operating expenses amount for the company: from Q3 FY2023
   Walmart prints adjusted operating expenses only as a percentage of net
   sales, a rate no KPI holds yet, so the model's proposals of an amount
@@ -314,11 +318,13 @@ segments on the Product axis and the KPI takes the statements' axis. Each
 not-printed case belongs in a dismissed `gap` issue naming the documents
 checked, so `19` drops it and the next run does not search again.
 
-Three figures the extractor cannot reach are manual facts 1500153-1500155:
-Sam's Club's Q3 FY2023 eCommerce growth, from a call that never names
-Sam's Club; International's Q1 FY2023 eCommerce growth, stated as "flat"
-in prose, where grounding needs a number; and International's Q3 FY2024
-advertising growth, dropped as a part.
+Figures the extractor cannot reach are manual facts: Sam's Club's Q3
+FY2023 eCommerce growth (1500153), from a call that never names Sam's
+Club; International's Q1 FY2023 eCommerce growth (1500154), stated as
+"flat" in prose, where grounding needs a number; and Sam's Club's Q1
+FY2026 advertising growth (1500162), above. International's Q3 FY2024
+advertising growth, once dropped as a part, the pipeline reads since
+2026-12-21.
 
 ## A filer's operating data table and reconciliation columns (Mastercard, 2026-12)
 
