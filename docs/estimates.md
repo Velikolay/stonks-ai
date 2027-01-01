@@ -725,7 +725,7 @@ The first build (2027-01-01) read the SEC's 9,390 tickers, 7,111 of them listed 
 | `quote_batch` | `v7/finance/quote`, 100 listings a request | Yahoo's forward and current-year EPS, forward P/E, shares, market cap, volume, first trade day and 80-odd fields more | Every listing, every night |
 | `record` | `v1/finance/visualization` | Each quarter's final consensus and actual since 1993 (section 10), frozen since May 2025 | Every listing once, at most `--record-cap` (300) a run, then once a month on its day |
 
-Measured on 2027-01-01 from this machine: 200 listings at one request every 1.2 seconds, none refused, 240 seconds in all; a response is 4.5 KB gzipped on average (Apple's 4.7 KB, with the monthly extras 21 KB, whose rating history holds 971 rows), and a batch quote of 100 took 0.8 seconds and 40 KB. A night of about 1,000 listings is about 1,010 requests, 20 minutes and 5 MB, under 2 GB a year.
+Measured on 2027-01-01 from this machine: 200 listings at one request every 1.2 seconds, none refused, 240 seconds in all; a response is 4.5 KB gzipped on average (Apple's 4.7 KB, with the monthly extras 21 KB, whose rating history holds 971 rows), and a batch quote of 100 took 0.8 seconds and 40 KB. A night of about 1,000 listings is about 1,010 requests, 20 minutes and 5 MB, under 2 GB a year. The first night (2027-01-01) answered 1,000 of 1,000 listings in 14 parts of 3.5 MB, and took 50 minutes: 20 for the batch quotes and the summaries, 30 for 300 records, about 6 seconds each, since a record is two pages or more and the endpoint reset the connection four times. So the record's sweep takes the first night's three runs and a fourth, and a record a month per listing after it adds about 3 minutes a night.
 
 ### 18.3 The files
 
