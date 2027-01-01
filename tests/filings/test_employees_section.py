@@ -2,7 +2,7 @@
 
 from datetime import date
 
-from filings.documents import edgar, employees, mdna
+from filings.documents import business, edgar, employees, mdna
 from filings.documents.text import html_text
 
 
@@ -199,17 +199,24 @@ def test_an_annual_report_stores_its_headcount_beside_its_mdna(monkeypatch, tmp_
     monkeypatch.setattr(
         employees, "section_html", lambda data, form: b"<html>Staff</html>"
     )
+    # The business section, the entity graph's, comes from the same download.
+    monkeypatch.setattr(
+        business, "section_html", lambda data, form: b"<html>Business</html>"
+    )
     store = BlobStore(tmp_path)
     got = asyncio.run(documents.ingest_mdna(Conn(), 21, store))  # type: ignore[arg-type]
     base = "https://www.sec.gov/Archives/edgar/data/1"
     assert stored == [
         (f"{base}/k/k.htm#employees", "employees", 2024, 4),
+        (f"{base}/k/k.htm#business", "business", 2024, 4),
         (f"{base}/k/k.htm", "mdna", 2024, 4),
         (f"{base}/f/f.htm#employees", "employees", 2010, 4),
+        (f"{base}/f/f.htm#business", "business", 2010, 4),
     ]
-    assert got == {"mdna": 1, "employees": 2}
-    # A report with no headcount section is not downloaded again.
+    assert got == {"mdna": 1, "employees": 2, "business": 2}
+    # A report with no headcount or business section is not downloaded again.
     monkeypatch.setattr(employees, "section_html", lambda data, form: None)
+    monkeypatch.setattr(business, "section_html", lambda data, form: None)
     monkeypatch.setattr(documents, "_periodic_filings", none)
     downloads.clear()
     listed[:] = listed[1:]

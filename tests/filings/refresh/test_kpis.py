@@ -1861,9 +1861,11 @@ def test_a_failing_kpi_stage_skips_its_group_and_never_the_statements():
         "ratio_inputs",
         "period_ratios",
         "valuation_bases",
+        "graph_mentions",
         "graph_nodes",
         "graph_names",
         "graph_edges",
+        "graph_edge_evidence",
     ]
 
 

@@ -53,15 +53,17 @@ reporting one, then the one with more years of revenue, names the node.
 
 from __future__ import annotations
 
-from typing import Iterable
+from typing import Iterable, Optional
 
 import polars as pl
 
 from filings.core.ids import positive_hash
-from filings.core.schemas import GRAPH_NODES
+from filings.core.schemas import GRAPH_MENTIONS, GRAPH_NODES
 from filings.refresh.published import MEMBER_AXES, is_bookkeeping
 
-from .naming import is_path, is_whole, name_index, other_names, resolve
+from .mentions import ENGAGED_IN
+from .naming import is_path, is_whole, name_index, other_names, resolve, text_key
+from .resolve import NONE
 
 COMPANY = "company"
 SEGMENT = "segment"
@@ -69,6 +71,10 @@ PRODUCT = "product"
 REGION = "region"
 RECONCILING = "reconciling"
 METRIC = "metric"
+#: A counterparty a mention names: a competitor, a peer.
+ENTITY = "entity"
+#: An activity of ``activities.csv`` a line's business is tagged with.
+ACTIVITY = "activity"
 #: The kind of a member that is no reporting segment, by its axis.
 AXIS_KINDS = {"Business Segment": SEGMENT, "Product": PRODUCT, "Geographical": REGION}
 #: The statements' segment axis.
@@ -92,6 +98,7 @@ NOT_METRICS = ("input",)
 FILINGS = "filings"
 STATEMENTS = "statements"
 KPIS = "kpis"
+MENTIONS = "mentions"
 
 
 def node_id(*parts: object) -> int:
@@ -112,10 +119,28 @@ def metric_node_id(company_id: int, kpi: str, axis: str, member: str) -> int:
     return node_id(METRIC, company_id, kpi, axis, member)
 
 
+def entity_node_id(entity: str, company_id: Optional[int] = None) -> int:
+    """The node of an entity a mention names: an onboarded company's own
+    node, else one node per entity, the same in every company's graph."""
+    if company_id is not None:
+        return company_node_id(company_id)
+    return node_id(ENTITY, entity)
+
+
+def activity_node_id(key: str) -> int:
+    return node_id(ACTIVITY, key)
+
+
 def _row(company_id: int, **values: object) -> dict:
     """A row of ``graph_nodes``, its unnamed columns null or empty."""
     row: dict = {c: None for c in GRAPH_NODES.columns}
-    row.update(company_id=company_id, axis="", member="", is_reporting_segment=False)
+    row.update(
+        company_id=company_id,
+        axis="",
+        member="",
+        is_reporting_segment=False,
+        ref="",
+    )
     row.update(values)
     return row
 
@@ -371,6 +396,46 @@ def metric_nodes(company_id: int, series: pl.DataFrame) -> list[dict]:
     ]
 
 
+def mentioned_nodes(company_id: int, mentions: pl.DataFrame) -> list[dict]:
+    """A node for each entity and activity the company's accepted mentions
+    name, in the fiscal years they name it, but an onboarded company's,
+    whose node is its own graph's."""
+    if mentions.is_empty():
+        return []
+    named = mentions.filter(
+        (pl.col("entity") != "")
+        & (pl.col("entity") != NONE)
+        & pl.col("entity_company_id").is_null()
+    )
+    rows = []
+    for (entity, predicate_kind), group in named.group_by(
+        pl.col("entity"),
+        pl.col("predicate") == ENGAGED_IN,
+        maintain_order=True,
+    ):
+        activity = bool(predicate_kind)
+        # The name shown is the entity's; of two, the order of text.
+        shown = sorted(group["entity_name"].unique().to_list(), key=text_key)[0]
+        years = group["fiscal_year"].drop_nulls()
+        rows.append(
+            _row(
+                company_id,
+                id=(
+                    activity_node_id(str(entity))
+                    if activity
+                    else entity_node_id(str(entity))
+                ),
+                kind=ACTIVITY if activity else ENTITY,
+                name=shown,
+                first_year=years.min() if years.len() else None,
+                last_year=years.max() if years.len() else None,
+                source=MENTIONS,
+                ref=str(entity),
+            )
+        )
+    return rows
+
+
 def nodes(
     company_id: int,
     companies: pl.DataFrame,
@@ -381,6 +446,7 @@ def nodes(
     revenue_breakdowns: pl.DataFrame,
     member_renames: pl.DataFrame,
     series: pl.DataFrame,
+    mentions: Optional[pl.DataFrame] = None,
 ) -> pl.DataFrame:
     """Every node of the company's graph, in id order."""
     members = statement_member_nodes(company_id, segment_members, revenue_breakdowns)
@@ -390,5 +456,8 @@ def nodes(
         *members,
         *kpi_member_nodes(company_id, series, index),
         *metric_nodes(company_id, series),
+        *mentioned_nodes(
+            company_id, GRAPH_MENTIONS.empty() if mentions is None else mentions
+        ),
     ]
     return GRAPH_NODES.conform(pl.DataFrame(rows, schema=GRAPH_NODES.schema)).sort("id")

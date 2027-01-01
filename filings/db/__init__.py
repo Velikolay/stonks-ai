@@ -18,6 +18,7 @@ from .dimension_breakdowns import DimensionBreakdownsOperationsAsync
 from .dimension_normalization_overrides import (
     DimensionNormalizationOverridesOperationsAsync,
 )
+from .entities import EntityOperationsAsync
 from .estimates import EstimateOperationsAsync
 from .exchange_rates import ExchangeRateOperationsAsync
 from .filings import FilingOperationsAsync
@@ -30,6 +31,7 @@ from .prices import PriceOperationsAsync
 from .quarterly_financials import QuarterlyFinancialsOperationsAsync
 from .ratios import RatiosOperationsAsync
 from .registrants import RegistrantOperationsAsync
+from .relationships import RelationshipReviewOperationsAsync
 from .splits import SplitsOperationsAsync
 from .yearly_financials import YearlyFinancialsOperationsAsync
 
@@ -94,7 +96,9 @@ class AsyncFilingsDatabase:
         self.prices = PriceOperationsAsync(self._engine)
         self.ratios = RatiosOperationsAsync(self._engine)
         self.registrants = RegistrantOperationsAsync(self._engine)
+        self.entities = EntityOperationsAsync(self._engine)
         self.graph = GraphOperationsAsync(self._engine)
+        self.relationship_review = RelationshipReviewOperationsAsync(self._engine)
         self.estimates = EstimateOperationsAsync(self._engine)
         self.issues = IssueOperationsAsync(self._engine)
 
@@ -158,5 +162,6 @@ __all__ = [
     "KpisOperationsAsync",
     "PriceOperationsAsync",
     "QuarterlyFinancialsOperationsAsync",
+    "RelationshipReviewOperationsAsync",
     "YearlyFinancialsOperationsAsync",
 ]

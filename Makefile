@@ -2,7 +2,7 @@
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
 	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore \
-	estimates-due estimates-pages estimates-reread entities-ingest
+	estimates-due estimates-pages estimates-reread entities-ingest graph-propose graph-eval
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -53,10 +53,12 @@ help:
 	@echo ""
 	@echo "KPI commands (see docs/kpi-pipeline.md):"
 	@echo "  entities-ingest   - Store each company's registrants' profiles (SIC code, every name filed under) from EDGAR, then refresh their graph (COMPANY_IDS=, NO_REFRESH=1)"
-	@echo "  documents-ingest  - Store earnings exhibits, MD&A sections, tagged facts and IR documents (COMPANY_IDS=, SOURCES=edgar,mdna,xbrl,ir)"
+	@echo "  graph-propose     - Read the peer groups of the stored proxies, then ask the model for the competitors and activities of the latest business sections (COMPANY_IDS=, RULES_ONLY=1, YEARS=3, DRY_RUN=1, REPLACE=1)"
+	@echo "  graph-eval        - Score the graph's readers against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, RULES_ONLY=1, OUT=run.json, BASE=earlier.json, V=1)"
+	@echo "  documents-ingest  - Store earnings exhibits, MD&A, business and headcount sections, tagged facts, IR documents and proxies' compensation discussions (COMPANY_IDS=, SOURCES=edgar,mdna,xbrl,ir,proxy)"
 	@echo "  documents-extract - Parse stored documents' tables into document_cells (COMPANY_IDS=, FORCE=1)"
 	@echo "  documents-backup  - Copy the document blob store to DEST= (rsync)"
-	@echo "  review-backup     - Dump the extracted KPI facts and the reported issues to DEST= (pg_dump)"
+	@echo "  review-backup     - Dump the extracted KPI facts, the relationship mentions, their decisions and the reported issues to DEST= (pg_dump)"
 	@echo "  review-restore    - Load a review-backup dump (SRC=) into an empty review schema"
 	@echo "  kpi-propose       - Propose KPI facts and guidance from prose with the model (COMPANY_IDS=, TYPES=, SINCE=, KPIS=, JOBS=4)"
 	@echo "  kpi-accept        - Accept proposed guidance from releases, remarks and letters that is a range or printed twice (COMPANY_IDS=, KIND=guidance, WRITE=1)"
@@ -302,6 +304,16 @@ entities-ingest:
 	python -m filings.scripts.entities \
 		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
 		$(if $(NO_REFRESH),--no-refresh)
+
+graph-propose:
+	@test -n "$(COMPANY_IDS)" || (echo "Set COMPANY_IDS=1,2" && exit 2)
+	python -m filings.scripts.graph_propose --companies $(COMPANY_IDS) \
+		$(if $(RULES_ONLY),--rules-only) $(if $(YEARS),--years $(YEARS)) \
+		$(if $(DRY_RUN),--dry-run) $(if $(REPLACE),--replace)
+
+graph-eval:
+	python -m filings.scripts.graph_eval $(if $(SPLIT),--split $(SPLIT)) $(if $(ONLY),--only $(ONLY)) \
+		$(if $(RULES_ONLY),--rules-only) $(if $(OUT),--out $(OUT)) $(if $(BASE),--base $(BASE)) $(if $(V),-v)
 
 documents-ingest:
 	python -m filings.scripts.documents ingest \

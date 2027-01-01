@@ -836,3 +836,78 @@ def test_a_ratio_input_row_repeated_on_its_key_is_reported(tmp_path):
     )
     errors = seed_overrides.validate({"ratio_input_sources": rows}, {0})
     assert len(errors) == 1 and "row 3: repeats the key of row 2" in errors[0]
+
+
+def test_the_graph_s_entities_aliases_and_activities_are_checked(tmp_path):
+    from filings.scripts.seed_overrides import (
+        parse_activity_rows,
+        parse_entity_alias_rows,
+        parse_entity_rows,
+        validate,
+    )
+
+    entities = tmp_path / "entities.csv"
+    entities.write_text(
+        "company_id,key,name,kind,country,lei,note\n"
+        "0,huawei,Huawei Technologies Co. Ltd.,company,CN,,private\n",
+        encoding="utf-8",
+    )
+    aliases = tmp_path / "entity-aliases.csv"
+    aliases.write_text(
+        "company_id,name,entity,from_year,to_year,note\n"
+        "0,Disney,cik:1744489,,,\n"
+        "8,Huawei,huawei,2019,,\n"
+        "0,Start-ups,none,,,no company\n"
+        "0,Foxconn,foxconn,,,\n",
+        encoding="utf-8",
+    )
+    activities = tmp_path / "activities.csv"
+    activities.write_text(
+        "company_id,key,name,parent,description,pattern,naics\n"
+        "0,semiconductors,Semiconductors,,Chips,chips?,334413\n"
+        "0,foundry,Foundry,semiconductors,Making chips,foundry,\n"
+        "0,equipment,Equipment,tools,Machines,lithograph,333242\n",
+        encoding="utf-8",
+    )
+    parsed = {
+        "entities": parse_entity_rows(entities),
+        "entity_aliases": parse_entity_alias_rows(aliases),
+        "activities": parse_activity_rows(activities),
+    }
+    assert parsed["entity_aliases"][0]["from_year"] == 0
+    assert parsed["entity_aliases"][1]["from_year"] == 2019
+    errors = validate(parsed, {0, 8})
+    assert any("'foxconn' is not a key of entities.csv" in e for e in errors)
+    assert any("parent 'tools' is not an activity" in e for e in errors)
+    assert len(errors) == 2
+
+
+def test_an_entity_and_an_activity_are_global_and_well_formed(tmp_path):
+    from filings.scripts.seed_overrides import parse_activity_rows, parse_entity_rows
+
+    path = tmp_path / "entities.csv"
+    path.write_text(
+        "company_id,key,name,kind,country,lei,note\n8,huawei,Huawei,company,,,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SeedError, match="global rows only"):
+        parse_entity_rows(path)
+    path.write_text(
+        "company_id,key,name,kind,country,lei,note\n0,Huawei,Huawei,company,,,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SeedError, match="lower case"):
+        parse_entity_rows(path)
+    path.write_text(
+        "company_id,key,name,kind,country,lei,note\n0,huawei,Huawei,company,,12345,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SeedError, match="no LEI"):
+        parse_entity_rows(path)
+    path = tmp_path / "activities.csv"
+    path.write_text(
+        "company_id,key,name,parent,description,pattern,naics\n0,chips,Chips,,Chips,(chips,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SeedError, match="does not compile"):
+        parse_activity_rows(path)

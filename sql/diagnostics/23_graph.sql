@@ -2,8 +2,9 @@
 -- derived.graph_nodes (the company, its segments, product lines, regions and
 -- KPI series), every name each goes by in derived.graph_names, and the
 -- edges between them in derived.graph_edges, rebuilt by the refresh's graph
--- group from what the statements publish, the KPI tables and the
--- registrants make entities-ingest stores.
+-- group from what the statements publish, the KPI tables, the
+-- registrants make entities-ingest stores and the accepted mentions of
+-- make graph-propose (raw.relationship_mentions, review.relationship_decisions).
 
 \echo '--- Companies with filings and no graph, or a graph off their profile ---'
 -- No company node: the graph group has not run since the company was
@@ -169,3 +170,66 @@ WHERE m.kind = 'metric'
   AND m.member <> ''
   AND m.axis IN ('Business Segment', 'Geographical', 'Product')
 ORDER BY m.company_id, m.metric, m.axis, m.member;
+
+\echo '--- Accepted mentions whose name is no entity ---'
+-- An accepted competitor or peer whose name no rule of
+-- filings/graph/resolve.py resolves, so it is no edge (derived.graph_mentions
+-- keeps it with an empty entity). Give the name an alias in
+-- entity-aliases.csv where the entity exists (a registrant, an entities.csv
+-- row), else pin the counterparty in entities.csv, or alias it to none where
+-- the name is no one entity ("regional banks"). A name two entities share
+-- ("Meta" beside another issuer keyed "meta") lands here too. An engaged_in
+-- mention here names a key activities.csv no longer holds.
+SELECT company_id,
+       predicate,
+       object,
+       ticker,
+       count(*) AS mentions,
+       min(fiscal_year) AS first_year,
+       max(fiscal_year) AS last_year,
+       (array_agg(source_url ORDER BY published_date DESC, mention_key))[1] AS source_url,
+       (array_agg(quote ORDER BY published_date DESC, mention_key))[1] AS quote
+FROM derived.graph_mentions
+WHERE entity = ''
+GROUP BY company_id, predicate, object, ticker
+ORDER BY company_id, predicate, object, ticker;
+
+\echo '--- Accepted mentions that state no edge ---'
+-- An accepted mention whose object resolves, to another entity than the
+-- company itself, and that no edge cites (derived.graph_edge_evidence): its
+-- subject names no line of the company's graph, as a segment renamed since
+-- the mention was proposed. Name the line as the graph does with a
+-- dimension override, or reject the mention and propose the document again.
+SELECT m.company_id,
+       m.predicate,
+       m.subject,
+       m.object,
+       m.entity,
+       m.fiscal_year,
+       m.source_url,
+       m.quote
+FROM derived.graph_mentions m
+WHERE m.entity NOT IN ('', 'none')
+  AND m.entity_company_id IS DISTINCT FROM m.company_id
+  AND NOT EXISTS (
+      SELECT 1 FROM derived.graph_edge_evidence v
+      WHERE v.company_id = m.company_id AND v.mention_key = m.mention_key
+  )
+ORDER BY m.company_id, m.predicate, m.subject, m.object, m.fiscal_year;
+
+\echo '--- Mentions awaiting review ---'
+-- Mentions make graph-propose wrote that no decision accepts or rejects
+-- yet (review.relationship_decisions): decide them through
+-- /admin/graph-review, then POST /admin/graph-review/apply or make refresh
+-- STAGES=graph builds their edges.
+SELECT m.company_id,
+       m.predicate,
+       m.document_type,
+       count(*) AS mentions,
+       min(m.published_date) AS first_published,
+       max(m.published_date) AS last_published
+FROM raw.relationship_mentions m
+LEFT JOIN review.relationship_decisions d ON d.mention_key = m.mention_key
+WHERE d.mention_key IS NULL
+GROUP BY m.company_id, m.predicate, m.document_type
+ORDER BY m.company_id, m.predicate, m.document_type;

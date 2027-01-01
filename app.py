@@ -21,6 +21,8 @@ from api.financials import router as financials_router
 from api.financials import set_filings_db
 from api.graph import router as graph_router
 from api.graph import set_filings_db as set_graph_filings_db
+from api.graph_review import router as graph_review_router
+from api.graph_review import set_filings_db as set_graph_review_filings_db
 from api.issues import router as issues_router
 from api.issues import set_filings_db as set_issues_filings_db
 from api.kpi_review import router as kpi_review_router
@@ -70,6 +72,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         set_kpi_review_filings_db,
         set_issues_filings_db,
         set_graph_filings_db,
+        set_graph_review_filings_db,
     ):
         set_db(filings_db)
     logger.info("FilingsDatabase initialized")
@@ -125,3 +128,4 @@ app.include_router(ratios_router)
 app.include_router(kpi_review_router)
 app.include_router(issues_router)
 app.include_router(graph_router)
+app.include_router(graph_review_router)

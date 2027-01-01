@@ -8,7 +8,8 @@ Usage:
     python -m filings.scripts.seed_overrides
         [--tables concept,dimension,facts,breakdowns,rewrites,
                   kpi_definitions,kpi_mappings,kpi_manual_facts,stock_split_overrides,
-                  ratio_input_sources,manual_estimates]
+                  ratio_input_sources,manual_estimates,entities,entity_aliases,
+                  activities]
         [--dry-run | --validate-only] [--force]
 
 Every CSV is read whole before anything is written, and checked across its
@@ -91,6 +92,9 @@ STOCK_SPLIT_OVERRIDES_CSV = "stock-split-overrides.csv"
 IR_SOURCES_CSV = "ir-sources.csv"
 RATIO_INPUT_SOURCES_CSV = "ratio-input-sources.csv"
 MANUAL_ESTIMATES_CSV = "manual-estimates.csv"
+ENTITIES_CSV = "entities.csv"
+ENTITY_ALIASES_CSV = "entity-aliases.csv"
+ACTIVITIES_CSV = "activities.csv"
 
 CONCEPT_TABLE = "concept_normalization_overrides"
 DIMENSION_TABLE = "dimension_normalization_overrides"
@@ -103,6 +107,9 @@ KPI_MANUAL_FACTS_TABLE = "kpi_manual_facts"
 STOCK_SPLIT_OVERRIDES_TABLE = "stock_split_overrides"
 RATIO_INPUT_SOURCES_TABLE = "ratio_input_sources"
 MANUAL_ESTIMATES_TABLE = "manual_estimates"
+ENTITIES_TABLE = "entities"
+ENTITY_ALIASES_TABLE = "entity_aliases"
+ACTIVITIES_TABLE = "activities"
 #: One row per table a load wrote: the hash of its rows just after.
 LOADS_TABLE = "override_loads"
 
@@ -118,6 +125,9 @@ TABLE_CHOICES = {
     "stock_split_overrides": (STOCK_SPLIT_OVERRIDES_TABLE, STOCK_SPLIT_OVERRIDES_CSV),
     "ratio_input_sources": (RATIO_INPUT_SOURCES_TABLE, RATIO_INPUT_SOURCES_CSV),
     "manual_estimates": (MANUAL_ESTIMATES_TABLE, MANUAL_ESTIMATES_CSV),
+    "entities": (ENTITIES_TABLE, ENTITIES_CSV),
+    "entity_aliases": (ENTITY_ALIASES_TABLE, ENTITY_ALIASES_CSV),
+    "activities": (ACTIVITIES_TABLE, ACTIVITIES_CSV),
 }
 
 _KPI_AGGREGATIONS = ("flow", "stock", "rate", "average")
@@ -798,6 +808,144 @@ def _optional_year(value: Optional[str], row_num: int, column: str) -> Optional[
     return _parse_int(value, row_num, column) if _optional(value) else None
 
 
+#: A key of ``entities.csv`` or ``activities.csv``: lower case, digits,
+#: dashes and underscores (``huawei``, ``cloud_infrastructure``).
+_GRAPH_KEY = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
+#: What an entity of ``entities.csv`` is (migration 0014's ENTITY_KINDS).
+ENTITY_KINDS = ("company", "fund", "person", "government", "organization")
+#: An alias's entity: a key of ``entities.csv``, an SEC registrant, or none.
+_CIK_ENTITY = re.compile(r"^cik:[1-9][0-9]*$")
+NO_ENTITY = "none"
+
+
+def _global_only(row_num: object, company_id: int, file_name: str) -> None:
+    if company_id != 0:
+        raise SeedError(f"{row_num}: {file_name} holds global rows only (company_id 0)")
+
+
+def parse_entity_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
+    """Parse the counterparties no SEC filing number names (``entities.csv``,
+    global): a key of its own, the name it goes by, its kind, and, where it
+    has one, its LEI, which ``make entities-ingest`` reads GLEIF's names of
+    (docs/entity-graph.md, section 9)."""
+    from filings.entities.gleif import is_lei
+
+    parsed: List[dict] = []
+    for row_num, row in _source_rows(path, ENTITIES_CSV, companies):
+        _require(row, ["company_id", "key", "name", "kind"], row_num)
+        company_id = _parse_int(row["company_id"], row_num, "company_id")
+        _global_only(row_num, company_id, ENTITIES_CSV)
+        key = row["key"].strip()
+        if not _GRAPH_KEY.match(key) or key == NO_ENTITY:
+            raise SeedError(
+                f"{row_num}: key {key!r} is lower case, digits, - and _ "
+                f"(and not {NO_ENTITY!r})"
+            )
+        kind = row["kind"].strip().lower()
+        if kind not in ENTITY_KINDS:
+            raise SeedError(f"{row_num}: kind must be one of {', '.join(ENTITY_KINDS)}")
+        lei = _optional(row.get("lei"))
+        if lei is not None and not is_lei(lei.upper()):
+            raise SeedError(f"{row_num}: {lei!r} is no LEI (20 characters)")
+        country = _optional(row.get("country"))
+        if country is not None and not re.match(r"^[A-Z]{2}$", country):
+            raise SeedError(f"{row_num}: country is an ISO 3166 code: {country!r}")
+        _append(
+            parsed,
+            row_num,
+            {
+                "company_id": company_id,
+                "key": key,
+                "name": row["name"].strip(),
+                "kind": kind,
+                "country": country,
+                "lei": lei.upper() if lei else None,
+                "note": _optional(row.get("note")),
+            },
+        )
+    return parsed
+
+
+def parse_entity_alias_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
+    """Parse the names as printed and the entity each is
+    (``entity-aliases.csv``): a key of ``entities.csv``, ``cik:<number>``,
+    or ``none`` for a name that is no entity. Company 0's rows hold for
+    every document, a company's for its own, in ``from_year`` to
+    ``to_year`` where given."""
+    parsed: List[dict] = []
+    for row_num, row in _source_rows(path, ENTITY_ALIASES_CSV, companies):
+        _require(row, ["company_id", "name", "entity"], row_num)
+        entity = row["entity"].strip()
+        if not (
+            entity == NO_ENTITY or _CIK_ENTITY.match(entity) or _GRAPH_KEY.match(entity)
+        ):
+            raise SeedError(
+                f"{row_num}: entity is a key of {ENTITIES_CSV}, cik:<number> or "
+                f"{NO_ENTITY}, not {entity!r}"
+            )
+        from_year = _optional_year(row.get("from_year"), row_num, "from_year") or 0
+        to_year = _optional_year(row.get("to_year"), row_num, "to_year")
+        if to_year is not None and to_year < from_year:
+            raise SeedError(f"{row_num}: to_year is before from_year")
+        _append(
+            parsed,
+            row_num,
+            {
+                "company_id": _parse_int(row["company_id"], row_num, "company_id"),
+                "name": row["name"].strip(),
+                "entity": entity,
+                "from_year": from_year,
+                "to_year": to_year,
+                "note": _optional(row.get("note")),
+            },
+        )
+    return parsed
+
+
+def parse_activity_rows(
+    path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
+) -> List[dict]:
+    """Parse the activities a company's or a line's business is tagged with
+    (``activities.csv``, global): a key, a name, the parent activity it
+    narrows, a description the model is shown, the words documents
+    describe it with (a regular expression) and the closest NAICS 2022
+    code."""
+    parsed: List[dict] = []
+    for row_num, row in _source_rows(path, ACTIVITIES_CSV, companies):
+        _require(row, ["company_id", "key", "name", "description", "pattern"], row_num)
+        company_id = _parse_int(row["company_id"], row_num, "company_id")
+        _global_only(row_num, company_id, ACTIVITIES_CSV)
+        key = row["key"].strip()
+        if not _GRAPH_KEY.match(key):
+            raise SeedError(f"{row_num}: key {key!r} is lower case, digits, - and _")
+        pattern = row["pattern"].strip()
+        try:
+            re.compile(pattern, re.I)
+        except re.error as exc:
+            raise SeedError(f"{row_num}: pattern does not compile: {exc}") from exc
+        naics = _optional(row.get("naics"))
+        if naics is not None and not re.match(r"^[0-9]{2,6}$", naics):
+            raise SeedError(f"{row_num}: naics is 2 to 6 digits: {naics!r}")
+        _append(
+            parsed,
+            row_num,
+            {
+                "company_id": company_id,
+                "key": key,
+                "name": row["name"].strip(),
+                "parent": _optional(row.get("parent")),
+                "description": row["description"].strip(),
+                "pattern": pattern,
+                "naics": naics,
+            },
+        )
+    return parsed
+
+
 def parse_ratio_input_source_rows(
     path: Optional[Path] = None, companies: Optional[Iterable[int]] = None
 ) -> List[dict]:
@@ -1071,6 +1219,10 @@ _KEYS: Dict[str, Callable[[dict], tuple]] = {
         r["concept"],
         r["from_year"],
     ),
+    "entities": lambda r: (r["company_id"], r["key"]),
+    # The table's key; the loader also refuses two rows that differ in case.
+    "entity_aliases": lambda r: (r["company_id"], r["name"].casefold(), r["from_year"]),
+    "activities": lambda r: (r["company_id"], r["key"]),
 }
 #: Tables whose ``is_global`` flag must say ``company_id = 0``: the stages
 #: read one or the other, so the two must agree.
@@ -1378,6 +1530,7 @@ def validate(
             errors.extend(_concept_link_errors(rows, label))
         if name == "ratio_input_sources":
             errors.extend(_ratio_input_errors(rows, label))
+    errors.extend(_graph_errors(parsed))
     if "kpi_definitions" in parsed or catalog is not None:
         catalog = set(catalog or ()) | {
             (r["company_id"], r["kpi"]) for r in parsed.get("kpi_definitions", ())
@@ -1409,6 +1562,31 @@ def validate(
                         f"{_where(row, label)}: KPI {kpi!r} is not in "
                         f"kpi-definitions.csv for company {row['company_id']} or 0"
                     )
+    return errors
+
+
+def _graph_errors(parsed: Dict[str, List[dict]]) -> List[str]:
+    """An alias naming an entity ``entities.csv`` does not pin, and an
+    activity whose parent ``activities.csv`` does not hold; each where the
+    file it needs was read."""
+    errors: List[str] = []
+    if "entities" in parsed:
+        keys = {r["key"] for r in parsed["entities"]}
+        for row in parsed.get("entity_aliases", ()):
+            entity = row["entity"]
+            if entity == NO_ENTITY or _CIK_ENTITY.match(entity) or entity in keys:
+                continue
+            errors.append(
+                f"{_where(row, ENTITY_ALIASES_CSV)}: entity {entity!r} is not a "
+                f"key of {ENTITIES_CSV}"
+            )
+    activities = {r["key"] for r in parsed.get("activities", ())}
+    for row in parsed.get("activities", ()):
+        if row["parent"] is not None and row["parent"] not in activities:
+            errors.append(
+                f"{_where(row, ACTIVITIES_CSV)}: parent {row['parent']!r} is not an "
+                f"activity of {ACTIVITIES_CSV}"
+            )
     return errors
 
 
@@ -1750,6 +1928,9 @@ _PARSERS = {
         parse_ratio_input_source_rows,
     ),
     "manual_estimates": (MANUAL_ESTIMATES_TABLE, parse_manual_estimate_rows),
+    "entities": (ENTITIES_TABLE, parse_entity_rows),
+    "entity_aliases": (ENTITY_ALIASES_TABLE, parse_entity_alias_rows),
+    "activities": (ACTIVITIES_TABLE, parse_activity_rows),
 }
 #: The CSVs the admin API exports in the repo's own format.
 _EXPORTED = {

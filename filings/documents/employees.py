@@ -42,16 +42,19 @@ FORMS = ("10-K", "20-F")
 SECTION_VERSION = 3
 
 _DASH = r"[.:\-–—]?"
-_ITEMS = {
-    "10-K": (
-        re.compile(rf"^item\s*1\s*{_DASH}\s*business", re.I),
-        # Item 1A from 2005, Item 2 before it.
-        re.compile(
-            rf"^item\s*(?:1a\s*{_DASH}\s*risk|1b\s*{_DASH}\s*unresolved|"
-            rf"2\s*{_DASH}\s*(?:description\s+of\s+)?propert)",
-            re.I,
-        ),
+#: A 10-K's Item 1, Business: its heading and the next item's (Item 1A from
+#: 2005, Item 2 before it). The business section is the same item
+#: (:mod:`filings.documents.business`).
+ITEM_1 = (
+    re.compile(rf"^item\s*1\s*{_DASH}\s*business", re.I),
+    re.compile(
+        rf"^item\s*(?:1a\s*{_DASH}\s*risk|1b\s*{_DASH}\s*unresolved|"
+        rf"2\s*{_DASH}\s*(?:description\s+of\s+)?propert)",
+        re.I,
     ),
+)
+_ITEMS = {
+    "10-K": ITEM_1,
     "20-F": (
         re.compile(
             rf"^(?:item\s*6\s*{_DASH}\s*)?directors,?\s+senior\s+management", re.I

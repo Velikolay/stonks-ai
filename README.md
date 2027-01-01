@@ -101,8 +101,8 @@ at once); they never touch `rag_db`.
 | `GET /ratios/catalog`, `GET /ratios/periods` | The ratios computed (margins, returns, leverage, liquidity, efficiency, cash flow, growth, payout, valuation) and their series per fiscal quarter, trailing twelve months or year, on both bases (below) |
 | `GET /ratios/`, `GET /ratios/latest` | The market ratios (P/E, EV/EBITDA, dividend yield, forward P/E, PEG and the rest) by day for a chart over any range, and the latest of several tickers (below) |
 | `GET /estimates/`, `GET /estimates/history`, `GET /estimates/surprises` | The analysts' consensus as known on a day, per fiscal quarter and year, how one period's consensus moved, and each quarter's consensus against its actual (below) |
-| `GET /graph/` | A company's entity graph: its segments, product lines, regions and KPI series, every name each goes by, and the edges between them with their years and basis ([docs/entity-graph.md](docs/entity-graph.md)) |
-| `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, data issues, price status (`/admin/prices/status`), estimates status (`/admin/estimates/status`) |
+| `GET /graph/` | A company's entity graph: its segments, product lines, regions and KPI series, the competitors, peers and activities its documents name, every name each goes by, and the edges between them with their years, basis and evidence (`incoming=true` adds the edges other companies point at it; [docs/entity-graph.md](docs/entity-graph.md)) |
+| `/admin/...` | Companies, overrides (with CSV export and import), refresh, KPI review, the entity graph's review of relationship mentions (`/admin/graph-review`), data issues, price status (`/admin/prices/status`), estimates status (`/admin/estimates/status`) |
 
 #### Get Financial Metrics
 ```

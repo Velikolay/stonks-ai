@@ -1,19 +1,22 @@
 """Fetch untagged source documents and extract their tables.
 
 Usage:
-    python -m filings.scripts.documents ingest --companies 6,7,8 [--sources edgar,mdna,xbrl,ir]
+    python -m filings.scripts.documents ingest --companies 6,7,8 [--sources edgar,mdna,xbrl,ir,proxy]
     python -m filings.scripts.documents extract --companies 6,7,8 [--force]
 
 ``ingest`` stores each earnings exhibit (``edgar``), each 10-Q and 10-K's MD&A
-section and each 10-K and 20-F's headcount section (``mdna``), each filing's tagged facts outside the statements
-(``xbrl``) and each IR document (``ir``) once: bytes in the blob store, a row
+section and each 10-K and 20-F's headcount and business sections (``mdna``), each filing's tagged facts outside the statements
+(``xbrl``), each IR document (``ir``) and each proxy's compensation discussion
+(``proxy``) once: bytes in the blob store, a row
 in ``source_documents``. A document already stored is
 skipped before anything is downloaded, so re-running is cheap and picks up
 only what is new. ``extract`` parses the tables of every stored HTML or XLSX
 document whose extraction is missing or older than the parser, replacing its
 ``document_cells`` rows, and rebuilds the company's sentences that state a
 stock split (``document_split_mentions``). Then ``make refresh STAGES=kpi``
-maps the cells to KPIs, and ``STAGES=splits`` reads the splits.
+maps the cells to KPIs, and ``STAGES=splits`` reads the splits. The business
+and proxy sections are the entity graph's (``make graph-propose``) and are
+not extracted (:data:`UNEXTRACTED`).
 """
 
 from __future__ import annotations
@@ -42,10 +45,12 @@ from filings.core.releases import (
 )
 from filings.core.schemas import DOCUMENT_CELLS
 from filings.documents import (
+    business,
     edgar,
     employees,
     ir,
     mdna,
+    proxy,
     split_mentions,
     xbrl_facts,
     xbrl_instance,
@@ -63,7 +68,13 @@ logger = logging.getLogger(__name__)
 EARNINGS_WITHIN_DAYS = RELEASE_DAYS
 
 #: Every source a run can ingest.
-SOURCES = ("edgar", "mdna", "xbrl", "ir")
+SOURCES = ("edgar", "mdna", "xbrl", "ir", "proxy")
+
+#: Document types whose tables are not extracted: the entity graph reads
+#: their prose (:mod:`filings.graph`), and no KPI mapping may read a cell
+#: of them, so a company's KPI tables are the same with them stored or not.
+#: ``17`` leaves them out of the documents not extracted.
+UNEXTRACTED = (business.DOCUMENT_TYPE, proxy.DOCUMENT_TYPE)
 
 _INSERT = """
 INSERT INTO docs.source_documents (company_id, source, accession, url, form_type, items,
@@ -198,6 +209,8 @@ _REJECTION_RULES = {
     "6k": lambda: edgar.RESULTS_TEXT_VERSION,
     "mdna": lambda: mdna.SECTION_VERSION,
     "employees": lambda: employees.SECTION_VERSION,
+    "business": lambda: business.SECTION_VERSION,
+    "proxy": lambda: proxy.SECTION_VERSION,
 }
 
 
@@ -209,7 +222,8 @@ def _rejected_path(store: BlobStore, company_id: int, kind: str) -> Path:
 def _rejected(store: BlobStore, company_id: int, kind: str) -> set[str]:
     """Accessions read and rejected by ``kind``'s rule: 6-Ks whose text is no
     results document, filings before XBRL with no MD&A section found, annual
-    reports with no headcount section found."""
+    reports with no headcount or business section found, proxies with no
+    compensation discussion found."""
     path = _rejected_path(store, company_id, kind)
     if not path.exists():
         return set()
@@ -277,7 +291,8 @@ async def ingest_mdna(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
 ) -> dict[str, int]:
     """The MD&A section of each 10-Q, 10-K and 20-F not stored yet, and the
-    headcount section of each 10-K and 20-F (:mod:`filings.documents.employees`),
+    headcount and business sections of each 10-K and 20-F
+    (:mod:`filings.documents.employees`, :mod:`filings.documents.business`),
     from the same download; the count stored of each.
 
     A 10-K whose Item 7 only refers to its Exhibit 13 has the exhibit's MD&A
@@ -301,6 +316,8 @@ async def ingest_mdna(
     skip = (known - set(stubs)) | _rejected(store, company_id, "mdna")
     staffed = await _stored_accessions(conn, company_id, employees.DOCUMENT_TYPE)
     staffed |= _rejected(store, company_id, "employees")
+    described = await _stored_accessions(conn, company_id, business.DOCUMENT_TYPE)
+    described |= _rejected(store, company_id, business.DOCUMENT_TYPE)
     # The whole listing, stored filings included: a 10-Q before XBRL is
     # checked against the next annual report it lists.
     everything = await asyncio.to_thread(lambda: list(mdna.discover(ciks, set())))
@@ -309,7 +326,7 @@ async def ingest_mdna(
         for d in everything
         if d.form.startswith("10-K") and not d.form.endswith("/A") and d.report_date
     )
-    stored = {"mdna": 0, employees.DOCUMENT_TYPE: 0}
+    stored = {"mdna": 0, employees.DOCUMENT_TYPE: 0, business.DOCUMENT_TYPE: 0}
     for doc in everything:
         filing = own.get(doc.accession)
         if filing is not None:
@@ -331,7 +348,12 @@ async def ingest_mdna(
             and doc.accession not in staffed
             and annual_period is not None
         )
-        if not (wants_mdna or wants_staff):
+        wants_business = (
+            doc.form.split("/")[0] in business.FORMS
+            and doc.accession not in described
+            and annual_period is not None
+        )
+        if not (wants_mdna or wants_staff or wants_business):
             continue
         url = doc.url
         try:
@@ -340,8 +362,24 @@ async def ingest_mdna(
             logger.warning("Download of %s failed", url, exc_info=True)
             continue
         if wants_staff:
-            stored[employees.DOCUMENT_TYPE] += await _store_employees(
-                conn, store, company_id, doc, data, cast(tuple[int, int], annual_period)
+            stored[employees.DOCUMENT_TYPE] += await _store_section(
+                conn,
+                store,
+                company_id,
+                doc,
+                data,
+                cast(tuple[int, int], annual_period),
+                employees,
+            )
+        if wants_business:
+            stored[business.DOCUMENT_TYPE] += await _store_section(
+                conn,
+                store,
+                company_id,
+                doc,
+                data,
+                cast(tuple[int, int], annual_period),
+                business,
             )
         if not wants_mdna:
             continue
@@ -407,20 +445,22 @@ async def ingest_mdna(
     return stored
 
 
-async def _store_employees(
+async def _store_section(
     conn: asyncpg.Connection,
     store: BlobStore,
     company_id: int,
     doc: mdna.FilingDocument,
     data: bytes,
     period: tuple[int, int],
+    kind: Any,
 ) -> int:
-    """The headcount section of an annual report, stored under the filing's
-    URL with its own fragment; a report with none is remembered."""
-    section = await asyncio.to_thread(employees.section_html, data, doc.form)
+    """A section of an annual report (``kind``: the headcount section's
+    module or the business section's), stored under the filing's URL with
+    its own fragment; a report with none is remembered."""
+    section = await asyncio.to_thread(kind.section_html, data, doc.form)
     if section is None:
-        logger.info("No headcount section found in %s", doc.url)
-        _remember_rejected(store, company_id, "employees", doc.accession)
+        logger.info("No %s section found in %s", kind.DOCUMENT_TYPE, doc.url)
+        _remember_rejected(store, company_id, kind.DOCUMENT_TYPE, doc.accession)
         return 0
     return int(
         await _insert_document(
@@ -429,17 +469,84 @@ async def _store_employees(
             section,
             company_id=company_id,
             source="edgar",
-            url=f"{doc.url}#{employees.FRAGMENT}",
-            document_type=employees.DOCUMENT_TYPE,
+            url=f"{doc.url}#{kind.FRAGMENT}",
+            document_type=kind.DOCUMENT_TYPE,
             content_type="html",
             published_date=doc.filing_date,
             accession=doc.accession,
             form_type=doc.form,
-            title=employees.TITLE,
+            title=kind.TITLE,
             fiscal_year=period[0],
             fiscal_quarter=period[1],
         )
     )
+
+
+async def ingest_proxies(
+    conn: asyncpg.Connection, company_id: int, store: BlobStore
+) -> int:
+    """The compensation discussion of each proxy statement (DEF 14A) not
+    stored yet (:mod:`filings.documents.proxy`); the count stored.
+
+    A proxy is placed in the fiscal year of the last annual report filed
+    before it, the year whose pay it reports: one filed before the
+    company's first XBRL annual report has no year and is left out. One in
+    which no discussion is found is remembered, and not downloaded again
+    until the rule changes.
+    """
+    annual = sorted(
+        (r["filing_date"], int(r["fiscal_year"]))
+        for r in await conn.fetch(
+            "SELECT filing_date, fiscal_year FROM core.filings "
+            "WHERE company_id = $1 AND registry = 'SEC' AND NOT is_shell "
+            "AND form_type IN ('10-K', '20-F')",
+            company_id,
+        )
+    )
+    known = await _stored_accessions(conn, company_id, proxy.DOCUMENT_TYPE)
+    known |= _rejected(store, company_id, proxy.DOCUMENT_TYPE)
+    stored = 0
+    for cik in await _company_ciks(conn, company_id):
+        try:
+            proxies = await asyncio.to_thread(proxy.list_proxies, cik)
+        except Exception:  # noqa: BLE001 - one CIK failing must not stop the run
+            logger.exception("Listing the proxies of CIK %s failed", cik)
+            continue
+        for doc in sorted(proxies, key=lambda d: d.filing_date):
+            years = [y for filed, y in annual if filed <= doc.filing_date]
+            if doc.accession in known or not years:
+                continue
+            known.add(doc.accession)
+            try:
+                data = await asyncio.to_thread(edgar.download, doc.url)
+            except (
+                Exception
+            ):  # noqa: BLE001 - one document failing must not stop the run
+                logger.warning("Download of %s failed", doc.url, exc_info=True)
+                continue
+            section = await asyncio.to_thread(proxy.section_html, data)
+            if section is None:
+                logger.info("No compensation discussion found in %s", doc.url)
+                _remember_rejected(
+                    store, company_id, proxy.DOCUMENT_TYPE, doc.accession
+                )
+                continue
+            stored += await _insert_document(
+                conn,
+                store,
+                section,
+                company_id=company_id,
+                source="edgar",
+                url=f"{doc.url}#{proxy.FRAGMENT}",
+                document_type=proxy.DOCUMENT_TYPE,
+                content_type="html",
+                published_date=doc.filing_date,
+                accession=doc.accession,
+                form_type=doc.form,
+                title=proxy.TITLE,
+                fiscal_year=years[-1],
+            )
+    return stored
 
 
 def _before_xbrl(
@@ -1014,13 +1121,14 @@ async def extract(
         "FROM docs.source_documents "
         "WHERE company_id = $1 AND (content_type = ANY($4::text[]) "
         "OR (content_type = 'pdf' AND document_type = ANY($5::text[]))) "
-        "AND NOT is_image_only "
+        "AND NOT is_image_only AND document_type <> ALL($6::text[]) "
         "AND ($2 OR extracted_version IS DISTINCT FROM $3) ORDER BY id",
         company_id,
         force,
         PARSER_VERSION,
         list(TABULAR),
         list(TABLE_PDFS),
+        list(UNEXTRACTED),
     )
     written = cells = 0
     for doc in documents:
@@ -1080,6 +1188,8 @@ async def _ingest_company(
         summary["xbrl_instances"] = await ingest_xbrl_instances(conn, company_id, store)
     if fetcher is not None:
         summary["ir"] = await ingest_ir(conn, company_id, store, fetcher, ir_sources)
+    if "proxy" in sources:
+        summary["proxy"] = await ingest_proxies(conn, company_id, store)
     return summary
 
 
@@ -1154,7 +1264,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--sources",
         default=",".join(SOURCES),
         type=_sources,
-        help="Any of edgar (8-K exhibits), mdna, xbrl and ir (default all)",
+        help="Any of edgar (8-K exhibits), mdna, xbrl, ir and proxy (default all)",
     )
     extract_p = sub.add_parser("extract", help="Extract stored documents' tables")
     extract_p.add_argument("--companies", help="Comma-separated company ids")
@@ -1168,7 +1278,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         format="%(levelname)s %(name)s: %(message)s",
     )
     load_dotenv()
-    if args.command == "ingest" and args.sources & {"edgar", "mdna", "xbrl"}:
+    if args.command == "ingest" and args.sources & {"edgar", "mdna", "xbrl", "proxy"}:
         identity = os.getenv("EDGAR_IDENTITY")
         if not identity:
             print("EDGAR_IDENTITY is not set (see AGENTS.md)", file=sys.stderr)

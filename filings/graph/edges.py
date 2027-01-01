@@ -29,24 +29,29 @@ from typing import Callable, Optional
 import polars as pl
 
 from filings.core.ids import positive_hash
-from filings.core.schemas import GRAPH_EDGES
+from filings.core.schemas import GRAPH_EDGE_EVIDENCE, GRAPH_EDGES
 from filings.refresh.published import MEMBER_AXES
 
+from .mentions import BENCHMARKS_AGAINST, COMPETES_WITH, ENGAGED_IN
 from .names import OWN_NAMES
 from .naming import PATH, name_index, resolve, steps, text_key
 from .nodes import (
     COMPANY,
     CUT_KINDS,
     MEMBER_KINDS,
+    MENTIONS,
     METRIC,
     PRODUCT,
     RECONCILING,
     REGION,
     SEGMENT,
     STATEMENTS,
+    activity_node_id,
     company_node_id,
+    entity_node_id,
     member_node_id,
 )
+from .resolve import NONE
 
 HAS_SEGMENT = "has_segment"
 HAS_PRODUCT = "has_product"
@@ -273,12 +278,105 @@ def _measures(company_id: int, metric: dict, index: dict[str, int]) -> dict:
     )
 
 
+#: What each relation a mention states says, for an edge's basis.
+RELATION_BASIS = {
+    COMPETES_WITH: "named as a competitor",
+    BENCHMARKS_AGAINST: "in the compensation peer group",
+    ENGAGED_IN: "described as its business",
+}
+
+
+def _documents(count: int) -> str:
+    return f"{count} document" + ("" if count == 1 else "s")
+
+
+def relations(
+    company_id: int,
+    mentions: pl.DataFrame,
+    nodes: pl.DataFrame,
+    graph_names: pl.DataFrame,
+) -> tuple[list[dict], list[dict]]:
+    """The edges the company's accepted mentions state, and the evidence of
+    each: one edge per subject, predicate and object, in the fiscal years
+    of its documents.
+
+    A mention whose name resolves to no entity, to ``none``, or to the
+    company itself is no edge; nor is one whose subject names no line of
+    the company (a line renamed since it was proposed), which keeps no
+    evidence row, so diagnostic 23 lists it.
+    """
+    if mentions.is_empty():
+        return [], []
+    index = member_names(nodes, graph_names)
+    grouped: dict[tuple[int, str, int], list[dict]] = {}
+    for m in mentions.sort("mention_key").iter_rows(named=True):
+        entity = m["entity"]
+        if not entity or entity == NONE:
+            continue
+        if m["predicate"] == ENGAGED_IN:
+            object_ = activity_node_id(entity)
+        elif m["entity_company_id"] == company_id:
+            continue
+        else:
+            object_ = entity_node_id(entity, m["entity_company_id"])
+        subject = (
+            company_node_id(company_id)
+            if not m["subject"]
+            else resolve(index, m["subject"])
+        )
+        if subject is None:
+            continue
+        grouped.setdefault((subject, m["predicate"], object_), []).append(m)
+    edge_rows, evidence = [], []
+    for (subject, predicate, object_), group in grouped.items():
+        years = [g["fiscal_year"] for g in group if g["fiscal_year"] is not None]
+        first = min(years) if years else None
+        last = max(years) if years else None
+        documents = len({g["source_url"] for g in group})
+        edge = _edge(
+            company_id,
+            subject,
+            predicate,
+            object_,
+            first,
+            last,
+            MENTIONS,
+            f"{RELATION_BASIS[predicate]} in {_documents(documents)}"
+            + _years(first, last),
+        )
+        edge_rows.append(edge)
+        evidence += [
+            {
+                "company_id": company_id,
+                "edge_id": edge["id"],
+                **{c: g[c] for c in GRAPH_EDGE_EVIDENCE.columns if c in g},
+            }
+            for g in group
+        ]
+    return edge_rows, evidence
+
+
+def edge_evidence(
+    company_id: int,
+    mentions: pl.DataFrame,
+    nodes: pl.DataFrame,
+    graph_names: pl.DataFrame,
+) -> pl.DataFrame:
+    """The accepted mentions behind each edge they state."""
+    _, rows = relations(company_id, mentions, nodes, graph_names)
+    if not rows:
+        return GRAPH_EDGE_EVIDENCE.empty()
+    frame = pl.DataFrame(rows, schema=GRAPH_EDGE_EVIDENCE.schema)
+    return GRAPH_EDGE_EVIDENCE.conform(frame).sort("edge_id", "mention_key")
+
+
 def edges(
     company_id: int,
     nodes: pl.DataFrame,
     graph_names: pl.DataFrame,
     segment_members: pl.DataFrame,
     revenue_breakdowns: pl.DataFrame,
+    mentions: Optional[pl.DataFrame] = None,
 ) -> pl.DataFrame:
     """Every edge of the company's graph, in id order."""
     members = [r for r in nodes.iter_rows(named=True) if r["kind"] in OWNS]
@@ -297,6 +395,8 @@ def edges(
             for r in nodes.iter_rows(named=True)
             if r["kind"] == METRIC
         ]
+    if mentions is not None:
+        rows += relations(company_id, mentions, nodes, graph_names)[0]
     if not rows:
         return GRAPH_EDGES.empty()
     frame = pl.DataFrame(rows, schema=GRAPH_EDGES.schema)

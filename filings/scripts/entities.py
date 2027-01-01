@@ -1,10 +1,15 @@
-"""Store each company's registrants' profiles: ``make entities-ingest``.
+"""Store registrants' profiles and entities' identifiers: ``make entities-ingest``.
 
 For every registry number a company files under (``core.filing_entities``:
 Alphabet's two CIKs, Broadcom's three), read EDGAR's submissions file
 through edgartools (:mod:`filings.entities.submissions`) and store the
-profile in ``core.registrants`` and every name it filed under in
-``core.registrant_names``. The refresh's ``graph`` group then rebuilds
+profile in ``core.registrants``, every name it filed under in
+``core.registrant_names``, and its CIK, names, EIN and tickers in
+``core.entity_identifiers``. Then replace the SEC's list of listed issuers
+there (:mod:`filings.entities.listed`, one request), and the names GLEIF
+gives each LEI ``entities.csv`` pins (:mod:`filings.entities.gleif`, as
+reference data only): what a name a document prints is matched against
+(:mod:`filings.graph.resolve`). The refresh's ``graph`` group then rebuilds
 every company the run covers, whether its profile changed or not: a
 rebuild that failed after its profile was stored is tried again, and so
 is one that ``--no-refresh`` or a failed refresh of ``make ingest`` left
@@ -37,7 +42,9 @@ from typing import Callable, Optional, Sequence
 from dotenv import load_dotenv
 
 from filings.db import AsyncFilingsDatabase
-from filings.entities import submissions
+from filings.entities import gleif, identifiers, listed, submissions
+from filings.entities.gleif import LeiRecord
+from filings.entities.listed import Listing
 from filings.entities.submissions import Registrant
 from filings.graph.stages import GRAPH
 from filings.refresh.pipeline import refresh_companies
@@ -72,10 +79,56 @@ async def store_registrants(
             if await database.registrants.store(profile, names, today):
                 changed.add(company_id)
                 logger.info("Stored %s %s: %s", registry, number, found.name)
+            await database.entities.replace(
+                identifiers.REGISTRANT,
+                identifiers.of_registrant(found, company_id, today),
+                entities=[identifiers.cik_entity(number)],
+            )
         except Exception as exc:  # noqa: BLE001 - reported, the run goes on
             logger.exception("Could not store %s %s", registry, number)
             failures.append(f"company {company_id}, {registry} {number}: {exc}")
     return changed, failures
+
+
+async def store_listings(
+    database: AsyncFilingsDatabase,
+    fetch: Callable[[], list[Listing]] = listed.fetch,
+    today: Optional[date] = None,
+) -> int:
+    """Replace the SEC's list of listed issuers; the identifiers written."""
+    today = today or date.today()
+    rows = await asyncio.to_thread(fetch)
+    company_of = await database.entities.companies_by_cik()
+    return await database.entities.replace(
+        identifiers.SEC_TICKERS, identifiers.of_listings(rows, company_of, today)
+    )
+
+
+async def store_leis(
+    database: AsyncFilingsDatabase,
+    fetch: Callable[[str], LeiRecord] = gleif.fetch,
+    today: Optional[date] = None,
+) -> tuple[int, list[str]]:
+    """The names GLEIF gives each pinned LEI; the identifiers written and a
+    message per LEI that failed. Where every one was read, the source is
+    replaced whole, so an LEI no longer pinned loses its rows."""
+    today = today or date.today()
+    rows: list[dict] = []
+    read: list[str] = []
+    failures: list[str] = []
+    for entity, lei in await database.entities.pinned_leis():
+        try:
+            rows += identifiers.of_lei(
+                entity, await asyncio.to_thread(fetch, lei), today
+            )
+            read.append(entity)
+        except Exception as exc:  # noqa: BLE001 - reported, the run goes on
+            logger.exception("Could not read LEI %s of %s", lei, entity)
+            failures.append(f"entity {entity}, LEI {lei}: {exc}")
+    written = await database.entities.replace(
+        identifiers.GLEIF, rows, entities=read if failures else None
+    )
+    return written, failures
 
 
 async def ingest(
@@ -86,6 +139,14 @@ async def ingest(
     try:
         filers = await database.registrants.filers(companies)
         changed, failures = await store_registrants(database, companies)
+        try:
+            print(f"listed issuers: {await store_listings(database)} identifiers")
+        except Exception as exc:  # noqa: BLE001 - reported, the run goes on
+            logger.exception("Could not store the SEC's list of listed issuers")
+            failures.append(f"listed issuers: {exc}")
+        written, lei_failures = await store_leis(database)
+        print(f"pinned LEIs: {written} identifiers")
+        failures += lei_failures
     finally:
         await database.aclose()
     covered = sorted({company_id for company_id, _, _ in filers})

@@ -28,11 +28,13 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "usd_exchange_rates",
         "registrants",
         "registrant_names",
+        "entity_identifiers",
     ),
     "raw": (
         "financial_facts",
         "financial_fact_dimensions",
         "kpi_prose_facts",
+        "relationship_mentions",
         "price_series",
         "price_bars",
         "price_actions",
@@ -55,6 +57,9 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "stock_split_overrides",
         "ratio_input_sources",
         "manual_estimates",
+        "entities",
+        "entity_aliases",
+        "activities",
         "override_loads",
     ),
     "derived": (
@@ -82,11 +87,13 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "ratio_inputs",
         "period_ratios",
         "valuation_bases",
+        "graph_mentions",
         "graph_nodes",
         "graph_names",
         "graph_edges",
+        "graph_edge_evidence",
     ),
-    "review": ("kpi_fact_decisions", "data_issues"),
+    "review": ("kpi_fact_decisions", "data_issues", "relationship_decisions"),
 }
 
 SCHEMA_OF: dict[str, str] = {

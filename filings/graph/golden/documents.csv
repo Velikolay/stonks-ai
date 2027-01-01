@@ -1,0 +1,27 @@
+set,split,company_id,source_url,predicates,note
+peer-groups,dev,1,https://www.sec.gov/Archives/edgar/data/320193/000130817926000008/aapl014016-def14a.htm#compensation,benchmarks_against,2025 primary peer group; the secondary group informs pay practices only
+peer-groups,dev,2,https://www.sec.gov/Archives/edgar/data/1652044/000130817926000342/goog-20260424.htm#compensation,benchmarks_against,2025 peer companies
+peer-groups,dev,3,https://www.sec.gov/Archives/edgar/data/1018724/000110465926041026/tm261382-1_def14a.htm#compensation,benchmarks_against,names no peer group
+peer-groups,dev,4,https://www.sec.gov/Archives/edgar/data/789019/000119312526427849/d61756ddef14a.htm#compensation,benchmarks_against,fiscal year 2026 peer group
+peer-groups,dev,5,https://www.sec.gov/Archives/edgar/data/1318605/000110465926116700/tm267596-1_def14a.htm#compensation,benchmarks_against,names no peer group
+peer-groups,test,6,https://www.sec.gov/Archives/edgar/data/1543151/000130817926000125/uber014597-def14a.htm#compensation,benchmarks_against,names no peer group
+peer-groups,dev,7,https://www.sec.gov/Archives/edgar/data/1065280/000119312526159286/d20613ddef14a.htm#compensation,benchmarks_against,2025 Netflix peer group
+peer-groups,dev,8,https://www.sec.gov/Archives/edgar/data/1045810/000104581026000036/nvda-20260512.htm#compensation,benchmarks_against,fiscal 2026 peer group
+peer-groups,test,9,https://www.sec.gov/Archives/edgar/data/1326801/000162828026025532/meta-20260416.htm#compensation,benchmarks_against,peer group for 2025 and 2026
+peer-groups,test,10,https://www.sec.gov/Archives/edgar/data/2488/000119312526129057/d85856ddef14a.htm#compensation,benchmarks_against,2025 executive compensation peer group
+peer-groups,test,11,https://www.sec.gov/Archives/edgar/data/1403161/000130817926000453/v-20261209.htm#compensation,benchmarks_against,21 peers for 2026; Block was removed
+peer-groups,dev,12,https://www.sec.gov/Archives/edgar/data/1141391/000114139126000021/ma-20260427.htm#compensation,benchmarks_against,peer group for 2025
+peer-groups,test,13,https://www.sec.gov/Archives/edgar/data/64040/000110465926037380/tm261443-1_def14a.htm#compensation,benchmarks_against,2025 and 2026 proxy peer group
+peer-groups,test,14,https://www.sec.gov/Archives/edgar/data/1730168/000119312526085691/d49254ddef14a.htm#compensation,benchmarks_against,fiscal 2025 compensation peer group; Mastercard and Visa were removed
+peer-groups,dev,15,https://www.sec.gov/Archives/edgar/data/104169/000119312526173673/wmt-20260423.htm#compensation,benchmarks_against,24 companies for fiscal 2026
+peer-groups,dev,16,https://www.sec.gov/Archives/edgar/data/1059556/000105955626000019/mco-20260304.htm#compensation,benchmarks_against,peer companies for 2025; the table lists Moody's itself last
+peer-groups,test,17,https://www.sec.gov/Archives/edgar/data/909832/000090983226000176/cost-20261209.htm#compensation,benchmarks_against,"peer companies for fiscal 2026, named in a sentence"
+peer-groups,test,18,https://www.sec.gov/Archives/edgar/data/1321655/000132165526000019/pltr-20260423.htm#compensation,benchmarks_against,18 technology companies for 2025
+peer-groups,test,21,https://www.sec.gov/Archives/edgar/data/1818874/000181887426000032/sofi-20260430.htm#compensation,benchmarks_against,peer group approved July 2024 for 2025 pay
+business-2025,dev,8,https://www.sec.gov/Archives/edgar/data/1045810/000104581026000021/nvda-20260125.htm#business,competes_with;engaged_in,"fiscal 2026 10-K; competitors listed by product, no segment named"
+business-2025,dev,7,https://www.sec.gov/Archives/edgar/data/1065280/000106528026000034/nflx-20251231.htm#business,competes_with;engaged_in,"FY2025 10-K; one segment, names no competitor"
+business-2025,dev,16,https://www.sec.gov/Archives/edgar/data/1059556/000162828026009136/mco-20251231.htm#business,competes_with;engaged_in,FY2025 10-K; names kinds of competitors only
+business-2025,dev,12,https://www.sec.gov/Archives/edgar/data/1141391/000114139126000013/ma-20251231.htm#business,competes_with;engaged_in,FY2025 10-K; the networks it competes with; government systems optional
+business-2025,test,10,https://www.sec.gov/Archives/edgar/data/2488/000000248826000018/amd-20251227.htm#business,competes_with;engaged_in,FY2025 10-K; competitors by segment; Client and Gaming were one segment
+business-2025,test,17,https://www.sec.gov/Archives/edgar/data/909832/000090983226000093/cost-20260830.htm#business,competes_with;engaged_in,"fiscal 2026 10-K; the U.S. competitors, under United States or the company"
+business-2025,test,6,https://www.sec.gov/Archives/edgar/data/1543151/000154315126000015/uber-20251231.htm#business,competes_with;engaged_in,FY2025 10-K; competitors by offering; autonomous vehicle developers under the company

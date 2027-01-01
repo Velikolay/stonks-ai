@@ -217,13 +217,32 @@ def _row_item(el: Any, text: str) -> Optional[tuple[Any, str]]:
     return (row, f"{head} {text}") if _BARE_ITEM.fullmatch(head) else None
 
 
+#: A page number alone on a line: the line before it is a contents' entry.
+_PAGE = re.compile(r"\d{1,3}")
+
+
 def bounds(
-    root: Any, start_re: re.Pattern[str], end_re: re.Pattern[str]
+    root: Any,
+    start_re: re.Pattern[str],
+    end_re: re.Pattern[str],
+    paged_entries: bool = False,
 ) -> Optional[tuple[Any, Any]]:
     """The first and end elements of the section from a line ``start_re``
     matches to the next line ``end_re`` matches, the longest such stretch
-    (the table of contents names the same headings), or None."""
+    (the table of contents names the same headings), or None.
+
+    With ``paged_entries``, a line followed by a page number alone is a
+    contents' entry and neither starts nor ends the section: Visa's proxy
+    opens its compensation discussion on a contents box of its own
+    ("Compensation Committee Report" over "70"), whose entries had ended
+    the discussion before its first page."""
     lines = _headings(root)
+    if paged_entries:
+        lines = [
+            line
+            for k, line in enumerate(lines)
+            if k + 1 >= len(lines) or not _PAGE.fullmatch(lines[k + 1][2])
+        ]
     order: dict[Any, int] = {}
     entries = []
     for k, (i, el, text) in enumerate(lines):

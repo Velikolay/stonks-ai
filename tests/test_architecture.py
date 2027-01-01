@@ -78,6 +78,7 @@ LAYERS: dict[str, str] = {
     "filings.splits.stages": SPLITS,
     "filings.ratios": RATIOS,
     "filings.graph": GRAPH,
+    "filings.graph.mentions_store": STORAGE,
     # Composition, each module or package named: a new module elsewhere in
     # filings/ or filings/refresh/ has no layer until it is given one.
     "filings": COMPOSITION,
