@@ -779,8 +779,13 @@ other pipeline's snapshot stays equal.
    (phase 8 backfills the rest); the review page waits for phase 7's UI;
    the SIC codes of counterparties wait for phase 3, where the comp score
    reads them.
-3. **Comp sets (the first slice).** `entity_profiles`, `make
-   comps-build`, `comp_scores`, `comp_sets` and `comp-overrides.csv` (pin
+3. **Comp sets (the first slice).** First the entity linker (section
+   11, Entity linking): deterministic matches on filed data, then the
+   model choosing among the index's candidates for the names still
+   unmatched, each link accepted by a rule or a reader and exported to
+   `entity-aliases.csv` or `entities.csv`, measured on a golden set of
+   links before the comp score reads the edges it adds. Then
+   `entity_profiles`, `make comps-build`, `comp_scores`, `comp_sets` and `comp-overrides.csv` (pin
    or veto a pair, with a reason). `GET /comps?ticker=&level=&as_of=`
    returns each pair with the signals behind it, and `24_comps.sql`
    lists a company with no comp, a one-sided pair, a segment with no
@@ -878,10 +883,85 @@ identifier keeps where it came from and the day it was read. `config.entity_alia
 name as printed with its entity, optionally scoped to a company and to
 years. A mention whose counterparty resolves to no entity is listed by
 the diagnostic, and is no edge until an alias or an entity row exists.
-The model may propose an alias, and a person accepts it into the CSV.
+Those rows are written by the linker below, not by hand.
 Phase 1's `graph_names` and the rules of
 [naming.py](../filings/graph/naming.py) resolve names within one
 company; aliases resolve them across companies.
+
+### Entity linking
+
+Phase 3's first step. Detecting a counterparty's name is done: the peer
+group rule reads it from the proxy's list and the model from the
+sentence. What fails is linking it to one entity. Of the 71 competitor
+names accepted and unmatched after the review of 2027-01-01 (section 9),
+by a reading of the list: about half have no SEC number (OpenAI,
+Anthropic, Bolt, JCB, UnionPay, Huawei, Murata); about a fifth filed
+with the SEC and were since bought, delisted or renamed (Splunk, New
+Relic, Microsemi, Discover, II-VI, XPO Logistics); the rest are a short,
+spaced or brand form of a listed issuer ("Costco", "C.H. Robinson",
+"Service Now", "UI Path", OpenText, Instacart for Maplebear), a parent
+with its subsidiary in parentheses ("Alphabet (Waymo)"), another
+onboarded company's segment (Costco's "Sam's Club"), or a name several
+issuers share ("Target", "Hewlett-Packard"). The proxies' peer lists
+leave 198 more names unmatched, of the same kinds.
+
+A general recognizer does not close that: an entity linker links to
+Wikipedia or Wikidata, which the sources rule out (section 2), knows no
+CIK, cannot make an entity for a company with none, and gives no result
+a refresh can reproduce. So the linker proposes, a rule or a reader
+decides, and the resolver reads only what was decided, as the readers
+of section 9 do:
+
+1. **Deterministic, in the resolver** ([resolve.py](../filings/graph/resolve.py)),
+   on filed data alone, after the rules of section 9:
+   - keys compared with their spaces left out ("Service Now" is
+     ServiceNow, "Open Text" OpenText);
+   - a name that opens exactly one entity's key, a word boundary after
+     it, is that entity ("Costco" is COSTCO WHOLESALE CORP); two entities
+     or more, and it is none ("Target");
+   - a name followed by another in parentheses is the outer name
+     ("Alphabet (Waymo)" is Alphabet), and the inner one is kept as the
+     mention's detail;
+   - an onboarded company's line names (`graph_names`) resolve to that
+     company's node, so Costco's "Sam's Club" is Walmart's segment and a
+     segment comp has an edge to read;
+   - EDGAR's full list of filer names by CIK joins the index
+     (`sec_names`, every name each CIK filed under), so a filer since
+     bought or delisted is matched; a candidate's dated names come from
+     its submissions file, read for the candidates the list matches
+     alone, so a former name still holds only in its own years.
+2. **The model, for the names still unmatched.** For each, the index
+   gives its candidates (the entities whose keys share the name's first
+   word, with each one's name, SIC code, state and years), GLEIF's search
+   adds its own for a name no SEC number may carry, and the model is
+   shown the mention's sentence, the mentioning company and the
+   candidates, and answers one of them or none. It never names an
+   entity the candidates do not hold. Each answer is a link proposal
+   (`raw.entity_link_proposals`, append-only, keyed by the name, the
+   mentioning company and the candidate), with the sentence it was read
+   from.
+3. **The decision.** `review.entity_link_decisions` holds each
+   proposal's accept or reject, by a rule or a reader, through the
+   review API. A rule accepts only where the index's single candidate
+   and the model agree; an ambiguous name waits for a reader. An
+   accepted link is exported by `make graph-links-export` as a row of
+   `entity-aliases.csv`, scoped to the mentioning company where the
+   name is ambiguous across the index and global where it is not, or as
+   an `entities.csv` row with its LEI for an entity with no SEC number,
+   its `note` naming the sentence and the decision. The CSVs stay the
+   record the resolver reads, reviewed in git, so a refresh never reads
+   the model.
+
+`make graph-link COMPANY_IDS=<ids>` runs steps 1 and 2 with
+`DRY_RUN=1` first for its estimate (about one request a name: a few
+cents for the 269 names unmatched today). A golden set of links
+(`golden/links.csv`: the name, the mentioning company and the entity it
+is, or `none`) measures both steps, `make graph-eval LINKS=1`, before
+the comp score reads the edges they add. `23` lists each unmatched name
+with its proposal, if any, and a proposal awaiting review. The sources
+whose names are filers' numbers (13F, Forms 3/4/5, 13D/G) need no
+linking; the names read from prose (competitors here, customers and
+suppliers in phase 5) do.
 
 ### Edges
 
@@ -915,11 +995,11 @@ domains do.
 
 | Schema | Tables |
 | --- | --- |
-| `core` | `registrants`, `registrant_names` (phase 1); `entity_identifiers` (phase 2) |
-| `raw` | `relationship_mentions` (phase 2; append-only, keyed by a `mention_key` built as `fact_key` is), `holdings` (13F rows of tracked issuers), `ownership_reports` (13D/G, Forms 3/4/5 and the proxy table's rows) |
+| `core` | `registrants`, `registrant_names` (phase 1); `entity_identifiers` (phase 2; phase 3 adds the source `sec_names`) |
+| `raw` | `relationship_mentions` (phase 2; append-only, keyed by a `mention_key` built as `fact_key` is), `entity_link_proposals` (phase 3; append-only), `holdings` (13F rows of tracked issuers), `ownership_reports` (13D/G, Forms 3/4/5 and the proxy table's rows) |
 | `docs` | new `source_documents` types: `business` and `proxy` (phase 2), `risk_factors`, `agreement`, `subsidiaries` |
 | `config` | `entities`, `entity_aliases`, `activities` (phase 2), `activity_tags`, `metric_concepts`, `metric_concept_links`, `comp_overrides` (pin or veto a pair, with a reason), `graph_manual_edges` (URL and quote required) |
-| `review` | `relationship_decisions` (phase 2; accept or reject by `mention_key`, with a reason and `decided_by`), dumped by `make review-backup` |
+| `review` | `relationship_decisions` (phase 2; accept or reject by `mention_key`, with a reason and `decided_by`), `entity_link_decisions` (phase 3), both dumped by `make review-backup` |
 | `derived` | `graph_nodes`, `graph_names`, `graph_edges` (phase 1); `graph_mentions`, `graph_edge_evidence` (phase 2); `graph_edge_amounts`, `entity_profiles`, `comp_scores`, `comp_sets`, `metric_matches` |
 
 Every table is registered in [pg_schemas.py](../filings/pg_schemas.py)
@@ -934,16 +1014,17 @@ id-block and per-company-folder rules of the other files.
 filings/graph/                 pipeline layer `graph`
   stages.py                    GRAPH: nodes, names, edges (phase 1); amounts, entity_profiles
   naming.py nodes.py names.py edges.py   built in phase 1
-  resolve.py                   a name to an entity (identifiers, aliases)
+  resolve.py                   a name to an entity (identifiers, aliases; phase 3's deterministic matches)
+  link.py                      phase 3: the candidates for an unmatched name, the model's question, the rule that accepts
   mentions.py checks.py        candidate sentences and the deterministic checks, as kpis/llm.py and proposals.py
   comps.py                     the signals and the score
   metrics.py                   concept links to metric_matches
   mentions_store.py            storage layer, as kpis/facts_store.py
-filings/entities/              sources layer: submissions.py (phase 1)
+filings/entities/              sources layer: submissions.py (phase 1); sec_names.py (phase 3: EDGAR's filer names by CIK)
 filings/documents/             sources layer
   business.py                  Item 1 and 20-F Item 4 (mdna.bounds, the headcount section's heading rule)
   agreements.py proxy.py ownership.py holdings.py subsidiaries.py
-filings/scripts/               entities.py (phase 1); graph_propose.py graph_accept.py graph_eval.py comps_build.py holdings.py
+filings/scripts/               entities.py (phase 1); graph_propose.py graph_eval.py (phase 2); graph_link.py (phase 3, with graph-links-export) graph_accept.py comps_build.py holdings.py
 api/                           graph.py (phase 1); comps.py graph_review.py
 sql/diagnostics/               23_graph.sql (phase 1); 24_comps.sql
 ```
@@ -989,7 +1070,13 @@ company.
   CSV, and `make diagnose FILES=23,24` is clean or explained for all 21.
 - Known answers, as tests on the derived tables:
   - Visa and Mastercard, Moody's and S&P Global, and Walmart and Costco
-    are mutual comps.
+    are mutual comps. Walmart and Costco need the linker: Walmart's 10-K
+    names "Costco" and Costco's names "Sam's Club", neither matched
+    today.
+  - The linker's golden links: every link right, and on the names
+    unmatched today at least the short forms, the parent names and the
+    onboarded segments matched, the shared names ("Target") left to a
+    reader.
   - AWS, Intelligent Cloud (Azure) and Google Cloud are segment comps.
   - Netflix's paid memberships link to the subscribers concept.
   - Amazon's RPO shows a `customer_of` edge from OpenAI with its tagged
