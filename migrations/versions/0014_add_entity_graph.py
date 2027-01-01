@@ -13,11 +13,14 @@ document is matched against.
 Raw, written once by ``make graph-propose`` and never edited:
 ``relationship_mentions``, a relation a document states (a competitor it
 names, a company of its peer group, an activity of a segment), with its
-quote. Review: ``relationship_decisions``, the accept or reject of each,
-by a reader or a rule. Config, from the CSVs: ``entities`` (counterparties
-no SEC filing number names), ``entity_aliases`` (a name as printed and its
-entity) and ``activities`` (the taxonomy a segment's business is tagged
-with).
+quote; and, written once by ``make graph-link``, ``entity_link_proposals``,
+the entity the model chose for a name no rule resolves, among the
+candidates it was shown. Review: ``relationship_decisions`` and
+``entity_link_decisions``, the accept or reject of each, by a reader or a
+rule. Config, from the CSVs: ``entities`` (counterparties no SEC filing
+number names), ``entity_aliases`` (a name as printed and its entity, or
+the line of an onboarded company it is) and ``activities`` (the taxonomy
+a segment's business is tagged with).
 
 Derived, rebuilt by the refresh's ``graph`` group (filings/graph/):
 ``graph_mentions``, each accepted mention with the entity its name
@@ -213,6 +216,73 @@ def upgrade() -> None:
         schema="review",
     )
 
+    # The entity linker's proposals (phase 3): for a name no rule resolves,
+    # the entity the model chose among the candidates shown, or none.
+    # Written once by ``make graph-link``, never edited; keyed by the
+    # mentioning company, the name and the entity chosen with its line.
+    op.create_table(
+        "entity_link_proposals",
+        sa.Column("id", sa.Integer(), sa.Identity(), nullable=False),
+        sa.Column("proposal_key", sa.String(), nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        # The name as printed, and the mention it was asked of.
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("predicate", sa.String(), nullable=False),
+        sa.Column("fiscal_year", sa.Integer(), nullable=True),
+        sa.Column("source_url", sa.String(), nullable=False),
+        sa.Column("quote", sa.Text(), nullable=False),
+        # cik:<number>, lei:<LEI>, an entities.csv key, or none; the line of
+        # an onboarded company it is, if one.
+        sa.Column("entity", sa.String(), nullable=False),
+        sa.Column("entity_name", sa.String(), nullable=False, server_default=""),
+        sa.Column("member", sa.String(), nullable=False, server_default=""),
+        # False where the model read the name as no company at all.
+        sa.Column("is_company", sa.Boolean(), nullable=False),
+        # The candidates shown, in order, as a JSON list: entity, member,
+        # name, source, detail and how each was found.
+        sa.Column("candidates", sa.Text(), nullable=False),
+        # llm:<model>:<prompt version>.
+        sa.Column("method", sa.String(), nullable=False),
+        sa.Column(
+            "created_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.PrimaryKeyConstraint("id"),
+        sa.UniqueConstraint("proposal_key", name="uq_entity_link_proposals_key"),
+        schema="raw",
+    )
+    op.create_index(
+        "ix_entity_link_proposals_company",
+        "entity_link_proposals",
+        ["company_id"],
+        schema="raw",
+    )
+    op.create_table(
+        "entity_link_decisions",
+        sa.Column("proposal_key", sa.String(), nullable=False),
+        sa.Column("company_id", sa.Integer(), nullable=False),
+        sa.Column("name", sa.String(), nullable=False),
+        sa.Column("entity", sa.String(), nullable=False),
+        sa.Column("member", sa.String(), nullable=False, server_default=""),
+        sa.Column("status", sa.String(), nullable=False),
+        sa.Column("decided_by", sa.String(), nullable=False),
+        sa.Column("reason", sa.String(), nullable=False, server_default=""),
+        sa.Column(
+            "decided_at",
+            sa.DateTime(timezone=True),
+            nullable=False,
+            server_default=sa.text("now()"),
+        ),
+        sa.PrimaryKeyConstraint("proposal_key"),
+        sa.CheckConstraint(
+            "status IN ('accepted', 'rejected')",
+            name="ck_entity_link_decisions_status",
+        ),
+        schema="review",
+    )
+
     # Counterparties no SEC filing number names (``entities.csv``, global).
     op.create_table(
         "entities",
@@ -229,13 +299,15 @@ def upgrade() -> None:
     )
     # A name as printed and its entity (``entity-aliases.csv``): a key of
     # ``entities.csv``, ``cik:<number>``, or ``none`` for a name that is no
-    # entity. Company 0's rows hold for every document; a company's for its
+    # entity, and the line of an onboarded company it is, if one ("Sam's
+    # Club"). Company 0's rows hold for every document; a company's for its
     # own, optionally for some fiscal years.
     op.create_table(
         "entity_aliases",
         sa.Column("company_id", sa.Integer(), nullable=False),
         sa.Column("name", sa.String(), nullable=False),
         sa.Column("entity", sa.String(), nullable=False),
+        sa.Column("member", sa.String(), nullable=False, server_default=""),
         sa.Column("from_year", sa.Integer(), nullable=False, server_default="0"),
         sa.Column("to_year", sa.Integer(), nullable=True),
         sa.Column("note", sa.String(), nullable=True),
@@ -276,6 +348,8 @@ def upgrade() -> None:
         # The name its node shows, and the onboarded company it is, if any.
         sa.Column("entity_name", sa.String(), nullable=False),
         sa.Column("entity_company_id", sa.Integer(), nullable=True),
+        # The line of that company it names ("Sam's Club"), or ''.
+        sa.Column("entity_member", sa.String(), nullable=False, server_default=""),
         sa.Column("source_url", sa.String(), nullable=False),
         sa.Column("document_type", sa.String(), nullable=False),
         sa.Column("published_date", sa.Date(), nullable=False),
@@ -391,6 +465,13 @@ def downgrade() -> None:
     op.drop_table("activities", schema="config")
     op.drop_table("entity_aliases", schema="config")
     op.drop_table("entities", schema="config")
+    op.drop_table("entity_link_decisions", schema="review")
+    op.drop_index(
+        "ix_entity_link_proposals_company",
+        table_name="entity_link_proposals",
+        schema="raw",
+    )
+    op.drop_table("entity_link_proposals", schema="raw")
     op.drop_table("relationship_decisions", schema="review")
     op.drop_index(
         "ix_relationship_mentions_company",

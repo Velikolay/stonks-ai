@@ -1,0 +1,5 @@
+company_id,name,entity,member,from_year,to_year,note
+8,Broadcom Corporation,cik:1054374,,,,"linker: BROADCOM CORP (CIK 1054374; SIC 3674 Semiconductors & Related Devices; CA); as printed in company 8's 2015 document, reader"
+8,LSI,cik:703360,,,,"linker: LSI CORP (CIK 703360; SIC 3674 Semiconductors & Related Devices; DE; formerly LSI LOGIC CORP (1994-2007)); as printed in company 8's 2015 document, reader"
+8,Samsung,cik:879316,,,,"linker: SAMSUNG ELECTRONICS CO LTD; as printed in company 8's 2026 document, reader"
+8,Xilinx,cik:743988,,,,"linker: XILINX INC (CIK 743988; SIC 3674 Semiconductors & Related Devices; DE; formerly XILINX, INCORPORATED (1994-1994)); as printed in company 8's 2018 document, reader"

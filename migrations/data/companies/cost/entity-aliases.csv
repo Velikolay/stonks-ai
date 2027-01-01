@@ -1,0 +1,5 @@
+company_id,name,entity,member,from_year,to_year,note
+17,Sam’s Club,cik:104169,Sam's Club,,,"linker: Sam's Club (Walmart Inc.) (a segment of Walmart Inc.); as printed in company 17's 2026 document, reader"
+17,Target,cik:27419,,,,"linker: TARGET CORP (CIK 27419; SIC 5331 Retail-Variety Stores; MN; formerly DAYTON HUDSON CORP (1994-1999)); as printed in company 17's 2026 document, reader"
+17,Wesfarmers Ltd,wesfarmers,,,,"linker: WESFARMERS LIMITED (LEI 5493003L32ZX9557ST85; AU; ACTIVE); as printed in company 17's 2025 document, reader"
+17,Wesfarmers Ltd.,wesfarmers,,,,"linker: WESFARMERS LIMITED (LEI 5493003L32ZX9557ST85; AU; ACTIVE); as printed in company 17's 2023 document, reader"

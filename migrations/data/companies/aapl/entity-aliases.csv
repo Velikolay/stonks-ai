@@ -1,0 +1,12 @@
+company_id,name,entity,member,from_year,to_year,note
+1,CBS,cik:813828,,,,"linker: Paramount Global (CIK 813828; SIC 4833 Television Broadcasting Stations; DE; formerly ViacomCBS Inc. (2019-2022), CBS CORP (2006-2019), VIACOM INC (1994-2006)); as printed in company 1's 2016 document, reader"
+1,CBS Corporation,cik:813828,,,,"linker: Paramount Global (CIK 813828; SIC 4833 Television Broadcasting Stations; DE; formerly ViacomCBS Inc. (2019-2022), CBS CORP (2006-2019), VIACOM INC (1994-2006)); as printed in company 1's 2013 document, reader"
+1,DIRECTV,cik:1465112,,,,"linker: DIRECTV (CIK 1465112; SIC 4899 Communications Services, NEC; DE); as printed in company 1's 2016 document, reader"
+1,Disney,cik:1744489,,,,"linker: Walt Disney Co (CIK 1744489; SIC 7990 Services-Miscellaneous Amusement & Recreation; DE; formerly TWDC Holdco 613 Corp (2018-2018), TWDC Holdco 613 Corp. (2018-2018)); as printed in company 1's 2025 document, reader"
+1,Time Warner,cik:1105705,,,,"linker: WARNER MEDIA, LLC (CIK 1105705; SIC 4841 Cable & Other Pay Television Services; formerly TIME WARNER LLC (2018-2018), TIME WARNER INC. (2007-2018), TIME WARNER INC (2003-2007), AOL TIME WARNER INC (2000-2003)); as printed in company 1's 2019 document, reader"
+1,Time Warner Cable,cik:1377013,,,,"linker: SPECTRUM MANAGEMENT HOLDING COMPANY, LLC (CIK 1377013; SIC 4841 Cable & Other Pay Television Services; DE; formerly TIME WARNER CABLE INC. (2006-2016)); as printed in company 1's 2017 document, reader"
+1,Time Warner Cable Inc.,cik:1377013,,,,"linker: SPECTRUM MANAGEMENT HOLDING COMPANY, LLC (CIK 1377013; SIC 4841 Cable & Other Pay Television Services; DE; formerly TIME WARNER CABLE INC. (2006-2016)); as printed in company 1's 2013 document, reader"
+1,Time Warner Inc.,cik:1105705,,,,"linker: WARNER MEDIA, LLC (CIK 1105705; SIC 4841 Cable & Other Pay Television Services; formerly TIME WARNER LLC (2018-2018), TIME WARNER INC. (2007-2018), TIME WARNER INC (2003-2007), AOL TIME WARNER INC (2000-2003)); as printed in company 1's 2013 document, reader"
+1,Viacom,cik:1339947,,,,"linker: Viacom Inc. (CIK 1339947; SIC 4841 Cable & Other Pay Television Services; DE; formerly New Viacom Corp. (2005-2006)); as printed in company 1's 2016 document, reader"
+1,Viacom Inc.,cik:1339947,,,,"linker: Viacom Inc. (CIK 1339947; SIC 4841 Cable & Other Pay Television Services; DE; formerly New Viacom Corp. (2005-2006)); as printed in company 1's 2013 document, reader"
+1,Warner,none,,,,"linker: no entity; as printed in company 1's 2024 document, reader"

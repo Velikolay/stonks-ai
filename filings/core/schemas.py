@@ -1263,6 +1263,8 @@ ENTITY_ALIASES = _table(
     company_id=INT,
     name=STR,
     entity=STR,
+    # The onboarded company's line the name is ("Sam's Club"), or ''.
+    member=STR,
     from_year=INT,
     to_year=INT,
     note=STR,
@@ -1298,6 +1300,8 @@ GRAPH_MENTIONS = _table(
     # The name its node shows, and the onboarded company it is, if any.
     entity_name=STR,
     entity_company_id=INT,
+    # The line of that company it names, as its graph's node does, or ''.
+    entity_member=STR,
     source_url=STR,
     document_type=STR,
     published_date=DATE,

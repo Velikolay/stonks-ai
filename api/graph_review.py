@@ -1,6 +1,7 @@
-"""Review of the relationship mentions the entity graph's readers proposed:
-list them, accept, reject or reopen them, and rebuild the company's graph
-from its decisions.
+"""Review of what the entity graph's readers proposed: the relationship
+mentions, and the entity linker's links for the names no rule resolves.
+List them, accept, reject or reopen them, and rebuild the company's graph
+from the mentions decided.
 
 The mentions are ``raw.relationship_mentions``, never edited; a decision is
 a row of ``review.relationship_decisions`` marked ``reader``, with the
@@ -8,11 +9,18 @@ reason for a rejection (:mod:`filings.graph.mentions_store`). A peer group
 the rule read is accepted by the rule, and a reader's decision replaces
 it. Applying refreshes the company's graph, so the edges follow the
 decisions.
+
+The links are ``raw.entity_link_proposals``, decided in
+``review.entity_link_decisions`` (:mod:`filings.graph.links_store`). A
+decided link changes no edge by itself: ``make graph-links-export`` writes
+the accepted ones to ``entity-aliases.csv`` and ``entities.csv``, which
+``make overrides-load`` loads and the refresh reads.
 """
 
 from __future__ import annotations
 
 import logging
+import re
 from typing import List, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Query
@@ -20,6 +28,7 @@ from pydantic import BaseModel
 
 from api.sources import source_link
 from filings.db import AsyncFilingsDatabase
+from filings.graph import link, links_store
 from filings.graph.mentions import PREDICATES
 from filings.graph.mentions_store import REASONS
 from filings.refresh import refresh_companies
@@ -153,3 +162,145 @@ async def apply(
             detail="; ".join(str(failure) for failure in report.failures),
         )
     return ApplyResult(rows={r.stage: r.rows for r in report.results})
+
+
+class LinkCandidate(BaseModel):
+    #: cik:<number>, lei:<LEI> or an entities.csv key.
+    entity: str
+    #: The onboarded company's line it is, if one.
+    member: str = ""
+    name: str
+    #: sec, index, gleif or line.
+    source: str
+    #: SIC code, state and former names; country for GLEIF; the company for
+    #: a line.
+    detail: str = ""
+    #: key, legal key, compact key, prefix, line or gleif.
+    how: str = ""
+
+
+class ReviewLink(BaseModel):
+    id: int
+    proposal_key: str
+    #: The name as printed, and the relation it was named in.
+    name: str
+    predicate: str
+    fiscal_year: Optional[int]
+    source_url: str
+    source_link: str
+    quote: str
+    #: The candidate the model chose, or "none".
+    entity: str
+    entity_name: str
+    member: str
+    #: False where the model read the name as no company at all.
+    is_company: bool
+    candidates: List[LinkCandidate]
+    method: str
+    status: str
+    decided_by: Optional[str] = None
+    reason: str = ""
+
+
+@router.get("/links", response_model=List[ReviewLink])
+async def list_links(
+    ticker: str = Query(..., description="Company ticker symbol"),
+    status: Literal["proposed", "accepted", "rejected", "all"] = Query(
+        "proposed", description="A decision status, or all of them"
+    ),
+) -> List[ReviewLink]:
+    """The entity linker's proposals for the company's unresolved names."""
+    company_id = await _company_id(ticker)
+    assert filings_db is not None
+    rows = await filings_db.entity_link_review.proposals(
+        company_id, None if status == "all" else status
+    )
+    return [
+        ReviewLink(
+            **{
+                **{k: v for k, v in r.items() if k in ReviewLink.model_fields},
+                "candidates": [LinkCandidate(**c) for c in r["candidates"]],
+                "source_link": source_link(r["source_url"], r["quote"]),
+            }
+        )
+        for r in rows
+    ]
+
+
+@router.post("/links/decide", response_model=DecisionResult)
+async def decide_links(
+    decision: Decision, ticker: str = Query(..., description="Company ticker symbol")
+) -> DecisionResult:
+    """Accept, reject or reopen link proposals. An accepted link reaches the
+    graph once ``make graph-links-export`` has written it to the CSVs and
+    they are loaded."""
+    company_id = await _company_id(ticker)
+    assert filings_db is not None
+    if decision.reason and decision.reason not in links_store.REASONS:
+        raise HTTPException(
+            status_code=422,
+            detail=f"reason must be one of {', '.join(links_store.REASONS)}",
+        )
+    updated = await filings_db.entity_link_review.decide(
+        company_id,
+        decision.ids,
+        decision.status,
+        decided_by="reader",
+        reason=decision.reason if decision.status == "rejected" else "",
+    )
+    return DecisionResult(updated=updated)
+
+
+class Choice(BaseModel):
+    #: The proposal whose name the reader links.
+    id: int
+    #: One of its candidates, or ``cik:<number>``, ``lei:<LEI>`` or ``none``.
+    entity: str
+    #: The entity's name, where it is none of the candidates.
+    entity_name: str = ""
+    #: A line of an onboarded company, only as one of the candidates.
+    member: str = ""
+
+
+class ChoiceResult(BaseModel):
+    id: int
+
+
+_ENTITY = re.compile(r"cik:[1-9][0-9]*|lei:[0-9A-Z]{20}|none")
+
+
+@router.post("/links/choose", response_model=ChoiceResult)
+async def choose_link(
+    choice: Choice, ticker: str = Query(..., description="Company ticker symbol")
+) -> ChoiceResult:
+    """Link a proposal's name to another entity than the model chose: one of
+    its candidates, or a filer's number or an LEI the candidates lack. The
+    choice is stored as the reader's own proposal and accepted, and the
+    model's is rejected."""
+    company_id = await _company_id(ticker)
+    assert filings_db is not None
+    rows = await filings_db.entity_link_review.proposals(company_id, None)
+    row = next((r for r in rows if r["id"] == choice.id), None)
+    if row is None:
+        raise HTTPException(
+            status_code=404, detail=f"no proposal {choice.id} for {ticker}"
+        )
+    shown = {(c["entity"], c.get("member", "")): c for c in row["candidates"]}
+    candidate = shown.get((choice.entity, choice.member))
+    if candidate is None and (choice.member or not _ENTITY.fullmatch(choice.entity)):
+        raise HTTPException(
+            status_code=422,
+            detail="entity must be a candidate, cik:<number>, lei:<LEI> or none; "
+            "a line only as a candidate",
+        )
+    name = candidate["name"] if candidate else choice.entity_name
+    if candidate is None and choice.entity != "none" and not name:
+        raise HTTPException(
+            status_code=422,
+            detail="entity_name is required for an entity no candidate is",
+        )
+    new_id = await filings_db.entity_link_review.choose(
+        company_id, choice.id, link.proposal_key, choice.entity, name, choice.member
+    )
+    assert new_id is not None
+    return ChoiceResult(id=new_id)

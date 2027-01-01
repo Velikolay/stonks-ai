@@ -48,6 +48,7 @@ from filings.core import db
 from filings.documents.peer_groups import peer_lists
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
+from filings.entities import identifiers as identifiers_module
 from filings.graph import mentions_store, peers, propose
 from filings.graph.mentions import BENCHMARKS_AGAINST, COMPETES_WITH, ENGAGED_IN
 from filings.graph.resolve import Index, index
@@ -76,8 +77,14 @@ class Estimate:
         self.prompt_chars += n
 
 
-async def name_index(conn: asyncpg.Connection, company_id: int) -> Index:
-    """The name index the graph refresh builds for the company."""
+async def name_index(
+    conn: asyncpg.Connection, company_id: int, curated: bool = True
+) -> Index:
+    """The name index the graph refresh builds for the company. With
+    ``curated`` false, the index of filed data alone: no ``entities.csv``
+    or ``entity-aliases.csv`` row and no name GLEIF gives a pinned entity,
+    so the links eval asks about its golden names as the linker first did,
+    and not with the answers its accepted links exported."""
 
     async def frame(sql: str, *args: Any) -> pl.DataFrame:
         rows = [dict(r) for r in await conn.fetch(sql, *args)]
@@ -85,14 +92,19 @@ async def name_index(conn: asyncpg.Connection, company_id: int) -> Index:
 
     identifiers = await frame(
         "SELECT entity, scheme, value, company_id, source, valid_from, valid_to "
-        "FROM core.entity_identifiers"
+        "FROM core.entity_identifiers WHERE $1 OR source <> $2",
+        curated,
+        identifiers_module.GLEIF,
     )
-    entities = await frame("SELECT key, name, kind FROM config.entities")
-    aliases = await frame(
-        "SELECT company_id, name, entity, from_year, to_year FROM config.entity_aliases "
-        "WHERE company_id IN (0, $1)",
-        company_id,
-    )
+    entities, aliases = pl.DataFrame(), pl.DataFrame()
+    if curated:
+        entities = await frame("SELECT key, name, kind FROM config.entities")
+        aliases = await frame(
+            "SELECT company_id, name, entity, member, from_year, to_year "
+            "FROM config.entity_aliases "
+            "WHERE company_id IN (0, $1)",
+            company_id,
+        )
     if identifiers.is_empty():
         identifiers = pl.DataFrame(
             schema={
@@ -115,6 +127,7 @@ async def name_index(conn: asyncpg.Connection, company_id: int) -> Index:
                 "company_id": pl.Int64,
                 "name": pl.String,
                 "entity": pl.String,
+                "member": pl.String,
                 "from_year": pl.Int64,
                 "to_year": pl.Int64,
             }

@@ -1,0 +1,4 @@
+company_id,name,entity,member,from_year,to_year,note
+7,"Discovery, Inc.",cik:1437107,,,,"linker: Warner Bros. Discovery, Inc. (CIK 1437107; SIC 4841 Cable & Other Pay Television Services; DE; formerly Discovery, Inc. (2018-2022), Discovery Communications, Inc. (2008-2018)); as printed in company 7's 2021 document, reader"
+7,DISH Network Corporation,cik:1001082,,,,"linker: DISH Network CORP (CIK 1001082; SIC 4841 Cable & Other Pay Television Services; NV; formerly ECHOSTAR COMMUNICATIONS CORP (1996-2008)); as printed in company 7's 2023 document, reader"
+7,Paramount Global,cik:813828,,,,"linker: Paramount Global (CIK 813828; SIC 4833 Television Broadcasting Stations; DE; formerly ViacomCBS Inc. (2019-2022), CBS CORP (2006-2019), VIACOM INC (1994-2006)); as printed in company 7's 2025 document, reader"

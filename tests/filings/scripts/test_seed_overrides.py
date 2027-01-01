@@ -902,6 +902,31 @@ def test_the_graph_s_entities_aliases_and_activities_are_checked(tmp_path):
     assert len(errors) == 2
 
 
+def test_a_company_s_aliases_are_checked_against_the_global_entities(data_dir):
+    """entities.csv holds global rows only, so a load of some companies
+    reads it as lookup data for their aliases' entities."""
+    (data_dir / "global" / "entities.csv").write_text(
+        "company_id,key,name,kind,country,lei,note\n"
+        "0,huawei,Huawei Technologies Co. Ltd.,company,CN,,private\n"
+    )
+    header = "company_id,name,entity,member,from_year,to_year,note\n"
+    (data_dir / "global" / "entity-aliases.csv").write_text(header)
+    aliases = data_dir / "companies" / "aaa" / "entity-aliases.csv"
+    aliases.write_text(header + "1,Huawei,huawei,,,,\n")
+    tables = ["entities", "entity_aliases"]
+    rows = seed_overrides.check(tables, companies=[1])["entity_aliases"]
+    assert [r["entity"] for r in rows] == ["huawei"]
+    assert seed_overrides.check(["entity_aliases"])["entity_aliases"][0]["entity"] == (
+        "huawei"
+    )
+    aliases.write_text(header + "1,Foxconn,foxconn,,,,\n")
+    for scope in ([1], None):
+        with pytest.raises(SeedError, match="'foxconn' is not a key of entities.csv"):
+            seed_overrides.check(tables, companies=scope)
+        with pytest.raises(SeedError, match="'foxconn' is not a key of entities.csv"):
+            seed_overrides.check(["entity_aliases"], companies=scope)
+
+
 def test_an_entity_and_an_activity_are_global_and_well_formed(tmp_path):
     from filings.scripts.seed_overrides import parse_activity_rows, parse_entity_rows
 
@@ -931,3 +956,27 @@ def test_an_entity_and_an_activity_are_global_and_well_formed(tmp_path):
     )
     with pytest.raises(SeedError, match="does not compile"):
         parse_activity_rows(path)
+
+
+def test_an_alias_to_a_line_names_a_filer_s_number(tmp_path):
+    from filings.scripts.seed_overrides import parse_entity_alias_rows
+
+    path = tmp_path / "entity-aliases.csv"
+    path.write_text(
+        "company_id,name,entity,member,from_year,to_year,note\n"
+        "17,Sam's Club,cik:104169,Sam's Club,,,Walmart's segment\n"
+        "0,Disney,cik:1744489,,,,\n",
+        encoding="utf-8",
+    )
+    rows = parse_entity_alias_rows(path)
+    assert [(r["entity"], r["member"]) for r in rows] == [
+        ("cik:104169", "Sam's Club"),
+        ("cik:1744489", ""),
+    ]
+    path.write_text(
+        "company_id,name,entity,member,from_year,to_year,note\n"
+        "17,Sam's Club,huawei,Sam's Club,,,\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SeedError, match="member is a line of an onboarded company"):
+        parse_entity_alias_rows(path)

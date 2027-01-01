@@ -8,9 +8,13 @@ entity and match its names, and never as the evidence of a relation
 ``entities.csv`` with its LEI gains the names GLEIF gives it, so a
 document that prints its legal name finds it.
 
-Only a pinned LEI is read. GLEIF's search by name is a loose text match
-(a search for Huawei's legal name returns unrelated companies), so no
-name is ever looked up there.
+A pinned LEI is read by :func:`fetch`. GLEIF's search by name
+(:func:`search`, its ``filter[entity.names]``, which reads legal and other
+names and their transliterations) is a loose text match: a search for
+"OpenAI" returns OpenAI Group PBC, OpenAI Global, LLC and three ETFs named
+after it, and one for "Huawei" a dozen national subsidiaries. So it gives
+the entity linker candidates only (:mod:`filings.graph.link`), which the
+model and a reader choose among; nothing is matched by it.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ from dataclasses import dataclass, field
 from typing import Any, Optional
 
 API = "https://api.gleif.org/api/v1/lei-records/"
+#: Records a search returns.
+SEARCH_SIZE = 10
 #: A plain client name: no personal detail goes to a third party.
 USER_AGENT = "stonks-ai entity graph"
 _LEI = re.compile(r"^[A-Z0-9]{18}[0-9]{2}$")
@@ -33,6 +39,8 @@ class LeiRecord:
     other_names: tuple[str, ...] = field(default_factory=tuple)
     country: Optional[str] = None
     status: Optional[str] = None
+    #: GLEIF's category: GENERAL, FUND, BRANCH, SOLE_PROPRIETOR.
+    category: Optional[str] = None
 
 
 def is_lei(value: str) -> bool:
@@ -57,6 +65,7 @@ def record(payload: Any) -> LeiRecord:
         other_names=tuple(others),
         country=(entity.get("legalAddress") or {}).get("country"),
         status=entity.get("status"),
+        category=entity.get("category"),
     )
 
 
@@ -69,3 +78,25 @@ def fetch(lei: str, timeout: float = 30.0) -> LeiRecord:
     response = httpx.get(API + lei, headers={"User-Agent": USER_AGENT}, timeout=timeout)
     response.raise_for_status()
     return record(response.json())
+
+
+def records(payload: Any) -> list[LeiRecord]:
+    """The records of a ``lei-records`` search response."""
+    return [record({"data": data}) for data in payload.get("data") or []]
+
+
+def search(
+    name: str, size: int = SEARCH_SIZE, timeout: float = 30.0
+) -> list[LeiRecord]:
+    """The records whose legal or other names GLEIF matches to ``name``,
+    as GLEIF ranks them (blocking: run it in a thread)."""
+    import httpx
+
+    response = httpx.get(
+        API.rstrip("/"),
+        params={"filter[entity.names]": name, "page[size]": str(size)},
+        headers={"User-Agent": USER_AGENT},
+        timeout=timeout,
+    )
+    response.raise_for_status()
+    return records(response.json())
