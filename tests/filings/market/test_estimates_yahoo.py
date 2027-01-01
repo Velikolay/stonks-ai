@@ -13,7 +13,7 @@ from typing import Any, List, Optional
 import pytest
 
 from filings.market.estimates import PROVIDERS, provider
-from filings.market.estimates.provider import ProviderError, UnknownSymbol
+from filings.market.estimates.provider import CrumbRefused, ProviderError, UnknownSymbol
 from filings.market.estimates.yahoo import (
     CRUMB_URLS,
     MODULES,
@@ -267,3 +267,58 @@ def test_the_provider_is_chosen_by_name_or_environment(monkeypatch):
     assert YahooEstimates().symbol_for(" brk.b ") == "BRK-B"
     with pytest.raises(ValueError, match="not one of"):
         provider("zacks")
+
+
+class _Poster(_Client):
+    """A client that also answers the record's POSTs."""
+
+    def __init__(self, summaries: List[Any], pages: List[Any]):
+        super().__init__(summaries)
+        self.pages = pages
+
+    def post_json(self, urls, body, params=None):
+        self.calls.append(("record", urls[0], body, dict(params or {})))
+        return self.pages.pop(0)
+
+
+def test_a_summary_asks_the_modules_given_and_its_url_names_no_crumb():
+    client = _Client([{"quoteSummary": {"result": [{}], "error": None}}])
+    yahoo = YahooEstimates(client, clock=_clock)  # type: ignore[arg-type]
+    body, url = yahoo.summary("KO", "earningsTrend,summaryDetail")
+    assert body == {"quoteSummary": {"result": [{}], "error": None}}
+    (asked,) = [c for c in client.calls if c[0] == "summary"]
+    assert asked[2] == {"modules": "earningsTrend,summaryDetail", "crumb": "crumb-1"}
+    assert url.endswith("/KO?modules=earningsTrend%2CsummaryDetail")
+    assert yahoo.today() == date(2026, 12, 26)
+
+
+def test_a_batch_quote_asks_every_symbol_at_once_and_raises_on_its_error():
+    answer = {"quoteResponse": {"result": [{"symbol": "KO"}], "error": None}}
+    client = _Client([answer, {"quoteResponse": {"result": [], "error": "bad"}}])
+    yahoo = YahooEstimates(client, clock=_clock)  # type: ignore[arg-type]
+    body, url = yahoo.batch_quote(["KO", "BRK-B"])
+    assert body == answer
+    assert client.calls[-1][2] == {"symbols": "KO,BRK-B", "crumb": "crumb-1"}
+    assert "crumb" not in url and url.endswith("symbols=KO%2CBRK-B")
+    with pytest.raises(ProviderError, match="batch quote: bad"):
+        yahoo.batch_quote(["KO"])
+
+
+def test_the_record_pages_are_kept_as_received():
+    page = json.loads((FIXTURES / "yahoo_record_aapl.json").read_bytes())
+    client = _Poster([], [page])
+    yahoo = YahooEstimates(client, clock=_clock)  # type: ignore[arg-type]
+    assert yahoo.record_pages("AAPL") == [page]
+    (asked,) = [c for c in client.calls if c[0] == "record"]
+    assert asked[3]["crumb"] == "crumb-1"
+    # record() reads the same pages.
+    again = YahooEstimates(_Poster([], [page]), clock=_clock)  # type: ignore[arg-type]
+    assert again.record("AAPL").reports
+
+
+def test_a_refused_crumb_page_is_a_refused_session():
+    yahoo = YahooEstimates(  # type: ignore[arg-type]
+        _Client([], crumbs=["<html>consent</html>"]), clock=_clock
+    )
+    with pytest.raises(CrumbRefused):
+        yahoo.summary("AAPL")

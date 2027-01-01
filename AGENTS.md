@@ -1480,7 +1480,7 @@ them): `concept-normalization-overrides.csv` (`concept`),
 `manual-estimates.csv` (`manual_estimates`; see Analyst estimates below),
 and the entity graph's `entities.csv`, `entity-aliases.csv` and
 `activities.csv` (`entities`, `entity_aliases`, `activities`; see Entity
-graph below). Five more are read where they are used and checked by the same loader:
+graph below). Six more are read where they are used and checked by the same loader:
 `company-ids.csv` (migration 0002 and ingest), `ir-sources.csv`
 (`make documents-ingest SOURCES=ir`), `price-listings.csv` and
 `price-splits.csv` (`make prices-ingest`: a listing priced beside or
@@ -1488,7 +1488,10 @@ instead of the company's first ticker, and a split the price provider
 applies without listing it, with its source; see
 [docs/market-data.md](docs/market-data.md)), and `archive-symbols.csv`
 (`make estimates-ingest BACKFILL=1`: the symbols a listing traded under
-before its own, with their dates; see Analyst estimates below).
+before its own, with their dates; see Analyst estimates below), and
+`estimates-universe.csv` (`make estimates-capture`: the listings whose
+raw consensus the capture keeps as files, one folder for every company;
+see Analyst estimates below).
 This section covers the first five;
 the KPI files are in [fix-kpis](.claude/skills/fix-kpis/SKILL.md) and the
 split overrides under Stock splits above. `make overrides-load` replaces the
@@ -3803,6 +3806,11 @@ make estimates-backup DEST=backups     # dump raw.estimate_* by ticker; make db-
 make estimates-restore SRC=<file>      # merge a dump back, in one transaction, then the estimates group of the companies it names
 make estimates-due                     # the listings the agent tier should read pages for, and why (COMPANY_IDS=)
 make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print the report and the rows; WRITE=1 appends them
+make estimates-capture                 # the raw consensus of every listing of estimates-universe.csv tonight, as files; no database
+make estimates-capture SYMBOLS=AAPL,KO # some listings (a test; ESTIMATES_CAPTURE_DIR= another root)
+make estimates-capture-verify DAYS=30  # each part against its manifest, and each day's coverage
+make estimates-capture-schedule        # print the launchd agent: three runs a night from this checkout
+make estimates-universe FORCE=1        # rebuild the universe from the SEC's listings and Yahoo's quotes (EDGAR_IDENTITY)
 ```
 
 - A day's consensus cannot be fetched again later, so the store is the
@@ -3933,6 +3941,20 @@ make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print th
   figure wins and the page's figures for its years stand only where it
   failed. No free page found prints years 4 and 5 (docs/estimates.md,
   section 11).
+- The capture keeps Yahoo's raw responses every night for the listings
+  of `migrations/data/estimates-universe.csv`, about 1,000 US-listed
+  companies by tier (large, mid and small caps by three months' dollar
+  volume, 20-F and 40-F filers, and every company of `company-ids.csv`),
+  as files under `ESTIMATES_CAPTURE_DIR`, not in the database: most of
+  them are not onboarded, and a company onboarded later imports its days
+  from them (docs/estimates.md, section 18). A night asks each listing's
+  quoteSummary (the live ingest's modules and `summaryDetail`; once a
+  month the rating changes, profile and quote type), a batch quote of
+  100 listings at a time, and Yahoo's quarterly record. Each fetch is a
+  line of a sealed, gzipped part with a manifest beside it; a part is
+  never written again, and per listing and day the last `ok` line
+  counts. It reads no `DATABASE_URL`, so a server runs it; a run that
+  hits 20 failures in a row or a refused crumb seals and exits 3.
 
 ## Ratio inputs
 
@@ -4227,6 +4249,7 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its
 - Never `UPDATE` or `DELETE` in `financial_facts`. It is the raw record; corrections go in `financial-facts-overrides.csv`.
 - Never `UPDATE` or `DELETE` in `raw.price_series`, `raw.price_bars` or `raw.price_actions`: `make prices-ingest` alone writes them. A split the provider applies without listing it goes in `price-splits.csv`, a listing in `price-listings.csv`, and a history the provider has corrected is fetched again with `FULL=1`.
 - `make prices-ingest FORCE=1` only once the cause of a `conflict` is known, and for that ticker alone: it takes whatever the provider sends over the stored closes, a split it applies and does not list included.
+- Never edit, move or delete a sealed file of the estimates capture (`ESTIMATES_CAPTURE_DIR`, or its bucket copy): `make estimates-capture` alone writes them, each part checked by its manifest, and a past night cannot be fetched again. A listing leaves the universe by `removed_on`, never by deleting its row or its files.
 - Never `UPDATE` or `DELETE` in `raw.estimate_series`, `raw.estimate_snapshots`, `raw.estimate_actuals`, `raw.estimate_reports` or `raw.estimate_payloads`: `make estimates-ingest` (and `make estimates-restore`) alone write them, and nothing can fetch a past day's consensus again. `make estimates-backup DEST=<dir>` before anything that could touch them; `make db-reset` does so itself.
 - Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
 - Never edit `raw.relationship_mentions`. A wrong mention is rejected (`POST /admin/graph-review/decide`), not changed; a name that resolves to the wrong entity, or to none, is settled by an alias in `entity-aliases.csv`.

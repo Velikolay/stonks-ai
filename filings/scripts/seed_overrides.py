@@ -1398,6 +1398,28 @@ def price_split_errors(
     return errors
 
 
+def estimates_universe_errors(
+    path: Optional[Path] = None, scope: Optional[Iterable[int]] = None
+) -> List[str]:
+    """What is wrong with ``estimates-universe.csv``, the listings the
+    estimates capture asks for (docs/estimates.md, section 18). It is one
+    file for every company, like the global rows: a run on some companies
+    checks only that it asks for their first tickers. A missing file is no
+    universe yet."""
+    from filings.company_ids import first_tickers
+    from filings.market.estimates.universe import SEED_PATH, errors
+
+    path = path or SEED_PATH
+    if not path.exists():
+        return []
+    tickers = first_tickers()
+    found = errors(path.read_text(encoding="utf-8"), tickers, path.name)
+    if scope is None or 0 in set(scope):
+        return found
+    mine = {f"company {c}'s ticker" for c in set(scope)}
+    return [e for e in found if any(m in e for m in mine)]
+
+
 def _date_or_none(text: str) -> Optional[date]:
     try:
         return date.fromisoformat(text)
@@ -1793,6 +1815,7 @@ def check(
     errors += price_listing_errors(companies=pinned, scope=companies)
     errors += price_split_errors(companies=pinned, scope=companies)
     errors += archive_symbol_errors(companies=pinned, scope=companies)
+    errors += estimates_universe_errors(scope=companies)
     if errors:
         raise SeedError(
             f"{len(errors)} problem(s) in the override CSVs:\n  " + "\n  ".join(errors)

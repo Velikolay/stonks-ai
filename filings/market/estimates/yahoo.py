@@ -53,7 +53,7 @@ import math
 import threading
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
-from typing import Any, Callable, Optional
+from typing import Any, Callable, Optional, Sequence, TypeVar
 from urllib.parse import quote, urlencode
 from zoneinfo import ZoneInfo
 
@@ -75,7 +75,7 @@ from filings.models.estimates import (
 )
 
 from ..http import Client, NotFound, Unauthorized
-from .provider import ProviderError, UnknownSymbol
+from .provider import CrumbRefused, ProviderError, UnknownSymbol
 
 NAME = "yahoo"
 HOSTS = ("query1", "query2")
@@ -106,6 +106,21 @@ TREND_DAYS = (("7daysAgo", 7), ("30daysAgo", 30), ("60daysAgo", 60), ("90daysAgo
 RECORD_URLS = tuple(
     f"https://{h}.finance.yahoo.com/v1/finance/visualization" for h in HOSTS
 )
+#: The batch quote: a listing's headline figures (Yahoo's forward EPS and
+#: P/E, shares, market cap, volume, first trade day), many at once.
+QUOTE_URLS = tuple(f"https://{h}.finance.yahoo.com/v7/finance/quote" for h in HOSTS)
+#: Listings a batch quote asks for at once.
+QUOTE_BATCH = 100
+#: Modules of the quoteSummary beside :data:`MODULES` the capture asks for
+#: (docs/estimates.md, section 18): every night, the price's summary; once
+#: a month per listing, the dated rating and price target changes, the
+#: profile and the quote type; once a night, the S&P 500's own trend.
+SUMMARY_DETAIL = "summaryDetail"
+MONTHLY_MODULES = ("upgradeDowngradeHistory", "assetProfile", "quoteType")
+INDEX_TREND = "indexTrend"
+
+_T = TypeVar("_T")
+
 #: The record's columns read; without them it answers the surprise alone.
 RECORD_FIELDS = (
     "startdatetime",
@@ -431,59 +446,88 @@ class YahooEstimates:
         try:
             text = self.client.get_text(CRUMB_URLS).strip()
         except Unauthorized as exc:
-            raise ProviderError(
+            raise CrumbRefused(
                 f"Yahoo refused a crumb ({exc}): the cookie from {COOKIE_URL} "
                 "was not set, a consent page in some regions"
             ) from exc
         if not text or len(text) > 64 or any(c.isspace() or c in "<{" for c in text):
-            raise ProviderError(f"Yahoo gave no crumb: {text[:80]!r}")
+            raise CrumbRefused(f"Yahoo gave no crumb: {text[:80]!r}")
         self._local.crumb = text
         return text
 
-    def consensus(self, symbol: str) -> Consensus:
-        urls = summary_urls(symbol)
-        body: Any = None
+    def today(self) -> date:
+        """The day in New York now: the day a response stands for."""
+        return self.clock().astimezone(NEW_YORK).date()
+
+    def _with_crumb(self, fetch: Callable[[str], _T], symbol: str, what: str) -> _T:
+        """``fetch(crumb)``, asked once more with a new crumb on a 401 or 403.
+
+        Raises:
+            UnknownSymbol: Yahoo answered 404.
+            ProviderError: Refused with a new crumb too.
+        """
         for attempt in (0, 1):
-            params = {"modules": MODULES, "crumb": self.crumb(renew=attempt > 0)}
             try:
-                body = self.client.get_json(urls, params)
-                break
+                return fetch(self.crumb(renew=attempt > 0))
             except NotFound as exc:
                 raise UnknownSymbol(symbol) from exc
             except Unauthorized as exc:
                 if attempt:
                     raise ProviderError(
-                        f"{symbol}: refused with a new crumb too ({exc})"
+                        f"{symbol}: {what}refused with a new crumb too ({exc})"
                     ) from exc
-        as_of = self.clock().astimezone(NEW_YORK).date()
-        url = f"{urls[0]}?{urlencode({'modules': MODULES})}"
-        return parse(body, symbol, as_of, url)
+        raise AssertionError("unreachable")  # pragma: no cover
 
-    def record(self, symbol: str, currency: Optional[str] = None) -> Record:
-        """Every quarter the record lists for ``symbol``, newest first in
-        pages of :data:`RECORD_PAGE`."""
+    def summary(self, symbol: str, modules: str = MODULES) -> tuple[Any, str]:
+        """The quoteSummary response for ``symbol`` with ``modules``, as
+        received, and its URL without the crumb."""
+        urls = summary_urls(symbol)
+        body = self._with_crumb(
+            lambda crumb: self.client.get_json(
+                urls, {"modules": modules, "crumb": crumb}
+            ),
+            symbol,
+            "",
+        )
+        return body, f"{urls[0]}?{urlencode({'modules': modules})}"
+
+    def consensus(self, symbol: str) -> Consensus:
+        body, url = self.summary(symbol)
+        return parse(body, symbol, self.today(), url)
+
+    def batch_quote(self, symbols: Sequence[str]) -> tuple[Any, str]:
+        """The batch quote of ``symbols`` (at most :data:`QUOTE_BATCH` are
+        sensible), as received, and its URL without the crumb. A symbol
+        Yahoo does not know is left out of the answer, not refused."""
+        listed = ",".join(symbols)
+        body = self._with_crumb(
+            lambda crumb: self.client.get_json(
+                QUOTE_URLS, {"symbols": listed, "crumb": crumb}
+            ),
+            listed,
+            "batch quote ",
+        )
+        error = ((body or {}).get("quoteResponse") or {}).get("error")
+        if error:
+            raise ProviderError(f"batch quote: {error}")
+        return body, f"{QUOTE_URLS[0]}?{urlencode({'symbols': listed})}"
+
+    def record_pages(self, symbol: str) -> list[Any]:
+        """Every page of the quarterly record of ``symbol``, as received,
+        newest first in pages of :data:`RECORD_PAGE`."""
         pages: list[Any] = []
         offset = 0
         for _ in range(RECORD_PAGES):
-            page: Any = None
-            for attempt in (0, 1):
-                params = {
-                    "lang": "en-US",
-                    "region": "US",
-                    "crumb": self.crumb(renew=attempt > 0),
-                }
-                try:
-                    page = self.client.post_json(
-                        RECORD_URLS, record_query(symbol, offset), params
-                    )
-                    break
-                except NotFound as exc:
-                    raise UnknownSymbol(symbol) from exc
-                except Unauthorized as exc:
-                    if attempt:
-                        raise ProviderError(
-                            f"{symbol}: record refused with a new crumb too ({exc})"
-                        ) from exc
+            query = record_query(symbol, offset)
+            page = self._with_crumb(
+                lambda crumb: self.client.post_json(
+                    RECORD_URLS,
+                    query,
+                    {"lang": "en-US", "region": "US", "crumb": crumb},
+                ),
+                symbol,
+                "record ",
+            )
             error = ((page or {}).get("finance") or {}).get("error")
             if error:
                 raise ProviderError(f"{symbol}: record: {error}")
@@ -492,5 +536,9 @@ class YahooEstimates:
             offset += len(rows)
             if not rows or total is None or offset >= total:
                 break
-        as_of = self.clock().astimezone(NEW_YORK).date()
-        return parse_record(pages, symbol, as_of, RECORD_URLS[0], currency)
+        return pages
+
+    def record(self, symbol: str, currency: Optional[str] = None) -> Record:
+        """Every quarter the record lists for ``symbol``."""
+        pages = self.record_pages(symbol)
+        return parse_record(pages, symbol, self.today(), RECORD_URLS[0], currency)

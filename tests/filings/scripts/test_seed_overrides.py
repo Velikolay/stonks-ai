@@ -442,6 +442,26 @@ def test_a_former_symbol_is_dated_another_symbol_explained_and_alone(tmp_path):
     ]
 
 
+def test_the_capture_universe_asks_for_every_company_and_a_run_checks_its_own(
+    tmp_path,
+):
+    path = tmp_path / "estimates-universe.csv"
+    path.write_text(
+        "symbol,cik,name,exchange,filer,tier,added_on,removed_on,note\n"
+        "AAPL,320193,Apple,Nasdaq,10-K,large,2027-01-01,,\n"
+        "KO,21344,Coca-Cola,NYSE,10-K,giant,2027-01-01,,\n",
+        encoding="utf-8",
+    )
+    everyone = seed_overrides.estimates_universe_errors(path)
+    assert any("tier 'giant'" in e for e in everyone)
+    assert any("company 2's ticker GOOGL" in e for e in everyone)
+    # A run on Apple and Alphabet reads only whether they are asked for.
+    scoped = seed_overrides.estimates_universe_errors(path, scope=[1, 2])
+    assert [e for e in scoped if "company 2's" in e] == scoped and scoped
+    assert seed_overrides.estimates_universe_errors(path, scope=[1]) == []
+    assert seed_overrides.estimates_universe_errors(tmp_path / "none.csv") == []
+
+
 def test_the_repository_csvs_are_valid():
     """What CI runs: ``seed_overrides --validate-only``."""
     seed_overrides.check(list(seed_overrides.TABLE_CHOICES))

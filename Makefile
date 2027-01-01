@@ -2,7 +2,8 @@
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
 	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore \
-	estimates-due estimates-pages estimates-reread entities-ingest graph-propose graph-eval
+	estimates-due estimates-pages estimates-reread entities-ingest graph-propose graph-eval \
+	estimates-universe estimates-capture estimates-capture-verify estimates-capture-schedule
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -77,6 +78,10 @@ help:
 	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored, and refresh"
 	@echo "  estimates-due     - List the listings the agent tier should read public pages for, and why (COMPANY_IDS=)"
 	@echo "  estimates-pages   - Read their pages and print the manual-estimates.csv rows (TICKERS=, COMPANY_IDS=; WRITE=1 appends)"
+	@echo "  estimates-capture - Keep tonight's raw consensus of every listing of estimates-universe.csv as files, no database (SYMBOLS=; docs/estimates.md, section 18)"
+	@echo "  estimates-capture-verify - Check the capture's files against their manifests, and each day's coverage (DAYS=30)"
+	@echo "  estimates-capture-schedule - Print the launchd agent that runs the capture three times a night from this checkout"
+	@echo "  estimates-universe - Build estimates-universe.csv from the SEC's listings and Yahoo's quotes (EDGAR_IDENTITY; FORCE=1 rebuilds)"
 	@echo ""
 	@echo "Docker commands:"
 	@echo "  docker-up          - Start services"
@@ -243,6 +248,29 @@ estimates-pages:
 		$(if $(TICKERS),--tickers $(TICKERS)) \
 		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
 		$(if $(WRITE),--write)
+
+# The capture (docs/estimates.md, section 18): the raw consensus of the
+# universe's listings, as files under ESTIMATES_CAPTURE_DIR, for the
+# estimates of companies not onboarded yet. It reads no database, so a
+# server runs it too; three runs a night, each asking what the ones
+# before it that day did not get.
+estimates-capture:
+	python -m filings.scripts.estimate_capture capture \
+		$(if $(SYMBOLS),--symbols $(SYMBOLS)) \
+		$(if $(RECORD_CAP),--record-cap $(RECORD_CAP))
+
+estimates-capture-verify:
+	python -m filings.scripts.estimate_capture verify $(if $(DAYS),--days $(DAYS))
+
+estimates-universe:
+	python -m filings.scripts.estimate_capture universe $(if $(FORCE),--force)
+
+# launchd runs it at 04:30, 05:15 and 06:00 local time: 21:30 to 23:00
+# in New York from Europe, after the day's revisions. Write the output
+# to ~/Library/LaunchAgents/local.stonks-ai.estimates-capture.plist and
+# load it with launchctl bootstrap gui/<uid> <that file>.
+estimates-capture-schedule:
+	@sed -e 's|@CHECKOUT@|$(CURDIR)|g' deploy/capture/local.stonks-ai.estimates-capture.plist
 
 refresh:
 	@echo "🔄 Refreshing financials..."

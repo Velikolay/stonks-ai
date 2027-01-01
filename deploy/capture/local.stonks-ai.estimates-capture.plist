@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The estimates capture (docs/estimates.md, section 18), three runs a
+     night from @CHECKOUT@: `make estimates-capture-schedule` prints this
+     file with the checkout filled in. Each run asks only what the runs
+     before it that day left, so a run the laptop slept through costs
+     nothing while a later one runs. To wake it for the first run:
+     sudo pmset repeat wake MTWRFSU 04:25:00 -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.stonks-ai.estimates-capture</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>cd @CHECKOUT@ &amp;&amp; mkdir -p logs &amp;&amp; PATH=@CHECKOUT@/venv/bin:/usr/bin:/bin make -s estimates-capture &gt;&gt; logs/estimates-capture.log 2&gt;&amp;1</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<array>
+		<dict>
+			<key>Hour</key>
+			<integer>4</integer>
+			<key>Minute</key>
+			<integer>30</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>5</integer>
+			<key>Minute</key>
+			<integer>15</integer>
+		</dict>
+		<dict>
+			<key>Hour</key>
+			<integer>6</integer>
+			<key>Minute</key>
+			<integer>0</integer>
+		</dict>
+	</array>
+	<key>ProcessType</key>
+	<string>Background</string>
+</dict>
+</plist>
