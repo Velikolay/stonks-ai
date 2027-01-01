@@ -21,6 +21,7 @@ from filings.market.estimates.listings import (
     parse_form_index,
 )
 from filings.market.estimates.membership import Served
+from filings.market.estimates.provider import CrumbRefused
 from filings.market.estimates.universe import Candidate, Member
 from filings.market.estimates.yahoo import NAME, canonical
 from filings.scripts import estimate_capture
@@ -212,6 +213,31 @@ def test_a_member_unknown_for_ten_nights_leaves_on_its_last_day_served():
     assert next(m for m in outcome.members if m.symbol == "SOON").removed_on is None
 
 
+def test_a_symbol_the_provider_does_not_know_is_not_admitted_again():
+    # Yahoo's quote still prices it at $3 billion, a new listing: without
+    # the nights served, the update would remove it and admit it back.
+    gone = Served(last_ok=DAY - timedelta(days=11), unknown_nights=10)
+    ipo = _candidate("GONE", 40, market_cap=3e9, price=20, volume=1e5)
+    outcome = _update(
+        [_member("GONE", 40, added_on=date(2026, 12, 1))],
+        listings=_listings(_listing("GONE", 40)),
+        candidates={"GONE": ipo},
+        new_ciks={40},
+        served={"GONE": gone},
+    )
+    assert [c.action for c in outcome.changes] == [membership.REMOVED]
+    assert not any(m.asked_on(DAY) for m in outcome.members)
+    # A week on, the row is removed, and the nights still say unknown.
+    again = _update(
+        outcome.members,
+        listings=_listings(_listing("GONE", 40)),
+        candidates={"GONE": ipo},
+        new_ciks={40},
+        served={"GONE": gone},
+    )
+    assert not again.of(membership.ADMITTED)
+
+
 def test_a_company_off_every_exchange_for_thirty_days_leaves():
     served = {
         "OLD": Served(last_ok=DAY - timedelta(days=1)),
@@ -394,8 +420,31 @@ def test_the_git_file_adds_a_row_by_hand_and_keeps_a_pin_asked():
         ("HAND", universe.ONBOARDED, None),
         ("LEFT", universe.PINNED, None),
     ]
+    # The fold keeps the pin the live list no longer asks for, so the git
+    # file still asks it.
     folded = membership.folded(live, seed)
-    assert [m.symbol for m in folded] == ["AAPL", "LEFT", "HAND", "BAD"]
+    assert [(m.symbol, m.tier) for m in folded] == [
+        ("AAPL", universe.LARGE),
+        ("LEFT", universe.LARGE),
+        ("HAND", universe.ONBOARDED),
+        ("LEFT", universe.PINNED),
+        ("BAD", universe.EXCLUDED),
+    ]
+    assert [
+        m.symbol for m in universe.with_seed(folded, folded) if m.asked_on(DAY)
+    ] == [
+        "AAPL",
+        "HAND",
+        "LEFT",
+    ]
+    # A pin on a listing the live list asks under another tier stays a pin.
+    (aapl,) = [
+        m
+        for m in membership.folded(
+            [_member("AAPL", 1)], [_member("AAPL", 1, universe.PINNED, note="keep")]
+        )
+    ]
+    assert (aapl.tier, aapl.note) == (universe.PINNED, "keep")
 
 
 # --- A whole update ----------------------------------------------------------
@@ -472,10 +521,11 @@ def test_an_update_writes_the_list_its_changes_and_what_it_read(tmp_path):
         _member("AAPL", 1, exchange="Nasdaq"),
         _member("GONE", 2),
     )
-    # Last week's copy: AAPL, GONE and an OTC company.
+    # Last week's copy, from the update of Sunday 2027-01-03 at 21:00 in
+    # New York, already Monday in UTC: AAPL and GONE.
     membership.write_tickers(
         root,
-        "20270103T020000Z",
+        "20270104T020000Z",
         "test-host",
         {
             "fields": ["cik", "name", "ticker", "exchange"],
@@ -522,7 +572,11 @@ def test_an_update_writes_the_list_its_changes_and_what_it_read(tmp_path):
         ("removed", "GONE"),
         ("evidence", "GONE"),
     }
-    assert changes["read"]["form_index_days"][0] == "2027-01-04"
+    # From last week's update's day, which it left unread, to yesterday:
+    # Monday the 4th, a day of filings, included.
+    assert changes["read"]["form_index_days"] == [
+        (date(2027, 1, 3) + timedelta(days=n)).isoformat() for n in range(7)
+    ]
     # The update's quotes are kept, tagged, and the night still asks its own.
     (batch,) = capture.parts(root, NAME, capture.QUOTE_BATCH, DAY, DAY)
     assert batch.manifest["lines"][0]["tags"] == [membership.UNIVERSE_TAG]
@@ -549,6 +603,44 @@ def test_an_update_writes_the_list_its_changes_and_what_it_read(tmp_path):
     assert len(membership.files(root, membership.MEMBERS, "csv")) == 1
     assert len(membership.files(root, membership.CHANGES, "json")) == 1
     assert len(membership.tickers_copies(root)) == 3
+
+
+class _Refusing(_Yahoo):
+    def summary(self, symbol: str, modules: str) -> tuple[Any, str]:
+        raise CrumbRefused("the crumb was refused")
+
+
+def test_a_refused_analyst_count_stops_the_update_and_keeps_no_copy(tmp_path):
+    root = tmp_path / "capture"
+    seed = _seed(tmp_path / "universe.csv", _member("AAPL", 1, exchange="Nasdaq"))
+    # A small company over the small tier's floor, whose analysts decide it.
+    sec = _Sec([[1, "Apple", "AAPL", "Nasdaq"], [5, "Smallco", "SMAL", "NYSE"]])
+    yahoo = _Refusing({"AAPL": _quote(3e12, 5e7), "SMAL": _quote(8e8, 1e6, price=50)})
+    status = estimate_capture.run_universe_update(
+        root, seed_path=seed, sec=sec, provider=yahoo, protected=["AAPL"]  # type: ignore[arg-type]
+    )
+    assert status == estimate_capture.THROTTLED
+    assert membership.read_members(root) is None
+    # The next update reads the form index from the last complete one.
+    assert membership.tickers_copies(root) == []
+
+
+def test_verify_checks_the_live_list_as_the_capture_reads_it(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        estimate_capture, "first_tickers", lambda: {1: "AAPL", 9: "NEWO"}
+    )
+    root = tmp_path / "capture"
+    # Onboarded in git after the last update that wrote the live list.
+    seed = _seed(
+        tmp_path / "universe.csv",
+        _member("AAPL", 1),
+        _member("NEWO", 9, universe.ONBOARDED),
+    )
+    membership.write_members(
+        root, "20270111T020000Z", "test-host", [_member("AAPL", 1)]
+    )
+    report = estimate_capture.verify(root, days=3, today=DAY, seed_path=seed)
+    assert report.problems == []
 
 
 def test_the_live_list_folds_back_into_the_git_file(tmp_path, monkeypatch):

@@ -539,9 +539,17 @@ def verify(
     start = today - timedelta(days=days)
     live = membership.latest_members(root)
     if live is not None:
-        text = live.read_text(encoding="utf-8")
-        for problem in universe.errors(text, first_tickers(), str(live)):
-            report.problems.append(problem)
+        # Checked as the capture reads it, with the git file's word on
+        # top: a company onboarded in git since the last update that
+        # changed the list is asked, though the live file lacks it.
+        try:
+            read = universe.with_seed(universe.read(live), _seed(seed_path))
+        except (OSError, ValueError, CaptureError) as exc:
+            report.problems.append(f"{live}: {exc}")
+        else:
+            text = universe.render(read)
+            for problem in universe.errors(text, first_tickers(), str(live)):
+                report.problems.append(problem)
         report.notes.append(f"live list: {live.name}")
     for changes in membership.changes_since(root, today - timedelta(days=7)):
         for change in changes.get("changes") or ():
@@ -790,7 +798,7 @@ def run_universe(
 ) -> int:
     """The first build; its SEC tickers file is kept under ``root``'s
     universe, the first copy the weekly update reads new listings
-    against."""
+    against. A rebuild (``--force``) keeps no copy where one is kept."""
     identity = os.getenv("EDGAR_IDENTITY")
     if not identity:
         raise CaptureError("EDGAR_IDENTITY is not set (see AGENTS.md)")
@@ -804,7 +812,9 @@ def run_universe(
     sec = SecListings(sec_client(identity))
     onboarded = list(first_tickers().values())
     selection, candidates = build_universe(day, cache, sec, provider, onboarded)
-    if root is not None:
+    # Only the first build's copy: a copy marks the day the next update
+    # reads the form index from, and a rebuild reads no form index.
+    if root is not None and not membership.tickers_copies(root):
         membership.write_tickers(
             root,
             membership.stamp_of(provider.clock()),
@@ -884,10 +894,10 @@ def _quotes(
 
 
 def _form_days(copies: Sequence[tuple[date, Path]], day: date) -> list[date]:
-    """The days whose form index this update reads: those after the last
-    update's, up to yesterday, at most :data:`FORM_DAYS`; a week on the
-    first update."""
-    start = copies[-1][0] + timedelta(days=1) if copies else day - timedelta(days=7)
+    """The days whose form index this update reads: from the last update's
+    day, which that update left unread, up to yesterday, at most
+    :data:`FORM_DAYS`; a week on the first update."""
+    start = copies[-1][0] if copies else day - timedelta(days=7)
     start = max(start, day - timedelta(days=FORM_DAYS))
     return [start + timedelta(days=n) for n in range((day - start).days)]
 
@@ -946,7 +956,6 @@ def run_universe_update(
         copies = membership.tickers_copies(root)
 
         body = sec.tickers_body()
-        tickers_path = membership.write_tickers(root, job.run, job.host, body)
         listings = membership.listed(parse_tickers(body))
         base = membership.baseline(copies, day)
         new_ciks = set(listings) - _listed_ciks(base) if base is not None else set()
@@ -1000,8 +1009,16 @@ def run_universe_update(
         for c in sorted(candidates.values(), key=lambda c: -c.dollar_volume):
             if c.cik in active_ciks or not membership.needs_analysts(c):
                 continue
-            count = _analyst_count(_analysts_body(provider, c.symbol))
-            candidates[c.symbol] = replace(c, analysts=count)
+            try:
+                opinions = _analysts_body(provider, c.symbol)
+            except CrumbRefused as exc:
+                print(f"stopped: {exc}; the list is as it was")
+                _ping(healthcheck, "/fail")
+                return THROTTLED
+            except (ProviderError, requests.RequestException, ValueError) as exc:
+                logger.warning("%s: no analyst count: %s", c.symbol, exc)
+                continue
+            candidates[c.symbol] = replace(c, analysts=_analyst_count(opinions))
             analysts += 1
 
         days = _form_days(copies, day)
@@ -1010,6 +1027,10 @@ def run_universe_update(
             text = sec.form_index(when)
             if text:
                 filings += [f for f in parse_form_index(text) if f.cik in active_ciks]
+        # Kept only once the update has read everything: the next update
+        # reads the form index from this copy's day on, so the copy of a
+        # run that stopped would skip the days it never read.
+        tickers_path = membership.write_tickers(root, job.run, job.host, body)
         kept = (
             list(protected) if protected is not None else list(first_tickers().values())
         )
@@ -1021,7 +1042,9 @@ def run_universe_update(
             new_ciks=new_ciks,
             unlisted=unlisted,
             filings=filings,
-            served=membership.served(root, [m.symbol for m in active], day),
+            served=membership.served(
+                root, [m.symbol for m in active] + list(candidates), day
+            ),
             excluded=excluded,
             protected=kept,
             protected_ciks=[m.cik for m in seed if m.tier == universe.PINNED],

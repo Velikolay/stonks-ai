@@ -687,7 +687,7 @@ Phase 8, no network (`tests/filings/market/test_estimates_capture.py`, `test_est
 - the run: every answer kept, the S&P 500's trend once, a second run asking only the unknown listing, an answer with no result kept as an error, the breaker after failures in a row and the next run resuming, a refused crumb stopping at once with exit 3, a held lock, and a run with no `DATABASE_URL`;
 - the universe file's checks, a listing's first and last day, pins and exclusions over the live list; the first build's tiers by dollar volume, the analysts of a small company, one listing a company and the onboarded one first, no preferreds, warrants, funds or blank checks; the SEC's tickers file and a filer by its annual report, a registration, or an older page;
 - the Yahoo adapter's summary with other modules, the batch quote and the record's pages as received.
-- the weekly update (`test_estimates_membership.py`): a new listing of $1 billion admitted at once and a smaller one left to the floors, a company that clears its floors admitted whatever the list's size, blank checks, warrants, trusts and funds left out, a small company's analysts, an exclusion never admitted; a filing alone removing nothing, ten unknown nights, thirty days off the exchanges, a pin held, a member below every floor kept, a rename and an exchange move; the form index, the baseline copy and the nights served; the git file over the live list, and the fold back into it; a whole update on a fake SEC and Yahoo, its files and what it read;
+- the weekly update (`test_estimates_membership.py`): a new listing of $1 billion admitted at once and a smaller one left to the floors, a company that clears its floors admitted whatever the list's size, blank checks, warrants, trusts and funds left out, a small company's analysts, an exclusion never admitted; a filing alone removing nothing, ten unknown nights and no admission back, thirty days off the exchanges, a pin held, a member below every floor kept, a rename and an exchange move; the form index, the baseline copy and the nights served; the git file over the live list, and the fold back into it; a whole update on a fake SEC and Yahoo, its files and what it read;
 - the bucket: the sync's arguments (by size, never deleting, no locks or partial files), a damaged part never sent, the sync after a run only where a bucket is named, the backups alone, the bucket's listing against this copy.
 
 Later:
@@ -769,13 +769,13 @@ Three runs a night, each asking what the ones before it that day left. `make est
 - Yahoo's batch quote of every listed common ticker, about 72 requests, kept as `quote_batch` parts tagged `universe`;
 - the submissions of the companies outside the list near a floor, or new, and the analyst count of the small ones;
 - EDGAR's daily form index of the days since the last update;
-- the capture's own quoteSummary lines of the last 60 days, for how long Yahoo has not known a member.
+- the capture's own quoteSummary lines of the last 60 days, for how long Yahoo has not known a member or a listing it would admit.
 
 Rules:
 - **Admitted**, with no cap on the total:
   - A company is *new* for eight weeks after the first copy of the tickers file that lists it on NYSE, Nasdaq or Cboe: an IPO, a spin-off, a direct listing or an uplisting. The baseline is the latest copy at least eight weeks old, else the first. A new company of $1 billion or more is admitted with no volume or analyst test (decision AO).
   - Every other listed company is checked every week (decision AP), and is admitted where it clears its tier's floors: market cap and dollar volume, plus three analysts for a small company. A de-SPAC that kept its CIK joins once its SIC leaves 6770.
-  - Either kind needs a common ticker (no preferred, warrant, unit or right), quote type `EQUITY`, a filer of 10-K, 20-F or 40-F, and no blank check. The ordinary rule also needs Yahoo's forward EPS.
+  - Either kind needs a common ticker (no preferred, warrant, unit or right), quote type `EQUITY`, a filer of 10-K, 20-F or 40-F, and no blank check. The ordinary rule also needs Yahoo's forward EPS. A symbol Yahoo has not known for 10 capture nights in a row is not admitted, so a member the rule below removes does not come back the same week.
 - **Removed**, only on evidence, never for size or rank (decision AQ):
   - Yahoo has not known the symbol for 10 capture nights in a row. A night of errors neither counts nor breaks the run.
   - Or the SEC's tickers file has not listed the company on NYSE, Nasdaq or Cboe for 30 days, as its copies show.
@@ -785,7 +785,7 @@ Rules:
 - **Renamed** (decision AR): a member's symbol is no longer in the tickers file for its CIK, and the CIK lists another common ticker Yahoo quotes as `EQUITY` with a market cap. The old row ends the day before (`renamed to META`), and a row of the new symbol begins that day (`renamed from FB`).
 - **Moved**: a member listed on another exchange than its row says. The row is rewritten.
 
-The git file's word is on top (`with_seed` in universe.py): an exclusion is never asked, a pin always is, and a row added by hand for a company the live list lacks is taken. An update writes a new `members` file where the list changed, and a `changes` file with each change, its rule and evidence, and what it read (decision AS). A week with no changes writes only the tickers copy and the batch parts. The update pings `CAPTURE_UNIVERSE_HEALTHCHECK_URL` when it finishes, and stops with 3 where Yahoo throttles, leaving the list as it was. `SYNC=1` sends the files to the bucket after it. `make estimates-universe FOLD=1` writes the live list back into the git file, for a reviewed commit (monthly, after a pull), and keeps the git file's pins and exclusions.
+The git file's word is on top (`with_seed` in universe.py): an exclusion is never asked, a pin always is, and the rows added by hand for a company the live list lacks are taken, a rename's old and new symbol alike. An update writes a new `members` file where the list changed, and a `changes` file with each change, its rule and evidence, and what it read (decision AS). A week with no changes writes only the tickers copy and the batch parts. The update pings `CAPTURE_UNIVERSE_HEALTHCHECK_URL` when it finishes, and stops with 3 where Yahoo throttles, leaving the list as it was. `SYNC=1` sends the files to the bucket after it. `make estimates-universe FOLD=1` writes the live list back into the git file, for a reviewed commit (monthly, after a pull), and keeps the git file's pins and exclusions.
 
 A physical bullion trust, a 10-K filer with no forward EPS (Sprott's), would pass the new-listing rule at $1 billion. Exclude it by hand with an `excluded` row. Closed-end funds file no annual report and stay out.
 

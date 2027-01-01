@@ -298,13 +298,16 @@ def with_seed(live: Sequence[Member], seed: Sequence[Member]) -> list[Member]:
         return any(m.cik == x.cik or same_symbol(m.symbol, x.symbol) for x in excluded)
 
     kept = [m for m in live if not out(m)]
+    # Against the live rows alone: a company the live list lacks keeps
+    # every row the git file has of it (a rename's old and new symbol).
+    in_live = {m.cik for m in kept}
     for x in seed:
         if x.tier == EXCLUDED:
             continue
         if x.tier == PINNED and x.removed_on is None:
             if not any(m.cik == x.cik and m.removed_on is None for m in kept):
                 kept.append(x)
-        elif not any(m.cik == x.cik for m in kept):
+        elif x.cik not in in_live:
             kept.append(x)
     return kept
 

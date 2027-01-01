@@ -84,7 +84,7 @@ from .universe import (
     same_symbol,
     tier_of,
 )
-from .yahoo import NAME
+from .yahoo import NAME, NEW_YORK
 
 UNIVERSE = "universe"
 MEMBERS, CHANGES, TICKERS, ASKED = "members", "changes", "sec-tickers", "asked"
@@ -119,8 +119,13 @@ def stamp_of(moment: datetime) -> str:
 
 
 def day_of(stamp: str) -> date:
-    """The day in UTC a stamp falls on."""
-    return date(int(stamp[:4]), int(stamp[4:6]), int(stamp[6:8]))
+    """The day in New York a stamp falls on: the day its run stood for
+    (the provider's ``today``). The server's update starts at 21:00 in New
+    York, which is already the next day in UTC."""
+    moment = datetime.strptime(stamp[:16], "%Y%m%dT%H%M%SZ").replace(
+        tzinfo=timezone.utc
+    )
+    return moment.astimezone(NEW_YORK).date()
 
 
 # --- The files -------------------------------------------------------------
@@ -565,10 +570,13 @@ def update(
             for t in listings[cik]
             if t.ticker.replace(".", "-") in candidates
         ]
+        # A symbol Yahoo has not known for the nights that remove a member
+        # is not admitted, or the rule that removed it would undo itself.
         quoted = [
             c
             for c in quoted
             if not any(same_symbol(c.symbol, x.symbol) for x in excluded)
+            and served.get(c.symbol, Served()).unknown_nights < UNKNOWN_NIGHTS
         ]
         if not quoted:
             continue
@@ -612,11 +620,28 @@ def _noted(note: str, more: str) -> str:
 
 def folded(live: Sequence[Member], seed: Sequence[Member]) -> list[Member]:
     """The live list as the git file keeps it: every live row, the git
-    file's exclusions, and its rows of companies the live list lacks."""
+    file's exclusions, its pins, and its rows of companies the live list
+    lacks. A pin stays on its listing where the live list asks for it
+    under another tier, and stays a row of its own where the live list
+    asks for none of its company's (:func:`~.universe.with_seed`)."""
+    pins = [x for x in seed if x.tier == PINNED and x.removed_on is None]
+
+    def pinned(m: Member) -> Member:
+        if m.removed_on is not None or m.tier == PINNED:
+            return m
+        pin = next(
+            (x for x in pins if x.cik == m.cik and same_symbol(x.symbol, m.symbol)),
+            None,
+        )
+        return replace(m, tier=PINNED, note=pin.note) if pin is not None else m
+
     have = {m.cik for m in live}
-    kept = list(live)
+    kept = [pinned(m) for m in live]
     for x in seed:
-        if x.tier == EXCLUDED or x.cik not in have:
+        unasked_pin = x in pins and not any(
+            m.cik == x.cik and m.removed_on is None for m in kept
+        )
+        if x.tier == EXCLUDED or x.cik not in have or unasked_pin:
             if not any(
                 x.cik == m.cik and x.symbol == m.symbol and x.tier == m.tier
                 for m in kept

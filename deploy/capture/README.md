@@ -64,6 +64,7 @@ useradd --system --create-home --shell /usr/sbin/nologin capture
 install -d -o capture -g capture -m 750 /var/lib/stonks-capture
 
 git clone https://github.com/Velikolay/stonks-ai.git /opt/stonks-ai
+git config --system --add safe.directory /opt/stonks-ai
 python3.13 -m venv /opt/stonks-ai/venv
 /opt/stonks-ai/venv/bin/pip install -r /opt/stonks-ai/deploy/capture/requirements.txt
 ```
@@ -71,7 +72,9 @@ python3.13 -m venv /opt/stonks-ai/venv
 The repository needs Python 3.13, and Ubuntu 24.04 ships 3.12, so the
 commands above install 3.13 from the deadsnakes PPA. The checkout belongs
 to root, and the `capture` user only reads it. The capture writes nothing
-but its root, `/var/lib/stonks-capture`.
+but its root, `/var/lib/stonks-capture`. Git refuses a repository another
+user owns, so without the `safe.directory` line the capture could not read
+its commit, and every part's manifest would name none.
 
 Then write `/opt/stonks-ai/.env`, owned `root:capture`, mode `0640`. The
 script reads it itself, so systemd and make need none of it:
@@ -98,10 +101,11 @@ as_capture() { sudo -u capture env PATH=/opt/stonks-ai/venv/bin:/usr/bin:/bin ma
 
 ### Before the timers
 
-1. **Pull the bucket.** The droplet's root then holds every night already
-   captured, the live list and each listing's record. Without this pull,
-   the first runs would fetch every record again (300 a run), and the
-   weekly update would start from the git file.
+1. **Pull the bucket**, once the Mac has sent its files to it (section 3).
+   The droplet's root then holds every night already captured, the live
+   list and each listing's record. Without this pull, or with a bucket
+   the Mac has not filled yet, the first runs would fetch every record
+   again (300 a run), and the weekly update would start from the git file.
 
    ```bash
    as_capture estimates-capture-pull
@@ -158,18 +162,45 @@ keeps the code it started with.
 
 ## 3. The Mac
 
-Add to the Mac's `.env` its own key and the same bucket variables
-(`CAPTURE_S3_BUCKET`, `CAPTURE_S3_ENDPOINT`, `AWS_ACCESS_KEY_ID`,
-`AWS_SECRET_ACCESS_KEY`, `AWS_DEFAULT_REGION`). Then install the pull
-agent from a checkout of main that no session edits (the capture runs
-from `~/Git/stonks-ai-capture-run`):
+The Mac's agents run from `~/Git/stonks-ai-capture-run`, a checkout of
+main that no session edits, and read that checkout's own `.env`: the
+script looks for it from the checkout it runs in, so a `.env` in another
+checkout is never read. Once this is merged, update that checkout and
+write its `.env` with the Mac's own key, the same bucket variables,
+`EDGAR_IDENTITY` for the weekly update and `DATABASE_URL` for the pull
+agent's backup:
 
 ```bash
-make -s estimates-capture-schedule AGENT=pull > ~/Library/LaunchAgents/local.stonks-ai.estimates-capture-pull.plist
-launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.stonks-ai.estimates-capture-pull.plist
+git -C ~/Git/stonks-ai-capture-run pull --ff-only
+cat >> ~/Git/stonks-ai-capture-run/.env <<'ENV'
+EDGAR_IDENTITY="<name> <email>"
+DATABASE_URL=postgresql://rag_user:rag_password@localhost:5432/rag_db
+CAPTURE_S3_BUCKET=<bucket>
+CAPTURE_S3_ENDPOINT=https://nyc3.digitaloceanspaces.com
+AWS_ACCESS_KEY_ID=<the Mac's key>
+AWS_SECRET_ACCESS_KEY=<its secret>
+AWS_DEFAULT_REGION=us-east-1
+ENV
 ```
 
-On Sundays at 09:00, this agent pulls the server's files into
+Then install the three agents from that checkout. The capture agent
+installed before sends nothing to the bucket, so it is replaced by the
+one with `SYNC=1`. Last, send what the Mac has captured so far, before the
+droplet pulls the bucket (section 2):
+
+```bash
+cd ~/Git/stonks-ai-capture-run
+launchctl bootout gui/$(id -u)/local.stonks-ai.estimates-capture 2>/dev/null
+make -s estimates-capture-schedule AGENT=capture > ~/Library/LaunchAgents/local.stonks-ai.estimates-capture.plist
+make -s estimates-capture-schedule AGENT=universe > ~/Library/LaunchAgents/local.stonks-ai.estimates-universe.plist
+make -s estimates-capture-schedule AGENT=pull > ~/Library/LaunchAgents/local.stonks-ai.estimates-capture-pull.plist
+for name in estimates-capture estimates-universe estimates-capture-pull; do
+  launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/local.stonks-ai.$name.plist
+done
+PATH=$PWD/venv/bin:/usr/local/bin:$PATH make -s estimates-capture-sync
+```
+
+On Sundays at 09:00, the pull agent pulls the server's files into
 `~/.edgar/_capture`. It then dumps `raw.estimate_*` (`make
 estimates-backup DEST=backups`) and sends the dumps the bucket lacks. The
 import (`make estimates-import`, PR 3) reads the Mac's copy, so pull
