@@ -28,6 +28,7 @@ from pydantic import BaseModel
 
 from filings.db import AsyncFilingsDatabase
 from filings.db.estimates import OK, Listed
+from filings.market.estimates.site_archive import SITES
 from filings.market.prices.ingest import resolve_listings
 from filings.models.estimates import (
     EPS_GROWTH_LONG_TERM,
@@ -246,7 +247,9 @@ async def get_consensus(
     estimates = _database().estimates
     listing = await _listing(ticker)
     series = [
-        s for s in await estimates.all_series() if s.ticker_id == listing.ticker_id
+        s
+        for s in await estimates.all_series()
+        if s.ticker_id == listing.ticker_id and s.source not in SITES
     ]
     day = as_of or max(
         (s.last_as_of for s in series if s.last_as_of is not None), default=None
@@ -341,7 +344,8 @@ class SeriesStatus(BaseModel):
     symbol: Optional[str] = None
     first_as_of: Optional[str] = None
     last_as_of: Optional[str] = None
-    #: Days ``last_as_of`` is behind the newest of every series.
+    #: Days ``last_as_of`` is behind the newest of every provider series;
+    #: none for another site's archived pages, which no daily run asks.
     behind_days: Optional[int] = None
     next_earnings: Optional[str] = None
     #: When a fetch last changed a row.
@@ -389,7 +393,10 @@ async def get_status() -> EstimatesStatus:
     database = _database()
     listings, _ = await resolve_listings(database.prices)
     stored = await database.estimates.all_series()
-    newest = max((s.last_as_of for s in stored if s.last_as_of), default=None)
+    newest = max(
+        (s.last_as_of for s in stored if s.last_as_of and s.source not in SITES),
+        default=None,
+    )
     by_ticker: Dict[int, list] = {}
     for state in stored:
         by_ticker.setdefault(state.ticker_id, []).append(state)
@@ -417,7 +424,7 @@ async def get_status() -> EstimatesStatus:
                     last_as_of=_iso(state.last_as_of),
                     behind_days=(
                         (newest - state.last_as_of).days
-                        if newest and state.last_as_of
+                        if newest and state.last_as_of and state.source not in SITES
                         else None
                     ),
                     next_earnings=_iso(state.next_earnings),
@@ -429,7 +436,7 @@ async def get_status() -> EstimatesStatus:
     counts: Dict[str, int] = {OK: 0}
     for row in series:
         counts[row.status] = counts.get(row.status, 0) + 1
-    checked = [s.checked_at for s in stored]
+    checked = [s.checked_at for s in stored if s.source not in SITES]
     due = [
         DueListing(
             company_id=r["company_id"],

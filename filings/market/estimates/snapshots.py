@@ -24,7 +24,9 @@ consensus on day D is the latest row with ``as_of <= D``.
 - An archived page's trend point (:func:`merge_recalled`) follows a trend
   point's rules as origin ``archive_trend``, and is skipped on a day an
   archived page's own row covers as well: a copy's figure for its day
-  ranks before a later copy's memory of it.
+  ranks before a later copy's memory of it. Another site's page's figures
+  for earlier days (FactSet's month and three months before) follow the
+  same rules as origin ``other_site``, under that site's own source.
 
 Nothing is ever deleted, and no stored row but one first seen on D changes
 its values.
@@ -218,12 +220,15 @@ def merge_recalled(
     recalled: Sequence[Tuple[tuple, date, tuple, Optional[str]]],
     day: date,
     url: Optional[str] = None,
+    origin: str = ARCHIVE_TREND,
+    covering: tuple[str, ...] = (PROVIDER, ARCHIVE),
 ) -> RowChanges:
     """The changes that the EPS trend an archived page of ``day`` printed
     (group, the earlier day, values and the text each was read from) makes
-    to ``stored``, as origin ``archive_trend``: a trend point's rules
-    (:func:`merge`), and a day an archived page's own row covers is skipped
-    too. Each row keeps the copy's address and its first point's text."""
+    to ``stored``, as ``origin``: a trend point's rules (:func:`merge`), and
+    a day a row of ``covering`` covers is skipped (a provider row, an
+    archived page's own). Each row keeps the copy's address and its first
+    point's text."""
     original = {s.id: s for s in stored}
     views: dict[tuple, List[_View]] = {}
     for s in original.values():
@@ -236,8 +241,7 @@ def merge_recalled(
             continue
         rows = views.setdefault(group, [])
         if any(
-            r.origin in (PROVIDER, ARCHIVE) and r.as_of <= when <= r.seen_through
-            for r in rows
+            r.origin in covering and r.as_of <= when <= r.seen_through for r in rows
         ):
             continue
         before = [r for r in rows if r.as_of <= when]
@@ -247,12 +251,12 @@ def merge_recalled(
             default=None,
         )
         if effective is not None and _same_mean(effective.values, values):
-            if effective.origin == ARCHIVE_TREND and effective.seen_through < when:
+            if effective.origin == origin and effective.seen_through < when:
                 effective.seen_through = when
             continue
         if effective is not None and effective.as_of == when:
             continue  # the first sighting of the day stays
-        rows.append(_View(None, ARCHIVE_TREND, group, when, when, values))
+        rows.append(_View(None, origin, group, when, when, values))
         quotes[(group, when)] = quote
 
     changes = RowChanges()
@@ -261,7 +265,7 @@ def merge_recalled(
             if r.id is None:
                 changes.inserted.append(
                     NewRow(
-                        ARCHIVE_TREND,
+                        origin,
                         r.group,
                         r.as_of,
                         r.seen_through,

@@ -338,6 +338,56 @@ async def test_the_refresh_places_the_consensus_and_the_api_reads_it(
     assert [r["as_of"] for r in history] == sorted(r["as_of"] for r in history)
 
 
+async def test_another_sites_page_is_read_only_where_no_provider_figure_is(
+    db, listing, test_engine, test_db_url
+):
+    from filings.market.estimates.site_archive import MARKETWATCH, SiteArchive
+
+    from ..market.test_estimates_site_archive import MW_URL, FakeClient, _trends
+
+    _file(test_engine, listing.company_id)
+    await update_listing(db.estimates, _Provider(_consensus()), listing, _Blobs())
+    live = await db.estimates.snapshots(listing.ticker_id, "yahoo")
+    site = SiteArchive(MARKETWATCH, FakeClient({"20261118080329": _trends()}, MW_URL))
+    outcome = Backfill(listing, source=MARKETWATCH)
+    await backfill_archive(
+        db.estimates, site, listing, "AAPL", _Blobs(), outcome, live=live
+    )
+    assert outcome.read == 1 and outcome.snapshots == 4
+    report = await script.refresh_changed(
+        [script.Outcome(listing, OK, changed=True)], test_db_url, jobs=1
+    )
+    assert report.ok
+    # Its own series, which no daily run asks.
+    series = await db.estimates.series(listing.ticker_id, MARKETWATCH)
+    assert series is not None and series.first_as_of == date(2026, 8, 18)
+
+    def year(rows, fiscal_year):
+        (found,) = [
+            r
+            for r in rows
+            if r["metric"] == "eps"
+            and (r["fiscal_year"], r["fiscal_quarter"]) == (fiscal_year, 0)
+        ]
+        return found
+
+    # On October 20 the provider's trend of September 27 is known: it
+    # stands, though the site's of October 18 is later.
+    october = await db.estimates.consensus(listing.ticker_id, date(2026, 10, 20))
+    assert year(october, 2027)["origin"] == "trend"
+    # On August 20 the provider knew nothing: the site's figure stands.
+    august = await db.estimates.consensus(listing.ticker_id, date(2026, 8, 20))
+    found = year(august, 2027)
+    assert (found["origin"], found["source"], found["mean"]) == (
+        "other_site",
+        MARKETWATCH,
+        Decimal("-0.69"),
+    )
+    assert found["source_url"] == (
+        "https://web.archive.org/web/20261118080329/" + MW_URL
+    )
+
+
 # --- History (phase 3) ---------------------------------------------------------
 
 

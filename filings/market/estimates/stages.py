@@ -7,7 +7,11 @@ fiscal periods (docs/estimates.md, section 9).
   on the provider's ex-dates (:func:`split_lists`), with the day the
   period's results came out; and each figure an
   agent read from a public page (``config.manual_estimates``, origin
-  ``manual``) where no stored row of the same period covers its day.
+  ``manual``) where no stored row of the same period covers its day. An
+  archived copy of another site's page (origin ``other_site``, under that
+  site's source) is placed as Yahoo's are; the forward bases and the API
+  read it only on a day no other figure of its period is known
+  (:func:`filings.market.estimates.forward.bases`).
 - ``estimate_surprises``: each quarter's final consensus against the
   provider's actual, from its live response or its quarterly record, on
   today's count, beside the company's own EPS as first printed (the KPI
@@ -59,6 +63,7 @@ from filings.models.estimates import (
     HISTORY,
     LONG_TERM,
     MANUAL,
+    OTHER_SITE,
     PER_SHARE,
     PROVIDER,
     QUARTER,
@@ -107,7 +112,8 @@ ORIGIN_RANK = {
     HISTORY: 2,
     ARCHIVE: 3,
     ARCHIVE_TREND: 4,
-    MANUAL: 5,
+    OTHER_SITE: 5,
+    MANUAL: 6,
 }
 #: The places a figure on today's count keeps (``numeric`` columns).
 _PLACES = Decimal("1e-10")
@@ -231,6 +237,18 @@ def _seen_whole(
     return spans
 
 
+def is_recalled(row: dict[str, Any]) -> bool:
+    """Whether a row is a page's figure for an earlier day than its copy's:
+    Yahoo's archived EPS trend, or another site's trends (FactSet's month
+    and three months before), dated before the copy its address names."""
+    if row["origin"] == ARCHIVE_TREND:
+        return True
+    if row["origin"] != OTHER_SITE:
+        return False
+    capture = Capture.from_link(row["source_url"])
+    return capture is not None and row["as_of"] < day_of(capture)
+
+
 def _placed(snapshots: pl.DataFrame, calendar: FiscalCalendar) -> list[dict[str, Any]]:
     """Every snapshot a period takes, one per listing, metric, period and
     day: the first origin, then the provider's date nearest the period's
@@ -287,9 +305,9 @@ def _factors(
     rows: list[dict[str, Any]], splits: dict[int, list[SplitRow]]
 ) -> dict[int, Optional[Fraction]]:
     """Each per-share snapshot's factor onto today's share count, by the
-    switch its own period's means show. An archived page's trend point
-    takes no part in finding the switch, and its factor is
-    :func:`_recalled_factor`'s: None leaves it out."""
+    switch its own period's means show. A page's figure for an earlier day
+    (:func:`is_recalled`) takes no part in finding the switch, and its
+    factor is :func:`_recalled_factor`'s: None leaves it out."""
     series: dict[tuple, list[dict[str, Any]]] = defaultdict(list)
     for row in rows:
         if row["metric"] in PER_SHARE and splits.get(row["ticker_id"]):
@@ -304,8 +322,13 @@ def _factors(
                 )
             ].append(row)
     found: dict[int, Optional[Fraction]] = {}
+    # Each period's figures on today's count, every source's, for another
+    # site's trend points across a split (:func:`_site_recalled_factor`).
+    period_levels: dict[tuple, list[tuple[date, Decimal]]] = defaultdict(list)
+    sites: list[tuple[tuple, dict[str, Any], list[Switch]]] = []
     for key, members in series.items():
-        own = [m for m in members if m["origin"] != ARCHIVE_TREND]
+        period = (key[0],) + key[2:]
+        own = [m for m in members if not is_recalled(m)]
         switched = switches([Mean(m["as_of"], m["mean"]) for m in own], splits[key[0]])
         levels: list[tuple[date, Decimal]] = []
         for m in sorted(own, key=lambda m: m["as_of"]):
@@ -314,10 +337,76 @@ def _factors(
             level = _times(m["mean"], factor)
             if level is not None:
                 levels.append((m["as_of"], level))
+        period_levels[period].extend(levels)
         for m in members:
-            if m["origin"] == ARCHIVE_TREND:
+            if not is_recalled(m):
+                continue
+            if m["origin"] == OTHER_SITE:
+                sites.append((period, m, switched))
+            else:
                 found[m["id"]] = _recalled_factor(m, switched, levels)
+    # A site's point whose day and copy stand on one count is placed first,
+    # and is a level for those a split lies between.
+    across = []
+    for period, m, switched in sites:
+        counts = _site_counts(m, switched)
+        if len(counts) == 1:
+            (factor,) = counts
+            found[m["id"]] = factor
+            level = _times(m["mean"], factor)
+            if level is not None:
+                period_levels[period].append((m["as_of"], level))
+        else:
+            across.append((period, m, counts))
+    for period, m, counts in across:
+        found[m["id"]] = _site_recalled_factor(m, counts, period_levels[period])
     return found
+
+
+def _site_counts(row: dict[str, Any], switched: list[Switch]) -> list[Fraction]:
+    """The counts another site's trend point may stand on: its copy's day's
+    first, then its own day's where a split lies between them; none where
+    the row names no copy."""
+    capture = Capture.from_link(row["source_url"])
+    if capture is None:
+        return []
+    found = [per_share_factor(day_of(capture), switched)]
+    own = per_share_factor(row["as_of"], switched)
+    return found if own == found[0] else found + [own]
+
+
+def _site_recalled_factor(
+    row: dict[str, Any], counts: list[Fraction], levels: list[tuple[date, Decimal]]
+) -> Optional[Fraction]:
+    """Another site's trend point across a split stands on the count of its
+    copy or of its own day, whichever puts it nearest, on today's count,
+    the period's figure nearest its day of any source (``levels``), the
+    copy's on a tie. FactSet mostly restates a page's earlier figures onto
+    the count of its day (Netflix's MarketWatch copies after its November
+    2025 10-for-1 split recall August's 2026 EPS at 3.23, where the copies
+    before it printed 32.3 for September), but not always at once
+    (Walmart's Barron's page of 2024-02-27, the day after its 3-for-1
+    split, prints the current 2.36 beside 7.06 a month before). With no
+    such figure, or a count that tells nothing, it is left out (None)."""
+    if not counts:
+        return None
+    if row["mean"] == 0:
+        return counts[0]
+    if not levels:
+        return None
+    # Two sources' figures of one day: the lower, so the order they load in
+    # decides nothing.
+    _, level = min(
+        levels, key=lambda lv: (abs((lv[0] - row["as_of"]).days), lv[0], lv[1])
+    )
+    scored = []
+    for rank, factor in enumerate(counts):
+        mean = _times(row["mean"], factor)
+        apart = None if mean is None else distance(mean, level)
+        if apart is None:
+            return None
+        scored.append((apart, rank, factor))
+    return min(scored)[2]
 
 
 #: How far a page's EPS trend reaches back: a split this near a trend
@@ -369,9 +458,13 @@ PeriodKey = tuple[int, str, str, Optional[int], Optional[int]]
 
 
 def _covered(rows: list[dict[str, Any]]) -> dict[PeriodKey, list[tuple[date, date]]]:
-    """Per listing and fiscal period, the days its stored rows stand."""
+    """Per listing and fiscal period, the days its stored rows stand, other
+    sites' aside: a manual row is checked against the provider, and stands
+    beside another site's figure of its day."""
     spans: dict[PeriodKey, list[tuple[date, date]]] = defaultdict(list)
     for r in rows:
+        if r["origin"] == OTHER_SITE:
+            continue
         key = (
             r["ticker_id"],
             r["metric"],
@@ -485,13 +578,13 @@ def _recalled_after_results(
     reported: dict[int, dict[Key, date]],
     filed: dict[Key, date],
 ) -> bool:
-    """An archived page's trend point dated on or after its period's
-    results: Yahoo serves a period for a while after it reports, and its
-    trend then is no consensus of the day. The live trend leaves such a
-    point out by the response's actuals (``yahoo.parse``); a page's text
-    prints no day a period was reported, so the placed period's is read
-    here (:func:`reported_on`)."""
-    if row["origin"] != ARCHIVE_TREND or row["period"] == LONG_TERM:
+    """A page's figure for an earlier day (:func:`is_recalled`) dated on or
+    after its period's results: Yahoo serves a period for a while after it
+    reports, and its trend then is no consensus of the day. The live trend
+    leaves such a point out by the response's actuals (``yahoo.parse``); a
+    page's text prints no day a period was reported, so the placed
+    period's is read here (:func:`reported_on`)."""
+    if not is_recalled(row) or row["period"] == LONG_TERM:
         return False
     day = reported_on(
         (row["fiscal_year"], row["fiscal_quarter"]),

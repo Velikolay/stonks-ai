@@ -54,6 +54,8 @@ import requests
 from lxml import html as lxml_html
 
 from filings.models.estimates import (
+    ARCHIVE,
+    ARCHIVE_TREND,
     EPS,
     EPS_GROWTH_LONG_TERM,
     LONG_TERM,
@@ -724,6 +726,8 @@ class YahooArchive:
 
     name = NAME
     per_week = PER_WEEK
+    origin = ARCHIVE
+    recalled_origin = ARCHIVE_TREND
 
     def __init__(self, http: Optional[Client] = None) -> None:
         self.client = http or client()

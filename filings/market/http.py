@@ -133,6 +133,15 @@ class Client:
         raises as :meth:`get_json` does."""
         return bytes(self._get(urls, params).content)
 
+    def get_served(
+        self, urls: Sequence[str], params: Optional[Mapping[str, str]] = None
+    ) -> tuple[bytes, str]:
+        """The body of the first of ``urls`` that answers, and the address
+        that served it once redirects were followed; raises as
+        :meth:`get_json` does."""
+        response = self._get(urls, params)
+        return bytes(response.content), str(response.url)
+
     def post_json(
         self,
         urls: Sequence[str],

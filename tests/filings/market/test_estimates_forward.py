@@ -185,6 +185,53 @@ def test_a_snapshot_is_read_for_the_stale_days_after_it_was_last_seen():
     assert sum(b.empty for b in rows) == 1
 
 
+def test_another_sites_figure_is_read_only_where_no_other_is_known():
+    june, july = date(2019, 6, 17), date(2019, 7, 15)
+    rows = bases(
+        [
+            _snap(1, "eps", 2019, june, "11.43"),
+            _snap(2, "eps", 2020, june, "12.62"),
+            # A later site's page, while the provider's June page still
+            # stands: the provider's figures stay.
+            _snap(3, "eps", 2019, july, "11.9", origin="other_site"),
+            _snap(4, "eps", 2020, july, "13.1", origin="other_site"),
+        ],
+        YEAR_ENDS,
+        REPORTED,
+        [],
+        "USD",
+    )
+    base = _on(rows, july + timedelta(days=1))
+    assert (base.eps_fy1, base.eps_fy2, base.origin) == (
+        Decimal("11.43"),
+        Decimal("12.62"),
+        "archive",
+    )
+    # Once the provider's page is stale, the site's fills the days.
+    after = june + timedelta(days=STALE_DAYS + 1)
+    filled = _on(rows, after + timedelta(days=1))
+    assert (filled.eps_fy1, filled.eps_fy2, filled.origin) == (
+        Decimal("11.9"),
+        Decimal("13.1"),
+        "other_site",
+    )
+    # Each year is read on its own: a year the provider holds keeps its
+    # figure beside a site's figure of the other.
+    mixed = bases(
+        [
+            _snap(1, "eps", 2019, july, "11.43"),
+            _snap(3, "eps", 2019, july, "11.9", origin="other_site"),
+            _snap(4, "eps", 2020, july, "13.1", origin="other_site"),
+        ],
+        YEAR_ENDS,
+        REPORTED,
+        [],
+        "USD",
+    )
+    base = _on(mixed, july + timedelta(days=1))
+    assert (base.eps_fy1, base.eps_fy2) == (Decimal("11.43"), Decimal("13.1"))
+
+
 def test_the_next_year_takes_over_the_day_after_the_results():
     rows = bases(
         [

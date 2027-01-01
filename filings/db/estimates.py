@@ -35,6 +35,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from ..core.locks import ESTIMATES_LOCK
 from ..models.estimates import (
     ACTUAL_VALUES,
+    OTHER_SITE,
     REPORT_VALUES,
     SNAPSHOT_VALUES,
     STALE_DAYS,
@@ -361,8 +362,9 @@ class EstimateOperationsAsync:
     async def consensus(self, ticker_id: int, day: date) -> list[dict[str, Any]]:
         """Each fiscal period's consensus as it stood on ``day``: its latest
         placed snapshot from that day or before, seen within
-        :data:`STALE_DAYS` of it, of a period not yet reported on it; and
-        the latest long-term rate the same way."""
+        :data:`STALE_DAYS` of it, of a period not yet reported on it, another
+        site's only where no other is (the forward bases' rule); and the
+        latest long-term rate the same way."""
         rows = await self._all(
             f"SELECT DISTINCT ON (metric, period, fiscal_year, fiscal_quarter) "
             f"{_CONSENSUS_COLUMNS} FROM {CONSENSUS} "
@@ -370,7 +372,7 @@ class EstimateOperationsAsync:
             "AND seen_through >= :since "
             "AND (reported_on IS NULL OR reported_on > :d) "
             "ORDER BY metric, period, fiscal_year, fiscal_quarter, "
-            "as_of DESC, snapshot_id DESC",
+            f"origin = '{OTHER_SITE}', as_of DESC, snapshot_id DESC",
             t=ticker_id,
             d=day,
             since=day - timedelta(days=STALE_DAYS),

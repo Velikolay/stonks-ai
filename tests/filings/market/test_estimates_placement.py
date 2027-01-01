@@ -1043,3 +1043,138 @@ def test_a_listing_the_provider_lists_no_action_for_takes_the_filings_splits():
     filed = filed_splits(_actions((5, date(2022, 8, 25), "3", "1")), 5)
     assert split_lists(_actions(), filed, TESLA) == {}
     assert split_lists(_actions(), filed, TESLA, [5])[5] == [(date(2022, 8, 25), 3, 1)]
+
+
+def _other_site(
+    frame: pl.DataFrame, copies: dict[int, tuple[str, str]]
+) -> pl.DataFrame:
+    """``frame`` with the rows of ``copies`` (id to site and copy timestamp)
+    another site's, under its own source, with its copy's address."""
+    site = {i: s for i, (s, _) in copies.items()}
+    link = {
+        i: f"https://web.archive.org/web/{t}/https://www.marketwatch.com/x"
+        for i, (_, t) in copies.items()
+    }
+    return frame.with_columns(
+        pl.col("id")
+        .replace_strict(site, default=pl.col("source"), return_dtype=pl.String)
+        .alias("source"),
+        pl.col("id")
+        .replace_strict(link, default=pl.col("source_url"), return_dtype=pl.String)
+        .alias("source_url"),
+    )
+
+
+def test_another_sites_rows_keep_their_source_and_its_earlier_days_are_recalled():
+    snapshots = _other_site(
+        _snapshots(
+            # A month before its copy, before fiscal 2026's results: stands.
+            _year_row(
+                1,
+                "other_site",
+                date(2026, 7, 30),
+                date(2026, 7, 30),
+                "8.7",
+                date(2026, 9, 30),
+            ),
+            # A month before its copy, after the results of October 30.
+            _year_row(
+                2,
+                "other_site",
+                date(2026, 11, 2),
+                date(2026, 11, 2),
+                "8.8",
+                date(2026, 9, 30),
+            ),
+            # A copy's own figure of its day is the page's, and stays.
+            _year_row(
+                3,
+                "other_site",
+                date(2026, 11, 5),
+                date(2026, 11, 5),
+                "8.9",
+                date(2026, 9, 30),
+            ),
+            # The provider's page of the same day stands beside it.
+            _year_row(
+                4,
+                "archive",
+                date(2026, 7, 30),
+                date(2026, 7, 30),
+                "8.6",
+                date(2026, 9, 30),
+            ),
+        ),
+        {
+            1: ("marketwatch", "20260830120000"),
+            2: ("marketwatch", "20261202120000"),
+            3: ("stockanalysis", "20261105120000"),
+        },
+    )
+    out = _run(1, APPLE, snapshots)
+    rows = {r["snapshot_id"]: r for r in out.iter_rows(named=True)}
+    assert sorted(rows) == [1, 3, 4]
+    assert (rows[1]["origin"], rows[1]["source"]) == ("other_site", "marketwatch")
+    assert (rows[3]["origin"], rows[3]["source"]) == ("other_site", "stockanalysis")
+    assert rows[4]["source"] == "yahoo"
+
+
+def test_a_manual_estimate_stands_beside_another_sites_figure_of_its_day():
+    # Fiscal 2027 on December 20, which no provider row covers: a site's
+    # figure of that day does not stand in for the provider's check.
+    snapshots = _other_site(
+        pl.concat(
+            [
+                APPLE_SNAPSHOTS,
+                _snapshots(
+                    _year_row(
+                        900, "other_site", date(2026, 12, 20), date(2026, 12, 20), "9.5"
+                    )
+                ),
+            ]
+        ),
+        {900: ("stockanalysis", "20261220120000")},
+    )
+    out = _run(1, APPLE, snapshots, manual=APPLE_MANUAL)
+    ids = set(out["snapshot_id"].to_list())
+    assert {900, -100004} <= ids
+
+
+def test_another_sites_trend_across_a_split_takes_the_count_that_lines_it_up():
+    # Apple's 4-for-1 split on 2026-11-02: MarketWatch's copy of December 1
+    # recalls November 1 on the new count, Barron's copy of November 3 on
+    # the old one, as Walmart's did the day after its 2024 split.
+    year = date(2027, 9, 30)
+    snapshots = _other_site(
+        _snapshots(
+            _year_row(
+                1, "archive", date(2026, 10, 28), date(2026, 10, 28), "9.6", year
+            ),
+            _year_row(
+                2, "other_site", date(2026, 11, 1), date(2026, 11, 1), "2.41", year
+            ),
+            _year_row(
+                3, "other_site", date(2026, 10, 3), date(2026, 10, 3), "9.62", year
+            ),
+            # With no figure of the period to line it up with: left out.
+            _year_row(
+                4,
+                "other_site",
+                date(2026, 11, 1),
+                date(2026, 11, 1),
+                "2.5",
+                date(2028, 9, 30),
+            ),
+        ),
+        {
+            2: ("marketwatch", "20261201120000"),
+            3: ("barrons", "20261103120000"),
+            4: ("marketwatch", "20261201120000"),
+        },
+    )
+    out = _run(1, APPLE, snapshots, actions=_actions((1, date(2026, 11, 2), 4, 1)))
+    rows = {r["snapshot_id"]: r for r in out.iter_rows(named=True)}
+    assert sorted(rows) == [1, 2, 3]
+    assert rows[1]["split_factor"] == 0.25 and rows[1]["mean"] == Decimal("2.4")
+    assert rows[2]["split_factor"] == 1.0 and rows[2]["mean"] == Decimal("2.41")
+    assert rows[3]["split_factor"] == 0.25 and rows[3]["mean"] == Decimal("2.405")
