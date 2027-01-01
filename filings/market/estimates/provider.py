@@ -35,6 +35,11 @@ class UnknownSymbol(ProviderError):
     """The provider has no listing under that symbol."""
 
 
+class CrumbRefused(ProviderError):
+    """The provider refused the session itself (a cookie or token), so no
+    listing can be asked until it is fixed."""
+
+
 class EstimatesProvider(Protocol):
     """A source of today's consensus."""
 
