@@ -286,30 +286,45 @@ def asked_on(members: Iterable[Member], day: date) -> list[Member]:
     return [m for m in members if m.asked_on(day)]
 
 
-def with_seed(live: Sequence[Member], seed: Sequence[Member]) -> list[Member]:
-    """The live membership with the reviewed file's word on top: an
-    excluded listing is out, by symbol or CIK; a pinned one is in while
-    no live row of its company is asked for; and a row of a company the
-    live list has no row of at all (one added by hand, an onboarded
-    company) is taken."""
+def is_excluded(m: Member, excluded: Sequence[Member]) -> bool:
+    """Whether the git file's exclusions name ``m``, by symbol or CIK."""
+    return any(m.cik == x.cik or same_symbol(m.symbol, x.symbol) for x in excluded)
+
+
+def seeded(live: Sequence[Member], seed: Sequence[Member]) -> list[Member]:
+    """The git file's rows asked beside the live list: a pin while no live
+    row of its company is asked for, and every row of a company the live
+    list has no row of at all (one added by hand, an onboarded company, a
+    rename's old and new symbol alike). They are read from the git file
+    each time and never written into the live list, so a row taken out of
+    the git file stops being asked."""
     excluded = [m for m in seed if m.tier == EXCLUDED]
-
-    def out(m: Member) -> bool:
-        return any(m.cik == x.cik or same_symbol(m.symbol, x.symbol) for x in excluded)
-
-    kept = [m for m in live if not out(m)]
+    kept = [m for m in live if not is_excluded(m, excluded)]
     # Against the live rows alone: a company the live list lacks keeps
-    # every row the git file has of it (a rename's old and new symbol).
+    # every row the git file has of it.
     in_live = {m.cik for m in kept}
+    asked = {m.cik for m in kept if m.removed_on is None}
+    found: list[Member] = []
     for x in seed:
         if x.tier == EXCLUDED:
             continue
         if x.tier == PINNED and x.removed_on is None:
-            if not any(m.cik == x.cik and m.removed_on is None for m in kept):
-                kept.append(x)
+            if x.cik not in asked:
+                found.append(x)
+                asked.add(x.cik)
         elif x.cik not in in_live:
-            kept.append(x)
-    return kept
+            found.append(x)
+            if x.removed_on is None:
+                asked.add(x.cik)
+    return found
+
+
+def with_seed(live: Sequence[Member], seed: Sequence[Member]) -> list[Member]:
+    """The live membership with the reviewed file's word on top: an
+    excluded listing is out, by symbol or CIK, and the git file's rows of
+    :func:`seeded` are in."""
+    excluded = [m for m in seed if m.tier == EXCLUDED]
+    return [m for m in live if not is_excluded(m, excluded)] + seeded(live, seed)
 
 
 # --- The first build -------------------------------------------------------

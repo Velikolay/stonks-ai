@@ -3966,8 +3966,10 @@ make estimates-capture-backup          # make estimates-backup DEST=backups, the
   hits 20 failures in a row or a refused crumb seals and exits 3.
 - The capture's list changes every Sunday (`make
   estimates-universe-update`, docs/estimates.md, section 18.5), written
-  under `<root>/universe/` as a new file each time, with the git file's
-  pins and exclusions on top. A new listing of $1 billion or more is
+  under `<root>/universe/` as a new file each time. The git file's pins,
+  exclusions and hand-added rows go on top each time the list is read and
+  are never written into it, so a pin taken out of the git file stops
+  being asked the next night. A new listing of $1 billion or more is
   admitted at once, and any other company once it clears its tier's
   floors, with no cap on the total. A member leaves only when Yahoo has
   not known it for ten nights, or the SEC's tickers file has listed it on

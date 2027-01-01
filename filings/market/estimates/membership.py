@@ -13,9 +13,11 @@ file each time the list changes, so every earlier list is kept:
 
 ``<stamp>`` is the run's start in UTC (``20270103T020000Z``), so the names
 sort by time and two hosts never take one name. The git file's word is
-on top of the live list (:func:`~.universe.with_seed`): an exclusion is
-out, a pin in, and a row added by hand for a company the live list lacks
-is taken.
+on top of the live list each time it is read (:func:`~.universe.with_seed`):
+an exclusion is out, a pin in, and a row added by hand for a company the
+live list lacks is taken. The live list holds only the rows the rules
+made, never a git row, so a row taken out of the git file stops being
+asked the next night.
 
 The update (:func:`update`) is pure: the script reads the sources and
 writes the files. What it decides:
@@ -35,12 +37,17 @@ writes the files. What it decides:
   25-NSE, 15-12B, 15-12G) is evidence the changes file keeps, and removes
   nothing by itself: companies file them for a class of notes, or on
   moving between exchanges. ``removed_on`` is the last day the provider
-  answered. A pinned or onboarded company is never removed by a rule; its
-  evidence is reported as ``held``.
+  answered. An onboarded member, a company of ``company-ids.csv`` and a
+  company the git file pins are never removed by a rule; their evidence
+  is reported as ``held``.
 - **Renames**: a member's symbol no longer in the tickers file for its
   CIK, where the CIK lists another common ticker the provider quotes. The
   old row ends the day before, and a row of the new symbol begins.
 - **Moves**: a member listed on another exchange than its row says.
+
+A row of the git file is asked, and the rules read it, but only report:
+a rename, a move or the evidence on it is ``held``, and a person edits
+the file.
 """
 
 from __future__ import annotations
@@ -79,6 +86,7 @@ from .universe import (
     Floor,
     Member,
     is_common,
+    is_excluded,
     parse,
     render,
     same_symbol,
@@ -416,6 +424,128 @@ def _last_day(m: Member, seen: Served, day: date) -> date:
     return max(last, m.added_on)
 
 
+def first_list(seed: Sequence[Member]) -> list[Member]:
+    """The live list before the first update: the git file's rows but its
+    pins and exclusions, which stay the git file's own."""
+    return [m for m in seed if m.tier not in (PINNED, EXCLUDED)]
+
+
+def _judge(
+    m: Member,
+    day: date,
+    *,
+    safe: bool,
+    filings: Sequence[Filing],
+    listings: Mapping[int, Sequence[Listing]],
+    candidates: Mapping[str, Candidate],
+    unlisted: Mapping[int, date],
+    seen: Served,
+) -> tuple[Member, Optional[Member], list[Change]]:
+    """One asked member under the rules: its row after them, the row of a
+    new symbol it was renamed to, and what was seen."""
+    changes: list[Change] = []
+    for f in sorted(filings, key=lambda f: f.filed):
+        changes.append(
+            Change(
+                EVIDENCE,
+                m.symbol,
+                m.cik,
+                "filing",
+                f"Form {f.form} filed {f.filed} ({f.accession})",
+            )
+        )
+    tickers = listings.get(m.cik, ())
+    mine = next((t for t in tickers if same_symbol(t.ticker, m.symbol)), None)
+    if mine is not None:
+        if mine.exchange and mine.exchange != m.exchange:
+            m = replace(m, exchange=mine.exchange)
+            changes.append(
+                Change(MOVED, m.symbol, m.cik, "exchange", f"now on {mine.exchange}")
+            )
+    elif tickers:
+        quoted = [
+            candidates[t.ticker.replace(".", "-")]
+            for t in tickers
+            if t.ticker.replace(".", "-") in candidates
+        ]
+        successor = _best(
+            c for c in quoted if c.quote_type == "EQUITY" and c.market_cap
+        )
+        if successor is not None:
+            last = max(m.added_on, day - timedelta(days=1))
+            renamed = replace(
+                m,
+                symbol=successor.symbol,
+                name=successor.name or m.name,
+                exchange=successor.exchange or m.exchange,
+                added_on=day,
+                removed_on=None,
+                note=f"renamed from {m.symbol}",
+            )
+            changes.append(
+                Change(
+                    RENAMED,
+                    m.symbol,
+                    m.cik,
+                    "tickers",
+                    f"the tickers file lists {successor.symbol}, not {m.symbol}",
+                    tier=m.tier,
+                    to=successor.symbol,
+                )
+            )
+            ended = replace(
+                m,
+                removed_on=last,
+                note=_noted(m.note, f"renamed to {successor.symbol}"),
+            )
+            return ended, renamed, changes
+    else:
+        since = unlisted.get(m.cik, day)
+        gone = day - since >= DELISTED_FOR
+        detail = f"not on an exchange in the SEC's tickers file since {since}"
+        if gone and not safe:
+            changes.append(
+                Change(REMOVED, m.symbol, m.cik, "not_listed", detail, tier=m.tier)
+            )
+            left = replace(
+                m,
+                removed_on=_last_day(m, seen, day),
+                note=_noted(m.note, f"delisted: {detail}"),
+            )
+            return left, None, changes
+        changes.append(
+            Change(HELD if gone else EVIDENCE, m.symbol, m.cik, "not_listed", detail)
+        )
+    if seen.unknown_nights >= UNKNOWN_NIGHTS:
+        detail = f"unknown to the provider {seen.unknown_nights} nights in a row" + (
+            f", last answered {seen.last_ok}" if seen.last_ok else ""
+        )
+        if safe:
+            changes.append(Change(HELD, m.symbol, m.cik, "unknown", detail))
+            return m, None, changes
+        changes.append(Change(REMOVED, m.symbol, m.cik, "unknown", detail, tier=m.tier))
+        left = replace(
+            m,
+            removed_on=_last_day(m, seen, day),
+            note=_noted(m.note, f"left: {detail}"),
+        )
+        return left, None, changes
+    return m, None, changes
+
+
+def _held_in_git(c: Change) -> Change:
+    """What the rules would change on a row of the git file, which no rule
+    changes: a person edits the file."""
+    if c.action in (EVIDENCE, HELD):
+        return c
+    return replace(
+        c,
+        action=HELD,
+        detail=f"{c.detail} (would be {c.action}; the git file's row is left "
+        "to a person)",
+    )
+
+
 def update(
     members: Sequence[Member],
     day: date,
@@ -427,22 +557,27 @@ def update(
     filings: Sequence[Filing] = (),
     served: Mapping[str, Served] = {},
     excluded: Sequence[Member] = (),
+    seeded: Sequence[Member] = (),
     protected: Iterable[str] = (),
     protected_ciks: Iterable[int] = (),
     floors: Mapping[str, Floor] = FLOORS,
 ) -> Outcome:
     """The live list after ``day``'s update.
 
-    ``members`` is the live list with the git file's word on top;
-    ``listings`` the common tickers each CIK lists on an exchange today;
-    ``candidates`` each listed ticker the provider quoted, by symbol, with
-    the filer, SIC and analysts where they were read; ``new_ciks`` the
-    companies new since the baseline copy; ``unlisted`` the day each
-    member's company was first seen unlisted; ``filings`` the delisting
-    forms filed since the last update; ``served`` the capture's answers;
-    ``excluded`` the git file's exclusions; ``protected`` the symbols
-    (``company-ids.csv``'s) and ``protected_ciks`` the companies (the git
-    file's pins) no rule removes.
+    ``members`` is the live list alone, the rows the rules made (before
+    the first update, the first build's: :func:`first_list`); ``seeded``
+    the git file's rows asked beside it (:func:`~.universe.seeded`), which
+    the rules only report on and never write into the live list, so a pin
+    taken out of the git file stops being asked. ``listings`` is the common
+    tickers each CIK lists on an exchange today; ``candidates`` each listed
+    ticker the provider quoted, by symbol, with the filer, SIC and analysts
+    where they were read; ``new_ciks`` the companies new since the baseline
+    copy; ``unlisted`` the day each member's company was first seen
+    unlisted; ``filings`` the delisting forms filed since the last update;
+    ``served`` the capture's answers; ``excluded`` the git file's
+    exclusions, whose live rows are left as they are and not asked;
+    ``protected`` the symbols (``company-ids.csv``'s) and
+    ``protected_ciks`` the companies (the git file's pins) no rule removes.
     """
     changes: list[Change] = []
     rows = list(members)
@@ -451,115 +586,41 @@ def update(
     by_cik_filings: dict[int, list[Filing]] = defaultdict(list)
     for f in filings:
         by_cik_filings[f.cik].append(f)
+
+    def judged(m: Member, safe: bool) -> tuple[Member, Optional[Member], list[Change]]:
+        return _judge(
+            m,
+            day,
+            safe=safe,
+            filings=by_cik_filings.get(m.cik, ()),
+            listings=listings,
+            candidates=candidates,
+            unlisted=unlisted,
+            seen=served.get(m.symbol, Served()),
+        )
+
     added: list[Member] = []
     for n, m in enumerate(rows):
-        if m.removed_on is not None or m.tier == EXCLUDED:
+        if m.removed_on is not None or is_excluded(m, excluded):
             continue
         safe = (
-            m.tier in (PINNED, ONBOARDED)
+            m.tier == ONBOARDED
             or m.symbol.replace(".", "-") in keep_symbols
             or m.cik in keep_ciks
         )
-        for f in sorted(by_cik_filings.get(m.cik, ()), key=lambda f: f.filed):
-            changes.append(
-                Change(
-                    EVIDENCE,
-                    m.symbol,
-                    m.cik,
-                    "filing",
-                    f"Form {f.form} filed {f.filed} ({f.accession})",
-                )
-            )
-        tickers = listings.get(m.cik, ())
-        mine = next((t for t in tickers if same_symbol(t.ticker, m.symbol)), None)
-        seen = served.get(m.symbol, Served())
-        if mine is not None:
-            if mine.exchange and mine.exchange != m.exchange:
-                rows[n] = m = replace(m, exchange=mine.exchange)
-                changes.append(
-                    Change(
-                        MOVED, m.symbol, m.cik, "exchange", f"now on {mine.exchange}"
-                    )
-                )
-        elif tickers:
-            quoted = [
-                candidates[t.ticker.replace(".", "-")]
-                for t in tickers
-                if t.ticker.replace(".", "-") in candidates
-            ]
-            successor = _best(
-                c for c in quoted if c.quote_type == "EQUITY" and c.market_cap
-            )
-            if successor is not None:
-                last = max(m.added_on, day - timedelta(days=1))
-                rows[n] = replace(
-                    m,
-                    removed_on=last,
-                    note=_noted(m.note, f"renamed to {successor.symbol}"),
-                )
-                added.append(
-                    replace(
-                        m,
-                        symbol=successor.symbol,
-                        name=successor.name or m.name,
-                        exchange=successor.exchange or m.exchange,
-                        added_on=day,
-                        removed_on=None,
-                        note=_noted(
-                            m.note if m.tier == PINNED else "",
-                            f"renamed from {m.symbol}",
-                        ),
-                    )
-                )
-                changes.append(
-                    Change(
-                        RENAMED,
-                        m.symbol,
-                        m.cik,
-                        "tickers",
-                        f"the tickers file lists {successor.symbol}, not {m.symbol}",
-                        tier=m.tier,
-                        to=successor.symbol,
-                    )
-                )
-                continue
-        else:
-            since = unlisted.get(m.cik, day)
-            gone = day - since >= DELISTED_FOR
-            detail = f"not on an exchange in the SEC's tickers file since {since}"
-            if gone and not safe:
-                rows[n] = replace(
-                    m,
-                    removed_on=_last_day(m, seen, day),
-                    note=_noted(m.note, f"delisted: {detail}"),
-                )
-                changes.append(
-                    Change(REMOVED, m.symbol, m.cik, "not_listed", detail, tier=m.tier)
-                )
-                continue
-            changes.append(
-                Change(
-                    HELD if gone else EVIDENCE, m.symbol, m.cik, "not_listed", detail
-                )
-            )
-        if seen.unknown_nights >= UNKNOWN_NIGHTS:
-            detail = (
-                f"unknown to the provider {seen.unknown_nights} nights in a row"
-                + (f", last answered {seen.last_ok}" if seen.last_ok else "")
-            )
-            if safe:
-                changes.append(Change(HELD, m.symbol, m.cik, "unknown", detail))
-                continue
-            rows[n] = replace(
-                m,
-                removed_on=_last_day(m, seen, day),
-                note=_noted(m.note, f"left: {detail}"),
-            )
-            changes.append(
-                Change(REMOVED, m.symbol, m.cik, "unknown", detail, tier=m.tier)
-            )
+        rows[n], renamed, found = judged(m, safe)
+        if renamed is not None:
+            added.append(renamed)
+        changes += found
+    for m in seeded:
+        if m.removed_on is None:
+            changes += [_held_in_git(c) for c in judged(m, True)[2]]
     rows += added
-    active = {m.cik for m in rows if m.removed_on is None and m.tier != EXCLUDED}
+    active = {
+        m.cik
+        for m in [*rows, *seeded]
+        if m.removed_on is None and not is_excluded(m, excluded)
+    }
     out_ciks = {x.cik for x in excluded}
     new = set(new_ciks)
     for cik in sorted(listings):

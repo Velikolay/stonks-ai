@@ -259,14 +259,52 @@ def test_a_company_off_every_exchange_for_thirty_days_leaves():
 
 def test_a_pinned_or_onboarded_member_is_held_not_removed():
     gone = Served(last_ok=DAY - timedelta(days=20), unknown_nights=12)
+    live = [
+        _member("PIN", 60),
+        _member("NFLX", 61),
+        _member("ONB", 62, universe.ONBOARDED),
+    ]
+    found = _listings(_listing("PIN", 60), _listing("NFLX", 61), _listing("ONB", 62))
+    served = {"PIN": gone, "NFLX": gone, "ONB": gone}
+    # PIN's company is pinned in the git file, NFLX is a company-ids.csv
+    # ticker, ONB was onboarded.
     outcome = _update(
-        [_member("PIN", 60, universe.PINNED, note="a test"), _member("NFLX", 61)],
-        listings=_listings(_listing("PIN", 60), _listing("NFLX", 61)),
-        served={"PIN": gone, "NFLX": gone},
-        protected=["NFLX"],
+        live, listings=found, served=served, protected=["NFLX"], protected_ciks=[60]
     )
     assert not outcome.changed
-    assert [c.action for c in outcome.changes] == [membership.HELD, membership.HELD]
+    assert [c.action for c in outcome.changes] == [membership.HELD] * 3
+    # With the pin gone from the git file, the rules remove the live row.
+    unpinned = _update(live, listings=found, served=served, protected=["NFLX"])
+    assert [c.symbol for c in unpinned.of(membership.REMOVED)] == ["PIN"]
+
+
+def test_a_git_row_is_asked_and_reported_but_never_written_into_the_live_list():
+    pin = _member("FB", 1326801, universe.PINNED, exchange="Nasdaq", note="keep it")
+    outcome = _update(
+        [_member("AAPL", 1)],
+        listings=_listings(_listing("AAPL", 1), _listing("META", 1326801, "Nasdaq")),
+        candidates={
+            "META": _candidate("META", 1326801, market_cap=5e11, price=1, volume=1)
+        },
+        seeded=[pin],
+    )
+    # The rename is the git file's to make: held, and no new live list.
+    assert not outcome.changed
+    (held,) = outcome.changes
+    assert (held.action, held.symbol, held.to) == (membership.HELD, "FB", "META")
+    assert "would be renamed" in held.detail
+    # Its company counts as asked, so it is not admitted as a live row.
+    assert [m.symbol for m in outcome.members] == ["AAPL"]
+
+
+def test_the_first_live_list_is_the_git_files_rows_but_its_pins_and_exclusions():
+    seed = [
+        _member("AAPL", 1),
+        _member("HAND", 3, universe.ONBOARDED, note="onboarded by hand"),
+        _member("PIN", 2, universe.PINNED, note="keep it"),
+        _member("BAD", 4, universe.EXCLUDED, note="a fund"),
+    ]
+    assert [m.symbol for m in membership.first_list(seed)] == ["AAPL", "HAND"]
 
 
 def test_a_member_below_every_floor_stays():
@@ -603,6 +641,32 @@ def test_an_update_writes_the_list_its_changes_and_what_it_read(tmp_path):
     assert len(membership.files(root, membership.MEMBERS, "csv")) == 1
     assert len(membership.files(root, membership.CHANGES, "json")) == 1
     assert len(membership.tickers_copies(root)) == 3
+
+
+def test_a_pin_is_asked_from_the_git_file_and_stops_when_taken_out(tmp_path):
+    root = tmp_path / "capture"
+    apple = _member("AAPL", 1, exchange="Nasdaq")
+    seed = _seed(
+        tmp_path / "universe.csv",
+        apple,
+        _member("PIN", 7, universe.PINNED, note="keep it"),
+    )
+    sec = _Sec([[1, "Apple", "AAPL", "Nasdaq"], [7, "Pinned", "PIN", "NYSE"]])
+    yahoo = _Yahoo({"AAPL": _quote(3e12, 5e7), "PIN": _quote(5e8, 10)})
+    status = estimate_capture.run_universe_update(
+        root, seed_path=seed, sec=sec, provider=yahoo, protected=["AAPL"]  # type: ignore[arg-type]
+    )
+    assert status == 0
+    live = membership.read_members(root)
+    assert live is not None and [m.symbol for m in live] == ["AAPL"]
+    asked = estimate_capture.members_for(root, DAY, seed)
+    assert [(m.symbol, m.tier) for m in asked] == [
+        ("AAPL", universe.LARGE),
+        ("PIN", universe.PINNED),
+    ]
+    # Taken out of the git file, the pin is asked no more from the next night.
+    _seed(seed, apple)
+    assert [m.symbol for m in estimate_capture.members_for(root, DAY, seed)] == ["AAPL"]
 
 
 class _Refusing(_Yahoo):

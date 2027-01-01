@@ -947,7 +947,11 @@ def run_universe_update(
         )
         seed = _seed(seed_path)
         live = membership.read_members(root)
-        members = universe.with_seed(live if live is not None else seed, seed)
+        # The rules work on the live list alone; the git file's rows are
+        # asked beside it and never written into it.
+        own = live if live is not None else membership.first_list(seed)
+        git_rows = universe.seeded(own, seed)
+        members = universe.with_seed(own, seed)
         excluded = [m for m in seed if m.tier == universe.EXCLUDED]
         active = [
             m for m in members if m.removed_on is None and m.tier != universe.EXCLUDED
@@ -1035,7 +1039,7 @@ def run_universe_update(
             list(protected) if protected is not None else list(first_tickers().values())
         )
         outcome = membership.update(
-            members,
+            own,
             day,
             listings=listings,
             candidates=candidates,
@@ -1046,6 +1050,7 @@ def run_universe_update(
                 root, [m.symbol for m in active] + list(candidates), day
             ),
             excluded=excluded,
+            seeded=git_rows,
             protected=kept,
             protected_ciks=[m.cik for m in seed if m.tier == universe.PINNED],
         )
@@ -1077,7 +1082,7 @@ def run_universe_update(
                     "changes": [c.json() for c in outcome.changes],
                 },
             )
-        asked = [m for m in outcome.members if m.asked_on(day)]
+        asked = universe.asked_on(universe.with_seed(outcome.members, seed), day)
         print(
             f"{day}: {len(asked)} listings asked; "
             f"{len(outcome.of(membership.ADMITTED))} admitted, "
