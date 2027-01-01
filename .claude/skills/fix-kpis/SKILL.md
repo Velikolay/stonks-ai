@@ -31,9 +31,10 @@ its siblings have, lack the year beside four quarters, or lose its
 guidance to another unit. A KPI the company prints can be missing from
 the catalog altogether. `17` lists a gap only between a series' own first
 and last quarter, so none of these is a row there. They went unflagged
-until an owner read the page (Walmart's review of December 2026,
-[docs/wmt-kpi-review-2026-12.md](../../../docs/wmt-kpi-review-2026-12.md):
-23 problems in three rounds, most of them gaps).
+until an owner read the page (Walmart's review of December 2026: 23
+problems in three rounds, most of them gaps, each with its cause and the
+`19` section that now shows it in the casebook's [Series short of the
+company span](references/casebook.md#series-short-of-the-company-span-walmart-2026-12)).
 
 So treat every shortfall as a gap until a document shows the company did
 not print the figure. "Not printed" is a finding you make by opening the

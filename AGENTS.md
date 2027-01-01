@@ -3532,7 +3532,8 @@ after it, and the walk goes on to the heading above the run (`setting` in
 [clauses.py](filings/kpis/clauses.py)), also past a sub-bullet that ends
 in a figure ("◦... will benefit growth for Q4": Walmart International's
 eCommerce growth in its Q3 FY2024 release had read as Walmex's and
-China's). A label as filed that the statements renamed names the
+China's). A bullet that is little more than a name ("•Sam's Club U.S.")
+still heads the sub-bullets under it. A label as filed that the statements renamed names the
 segment too, where it names that one member and is not the company's
 own name (`other_names` in [segments.py](filings/kpis/segments.py),
 `with_member_names` in [proposals.py](filings/kpis/proposals.py)):
@@ -3550,7 +3551,12 @@ model-only, 63 in production, 0 and 2 wrong; company wrong facts fell
 Every proposal then passes the checks in
 [proposals.py](filings/kpis/proposals.py), all deterministic: the number is
 printed in the sentence ("0%" counts, a bare 0 does not; the value kept is the sentence's own number and
-scale, "97 billion", since the model is unreliable about scale), the
+scale, "97 billion", since the model is unreliable about scale; where the
+sentence prints the value twice, every check and the verifier read the
+print nearest a mention of the KPI, `locate_near` in
+[grounding.py](filings/kpis/grounding.py): Walmart's flattened outlook
+line prints capital expenditures' "Approximately 3.5% of net sales" after
+net sales' "Increase 3.5% to 4.5%"), the
 sentence matches the KPI's `quote_pattern`, a result's period had ended at
 publication and guidance's had not, and an anchor's result (revenue,
 operating income, net income) sits within 20% of the figure the filings

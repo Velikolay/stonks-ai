@@ -98,6 +98,7 @@ until fixed.
 | A 10-K's MD&A that only refers to the annual report | Item 7 says the MD&A is incorporated by reference to Exhibit 13 (Walmart's 10-Ks to fiscal 2017, S&P Global's to 2010), so the stored section held no figure | Fixed: `ingest_mdna` reads the EX-13's MD&A instead and replaces a stub nothing was read from (`by_reference`, `annual_report_url` in `mdna.py`) |
 | A 20-F filer's MD&A | Item 5, Operating and Financial Review | Read since December 2026 (`mdna.py`); ASML's integrated reports from about 2020 have no Item 5 heading and stay out |
 | Transcripts and data files on an IR site not on Q4's feed | A results page that links every quarter's files, or one URL per quarter | An `ir-sources.csv` row of kind `links` (pattern on the file URLs; Walmart, AMD) or `template` (`{year}`, `{quarter}`; Microsoft). Dry-run `ir.page_links` on the saved page first and check every file's type and period |
+| After an `ir` run, a quarter's figures quote documents dated the day of the run, not the release's, and the site's documents are stored twice | The site moved every file under a new cache-busting folder (Walmart's `/_assets/_<hash>/`, December 2026: 298 documents; AMD's CDN folder), so each URL looked new and took the run's date | Handled in code (`ir.stored_url` drops such a folder anywhere in the path, and a stored document keeps its first date). A site with another scheme needs the same rule there; delete the copies only after a CSV backup of their rows |
 | An IR site that refuses an identified client (Alphabet, Tesla, Broadcom, TSMC, ASML) | Cloudflare or Akamai | Nothing that poses as a browser. Check the feed path and the files' CDN host alone first: Costco's pages are walled and its feed is not. The `wayback` kind reads the Internet Archive's copies; its rows are commented out pending the owner's decision |
 | MD&A key metrics never proposed though the documents are stored (Palantir's customer count, average revenue of the top twenty customers, remaining deal value: no series at all) | `kpi_propose`'s default types leave out `mdna` and `supplement` | Propose with `--types` naming them (`...,release,deck,report,mdna,supplement`), and dry-run first: it asks every 10-Q and 10-K |
 | An IR site built by script, whose Q4 feed lists one year (Palantir: 2020 only) | The page loads each year's list from a static page (`investors.palantir.com/reports-YYYY.html`); find it in the site's bundle | One `links` row per year page; a file that names a fiscal year alone ("FY 2021 Business Update") is that year's fourth quarter (`link_period`) |
@@ -141,7 +142,7 @@ reason.
 | Every in-the-quarter figure of an IR document a quarter late | The Q4 Inc feed's `ReportDate` was a later release's (Visa's fiscal Q3 2008 to Q2 2009 reports) and no XBRL filing gives those quarters an end | Fixed: the quarter's end is estimated from the company's year ends (`FiscalCalendar.period_end_of`) and the document dated by the next EDGAR earnings release; `make documents-ingest SOURCES=ir` re-dates stored documents |
 | A global KPI duplicating a company series (Uber's MAPCs as `monthly_active_users`) | The global key's words name the company's own table KPI | A company row of the global key with an empty `quote_pattern` (table-only) |
 | Segment figures with no member (Walmart U.S., International, Sam's Club growth: 236 rejected as parts) | Prose facts carry `axis`/`member` but the model never assigns one | Open: the largest recall gain left for Walmart |
-| Adjusted EPS guidance as GAAP `eps_diluted` (Walmart from FY2019; Visa's calls from FY2024 Q3) | Calls say "EPS" for the adjusted figure the release labels | Open |
+| Adjusted EPS guidance as GAAP `eps_diluted` (Walmart from FY2019; Visa's calls from FY2024 Q3) | Calls say "EPS" for the adjusted figure the release labels | Open (issue 34). Walmart's call figures are manual facts 1500149-1500152 under `non_gaap_eps_diluted` |
 | A margin "of Gross Bookings" as `non_gaap_operating_margin` (Uber 2026) | Another denominator | Open: a margin's denominator other than revenue is another basis |
 | Split-adjusted and as-filed EPS in one series (Netflix 2004, 2015, 2025) | First print wins | Open: a split adjustment in the KPI stage |
 | A prior-year per-share comparative on the post-split count filed as that year's print (Alphabet's FY2014 releases: 2013 GAAP EPS 4.95 against 9.90 first printed) | A split falls between the period and the document; nothing checks it | Rejected `other basis`; open: drop such a comparative when `stock_splits` has a split between them (issue 28) |
@@ -198,7 +199,8 @@ From the Walmart re-run of 2026-12-16, after the PDF segment-heading fix
 | A market slide's bullets filed on the segment (Walmart's "Walmart International - key market highlights Canada"; issues 38, 104) | The market slide's title starts with the segment's name, so it was shown to the model as the segment's heading | Fixed for the heading: a title that says market after the segment's name heads no segment ("Market Intelligence" keeps its own). The model can still file such a bullet on the segment from other words |
 | A Walmex bullet filed on Sam's Club (decks FY27 Q2 and Q3: "In Mexico, comp sales grew 1.6%, led by Sam's Club • eCommerce growth of 16.2%", where the release gives Sam's Club 30%; issue 101) | Sam's Club is also a Walmex format, named in the bullet before; the Walmex slide title does not reach the sentence | Rejected `part`. Open |
 | A full-year highlight filed as Q4 ("Full-year highlights … Walmart U.S. eCommerce sales grew 12% and 23% on a two-year stack", FY22 and FY23 HTML releases; issue 102) | The "Full-year highlights" heading is not read as the period; the PDF copies of the same releases got the year | Rejected `period`. Open |
-| A segment slide's bullet still filed on the company (decks: "Sam's Club - quarterly financial highlights Sales • eCommerce sales increased approximately 28%", "31% growth in Walmart Connect advertising"; issue 100) | The PDF copy prints the page number in the slide's title, and pypdf can put the title last on the page; the first bullet on a line also missed the title | Fixed: the page number is dropped, a closing title is read (`closing_title`), the line's own bullet counts. Measured: dev and test unchanged (no labelled PDF deck has the layout); 276 Walmart deck bullets gained their segment's heading. Walmart Connect figures stay open (no name links them to Walmart U.S.) |
+| A segment slide's bullet still filed on the company (decks: "Sam's Club - quarterly financial highlights Sales • eCommerce sales increased approximately 28%", "31% growth in Walmart Connect advertising"; issue 100) | The PDF copy prints the page number in the slide's title, and pypdf can put the title last on the page; the first bullet on a line also missed the title | Fixed: the page number is dropped, a closing title is read (`closing_title`), the line's own bullet counts. Measured: dev and test unchanged (no labelled PDF deck has the layout); 276 Walmart deck bullets gained their segment's heading. Walmart Connect figures stay open (no name links them to Walmart U.S.). Another PDF reader is no fix: pdfplumber tested level with pypdf, and PyMuPDF's AGPL licence was not taken up (owner decision, December 2026) |
+| A figure checked against another copy of its number, or the verifier reading it as another KPI (Walmart's flattened outlook line "Net sales (cc) Increase 3.5% to 4.5% ... Capital expenditures Approximately 3.5% of net sales": capex guidance read as net sales growth) | The sentence prints the value twice, and the checks took the first print | Fixed: every check and the verifier read the print nearest a mention of the KPI (`locate_near` in `grounding.py`) |
 | A segment's bullets filed on the segment before it, or skipped | The heading ends on "U.S." ("Sam’s Club U.S.", "Walmart U.S."), and a line ending in a stop was no heading (Walmart's HTML releases) | Fixed in `is_heading`: an initialism's stop ends no sentence. Dev 6 facts fixed, none broken; test one wrong fact fewer |
 | A segment's figure never reaches the model while the company's does | The KPI's `quote_pattern` names only the company's wording, written before segment facts existed (Walmart's membership income: "global", "consolidated") | Widen it back to the measure's own words (`membership (fee )?(revenue|income)`): the segment heading now says whose figure it is |
 | A full-year highlight dropped as "a part of the KPI: under the heading \"U.S. Full Year Highlights\"" | The heading's capitalized run crossed the line break into the bullet before it ("... Walmart Connect in the U.S.\nFull Year Highlights"; "Completed acquisition of VIZIO") | Fixed in `_heading_run`: a line of capitalized words is a heading of its own. A PDF page has no line breaks, so its copy still reads the run; the HTML copy on EDGAR carries the fact. Dev 2 fixed (Microsoft's too), 1 wrong fewer |
@@ -255,9 +257,10 @@ table before treating it as a defect.
 ## Series short of the company span (Walmart, 2026-12)
 
 Walmart's owner found these by reading the KPI page over three rounds
-([docs/wmt-kpi-review-2026-12.md](../../../../docs/wmt-kpi-review-2026-12.md)).
-`17` listed almost none of them, and `19` was written so that the next
-company's show up as rows. Before calling a shortfall "not printed", look
+(2026-12-16 and 17, 23 questions, most of them gaps). `17` listed almost
+none of them, and `19` was written so that the next company's show up as
+rows. Most fixes were general code, checked on every company by a refresh
+and a snapshot comparison. Before calling a shortfall "not printed", look
 for its cause here.
 
 | What the page showed | Cause | Fix | `19` section that shows it |
@@ -274,11 +277,48 @@ for its cause here.
 | Revenue growth with no years; yearly operating expenses one point | A rate's year is never derived, and the income statement's "Percent Change" column was undated | Parser dates the change column; mapping | Years missing beside four quarters |
 | Capex guidance stopping after FY2022 | From FY2023 Walmart guides capex as a share of net sales, which the dollar key cannot hold | Owner decision: `capex_percent_of_net_sales` | Guidance that stopped |
 | Advertising growth thin for Walmart U.S. and Sam's Club; membership fee growth for Sam's Club alone | Segment figures in prose under names the checks did not tie to the segment ("Walmart Connect"), deck figures filed on the company, or not printed | Extractor fixes, a manual fact; the rest open as issues 110 and 112, or explained | Segments a split KPI lacks; KPI series short (`segment_has_not_this`) |
+| A year missing beside its four quarters where the Q4 release states it (Walmart's FY2024-FY2025 advertising revenue, FY2024 organic growth) | The quarter's last bullet ran into the "Full Year Highlights" heading, so the year's bullets read under a segment's heading and were dropped as parts; the KPI's pattern named the sentence's form, not the measure | The heading rule (`_heading_run`) and a pattern on the measure's words, both under Wrong proposals found in review | Years missing beside four quarters; Rejected facts in slots the KPI lacks (`part`) |
 
-Not every row is a defect. Walmart stated company eCommerce growth not at
-all in FY2018-FY2023, only its segments'. It guides the full-year tax rate
-only from FY2023, and has guided adjusted EPS only since FY2020. Each of
-these is a dismissed `gap` issue, so the next run does not search again.
+Not every row is a defect. What Walmart never printed, with the issue
+that records it where `19` lists the series:
+
+- Company eCommerce growth in FY2018-FY2023, except Q1 FY2022: only the
+  segments' (issue 550, open for the owner's ruling on the earlier
+  constant-currency figures).
+- The quarter's tax rate in its guidance from FY2023: only the full year.
+- GAAP EPS guidance after FY2022 (issue 792): Walmart guides adjusted
+  EPS, from FY2019 by issue 9's reading (the FY2022 release's "GAAP EPS
+  of around $5.00" is the last GAAP figure), and `19` lists GAAP EPS as
+  guidance that stopped. Releases, decks and calls give the adjusted
+  figure as plain "EPS", and `kpi-accept` takes a table's range as GAAP,
+  so read such guidance against the actual it is measured from before it
+  stands as GAAP (issue 794: Q3 FY2022's $1.30 to $1.40, rejected). The
+  calls' figures are manual facts 1500149-1500152 (issue 34).
+- A company adjusted operating income before Q3 FY2020, and in Q3 FY2022
+  (issue 790): "adjusted operating income" before is the numerator of
+  ROI, a trailing twelve months, and Q3 FY2022 adjusted nothing.
+- A Walmart U.S. membership fee growth figure (issue 791): only
+  "double-digits".
+- Sam's Club advertising growth outside Q2-Q4 FY2024 and Q1-Q2 FY2026:
+  FY2025 counts advertisers instead. Q1 FY2026's 21% is in its call as
+  "ad business", which Walmart's pattern does not match (issue 793, open).
+- A non-GAAP operating expenses amount for the company: from Q3 FY2023
+  Walmart prints adjusted operating expenses only as a percentage of net
+  sales, a rate no KPI holds yet, so the model's proposals of an amount
+  were rejected.
+
+Yearly membership fee growth stays as Walmart states it, not computed
+from the 10-K's membership income (owner decision 2026-12-17). A split
+KPI shows Walmart's segments "By Product" because its statements put the
+segments on the Product axis and the KPI takes the statements' axis. Each
+not-printed case belongs in a dismissed `gap` issue naming the documents
+checked, so `19` drops it and the next run does not search again.
+
+Three figures the extractor cannot reach are manual facts 1500153-1500155:
+Sam's Club's Q3 FY2023 eCommerce growth, from a call that never names
+Sam's Club; International's Q1 FY2023 eCommerce growth, stated as "flat"
+in prose, where grounding needs a number; and International's Q3 FY2024
+advertising growth, dropped as a part.
 
 ## A filer's operating data table and reconciliation columns (Mastercard, 2026-12)
 
