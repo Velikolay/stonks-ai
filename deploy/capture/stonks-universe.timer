@@ -1,0 +1,10 @@
+# The estimates capture's server (docs/estimates.md, section 18.6; deploy/capture/README.md).
+[Unit]
+Description=Estimates capture's weekly update of the listings, before Sunday's first run
+
+[Timer]
+OnCalendar=Sun *-*-* 21:00:00 America/New_York
+Persistent=true
+
+[Install]
+WantedBy=timers.target

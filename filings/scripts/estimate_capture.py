@@ -1,12 +1,19 @@
 """Keep the provider's analyst consensus for every listing of the capture's
 universe, day by day, as files: ``make estimates-capture``,
-``estimates-capture-verify`` and ``estimates-universe`` (docs/estimates.md,
-section 18).
+``estimates-capture-verify``, ``estimates-universe``,
+``estimates-universe-update``, ``estimates-capture-sync`` and
+``estimates-capture-pull`` (docs/estimates.md, section 18).
 
     python -m filings.scripts.estimate_capture capture              # tonight's fetches
     python -m filings.scripts.estimate_capture capture --symbols AAPL,KO --root /tmp/c
     python -m filings.scripts.estimate_capture verify --days 30     # integrity and coverage
+    python -m filings.scripts.estimate_capture verify --remote      # and the bucket against this copy
     python -m filings.scripts.estimate_capture universe             # the first build (EDGAR_IDENTITY)
+    python -m filings.scripts.estimate_capture universe --fold      # the live list back into git
+    python -m filings.scripts.estimate_capture universe-update      # the weekly update (EDGAR_IDENTITY)
+    python -m filings.scripts.estimate_capture sync                 # this copy to the bucket, never deleting
+    python -m filings.scripts.estimate_capture pull                 # the bucket to this copy
+    python -m filings.scripts.estimate_capture upload-backups backups   # estimates-backup files to the bucket
 
 Nothing here reads or writes the database: the capture runs on a host that
 has none, and ``make estimates-import`` reads the files into it later.
@@ -29,9 +36,11 @@ from __future__ import annotations
 
 import argparse
 import fcntl
+import fnmatch
 import json
 import logging
 import os
+import shutil
 import signal
 import socket
 import subprocess
@@ -48,10 +57,13 @@ import requests
 from dotenv import load_dotenv
 
 from filings.company_ids import first_tickers
-from filings.market.estimates import capture, universe
+from filings.market.estimates import capture, membership, universe
 from filings.market.estimates.listings import (
+    Filing,
+    Listing,
     SecListings,
     Submissions,
+    parse_form_index,
     parse_tickers,
     sec_client,
 )
@@ -239,7 +251,9 @@ def capture_night(
         ),
         records_ever=capture.answered(root, NAME, capture.RECORD, None),
         records_this_month=capture.answered(root, NAME, capture.RECORD, month, day),
-        batched_today=capture.answered(root, NAME, capture.QUOTE_BATCH, day),
+        batched_today=capture.answered(
+            root, NAME, capture.QUOTE_BATCH, day, without=membership.UNIVERSE_TAG
+        ),
         record_cap=record_cap,
     )
     logger.info(
@@ -310,34 +324,41 @@ def _host() -> str:
     return capture.host_name(os.getenv("CAPTURE_HOST") or socket.gethostname())
 
 
+def _seed(seed_path: Path) -> list[universe.Member]:
+    if not seed_path.exists():
+        raise CaptureError(f"{seed_path} is missing: make estimates-universe builds it")
+    return universe.read(seed_path)
+
+
 def members_for(
     root: Path, day: date, seed_path: Path = universe.SEED_PATH
 ) -> list[universe.Member]:
-    """The listings asked for on ``day``: the live membership the weekly
-    update keeps under ``<root>/universe``, with the git file's pins and
+    """The listings asked for on ``day``: the live list the weekly update
+    keeps under ``<root>/universe/members``, with the git file's pins and
     exclusions on top, else the git file."""
-    if not seed_path.exists():
-        raise CaptureError(f"{seed_path} is missing: make estimates-universe builds it")
-    seed = universe.read(seed_path)
-    live_path = root / "universe" / "members.csv"
-    found = universe.read(live_path) if live_path.exists() else seed
-    return universe.asked_on(universe.with_seed(found, seed), day)
+    seed = _seed(seed_path)
+    live = membership.read_members(root)
+    return universe.asked_on(
+        universe.with_seed(live if live is not None else seed, seed), day
+    )
 
 
 def write_universe_snapshot(
-    root: Path, members: Sequence[universe.Member], day: date
+    root: Path, members: Sequence[universe.Member], run: str, host: str
 ) -> None:
-    """``<root>/universe/<day>.csv`` where the listings asked for differ
-    from the last snapshot's."""
-    folder = root / "universe"
+    """``<root>/universe/asked/<run>-<host>.csv`` where the listings asked
+    for differ from this host's last snapshot."""
     text = universe.render(members)
-    earlier = sorted(folder.glob("[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9].csv"))
-    if earlier and earlier[-1].read_text(encoding="utf-8") == text:
+    mine = [
+        p
+        for p in membership.files(root, membership.ASKED, "csv")
+        if p.name.endswith(f"-{host}.csv")
+    ]
+    if mine and mine[-1].read_text(encoding="utf-8") == text:
         return
-    path = folder / f"{day.isoformat()}.csv"
-    if path.exists():
-        path = folder / f"{day.isoformat()}-{int(time.time())}.csv"
-    capture.write_new(path, text.encode())
+    capture.write_new(
+        membership.path_for(root, membership.ASKED, run, host, "csv"), text.encode()
+    )
 
 
 def _ping(url: Optional[str], suffix: str = "") -> None:
@@ -411,17 +432,17 @@ def run_capture(
                 for s in sorted(wanted - {m.symbol for m in members})
             ]
         capture.write_readme(root)
-        if not symbols:
-            write_universe_snapshot(root, members, day)
         started = provider.clock()
         job = Capture(
             root=root,
             provider=provider,
-            run=started.astimezone(timezone.utc).strftime("%Y%m%dT%H%M%SZ"),
+            run=membership.stamp_of(started),
             host=_host(),
             commit=_git_commit(),
             max_failures=max_failures,
         )
+        if not symbols:
+            write_universe_snapshot(root, members, job.run, job.host)
 
         def stop(signum: int, frame: Optional[FrameType]) -> None:
             logger.warning("signal %d: sealing and stopping", signum)
@@ -507,12 +528,32 @@ def verify(
     days: int,
     today: Optional[date] = None,
     seed_path: Path = universe.SEED_PATH,
+    remote: Optional[dict[str, int]] = None,
 ) -> Report:
     """Every sealed part of the last ``days`` days checked, leftovers of
-    crashed writes listed, and each day's coverage."""
+    crashed writes listed, each day's coverage, the live list checked and
+    the last week's changes to it; with ``remote`` (the bucket's files),
+    the bucket against this copy."""
     report = Report()
     today = today or datetime.now(timezone.utc).date()
     start = today - timedelta(days=days)
+    live = membership.latest_members(root)
+    if live is not None:
+        text = live.read_text(encoding="utf-8")
+        for problem in universe.errors(text, first_tickers(), str(live)):
+            report.problems.append(problem)
+        report.notes.append(f"live list: {live.name}")
+    for changes in membership.changes_since(root, today - timedelta(days=7)):
+        for change in changes.get("changes") or ():
+            if change.get("action") in (membership.EVIDENCE,):
+                continue
+            to = f" -> {change['to']}" if change.get("to") else ""
+            report.notes.append(
+                f"{changes.get('day')} {change.get('action')}: {change.get('symbol')}{to} "
+                f"({change.get('rule')}): {change.get('detail')}"
+            )
+    if remote is not None:
+        compare_remote(local_files(root), remote, report)
     for kind in capture.KINDS:
         for part in capture.parts(root, NAME, kind, start, today):
             report.problems += verify_part(part)
@@ -671,22 +712,7 @@ def build_universe(
         quote = quotes.get(provider.symbol_for(x.ticker))
         if quote is None:
             continue
-        company = filed.get(x.cik)
-        candidates.append(
-            universe.Candidate(
-                symbol=x.ticker.replace(".", "-"),
-                cik=x.cik,
-                name=x.name,
-                exchange=x.exchange or "",
-                filer=company.filer if company else None,
-                sic=company.sic if company else None,
-                quote_type=quote.get("quoteType"),
-                market_cap=_raw(quote.get("marketCap")),
-                price=_raw(quote.get("regularMarketPrice")),
-                volume=_raw(quote.get("averageDailyVolume3Month")),
-                forward_eps=_raw(quote.get("epsForward")),
-            )
-        )
+        candidates.append(_candidate(x, quote, filed.get(x.cik)))
     # Analysts of the small companies, most traded first, until the tier
     # is full (or ``small_checks`` were asked).
     small = sorted(
@@ -710,16 +736,40 @@ def build_universe(
             f"analysts/{c.symbol}.json",
             lambda: _analysts_body(provider, c.symbol),
         )
-        count = _raw(
-            ((body or {}).get("financialData") or {}).get("numberOfAnalystOpinions")
-        )
-        analysts[c.symbol] = int(count or 0)
+        analysts[c.symbol] = _analyst_count(body)
         enough += analysts[c.symbol] >= universe.MIN_ANALYSTS
     candidates = [
         replace(c, analysts=analysts[c.symbol]) if c.symbol in analysts else c
         for c in candidates
     ]
     return universe.select(candidates, day, onboarded), candidates
+
+
+def _candidate(
+    x: Listing, quote: dict[str, Any], company: Optional[Submissions]
+) -> universe.Candidate:
+    """A listed ticker as the rules read it: the SEC's row, the provider's
+    quote, and the company's submissions where they were read."""
+    return universe.Candidate(
+        symbol=x.ticker.replace(".", "-"),
+        cik=x.cik,
+        name=x.name,
+        exchange=x.exchange or "",
+        filer=company.filer if company else None,
+        sic=company.sic if company else None,
+        quote_type=quote.get("quoteType"),
+        market_cap=_raw(quote.get("marketCap")),
+        price=_raw(quote.get("regularMarketPrice")),
+        volume=_raw(quote.get("averageDailyVolume3Month")),
+        forward_eps=_raw(quote.get("epsForward")),
+    )
+
+
+def _analyst_count(body: Any) -> int:
+    count = _raw(
+        ((body or {}).get("financialData") or {}).get("numberOfAnalystOpinions")
+    )
+    return int(count or 0)
 
 
 def _analysts_body(provider: YahooEstimates, symbol: str) -> Any:
@@ -731,7 +781,16 @@ def _analysts_body(provider: YahooEstimates, symbol: str) -> Any:
     return results[0] or {}
 
 
-def run_universe(out: Path, cache_root: Path, force: bool, interval: float) -> int:
+def run_universe(
+    out: Path,
+    cache_root: Path,
+    force: bool,
+    interval: float,
+    root: Optional[Path] = None,
+) -> int:
+    """The first build; its SEC tickers file is kept under ``root``'s
+    universe, the first copy the weekly update reads new listings
+    against."""
     identity = os.getenv("EDGAR_IDENTITY")
     if not identity:
         raise CaptureError("EDGAR_IDENTITY is not set (see AGENTS.md)")
@@ -745,6 +804,13 @@ def run_universe(out: Path, cache_root: Path, force: bool, interval: float) -> i
     sec = SecListings(sec_client(identity))
     onboarded = list(first_tickers().values())
     selection, candidates = build_universe(day, cache, sec, provider, onboarded)
+    if root is not None:
+        membership.write_tickers(
+            root,
+            membership.stamp_of(provider.clock()),
+            _host(),
+            cache.get("company_tickers_exchange.json"),
+        )
     members = list(selection.members)
     if out.exists():
         kept = [
@@ -789,6 +855,450 @@ def run_universe(out: Path, cache_root: Path, force: bool, interval: float) -> i
     return 1 if problems else 0
 
 
+# --- The weekly update -----------------------------------------------------
+
+#: Days of the SEC's daily form index an update reads at most.
+FORM_DAYS = 31
+
+
+def _quotes(
+    job: Capture, provider: YahooEstimates, tickers: Sequence[str]
+) -> dict[str, dict[str, Any]]:
+    """The provider's batch quote of every ticker, kept as lines tagged
+    ``universe``, by the provider's symbol."""
+    quotes: dict[str, dict[str, Any]] = {}
+    for chunk in _chunks(tickers, QUOTE_BATCH):
+        if job.stopped:
+            break
+        asked = [provider.symbol_for(t) for t in chunk]
+        body = job.fetch(
+            capture.QUOTE_BATCH,
+            "",
+            lambda: provider.batch_quote(asked),
+            symbols=asked,
+            tags=[membership.UNIVERSE_TAG],
+        )
+        for row in ((body or {}).get("quoteResponse") or {}).get("result") or []:
+            quotes[str(row.get("symbol"))] = row
+    return quotes
+
+
+def _form_days(copies: Sequence[tuple[date, Path]], day: date) -> list[date]:
+    """The days whose form index this update reads: those after the last
+    update's, up to yesterday, at most :data:`FORM_DAYS`; a week on the
+    first update."""
+    start = copies[-1][0] + timedelta(days=1) if copies else day - timedelta(days=7)
+    start = max(start, day - timedelta(days=FORM_DAYS))
+    return [start + timedelta(days=n) for n in range((day - start).days)]
+
+
+def _listed_ciks(path: Path) -> set[int]:
+    return set(membership.listed(parse_tickers(membership.read_tickers(path))))
+
+
+def _print_changes(outcome: membership.Outcome) -> None:
+    for change in outcome.changes:
+        what = f"{change.symbol} -> {change.to}" if change.to else change.symbol
+        tier = f" ({change.tier})" if change.tier else ""
+        print(f"  {change.action:9} {what}{tier}: {change.rule}: {change.detail}")
+
+
+def run_universe_update(
+    root: Path,
+    *,
+    seed_path: Path = universe.SEED_PATH,
+    interval: float = INTERVAL,
+    sec: Optional[SecListings] = None,
+    provider: Optional[YahooEstimates] = None,
+    protected: Optional[Sequence[str]] = None,
+    healthcheck: Optional[str] = None,
+) -> int:
+    """One weekly update of the live list; returns its exit status."""
+    if sec is None:
+        identity = os.getenv("EDGAR_IDENTITY")
+        if not identity:
+            raise CaptureError("EDGAR_IDENTITY is not set (see AGENTS.md)")
+        sec = SecListings(sec_client(identity))
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / ".universe.lock", "a+") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            print(f"another update holds {root / '.universe.lock'}; this run stops")
+            return 0
+        provider = provider or YahooEstimates(Client(interval=interval))
+        day = provider.today()
+        job = Capture(
+            root=root,
+            provider=provider,
+            run=membership.stamp_of(provider.clock()),
+            host=_host(),
+            commit=_git_commit(),
+        )
+        seed = _seed(seed_path)
+        live = membership.read_members(root)
+        members = universe.with_seed(live if live is not None else seed, seed)
+        excluded = [m for m in seed if m.tier == universe.EXCLUDED]
+        active = [
+            m for m in members if m.removed_on is None and m.tier != universe.EXCLUDED
+        ]
+        active_ciks = {m.cik for m in active}
+        copies = membership.tickers_copies(root)
+
+        body = sec.tickers_body()
+        tickers_path = membership.write_tickers(root, job.run, job.host, body)
+        listings = membership.listed(parse_tickers(body))
+        base = membership.baseline(copies, day)
+        new_ciks = set(listings) - _listed_ciks(base) if base is not None else set()
+        recent = [
+            (when, _listed_ciks(path))
+            for when, path in copies
+            if when >= day - 2 * membership.DELISTED_FOR
+        ] + [(day, set(listings))]
+        unlisted = membership.unlisted_since(
+            recent, [cik for cik in active_ciks if cik not in listings]
+        )
+
+        tickers = sorted({t.ticker for found in listings.values() for t in found})
+        quotes = _quotes(job, provider, tickers)
+        job.seal()
+        if job.tally.throttled:
+            print(f"stopped: {job.tally.throttled}; the list is as it was")
+            _ping(healthcheck, "/fail")
+            return THROTTLED
+        candidates: dict[str, universe.Candidate] = {}
+        for found in listings.values():
+            for x in found:
+                quote = quotes.get(provider.symbol_for(x.ticker))
+                if quote is not None:
+                    candidates[x.ticker.replace(".", "-")] = _candidate(x, quote, None)
+        out = {x.cik for x in excluded}
+        to_read = sorted(
+            {
+                c.cik
+                for c in candidates.values()
+                if c.cik not in active_ciks
+                and c.cik not in out
+                and membership.worth_reading(c, c.cik in new_ciks)
+            }
+        )
+        logger.info(
+            "%d listed companies, %d quoted tickers, %d new since %s; "
+            "submissions of %d",
+            len(listings),
+            len(candidates),
+            len(new_ciks),
+            base.name if base else "no copy",
+            len(to_read),
+        )
+        filed = {cik: sec.submissions(cik) for cik in to_read}
+        for symbol, c in list(candidates.items()):
+            company = filed.get(c.cik)
+            if company is not None:
+                candidates[symbol] = replace(c, filer=company.filer, sic=company.sic)
+        analysts = 0
+        for c in sorted(candidates.values(), key=lambda c: -c.dollar_volume):
+            if c.cik in active_ciks or not membership.needs_analysts(c):
+                continue
+            count = _analyst_count(_analysts_body(provider, c.symbol))
+            candidates[c.symbol] = replace(c, analysts=count)
+            analysts += 1
+
+        days = _form_days(copies, day)
+        filings: list[Filing] = []
+        for when in days:
+            text = sec.form_index(when)
+            if text:
+                filings += [f for f in parse_form_index(text) if f.cik in active_ciks]
+        kept = (
+            list(protected) if protected is not None else list(first_tickers().values())
+        )
+        outcome = membership.update(
+            members,
+            day,
+            listings=listings,
+            candidates=candidates,
+            new_ciks=new_ciks,
+            unlisted=unlisted,
+            filings=filings,
+            served=membership.served(root, [m.symbol for m in active], day),
+            excluded=excluded,
+            protected=kept,
+            protected_ciks=[m.cik for m in seed if m.tier == universe.PINNED],
+        )
+        written = None
+        if outcome.changed or live is None:
+            written = membership.write_members(root, job.run, job.host, outcome.members)
+        if outcome.changes or written is not None:
+            membership.write_changes(
+                root,
+                job.run,
+                job.host,
+                {
+                    "format": capture.FORMAT,
+                    "day": day.isoformat(),
+                    "run": job.run,
+                    "host": job.host,
+                    "commit": job.commit,
+                    "members": written.name if written else None,
+                    "read": {
+                        "tickers": tickers_path.name,
+                        "baseline": base.name if base else None,
+                        "listed_companies": len(listings),
+                        "quoted": len(candidates),
+                        "submissions": len(to_read),
+                        "analysts": analysts,
+                        "form_index_days": [d.isoformat() for d in days],
+                        "delisting_filings": len(filings),
+                    },
+                    "changes": [c.json() for c in outcome.changes],
+                },
+            )
+        asked = [m for m in outcome.members if m.asked_on(day)]
+        print(
+            f"{day}: {len(asked)} listings asked; "
+            f"{len(outcome.of(membership.ADMITTED))} admitted, "
+            f"{len(outcome.of(membership.REMOVED))} removed, "
+            f"{len(outcome.of(membership.RENAMED))} renamed, "
+            f"{len(outcome.of(membership.MOVED))} moved, "
+            f"{len(outcome.of(membership.EVIDENCE, membership.HELD))} evidence; "
+            + (f"the list is {written}" if written else "the list did not change")
+        )
+        _print_changes(outcome)
+        _ping(healthcheck)
+        return 0
+
+
+def run_fold(root: Path, seed_path: Path = universe.SEED_PATH) -> int:
+    """The live list written back into the git file, for review."""
+    path = membership.latest_members(root)
+    if path is None:
+        raise CaptureError(
+            f"no live list under {membership.folder(root, membership.MEMBERS)}: "
+            "make estimates-universe-update writes one, or "
+            "make estimates-capture-pull fetches the server's"
+        )
+    live = universe.read(path)
+    seed = _seed(seed_path)
+    rows = membership.folded(live, seed)
+    text = universe.render(rows)
+    problems = universe.errors(text, first_tickers(), str(seed_path))
+    before = {(m.cik, m.symbol) for m in seed if m.removed_on is None}
+    after = {(m.cik, m.symbol) for m in rows if m.removed_on is None}
+    seed_path.write_text(text, encoding="utf-8")
+    print(
+        f"{seed_path}: {len(rows)} rows from {path.name}; "
+        f"{len(after - before)} asked that were not, {len(before - after)} no longer"
+    )
+    for problem in problems:
+        print(f"  {problem}")
+    return 1 if problems else 0
+
+
+# --- The bucket ------------------------------------------------------------
+
+#: The bucket's folders for the capture's files and the database's backups.
+S3_PREFIX = "estimates-capture"
+S3_BACKUPS = "backups/estimates"
+#: What never leaves a host: a part being written, the locks.
+LOCAL_ONLY = ("*.partial", ".lock", ".universe.lock", ".DS_Store")
+
+
+@dataclass(frozen=True)
+class Bucket:
+    """An S3 bucket (DigitalOcean Spaces, or any S3 API), from the
+    environment: ``CAPTURE_S3_BUCKET``, ``CAPTURE_S3_ENDPOINT`` and
+    ``CAPTURE_S3_PREFIX``; the keys are the aws CLI's own
+    (``AWS_ACCESS_KEY_ID`` and ``AWS_SECRET_ACCESS_KEY``, or a profile)."""
+
+    name: str
+    endpoint: Optional[str] = None
+    prefix: str = S3_PREFIX
+    backups: str = S3_BACKUPS
+
+    def url(self, folder: str) -> str:
+        return f"s3://{self.name}/{folder.strip('/')}/"
+
+    @classmethod
+    def from_env(cls) -> "Bucket":
+        name = os.getenv("CAPTURE_S3_BUCKET")
+        if not name:
+            raise CaptureError(
+                "CAPTURE_S3_BUCKET is not set (docs/estimates.md, section 18.6)"
+            )
+        return cls(
+            name=name,
+            endpoint=os.getenv("CAPTURE_S3_ENDPOINT") or None,
+            prefix=os.getenv("CAPTURE_S3_PREFIX") or S3_PREFIX,
+            backups=os.getenv("CAPTURE_S3_BACKUPS") or S3_BACKUPS,
+        )
+
+
+Runner = Callable[..., "subprocess.CompletedProcess[str]"]
+
+
+def _aws(
+    bucket: Bucket,
+    args: Sequence[str],
+    runner: Optional[Runner] = None,
+    capture_output: bool = False,
+) -> "subprocess.CompletedProcess[str]":
+    """The aws CLI on ``args``, at the bucket's endpoint. Checksums are
+    sent only where a request needs them, which S3 APIs other than AWS's
+    (Spaces among them) require of aws CLI 2.23 and later."""
+    if runner is None:
+        if shutil.which("aws") is None:
+            raise CaptureError(
+                "the aws CLI is not installed (deploy/capture/README.md)"
+            )
+        runner = subprocess.run
+    env = dict(os.environ)
+    env.setdefault("AWS_REQUEST_CHECKSUM_CALCULATION", "when_required")
+    env.setdefault("AWS_RESPONSE_CHECKSUM_VALIDATION", "when_required")
+    command = ["aws", *args]
+    if bucket.endpoint:
+        command += ["--endpoint-url", bucket.endpoint]
+    return runner(
+        command, env=env, check=False, text=True, capture_output=capture_output
+    )
+
+
+def sync_args(root: Path, bucket: Bucket, pull: bool = False) -> list[str]:
+    """``aws s3 sync`` of the root to the bucket, or back: by size, since
+    a file is never written again, and never deleting."""
+    local, remote = str(root), bucket.url(bucket.prefix)
+    args = ["s3", "sync", remote if pull else local, local if pull else remote]
+    args += ["--size-only", "--no-progress"]
+    for pattern in LOCAL_ONLY:
+        args += ["--exclude", pattern]
+    return args
+
+
+def run_sync(
+    root: Path,
+    *,
+    pull: bool = False,
+    runner: Optional[Runner] = None,
+    today: Optional[date] = None,
+) -> int:
+    """This copy to the bucket (or the bucket to this copy). Before a push
+    the last two days' parts are checked against their manifests, so a
+    damaged part never goes over a good copy."""
+    bucket = Bucket.from_env()
+    root.mkdir(parents=True, exist_ok=True)
+    if not pull:
+        today = today or datetime.now(timezone.utc).date()
+        problems = [
+            problem
+            for kind in capture.KINDS
+            for part in capture.parts(
+                root, NAME, kind, today - timedelta(days=2), today
+            )
+            for problem in verify_part(part)
+        ]
+        if problems:
+            for problem in problems:
+                print(f"PROBLEM {problem}")
+            print("nothing sent: make estimates-capture-verify")
+            return 1
+    done = _aws(bucket, sync_args(root, bucket, pull), runner)
+    return int(done.returncode)
+
+
+def sync_after(root: Path, status: int, runner: Optional[Runner] = None) -> int:
+    """After a capture or an update, this copy to the bucket where one is
+    configured; the run's own status unless the sync failed after a
+    clean run."""
+    if not os.getenv("CAPTURE_S3_BUCKET"):
+        print("no bucket configured (CAPTURE_S3_BUCKET): nothing sent")
+        return status
+    sent = run_sync(root, runner=runner)
+    if sent:
+        print(f"the sync to the bucket failed ({sent})")
+    return status or sent
+
+
+def run_upload_backups(folder: Path, runner: Optional[Runner] = None) -> int:
+    """The ``make estimates-backup`` files of ``folder`` the bucket lacks."""
+    bucket = Bucket.from_env()
+    args = ["s3", "sync", str(folder), bucket.url(bucket.backups)]
+    args += ["--size-only", "--no-progress", "--exclude", "*"]
+    args += ["--include", "estimates-*.jsonl.gz"]
+    return int(_aws(bucket, args, runner).returncode)
+
+
+def remote_files(bucket: Bucket, runner: Optional[Runner] = None) -> dict[str, int]:
+    """Every file of the bucket's capture folder, by its path under the
+    root, with its size."""
+    prefix = bucket.prefix.strip("/") + "/"
+    done = _aws(
+        bucket,
+        [
+            "s3api",
+            "list-objects-v2",
+            "--bucket",
+            bucket.name,
+            "--prefix",
+            prefix,
+            "--query",
+            "Contents[].[Key,Size]",
+            "--output",
+            "text",
+        ],
+        runner,
+        capture_output=True,
+    )
+    if done.returncode:
+        raise CaptureError(
+            f"listing {bucket.url(prefix)} failed: {done.stderr.strip()}"
+        )
+    found: dict[str, int] = {}
+    for line in (done.stdout or "").splitlines():
+        if not line.strip() or line.strip() == "None":
+            continue
+        key, size = line.rsplit("\t", 1)
+        found[key[len(prefix) :]] = int(size)
+    return found
+
+
+def local_files(root: Path) -> dict[str, int]:
+    """Every file of the root a sync sends, by its path, with its size."""
+    found: dict[str, int] = {}
+    if not root.exists():
+        return found
+    for path in root.rglob("*"):
+        if path.is_file() and not any(
+            fnmatch.fnmatch(path.name, pattern) for pattern in LOCAL_ONLY
+        ):
+            found[path.relative_to(root).as_posix()] = path.stat().st_size
+    return found
+
+
+def compare_remote(
+    local: dict[str, int], remote: dict[str, int], report: "Report"
+) -> None:
+    """The bucket against this copy: a file of different sizes is a
+    problem; one missing on either side a note (not synced or not pulled
+    yet)."""
+    differ = sorted(
+        k for k in local if k in remote and remote[k] != local[k] and k != "README.md"
+    )
+    for key in differ:
+        report.problems.append(
+            f"bucket: {key} is {remote[key]} bytes there, {local[key]} here"
+        )
+    unsent = sorted(k for k in local if k not in remote)
+    unpulled = sorted(k for k in remote if k not in local)
+    report.notes.append(
+        f"bucket: {len(remote)} files, {len(local)} here; {len(unsent)} not sent, "
+        f"{len(unpulled)} not pulled, {len(differ)} of another size"
+    )
+    for key in unsent[:20]:
+        report.notes.append(f"  not in the bucket: {key}")
+    for key in unpulled[:20]:
+        report.notes.append(f"  not here: {key}")
+
+
 # --- Entry point -----------------------------------------------------------
 
 
@@ -803,15 +1313,37 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
     )
     run.add_argument("--record-cap", type=int, default=RECORD_CAP)
     run.add_argument("--max-failures", type=int, default=MAX_FAILURES)
+    run.add_argument(
+        "--sync", action="store_true", help="then send to the bucket, where one is set"
+    )
     check = commands.add_parser("verify", help="Check the files and the coverage")
     check.add_argument("--days", type=int, default=30)
+    check.add_argument(
+        "--remote", action="store_true", help="and the bucket against this copy"
+    )
     build = commands.add_parser("universe", help="The first build of the universe")
     build.add_argument("--out", type=Path, default=universe.SEED_PATH)
     build.add_argument("--cache", type=Path, default=Path("logs/estimates-universe"))
     build.add_argument("--force", action="store_true")
     build.add_argument(
+        "--fold", action="store_true", help="write the live list into --out instead"
+    )
+    build.add_argument(
         "--interval", type=float, help=f"seconds a request, default {INTERVAL}"
     )
+    weekly = commands.add_parser("universe-update", help="The weekly update")
+    weekly.add_argument(
+        "--interval", type=float, help=f"seconds a request, default {INTERVAL}"
+    )
+    weekly.add_argument(
+        "--sync", action="store_true", help="then send to the bucket, where one is set"
+    )
+    commands.add_parser("sync", help="This copy to the bucket, never deleting")
+    commands.add_parser("pull", help="The bucket to this copy, never deleting")
+    backups = commands.add_parser(
+        "upload-backups", help="The estimates-backup files the bucket lacks"
+    )
+    backups.add_argument("folder", type=Path)
     return parser.parse_args(argv)
 
 
@@ -835,7 +1367,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     root = (args.root or capture.default_root()).expanduser()
     try:
         if args.command == "capture":
-            return run_capture(
+            status = run_capture(
                 root,
                 symbols=[s for s in (args.symbols or "").split(",") if s.strip()]
                 or None,
@@ -844,8 +1376,10 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 max_failures=args.max_failures,
                 healthcheck=os.getenv("CAPTURE_HEALTHCHECK_URL"),
             )
+            return sync_after(root, status) if args.sync else status
         if args.command == "verify":
-            report = verify(root, args.days)
+            remote = remote_files(Bucket.from_env()) if args.remote else None
+            report = verify(root, args.days, remote=remote)
             for note in report.notes:
                 print(note)
             for problem in report.problems:
@@ -853,9 +1387,22 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             print(f"{len(report.problems)} problem(s)")
             return 1 if report.problems else 0
         if args.command == "universe":
+            if args.fold:
+                return run_fold(root, args.out)
             return run_universe(
-                args.out, args.cache, args.force, _interval(args.interval)
+                args.out, args.cache, args.force, _interval(args.interval), root
             )
+        if args.command == "universe-update":
+            status = run_universe_update(
+                root,
+                interval=_interval(args.interval),
+                healthcheck=os.getenv("CAPTURE_UNIVERSE_HEALTHCHECK_URL"),
+            )
+            return sync_after(root, status) if args.sync else status
+        if args.command in ("sync", "pull"):
+            return run_sync(root, pull=args.command == "pull")
+        if args.command == "upload-backups":
+            return run_upload_backups(args.folder)
     except CaptureError as exc:
         print(exc, file=sys.stderr)
         return 2

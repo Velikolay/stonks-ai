@@ -1,6 +1,6 @@
 # Analyst consensus estimates: design and implementation plan
 
-Status (2026-12-29): phases 1 to 7 are built. Phase 1 is the raw store, Yahoo's consensus behind an `EstimatesProvider` interface, the payloads in the blob store, `make estimates-ingest`, `make estimates-backup` and `estimates-restore`, and the schedule lines: from its first run every priced listing's consensus is kept day by day, which is the part nothing can make up later. Phase 2 is the `estimates` refresh group, which places each snapshot on the company's fiscal quarter or year on today's share count, the `/estimates` endpoints and diagnostic `22`. Phase 3 is the history: Yahoo's quarterly record of each quarter's final consensus and actual, the Internet Archive's copies of Yahoo's page from 2003 (`BACKFILL=1`), and each quarter's surprise against the company's own EPS. Phase 4 is the agent tier: `manual-estimates.csv` per company, the page reader behind `make estimates-pages` and `make estimates-due`, and the skill `source-consensus-estimates` that reads the third fiscal year and a five-year growth rate from public pages (section 11). Phase 5 is the forward ratios: `forward_bases`, what each listing's forward P/E, PEG, forward P/S and expected growth divide by on each day, the eleven ratios in the ratios catalog, daily and at each fiscal period's close (section 12). Phase 6 is the docs, written with each phase: AGENTS.md, the README and the skills. Phase 7 is the UI in stonks-ui: a page per company of its consensus by period, how each period's consensus moved and each quarter's surprise, and forward P/E beside P/E on the ratios page's valuation chart. Phase 8 (2027-01-01) is the capture: Yahoo's raw responses kept every night as files for about 1,000 US-listed companies beyond the priced ones, so a company onboarded later has its history from the capture's first day (section 18); its first part, the universe, the nightly run and its check, is built, and the weekly membership update, the server and the import are the next two. Section 14 lists the build order, and section 15 the owner's decisions.
+Status (2026-12-29): phases 1 to 7 are built. Phase 1 is the raw store, Yahoo's consensus behind an `EstimatesProvider` interface, the payloads in the blob store, `make estimates-ingest`, `make estimates-backup` and `estimates-restore`, and the schedule lines: from its first run every priced listing's consensus is kept day by day, which is the part nothing can make up later. Phase 2 is the `estimates` refresh group, which places each snapshot on the company's fiscal quarter or year on today's share count, the `/estimates` endpoints and diagnostic `22`. Phase 3 is the history: Yahoo's quarterly record of each quarter's final consensus and actual, the Internet Archive's copies of Yahoo's page from 2003 (`BACKFILL=1`), and each quarter's surprise against the company's own EPS. Phase 4 is the agent tier: `manual-estimates.csv` per company, the page reader behind `make estimates-pages` and `make estimates-due`, and the skill `source-consensus-estimates` that reads the third fiscal year and a five-year growth rate from public pages (section 11). Phase 5 is the forward ratios: `forward_bases`, what each listing's forward P/E, PEG, forward P/S and expected growth divide by on each day, the eleven ratios in the ratios catalog, daily and at each fiscal period's close (section 12). Phase 6 is the docs, written with each phase: AGENTS.md, the README and the skills. Phase 7 is the UI in stonks-ui: a page per company of its consensus by period, how each period's consensus moved and each quarter's surprise, and forward P/E beside P/E on the ratios page's valuation chart. Phase 8 (2027-01-01) is the capture: Yahoo's raw responses kept every night as files for about 1,000 US-listed companies beyond the priced ones, so a company onboarded later has its history from the capture's first day (section 18); its universe, nightly run and check, and then the weekly membership update, the sync to a bucket and the server's units are built; the server itself (the owner's to create) and the import come next. Section 14 lists the build order, and section 15 the owner's decisions.
 
 ## 1. Context
 
@@ -614,7 +614,7 @@ Taken while building phases 1 to 3, and open to the owner's change:
 | AI | The forward P/E's gap from mid-2025 to the first live day | Other sites' archived pages, origin `other_site`, a source per site: stockanalysis.com's table, and FactSet's month and three months back on MarketWatch and Barron's; read only where no other figure of the period is known, dollars only, from 2024 | The owner asked for the gap filled from public data (2027-01-01) and chose a separate origin; Yahoo's archive holds no copy of the page there, and these sites agree with Yahoo within tolerance 81% to 89% of the time, a median 0.6% to 2% apart |
 | AH | An archived page's EPS trend | Kept as snapshots of the days it recalls, origin `archive_trend`, ranked after `archive`; left out on a day a provider or archive row covers, after its period's results, where its own trend contradicts it, and where no count places it beside its period | The owner asked for the forward P/E's gaps of the last five years filled from public data (2026-12-30), and chose a separate origin so a recalled figure stays apart from a page's own; the recall agrees with the page of its day within 5% in 99.1% of the year figures of 2018-2022 and 87.9% from 2023 |
 
-Taken for the capture (phase 8, 2027-01-01), the first four and AN with the owner:
+Taken for the capture (phase 8, 2027-01-01), the first four and AN with the owner, AP to AS with the membership update:
 
 | # | Decision | Taken | Why |
 | --- | --- | --- | --- |
@@ -624,6 +624,10 @@ Taken for the capture (phase 8, 2027-01-01), the first four and AN with the owne
 | AM | Who runs it | A server (a DigitalOcean droplet in New York), tested on the Mac first, the Mac the fallback | The owner's choice (2027-01-01): a laptop asleep or away loses the night for good |
 | AN | The off-site copy | An S3-style bucket, synced append-only | The owner's choice (2027-01-01); until then the database, the blob store and the backups sit on one disk |
 | AO | A new company between two membership updates | Waits for the next update, at most a week; a new listing of $1 billion or more is admitted then whatever its volume or analysts | Analysts start after the quiet period, about 25 days after a listing, and those first estimates are the history worth having |
+| AP | How often the companies outside the list are checked | Every week, all of them | Yahoo's batch quote of every listed ticker is 72 requests; a quarter a week, as planned, saved little and left a company that cleared its floors a month late |
+| AQ | What removes a member | Yahoo not knowing its symbol ten nights in a row, or the SEC's tickers file listing the company on no exchange for 30 days; a delisting or deregistration filing is evidence only | Sysco's Form 15-12G and Criteo's Form 25 of December 2026 are for companies still listed (a class of notes, a move between exchanges); the provider ceasing to answer is what ends the history worth keeping |
+| AR | A ticker change | The old row ends the day before, a row of the new symbol begins, one CIK | The import joins a company's symbols by CIK, and two rows keep each symbol's days |
+| AS | The live list's files | A new file for each list that changed, named by the run's start and its host, under the capture's root; the git file's word on top | A file is never written again, so the bucket's copy stays append-only and every earlier list is kept; two hosts never take one name |
 
 Left to the owner, with the plan's defaults:
 
@@ -683,6 +687,8 @@ Phase 8, no network (`tests/filings/market/test_estimates_capture.py`, `test_est
 - the run: every answer kept, the S&P 500's trend once, a second run asking only the unknown listing, an answer with no result kept as an error, the breaker after failures in a row and the next run resuming, a refused crumb stopping at once with exit 3, a held lock, and a run with no `DATABASE_URL`;
 - the universe file's checks, a listing's first and last day, pins and exclusions over the live list; the first build's tiers by dollar volume, the analysts of a small company, one listing a company and the onboarded one first, no preferreds, warrants, funds or blank checks; the SEC's tickers file and a filer by its annual report, a registration, or an older page;
 - the Yahoo adapter's summary with other modules, the batch quote and the record's pages as received.
+- the weekly update (`test_estimates_membership.py`): a new listing of $1 billion admitted at once and a smaller one left to the floors, a company that clears its floors admitted whatever the list's size, blank checks, warrants, trusts and funds left out, a small company's analysts, an exclusion never admitted; a filing alone removing nothing, ten unknown nights, thirty days off the exchanges, a pin held, a member below every floor kept, a rename and an exchange move; the form index, the baseline copy and the nights served; the git file over the live list, and the fold back into it; a whole update on a fake SEC and Yahoo, its files and what it read;
+- the bucket: the sync's arguments (by size, never deleting, no locks or partial files), a damaged part never sent, the sync after a run only where a bucket is named, the backups alone, the bucket's listing against this copy.
 
 Later:
 - the CSV's checks;
@@ -732,25 +738,81 @@ Measured on 2027-01-01 from this machine: 200 listings at one request every 1.2 
 Under `ESTIMATES_CAPTURE_DIR` (default `~/.edgar/_capture`):
 
 ```
-README.md                                              the format, for a reader without this code
-universe/<yyyy-mm-dd>.csv                              the listings asked for, each time they changed
+README.md                                                      the format, for a reader without this code
+universe/members/<stamp>-<host>.csv                            the live list, after each update that changed it
+universe/changes/<stamp>-<host>.json                           what an update changed, with its evidence and what it read
+universe/sec-tickers/<stamp>-<host>.json.gz                    the SEC's tickers file each update and the first build read
+universe/asked/<stamp>-<host>.csv                              the listings a capture asked, each time they changed
 yahoo/<kind>/<yyyy>/<yyyy-mm-dd>/<run>-<host>-<nnn>.jsonl.gz   a part's lines
 yahoo/<kind>/<yyyy>/<yyyy-mm-dd>/<run>-<host>-<nnn>.json       its manifest
 ```
 
+- `<stamp>` is a run's start in UTC (`20270103T020000Z`), so the names sort by time, and two hosts never take one name. Every file but the README is written once: the latest `members` file is the list, and the README is rewritten where its text changed. The first night's list, `universe/2027-01-01.csv`, stays where it was written.
+
 - One line a fetch, the symbol first, so a reader picks a listing's lines by their first bytes: `symbol`, `as_of` (the day in New York when it was fetched, the live rule), `fetched_at` (UTC), `kind`, `status` (`ok`, `unknown_symbol`, `error`), `url` (without the crumb), `cik`, `host`, `modules`, `symbols` (a batch's), `tags`, `error`, and `body`, the response in the live ingest's canonical JSON, so its gzipped bytes are the payload the live ingest would have stored, hash and all. A failure is a line too, so a day records what was asked; a quoteSummary that answers with no result is an `error` line with its body.
 - A part is sealed every 100 lines, and at the end of a run or on SIGTERM: written to `.partial`, flushed, renamed, then its manifest (the format, kind, day, run, host, commit, the file's SHA-256 and size, and each line's symbol, status, body SHA-256, symbols and tags). A sealed file is never written again; a later run writes parts of its own, and a reader ignores `.partial` files. Per listing and day the last `ok` line counts, as a second live run on a day replaces the first.
 - The run's start and the host are in each part's name, so two hosts capturing one night never take one name.
+- The weekly update's batch quotes are `quote_batch` parts too, tagged `universe`; a night does not count them as its own batch.
 
 ### 18.4 The run
 
-`make estimates-capture` takes `<root>/.lock` (a run that finds it held stops with 0), reads the universe (from PR 2 the live membership under `<root>/universe/`, with the git file's pins and exclusions on top; until then the git file), writes the README and the universe's snapshot where they changed, and asks in order the batch quote of the listings no batch answered today, the quoteSummary of each listing not answered today, and the records due. After 20 failures in a row past the client's own retries (`--max-failures`), or a refused crumb, it seals what it has and exits 3: Yahoo is throttling, and the next run resumes where it stopped. A listing Yahoo does not know is asked again by each run, which costs one request. Exit status: 0 where every listing was answered today or is unknown, 1 where some were not, 3 throttled, 2 for wrong arguments. `CAPTURE_HEALTHCHECK_URL`, where set, is pinged when at least 95% were answered, and at `/fail` when throttled.
+`make estimates-capture` takes `<root>/.lock` (a run that finds it held stops with 0), reads the universe (the latest `universe/members/` file, with the git file's word on top, section 18.5; before the first update, the git file), writes the README and the universe's snapshot where they changed, and asks in order the batch quote of the listings no batch answered today, the quoteSummary of each listing not answered today, and the records due. After 20 failures in a row past the client's own retries (`--max-failures`), or a refused crumb, it seals what it has and exits 3: Yahoo is throttling, and the next run resumes where it stopped. A listing Yahoo does not know is asked again by each run, which costs one request. Exit status: 0 where every listing was answered today or is unknown, 1 where some were not, 3 throttled, 2 for wrong arguments. `CAPTURE_HEALTHCHECK_URL`, where set, is pinged when at least 95% were answered, and at `/fail` when throttled. `SYNC=1` then sends the files to the bucket, where `.env` names one (section 18.6); a failed sync after a complete night exits with the sync's status.
 
-Three runs a night, each asking what the ones before it that day left. `make estimates-capture-schedule` prints the Mac's launchd agent (04:30, 05:15 and 06:00 local time, 21:30 to 23:00 in New York from Europe, after the day's revisions); `sudo pmset repeat wake MTWRFSU 04:25:00` wakes the laptop for the first. On the server (PR 2) a systemd timer runs at the same hours in New York.
+Three runs a night, each asking what the ones before it that day left. `make estimates-capture-schedule` prints the Mac's launchd agent (04:30, 05:15 and 06:00 local time, 21:30 to 23:00 in New York from Europe, after the day's revisions); `sudo pmset repeat wake MTWRFSU 04:25:00` wakes the laptop for the first. On the server, `stonks-capture.timer` runs at the same hours in New York (section 18.6).
 
-`make estimates-capture-verify DAYS=30` reads every sealed part of those days against its manifest (the SHA-256 and size, every line's symbol, status and body hash, the day of its folder, the format), lists `.partial` files older than an hour, and prints each day's listings asked, answered, unknown, failed and not asked, the latest day by tier, and the listings not answered on each of the last three days (a delisting or a new symbol). It exits 1 on a file that does not match its manifest.
+`make estimates-capture-verify DAYS=30` reads every sealed part of those days against its manifest (the SHA-256 and size, every line's symbol, status and body hash, the day of its folder, the format), lists `.partial` files older than an hour, and prints each day's listings asked, answered, unknown, failed and not asked, the latest day by tier, and the listings not answered on each of the last three days (a delisting or a new symbol). It also checks the live list it read as the git file is checked, and prints the last week's changes. `REMOTE=1` lists the bucket against this copy: a file of another size there is a problem, and files only there are another host's, to pull. It exits 1 on a file that does not match its manifest.
 
-### 18.5 What comes after
+### 18.5 The weekly update
 
-- **PR 2, membership, server and bucket.** A weekly update (`make estimates-universe-update`) keeps `<root>/universe/members.csv`: a new listing (IPO, spin-off, de-SPAC, uplisting) of $1 billion or more is admitted at its first update, any other company once it clears its tier's floors, checked a quarter of the listed companies a week, with no cap on the total; a member leaves only on evidence of a delisting (a Form 25, 25-NSE, 15-12B or 15-12G, the SEC's tickers file no longer listing it, or Yahoo not knowing it for ten nights), is asked for up to 30 days more, and `removed_on` is its last day served; a ticker change keeps the CIK and adds the symbol. The server is a DigitalOcean droplet in New York (a US address, no consent page), with the capture, the update and an append-only sync to a Spaces bucket (S3 API, never `--delete`); the Mac pulls the bucket, and stays the fallback runner.
+`make estimates-universe-update` keeps the list ([membership.py](../filings/market/estimates/membership.py)). It runs on Sundays, needs `EDGAR_IDENTITY` and no database, and reads:
+- the SEC's tickers file, kept in `universe/sec-tickers/`;
+- Yahoo's batch quote of every listed common ticker, about 72 requests, kept as `quote_batch` parts tagged `universe`;
+- the submissions of the companies outside the list near a floor, or new, and the analyst count of the small ones;
+- EDGAR's daily form index of the days since the last update;
+- the capture's own quoteSummary lines of the last 60 days, for how long Yahoo has not known a member.
+
+Rules:
+- **Admitted**, with no cap on the total:
+  - A company is *new* for eight weeks after the first copy of the tickers file that lists it on NYSE, Nasdaq or Cboe: an IPO, a spin-off, a direct listing or an uplisting. The baseline is the latest copy at least eight weeks old, else the first. A new company of $1 billion or more is admitted with no volume or analyst test (decision AO).
+  - Every other listed company is checked every week (decision AP), and is admitted where it clears its tier's floors: market cap and dollar volume, plus three analysts for a small company. A de-SPAC that kept its CIK joins once its SIC leaves 6770.
+  - Either kind needs a common ticker (no preferred, warrant, unit or right), quote type `EQUITY`, a filer of 10-K, 20-F or 40-F, and no blank check. The ordinary rule also needs Yahoo's forward EPS.
+- **Removed**, only on evidence, never for size or rank (decision AQ):
+  - Yahoo has not known the symbol for 10 capture nights in a row. A night of errors neither counts nor breaks the run.
+  - Or the SEC's tickers file has not listed the company on NYSE, Nasdaq or Cboe for 30 days, as its copies show.
+  - `removed_on` is the last day Yahoo answered, never before the row's first. A removed member's files stay, and import like any other.
+  - A Form 25, 25-NSE, 15-12B or 15-12G for a member's CIK is kept in the changes file as `evidence` and removes nothing by itself.
+  - A pinned or onboarded member, a company of `company-ids.csv` and a pinned CIK are never removed by a rule: their evidence is reported as `held`.
+- **Renamed** (decision AR): a member's symbol is no longer in the tickers file for its CIK, and the CIK lists another common ticker Yahoo quotes as `EQUITY` with a market cap. The old row ends the day before (`renamed to META`), and a row of the new symbol begins that day (`renamed from FB`).
+- **Moved**: a member listed on another exchange than its row says. The row is rewritten.
+
+The git file's word is on top (`with_seed` in universe.py): an exclusion is never asked, a pin always is, and a row added by hand for a company the live list lacks is taken. An update writes a new `members` file where the list changed, and a `changes` file with each change, its rule and evidence, and what it read (decision AS). A week with no changes writes only the tickers copy and the batch parts. The update pings `CAPTURE_UNIVERSE_HEALTHCHECK_URL` when it finishes, and stops with 3 where Yahoo throttles, leaving the list as it was. `SYNC=1` sends the files to the bucket after it. `make estimates-universe FOLD=1` writes the live list back into the git file, for a reviewed commit (monthly, after a pull), and keeps the git file's pins and exclusions.
+
+A physical bullion trust, a 10-K filer with no forward EPS (Sprott's), would pass the new-listing rule at $1 billion. Exclude it by hand with an `excluded` row. Closed-end funds file no annual report and stay out.
+
+The first update (2027-01-01, on a copy of the capture's root) took 5 minutes. It read 5,993 listed companies and quoted 7,105 tickers, then read the submissions of 892 companies and the analyst count of 7. It admitted none: the companies nearest the small tier's floor (Wolfspeed, Hycroft Mining, Orchid Island) have two analysts or fewer. EDGAR's form indexes of 2026-12-28 to 12-31 held 28, 17, 12 and 6 delisting and deregistration filings. Sysco's 15-12G and Criteo's Form 25 among them are for companies still listed.
+
+### 18.6 The server and the bucket
+
+- **The server** is a DigitalOcean droplet in NYC3 (decision AM), set up step by step in [deploy/capture/README.md](../deploy/capture/README.md):
+  - Ubuntu 24.04, with Python 3.13 from the deadsnakes PPA;
+  - a `capture` user, and a checkout of main at `/opt/stonks-ai` with the venv of `deploy/capture/requirements.txt`. The capture needs no database, pandas or polars: the capture, the check and the sync ran from a fresh venv of that file;
+  - the root at `/var/lib/stonks-capture`;
+  - two systemd timers: `stonks-capture.timer` (21:30, 22:15 and 23:00 New York, `Persistent=true`) and `stonks-universe.timer` (Sundays 21:00).
+- **The bucket** is DigitalOcean Spaces, over the S3 API (decision AN), with versioning and a key per host limited to it.
+  - `make estimates-capture-sync` sends this copy with `aws s3 sync --size-only`, never `--delete`, and leaves out `.partial` files and locks. It first checks the last two days' parts against their manifests, so a damaged part never goes over a good copy. A sealed file never changes, so a file of the same size is the same file.
+  - `make estimates-capture-pull` is the reverse, into this copy.
+  - The capture goes under `estimates-capture/`. `make estimates-capture-backup` sends the database's `make estimates-backup` dumps to `backups/estimates/`, which had been on this laptop alone.
+  - The variables are `CAPTURE_S3_BUCKET`, `CAPTURE_S3_ENDPOINT`, `CAPTURE_S3_PREFIX` and `CAPTURE_S3_BACKUPS`; the keys are the aws CLI's own. The newer aws CLI adds checksums to every request, and the sync sends them only where required (`AWS_REQUEST_CHECKSUM_CALCULATION`), as Spaces asks.
+- **Two hosts** may capture one night: part names carry the host, and a reader takes a listing's last `ok` line of a day. Only one host runs the weekly update, since two would fork the list.
+  - The Mac pulls every Sunday at 09:00 (`local.stonks-ai.estimates-capture-pull`), then backs the database up to the bucket.
+  - The Mac keeps its capture agent for the first two weeks, so the two hosts' coverage can be compared, and stays the fallback.
+- **Measured** on a local S3 server (moto), with the Mac's aws CLI 2.1.13 and the 1.46 the server installs:
+  - the first night's 30 files were sent, then pulled into an empty root byte for byte;
+  - a second sync sent nothing;
+  - `verify REMOTE=1` found 30 of 30 files and no problem.
+
+  The droplet, the bucket, and the probe from a datacenter address are the owner's to do.
+
+### 18.7 What comes after
+
 - **PR 3, import.** `make estimates-import` reads a company's lines into `raw.estimate_*` once it is onboarded, by its CIK and every symbol it traded under, as if the live ingest had run on those days: days after the series' last provider day by the live merge, days before its first by the dated merge, days the live ingest saw skipped, the record into `raw.estimate_reports`. The batch quotes and the monthly extras stay raw until a table reads them (decision 7).

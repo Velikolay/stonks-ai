@@ -3,7 +3,8 @@
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
 	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore \
 	estimates-due estimates-pages estimates-reread entities-ingest graph-propose graph-eval \
-	estimates-universe estimates-capture estimates-capture-verify estimates-capture-schedule
+	estimates-universe estimates-universe-update estimates-capture estimates-capture-verify \
+	estimates-capture-sync estimates-capture-pull estimates-capture-backup estimates-capture-schedule
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -78,10 +79,14 @@ help:
 	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored, and refresh"
 	@echo "  estimates-due     - List the listings the agent tier should read public pages for, and why (COMPANY_IDS=)"
 	@echo "  estimates-pages   - Read their pages and print the manual-estimates.csv rows (TICKERS=, COMPANY_IDS=; WRITE=1 appends)"
-	@echo "  estimates-capture - Keep tonight's raw consensus of every listing of estimates-universe.csv as files, no database (SYMBOLS=; docs/estimates.md, section 18)"
-	@echo "  estimates-capture-verify - Check the capture's files against their manifests, and each day's coverage (DAYS=30)"
-	@echo "  estimates-capture-schedule - Print the launchd agent that runs the capture three times a night from this checkout"
-	@echo "  estimates-universe - Build estimates-universe.csv from the SEC's listings and Yahoo's quotes (EDGAR_IDENTITY; FORCE=1 rebuilds)"
+	@echo "  estimates-capture - Keep tonight's raw consensus of every listing of the capture's universe as files, no database (SYMBOLS=; SYNC=1 then sends them to the bucket; docs/estimates.md, section 18)"
+	@echo "  estimates-capture-verify - Check the capture's files against their manifests, each day's coverage and the live list (DAYS=30; REMOTE=1 the bucket too)"
+	@echo "  estimates-capture-sync - Send the capture's files to the bucket (CAPTURE_S3_BUCKET), never deleting"
+	@echo "  estimates-capture-pull - Fetch the bucket's capture files into this copy, never deleting"
+	@echo "  estimates-capture-backup - estimates-backup into backups/, then every such file the bucket lacks to it"
+	@echo "  estimates-capture-schedule - Print a launchd agent for this checkout (AGENT=capture, universe or pull)"
+	@echo "  estimates-universe - Build estimates-universe.csv from the SEC's listings and Yahoo's quotes (EDGAR_IDENTITY; FORCE=1 rebuilds; FOLD=1 writes the live list into it instead)"
+	@echo "  estimates-universe-update - The weekly update of the capture's live list: new listings, companies over the floors, delistings, renames (EDGAR_IDENTITY; SYNC=1)"
 	@echo ""
 	@echo "Docker commands:"
 	@echo "  docker-up          - Start services"
@@ -257,20 +262,43 @@ estimates-pages:
 estimates-capture:
 	python -m filings.scripts.estimate_capture capture \
 		$(if $(SYMBOLS),--symbols $(SYMBOLS)) \
-		$(if $(RECORD_CAP),--record-cap $(RECORD_CAP))
+		$(if $(RECORD_CAP),--record-cap $(RECORD_CAP)) \
+		$(if $(SYNC),--sync)
 
 estimates-capture-verify:
-	python -m filings.scripts.estimate_capture verify $(if $(DAYS),--days $(DAYS))
+	python -m filings.scripts.estimate_capture verify $(if $(DAYS),--days $(DAYS)) \
+		$(if $(REMOTE),--remote)
+
+estimates-capture-sync:
+	python -m filings.scripts.estimate_capture sync
+
+estimates-capture-pull:
+	python -m filings.scripts.estimate_capture pull
+
+estimates-capture-backup:
+	$(MAKE) estimates-backup DEST=backups
+	python -m filings.scripts.estimate_capture upload-backups backups
 
 estimates-universe:
-	python -m filings.scripts.estimate_capture universe $(if $(FORCE),--force)
+	python -m filings.scripts.estimate_capture universe $(if $(FORCE),--force) \
+		$(if $(FOLD),--fold)
 
-# launchd runs it at 04:30, 05:15 and 06:00 local time: 21:30 to 23:00
-# in New York from Europe, after the day's revisions. Write the output
-# to ~/Library/LaunchAgents/local.stonks-ai.estimates-capture.plist and
-# load it with launchctl bootstrap gui/<uid> <that file>.
+estimates-universe-update:
+	python -m filings.scripts.estimate_capture universe-update $(if $(SYNC),--sync)
+
+# The Mac's launchd agents (the server's systemd units are in
+# deploy/capture/): AGENT=capture runs the capture at 04:30, 05:15 and
+# 06:00 local time, 21:30 to 23:00 in New York from Europe; AGENT=universe
+# the weekly update on Sundays at 04:00, before the first; AGENT=pull the
+# weekly pull and backup upload. Write the output to
+# ~/Library/LaunchAgents/local.stonks-ai.<name>.plist and load it with
+# launchctl bootstrap gui/<uid> <that file>.
+CAPTURE_AGENT_capture = estimates-capture
+CAPTURE_AGENT_universe = estimates-universe
+CAPTURE_AGENT_pull = estimates-capture-pull
 estimates-capture-schedule:
-	@sed -e 's|@CHECKOUT@|$(CURDIR)|g' deploy/capture/local.stonks-ai.estimates-capture.plist
+	@test -n "$(CAPTURE_AGENT_$(or $(AGENT),capture))" || (echo "AGENT= is capture, universe or pull" >&2 && exit 2)
+	@sed -e 's|@CHECKOUT@|$(CURDIR)|g' deploy/capture/local.stonks-ai.$(CAPTURE_AGENT_$(or $(AGENT),capture)).plist
 
 refresh:
 	@echo "🔄 Refreshing financials..."

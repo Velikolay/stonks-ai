@@ -333,8 +333,11 @@ def test_a_run_needs_no_database_and_reports_its_day(tmp_path, monkeypatch, caps
     assert status == 0
     assert "2 of 2 listings answered" in capsys.readouterr().out
     assert (root / "README.md").exists()
-    (snapshot,) = (root / "universe").glob("*.csv")
-    assert snapshot.name == "2027-01-04.csv"
+    (snapshot,) = (root / "universe" / "asked").glob("*.csv")
+    assert snapshot.name.startswith("20270105T023001Z-")
+    # Another run with the same list writes no snapshot.
+    estimate_capture.run_capture(root, provider=_Yahoo(), seed_path=seed)  # type: ignore[arg-type]
+    assert len(list((root / "universe" / "asked").glob("*.csv"))) == 1
     report = estimate_capture.verify(root, days=3, today=DAY, seed_path=seed)
     assert report.problems == []
 

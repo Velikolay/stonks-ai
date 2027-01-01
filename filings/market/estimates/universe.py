@@ -287,18 +287,25 @@ def asked_on(members: Iterable[Member], day: date) -> list[Member]:
 
 
 def with_seed(live: Sequence[Member], seed: Sequence[Member]) -> list[Member]:
-    """The live membership with the reviewed file's word on top: a pinned
-    listing is in, an excluded one out, by symbol or CIK."""
+    """The live membership with the reviewed file's word on top: an
+    excluded listing is out, by symbol or CIK; a pinned one is in while
+    no live row of its company is asked for; and a row of a company the
+    live list has no row of at all (one added by hand, an onboarded
+    company) is taken."""
     excluded = [m for m in seed if m.tier == EXCLUDED]
-    pinned = [m for m in seed if m.tier == PINNED and m.removed_on is None]
 
     def out(m: Member) -> bool:
         return any(m.cik == x.cik or same_symbol(m.symbol, x.symbol) for x in excluded)
 
     kept = [m for m in live if not out(m)]
-    for pin in pinned:
-        if not any(m.cik == pin.cik for m in kept):
-            kept.append(pin)
+    for x in seed:
+        if x.tier == EXCLUDED:
+            continue
+        if x.tier == PINNED and x.removed_on is None:
+            if not any(m.cik == x.cik and m.removed_on is None for m in kept):
+                kept.append(x)
+        elif not any(m.cik == x.cik for m in kept):
+            kept.append(x)
     return kept
 
 
