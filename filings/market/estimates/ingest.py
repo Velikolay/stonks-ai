@@ -22,7 +22,12 @@ the archived pages, newest week first, one copy a week, each page written
 in a transaction of its own under the lock, so a run of hours can stop
 anywhere and the next goes on from the weeks it has not read. A page's
 EPS trend is kept beside its figures, as origin ``archive_trend``
-(:func:`~.snapshots.merge_recalled`).
+(:func:`~.snapshots.merge_recalled`). Other sites' archived pages are read
+the same way, each under its own source, origin ``other_site``
+(:mod:`.site_archive`): the provider's rows say from which day the
+archive's copies only repeat the live response, and the month the
+listing's fiscal years end in, and a listing whose provider consensus is
+not all in dollars is not read (:func:`other_sites_refused`).
 """
 
 from __future__ import annotations
@@ -40,6 +45,7 @@ from filings.db.estimates import FAILED, OK, Written
 from filings.models.estimates import (
     ARCHIVE,
     ARCHIVE_PAYLOAD,
+    ARCHIVE_TREND,
     ARCHIVE_UNREAD,
     EPS,
     HISTORY,
@@ -47,6 +53,7 @@ from filings.models.estimates import (
     PER_SHARE,
     PROVIDER,
     QUOTE_SUMMARY,
+    REVENUE,
     YEAR,
     ArchivedPage,
     Capture,
@@ -261,12 +268,22 @@ class RecordProvider(Protocol):
 
 
 class ArchiveProvider(Protocol):
-    """Copies of the provider's page an archive kept
-    (:mod:`.yahoo_archive`)."""
+    """Copies of a page an archive kept: the provider's own
+    (:mod:`.yahoo_archive`), or another site's (:mod:`.site_archive`)."""
 
     name: str
     #: Copies of one week tried until one reads.
     per_week: int
+
+    @property
+    def origin(self) -> str:
+        """The origin of a copy's own figures."""
+        ...
+
+    @property
+    def recalled_origin(self) -> str:
+        """The origin of the figures a copy printed for earlier days."""
+        ...
 
     def captures(self, symbol: str) -> list[Capture]: ...
 
@@ -309,13 +326,19 @@ def with_recalled(
     recalled: Sequence[tuple[TrendPoint, str]],
     day: date,
     url: Optional[str],
+    archive: Optional[ArchiveProvider] = None,
 ) -> RowChanges:
     """``changes`` (a page's own figures) and the rows its EPS trend adds,
-    merged on the rows as they stand once ``changes`` are written."""
+    merged on the rows as they stand once ``changes`` are written, as the
+    ``archive``'s origins (Yahoo's by default)."""
     points = [(p.group, p.day, trend_values(p), q or None) for p, q in recalled]
     if not points:
         return changes
-    more = merge_recalled(pending(stored, changes), points, day, url)
+    origin = archive.recalled_origin if archive is not None else ARCHIVE_TREND
+    own = archive.origin if archive is not None else ARCHIVE
+    more = merge_recalled(
+        pending(stored, changes), points, day, url, origin, (PROVIDER, own)
+    )
     return RowChanges(
         inserted=changes.inserted + more.inserted,
         extended=changes.extended + [(i, d) for i, d in more.extended if i > 0],
@@ -340,6 +363,8 @@ class Backfill:
 
     listing: Listing
     status: str = OK
+    #: The source whose pages were read: the provider's, or another site's.
+    source: str = ""
     #: Reports of the quarterly record written.
     reports: int = 0
     #: Weeks with a copy the archive holds and none was read before.
@@ -367,6 +392,34 @@ def year_end_month(rows: Sequence[StoredRow]) -> Optional[int]:
     if not months:
         return None
     return max(months, key=lambda m: (months[m], m))
+
+
+#: The currency every ``$`` on the other sites' pages is in.
+SITE_CURRENCY = "USD"
+
+
+def other_sites_refused(live: Sequence[StoredRow]) -> Optional[str]:
+    """Why other sites' pages are not read for a listing, from the
+    provider's rows of it (``live``), or None where they are: the provider
+    has served it no consensus yet, so nothing says which days the archive
+    can add or how its years end, or its EPS or revenue consensus is in
+    another currency than the sites' dollars (TSMC's revenue in New Taiwan
+    dollars, ASML's EPS in euros), where a page's figures may stand on
+    another currency or share."""
+    currencies = {
+        r.values[5]
+        for r in live
+        if r.origin == PROVIDER and r.group[0] in (EPS, REVENUE) and r.values[5]
+    }
+    if not currencies:
+        return "the provider has served no consensus for it yet"
+    other = sorted(currencies - {SITE_CURRENCY})
+    if other:
+        return (
+            f"its consensus is in {', '.join(other)}, the other sites' pages in "
+            f"{SITE_CURRENCY}"
+        )
+    return None
 
 
 def _eps_currency(rows: Sequence[StoredRow]) -> Optional[str]:
@@ -473,18 +526,23 @@ async def backfill_archive(
     *,
     weeks: Optional[int] = None,
     formers: Sequence[FormerSymbol] = (),
+    live: Optional[Sequence[StoredRow]] = None,
 ) -> None:
     """Read the archived pages of every week not read before, or of the
     latest ``weeks`` of them, in order of their days, so a week's copy that
     repeats the week before only extends its row; only days before the
     listing's first live response, which the archive's copies of later
     days only repeat. A day inside a span of ``formers`` reads that
-    symbol's page, not the listing's (``archive-symbols.csv``)."""
+    symbol's page, not the listing's (``archive-symbols.csv``). ``live``
+    are the provider's rows of the listing where the archive is another
+    site's, whose own source holds none: they give the first live day and
+    the month its fiscal years end in."""
     source = archive.name
     stored = await store.snapshots(listing.ticker_id, source)
-    live = [r.as_of for r in stored if r.origin == PROVIDER]
-    first_live = min(live) if live else None
-    hint = year_end_month(stored)
+    reference = stored if live is None else live
+    days_live = [r.as_of for r in reference if r.origin == PROVIDER]
+    first_live = min(days_live) if days_live else None
+    hint = year_end_month(reference)
     done = {
         d.isocalendar()[:2]
         for kind in (ARCHIVE_PAYLOAD, ARCHIVE_UNREAD)
@@ -539,12 +597,13 @@ async def backfill_archive(
                                 for e in page.estimates
                             ],
                             page.as_of,
-                            ARCHIVE,
+                            archive.origin,
                             capture.link,
                         ),
                         page.recalled,
                         page.as_of,
                         capture.link,
+                        archive,
                     )
                 written = await store.store(
                     listing.ticker_id,
@@ -566,7 +625,9 @@ async def backfill_archive(
                 if hint is None:
                     hint = year_end_month(
                         [
-                            StoredRow(0, ARCHIVE, e.group, page.as_of, page.as_of, ())
+                            StoredRow(
+                                0, archive.origin, e.group, page.as_of, page.as_of, ()
+                            )
                             for e in page.estimates
                         ]
                     )
@@ -582,6 +643,7 @@ async def reread_archive(
     outcome: Backfill,
     *,
     formers: Sequence[FormerSymbol] = (),
+    live: Optional[Sequence[StoredRow]] = None,
 ) -> None:
     """Read the listing's stored copies again, oldest first, with the parser
     as it is now, and keep what each gives that its day lacks. A period that
@@ -591,10 +653,12 @@ async def reread_archive(
     kept. Copies read as nothing before are not read again. A copy of a day
     a former symbol stood for is read as that symbol's page. A copy's EPS
     trend is merged after its figures (:func:`with_recalled`), so a re-read
-    adds the trend of copies stored before it was read."""
+    adds the trend of copies stored before it was read. ``live`` are the
+    provider's rows where the archive is another site's, as for
+    :func:`backfill_archive`."""
     source = archive.name
     stored = await store.snapshots(listing.ticker_id, source)
-    hint = year_end_month(stored)
+    hint = year_end_month(stored if live is None else live)
     for payload in await store.payloads_of(listing.ticker_id, source, ARCHIVE_PAYLOAD):
         data = await asyncio.to_thread(payloads.get, payload.sha256)
         if data is None:
@@ -603,20 +667,23 @@ async def reread_archive(
         body = gzip.decompress(data)
         page_symbol = symbol_on(payload.observed_on, symbol, formers)
         found = archive.reread(body, page_symbol, payload.observed_on, hint)
+        recalled = archive.recall(body, page_symbol, payload.observed_on, hint)
         outcome.pages += 1
-        if not found:
+        if not found and not recalled:
             continue
         outcome.read += 1
-        recalled = archive.recall(body, page_symbol, payload.observed_on, hint)
         observed = [(e.group, snapshot_values(e), q or None) for e, q in found]
 
         def changes_to(rows: Sequence[StoredRow]) -> RowChanges:
             return with_recalled(
                 rows,
-                merge_dated(rows, observed, payload.observed_on, ARCHIVE, payload.url),
+                merge_dated(
+                    rows, observed, payload.observed_on, archive.origin, payload.url
+                ),
                 recalled,
                 payload.observed_on,
                 payload.url,
+                archive,
             )
 
         if not changes_to(stored):

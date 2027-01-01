@@ -7,6 +7,11 @@
 -- consensus cannot be fetched
 -- again for a past day, so a listing that stops being asked loses days for
 -- good: the first two sections are the ones to clear at once.
+--
+-- Another site's archived pages (origin other_site, section 10) are stored
+-- under a series of their own per site, source ('stockanalysis', 'marketwatch', 'barrons')
+-- (site_archive.SITES). No daily run asks those, so the sections on the
+-- provider's runs and its last day leave them out.
 
 \echo '--- Priced listings with no estimates series ---'
 -- make estimates-ingest asks for every listing make prices-ingest prices,
@@ -41,8 +46,8 @@ SELECT t.company_id,
        s.checked_at
 FROM raw.estimate_series s
 JOIN core.tickers t ON t.id = s.ticker_id
-WHERE s.status <> 'ok'
-   OR s.checked_at < now() - interval '3 days'
+WHERE (s.status <> 'ok' OR s.checked_at < now() - interval '3 days')
+  AND s.source NOT IN ('stockanalysis', 'marketwatch', 'barrons')
 ORDER BY t.company_id, t.ticker;
 
 \echo '--- Provider dates no fiscal period takes ---'
@@ -140,6 +145,7 @@ WITH latest AS (
       ON s.ticker_id = c.ticker_id AND s.source = c.source
     WHERE c.period IN ('quarter', 'year')
       AND c.metric IN ('eps', 'revenue')
+      AND s.source NOT IN ('stockanalysis', 'marketwatch', 'barrons')
       AND c.as_of <= s.last_as_of
       AND c.seen_through >= s.last_as_of - 120
       AND (c.reported_on IS NULL OR c.reported_on > s.last_as_of)
@@ -152,6 +158,7 @@ listings AS (
     JOIN core.tickers t ON t.id = s.ticker_id
     CROSS JOIN (VALUES ('eps'), ('revenue')) AS m(metric)
     WHERE s.last_as_of IS NOT NULL
+      AND s.source NOT IN ('stockanalysis', 'marketwatch', 'barrons')
 )
 SELECT l.company_id,
        l.ticker,
@@ -390,6 +397,71 @@ WHERE v.provider_mean <> 0
        OR m.currency IS DISTINCT FROM v.provider_currency)
 ORDER BY m.company_id, m.ticker, m.as_of, m.metric, m.fiscal_year, m.fiscal_quarter;
 
+\echo '--- Other sites off the provider consensus of their day ---'
+-- Another site's archived page (origin other_site) set against the
+-- provider's figure of the same period known that day: its latest snapshot
+-- from the 14 days before, the provider's own pages or their trend
+-- (origins provider, trend, archive, archive_trend). A site's figures are
+-- read only on days no provider figure is known (section 10), so this is
+-- measured where both exist, 2024 to the listing's first live day. Each
+-- site reads its own panel of analysts: on the copies measured (section
+-- 10) a site's figure sat within 5% (EPS) or 3% (revenue) of the
+-- provider's 81% to 89% of the time, a median 0.6% to 2% apart, and a
+-- listing's share within falls where its consensus moves fast (Tesla's,
+-- AMD's) or its EPS is a few cents. A row here is a listing and site whose
+-- median is past that tolerance on five pairs or more: a site on another
+-- basis for the company (GAAP for adjusted, a year on an ADS, another
+-- currency), or an EPS of a few cents (SoFi's). Read its pages before its
+-- figures fill a gap.
+WITH site AS (
+    SELECT c.company_id, c.ticker_id, c.source, c.metric, c.period,
+           c.fiscal_year, c.fiscal_quarter, c.as_of, c.mean
+    FROM derived.consensus_estimates c
+    WHERE c.origin = 'other_site'
+      AND c.metric IN ('eps', 'revenue')
+      AND c.period = 'year'
+      AND c.mean IS NOT NULL
+),
+pairs AS (
+    SELECT s.company_id, s.ticker_id, s.source, s.metric, s.mean AS site_mean,
+           (SELECT p.mean
+              FROM derived.consensus_estimates p
+             WHERE p.ticker_id = s.ticker_id
+               AND p.metric = s.metric
+               AND p.period = s.period
+               AND p.fiscal_year = s.fiscal_year
+               AND p.fiscal_quarter IS NOT DISTINCT FROM s.fiscal_quarter
+               AND p.origin IN ('provider', 'trend', 'archive', 'archive_trend')
+               AND p.as_of BETWEEN s.as_of - 14 AND s.as_of
+               AND p.mean IS NOT NULL
+             ORDER BY p.as_of DESC, p.snapshot_id DESC
+             LIMIT 1) AS provider_mean
+    FROM site s
+),
+measured AS (
+    SELECT company_id, ticker_id, source, metric,
+           abs(site_mean - provider_mean) / nullif(abs(provider_mean), 0) AS off
+    FROM pairs
+    WHERE provider_mean IS NOT NULL
+)
+SELECT t.company_id,
+       t.ticker,
+       m.source,
+       m.metric,
+       count(*) AS pairs,
+       round(100 * percentile_cont(0.5) WITHIN GROUP (ORDER BY m.off)::numeric, 1)
+           AS median_off_pct,
+       round(100.0 * count(*) FILTER (
+           WHERE m.off <= CASE WHEN m.metric = 'eps' THEN 0.05 ELSE 0.03 END
+       ) / count(*), 1) AS within_pct
+FROM measured m
+JOIN core.tickers t ON t.id = m.ticker_id
+GROUP BY t.company_id, t.ticker, m.source, m.metric
+HAVING count(*) >= 5
+   AND percentile_cont(0.5) WITHIN GROUP (ORDER BY m.off)
+       > CASE WHEN m.metric = 'eps' THEN 0.05 ELSE 0.03 END
+ORDER BY t.company_id, t.ticker, m.source, m.metric;
+
 \echo '--- Listings the agent should source (make estimates-due) ---'
 -- The provider serves two fiscal years; years past them and a long-term
 -- growth rate come from the source-consensus-estimates skill, read from
@@ -406,6 +478,7 @@ WITH series AS (
     SELECT t.company_id, s.ticker_id, t.ticker, s.status, s.last_as_of
     FROM raw.estimate_series s
     JOIN core.tickers t ON t.id = s.ticker_id
+    WHERE s.source NOT IN ('stockanalysis', 'marketwatch', 'barrons')
 ),
 provider_years AS (
     SELECT c.ticker_id,
@@ -413,7 +486,7 @@ provider_years AS (
            max(c.fiscal_year) AS last_year
     FROM derived.consensus_estimates c
     JOIN series s ON s.ticker_id = c.ticker_id
-    WHERE c.origin <> 'manual'
+    WHERE c.origin NOT IN ('manual', 'other_site')
       AND c.period = 'year'
       AND c.metric = 'eps'
       AND c.as_of <= s.last_as_of

@@ -104,7 +104,8 @@ def upgrade() -> None:
         sa.Column("source", sa.String(), nullable=False),
         # How it was observed: the live response, the provider's record of
         # an earlier day's mean, its quarterly history, an archived page,
-        # and the EPS trend that page printed ('archive_trend').
+        # the EPS trend that page printed ('archive_trend'), and another
+        # site's archived page ('other_site', under that site's source).
         sa.Column("origin", sa.String(), nullable=False),
         sa.Column("metric", sa.String(), nullable=False),
         sa.Column("period", sa.String(), nullable=False),
@@ -138,7 +139,8 @@ def upgrade() -> None:
             postgresql_nulls_not_distinct=True,
         ),
         sa.CheckConstraint(
-            "origin IN ('provider', 'trend', 'history', 'archive', 'archive_trend')",
+            "origin IN ('provider', 'trend', 'history', 'archive', 'archive_trend', "
+            "'other_site')",
             name="ck_estimate_snapshots_origin",
         ),
         sa.CheckConstraint(

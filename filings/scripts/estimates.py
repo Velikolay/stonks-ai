@@ -24,7 +24,9 @@ closed period's close (:func:`refresh_estimates`).
 ``--backfill`` then reads what earlier days left (docs/estimates.md,
 section 10): the provider's quarterly record, and the Internet Archive's
 copies of its page, one a week, newest first, up to ``--weeks`` weeks a
-listing. A week read before is not read again, so a run of hours can be
+listing, then the archive's copies of other sites' pages the same way
+(stockanalysis.com, MarketWatch, Barron's, from 2024), each under its own
+source. A week read before is not read again, so a run of hours can be
 stopped and started again. ``reread`` reads the copies stored again, from
 the text their payloads kept, after a change to the parser: it adds the
 periods a day's copy gives and its stored rows lack, and downloads nothing.
@@ -60,6 +62,7 @@ from filings.db.estimates import FAILED, LOCK_WAIT, OK, TABLE_ORDER, from_json, 
 from filings.documents.store import BlobStore
 from filings.market.estimates import archive as estimates_archive
 from filings.market.estimates import provider as estimates_provider
+from filings.market.estimates import site_archives
 from filings.market.estimates.ingest import (
     JOBS,
     ArchiveProvider,
@@ -67,6 +70,7 @@ from filings.market.estimates.ingest import (
     Outcome,
     backfill_archive,
     backfill_record,
+    other_sites_refused,
     reread_archive,
     update_listings,
 )
@@ -130,15 +134,15 @@ def summary(outcomes: Sequence[Outcome]) -> str:
 def backfill_summary(backfills: Sequence[Backfill]) -> str:
     """One line per listing: what its backfill read and wrote."""
     header = (
-        f"{'ticker':<8} {'company':>7} {'status':<7} {'reports':>7} {'weeks':>5} "
-        f"{'pages':>5} {'read':>5} {'new':>5} {'seen':>5} message"
+        f"{'ticker':<8} {'company':>7} {'source':<13} {'status':<7} {'reports':>7} "
+        f"{'weeks':>5} {'pages':>5} {'read':>5} {'new':>5} {'seen':>5} message"
     )
     lines = [header, "-" * len(header)]
     for b in backfills:
         lines.append(
-            f"{b.listing.ticker:<8} {b.listing.company_id:>7} {b.status:<7} "
-            f"{b.reports:>7} {b.weeks:>5} {b.pages:>5} {b.read:>5} {b.snapshots:>5} "
-            f"{b.extended:>5} {b.message or '; '.join(b.warnings[:3])}"
+            f"{b.listing.ticker:<8} {b.listing.company_id:>7} {b.source:<13} "
+            f"{b.status:<7} {b.reports:>7} {b.weeks:>5} {b.pages:>5} {b.read:>5} "
+            f"{b.snapshots:>5} {b.extended:>5} {b.message or '; '.join(b.warnings[:3])}"
         )
     return "\n".join(lines)
 
@@ -154,9 +158,11 @@ async def ingest(
     backfill: bool = False,
     weeks: Optional[int] = None,
     archive: Optional[ArchiveProvider] = None,
+    sites: Optional[Sequence[ArchiveProvider]] = None,
 ) -> int:
     """Store the listings' consensus, and with ``backfill`` what earlier
-    days left. Returns the process exit code."""
+    days left: the provider's record and archived pages, then other sites'
+    (``sites``, every site's by default). Returns the process exit code."""
     try:
         source = estimates_provider(provider_name)
     except ValueError as exc:
@@ -188,10 +194,13 @@ async def ingest(
             )
         if backfill:
             pages = archive if archive is not None else estimates_archive(source.name)
+            others: list[ArchiveProvider] = (
+                list(site_archives()) if sites is None else list(sites)
+            )
             backfills = []
             formers = former_symbols()
             for listing in listings:
-                backfills.append(
+                backfills.extend(
                     await _backfill(
                         database.estimates,
                         source,
@@ -200,6 +209,7 @@ async def ingest(
                         blobs,
                         weeks,
                         formers.get((listing.company_id, listing.ticker.upper()), []),
+                        others,
                     )
                 )
             print(backfill_summary(backfills), flush=True)
@@ -223,9 +233,11 @@ async def _backfill(
     payloads: Any,
     weeks: Optional[int],
     formers: Sequence[FormerSymbol] = (),
-) -> Backfill:
-    """One listing's backfill; a failure is kept to its listing."""
-    outcome = Backfill(listing)
+    sites: Sequence[ArchiveProvider] = (),
+) -> list[Backfill]:
+    """One listing's backfill, one outcome per source read; a failure is
+    kept to its listing and source."""
+    outcome = Backfill(listing, source=source.name)
     try:
         if hasattr(source, "record"):
             await backfill_record(store, source, listing, payloads, outcome)
@@ -244,7 +256,56 @@ async def _backfill(
         logger.exception("%s: backfill failed", listing.ticker)
         outcome.status = FAILED
         outcome.message = f"{type(exc).__name__}: {exc}"
-    return outcome
+    return [
+        outcome,
+        *await _other_sites(store, source, sites, listing, payloads, weeks),
+    ]
+
+
+async def _other_sites(
+    store: Any,
+    source: Any,
+    sites: Sequence[ArchiveProvider],
+    listing: Any,
+    payloads: Any,
+    weeks: Optional[int] = None,
+    reread: bool = False,
+) -> list[Backfill]:
+    """Other sites' archived pages of one listing, downloaded or, with
+    ``reread``, read again from their payloads, each site's failure kept to
+    it. A listing :func:`other_sites_refused` refuses is not read."""
+    if not sites:
+        return []
+    live = await store.snapshots(listing.ticker_id, source.name)
+    refused = other_sites_refused(live)
+    outcomes = []
+    for site in sites:
+        outcome = Backfill(listing, source=site.name)
+        outcomes.append(outcome)
+        if refused:
+            outcome.message = f"not read: {refused}"
+            continue
+        try:
+            if reread:
+                await reread_archive(
+                    store, site, listing, listing.ticker, payloads, outcome, live=live
+                )
+            else:
+                await backfill_archive(
+                    store,
+                    site,
+                    listing,
+                    listing.ticker,
+                    payloads,
+                    outcome,
+                    weeks=weeks,
+                    live=live,
+                )
+        except Exception as exc:  # noqa: BLE001 - kept to its site
+            logger.exception("%s: %s's pages failed", listing.ticker, site.name)
+            outcome.status = FAILED
+            outcome.message = f"{type(exc).__name__}: {exc}"
+    return outcomes
 
 
 async def reread(
@@ -256,10 +317,12 @@ async def reread(
     provider_name: Optional[str] = None,
     payloads: Optional[Any] = None,
     archive: Optional[ArchiveProvider] = None,
+    sites: Optional[Sequence[ArchiveProvider]] = None,
 ) -> int:
     """Read every archived copy the listings stored again, with the parser
-    as it is now, and refresh the companies it added rows for. Nothing is
-    downloaded. Returns the process exit code."""
+    as it is now, the provider's and other sites', and refresh the
+    companies it added rows for. Nothing is downloaded. Returns the process
+    exit code."""
     try:
         source = estimates_provider(provider_name)
     except ValueError as exc:
@@ -280,8 +343,11 @@ async def reread(
             raise EstimatesError("no priced listing matches")
         outcomes = []
         formers = former_symbols()
+        others: list[ArchiveProvider] = (
+            list(site_archives()) if sites is None else list(sites)
+        )
         for listing in listings:
-            outcome = Backfill(listing)
+            outcome = Backfill(listing, source=source.name)
             try:
                 await reread_archive(
                     database.estimates,
@@ -299,6 +365,11 @@ async def reread(
                 outcome.status = FAILED
                 outcome.message = f"{type(exc).__name__}: {exc}"
             outcomes.append(outcome)
+            outcomes.extend(
+                await _other_sites(
+                    database.estimates, source, others, listing, blobs, reread=True
+                )
+            )
         print(backfill_summary(outcomes), flush=True)
         report = await refresh_estimates(
             [o.listing.company_id for o in outcomes if o.changed],

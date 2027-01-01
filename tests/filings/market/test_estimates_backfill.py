@@ -113,6 +113,8 @@ class FakeArchive:
 
     name = "yahoo"
     per_week = 3
+    origin = ARCHIVE
+    recalled_origin = ARCHIVE_TREND
 
     def __init__(self, captures: Dict[str, str]) -> None:
         #: Timestamp to fixture name ("" for a page with no consensus,

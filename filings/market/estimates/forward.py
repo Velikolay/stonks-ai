@@ -12,7 +12,11 @@ them to the placed snapshots.
 - **As known.** Each year's figure is its latest placed snapshot from the
   day or before, seen within :data:`~filings.models.estimates.STALE_DAYS`
   of it, as ``/estimates/?as_of=`` serves it: a year with no such snapshot
-  has no figure, and the archive's gaps stay gaps.
+  has no figure, and the archive's gaps stay gaps. Another site's archived
+  page (origin ``other_site``) is read only on a day no other snapshot of
+  the year is known, since its panel is its own: the provider's archived
+  pages win wherever they reach, and another site's fills the days they
+  leave empty.
 - **Effect.** A base takes effect the day after the day it is known on,
   as a release does: a row's ``effective_date`` is that day, and a bar
   takes the latest row on or before its own day.
@@ -47,7 +51,13 @@ from fractions import Fraction
 from typing import Callable, Iterable, Mapping, Optional, Sequence
 
 from filings.core.releases import RELEASE_DAYS
-from filings.models.estimates import EPS, EPS_GROWTH_LONG_TERM, REVENUE, STALE_DAYS
+from filings.models.estimates import (
+    EPS,
+    EPS_GROWTH_LONG_TERM,
+    OTHER_SITE,
+    REVENUE,
+    STALE_DAYS,
+)
 from filings.splits.counts import Switch
 
 #: A fiscal year whose results no source dates is out this many days after
@@ -241,18 +251,25 @@ def bases(
     ahead included; ``reported`` the day each year's results came out;
     ``splits`` the price provider's, on their ex-dates; ``listed`` the
     listing's currency, which an estimate that names none is in."""
-    known: dict[tuple[str, Optional[int]], _Known] = {}
-    grouped: dict[tuple[str, Optional[int]], list[Snapshot]] = {}
+    # One metric and year's snapshots, other sites' apart: theirs are read
+    # only where no other is known.
+    known: dict[tuple[str, Optional[int], bool], _Known] = {}
+    grouped: dict[tuple[str, Optional[int], bool], list[Snapshot]] = {}
     for r in snapshots:
-        grouped.setdefault((r.metric, r.fiscal_year), []).append(r)
+        key = (r.metric, r.fiscal_year, r.origin == OTHER_SITE)
+        grouped.setdefault(key, []).append(r)
     for key, rows in grouped.items():
         known[key] = _Known(rows)
 
     def on(
         metric: str, year: Optional[int], day: date, year_ago: bool = False
     ) -> Optional[Snapshot]:
-        found = known.get((metric, year))
-        return found.on(day, year_ago) if found is not None else None
+        for other_site in (False, True):
+            found = known.get((metric, year, other_site))
+            row = found.on(day, year_ago) if found is not None else None
+            if row is not None:
+                return row
+        return None
 
     out: list[Base] = []
     previous: Optional[Base] = None

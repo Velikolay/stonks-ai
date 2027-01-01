@@ -4,7 +4,9 @@ keeps each listing's consensus day by day (docs/estimates.md).
 ``provider()`` picks the implementation, by name or ``ESTIMATES_PROVIDER``
 (default ``yahoo``); storage and the refresh never see which.
 ``archive()`` gives the archive of the same provider's pages, where one is
-read (``make estimates-ingest BACKFILL=1``).
+read (``make estimates-ingest BACKFILL=1``), and ``site_archives()`` the
+archives of other sites' pages the backfill reads after it, for the days
+no copy of the provider's page was kept (docs/estimates.md, section 10).
 """
 
 from __future__ import annotations
@@ -14,6 +16,7 @@ from typing import Callable, Optional
 
 from .ingest import ArchiveProvider
 from .provider import EstimatesProvider, ProviderError, UnknownSymbol
+from .site_archive import SiteArchive, site_archives
 from .yahoo import YahooEstimates
 from .yahoo_archive import YahooArchive
 
@@ -49,6 +52,8 @@ __all__ = [
     "UnknownSymbol",
     "PROVIDERS",
     "ARCHIVES",
+    "SiteArchive",
     "archive",
     "provider",
+    "site_archives",
 ]

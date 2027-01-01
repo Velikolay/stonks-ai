@@ -7,13 +7,16 @@ import asyncio
 import contextlib
 import gzip
 import json
+from dataclasses import replace
 from datetime import date
+from decimal import Decimal
 from types import SimpleNamespace
 
 import pytest
 
 from filings.market.estimates.ingest import Outcome
 from filings.market.prices.ingest import Listing
+from filings.models.estimates import StoredRow
 from filings.refresh.pipeline import RefreshFailure, RefreshReport
 from filings.scripts import estimates
 
@@ -252,11 +255,87 @@ def test_a_backfill_failure_is_kept_to_its_listing():
         async def snapshots(self, ticker_id, source):
             return []
 
-    outcome = asyncio.run(estimates._backfill(Store(), Down(), None, AAPL, None, None))
+    (outcome,) = asyncio.run(
+        estimates._backfill(Store(), Down(), None, AAPL, None, None)
+    )
     assert outcome.status == "failed"
     assert outcome.message == "RuntimeError: the record is down"
     text = estimates.backfill_summary([outcome])
-    assert text.splitlines()[2].split()[:3] == ["AAPL", "1", "failed"]
+    assert text.splitlines()[2].split()[:4] == ["AAPL", "1", "yahoo", "failed"]
+
+
+def test_other_sites_are_read_after_the_provider_each_failure_kept_to_its_site():
+    class Record:
+        name = "yahoo"
+
+        def symbol_for(self, ticker):
+            return ticker
+
+        def record(self, symbol, currency=None):
+            raise RuntimeError("the record is down")
+
+    class Site:
+        origin = recalled_origin = "other_site"
+        per_week = 2
+
+        def __init__(self, name, fails=False):
+            self.name = name
+            self.fails = fails
+
+        def captures(self, symbol):
+            if self.fails:
+                raise RuntimeError("the archive is down")
+            return []
+
+        def day_of(self, capture):
+            raise AssertionError("nothing is listed")
+
+    live = [
+        StoredRow(
+            1,
+            "provider",
+            ("eps", "year", date(2026, 9, 30)),
+            date(2026, 12, 26),
+            date(2026, 12, 26),
+            (Decimal("8.8"), None, None, 30, None, "USD"),
+        )
+    ]
+
+    class Store:
+        async def snapshots(self, ticker_id, source):
+            return live if source == "yahoo" else []
+
+        async def payload_days(self, ticker_id, source, kind):
+            return []
+
+    outcomes = asyncio.run(
+        estimates._backfill(
+            Store(),
+            Record(),
+            None,
+            AAPL,
+            None,
+            None,
+            sites=[Site("stockanalysis"), Site("marketwatch", fails=True)],
+        )
+    )
+    assert [(o.source, o.status) for o in outcomes] == [
+        ("yahoo", "failed"),
+        ("stockanalysis", "ok"),
+        ("marketwatch", "failed"),
+    ]
+    assert outcomes[2].message == "RuntimeError: the archive is down"
+
+    live[:] = [replace(live[0], values=(*live[0].values[:5], "EUR"))]
+    refused = asyncio.run(
+        estimates._backfill(
+            Store(), Record(), None, AAPL, None, None, sites=[Site("stockanalysis")]
+        )
+    )[1]
+    assert refused.status == "ok"
+    assert refused.message == (
+        "not read: its consensus is in EUR, the other sites' pages in USD"
+    )
 
 
 def test_a_backfill_is_asked_for_by_flag(monkeypatch):

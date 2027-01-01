@@ -32,15 +32,29 @@ PERIODS: tuple[str, ...] = (QUARTER, YEAR, LONG_TERM)
 
 #: How a stored row was observed: the live response, the provider's own
 #: record of an earlier day's mean (Yahoo's EPS trend), its per-quarter
-#: history, an archived copy of its page, and the EPS trend that copy
-#: printed, the mean 7, 30, 60 and 90 days before it.
+#: history, an archived copy of its page, the EPS trend that copy
+#: printed, the mean 7, 30, 60 and 90 days before it, and an archived copy
+#: of another site's page (stockanalysis.com, MarketWatch, Barron's), read
+#: only where no figure of the provider's is known (docs/estimates.md,
+#: section 10): its own figures, and the figures it printed for a month and
+#: three months before it.
 PROVIDER: Literal["provider"] = "provider"
 TREND: Literal["trend"] = "trend"
 HISTORY: Literal["history"] = "history"
 ARCHIVE: Literal["archive"] = "archive"
 ARCHIVE_TREND: Literal["archive_trend"] = "archive_trend"
-Origin = Literal["provider", "trend", "history", "archive", "archive_trend"]
-ORIGINS: tuple[str, ...] = (PROVIDER, TREND, HISTORY, ARCHIVE, ARCHIVE_TREND)
+OTHER_SITE: Literal["other_site"] = "other_site"
+Origin = Literal[
+    "provider", "trend", "history", "archive", "archive_trend", "other_site"
+]
+ORIGINS: tuple[str, ...] = (
+    PROVIDER,
+    TREND,
+    HISTORY,
+    ARCHIVE,
+    ARCHIVE_TREND,
+    OTHER_SITE,
+)
 #: A figure an agent read from a public page (``config.manual_estimates``):
 #: placed beside the stored ones, never stored in ``raw``.
 MANUAL: Literal["manual"] = "manual"
