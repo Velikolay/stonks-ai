@@ -48,6 +48,7 @@ Taken by the owner (2026-12-31):
 | Products | The lines a company reports figures for (statement and KPI members), not product names it never reports a figure for |
 | Reference data (2027-01-01) | GLEIF's LEI records may identify an entity and match its names: its legal name, other names, LEI, and its direct and ultimate parents as GLEIF records them. They are reference data only, never the evidence for an edge: a `subsidiary_of` edge still needs Exhibit 21 or a company's own document, and GLEIF's parent record only helps find and match it |
 | Description similarity (2027-01-01) | Two businesses described alike are a comp signal, scored by the method of Hoberg and Phillips' text-based industry classification (TNIC) on the business sections this database stores. Their published file is not used: it is keyed by Compustat's gvkey, covers US-listed firms only and ends in 2023. A trial on one fiscal year of every 10-K filer's Item 1 measures whether the score can propose comps outside the onboarded companies, before any decision on more years |
+| Description similarity's universe (2027-01-02) | Each fiscal year's large accelerated 10-K filers, as their covers declare, with the onboarded companies and the estimates capture's 10-K filers whatever their status. Fiscal 2023 to 2025 first, then back a year at a time to 2009, and forward each quarter; the 20-F filers once their sections are read (section 12, Description similarity) |
 
 ## 3. The design in one page
 
@@ -1189,7 +1190,10 @@ other pipeline's snapshot stays equal.
    9). Then the similarity of business descriptions (section 12, Description
    similarity): each company's words per fiscal year, the score between
    the onboarded companies, and a trial on one fiscal year of every 10-K
-   filer's Item 1, reported here before any decision on more years. Then
+   filer's Item 1, reported here before any decision on more years
+   (run on fiscal 2025; the universe and history it led to are in
+   section 12: each year's large accelerated filers, fiscal 2023 to
+   2025 first). Then
    `entity_profiles`, `make comps-build`, `comp_scores`, `comp_sets` and `comp-overrides.csv` (pin
    or veto a pair, with a reason). `GET /comps?ticker=&level=&as_of=`
    returns each pair with the signals behind it, and `24_comps.sql`
@@ -1441,7 +1445,7 @@ is chance):
 | True pairs | Binary, as TNIC | TF-IDF | Same three-digit SIC |
 | --- | --- | --- | --- |
 | The 17 where one company names the other a competitor | 0.73 | 0.81 | 0.68 |
-| The 48 that are proxy peers only | 0.43 | 0.44 | not measured |
+| The 48 that are proxy peers only, against every other pair (the named pairs counted as negatives, so low; the trial measures it otherwise, below) | 0.43 | 0.44 | not measured |
 
 - The closest rivals lead: Visa and Mastercard are first of 190, NVIDIA
   and AMD third, Walmart and Costco fifth, AMD and Broadcom sixth.
@@ -1509,6 +1513,227 @@ owner decides on the results. It reports here:
 The 20-F filers are left out of the trial, so TSMC and ASML are scored
 against 10-K filers only. More years, the 20-F filers and any table for
 the universe wait for the owner's decision on those results.
+
+**The trial, fiscal 2025 (2027-01-02).** `python -m
+filings.scripts.tnic_trial list`, then `fetch`, then `score`
+([tnic_trial.py](../filings/scripts/tnic_trial.py), the score in
+[similarity.py](../filings/graph/similarity.py)). The universe is every
+10-K, not an amendment, whose period ends from June 2025 to May 2026
+(Compustat's fiscal 2025), the latest per CIK, as EDGAR's Financial
+Statement Data Sets list them (`sub.txt`, 2025q3 to 2026q3), less the
+blank checks (SIC 6770, 257 filers) and the filings with no inline
+instance: 5,202 filers. Its files are under `~/.edgar/_tnic_trial/fy2025`
+(`filers.csv`, `sections.csv`, `words.jsonl`, `runs.jsonl`,
+`report.json`), the sections in the blob store; nothing is in the
+database.
+
+1. **Coverage.** The rule reads 4,951 of the 5,202 (95.2%), by SIC
+   division from 79.7% (mining, 222 filers) to 96.8% (manufacturing,
+   1,941), and 99.4% of the 174 with no SIC code. Of 12 of the 251 misses drawn at random, five head the
+   section "Items 1 and 2. Business and Properties" (oil and gas
+   producers and pipelines: Antero, Ovintiv, Calumet, New Fortress,
+   TransMontaigne), three "Item 1. Description of Business" (small
+   filers), one "Item 1.Business." with no space, one "Item 1." with its
+   title elsewhere (Synchrony), and two a plain heading the rule still
+   misses (Arch Capital, Village Super Market). The first two are two
+   more heading forms for business.py; none of the 21 companies prints
+   them.
+2. **Pairs, with the universe's word counts.** 124,539 words count: a
+   word is common above 25% of the filers, 1,238 of them. The TNIC-3
+   line is 0.252 binary and 0.128 TF-IDF. TSMC and ASML file 20-Fs, so
+   19 companies, 171 pairs. The evidence is the accepted mentions of
+   fiscal 2023 to 2025, 1,234 of the 4,019 (`EVIDENCE_YEARS`), so a
+   proxy's peer group of 2010 is no peer of a 2025 section; and the
+   proxy-only peers are measured against the pairs that are neither,
+   since the named pairs, which score highest, are no negatives of
+   theirs:
+
+   | True pairs | Binary, as TNIC | TF-IDF | Same three-digit SIC |
+   | --- | --- | --- | --- |
+   | The 22 where one company names the other a competitor | 0.83 (0.73 in the prototype) | 0.86 (0.81) | 0.66 (0.68) |
+   | The 39 that are proxy peers only, against the 110 pairs that are neither | 0.57 | 0.64 | 0.51 |
+
+   - Above the TF-IDF line: 8 of the 171 pairs, 6 of them named
+     competitors: Visa and Mastercard 0.378, NVIDIA and AMD 0.265,
+     Walmart and Costco 0.178, NVIDIA and Broadcom, AMD and Broadcom,
+     Microsoft and NVIDIA; and Microsoft and AMD, Mastercard and SoFi.
+     Above the binary line, two, both named.
+   - TNIC's own word rule, nouns and proper nouns only, measured with
+     WordNet 3.0 (a word kept where it has a noun sense, or no sense at
+     all, as a brand or a name has none): AUC 0.86 binary and 0.87
+     TF-IDF, and fewer named competitors among the nearest filers (38
+     of 94 in the nearest 20 against 40). Not adopted: it needs a
+     dictionary the pipeline does not have, for no gain at the top.
+   - Moody's and S&P Global stay apart: 0.052, S&P Global 238th among
+     Moody's neighbours. Of the 356 words they share, 326 are common in
+     the universe (credit, issuers, debt, analytics), and of the rest
+     few are the business's own (ratings, issuer, opinions,
+     creditworthiness). Each section describes four or five businesses;
+     their rating segments find each other (4, below).
+3. **Candidate proposal.** The named competitors that are 10-K filers
+   of the universe, 94 at 12 companies: 23 are among their company's
+   nearest 10 filers, 40 among the nearest 20, 54 among the nearest 50,
+   40 above the line. The proxy-only peers, 280: 18, 30, 56, and 23.
+   So the score proposes competitors far more than peers in pay (43%
+   of the named in the nearest 20, 11% of the peers).
+   - It misses the conglomerates: Amazon is 308th among Uber's
+     neighbours, 399th among Netflix's and 483rd among NVIDIA's, Apple
+     313th among Microsoft's. Matching them is the segment score's job.
+   - The line is no candidate rule: Apple, Amazon, S&P Global and
+     Moody's have no filer above it, SoFi 423, banks whose regulation
+     text SoFi's section shares (1,199 of the universe are finance
+     filers). A fixed number of nearest filers per company is.
+   - A reader's look at each company's nearest 20 less its named
+     competitors and peers, 189 names. Comps none of fiscal 2023 to
+     2025's accepted mentions names:
+     Tesla's Lucid, Rivian, Ford and General Motors; Uber's Lyft,
+     DoorDash, Instacart (Maplebear) and Via; Alphabet's Pinterest,
+     Reddit, Criteo and The Trade Desk; Meta's Snap, Reddit and
+     Pinterest; Netflix's Paramount Skydance, Warner Bros. Discovery,
+     Roku and Lionsgate; S&P Global's CME, MSCI, ICE, Morningstar,
+     Nasdaq and Tradeweb; Palantir's C3.ai, Elastic, Snowflake, UiPath
+     and Salesforce; Walmart's Dollar General, Dollar Tree, BJ's and
+     PriceSmart; Costco's BJ's and PriceSmart.
+   - Customers and partners as well as rivals: NVIDIA beside CoreWeave
+     and Super Micro, Broadcom beside Arista. The score says two firms
+     describe one market, not which side of it each is on.
+   - Small filers whose short texts share the jargon: Inno Holdings and
+     Socket Mobile beside Apple, SharonAI beside NVIDIA, Thunder Power
+     beside Tesla. A floor on size would leave them out.
+   - Words that are no business's: the names in Item 1's list of
+     executive officers (Amazon and Walmart share "daniel"; Amazon and
+     Direct Digital "keith" and "smith") and cities ("hsinchu",
+     "kaohsiung"), which the place-name list leaves in.
+   - TSMC and ASML, their latest stored sections scored against the
+     universe's counts: TSMC's (fiscal 2025) nearest are NXP, Atomera,
+     Ambiq, SkyWater and Entegris; ASML's (fiscal 2016, its latest)
+     Onto Innovation, KLA, Veeco and Entegris.
+4. **Segments, with the universe's word counts.** The units of the
+   prototype, read from the trial's own fiscal 2025 sections: 36 units,
+   602 pairs across companies, TF-IDF.
+   - Intelligent Cloud and Google Cloud score 0.038, 102nd of 602, each
+     other's 9th and 11th: no better than in the prototype. "cloud" is
+     no longer common (1,086 filers, 21.9%), so the common-word rule
+     was not what kept them apart; the two texts share generic words
+     (workloads, deploying, machine, consumption, custom). AWS still
+     has no unit (three paragraphs, 51 words).
+   - Moody's Investors Service and S&P Global's Ratings are each
+     other's nearest (0.055, 53rd), and Moody's Analytics is the
+     nearest to Market Intelligence.
+   - Walmart U.S. and Costco are each other's nearest (0.193, 3rd). Sam's
+     Club's paragraphs of that year are too few (42 words) to score.
+   - Broadcom's Semiconductor Solutions and AMD's Data Center are each
+     other's second (9th), and NVIDIA, which has no segment text, is
+     the nearest to AMD's Data Center.
+   - Every unit scores under the company-level line, a few paragraphs
+     being a short text: a segment is judged by its rank among the
+     units, not by the line.
+5. **Cost.** 5,202 requests, one at a time, in 34 minutes; 18.3 GB
+   downloaded and not kept, 809 MB of sections kept (163 KB each), and
+   the lists and words in a 113 MB folder. Scoring the universe takes 5 seconds.
+
+So the score earns its place as a signal: it separates named
+competitors better than a shared SIC code (0.86 against 0.66), and the
+universe's counts lifted it from the prototype's 0.81. It proposes
+candidates for the focused companies and not for the conglomerates,
+whose match is the segment level's, and there the text is missing for
+AWS, NVIDIA's two segments and Meta's Family of Apps, and too generic
+for the cloud pair. Before a second year: the two heading forms in
+business.py, the executive officers' names left out of the words, and
+a floor on size for candidates.
+
+**The universe and history (2027-01-02).** Measured on the trial's
+fiscal 2025 words, TF-IDF: the AUC over the 171 pairs of the 19
+companies, and where the 94 filers fiscal 2023 to 2025's accepted competitor mentions name
+rank among their company's nearest filers. The random sample, the
+capture's size, holds the 19 companies and draws the rest from all
+filers.
+
+| Candidates | Word counts from | Filers | AUC, named competitors | Named in the nearest 10 / 20 / 50 |
+| --- | --- | --- | --- | --- |
+| All 10-K filers | all | 4,951 | 0.86 | 23 / 40 / 54 |
+| Large accelerated and accelerated | all | 2,615 | 0.86 | 29 / 43 / 58 |
+| Large accelerated | all | 1,927 | 0.86 | 31 / 45 / 61 |
+| Large accelerated | large accelerated | 1,927 | 0.86 | 31 / 44 / 60 |
+| The estimates capture's listings | all | 808 | 0.86 | 31 / 45 / 62 |
+| The estimates capture's listings | the listings | 808 | 0.84 | 32 / 46 / 61 |
+| A random 808 | the 808 | 808 | 0.86 | 17 / 23 / 30 |
+
+- A filer's status is what its 10-K's cover declares
+  (`dei:EntityFilerCategory`, the data sets' `afs`): large accelerated
+  is a public float of $700 million or more. Of the fiscal 2025 filers
+  with a section, 1,927 are large accelerated, 688 accelerated and 2,336
+  neither.
+- The size cut is what helps, not the count: small filers' short texts
+  share jargon and crowd the nearest lists (Inno Holdings beside Apple),
+  and a random sample the capture's size does worse than all filers.
+  The large filers' own word counts lose one named competitor in the
+  nearest 20, so only their 10-Ks need downloading, 37% of the trial's.
+- The status is filed and changes with each year's 10-K, so the
+  universe keeps itself, and it keeps comps the capture's listings
+  leave out (Morningstar, BJ's, PriceSmart). A company in its first year
+  after listing is not yet large accelerated (CoreWeave's fiscal 2025
+  10-K declares non-accelerated), so the onboarded companies and the
+  capture's 10-K filers join whatever their status.
+- 93 of the 94 named competitors are large accelerated filers, so the
+  measure favours the large ones; those are the filers comp sets are
+  for.
+
+The plan:
+
+1. **The universe of a fiscal year** (Compustat's, June to May): its
+   large accelerated 10-K filers, the onboarded companies and the
+   estimates capture's 10-K filers, less the blank checks; about 1,950.
+2. **Fiscal 2023 to 2025 first**, the three years whose business
+   sections and risk factors the competitor reader read, so each year's
+   scores sit beside that year's named competitors, and three years
+   show whether a pair stays close or met in one year only. Every
+   10-K of those years carries an inline instance, the trial's way to
+   its primary document. Scaled from the trial by count, not measured:
+   about 15 minutes and 7 GB downloaded, not kept, a year, and about
+   40 MB of words.
+3. **Back a year at a time**: fiscal 2019 to 2022 with the same code,
+   then 2009 to 2018 (the data sets begin with 2009's first quarter, as
+   the statements do), whose primary documents each company's EDGAR
+   submissions file names (`primaryDocument`), one request per company
+   for all its years, not one per filing; `make entities-ingest`
+   already reads that file. Two phase-ins bound what each year holds:
+   - Inline XBRL was required for fiscal periods ending from June 15,
+     2019 for large accelerated filers, 2020 for accelerated filers and
+     2021 for the others, each from the filer's first 10-Q after that
+     day (Apple's fiscal 2019 10-K carries its inline instance). So the
+     trial's rule, which leaves out a 10-K with no inline instance,
+     would drop a large accelerated filer's year to June, July or
+     August 2019 and, for the smaller onboarded and capture filers, any
+     10-K filed before their own first inline 10-Q, as late as fiscal
+     2021: from fiscal 2019 to 2022 such a 10-K takes its primary
+     document from the submissions file too.
+   - The data sets list only the filings with XBRL, which was required
+     from fiscal periods ending after June 15, 2009 for the filers of a
+     public float above $5 billion and from June 15, 2010 for the other
+     large accelerated filers, again from each one's first 10-Q after
+     that day. So fiscal 2009 holds only the largest filers, fiscal 2010
+     not the other large accelerated filers' years to June, July or
+     August 2010, and fiscal 2011 is the first year with every large
+     accelerated filer: 2009 and 2010 are narrower universes, whose
+     common words and TNIC-3 line are not the later years'.
+4. **Forward each quarter**: the quarter's data set adds the 10-Ks filed
+   since, and a year's scores are rebuilt until the last 10-K of its
+   window is filed.
+5. **Wider, later**: the 20-F filers (about 1,100 a year) once
+   business.py reads ASML's and TSMC's sections, and the accelerated
+   filers if small caps need candidates.
+
+Each filing's words are one row, keyed by its accession number, with its
+fiscal year, declared status, SIC code, URL and the section's hash in the
+blob store, written by the fetch and never edited: a change to the
+reader or the word rule reads the stored sections again, not EDGAR. The
+scores are derived from them per year and rebuilt in seconds. With the
+universe's rule fixed per year, a wider universe recomputes that year's
+scores, not its downloads, and the fetch skips a filing already stored,
+so each extension is the same run with another year or a wider filter.
+Before the first run: the two heading forms in business.py, and the
+executive officers' names and the cities left out of the words.
 
 ### Comp score
 
