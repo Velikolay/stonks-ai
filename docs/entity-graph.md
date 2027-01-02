@@ -1510,6 +1510,127 @@ The 20-F filers are left out of the trial, so TSMC and ASML are scored
 against 10-K filers only. More years, the 20-F filers and any table for
 the universe wait for the owner's decision on those results.
 
+**The trial, fiscal 2025 (2027-01-02).** `python -m
+filings.scripts.tnic_trial list`, then `fetch`, then `score`
+([tnic_trial.py](../filings/scripts/tnic_trial.py), the score in
+[similarity.py](../filings/graph/similarity.py)). The universe is every
+10-K, not an amendment, whose period ends from June 2025 to May 2026
+(Compustat's fiscal 2025), the latest per CIK, as EDGAR's Financial
+Statement Data Sets list them (`sub.txt`, 2025q3 to 2026q3), less the
+blank checks (SIC 6770, 257 filers) and the filings with no inline
+instance: 5,202 filers. Its files are under `~/.edgar/_tnic_trial/fy2025`
+(`filers.csv`, `sections.csv`, `words.jsonl`, `runs.jsonl`,
+`report.json`), the sections in the blob store; nothing is in the
+database.
+
+1. **Coverage.** The rule reads 4,951 of the 5,202 (95.2%), by SIC
+   division from 79.7% (mining, 222 filers) to 96.8% (manufacturing,
+   1,941), and 99.4% of the 174 with no SIC code. Of 12 of the 251 misses drawn at random, five head the
+   section "Items 1 and 2. Business and Properties" (oil and gas
+   producers and pipelines: Antero, Ovintiv, Calumet, New Fortress,
+   TransMontaigne), three "Item 1. Description of Business" (small
+   filers), one "Item 1.Business." with no space, one "Item 1." with its
+   title elsewhere (Synchrony), and two a plain heading the rule still
+   misses (Arch Capital, Village Super Market). The first two are two
+   more heading forms for business.py; none of the 21 companies prints
+   them.
+2. **Pairs, with the universe's word counts.** 124,539 words count: a
+   word is common above 25% of the filers, 1,238 of them. The TNIC-3
+   line is 0.252 binary and 0.128 TF-IDF. TSMC and ASML file 20-Fs, so
+   19 companies, 171 pairs:
+
+   | True pairs | Binary, as TNIC | TF-IDF | Same three-digit SIC |
+   | --- | --- | --- | --- |
+   | The 22 where one company names the other a competitor | 0.83 (0.73 in the prototype) | 0.86 (0.81) | 0.66 (0.68) |
+   | The 44 that are proxy peers only | 0.50 (0.43) | 0.55 (0.44) | 0.48 |
+
+   - Above the TF-IDF line: 8 of the 171 pairs, 6 of them named
+     competitors: Visa and Mastercard 0.378, NVIDIA and AMD 0.265,
+     Walmart and Costco 0.178, NVIDIA and Broadcom, AMD and Broadcom,
+     Microsoft and NVIDIA; and Microsoft and AMD, Mastercard and SoFi.
+     Above the binary line, two, both named.
+   - TNIC's own word rule, nouns and proper nouns only, measured with
+     WordNet 3.0 (a word kept where it has a noun sense, or no sense at
+     all, as a brand or a name has none): AUC 0.86 binary and 0.87
+     TF-IDF, and fewer named competitors among the nearest filers (38
+     of 94 in the nearest 20 against 40). Not adopted: it needs a
+     dictionary the pipeline does not have, for no gain at the top.
+   - Moody's and S&P Global stay apart: 0.052, S&P Global 238th among
+     Moody's neighbours. Of the 356 words they share, 326 are common in
+     the universe (credit, issuers, debt, analytics), and of the rest
+     few are the business's own (ratings, issuer, opinions,
+     creditworthiness). Each section describes four or five businesses;
+     their rating segments find each other (4, below).
+3. **Candidate proposal.** The named competitors that are 10-K filers
+   of the universe, 94 at 12 companies: 23 are among their company's
+   nearest 10 filers, 40 among the nearest 20, 54 among the nearest 50,
+   40 above the line. The proxy-only peers, 514: 24, 41, 79, and 33. So
+   the score proposes competitors, not peers in pay.
+   - It misses the conglomerates: Amazon is 308th among Uber's
+     neighbours, 399th among Netflix's and 483rd among NVIDIA's, Apple
+     313th among Microsoft's. Matching them is the segment score's job.
+   - The line is no candidate rule: Apple, Amazon, S&P Global and
+     Moody's have no filer above it, SoFi 423, banks whose regulation
+     text SoFi's section shares (1,199 of the universe are finance
+     filers). A fixed number of nearest filers per company is.
+   - A reader's look at each company's nearest 20 less its named
+     competitors and peers, 188 names. Comps no document we read names:
+     Tesla's Lucid, Rivian, Ford and General Motors; Uber's Lyft,
+     DoorDash, Instacart (Maplebear) and Via; Alphabet's Pinterest,
+     Reddit, Criteo and The Trade Desk; Meta's Snap, Reddit and
+     Pinterest; Netflix's Paramount Skydance, Warner Bros. Discovery,
+     Roku and Lionsgate; S&P Global's CME, MSCI, ICE, Morningstar,
+     Nasdaq and Tradeweb; Palantir's C3.ai, Elastic, Snowflake, UiPath
+     and Salesforce; Walmart's Dollar General, Dollar Tree, BJ's and
+     PriceSmart; Costco's BJ's and PriceSmart.
+   - Customers and partners as well as rivals: NVIDIA beside CoreWeave
+     and Super Micro, Broadcom beside Arista. The score says two firms
+     describe one market, not which side of it each is on.
+   - Small filers whose short texts share the jargon: Inno Holdings and
+     Socket Mobile beside Apple, SharonAI beside NVIDIA, Thunder Power
+     beside Tesla. A floor on size would leave them out.
+   - Words that are no business's: the names in Item 1's list of
+     executive officers (Amazon and Walmart share "daniel"; Amazon and
+     Direct Digital "keith" and "smith") and cities ("hsinchu",
+     "kaohsiung"), which the place-name list leaves in.
+   - TSMC and ASML, their latest stored sections scored against the
+     universe's counts: TSMC's (fiscal 2025) nearest are NXP, Atomera,
+     Ambiq, SkyWater and Entegris; ASML's (fiscal 2016, its latest)
+     Onto Innovation, KLA, Veeco and Entegris.
+4. **Segments, with the universe's word counts.** The units of the
+   prototype, read from the trial's own fiscal 2025 sections: 36 units,
+   602 pairs across companies, TF-IDF.
+   - Intelligent Cloud and Google Cloud score 0.038, 102nd of 602, each
+     other's 9th and 11th: no better than in the prototype. "cloud" is
+     no longer common (1,086 filers, 21.9%), so the common-word rule
+     was not what kept them apart; the two texts share generic words
+     (workloads, deploying, machine, consumption, custom). AWS still
+     has no unit (three paragraphs, 51 words).
+   - Moody's Investors Service and S&P Global's Ratings are each
+     other's nearest (0.055, 53rd), and Moody's Analytics is the
+     nearest to Market Intelligence.
+   - Walmart U.S. and Costco are each other's nearest (0.193, 3rd). Sam's
+     Club's paragraphs of that year are too few (42 words) to score.
+   - Broadcom's Semiconductor Solutions and AMD's Data Center are each
+     other's second (9th), and NVIDIA, which has no segment text, is
+     the nearest to AMD's Data Center.
+   - Every unit scores under the company-level line, a few paragraphs
+     being a short text: a segment is judged by its rank among the
+     units, not by the line.
+5. **Cost.** 5,202 requests, one at a time, in 34 minutes; 18.3 GB
+   downloaded and not kept, 809 MB of sections kept (163 KB each), and
+   the lists and words in a 113 MB folder. Scoring the universe takes 5 seconds.
+
+So the score earns its place as a signal: it separates named
+competitors better than a shared SIC code (0.86 against 0.66), and the
+universe's counts lifted it from the prototype's 0.81. It proposes
+candidates for the focused companies and not for the conglomerates,
+whose match is the segment level's, and there the text is missing for
+AWS, NVIDIA's two segments and Meta's Family of Apps, and too generic
+for the cloud pair. Before a second year: the two heading forms in
+business.py, the executive officers' names left out of the words, and
+a floor on size for candidates.
+
 ### Comp score
 
 Per pair and level (company or segment), each signal is stored with its
