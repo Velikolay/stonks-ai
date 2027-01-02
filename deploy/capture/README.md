@@ -203,7 +203,7 @@ PATH=$PWD/venv/bin:/usr/local/bin:$PATH make -s estimates-capture-sync
 On Sundays at 09:00, the pull agent pulls the server's files into
 `~/.edgar/_capture`. It then dumps `raw.estimate_*` (`make
 estimates-backup DEST=backups`) and sends the dumps the bucket lacks. The
-import (`make estimates-import`, PR 3) reads the Mac's copy, so pull
+import (`make estimates-import`) reads the Mac's copy, so pull
 before an import: `make estimates-capture-pull`.
 
 ## 4. Health checks

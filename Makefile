@@ -2,7 +2,7 @@
 	ingest refresh refresh-snapshot refresh-compare chart-audit xbrl-facts parser-snapshot parser-compare overrides-load overrides-check psql diagnose \
 	documents-ingest documents-extract documents-backup review-backup review-restore kpi-propose kpi-accept kpi-eval kpi-grid doc-tables \
 	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore \
-	estimates-due estimates-pages estimates-reread entities-ingest graph-propose graph-eval \
+	estimates-due estimates-pages estimates-reread estimates-import entities-ingest graph-propose graph-eval \
 	estimates-universe estimates-universe-update estimates-capture estimates-capture-verify \
 	estimates-capture-sync estimates-capture-pull estimates-capture-backup estimates-capture-schedule
 
@@ -74,6 +74,7 @@ help:
 	@echo "  prices-schedule   - Print the crontab lines that keep the prices up to date from this checkout (add them with crontab -e)"
 	@echo "  estimates-ingest  - Store today's analyst consensus of every priced listing (TICKERS=, COMPANY_IDS=; BACKFILL=1 WEEKS= also reads the quarterly record and archived pages; docs/estimates.md)"
 	@echo "  estimates-reread  - Read the stored archived pages again after a parser change, and refresh (TICKERS=, COMPANY_IDS=)"
+	@echo "  estimates-import  - Store the capture's files in raw.estimate_* as the ingest would have, and refresh (TICKERS=, COMPANY_IDS=, FROM=, TO=, DRY_RUN=1)"
 	@echo "  estimates-schedule - Print the crontab line that stores the consensus once a day from this checkout"
 	@echo "  estimates-backup  - Write every stored consensus snapshot to DEST= (nothing can fetch a past day again)"
 	@echo "  estimates-restore - Load an estimates-backup file (SRC=), merging with what is stored, and refresh"
@@ -223,6 +224,14 @@ estimates-ingest:
 		$(if $(JOBS),--jobs $(JOBS)) \
 		$(if $(BACKFILL),--backfill) \
 		$(if $(WEEKS),--weeks $(WEEKS))
+
+estimates-import:
+	python -m filings.scripts.estimates import \
+		$(if $(TICKERS),--tickers $(TICKERS)) \
+		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
+		$(if $(FROM),--from $(FROM)) \
+		$(if $(TO),--to $(TO)) \
+		$(if $(DRY_RUN),--dry-run)
 
 estimates-reread:
 	python -m filings.scripts.estimates reread \

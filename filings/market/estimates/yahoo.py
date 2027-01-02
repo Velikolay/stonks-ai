@@ -299,6 +299,12 @@ def _next_earnings(result: dict) -> tuple[Optional[date], Optional[bool]]:
     )
 
 
+def symbol_for(ticker: str) -> str:
+    """Yahoo's symbol for a ticker: share classes with a dash, BRK-B for
+    BRK.B."""
+    return ticker.strip().upper().replace(".", "-")
+
+
 def canonical(body: Any) -> bytes:
     """A response as stored: JSON with sorted keys and no spaces."""
     return json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
@@ -433,8 +439,7 @@ class YahooEstimates:
         self._local = threading.local()
 
     def symbol_for(self, ticker: str) -> str:
-        # Yahoo writes share classes with a dash: BRK-B for BRK.B.
-        return ticker.strip().upper().replace(".", "-")
+        return symbol_for(ticker)
 
     def crumb(self, renew: bool = False) -> str:
         """This thread's crumb, fetched with a fresh cookie when it has none

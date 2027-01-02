@@ -3820,6 +3820,7 @@ make estimates-universe FOLD=1         # the live list back into estimates-unive
 make estimates-capture-sync            # this copy to the bucket (CAPTURE_S3_*), never deleting
 make estimates-capture-pull            # the bucket to this copy, never deleting
 make estimates-capture-backup          # make estimates-backup DEST=backups, then the dumps the bucket lacks
+make estimates-import TICKERS=AAPL DRY_RUN=1   # the capture's days into raw.estimate_* as the ingest would have stored them (FROM=, TO=); pull first
 ```
 
 - A day's consensus cannot be fetched again later, so the store is the
@@ -3979,6 +3980,15 @@ make estimates-capture-backup          # make estimates-backup DEST=backups, the
   the capture and the update from systemd timers, and syncs to a Spaces
   bucket, never deleting; the Mac pulls it weekly and stays the fallback.
   Only one host runs the update.
+- `make estimates-import` (docs/estimates.md, section 18.7) stores a
+  listing's captured days in `raw.estimate_*` as the live ingest would
+  have, had it run on them, then refreshes like an ingest. A company's
+  lines are those the capture stamped with one of its CIKs, under every
+  symbol it was asked under. A day after its last provider day is merged
+  as a live run; a day on or before it is dated beside the stored rows
+  and changes none; a day with a payload stored is skipped, so a second
+  import writes nothing. The record is read as a whole view, a row only
+  where a figure changed. Pull the bucket first.
 
 ## Ratio inputs
 
@@ -4274,7 +4284,7 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its
 - Never `UPDATE` or `DELETE` in `raw.price_series`, `raw.price_bars` or `raw.price_actions`: `make prices-ingest` alone writes them. A split the provider applies without listing it goes in `price-splits.csv`, a listing in `price-listings.csv`, and a history the provider has corrected is fetched again with `FULL=1`.
 - `make prices-ingest FORCE=1` only once the cause of a `conflict` is known, and for that ticker alone: it takes whatever the provider sends over the stored closes, a split it applies and does not list included.
 - Never edit, move or delete a sealed file of the estimates capture (`ESTIMATES_CAPTURE_DIR`, or its bucket copy): `make estimates-capture` and `make estimates-universe-update` alone write them (and `estimates-capture-pull` copies them), each part checked by its manifest, and a past night cannot be fetched again. The bucket is synced without `--delete`, and never cleaned by hand. A listing leaves the universe by `removed_on`, never by deleting its row or its files.
-- Never `UPDATE` or `DELETE` in `raw.estimate_series`, `raw.estimate_snapshots`, `raw.estimate_actuals`, `raw.estimate_reports` or `raw.estimate_payloads`: `make estimates-ingest` (and `make estimates-restore`) alone write them, and nothing can fetch a past day's consensus again. `make estimates-backup DEST=<dir>` before anything that could touch them; `make db-reset` does so itself.
+- Never `UPDATE` or `DELETE` in `raw.estimate_series`, `raw.estimate_snapshots`, `raw.estimate_actuals`, `raw.estimate_reports` or `raw.estimate_payloads`: `make estimates-ingest` (and `make estimates-restore` and `make estimates-import`) alone write them, and nothing can fetch a past day's consensus again. `make estimates-backup DEST=<dir>` before anything that could touch them; `make db-reset` does so itself.
 - Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
 - Never edit `raw.relationship_mentions`. A wrong mention is rejected (`POST /admin/graph-review/decide`), not changed; a name that resolves to the wrong entity, or to none, is settled by an alias in `entity-aliases.csv`.
 - Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and relationship mentions and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
