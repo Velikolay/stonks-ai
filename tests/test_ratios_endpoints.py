@@ -330,8 +330,7 @@ def test_daily_ratios_are_rows_under_columns_with_the_bases_inside_the_window():
             "fiscal_year": 2026,
             "fiscal_quarter": 1,
             "approximate": True,
-            "approximate_ratios": ["market_cap"],
-            "approximate_figures": ["shares outstanding"],
+            "approximate_ratios": {"market_cap": ["shares outstanding"]},
         }
     ]
     assert body["stats"] is None and not db.ratios.daily_stats.await_count
@@ -511,13 +510,13 @@ def test_a_ratio_is_approximate_only_where_it_reads_a_stand_in():
         "/ratios/latest", params={"tickers": "WMT", "ratios": "pe,p_tangible_book"}
     ).json()
     assert walmart["approximate"] is True
-    assert walmart["approximate_ratios"] == ["p_tangible_book"]
-    assert walmart["approximate_figures"] == ["tangible book equity"]
+    assert walmart["approximate_ratios"] == {
+        "p_tangible_book": ["tangible book equity"]
+    }
     (alone,) = client.get(
         "/ratios/latest", params={"tickers": "WMT", "ratios": "pe"}
     ).json()
-    assert alone["approximate"] is False and alone["approximate_ratios"] == []
-    assert alone["approximate_figures"] == []
+    assert alone["approximate"] is False and alone["approximate_ratios"] == {}
 
 
 def test_each_market_ratio_reads_only_base_columns_and_the_close():
