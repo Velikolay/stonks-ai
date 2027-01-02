@@ -461,9 +461,14 @@ def _alias_key(row: dict[str, Any]) -> tuple[str, str, str]:
     year = str(row.get("from_year") or "").strip()
     return (
         str(row["company_id"]).strip(),
-        " ".join(str(row["name"]).split()).casefold(),
+        _name_key(row["name"]),
         "" if year in ("", "0") else year,
     )
+
+
+def _name_key(name: Any) -> str:
+    """A name as the loader compares two: spaces collapsed, case ignored."""
+    return " ".join(str(name).split()).casefold()
 
 
 @dataclass
@@ -482,16 +487,23 @@ def export_rows(
 ) -> Exported:
     """The rows each accepted link adds, beside what the files hold: a
     name a file holds already for the company (or every company) is left
-    as it is; an LEI already pinned is aliased to its key."""
+    as it is; an LEI already pinned is aliased to its key, unless the
+    pinned entity bears the name as printed, which resolves to it already
+    (the row the first export of the link wrote), so a second export adds
+    nothing."""
     out = Exported()
     held = {_alias_key(r) for _, rows in alias_files.values() for r in rows}
     pinned = {r["lei"]: r["key"] for r in entity_rows if r.get("lei")}
     keys = {r["key"] for r in entity_rows}
+    named = {r["key"]: _name_key(r["name"]) for r in entity_rows}
     for p in sorted(accepted, key=lambda p: (p.company_id, p.name.casefold(), p.key)):
         row = link.alias_row(p, decided_by.get(p.key, "reader"))
         if p.entity.startswith(link.LEI):
             lei = p.entity[len(link.LEI) :]
             if lei in pinned:
+                if named.get(pinned[lei]) == _name_key(p.name):
+                    out.kept += 1
+                    continue
                 row["entity"] = pinned[lei]
             else:
                 entity = link.entity_row(p, lei_record(lei))
@@ -505,6 +517,7 @@ def export_rows(
                 out.entities.append(entity)
                 keys.add(entity["key"])
                 pinned[lei] = entity["key"]
+                named[entity["key"]] = _name_key(entity["name"])
                 # The pinned name is the name as printed: no alias needed.
                 continue
         owner = int(row["company_id"])

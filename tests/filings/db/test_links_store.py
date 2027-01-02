@@ -262,3 +262,17 @@ def test_accepted_links_become_aliases_and_entities_beside_what_the_files_hold(
     assert [(e["key"], e["lei"], e["country"]) for e in out.entities] == [
         ("openai", "TESTLEI0000000000042", "US")
     ]
+
+    # A second export, beside the rows the first one wrote, adds nothing: the
+    # pinned entity bears "OpenAI" as printed, so no alias is written for it.
+    for path, rows in out.aliases.items():
+        files[int(path.parent.name)][1].extend(rows)
+    second = graph_link.export_rows(
+        [target, sams, bjs, openai, again, held],
+        {bjs.key: graph_link.RULE},
+        files,
+        out.entities,
+        lambda lei: LeiRecord(lei, "OpenAI Group PBC", (), "US", "ACTIVE"),
+    )
+    assert second.aliases == {} and second.entities == []
+    assert second.kept == 6

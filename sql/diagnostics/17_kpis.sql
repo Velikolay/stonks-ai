@@ -58,7 +58,7 @@ SELECT
 FROM docs.source_documents
 -- The entity graph's sections are never extracted (UNEXTRACTED in
 -- filings/scripts/documents.py).
-WHERE document_type NOT IN ('business', 'proxy')
+WHERE document_type NOT IN ('business', 'proxy', 'risk_factors')
   AND ((content_type IN ('html', 'xlsx', 'text', 'json')
         AND extracted_version IS NULL)
        OR is_image_only)
