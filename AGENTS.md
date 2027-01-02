@@ -53,7 +53,7 @@ flowchart TD
     registrants --> graph["graph group: graph_mentions, graph_nodes, graph_names, graph_edges, graph_edge_evidence"]
     pub --> graph
     kpi --> graph
-    docs -->|"business, proxy sections"| mentions["raw.relationship_mentions + review decisions (make graph-propose)"]
+    docs -->|"business, risk factors, proxy sections"| mentions["raw.relationship_mentions + review decisions (make graph-propose)"]
     mentions --> graph
     csv["migrations/data/global + companies/&lt;ticker&gt;/*.csv"] --> overrides[config tables]
     overrides --> p1
@@ -2110,10 +2110,12 @@ nothing else of it. Before, Apple's and Visa's headcounts were manual
 facts and twelve companies had no series; every company but TSMC, whose
 20-Fs print the count in a table no mapping reads, now has one for most
 years from 2002. The same pass stores each 10-K's Item 1 and 20-F's Item
-4 as a document of type `business`, and `proxy` each DEF 14A's
+4 as a document of type `business`, and each 10-K's Item 1A and 20-F's
+Item 3 as type `risk_factors`, and `proxy` each DEF 14A's
 Compensation Discussion and Analysis as type `proxy`
 ([business.py](filings/documents/business.py),
-[proxy.py](filings/documents/proxy.py)), both found as the MD&A is. They
+[risk_factors.py](filings/documents/risk_factors.py),
+[proxy.py](filings/documents/proxy.py)), each found as the MD&A is. They
 are the entity graph's (Entity graph, below): `make documents-extract`
 leaves their tables out, so no KPI mapping reads them, and `17` does not
 list them as not extracted. `xbrl` stores each
@@ -4172,14 +4174,15 @@ owner's decisions and the phases are in
 the registrants and the structural graph, and the relations read from
 documents (competitors, compensation peers, activities) with the
 counterparties they name. Phase 3 has begun with the entity linker, for
-the names no rule resolves.
+the names no rule resolves, and the risk factors as a second source of
+competitors.
 
 ```bash
 make entities-ingest                     # every company's registrants (SIC code, names), the SEC's listed issuers, pinned LEIs, then every company's graph
-make documents-ingest COMPANY_IDS=7 SOURCES=mdna,proxy   # the business sections and the proxies' compensation discussions
+make documents-ingest COMPANY_IDS=7 SOURCES=mdna,proxy   # the business sections, the risk factors and the proxies' compensation discussions
 make graph-propose COMPANY_IDS=7 DRY_RUN=1               # count the peer mentions and the model's requests; writes nothing
 make graph-propose COMPANY_IDS=7 RULES_ONLY=1            # the peer groups, accepted by the rule; no model
-make graph-propose COMPANY_IDS=7                         # also the model on the latest three years' business sections (YEARS=); ask first
+make graph-propose COMPANY_IDS=7                         # also the model on the latest three years' business sections and risk factors (YEARS=, SECTIONS=); ask first
 make graph-eval SPLIT=dev                # precision and recall on the golden documents (RULES_ONLY=1: the proxies alone, no model)
 make graph-link COMPANY_IDS=7 DRY_RUN=1  # the names no rule resolves, their candidates, and the model's requests; asks nothing
 make graph-link COMPANY_IDS=7            # the model chooses each name's entity among its candidates; ask first
@@ -4222,7 +4225,8 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its
   graph-propose RULES_ONLY=1` rejects what the rule accepted and no
   longer reads (`not read`), and accepts it again if it reads it again;
   it never changes a reader's decision. The model reads the business
-  sections' sentences code picks (competitors, activities), answers by
+  sections' sentences code picks (competitors, activities) and the risk
+  factors' (competitors only), answers by
   sentence number, and what passes the checks and the verifier stays
   proposed until a reader decides it (`/admin/graph-review`). A reader's
   decision replaces the rule's. Each model run is estimated with
@@ -4273,8 +4277,9 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its
   section 10 has the rules and the measured candidates. `make graph-links-export` writes every
   accepted link to the CSVs: an alias, the company's own where the name
   is ambiguous, no entity or a line, else global; an `entities.csv` row
-  with its LEI for a GLEIF record. A name a file already holds is left as
-  it is. The refresh never reads the proposals, only the CSVs. A load of
+  with its LEI for a GLEIF record, named as printed, with no alias beside
+  it. A name a file already holds is left as it is, and so is a name its
+  pinned entity bears, so a second export adds nothing. The refresh never reads the proposals, only the CSVs. A load of
   some companies checks their aliases' entities against the global
   `entities.csv`, read as lookup data.
 - `activities.csv` (global) is the activity taxonomy a line's business

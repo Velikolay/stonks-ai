@@ -55,7 +55,7 @@ help:
 	@echo ""
 	@echo "KPI commands (see docs/kpi-pipeline.md):"
 	@echo "  entities-ingest   - Store each company's registrants' profiles (SIC code, every name filed under) from EDGAR, then refresh their graph (COMPANY_IDS=, NO_REFRESH=1)"
-	@echo "  graph-propose     - Read the peer groups of the stored proxies, then ask the model for the competitors and activities of the latest business sections (COMPANY_IDS=, RULES_ONLY=1, YEARS=3, DRY_RUN=1, REPLACE=1)"
+	@echo "  graph-propose     - Read the peer groups of the stored proxies, then ask the model for the competitors and activities of the latest business sections and the competitors of the latest risk factors (COMPANY_IDS=, RULES_ONLY=1, YEARS=3, SECTIONS=business,risk_factors, DRY_RUN=1, REPLACE=1)"
 	@echo "  graph-eval        - Score the graph's readers against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, RULES_ONLY=1, LINKS=1, OUT=run.json, BASE=earlier.json, V=1)"
 	@echo "  graph-link        - Ask the model which entity each name no rule resolves means, among its candidates (COMPANY_IDS=, DRY_RUN=1, REPLACE=1, NO_GLEIF=1)"
 	@echo "  graph-links-export - Write the accepted links to entity-aliases.csv and entities.csv (COMPANY_IDS=); then overrides-load and refresh STAGES=graph"
@@ -340,6 +340,7 @@ graph-propose:
 	@test -n "$(COMPANY_IDS)" || (echo "Set COMPANY_IDS=1,2" && exit 2)
 	python -m filings.scripts.graph_propose --companies $(COMPANY_IDS) \
 		$(if $(RULES_ONLY),--rules-only) $(if $(YEARS),--years $(YEARS)) \
+		$(if $(SECTIONS),--sections $(SECTIONS)) \
 		$(if $(DRY_RUN),--dry-run) $(if $(REPLACE),--replace)
 
 graph-eval:

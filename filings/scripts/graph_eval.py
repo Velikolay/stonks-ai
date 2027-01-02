@@ -8,10 +8,11 @@ Usage:
 Each document of ``filings/graph/golden/documents.csv`` goes through the
 path ``graph_propose`` takes: a proxy through the peer group rule, a
 business section through the model's competitor and activity prompts,
-checks and verifier. What they keep is scored against ``mentions.csv``
+checks and verifier, and a risk factors section through the competitor
+prompt alone. What they keep is scored against ``mentions.csv``
 (:mod:`filings.graph.evaluation`): precision, recall and each error by
 name. ``--rules-only`` scores the proxies alone and asks the model
-nothing; a business run asks the model, whose answers are cached as the
+nothing; a run of the sections asks the model, whose answers are cached as the
 KPI tier's are, so a second run of the same prompts is free. ``--out``
 saves the run and ``--base`` lists what it fixed and broke against an
 earlier one. Nothing is written to the database.
@@ -93,7 +94,7 @@ async def read_document(
     if ask is None:
         return [], ""
     company, own_names = await graph_propose.company_names(conn, document.company_id)
-    read = await graph_propose.read_business_document(
+    read = await graph_propose.read_section(
         conn,
         document.company_id,
         doc,

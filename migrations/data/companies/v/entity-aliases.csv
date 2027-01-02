@@ -5,3 +5,4 @@ company_id,name,entity,member,from_year,to_year,note
 11,Fidelity National,cik:1136893,,,,"linker: FIDELITY NATIONAL INFORMATION SERVICES, INC.; as printed in company 11's 2009 document, reader"
 11,PNC Financial,cik:713676,,,,"linker: PNC FINANCIAL SERVICES GROUP, INC. (CIK 713676; SIC 6021 National Commercial Banks; PA; formerly PNC FINANCIAL SERVICES GROUP INC (2000-2011), PNC BANK CORP (1994-2000)); as printed in company 11's 2009 document, reader"
 11,The Charles Schwab Corporation,cik:316709,,,,"linker: SCHWAB CHARLES CORP (The Charles Schwab Corporation); as printed in company 11's 2015 document, reader"
+11,WeChat Pay,tencent,,,,"linker: Tencent; as printed in company 11's 2026 document, reader"

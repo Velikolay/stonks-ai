@@ -1,8 +1,10 @@
-"""Read the entity graph's mentions from the stored business and proxy sections.
+"""Read the entity graph's mentions from the stored business, risk factors and
+proxy sections.
 
 Usage:
     python -m filings.scripts.graph_propose --companies 1,2 [--rules-only]
-        [--years 3] [--dry-run] [--replace] [--no-verify]
+        [--years 3] [--sections business,risk_factors] [--dry-run] [--replace]
+        [--no-verify]
 
 Two readers, each writing ``raw.relationship_mentions`` once
 (docs/entity-graph.md, phase 2):
@@ -17,9 +19,10 @@ Two readers, each writing ``raw.relationship_mentions`` once
 - The model (unless ``--rules-only``): each stored business section of the
   company's latest ``--years`` fiscal years, the competitors it names
   (``competes_with``) and the activities it describes the company's and
-  its segments' business as (``engaged_in``), checked and, for
-  competitors, verified (:mod:`filings.graph.propose`). These stay
-  proposed until a reader decides them.
+  its segments' business as (``engaged_in``), and each stored risk factors
+  section of its latest ``--years``, the competitors they name; checked
+  and verified (:mod:`filings.graph.propose`). ``--sections`` narrows the
+  sections read. These stay proposed until a reader decides them.
 
 ``--dry-run`` writes nothing and asks the model nothing: it counts the
 peer group mentions and the requests the model part would send with
@@ -140,7 +143,8 @@ async def stored_documents(
 ) -> list[asyncpg.Record]:
     return list(
         await conn.fetch(
-            "SELECT id, url, sha256, form_type, published_date, fiscal_year "
+            "SELECT id, url, sha256, form_type, published_date, fiscal_year, "
+            "document_type "
             "FROM docs.source_documents WHERE company_id = $1 AND document_type = $2 "
             "ORDER BY published_date, id",
             company_id,
@@ -274,16 +278,17 @@ async def stored_activities(conn: asyncpg.Connection) -> list[propose.Activity]:
 
 
 @dataclass
-class BusinessRead:
-    """What one business section gave: the kept proposals by predicate, the
-    candidate sentences' text, and the prompts (asked, or only counted)."""
+class SectionRead:
+    """What one business section or risk factors section gave: the kept
+    proposals by predicate, the candidate sentences' text, and the prompts
+    (asked, or only counted)."""
 
     proposals: dict[str, list[propose.Proposal]]
     shown: str
     prompts: list[str]
 
 
-async def read_business_document(
+async def read_section(
     conn: asyncpg.Connection,
     company_id: int,
     doc: Any,
@@ -293,34 +298,41 @@ async def read_business_document(
     activities: Sequence[propose.Activity],
     company: str,
     own_names: Sequence[str],
-) -> BusinessRead:
-    """The model's competitors and activities of one stored business
-    section; without ``ask``, only the prompts it would send."""
+) -> SectionRead:
+    """The model's competitors of one stored business section or risk
+    factors section, and a business section's activities; without ``ask``,
+    only the prompts it would send."""
     year = int(doc["fiscal_year"])
     segments = await year_segments(conn, company_id, year)
     form = str(doc["form_type"] or "10-K")
+    kind = str(doc["document_type"])
+    section = propose.SECTIONS[kind]
     rivals = propose.competitor_sentences(text)
-    described = propose.activity_sentences(text, activities)
+    described = (
+        propose.activity_sentences(text, activities)
+        if kind in propose.ACTIVITY_SECTIONS
+        else []
+    )
     shown = "\n".join([*(r.text for r in rivals), *(d.text for d, _ in described)])
     prompts = [
-        propose.competitor_prompt(company, form, year, segments, b)
+        propose.competitor_prompt(company, form, year, segments, b, section)
         for b in propose.batches(rivals)
     ] + [
         propose.activity_prompt(company, form, year, segments, activities, b)
         for b in propose.batches(described)
     ]
     if ask is None:
-        return BusinessRead({}, shown, prompts)
+        return SectionRead({}, shown, prompts)
     found = propose.propose_competitors(
-        ask, company, form, year, segments, own_names, rivals, verify
+        ask, company, form, year, segments, own_names, rivals, verify, section
     )
     tagged = propose.propose_activities(
         ask, company, form, year, segments, activities, described, verify
     )
-    return BusinessRead({COMPETES_WITH: found, ENGAGED_IN: tagged}, shown, prompts)
+    return SectionRead({COMPETES_WITH: found, ENGAGED_IN: tagged}, shown, prompts)
 
 
-async def read_business(
+async def read_sections(
     conn: asyncpg.Connection,
     company_id: int,
     store: BlobStore,
@@ -329,27 +341,36 @@ async def read_business(
     method: str,
     years: int,
     estimate: Estimate,
+    kinds: Sequence[str] = tuple(propose.SECTIONS),
 ) -> int:
-    """The model's mentions of the company's latest business sections; the
-    count new. Without ``ask``, only counts what would be asked."""
-    documents = await stored_documents(conn, company_id, "business")
-    latest = max(
-        (d["fiscal_year"] for d in documents if d["fiscal_year"]), default=None
-    )
-    if latest is None:
+    """The model's mentions of the company's latest ``years`` business
+    sections and risk factors sections (``kinds``), each kind counted back
+    from its own latest year; the count new. Without ``ask``, only counts
+    what would be asked."""
+    documents = []
+    for kind in kinds:
+        stored = await stored_documents(conn, company_id, kind)
+        latest = max(
+            (d["fiscal_year"] for d in stored if d["fiscal_year"]), default=None
+        )
+        if latest is not None:
+            documents += [
+                d
+                for d in stored
+                if d["fiscal_year"] is not None and d["fiscal_year"] > latest - years
+            ]
+    if not documents:
         return 0
     company, own_names = await company_names(conn, company_id)
     activities = await stored_activities(conn)
     rows: list[dict[str, Any]] = []
     for doc in documents:
         year = doc["fiscal_year"]
-        if year is None or year <= latest - years:
-            continue
         data = store.get(doc["sha256"])
         if data is None:
             logger.warning("Document %s is not in the blob store", doc["url"])
             continue
-        read = await read_business_document(
+        read = await read_section(
             conn,
             company_id,
             doc,
@@ -374,7 +395,7 @@ async def read_business(
                         ticker="",
                         detail=p.detail,
                         source_url=doc["url"],
-                        document_type="business",
+                        document_type=doc["document_type"],
                         published_date=doc["published_date"],
                         fiscal_year=year,
                         quote=p.sentence.text,
@@ -437,7 +458,7 @@ async def _run(args: argparse.Namespace) -> int:
                     print(
                         f"company {company_id}: {gone} undecided model mentions deleted"
                     )
-                written = await read_business(
+                written = await read_sections(
                     conn,
                     company_id,
                     store,
@@ -446,6 +467,7 @@ async def _run(args: argparse.Namespace) -> int:
                     method,
                     args.years,
                     estimate,
+                    args.sections.split(","),
                 )
                 if not args.dry_run:
                     print(f"company {company_id}: {written} model mentions new")
@@ -485,6 +507,11 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--years", type=int, default=3, help="The latest fiscal years the model reads"
     )
     parser.add_argument(
+        "--sections",
+        default=",".join(propose.SECTIONS),
+        help="The sections the model reads: business, risk_factors",
+    )
+    parser.add_argument(
         "--dry-run", action="store_true", help="Count the model's requests; ask nothing"
     )
     parser.add_argument(
@@ -498,6 +525,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     parser.add_argument("--base-url", default=None, help="Default KPI_LLM_BASE_URL")
     parser.add_argument("-v", "--verbose", action="store_true")
     args = parser.parse_args(argv)
+    unknown = set(args.sections.split(",")) - set(propose.SECTIONS)
+    if unknown:
+        parser.error(f"unknown section(s): {', '.join(sorted(unknown))}")
     logging.basicConfig(
         level=logging.INFO if args.verbose else logging.WARNING,
         format="%(levelname)s %(name)s: %(message)s",

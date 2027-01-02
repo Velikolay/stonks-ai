@@ -93,7 +93,7 @@ def test_the_golden_files_hold_together():
     for d in documents:
         assert d.split in ("dev", "test")
         assert d.predicates and set(d.predicates) <= predicates
-        assert d.source_url.endswith(("#business", "#compensation"))
+        assert d.source_url.endswith(("#business", "#compensation", "#risk-factors"))
     by_url = {d.source_url: d for d in documents}
     for m in mentions:
         assert m.source_url in urls, m.source_url
