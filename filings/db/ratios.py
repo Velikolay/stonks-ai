@@ -325,7 +325,7 @@ class RatiosOperationsAsync:
         daily chart marks, and what its ETag digests."""
         sql = text(
             "SELECT effective_date, fiscal_year, fiscal_quarter, currency, "
-            f"split_factor, approximate, {', '.join(BASE_COLUMNS)} "
+            f"split_factor, approximate_fields, {', '.join(BASE_COLUMNS)} "
             f"FROM {VALUATION_BASES} "
             "WHERE ticker_id = :ticker_id AND basis = :basis "
             "ORDER BY effective_date"
@@ -439,7 +439,8 @@ class RatiosOperationsAsync:
         expressions: Sequence[tuple[str, str]],
     ) -> dict[int, dict[str, Any]]:
         """Each listing's ratios on its last bar: the day, the base's period
-        and whether it is approximate, and each expression's value."""
+        and the fields of it read from a stand-in (``approximate_fields``),
+        and each expression's value."""
         ids = list(dict.fromkeys(ticker_ids))
         pairs = _checked(expressions)
         if not ids:
@@ -451,12 +452,13 @@ class RatiosOperationsAsync:
         )
         sql = (
             "SELECT ticker_id, trade_date, fiscal_year, fiscal_quarter, "
-            f"currency, approximate{values} FROM (SELECT l.ticker_id, "
+            f"currency, approximate_fields{values} FROM (SELECT l.ticker_id, "
             "last.trade_date, "
             f"{_price('last.close::float8', 'v.split_factor', 'v.currency', 'last.trade_date')} "
             "AS p, coalesce(v.currency, s.currency) AS currency, "
-            f"v.fiscal_year, v.fiscal_quarter, coalesce(v.approximate, false) "
-            f"AS approximate, {columns}, {ahead} "
+            "v.fiscal_year, v.fiscal_quarter, "
+            "coalesce(v.approximate_fields, CAST('{}' AS text[])) "
+            f"AS approximate_fields, {columns}, {ahead} "
             "FROM unnest(CAST(:ids AS int[])) AS l(ticker_id) "
             "CROSS JOIN LATERAL (SELECT trade_date, close "
             f"FROM {BARS} b WHERE b.ticker_id = l.ticker_id "

@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from api import ratios
 from filings.db.prices import PricedListing
+from filings.db.ratios import BASE_COLUMNS
 from filings.ratios.catalog import DAILY_FIGURES, MARKET_RATIOS, RATIO_LIST, RATIOS
 
 
@@ -38,7 +39,7 @@ BASES = [
         "fiscal_year": 2025,
         "fiscal_quarter": 4,
         "currency": "USD",
-        "approximate": False,
+        "approximate_fields": [],
         "eps_ttm": Decimal("7.46"),
     },
     {
@@ -46,7 +47,9 @@ BASES = [
         "fiscal_year": 2026,
         "fiscal_quarter": 1,
         "currency": "USD",
-        "approximate": True,
+        # Shares outstanding from the weighted average count: the market
+        # cap reads them, the P/E does not.
+        "approximate_fields": ["shares"],
         "eps_ttm": Decimal("7.9"),
     },
 ]
@@ -327,6 +330,7 @@ def test_daily_ratios_are_rows_under_columns_with_the_bases_inside_the_window():
             "fiscal_year": 2026,
             "fiscal_quarter": 1,
             "approximate": True,
+            "approximate_ratios": {"market_cap": ["shares outstanding"]},
         }
     ]
     assert body["stats"] is None and not db.ratios.daily_stats.await_count
@@ -450,7 +454,7 @@ def test_latest_gives_each_tickers_market_and_ttm_ratios():
             "trade_date": date(2026, 12, 24),
             "fiscal_year": 2026,
             "fiscal_quarter": 4,
-            "approximate": False,
+            "approximate_fields": [],
             "pe": 38.4933184,
         }
     }
@@ -484,6 +488,45 @@ def test_latest_gives_each_tickers_market_and_ttm_ratios():
         headers={"If-None-Match": etag},
     )
     assert again.status_code == 304
+
+
+def test_a_ratio_is_approximate_only_where_it_reads_a_stand_in():
+    """Walmart's tangible equity subtracts its indefinite-lived intangible
+    assets alone: its P/tangible book reads it, its P/E does not."""
+    client, db = _client(listings={"WMT": _listing("WMT", 15)})
+    db.ratios.latest.return_value = {
+        15: {
+            "ticker_id": 15,
+            "trade_date": date(2026, 12, 24),
+            "fiscal_year": 2027,
+            "fiscal_quarter": 3,
+            "approximate_fields": ["tangible_equity"],
+            "pe": 38.2,
+            "p_tangible_book": 9.1,
+        }
+    }
+    db.ratios.latest_period_ratios.return_value = []
+    (walmart,) = client.get(
+        "/ratios/latest", params={"tickers": "WMT", "ratios": "pe,p_tangible_book"}
+    ).json()
+    assert walmart["approximate"] is True
+    assert walmart["approximate_ratios"] == {
+        "p_tangible_book": ["tangible book equity"]
+    }
+    (alone,) = client.get(
+        "/ratios/latest", params={"tickers": "WMT", "ratios": "pe"}
+    ).json()
+    assert alone["approximate"] is False and alone["approximate_ratios"] == {}
+
+
+def test_each_market_ratio_reads_only_base_columns_and_the_close():
+    for ratio in MARKET_RATIOS:
+        assert ratios.daily_reads(ratio) <= set(BASE_COLUMNS), ratio.key
+    assert ratios.daily_reads(ratios.RATIOS["p_tangible_book"]) == {
+        "shares",
+        "tangible_equity",
+    }
+    assert ratios.daily_reads(ratios.RATIOS["pe"]) == {"eps_ttm"}
 
 
 def test_latest_reads_every_market_and_ttm_ratio_by_default_and_refuses_others():

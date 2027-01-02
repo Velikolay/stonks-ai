@@ -4180,6 +4180,11 @@ make diagnose COMPANY_IDS=7 FILES=21       # inputs missing, gaps, negatives, qu
   after its end at most, a field the latest period lacks keeps the
   quarter before's for up to three quarters, and a trailing dividend
   counts until its successor goes ex 357 to 372 days later, else for 365.
+  `approximate_fields` names the fields that sum an `approximate` input
+  (shares from the weighted count, Walmart's tangible equity), and the
+  API marks a daily ratio approximate where its SQL reads one of them
+  (`approximate_ratios` on each base and on `/ratios/latest`), as a
+  period ratio is where it reads such an input.
 - `GET /ratios/?ticker=&ratios=&start=&end=&interval=&basis=` serves the
   daily market ratios, one statement that divides each bar's close by
   the base in force that day and samples like `/prices` (the bucket's

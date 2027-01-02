@@ -1207,7 +1207,7 @@ VALUATION_BASES = _table(
     total_debt=DECIMAL,
     cash_and_investments=DECIMAL,
     noncontrolling_interest=DECIMAL,
-    approximate=BOOL,
+    approximate_fields=pl.List(STR),
 )
 
 # --- The entity graph (filings/graph/) ----------------------------------------
