@@ -455,6 +455,75 @@ def test_rows_before_the_first_bar_are_the_one_in_effect_on_it():
     assert date(2024, 2, 2) not in days
 
 
+def test_a_base_is_approximate_where_an_input_it_sums_stands_in():
+    """Walmart's intangible assets are its indefinite-lived alone: its
+    tangible equity is approximate, its equity not. Shares outstanding read
+    from the weighted count in one quarter flag that quarter's shares."""
+    standing_in = [
+        {**_input("intangibles", "yearly", 2023, 0, 4 * M), "approximate": True},
+        {**_input("intangibles", "quarterly", 2024, 1, 4 * M), "approximate": True},
+    ]
+    extra = [
+        _input("equity", "yearly", 2023, 0, 90 * M),
+        _input("equity", "quarterly", 2024, 1, 95 * M),
+        _input("goodwill", "yearly", 2023, 0, 20 * M),
+        _input("goodwill", "quarterly", 2024, 1, 20 * M),
+        *standing_in,
+    ]
+    rows = _inputs(*extra).with_columns(
+        approximate=pl.col("approximate")
+        | (
+            (pl.col("input") == "shares_outstanding")
+            & (pl.col("granularity") == "quarterly")
+        )
+    )
+    bases = _bases(inputs=rows)
+    year = _on(bases, date(2024, 3, 1))
+    assert year["tangible_equity"] == 66 * M and year["equity"] == 90 * M
+    assert year["approximate_fields"] == ["tangible_equity"]
+    quarter = _on(bases, date(2024, 5, 2))
+    assert quarter["approximate_fields"] == ["shares", "tangible_equity"]
+    restated = _on(bases, date(2024, 5, 2), "restated")
+    assert restated["approximate_fields"] == ["shares", "tangible_equity"]
+
+
+def test_a_flow_read_from_the_filings_is_approximate_where_its_row_is():
+    """An alternative marked ``approximate`` in ratio-input-sources.csv
+    flags the trailing twelve months the filings' lines give."""
+    marked = Source(
+        1,
+        COMPANY,
+        "revenue",
+        1,
+        "line",
+        None,
+        "revenue",
+        Decimal(1),
+        False,
+        None,
+        None,
+        None,
+        approximate=True,
+    )
+    frame = valuation_bases(
+        COMPANY,
+        _inputs(),
+        _filings(),
+        {**SOURCES, "revenue": [marked]},
+        [],
+        [Listing(TICKER, "USD", date(2020, 1, 2))],
+        _actions(),
+        _stock_splits(()),
+        date(2019, 12, 31),
+        VALUATION_BASES.schema,
+    )
+    quarter = _on(frame, date(2024, 5, 2))
+    assert quarter["revenue_ttm"] == 410 * M
+    assert quarter["approximate_fields"] == ["revenue_ttm"]
+    # The EPS beside it reads no marked row.
+    assert "eps_ttm" not in quarter["approximate_fields"]
+
+
 @pytest.mark.parametrize("basis", ["as_known", "restated"])
 def test_a_row_is_written_only_where_its_base_changes(basis):
     bases = _bases().filter(pl.col("basis") == basis)

@@ -63,6 +63,14 @@ from its ex-date to the ex-date of its successor a year on, else for 365
 days (:func:`trailing_dividends`), so four quarterly dividends stay four
 when an ex-date moves a few days in the year.
 
+A row's ``approximate_fields`` names the bases that sum an input read from
+a stand-in for a figure the company does not state (``approximate`` in
+``ratio_inputs``): ``shares`` where shares outstanding are the weighted
+average count, ``tangible_equity`` where Walmart's intangible assets are
+its indefinite-lived alone. A daily ratio is approximate where it reads
+one of them (``GET /ratios/``), as a period ratio is where it reads such
+an input.
+
 A row's ``currency`` is the company's reporting currency, which its bases
 are in. A listing in another (TSMC's and ASML's US listings) has rows
 where the USD rates of both currencies are stored: its dividends are per
@@ -157,6 +165,15 @@ _EPS_CENTS = Decimal("0.02")
 _EPS_SHARE = Decimal("0.03")
 
 Quarter = tuple[int, int]
+
+
+@dataclass(frozen=True)
+class Read:
+    """A base's figure, and whether an input it sums was read from a
+    stand-in for a figure the company does not state."""
+
+    value: Decimal
+    approximate: bool = False
 
 
 def _decimal(value: Any) -> Optional[Decimal]:
@@ -255,6 +272,12 @@ def _alternatives(rows: Sequence[Source], year: int) -> list[list[Source]]:
     return [by[n] for n in sorted(by)]
 
 
+def _stands_in(rows: Optional[Sequence[Source]]) -> bool:
+    """Whether an alternative stands in for a figure the company does not
+    state (``approximate`` in ``ratio-input-sources.csv``)."""
+    return any(row.approximate for row in rows or ())
+
+
 def _applies(rows: Sequence[Source], year: int) -> bool:
     """Whether the input applies in ``year``: no ``none`` row says it does
     not."""
@@ -302,7 +325,7 @@ class Bases:
         self.years_to_date = years_to_date
         self.sources = sources
         self.splits = splits
-        self._ttm: dict[tuple, Optional[Decimal]] = {}
+        self._ttm: dict[tuple, Optional[Read]] = {}
 
     def _row(
         self, key: str, granularity: str, year: int, quarter: int
@@ -370,9 +393,10 @@ class Bases:
 
     def _ttm_from_filings(
         self, key: str, quarter: Quarter, known_by: Optional[date]
-    ) -> Optional[Decimal]:
+    ) -> Optional[Read]:
         """The input's trailing twelve months to the quarter as its filings
-        print them on ``known_by``."""
+        print them on ``known_by``, approximate where an alternative it
+        read is marked so."""
         year, q = quarter
         rows = self.sources.get(key, ())
         current = self.years_to_date.filing(quarter, known_by)
@@ -396,7 +420,7 @@ class Bases:
         cache = (key, quarter, current.id, before.id if before else None, checked)
         if cache in self._ttm:
             return self._ttm[cache]
-        found: Optional[Decimal] = None
+        found: Optional[Read] = None
         prior_alternatives = (
             {alt[0].alternative: alt for alt in _alternatives(rows, year - 1)}
             if before is not None
@@ -413,7 +437,10 @@ class Bases:
             if now is None:
                 continue
             if q == 4:
-                found = self._on_todays_count(key, now[0], current)
+                found = Read(
+                    self._on_todays_count(key, now[0], current),
+                    _stands_in(alternative),
+                )
                 break
             prior_rows = prior_alternatives.get(alternative[0].alternative)
             if now[1] is None or before is None or prior_rows is None:
@@ -436,18 +463,26 @@ class Bases:
                 known_by,
             ):
                 break
-            found = (
+            found = Read(
                 self._on_todays_count(key, last_year[0], before)
                 + self._on_todays_count(key, now[0], current)
-                - self._on_todays_count(key, now[1], current)
+                - self._on_todays_count(key, now[1], current),
+                _stands_in(alternative) or _stands_in(prior_rows),
             )
             break
         self._ttm[cache] = found
         return found
 
+    def _read(self, row: Optional[dict], basis: str) -> Optional[Read]:
+        value = self._figure(row, basis)
+        if value is None:
+            return None
+        assert row is not None
+        return Read(value, bool(row.get("approximate")))
+
     def flow(
         self, key: str, quarter: Quarter, basis: str, known_by: Optional[date]
-    ) -> Optional[Decimal]:
+    ) -> Optional[Read]:
         """The input's trailing twelve months to the quarter on the basis."""
         year, q = quarter
         if not _applies(self.sources.get(key, ()), year):
@@ -455,14 +490,15 @@ class Bases:
         if basis == AS_KNOWN:
             found = self._ttm_from_filings(key, quarter, known_by)
             if found is not None and key == "eps_diluted" and q != 4:
-                found = self._eps_with_net_income(found, quarter, known_by)
+                if self._eps_with_net_income(found.value, quarter, known_by) is None:
+                    found = None
             if found is not None:
                 return found
         if q == 4:
-            yearly = self._figure(self._row(key, YEARLY, year, YEAR), basis)
+            yearly = self._read(self._row(key, YEARLY, year, YEAR), basis)
             if yearly is not None:
                 return yearly
-        return self._figure(self._row(key, TTM, year, q), basis)
+        return self._read(self._row(key, TTM, year, q), basis)
 
     def _eps_with_net_income(
         self, eps: Decimal, quarter: Quarter, known_by: Optional[date]
@@ -473,7 +509,8 @@ class Bases:
         summed = self._figure(self._row("eps_diluted", TTM, year, q), AS_KNOWN)
         if summed is None:
             return eps
-        income = self._ttm_from_filings("net_income", quarter, known_by)
+        income_read = self._ttm_from_filings("net_income", quarter, known_by)
+        income = None if income_read is None else income_read.value
         first = self._figure(self._row("net_income", TTM, year, q), AS_KNOWN)
         expected = (
             summed * income / first
@@ -483,21 +520,13 @@ class Bases:
         close = abs(eps - expected) <= max(_EPS_CENTS, abs(expected) * _EPS_SHARE)
         return eps if close else None
 
-    def balance(self, key: str, quarter: Quarter, basis: str) -> Optional[Decimal]:
+    def balance(self, key: str, quarter: Quarter, basis: str) -> Optional[Read]:
         """The input's balance at the quarter's end on the basis."""
         year, q = quarter
-        found = self._figure(self._row(key, QUARTERLY, year, q), basis)
+        found = self._read(self._row(key, QUARTERLY, year, q), basis)
         if found is None and q == 4:
-            found = self._figure(self._row(key, YEARLY, year, YEAR), basis)
+            found = self._read(self._row(key, YEARLY, year, YEAR), basis)
         return found
-
-    def approximate(self, quarter: Quarter) -> bool:
-        year, q = quarter
-        for granularity, period in ((QUARTERLY, q), (YEARLY, YEAR)):
-            row = self._row("shares_outstanding", granularity, year, period)
-            if row is not None:
-                return bool(row.get("approximate"))
-        return False
 
     def currency(self, quarter: Quarter) -> Optional[str]:
         """The company's reporting currency at the quarter: its revenue's."""
@@ -511,7 +540,7 @@ class Bases:
 
     def field(
         self, name: str, quarter: Quarter, basis: str, known_by: Optional[date]
-    ) -> Optional[Decimal]:
+    ) -> Optional[Read]:
         """A base at the quarter, or at the latest of the
         :data:`CARRIED_QUARTERS` before it that has one."""
         at = quarter
@@ -524,8 +553,9 @@ class Bases:
 
     def _sum(
         self, name: str, quarter: Quarter, basis: str, known_by: Optional[date]
-    ) -> Optional[Decimal]:
+    ) -> Optional[Read]:
         total = Decimal(0)
+        approximate = False
         for key, weight in FLOWS.get(name) or BALANCES[name]:
             amount = (
                 self.flow(key, quarter, basis, known_by)
@@ -534,8 +564,9 @@ class Bases:
             )
             if amount is None:
                 return None
-            total += weight * amount
-        return total
+            total += weight * amount.value
+            approximate = approximate or amount.approximate
+        return Read(total, approximate)
 
 
 def published_quarters(inputs: pl.DataFrame) -> dict[Quarter, tuple[date, date]]:
@@ -705,22 +736,30 @@ def listing_bases(
                 if foreign or any(a is None for a in held)
                 else _stored(sum((a for a in held if a is not None), Decimal(0)))
             )
-            fields = {
+            read = {
                 name: (
-                    _stored(bases.field(name, quarter, basis, day))
+                    bases.field(name, quarter, basis, day)
                     if current and not foreign
                     else None
                 )
                 for name in FIELDS
             }
-            approximate = current and not foreign and bases.approximate(quarter)
+            fields = {
+                name: None if got is None else _stored(got.value)
+                for name, got in read.items()
+            }
+            approximate = [
+                name
+                for name in FIELDS
+                if (got := read[name]) is not None and got.approximate
+            ]
             split_factor = factors.on(day)
             state = (
                 quarter,
                 reporting,
                 split_factor,
                 dividends_ttm,
-                approximate,
+                tuple(approximate),
                 tuple(fields[name] for name in FIELDS),
             )
             if state == last:
@@ -737,7 +776,7 @@ def listing_bases(
                     "currency": reporting,
                     "split_factor": split_factor,
                     "dividends_ttm": dividends_ttm,
-                    "approximate": approximate,
+                    "approximate_fields": approximate,
                     **fields,
                 }
             )

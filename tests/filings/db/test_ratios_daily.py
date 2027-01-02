@@ -332,8 +332,29 @@ async def test_latest_reads_each_listings_last_bar_and_its_base(
     assert last["trade_date"] == date(2020, 9, 1)
     assert (last["fiscal_year"], last["fiscal_quarter"]) == (2020, 4)
     assert last["pe"] is None and last["market_cap"] == pytest.approx(13000.0)
+    assert last["approximate_fields"] == []
     # A listing with no base has its bar and no ratio.
     assert latest[bare]["fiscal_year"] is None and latest[bare]["market_cap"] is None
+    assert latest[bare]["approximate_fields"] == []
+
+
+async def test_a_base_names_the_fields_read_from_a_stand_in(db, priced, test_engine):
+    # The last base, as a refresh writes it where Walmart's intangible
+    # assets are its indefinite-lived alone.
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "UPDATE derived.valuation_bases SET approximate_fields = "
+                "ARRAY['tangible_equity'] WHERE ticker_id = :id "
+                "AND basis = 'as_known' AND effective_date = '2020-09-01'"
+            ),
+            {"id": priced},
+        )
+    bases = await db.ratios.bases(priced, "as_known")
+    assert bases[-1]["approximate_fields"] == ["tangible_equity"]
+    assert all(b["approximate_fields"] == [] for b in bases[:-1])
+    latest = await db.ratios.latest([priced], "as_known", [MARKET_CAP])
+    assert latest[priced]["approximate_fields"] == ["tangible_equity"]
 
 
 def _forward(conn, ticker, day, **fields) -> None:

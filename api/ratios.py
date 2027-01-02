@@ -26,6 +26,7 @@ import hashlib
 import json
 import logging
 import math
+import re
 from datetime import date
 from decimal import Decimal
 from typing import Any, Dict, List, Literal, Optional, Sequence, Union
@@ -36,8 +37,10 @@ from pydantic import BaseModel
 from api.sources import source_link
 from filings.db import AsyncFilingsDatabase
 from filings.db.prices import PricedListing
+from filings.db.ratios import BASE_COLUMNS
 from filings.market.prices import sampling
 from filings.ratios.catalog import (
+    DAILY_FIGURES,
     EXPRESSIONS,
     INPUTS,
     MARKET_RATIOS,
@@ -82,8 +85,21 @@ GapReason = Literal["not_positive", "no_figure"]
 #: below zero, beside each ratio's own.
 _BELOW = "__at_or_below_zero"
 #: Moves the daily response's tag where its shape changed, so a client
-#: holding a response without gaps asks again.
-DAILY_SHAPE = 2
+#: holding a response without gaps, or without each base's approximate
+#: ratios, asks again.
+DAILY_SHAPE = 3
+#: A base's field in words, where a ratio reads it from a stand-in
+#: (``approximate_figures``).
+_FIELD_WORDS = {
+    **DAILY_FIGURES,
+    "shares": "shares outstanding",
+    "dividends_ttm": "trailing dividends",
+    "net_income_ttm": "trailing net income",
+    "repurchases_ttm": "trailing share repurchases",
+    "total_debt": "total debt",
+    "cash_and_investments": "cash and short-term investments",
+    "noncontrolling_interest": "noncontrolling interests",
+}
 
 
 def set_filings_db(db: AsyncFilingsDatabase) -> None:
@@ -133,7 +149,8 @@ class RatioInput(BaseModel):
     source_quote: Optional[str]
     source_link: Optional[str]
     #: The row stands in for a figure the company does not print: shares
-    #: outstanding read from the weighted average count.
+    #: outstanding read from the weighted average count, Walmart's
+    #: intangible assets from its indefinite-lived alone.
     approximate: bool = False
 
 
@@ -153,7 +170,8 @@ class RatioValue(BaseModel):
     #: null.
     currency: Optional[str] = None
     #: An input it reads stands in for a figure the company does not print
-    #: (shares outstanding from the weighted average count).
+    #: (shares outstanding from the weighted average count, Walmart's
+    #: intangible assets from its indefinite-lived alone).
     approximate: bool = False
     #: With ``components=true``: the two figures divided, on the basis
     #: asked for (a growth rate's are the span and the span a year before;
@@ -352,8 +370,14 @@ class RatioBase(BaseModel):
     #: The fiscal quarter whose figures it reads (4 after a 10-K).
     fiscal_year: int
     fiscal_quarter: int
-    #: It reads shares outstanding from the weighted average count.
+    #: A ratio asked for reads a figure of this base that stands in for one
+    #: the company does not print.
     approximate: bool
+    #: The ratios asked for that do, and those figures in words ("shares
+    #: outstanding" from the weighted average count, "tangible book equity"
+    #: less Walmart's indefinite-lived intangibles alone).
+    approximate_ratios: List[str] = []
+    approximate_figures: List[str] = []
 
 
 class RatioGap(BaseModel):
@@ -433,7 +457,12 @@ class LatestRatios(BaseModel):
     #: The base's fiscal quarter, none where no base is in effect.
     fiscal_year: Optional[int]
     fiscal_quarter: Optional[int]
+    #: A market ratio given reads a figure of the base that stands in for
+    #: one the company does not print; which ones, and those figures in
+    #: words, as a daily base gives them.
     approximate: bool
+    approximate_ratios: List[str] = []
+    approximate_figures: List[str] = []
     #: Each market ratio on the last bar; null where the base gives none.
     market: Dict[str, Optional[float]]
     #: Each trailing-twelve-month period ratio at its latest quarter.
@@ -544,6 +573,28 @@ def _market(keys: Sequence[str]) -> list[Ratio]:
 
 async def _listings(names: Sequence[str]) -> dict[str, PricedListing]:
     return await _database().prices.listings(names)
+
+
+def daily_reads(ratio: Ratio) -> frozenset[str]:
+    """The base's fields a market ratio's daily value reads."""
+    names = {
+        w.lower() for w in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", ratio.daily or "")
+    }
+    return frozenset(names & set(BASE_COLUMNS))
+
+
+def approximate_of(
+    asked: Sequence[Ratio], fields: Optional[Sequence[str]]
+) -> tuple[list[str], list[str]]:
+    """The ratios of ``asked`` that read one of a base's ``fields`` read
+    from a stand-in, and those fields in words, in the catalog's order."""
+    standing_in = [f for f in BASE_COLUMNS if f in set(fields or ())]
+    ratios = [r.key for r in asked if daily_reads(r) & set(standing_in)]
+    read = set().union(*(daily_reads(r) for r in asked)) if asked else set()
+    figures = [
+        _FIELD_WORDS.get(f, f.replace("_", " ")) for f in standing_in if f in read
+    ]
+    return ratios, figures
 
 
 def _digest(rows: Sequence[Dict[str, Any]]) -> str:
@@ -676,16 +727,7 @@ async def get_daily_ratios(
         rows=[
             [row[0].isoformat(), *(rounded(v) for v in row[1:width])] for row in rows
         ],
-        bases=[
-            RatioBase(
-                effective_date=b["effective_date"].isoformat(),
-                fiscal_year=b["fiscal_year"],
-                fiscal_quarter=b["fiscal_quarter"],
-                approximate=bool(b["approximate"]),
-            )
-            for b in bases
-            if first <= b["effective_date"] <= last
-        ],
+        bases=[_base(b, asked) for b in bases if first <= b["effective_date"] <= last],
         stats=(
             None
             if figures is None
@@ -695,6 +737,18 @@ async def get_daily_ratios(
             }
         ),
         gaps=gaps_of(asked, rows),
+    )
+
+
+def _base(row: Dict[str, Any], asked: Sequence[Ratio]) -> RatioBase:
+    ratios, figures = approximate_of(asked, row.get("approximate_fields"))
+    return RatioBase(
+        effective_date=row["effective_date"].isoformat(),
+        fiscal_year=row["fiscal_year"],
+        fiscal_quarter=row["fiscal_quarter"],
+        approximate=bool(ratios),
+        approximate_ratios=ratios,
+        approximate_figures=figures,
     )
 
 
@@ -773,6 +827,7 @@ async def get_latest_ratios(
         bar = last.get(listing.ticker_id) if listing else None
         if listing is None or bar is None:
             continue
+        standing_in, figures = approximate_of(market, bar.get("approximate_fields"))
         out.append(
             LatestRatios(
                 ticker=listing.ticker,
@@ -783,7 +838,9 @@ async def get_latest_ratios(
                 date=bar["trade_date"].isoformat(),
                 fiscal_year=bar["fiscal_year"],
                 fiscal_quarter=bar["fiscal_quarter"],
-                approximate=bool(bar["approximate"]),
+                approximate=bool(standing_in),
+                approximate_ratios=standing_in,
+                approximate_figures=figures,
                 market={r.key: rounded(bar.get(r.key)) for r in market},
                 ttm=by_company.get(listing.company_id, {}),
             )

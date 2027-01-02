@@ -229,9 +229,16 @@ def upgrade() -> None:
         sa.Column("total_debt", sa.Numeric(), nullable=True),
         sa.Column("cash_and_investments", sa.Numeric(), nullable=True),
         sa.Column("noncontrolling_interest", sa.Numeric(), nullable=True),
-        # A base read from a stand-in: shares outstanding from the weighted
-        # average count.
-        sa.Column("approximate", sa.Boolean(), nullable=False, server_default="false"),
+        # The bases above that sum an input read from a stand-in for a
+        # figure the company does not state: ``shares`` from the weighted
+        # average count, ``tangible_equity`` from Walmart's indefinite-lived
+        # intangibles alone. A daily ratio that reads one is approximate.
+        sa.Column(
+            "approximate_fields",
+            sa.ARRAY(sa.String()),
+            nullable=False,
+            server_default="{}",
+        ),
         sa.PrimaryKeyConstraint("ticker_id", "basis", "effective_date"),
         sa.CheckConstraint(
             "basis IN ('as_known', 'restated')", name="ck_valuation_bases_basis"
