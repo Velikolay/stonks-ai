@@ -1,8 +1,8 @@
 """Restore a ``make review-backup`` dump into an empty review schema.
 
-The review schema (decisions on prose facts and on relationship mentions,
-reported data issues) and the prose facts and mentions they were taken on
-are the only tables nothing rebuilds. A dump
+The review schema (decisions on prose facts, on relationship mentions and
+on entity links, reported data issues) and the prose facts, mentions and
+link proposals they were taken on are the only tables nothing rebuilds. A dump
 from ``make review-backup`` holds their rows; this loads them back::
 
     python -m filings.scripts.review_restore backups/review-20261212-180000.dump
@@ -32,11 +32,13 @@ from filings.core import db
 from filings.pg_schemas import SCHEMAS
 
 #: What ``make review-backup`` dumps: the review schema and the raw rows its
-#: decisions were taken on, the prose facts and the relationship mentions,
-#: which no run writes again once decided.
-TABLES = ["raw.kpi_prose_facts", "raw.relationship_mentions"] + [
-    f"review.{t}" for t in SCHEMAS["review"]
-]
+#: decisions were taken on, the prose facts, the relationship mentions and
+#: the entity link proposals, which no run writes again once decided.
+TABLES = [
+    "raw.kpi_prose_facts",
+    "raw.relationship_mentions",
+    "raw.entity_link_proposals",
+] + [f"review.{t}" for t in SCHEMAS["review"]]
 
 
 class RestoreError(Exception):

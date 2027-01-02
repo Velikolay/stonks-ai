@@ -8,7 +8,8 @@ each object here, at every refresh, so an alias added to
 ``entity-aliases.csv`` takes effect without asking anything again:
 
 - ``competes_with`` and ``benchmarks_against`` name an entity
-  (:mod:`filings.graph.resolve`);
+  (:mod:`filings.graph.resolve`), or a line of an onboarded company where
+  an alias says so (Costco's "Sam's Club", Walmart's segment);
 - ``engaged_in`` names an activity of ``activities.csv`` by its key.
 
 A name no rule resolves keeps an empty ``entity``: diagnostic 23 lists
@@ -50,7 +51,7 @@ def graph_mentions(
     named = {r["key"]: r["name"] for r in activities.iter_rows(named=True)}
     rows = []
     for m in own.iter_rows(named=True):
-        entity, rule, shown, company = "", "", "", None
+        entity, rule, shown, company, member = "", "", "", None, ""
         if m["predicate"] == ENGAGED_IN:
             if m["object"] in named:
                 entity, rule, shown = m["object"], ACTIVITY, named[m["object"]]
@@ -61,6 +62,12 @@ def graph_mentions(
             if entity and entity != resolve.NONE:
                 company = idx.company_of.get(entity)
                 shown = idx.display.get(entity) or resolve.split_ticker(m["object"])[0]
+                if rule == "alias" and company is not None:
+                    member = resolve.line_of(
+                        idx, company_id, m["object"], m["fiscal_year"]
+                    )
+                    if member:
+                        shown = f"{member} ({shown})"
         rows.append(
             {
                 **{c: m[c] for c in GRAPH_MENTIONS.columns if c in m},
@@ -68,6 +75,7 @@ def graph_mentions(
                 "resolved_by": rule,
                 "entity_name": shown,
                 "entity_company_id": company,
+                "entity_member": member,
             }
         )
     frame = pl.DataFrame(rows, schema=GRAPH_MENTIONS.schema)

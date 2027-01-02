@@ -1,0 +1,12 @@
+company_id,name,entity,member,from_year,to_year,note
+15,Bayer AG,cik:1144145,,,,"linker: BAYER AKTIENGESELLSCHAFT (CIK 1144145; SIC 2834 Pharmaceutical Preparations); as printed in company 15's 2017 document, reader"
+15,Bed Bath & Beyond Inc.,cik:886158,,,,"linker: 20230930-DK-Butterfly-1, Inc. (CIK 886158; SIC 5700 Retail-Home Furniture, Furnishings & Equipment Stores; NY; formerly BED BATH & BEYOND INC (1995-2023)); as printed in company 15's 2018 document, reader"
+15,BHP Billiton Limited,cik:811809,,,,"linker: BHP Group Ltd (CIK 811809; SIC 1000 Metal Mining; C3; formerly BHP BILLITON LTD (2001-2018), BHP LTD (2001-2001), BROKEN HILL PROPRIETARY CO LTD (1996-2001)); as printed in company 15's 2017 document, reader"
+15,Costco,cik:909832,,,,"linker: COSTCO WHOLESALE CORP /NEW (CIK 909832; SIC 5331 Retail-Variety Stores; WA; formerly COSTCO COMPANIES INC (1997-1999), PRICE/COSTCO INC (1994-1997)); as printed in company 15's 2024 document, reader"
+15,Express Scripts Holding Co.,cik:1532063,,,,"linker: Express Scripts Holding Co. (CIK 1532063; SIC 5912 Retail-Drug Stores and Proprietary Stores; DE; formerly Aristotle Holding, Inc. (2011-2011)); as printed in company 15's 2020 document, reader"
+15,Express Scripts Holding Company,cik:1532063,,,,"linker: Express Scripts Holding Co. (CIK 1532063; SIC 5912 Retail-Drug Stores and Proprietary Stores; DE; formerly Aristotle Holding, Inc. (2011-2011)); as printed in company 15's 2019 document, reader"
+15,"J. C. Penney Company, Inc.",cik:1166126,,,,"linker: Old COPPER Company, Inc. (CIK 1166126; SIC 5311 Retail-Department Stores; DE; formerly J C PENNEY CO INC (2002-2020)); as printed in company 15's 2018 document, reader"
+15,Raytheon Technologies Corp,cik:101829,,,,"linker: RTX Corp (CIK 101829; SIC 3724 Aircraft Engines & Engine Parts; DE; formerly RAYTHEON TECHNOLOGIES CORP (2020-2023), UNITED TECHNOLOGIES CORP /DE/ (1994-2020)); as printed in company 15's 2023 document, reader"
+15,SUPERVALU INC.,cik:95521,,,,"linker: SUPERVALU INC (CIK 95521; SIC 5141 Wholesale-Groceries, General Line; DE); as printed in company 15's 2018 document, reader"
+15,Tencent Holdings Ltd,tencent,,,,"linker: 騰訊控股有限公司 (LEI 254900N4SLUMW4XUYY11; KY; ACTIVE; also Tencent Holdings Limited); as printed in company 15's 2017 document, reader"
+15,United Technologies Corporation,cik:101829,,,,"linker: RTX Corp (CIK 101829; SIC 3724 Aircraft Engines & Engine Parts; DE; formerly RAYTHEON TECHNOLOGIES CORP (2020-2023), UNITED TECHNOLOGIES CORP /DE/ (1994-2020)); as printed in company 15's 2021 document, reader"

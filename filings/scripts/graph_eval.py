@@ -3,6 +3,7 @@
 Usage:
     python -m filings.scripts.graph_eval [--split dev] [--only SET]
         [--rules-only] [--out run.json] [--base earlier.json] [-v]
+    python -m filings.scripts.graph_eval --links [--split dev] [-v]
 
 Each document of ``filings/graph/golden/documents.csv`` goes through the
 path ``graph_propose`` takes: a proxy through the peer group rule, a
@@ -14,6 +15,17 @@ nothing; a business run asks the model, whose answers are cached as the
 KPI tier's are, so a second run of the same prompts is free. ``--out``
 saves the run and ``--base`` lists what it fixed and broke against an
 earlier one. Nothing is written to the database.
+
+``--links`` scores the entity linker instead, on
+``filings/graph/golden/links.csv``: each name, at its latest mention in
+``derived.graph_mentions``, gets the candidates and the model's choice
+``graph_link`` would give it (:mod:`filings.scripts.graph_link`), and the
+choice is scored against the entity labelled (:class:`LinkScore`): right,
+no candidate, another entity, missed or not golden, and the rule's
+accepts apart, since they reach the alias file unread. Names are
+looked up in filed data alone (no ``entities.csv`` or
+``entity-aliases.csv`` row), as when the golden set was labelled, so the
+links the linker exported do not answer its own questions.
 """
 
 from __future__ import annotations
@@ -34,10 +46,11 @@ from filings.core import db
 from filings.documents.peer_groups import peer_lists
 from filings.documents.store import BlobStore
 from filings.documents.text import document_text
-from filings.graph import evaluation
-from filings.graph.evaluation import Document, Mention, Score
+from filings.entities import sec_names
+from filings.graph import evaluation, link
+from filings.graph.evaluation import Document, GoldenLink, LinkScore, Mention, Score
 from filings.graph.mentions import BENCHMARKS_AGAINST
-from filings.scripts import graph_propose
+from filings.scripts import graph_link, graph_propose
 
 logger = logging.getLogger(__name__)
 
@@ -107,7 +120,120 @@ def _print(label: str, score: Score) -> None:
     )
 
 
+async def _mention_of(
+    conn: asyncpg.Connection, golden: GoldenLink
+) -> Optional[link.Unmatched]:
+    """The golden name's latest mention, as graph-link asks about it,
+    whatever it resolves to now."""
+    rows = await conn.fetch(
+        "SELECT m.company_id, c.name AS company, m.predicate, m.object, m.fiscal_year, "
+        "m.quote, m.source_url FROM derived.graph_mentions m "
+        "JOIN core.companies c ON c.id = m.company_id "
+        "WHERE m.company_id = $1 AND lower(regexp_replace(btrim(m.object), '\\s+', ' ', 'g')) "
+        "= lower($2) AND m.predicate = ANY($3::text[]) "
+        "ORDER BY m.fiscal_year DESC NULLS LAST, m.published_date DESC, "
+        "(m.predicate = 'competes_with') DESC, m.mention_key DESC LIMIT 1",
+        golden.company_id,
+        " ".join(golden.name.split()),
+        list(graph_link.ENTITY_PREDICATES),
+    )
+    if not rows:
+        return None
+    r = rows[0]
+    return link.Unmatched(
+        company_id=int(r["company_id"]),
+        company=r["company"],
+        predicate=r["predicate"],
+        name=" ".join(r["object"].split()),
+        fiscal_year=r["fiscal_year"],
+        quote=r["quote"],
+        source_url=r["source_url"],
+    )
+
+
+async def _run_links(args: argparse.Namespace) -> int:
+    golden = [
+        g for g in evaluation.load_links() if not args.split or g.split == args.split
+    ]
+    ask, _, model = graph_propose.model_ask(args.base_url)
+    method = f"llm:{model}:{link.PROMPT_VERSION}"
+    path = await asyncio.to_thread(sec_names.fetch)
+    names = await asyncio.to_thread(lambda: link.NameList.of(sec_names.read(path)))
+    conn = await asyncpg.connect(db.to_dsn(db.database_url_from_env()))
+    score = LinkScore()
+    unknown = []
+    try:
+        entities = await graph_link.company_entities(conn)
+        by_line = await graph_link.lines(conn, entities)
+        lookups = graph_link.Lookups(root=graph_link._cache_root())
+        idxs: dict[int, Any] = {}
+        for g in golden:
+            u = await _mention_of(conn, g)
+            if u is None:
+                unknown.append(g)
+                continue
+            if g.company_id not in idxs:
+                idxs[g.company_id] = await graph_propose.name_index(
+                    conn, g.company_id, curated=False
+                )
+            shown = await asyncio.to_thread(
+                graph_link.candidates_of,
+                u,
+                idxs[g.company_id],
+                names,
+                by_line,
+                entities.get(g.company_id, []),
+                lookups,
+            )
+            if shown is None:
+                unknown.append(g)
+                continue
+            if shown:
+                answer = await asyncio.to_thread(
+                    ask, link.question(u, shown), link.LINK_SCHEMA
+                )
+                p = link.proposal(u, shown, answer, method)
+                chosen, by_rule = (p.entity, p.member), link.rule_accepts(p)
+            else:
+                chosen, by_rule = ("none", ""), False
+            score.add(g, chosen, [c.ident for c in shown], by_rule)
+            if args.verbose and chosen not in g.idents:
+                print(
+                    f"    {g.company_id} {g.name!r}: chose {chosen[0]} {chosen[1]}".rstrip()
+                    + f", labelled {g.entity} {g.member}".rstrip()
+                    + f" ({len(shown)} candidates)"
+                )
+    finally:
+        await conn.close()
+    counts = ", ".join(f"{n} {reason}" for reason, n in score.counts().most_common())
+    print(
+        f"links: {len(score.right)} right of {len(score.right) + len(score.errors)}, "
+        f"accuracy {_pct(score.accuracy)}" + (f" ({counts})" if counts else "")
+    )
+    print(
+        f"accepted by {graph_link.RULE}: {score.rule_right} right, "
+        f"{len(score.rule_wrong)} wrong"
+        + (
+            " (" + ", ".join(f"{g.company_id} {g.name}" for g in score.rule_wrong) + ")"
+            if score.rule_wrong
+            else ""
+        )
+    )
+    if unknown:
+        print(
+            f"{len(unknown)} golden names with no mention: "
+            + ", ".join(f"{g.company_id} {g.name}" for g in unknown)
+        )
+    from filings.kpis import llm
+
+    for line in llm.usage_lines(ask, ask):
+        print(line)
+    return 0
+
+
 async def _run(args: argparse.Namespace) -> int:
+    if args.links:
+        return await _run_links(args)
     documents = [
         d
         for d in evaluation.load_documents()
@@ -181,6 +307,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
         "--rules-only",
         action="store_true",
         help="Score the peer groups alone; no model",
+    )
+    parser.add_argument(
+        "--links", action="store_true", help="Score the entity linker on links.csv"
     )
     parser.add_argument("--out", default=None, help="Save the run to this JSON file")
     parser.add_argument("--base", default=None, help="Compare with a saved run")

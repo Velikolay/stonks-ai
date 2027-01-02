@@ -172,6 +172,8 @@ def clean_tables(test_engine: Engine):
                 "config.entity_aliases",
                 "raw.relationship_mentions",
                 "review.relationship_decisions",
+                "raw.entity_link_proposals",
+                "review.entity_link_decisions",
             ):
                 conn.execute(text(f"TRUNCATE TABLE {table}"))
             conn.execute(text("TRUNCATE TABLE core.companies RESTART IDENTITY CASCADE"))

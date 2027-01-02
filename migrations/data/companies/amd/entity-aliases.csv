@@ -1,0 +1,8 @@
+company_id,name,entity,member,from_year,to_year,note
+10,Altera,cik:768251,,,,"linker: ALTERA CORP (CIK 768251; SIC 3674 Semiconductors & Related Devices; DE); as printed in company 10's 2025 document, reader"
+10,Broadcom,cik:1054374,,,,"linker: BROADCOM CORP (CIK 1054374; SIC 3674 Semiconductors & Related Devices; CA); as printed in company 10's 2011 document, reader"
+10,Broadcom Corporation,cik:1054374,,,,"linker: BROADCOM CORP (CIK 1054374; SIC 3674 Semiconductors & Related Devices; CA); as printed in company 10's 2013 document, reader"
+10,CommScope,cik:1035884,,,,"linker: COMMSCOPE INC (CIK 1035884; SIC 3663 Radio & Tv Broadcasting & Communications Equipment; DE); as printed in company 10's 2011 document, reader"
+10,"Freescale Semiconductor, Ltd.",cik:1392522,,,,"linker: Freescale Semiconductor, Ltd. (CIK 1392522; SIC 3674 Semiconductors & Related Devices; D0; formerly Freescale Semiconductor Holdings I, Ltd. (2007-2012)); as printed in company 10's 2013 document, reader"
+10,Harris,cik:202058,,,,"linker: L3HARRIS TECHNOLOGIES, INC. /DE/ (CIK 202058; SIC 3812 Search, Detection, Navigation, Guidance, Aeronautical Sys; DE; formerly HARRIS CORP /DE/ (1994-2019)); as printed in company 10's 2011 document, reader"
+10,Harris Corporation,cik:202058,,,,"linker: L3HARRIS TECHNOLOGIES, INC. /DE/ (CIK 202058; SIC 3812 Search, Detection, Navigation, Guidance, Aeronautical Sys; DE; formerly HARRIS CORP /DE/ (1994-2019)); as printed in company 10's 2013 document, reader"

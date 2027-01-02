@@ -1,0 +1,11 @@
+company_id,name,entity,member,from_year,to_year,note
+14,BMC Software Inc.,cik:835729,,,,"linker: BMC SOFTWARE INC (CIK 835729; SIC 7372 Services-Prepackaged Software; DE); as printed in company 14's 2024 document, reader"
+14,"CyberArk Software, Ltd.",cik:1598110,,,,"linker: CyberArk Software Ltd. (CIK 1598110; SIC 7372 Services-Prepackaged Software; formerly Cyber-Ark Software Ltd. (2014-2014)); as printed in company 14's 2024 document, reader"
+14,Mitsubishi Electric Corporation,cik:1446645,,,,"linker: Mitsubishi Electric Corp (CIK 1446645; SIC 8880 American Depositary Receipts; M0); as printed in company 14's 2024 document, reader"
+14,"New Relic, Inc.",cik:1448056,,,,"linker: NEW RELIC, INC. (CIK 1448056; SIC 7372 Services-Prepackaged Software; DE; formerly NEW RELIC INC (2008-2015)); as printed in company 14's 2024 document, reader"
+14,"Qorvo, Inc.",cik:1604778,,,,"linker: Qorvo, Inc. (CIK 1604778; SIC 3674 Semiconductors & Related Devices; DE; formerly Rocky Holding, Inc. (2014-2014)); as printed in company 14's 2024 document, reader"
+14,Renesas Electronics Corporation,renesas-electronics,,,,"linker: ルネサスエレクトロニクス株式会社 (LEI 5299000EPC47VJQOFB81; JP; ACTIVE; also Renesas Electronics Corporation); as printed in company 14's 2024 document, reader"
+14,SolarWinds Corporation,cik:1739942,,,,"linker: SolarWinds Corp (CIK 1739942; SIC 7372 Services-Prepackaged Software; DE); as printed in company 14's 2024 document, reader"
+14,"Splunk, Inc.",cik:1353283,,,,"linker: SPLUNK INC (CIK 1353283; SIC 7372 Services-Prepackaged Software); as printed in company 14's 2023 document, reader"
+14,Toshiba Corporation,cik:98573,,,,"linker: TOSHIBA CORP (CIK 98573; SIC 3570 Computer & office Equipment); as printed in company 14's 2024 document, reader"
+14,"Versa Networks, Inc.",cik:1562280,,,,"linker: VERSA NETWORKS, INC.; as printed in company 14's 2024 document, reader"

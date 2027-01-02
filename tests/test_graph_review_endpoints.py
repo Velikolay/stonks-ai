@@ -29,6 +29,36 @@ MENTION = dict(
     decided_by=None,
 )
 
+LINK = dict(
+    id=3,
+    proposal_key="def",
+    company_id=17,
+    name="Sam's Club",
+    predicate="competes_with",
+    fiscal_year=2025,
+    source_url="https://www.sec.gov/cost-20250831.htm#business",
+    quote="We compete with Sam's Club and BJ's Wholesale Club.",
+    entity="cik:104169",
+    entity_name="Sam's Club (Walmart Inc.)",
+    member="Sam's Club",
+    is_company=True,
+    candidates=[
+        dict(
+            entity="cik:104169",
+            member="Sam's Club",
+            name="Sam's Club (Walmart Inc.)",
+            source="line",
+            detail="a segment of Walmart Inc.",
+            how="line",
+        )
+    ],
+    method="llm:m:1",
+    created_at=None,
+    status="proposed",
+    reason="",
+    decided_by=None,
+)
+
 
 def _client():
     db = SimpleNamespace(
@@ -38,6 +68,11 @@ def _client():
         relationship_review=SimpleNamespace(
             mentions=AsyncMock(return_value=[MENTION]),
             decide=AsyncMock(return_value=1),
+        ),
+        entity_link_review=SimpleNamespace(
+            proposals=AsyncMock(return_value=[LINK]),
+            decide=AsyncMock(return_value=1),
+            choose=AsyncMock(return_value=4),
         ),
         database_url="postgresql://x/y",
     )
@@ -122,4 +157,82 @@ def test_an_unknown_ticker_is_not_found():
     db.companies.get_company_by_ticker.return_value = None
     assert (
         client.get("/admin/graph-review/", params={"ticker": "ZZZZ"}).status_code == 404
+    )
+
+
+def test_the_link_proposals_are_listed_with_their_candidates_and_decided():
+    client, db = _client()
+    response = client.get("/admin/graph-review/links", params={"ticker": "cost"})
+    assert response.status_code == 200
+    db.entity_link_review.proposals.assert_awaited_once_with(10, "proposed")
+    [row] = response.json()
+    assert (row["name"], row["entity"], row["member"]) == (
+        "Sam's Club",
+        "cik:104169",
+        "Sam's Club",
+    )
+    assert row["candidates"][0]["source"] == "line"
+    assert row["source_link"].startswith("https://www.sec.gov/cost-20250831.htm#")
+    response = client.post(
+        "/admin/graph-review/links/decide",
+        params={"ticker": "COST"},
+        json={"ids": [3], "status": "rejected", "reason": "another entity"},
+    )
+    assert response.json() == {"updated": 1}
+    db.entity_link_review.decide.assert_awaited_once_with(
+        10, [3], "rejected", decided_by="reader", reason="another entity"
+    )
+    refused = client.post(
+        "/admin/graph-review/links/decide",
+        params={"ticker": "COST"},
+        json={"ids": [3], "status": "rejected", "reason": "not a competitor"},
+    )
+    assert refused.status_code == 422
+
+
+def test_a_reader_links_a_name_to_a_candidate_a_number_or_none_and_nothing_else():
+    client, db = _client()
+    ok = client.post(
+        "/admin/graph-review/links/choose",
+        params={"ticker": "COST"},
+        json={
+            "id": 3,
+            "entity": "cik:1531152",
+            "entity_name": "BJ's Wholesale Club Holdings, Inc.",
+        },
+    )
+    assert ok.json() == {"id": 4}
+    args = db.entity_link_review.choose.await_args.args
+    assert (args[0], args[1], args[3], args[4], args[5]) == (
+        10,
+        3,
+        "cik:1531152",
+        "BJ's Wholesale Club Holdings, Inc.",
+        "",
+    )
+    # A candidate takes its own name; a line only as a candidate.
+    client.post(
+        "/admin/graph-review/links/choose",
+        params={"ticker": "COST"},
+        json={"id": 3, "entity": "cik:104169", "member": "Sam's Club"},
+    )
+    assert (
+        db.entity_link_review.choose.await_args.args[4] == "Sam's Club (Walmart Inc.)"
+    )
+    for body in (
+        {"id": 3, "entity": "walmart", "entity_name": "Walmart"},
+        {"id": 3, "entity": "cik:1531152"},
+        {"id": 3, "entity": "cik:1", "entity_name": "X", "member": "Club"},
+    ):
+        response = client.post(
+            "/admin/graph-review/links/choose", params={"ticker": "COST"}, json=body
+        )
+        assert response.status_code == 422, body
+    assert (
+        client.post(
+            "/admin/graph-review/links/choose",
+            params={"ticker": "COST"},
+            json={"id": 9, "entity": "none"},
+        ).status_code
+        == 404
     )

@@ -1,0 +1,4 @@
+company_id,name,entity,member,from_year,to_year,note
+9,CBS,cik:813828,,,,"linker: Paramount Global (CIK 813828; SIC 4833 Television Broadcasting Stations; DE; formerly ViacomCBS Inc. (2019-2022), CBS CORP (2006-2019), VIACOM INC (1994-2006)); as printed in company 9's 2020 document, reader"
+9,LinkedIn,cik:1271024,,,,"linker: LINKEDIN CORP (CIK 1271024; SIC 7370 Services-Computer Programming, Data Processing, Etc.; DE; formerly LINKEDIN LTD (2003-2003)); as printed in company 9's 2016 document, reader"
+9,Time Warner,cik:1105705,,,,"linker: WARNER MEDIA, LLC (CIK 1105705; SIC 4841 Cable & Other Pay Television Services; formerly TIME WARNER LLC (2018-2018), TIME WARNER INC. (2007-2018), TIME WARNER INC (2003-2007), AOL TIME WARNER INC (2000-2003)); as printed in company 9's 2017 document, reader"

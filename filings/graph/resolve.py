@@ -9,7 +9,9 @@ first rule first:
 
 1. An alias of ``entity-aliases.csv``: the company's own rows for the
    document's fiscal year, then the global ones. An alias may say a name is
-   no entity at all (``none``).
+   no entity at all (``none``), or that it is a line of an onboarded
+   company, its ``member`` (Costco's "Sam's Club" is Walmart's segment):
+   :func:`line_of` gives it.
 2. A ticker printed beside the name, where one entity lists it.
 3. The name's key (:func:`name_key`: case, punctuation, a leading "The",
    corporate suffixes, EDGAR's state of incorporation ("QUALCOMM INC/DE",
@@ -27,13 +29,24 @@ first rule first:
    matched on its legal key first (:func:`legal_key`, the generic words
    kept), so "Target Corporation" is TARGET CORP, not Target Group Inc.,
    which a bare "Target" would leave to neither.
-4. A name printed in capitals alone, two to five letters ("AMD", "IBM"),
+4. The name's key with its spaces left out (:func:`compact_key`), where
+   one entity's is the same: "Service Now" is ServiceNow, "Abb Vie Inc."
+   AbbVie, "UI Path" UiPath.
+5. A name printed in capitals alone, two to five letters ("AMD", "IBM"),
    or with a legal form alone after them ("IBM Corporation"), as a ticker,
    where one entity lists it.
 
 A former name the document notes after the name ("Meta Platforms, Inc.
 (previously Facebook, Inc.)") is read past: the name before it is the one
-matched.
+matched. So is another name in parentheses after it, where the whole
+matches nothing: "Alphabet (Waymo)" and "Amazon (Zoox)" name the parent,
+"Google (now Alphabet)" the company by its name then.
+
+A name that opens another's key is no match: "Tencent" opens only Tencent
+Music Entertainment Group's among the listed issuers, and "Costco" only
+Costco Wholesale's. :func:`prefixed` gives those entities as candidates to
+the linker (:mod:`filings.graph.link`), where the model and a rule or a
+reader decide, and an alias records what they decided.
 
 A name two entities share resolves to neither: "Meta" is no rule's to
 settle where another listed issuer is also keyed "meta", and an alias
@@ -93,6 +106,9 @@ _FORMER_NOTE = re.compile(
     r"^(?P<name>.*?\S)\s*\(\s*(?:previously|formerly|fka|f/k/a|f\.k\.a\.)\s[^()]*\)\s*$",
     re.I,
 )
+#: Another name in parentheses after the name: "Alphabet (Waymo)",
+#: "Google (now Alphabet)".
+_IN_PARENTHESES = re.compile(r"^(?P<name>[^()]*?\S)\s*\((?P<inner>[^()]+)\)\s*$")
 
 
 def _words(name: str) -> list[str]:
@@ -146,6 +162,22 @@ def name_key(name: str) -> str:
     return " ".join(_without_suffixes(words))
 
 
+def compact_key(name: str) -> str:
+    """The name's key with its spaces left out: "Service Now" and
+    "ServiceNow, Inc." are ``servicenow``."""
+    return name_key(name).replace(" ", "")
+
+
+def outer_name(name: str) -> tuple[str, str]:
+    """The name before a name in parentheses and the one inside:
+    "Alphabet (Waymo)" is ("Alphabet", "Waymo"); a name with none is itself
+    and ""."""
+    found = _IN_PARENTHESES.match(name.strip())
+    if found is None:
+        return name.strip(), ""
+    return found.group("name"), found.group("inner").strip()
+
+
 def split_ticker(name: str) -> tuple[str, str]:
     """The name and the ticker printed after it in parentheses, if any:
     "Cisco Systems, Inc. (CSCO)" is ("Cisco Systems, Inc.", "CSCO")."""
@@ -167,6 +199,8 @@ class Alias:
     entity: str
     from_year: int
     to_year: Optional[int]
+    #: The line of the entity the name is, where it is one.
+    member: str = ""
 
     def holds(self, year: Optional[int]) -> bool:
         if year is None:
@@ -206,6 +240,9 @@ class Index:
     by_ticker: dict[str, set[str]] = field(default_factory=dict)
     by_key: dict[str, set[Named]] = field(default_factory=dict)
     by_legal_key: dict[str, set[Named]] = field(default_factory=dict)
+    by_compact_key: dict[str, set[Named]] = field(default_factory=dict)
+    #: Each key by its first word, for :func:`prefixed`.
+    keys_by_first_word: dict[str, set[str]] = field(default_factory=dict)
     aliases: dict[tuple[int, str], list[Alias]] = field(default_factory=dict)
     #: The onboarded company an entity is.
     company_of: dict[str, int] = field(default_factory=dict)
@@ -219,12 +256,16 @@ _DISPLAY_RANK = {"entities": 0, "registrant": 1, "sec_tickers": 2, "gleif": 3}
 
 
 def _add_name(out: Index, named: Named, name: str) -> None:
-    for keys, key in (
-        (out.by_key, name_key(name)),
+    key = name_key(name)
+    for keys, value in (
+        (out.by_key, key),
         (out.by_legal_key, legal_key(name)),
+        (out.by_compact_key, key.replace(" ", "")),
     ):
-        if key:
-            keys.setdefault(key, set()).add(named)
+        if value:
+            keys.setdefault(value, set()).add(named)
+    if key:
+        out.keys_by_first_word.setdefault(key.split()[0], set()).add(key)
 
 
 def _year(day: Any) -> Optional[int]:
@@ -284,19 +325,45 @@ def index(
     for row in aliases.iter_rows(named=True):
         out.aliases.setdefault(
             (int(row["company_id"]), row["name"].strip().casefold()), []
-        ).append(Alias(row["entity"], int(row["from_year"] or 0), row["to_year"]))
+        ).append(
+            Alias(
+                row["entity"],
+                int(row["from_year"] or 0),
+                row["to_year"],
+                row.get("member") or "",
+            )
+        )
     return out
+
+
+def _held_alias(
+    idx: Index, company_id: int, name: str, year: Optional[int]
+) -> Optional[Alias]:
+    folded = name.strip().casefold()
+    for owner in (company_id, 0):
+        for alias in idx.aliases.get((owner, folded), []):
+            if alias.holds(year):
+                return alias
+    return None
 
 
 def _alias(
     idx: Index, company_id: int, name: str, year: Optional[int]
 ) -> Optional[str]:
-    folded = name.strip().casefold()
-    for owner in (company_id, 0):
-        for alias in idx.aliases.get((owner, folded), []):
-            if alias.holds(year):
-                return alias.entity
-    return None
+    held = _held_alias(idx, company_id, name, year)
+    return None if held is None else held.entity
+
+
+def line_of(idx: Index, company_id: int, name: str, year: Optional[int] = None) -> str:
+    """The line of an onboarded company the alias that resolves the name
+    says it is ("Sam's Club"), or "": the name's own, its name without a
+    ticker, or without a former name, as :func:`resolve` reads them."""
+    printed = split_ticker(name)[0]
+    for candidate in dict.fromkeys((name, printed, without_former_note(printed))):
+        held = _held_alias(idx, company_id, candidate, year)
+        if held is not None:
+            return held.member
+    return ""
 
 
 def _one(idx: Index, found: Optional[set[str]]) -> Optional[str]:
@@ -312,6 +379,20 @@ def _one(idx: Index, found: Optional[set[str]]) -> Optional[str]:
     return None
 
 
+def prefixed(idx: Index, name: str, year: Optional[int] = None) -> set[str]:
+    """The entities whose key the name's key opens, a word after it:
+    "Costco" opens "costco wholesale", "Target" "target group" and "target
+    hospitality". Candidates for the linker, never a match."""
+    key = name_key(name)
+    if not key:
+        return set()
+    found: set[str] = set()
+    for other in idx.keys_by_first_word.get(key.split()[0], ()):
+        if other.startswith(key + " "):
+            found |= _held(idx.by_key.get(other), year)
+    return found
+
+
 def resolve(
     idx: Index,
     company_id: int,
@@ -322,6 +403,22 @@ def resolve(
     """(entity, rule) for a printed name; ("", "") where no rule finds one
     entity. An alias that says the name is no entity gives (``none``,
     ``alias``)."""
+    found = _resolve(idx, company_id, name, ticker, year)
+    if found[0]:
+        return found
+    outer, inner = outer_name(without_former_note(name))
+    if inner and not split_ticker(name)[1]:
+        return _resolve(idx, company_id, outer, ticker, year)
+    return found
+
+
+def _resolve(
+    idx: Index,
+    company_id: int,
+    name: str,
+    ticker: str,
+    year: Optional[int],
+) -> tuple[str, str]:
     printed, in_parentheses = split_ticker(name)
     ticker = (ticker or in_parentheses).strip().upper()
     noted, printed = printed, without_former_note(printed)
@@ -338,6 +435,9 @@ def resolve(
         if entity is not None:
             return entity, "name"
     entity = _one(idx, _held(idx.by_key.get(name_key(printed)), year))
+    if entity is not None:
+        return entity, "name"
+    entity = _one(idx, _held(idx.by_compact_key.get(compact_key(printed)), year))
     if entity is not None:
         return entity, "name"
     capitals = _TICKER_AND_FORM.match(printed)

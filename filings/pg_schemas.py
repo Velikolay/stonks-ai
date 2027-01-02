@@ -35,6 +35,7 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "financial_fact_dimensions",
         "kpi_prose_facts",
         "relationship_mentions",
+        "entity_link_proposals",
         "price_series",
         "price_bars",
         "price_actions",
@@ -93,7 +94,12 @@ SCHEMAS: dict[str, tuple[str, ...]] = {
         "graph_edges",
         "graph_edge_evidence",
     ),
-    "review": ("kpi_fact_decisions", "data_issues", "relationship_decisions"),
+    "review": (
+        "kpi_fact_decisions",
+        "data_issues",
+        "relationship_decisions",
+        "entity_link_decisions",
+    ),
 }
 
 SCHEMA_OF: dict[str, str] = {

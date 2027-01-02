@@ -1,0 +1,299 @@
+split,company_id,name,entity,member,note
+dev,1,Bros. Discovery,cik:1437107;none,,"Warner Bros. Discovery, split over two lines of the peer table"
+dev,1,CBS,cik:813828,,"CBS Corporation from 2006, on old Viacom's number"
+dev,1,CBS Corporation,cik:813828,,
+dev,1,DIRECTV,cik:1465112,,the holding company of 2009-2015
+dev,1,Disney,cik:1744489,,The Walt Disney Company from 2019
+dev,1,EMC,cik:790070,,
+dev,1,EMC Corporation,cik:790070,,
+dev,1,Hewlett-Packard,cik:47217,,HP Inc. is Hewlett-Packard Company renamed
+dev,1,Hewlett-Packard Company,cik:47217,,
+dev,1,Time Warner,cik:1105705,,"Time Warner Inc., now Warner Media, LLC"
+dev,1,Time Warner Cable,cik:1377013,,
+dev,1,Time Warner Cable Inc.,cik:1377013,,
+dev,1,Time Warner Inc.,cik:1105705,,
+dev,1,Twenty-First Century Fox,cik:1308161,,
+dev,1,Viacom,cik:1339947,,the Viacom of 2006-2019
+dev,1,Viacom Inc.,cik:1339947,,
+dev,1,Warner,none,,the first line of Warner Bros. Discovery
+dev,1,Warner Bros. Discovery,cik:1437107,,
+dev,1,Yahoo! Inc.,cik:1011006,,Altaba Inc. is Yahoo! renamed
+dev,2,Hewlett-Packard Company,cik:47217,,
+dev,2,Yahoo! Inc.,cik:1011006,,
+dev,4,Anthropic,cik:2130357,,"Anthropic, PBC"
+dev,4,BMC,cik:835729,,"BMC Software, private since 2013"
+dev,4,Databricks,lei:984500FEDAC7FBD96273,,"DATABRICKS, INC."
+dev,4,Dell Computer,cik:826083,,
+dev,4,DuPont,cik:30554,,"E. I. du Pont de Nemours, now EIDP, Inc., before DowDuPont"
+dev,4,EDS,cik:1007456,,Electronic Data Systems
+dev,4,EMC,cik:790070,,
+dev,4,Foods,none,,the second line of Kraft Foods
+dev,4,Hewlett-Packard,cik:1645590;cik:47217,,server hardware with Unix: HPE since the 2015 split
+dev,4,JP,none,,the first line of JP Morgan Chase
+dev,4,Kraft,cik:1103982;cik:1545158,,Kraft Foods Inc. until the October 2012 split
+dev,4,Kraft Foods,cik:1103982,,
+dev,4,Morgan Chase,cik:19617;none,,the second line of JP Morgan Chase
+dev,4,Nintendo,cik:852937;cik:850920,,
+dev,4,OpenAI,lei:254900OPT2UAFWS7HF59;lei:2549007Z729LE3G6JG37;lei:984500C7AD3A48B9FP18,,"OpenAI Group PBC, OpenAI Global or OpenAI OpCo"
+dev,4,Proofpoint,cik:1212458,,
+dev,4,Research In Motion,cik:1070235,,BlackBerry
+dev,4,Secondary Peer Group – General Industry,none,,a heading
+dev,4,Slack,cik:1764925,,
+dev,4,Sun Microsystems,cik:709519,,
+dev,4,Symantec,cik:1730168;cik:849399,,"in 2024 Broadcom's enterprise security, bought from Symantec in 2019; Gen Digital is the registrant renamed"
+dev,4,Technologies,none,,the second line of United Technologies
+dev,4,Tencent,lei:254900N4SLUMW4XUYY11,,Tencent Holdings Limited
+dev,4,United,none,,the first line of United Technologies
+dev,4,United Technologies,cik:101829,,
+dev,4,Yahoo,cik:1011006,,
+test,6,Bolt,bolt-technology,,"Bolt Technology OÜ, no filer and no GLEIF match"
+test,6,Coyote,coyote-logistics,,"Coyote Logistics, RXO's since 2024"
+test,6,DHL,lei:8ER8GIG7CSMVD8VUFE78;cik:1098998;cik:1457188,,"DHL AG, formerly Deutsche Post AG"
+test,6,Deliveroo,lei:984500F6537F74DDEE77,,"DELIVEROO LIMITED, formerly Deliveroo Holdings plc, in GLEIF"
+test,6,Delivery Hero,lei:529900C3EX1FZGE48X78,,
+test,6,Echo Global Logistics,cik:1426945,,
+test,6,Glovo,lei:254900104NN37XK6MA89,,GLOVOAPP23 S.A.
+test,6,Gopuff,gopuff,,"GoBrands, Inc."
+test,6,Instacart,cik:1579091,,Maplebear Inc.
+test,6,Just Eat Takeaway,cik:1792627,,
+test,6,LinkedIn,cik:1271024,,"the company named, a peer before Microsoft bought it"
+test,6,NEXT Trucking,next-trucking,,
+test,6,Ola,lei:3358005EI53EZBOISD56,,ANI Technologies Private Limited
+test,6,Rappi,rappi,,
+test,6,Square,cik:1512673,,"Block, Inc."
+test,6,Total Quality Logistics,total-quality-logistics,,
+test,6,Transfix,cik:1882958,,
+test,6,Twitter,cik:1418091,,
+test,6,VMware,cik:1124610,,
+test,6,XPO Logistics,cik:1166003;cik:1929561,,"freight brokerage: XPO's, RXO's since 2022"
+dev,7,"Activision Blizzard, Inc.",cik:718877,,
+dev,7,DISH Network Corporation,cik:1001082,,
+dev,7,"Discovery, Inc.",cik:1437107,,
+dev,7,Electronic Arts Inc.,cik:712515,,
+dev,7,Paramount Global,cik:813828,,
+dev,7,ViacomCBS Inc.,cik:813828,,
+dev,7,Warner Bros. Discovery,cik:1437107,,
+dev,8,Activision Blizzard,cik:718877,,
+dev,8,Altera Corporation,cik:768251,,
+dev,8,Broadcom Corporation,cik:1054374,,Broadcom Corp. before Avago bought it
+dev,8,Citrix Systems Inc.,cik:877890,,
+dev,8,"Electronic Arts, Inc.",cik:712515,,
+dev,8,Huawei,lei:300300G4NLFHF8PDPY52,,"Huawei Technologies Co., Ltd."
+dev,8,"Juniper Networks, Inc.",cik:1043604,,
+dev,8,KLA-Tencor Corporation,cik:319201,,
+dev,8,LSI,cik:703360,,
+dev,8,"Network Appliance, Inc.",cik:1002047,,NetApp
+dev,8,Renesas Electronics Corporation,lei:5299000EPC47VJQOFB81;cik:1774474,,
+dev,8,Samsung,cik:879316;lei:9884007ER46L6N7EI764,,Samsung Electronics
+dev,8,Symantec Corp.,cik:849399,,
+dev,8,Symantec Corporation,cik:849399,,
+dev,8,"Tesla Motors, Inc.",cik:1318605,,"Tesla, an onboarded company, by its former name"
+dev,8,VMWare,cik:1124610,,
+dev,8,"VMware, Inc.",cik:1124610,,
+dev,8,Xilinx,cik:743988,,independent until 2022
+test,9,CBS,cik:813828,,
+test,9,EMC,cik:790070,,
+test,9,LinkedIn,cik:1271024,,
+test,9,Time Warner,cik:1105705,,
+test,9,Twenty-First Century Fox,cik:1308161,,
+test,9,Twitter,cik:1418091,,
+test,9,VMware,cik:1124610,,
+test,9,Yahoo!,cik:1011006,,
+test,9,Zynga,cik:1439404,,
+test,10,Altera,cik:768251;altera,,"Intel's Altera, standalone from 2025"
+test,10,Broadcom,cik:1054374,,
+test,10,Broadcom Corporation,cik:1054374,,
+test,10,CA,cik:356028,,
+test,10,"CA, Inc.",cik:356028,,
+test,10,CommScope,cik:1035884,,"CommScope, Inc. before the 2013 listing of its holding company"
+test,10,EMC,cik:790070,,
+test,10,EMC Corporation,cik:790070,,
+test,10,"Freescale Semiconductor, Ltd.",cik:1392522,,
+test,10,Harris,cik:202058,,"Harris Corporation, L3Harris since 2019"
+test,10,Harris Corporation,cik:202058,,
+test,10,Juniper Networks,cik:1043604,,
+test,10,"Juniper Networks, Inc.",cik:1043604,,
+test,10,KLA-Tencor Corporation,cik:319201,,
+test,10,Lexmark,cik:1001288,,
+test,10,"Lexmark International, Inc.",cik:1001288,,
+test,10,Microsemi Corporation,cik:310568,,Microchip's since 2018
+test,10,Symantec,cik:849399,,
+test,10,Symantec Corporation,cik:849399,,
+test,10,"VMware, Inc.",cik:1124610,,
+test,11,BB&T Corporation,cik:92230,,Truist Financial since 2019
+test,11,Capital One,cik:927628,,
+test,11,Diners Club/Discover,cik:1393612;cik:927628,,"Discover's network, Capital One's since May 2025"
+test,11,Discover,cik:1393612;cik:927628,,
+test,11,Discover Financial,cik:1393612,,
+test,11,Discover Financial Services,cik:1393612,,
+test,11,EMC Corporation,cik:790070,,
+test,11,Fidelity National,cik:1136893;lei:6WQI0GK1PRFVBA061U48,,"Fidelity National Information Services (FIS), not Fidelity Southern"
+test,11,"Franklin Resources, Inc.",cik:38777,,
+test,11,HSBC North America,lei:213800JCL1FHBQK3M654;lei:213800JXCAUEGO5KWY78,,
+test,11,JCB,jcb,,"JCB Co., Ltd."
+test,11,PNC Financial,cik:713676,,
+test,11,Sun Microsystems,cik:709519,,
+test,11,The Charles Schwab Corporation,cik:316709;lei:549300VSGCJ7E698NM85,,EDGAR files it as SCHWAB CHARLES CORP
+test,11,UnionPay,china-unionpay,,"China UnionPay Co., Ltd."
+test,11,Yahoo! Inc.,cik:1011006,,
+dev,12,Allergan Inc.,cik:850693,,
+dev,12,Alliance Data Systems,cik:1101215,,Bread Financial since 2022
+dev,12,Alliance Data Systems Corp.,cik:1101215,,
+dev,12,Alliance Data Systems Corporation,cik:1101215,,
+dev,12,AmeriCredit Corp.,cik:804269,,
+dev,12,Avon Products,cik:8868,,
+dev,12,BB&T,cik:92230,,
+dev,12,BB&T Corp.,cik:92230,,
+dev,12,Biogen Idec Inc.,cik:875045,,
+dev,12,Bookings Holdings,cik:1075531,,"Booking Holdings, misspelt"
+dev,12,Broadcom Corp.,cik:1054374,,
+dev,12,CA Technologies,cik:356028,,
+dev,12,"CA, Inc.",cik:356028,,
+dev,12,China UnionPay,china-unionpay,,"not UnionPay Merchant Services, its subsidiary"
+dev,12,Cognizant Tech Solutions,cik:1058290,,
+dev,12,Comerica Inc.,cik:28412,,
+dev,12,Convergys Corp.,cik:1062047,,Concentrix CVG since 2018
+dev,12,DST Systems Inc.,cik:714603,,
+dev,12,Dannon USA,dannon,,"The Dannon Company, Danone's US arm"
+dev,12,Discover,cik:1393612;cik:927628,,
+dev,12,Discover Financial,cik:1393612,,
+dev,12,Discover Financial Services,cik:1393612,,
+dev,12,Discover Financial Services Inc.,cik:1393612,,
+dev,12,EMC Corporation,cik:790070,,
+dev,12,El DuPont de Nemours & Co.,cik:30554,,"E. I. du Pont de Nemours, its I read as l"
+dev,12,First Horizon National Corp.,cik:36966,,
+dev,12,Freeport-McMoRan Copper & Gold Inc.,cik:831259,,
+dev,12,Genzyme Corp.,cik:732485,,
+dev,12,H.J. Heinz,cik:46640,,"EDGAR files it as HEINZ H J CO; not Kraft Heinz, its parent since 2015"
+dev,12,HJ Heinz Co.,cik:46640,,
+dev,12,JCB,jcb,,
+dev,12,Juniper Networks,cik:1043604,,
+dev,12,Kellogg Company,cik:55067,,Kellanova since 2023
+dev,12,Kleenex,none;cik:55785,,a brand of Kimberly-Clark
+dev,12,MTV Networks,none;cik:1339947,,a division of Viacom
+dev,12,Marshall & Ilsley Corp.,cik:1399315,,the M&I of 2007-2011
+dev,12,Metavante Technologies Inc.,cik:1399768,,
+dev,12,Monsanto Co.,cik:1110783,,
+dev,12,Motorola Inc.,cik:68505,,"Motorola Solutions is Motorola, Inc. renamed"
+dev,12,Nestle USA,lei:549300ZWOWV3MECPLN21,,
+dev,12,Newmont Mining Corp.,cik:1164727,,
+dev,12,Perot Systems Corp.,cik:894253,,
+dev,12,Praxair Inc.,cik:884905,,Linde Inc. since 2018
+dev,12,Research In Motion,cik:1070235,,
+dev,12,SAP and S&P Global,none,,two names on one line
+dev,12,Services,none,,the end of a name
+dev,12,Starwood Hotels & Resorts Worldwide Inc.,cik:316206,,
+dev,12,Synovus Financial Corp,cik:18349,,
+dev,12,TCF Financial Corp.,cik:814184,,the TCF before its 2019 merger
+dev,12,Tiffany’s,cik:98246,,Tiffany & Co.
+dev,12,Time Warner Inc.,cik:1105705,,
+dev,12,Total System Services Inc.,cik:721683,,
+dev,12,Wrigley,cik:108601,,EDGAR files it as WRIGLEY WM JR CO
+dev,12,Yahoo!,cik:1011006,,
+dev,12,Yahoo! Inc.,cik:1011006,,
+test,13,Discover Financial Services,cik:1393612,,
+test,13,"Franklin Resources, Inc.",cik:38777,,
+test,13,IHS Markit Ltd.,cik:1598014,,
+test,13,"Legg Mason, Inc.",cik:704051,,
+test,13,T. Rowe Price Group,cik:1113169;lei:549300SIV6FPS9Y7IH33,,EDGAR files it as PRICE T ROWE GROUP INC
+test,13,"T. Rowe Price Group, Inc.",cik:1113169;lei:549300SIV6FPS9Y7IH33,,
+test,13,TD Ameritrade Holding Corporation,cik:1173431,,
+test,13,The Charles Schwab Corporation,cik:316709;lei:549300VSGCJ7E698NM85,,
+test,13,"The NASDAQ OMX Group, Inc.",cik:1120193,,
+test,13,"The NASDAQ QMX Group, Inc.",cik:1120193,,misprinted
+test,14,Amlogic Inc.,amlogic,,"Amlogic (Shanghai) Co., Ltd."
+test,14,BMC Software Inc.,cik:835729,,
+test,14,BeyondTrust Corporation,lei:549300IBDF2N3BKYPO26,,
+test,14,"CyberArk Software, Ltd.",cik:1598110,,
+test,14,Dino-Software Corporation,lei:254900W03LYYUS9IRD82,,
+test,14,EMC Corporation,cik:790070,,
+test,14,Hamamatsu Photonics K.K.,lei:529900DMOAGFGC774B21;cik:1600928,,
+test,14,Heidenhain Corporation,lei:529900L6IOBL6056W564,,
+test,14,II-VI Incorporated,cik:820318,,Coherent Corp. since 2022
+test,14,MediaTek Inc.,lei:254900UEGBK1I4DM4E14,,
+test,14,Mitsubishi Electric Corporation,cik:1446645,,
+test,14,"Murata Manufacturing Co., Ltd.",lei:529900QZG6DL8ZRI7140;cik:1446591,,
+test,14,"New Relic, Inc.",cik:1448056,,
+test,14,OSRAM Licht AG,lei:549300SXOGQHLID37W55;cik:1603194,,
+test,14,"Proofpoint, Inc.",cik:1212458,,
+test,14,"Qorvo, Inc.",cik:1604778,,
+test,14,Realtek Semiconductor Corp.,lei:5299002E7F36O00MYY75,,
+test,14,Renesas Electronics Corporation,lei:5299000EPC47VJQOFB81;cik:1774474,,
+test,14,"Rocket Software, Inc.",lei:549300PVG26ISP5X1556;cik:1111173,,
+test,14,SolarWinds Corporation,cik:1739942,,the SolarWinds listed in 2018
+test,14,"Splunk, Inc.",cik:1353283,,
+test,14,Sumitomo Corporation,cik:1187826;sumitomo-corporation,,
+test,14,TDK-EPC Corporation,tdk-epc,,TDK's EPCOS
+test,14,Toshiba Corporation,cik:98573,,
+test,14,"Versa Networks, Inc.",cik:1562280,,
+dev,15,AmerisourceBergen Corp,cik:1140859,,Cencora since 2023
+dev,15,AmerisourceBergen Corporation,cik:1140859,,
+dev,15,"Anthem, Inc.",cik:1156039,,Elevance Health since 2022
+dev,15,BHP Billiton Limited,cik:811809,,
+dev,15,Bayer AG,cik:1144145;cik:790075,,
+dev,15,Bed Bath & Beyond Inc.,cik:886158,,
+dev,15,Costco,cik:909832,,
+dev,15,DowDuPont Inc.,cik:1666700,,
+dev,15,Express Scripts Holding Co.,cik:1532063,,
+dev,15,Express Scripts Holding Company,cik:1532063,,
+dev,15,F. Hoffmann-La Roche Ltd.,lei:5493006QSC6RF6SEU438,,
+dev,15,GlaxoSmithKline plc,cik:1131399,,
+dev,15,Hewlett-Packard Company,cik:47217,,
+dev,15,"J. C. Penney Company, Inc.",cik:1166126;cik:77182,,
+dev,15,"L Brands, Inc.",cik:701985,,
+dev,15,Nestlé S.A.,cik:792990,,
+dev,15,"Nordstrom, Inc.",cik:72333,,
+dev,15,"Office Depot, Inc.",cik:800240,,
+dev,15,Raytheon Technologies Corp,cik:101829,,
+dev,15,Rite Aid Corporation,cik:84129,,
+dev,15,Royal Dutch Shell plc,cik:1306965,,
+dev,15,SUPERVALU INC.,cik:95521,,
+dev,15,Safeway Inc.,cik:86144,,
+dev,15,Schlumberger N.V.,cik:87347,,
+dev,15,Sears Holdings Corporation,cik:1310067,,
+dev,15,"Staples, Inc.",cik:791519,,
+dev,15,Tencent Holdings Ltd,lei:254900N4SLUMW4XUYY11,,
+dev,15,The Proctor & Gamble Company,cik:80424,,"Procter & Gamble, misspelt"
+dev,15,Total S.A.,cik:879764,,
+dev,15,"Twenty-First Century Fox, Inc.",cik:1308161,,
+dev,15,United Technologies Corporation,cik:101829,,
+dev,15,"Walgreen Boots Alliance, Inc.",cik:1618921,,"Walgreens Boots Alliance, misspelt"
+dev,15,Walgreen Co.,cik:104207,,
+dev,15,"Walgreens Boots Alliance, Inc.",cik:1618921,,
+dev,15,"Whole Foods Market, Inc.",cik:865436,,
+dev,16,Corporate Executive Board Company,cik:1066104,,
+dev,16,Dun & Bradstreet Corp.,cik:1115222,,
+dev,16,Eaton Vance Corp.,cik:350797,,
+dev,16,"Federated Investors, Inc.",cik:1056288,,Federated Hermes since 2020
+dev,16,IHS Markit Ltd.,cik:1598014,,
+dev,16,Interactive Data Corporation,cik:888165,,
+dev,16,NASDAQ OMX Group Inc.,cik:1120193,,
+dev,16,NYSE Euronext,cik:1368007,,
+dev,16,Nielsen Holdings N.V.,cik:1492633,,
+dev,16,Nielsen Holdings plc,cik:1492633,,
+dev,16,"T. Rowe Price Group, Inc.",cik:1113169;lei:549300SIV6FPS9Y7IH33,,
+dev,16,"The McGraw-Hill Companies, Inc.",cik:64040,,"S&P Global, an onboarded company, by its former name"
+test,17,Sam’s Club,cik:104169,Sam's Club,Walmart's segment
+test,17,Target,cik:27419,,
+test,17,"Walgreens Boots Alliance, Inc",cik:1618921,,
+test,17,"Walgreens Boots Alliance, Inc.",cik:1618921,,
+test,17,Wesfarmers Limited,lei:5493003L32ZX9557ST85;cik:1436381,,
+test,17,Wesfarmers Ltd,lei:5493003L32ZX9557ST85;cik:1436381,,
+test,17,Wesfarmers Ltd.,lei:5493003L32ZX9557ST85;cik:1436381,,
+test,18,Coupa Software,cik:1385867,,
+test,18,Splunk Inc.,cik:1353283,,
+test,18,"VMware, Inc.",cik:1124610,,
+test,21,Black Knight,cik:1704177;cik:1627014,,
+test,21,"Black Knight, Inc.",cik:1704177;cik:1627014,,
+test,21,Charles Schwab,cik:316709;lei:549300VSGCJ7E698NM85,,
+test,21,First Republic Bank,cik:1132979;lei:YWC0TIKBQM2JV8L4IV08,,
+test,21,Redfin,cik:1382821,,
+test,21,Redfin Corporation,cik:1382821,,
+test,21,SVB Financial Group,cik:719739,,
+test,21,Smartsheet,cik:1366561,,
+test,21,Smartsheet Inc.,cik:1366561,,
+test,21,Square,cik:1512673,,
+test,21,The Charles Schwab Company,cik:316709;lei:549300VSGCJ7E698NM85,,misprinted
+test,21,The Charles Schwab Corporation,cik:316709;lei:549300VSGCJ7E698NM85,,
+test,21,Twitter,cik:1418091,,
+test,21,X (fka Twitter),cik:1418091,,"X Corp., Twitter's successor"

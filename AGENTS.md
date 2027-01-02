@@ -112,11 +112,11 @@ layer, listed in [filings/pg_schemas.py](filings/pg_schemas.py):
 | Schema | Tables | Rule |
 | --- | --- | --- |
 | `core` | `companies`, `tickers`, `filing_entities`, `filings`, `usd_exchange_rates`, `registrants`, `registrant_names`, `entity_identifiers` | Reference data both pipelines share. `make ingest` downloads the rates for a foreign filer's period ends, and `make prices-ingest` the daily rates of each currency a priced listing needs, from one source per currency ([filings/market/](filings/market/)); `exchange_rates` converts the API's amounts by them, and the ratios a foreign listing's closes. `make ingest` and `make entities-ingest` store each registry number's profile from EDGAR's submissions file: its SIC code, and every name it filed under ([docs/entity-graph.md](docs/entity-graph.md)). `make entities-ingest` also stores every name, ticker and number an entity goes by, from the registrants, the SEC's list of listed issuers and, as reference data only, GLEIF's records of the LEIs `entities.csv` pins |
-| `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `relationship_mentions`, `price_series`, `price_bars`, `price_actions`, `estimate_series`, `estimate_snapshots`, `estimate_actuals`, `estimate_reports`, `estimate_payloads` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, the relations a rule or the model read from business sections and proxies (`make graph-propose`), each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)), and the analysts' consensus as it stood each day, the provider's and, where its archive has none, other sites' archived pages, written by `make estimates-ingest` alone ([docs/estimates.md](docs/estimates.md)) |
+| `raw` | `financial_facts`, `financial_fact_dimensions`, `kpi_prose_facts`, `relationship_mentions`, `entity_link_proposals`, `price_series`, `price_bars`, `price_actions`, `estimate_series`, `estimate_snapshots`, `estimate_actuals`, `estimate_reports`, `estimate_payloads` | Facts as read from the sources, never edited: XBRL, the figures the model read from prose, the relations a rule or the model read from business sections and proxies (`make graph-propose`), the entity the model chose for a name no rule resolves (`make graph-link`), each priced listing's daily bars as traded with its splits and dividends, written by `make prices-ingest` alone ([docs/market-data.md](docs/market-data.md)), and the analysts' consensus as it stood each day, the provider's and, where its archive has none, other sites' archived pages, written by `make estimates-ingest` alone ([docs/estimates.md](docs/estimates.md)) |
 | `docs` | `source_documents`, `document_cells`, `document_split_mentions` | Raw documents, their table cells and the sentences that state a stock split |
 | `config` | the override tables, `financial_rewrites`, `kpi_definitions`, `kpi_mappings`, `kpi_manual_facts`, `manual_estimates`, `entities`, `entity_aliases`, `activities` | Replaced from the CSVs under `migrations/data/global/` and `migrations/data/companies/<ticker>/` by `make overrides-load`, whole or one company at a time |
 | `derived` | every refresh stage's table, `quarterly_financials`, `yearly_financials`, the KPI tables, `price_adjustments`, `period_prices`, `consensus_estimates`, `estimate_surprises`, `forward_bases`, `ratio_inputs`, `period_ratios`, `graph_mentions`, `graph_nodes`, `graph_names`, `graph_edges`, `graph_edge_evidence` | Rebuilt by `make refresh`; never hand-edited |
-| `review` | `kpi_fact_decisions`, `relationship_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact and each relationship mention, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts` and `raw.relationship_mentions`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
+| `review` | `kpi_fact_decisions`, `relationship_decisions`, `entity_link_decisions`, `data_issues` | What a person or a rule decided or reported: the accept or reject of each prose fact, each relationship mention and each entity link, and data issues against statements, segments and KPIs. Nothing rebuilds it: `make review-backup DEST=` dumps it with `raw.kpi_prose_facts`, `raw.relationship_mentions` and `raw.entity_link_proposals`, and `make db-reset` does so to `backups/` first; `make review-restore SRC=` loads such a dump back into an empty schema, in one transaction |
 
 `public` keeps `alembic_version` and the extensions. Code and the diagnostics name tables with their schema
 (`derived.yearly_financials`); the Python code goes through
@@ -1901,7 +1901,7 @@ and none of fiscal 2016 to 2026; the KPI rows are in the JSONL with
 | `20_prices.sql` | Daily prices: companies with no priced listing, series that failed or were refused, series behind their exchange, trading days most of the exchange has and a listing lacks, closes that move more than 40% in a day with splits taken out, splits the price provider and `derived.stock_splits` disagree on, prices in a period the company filed as a shell, trading days a listing in another currency than its company reports in has no exchange rate for |
 | `21_ratios.sql` | Ratio inputs and period ratios: inputs a company has in no period and no `none` row for, gaps inside an input's series, negative figures of inputs positive by definition, four quarters that miss their year by more than 1% and two million, inputs in two currencies, long-term debt off its maturity table, leases inside long-term debt that total debt adds again, total debt against the debt and lease total the notes tag, debt that moved unlike the debt issued less repaid, debt fair value far from its carrying amount, interest expense outside 0.3% to 15% of average debt, total debt against the total debt the company prints, shares outstanding far from the weighted basic count, diluted EPS off net income over diluted shares, periods with no day they were published, quarters dated by a release that prints none of their results, KPI quarters the ratios group did not build, companies with inputs and no ratios, ratios outside bounds only a wrong scale crosses (market ratios included), ratios against the KPI of the same key per company (a steady offset is a definition), ratios a company has in no period, daily bases far from their four quarters as first printed, and every input's coverage per company |
 | `22_estimates.sql` | Analyst consensus: priced listings with no estimates series, series whose last run failed or that no run checked for 3 days, provider dates no fiscal period takes, listings whose last day lacks a quarter or two fiscal years ahead for EPS or revenue, a consensus that moves more than 25% within 14 days on today's share count with no release before it, quarters whose actual follows neither of the company's EPS series, the basis of the actuals by company, archived pages read as nothing, archived figures in another currency than the live ones, other sites' archived figures off the provider's of the same days, manual estimates off the provider consensus of their day, the listings the agent should source (`make estimates-due`), listings whose last bar has no forward P/E or PEG to divide by, the share of each year's trading days with a forward base, and coverage by company, origin and year |
-| `23_graph.sql` | The entity graph: companies with filings and no graph, no SIC code, or a SIC code or current name of their latest filer the graph does not hold (a rebuild still to make), members with revenue on a segment, product or region cut that the node rule counts as a line or a reconciling item and no node goes by, KPI-only lines beside a statement line whose name holds theirs (one line under two names, or two lines), KPI series on a cut that measure the company because the cut names no node (a whole that totals none, a name the rules do not read), accepted mentions whose name is no entity, accepted mentions no edge cites, and mentions awaiting review |
+| `23_graph.sql` | The entity graph: companies with filings and no graph, no SIC code, or a SIC code or current name of their latest filer the graph does not hold (a rebuild still to make), members with revenue on a segment, product or region cut that the node rule counts as a line or a reconciling item and no node goes by, KPI-only lines beside a statement line whose name holds theirs (one line under two names, or two lines), KPI series on a cut that measure the company because the cut names no node (a whole that totals none, a name the rules do not read), accepted mentions whose name is no entity with the entity linker's proposal and its decision, accepted mentions no edge cites, mentions awaiting review, entity links awaiting review, and names linked to a line no node of that company is |
 
 
 How to read each file's rows, and which rows are not defects: `01`-`12` in
@@ -4202,7 +4202,8 @@ owner's decisions and the phases are in
 [docs/entity-graph.md](docs/entity-graph.md). Phases 1 and 2 are built:
 the registrants and the structural graph, and the relations read from
 documents (competitors, compensation peers, activities) with the
-counterparties they name.
+counterparties they name. Phase 3 has begun with the entity linker, for
+the names no rule resolves.
 
 ```bash
 make entities-ingest                     # every company's registrants (SIC code, names), the SEC's listed issuers, pinned LEIs, then every company's graph
@@ -4211,8 +4212,12 @@ make graph-propose COMPANY_IDS=7 DRY_RUN=1               # count the peer mentio
 make graph-propose COMPANY_IDS=7 RULES_ONLY=1            # the peer groups, accepted by the rule; no model
 make graph-propose COMPANY_IDS=7                         # also the model on the latest three years' business sections (YEARS=); ask first
 make graph-eval SPLIT=dev                # precision and recall on the golden documents (RULES_ONLY=1: the proxies alone, no model)
+make graph-link COMPANY_IDS=7 DRY_RUN=1  # the names no rule resolves, their candidates, and the model's requests; asks nothing
+make graph-link COMPANY_IDS=7            # the model chooses each name's entity among its candidates; ask first
+make graph-eval LINKS=1 SPLIT=dev        # the linker on the golden links (filings/graph/golden/links.csv)
+make graph-links-export                  # the accepted links into entity-aliases.csv and entities.csv; then overrides-load and refresh STAGES=graph
 make refresh COMPANY_IDS=7 STAGES=graph  # the graph alone, from what is stored and decided
-make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its profile, revenue members no node goes by, KPI lines beside a statement line, cuts that measure the company, mentions no entity or edge holds, mentions awaiting review
+make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its profile, revenue members no node goes by, KPI lines beside a statement line, cuts that measure the company, mentions no entity (with the name's link) or edge holds, mentions and links awaiting review, line aliases with no node
 ```
 
 - A member of revenue's segment, product or region cut is a node where
@@ -4256,16 +4261,53 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its
 - A name resolves to an entity by an alias (`entity-aliases.csv`, global
   or the company's), a ticker printed beside it, its key (case,
   punctuation, corporate suffixes and EDGAR's state of incorporation
-  aside; a name printed with its legal form on its legal key first)
-  where one entity goes by it, or a name in capitals as a ticker
-  ([resolve.py](filings/graph/resolve.py)). A registrant's former name
-  holds only in the years EDGAR dates it to and the year after, and no
-  name of a registrant before its first.
+  aside; a name printed with its legal form on its legal key first), its
+  key without spaces ("Service Now"), where one entity goes by it, or a
+  name in capitals as a ticker ([resolve.py](filings/graph/resolve.py)).
+  A name with another in parentheses after it that resolves to nothing
+  whole is its outer name ("Alphabet (Waymo)"). A registrant's former
+  name holds only in the years EDGAR dates it to and the year after, and
+  no name of a registrant before its first. A name that only opens
+  another's ("Costco", "Tencent") is no match.
   An entity is an SEC registrant, `cik:<number>`, or a counterparty
   `entities.csv` pins (global). A name no rule resolves is no edge, and
   `23` lists it. An onboarded company named by another is that company's
-  own node. Resolution runs at every refresh, so an alias needs only
-  `make overrides-load COMPANY_IDS=<id>` and a refresh.
+  own node, and an alias with a `member` makes the name a line of it
+  (Costco's "Sam's Club", Walmart's segment node). Resolution runs at
+  every refresh, so an alias needs only `make overrides-load
+  COMPANY_IDS=<id>` and a refresh.
+- The entity linker settles what no rule resolves
+  ([link.py](filings/graph/link.py), `make graph-link`). Each company's
+  unmatched name, at its latest mention, gets its candidates from filed
+  and reference data alone: the index's entities and the CIKs of EDGAR's
+  full list of filer names ([sec_names.py](filings/entities/sec_names.py),
+  kept a week on disk) whose key is the name's, and beside them those
+  whose key is the name's with one word moved first as EDGAR files a
+  person's name ("SCHWAB CHARLES CORP"), or, where none is, whose key it
+  opens; each described by its
+  submissions file and left out without a SIC code (or `operating`), or
+  as a blank check or asset-backed trust; the onboarded companies' lines
+  of that name; and GLEIF's search, always for a competitor and else
+  where nothing matches exactly, less funds, records that share no word
+  with the name, and records of a filer, which stand as that filer. The
+  model chooses one or none, and each answer is written once to
+  `raw.entity_link_proposals`. The rule `rule:one-candidate` accepts a
+  choice of the only candidate, a filer or an index entity, that held
+  the name in the mention's year by its submissions file; a reader
+  decides the rest (`/admin/graph-review/links`), and where the model
+  chose wrongly gives the right entity (`POST
+  /admin/graph-review/links/choose`: a candidate, a line, a `cik:` or
+  `lei:` entity outside them, or `none`), which writes a proposal of
+  method `reader`, accepts it and rejects the name's other links, so a
+  name has one. `make graph-eval LINKS=1` looks names up in filed data
+  alone, leaving out the rows the review exported. docs/entity-graph.md
+  section 10 has the rules and the measured candidates. `make graph-links-export` writes every
+  accepted link to the CSVs: an alias, the company's own where the name
+  is ambiguous, no entity or a line, else global; an `entities.csv` row
+  with its LEI for a GLEIF record. A name a file already holds is left as
+  it is. The refresh never reads the proposals, only the CSVs. A load of
+  some companies checks their aliases' entities against the global
+  `entities.csv`, read as lookup data.
 - `activities.csv` (global) is the activity taxonomy a line's business
   is tagged with, each with the pattern its sentences match and a NAICS
   code; a draft for the owner to review.
@@ -4286,8 +4328,8 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its
 - Never edit, move or delete a sealed file of the estimates capture (`ESTIMATES_CAPTURE_DIR`, or its bucket copy): `make estimates-capture` and `make estimates-universe-update` alone write them (and `estimates-capture-pull` copies them), each part checked by its manifest, and a past night cannot be fetched again. The bucket is synced without `--delete`, and never cleaned by hand. A listing leaves the universe by `removed_on`, never by deleting its row or its files.
 - Never `UPDATE` or `DELETE` in `raw.estimate_series`, `raw.estimate_snapshots`, `raw.estimate_actuals`, `raw.estimate_reports` or `raw.estimate_payloads`: `make estimates-ingest` (and `make estimates-restore` and `make estimates-import`) alone write them, and nothing can fetch a past day's consensus again. `make estimates-backup DEST=<dir>` before anything that could touch them; `make db-reset` does so itself.
 - Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
-- Never edit `raw.relationship_mentions`. A wrong mention is rejected (`POST /admin/graph-review/decide`), not changed; a name that resolves to the wrong entity, or to none, is settled by an alias in `entity-aliases.csv`.
-- Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts and relationship mentions and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
+- Never edit `raw.relationship_mentions` or `raw.entity_link_proposals`. A wrong mention is rejected (`POST /admin/graph-review/decide`), a wrong link too (`POST /admin/graph-review/links/decide`, or `links/choose` with the right entity), not changed; a name that resolves to the wrong entity, or to none, is settled by an alias in `entity-aliases.csv`, which `make graph-links-export` writes from the links accepted.
+- Never drop, truncate or reload the `review` schema. It is the only copy of the decisions on prose facts, relationship mentions and entity links and of the reported issues: `make review-backup DEST=<dir>` before anything that could touch it (`make db-reset` does so itself; `make review-restore SRC=<file>` loads it back into an empty schema), and close an issue through the API rather than deleting it, so its cause and fix stay on record.
 - Never hand-edit `financial_facts_normalized`, `quarterly_financials`, `yearly_financials`, or any `*_normalization` table. They are rebuilt on every refresh and your edit will vanish.
 - Never edit the seeded override rows inside `migrations/versions/`. Edit the CSVs and run `make overrides-load`.
 - Never record a consensus figure no page prints, nor work a year out of others: `manual-estimates.csv` holds what a page printed on a day, with its URL and quote, written through the `source-consensus-estimates` skill.

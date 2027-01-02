@@ -121,3 +121,43 @@ async def test_a_failed_lei_keeps_its_rows_and_the_others_are_replaced(db, test_
         conn.execute(text("DELETE FROM config.entities WHERE key = 'openai'"))
     assert await store_leis(db, _record, TODAY) == (3, [])
     assert {r[0] for r in _stored(test_engine, identifiers.GLEIF)} == {"foxconn"}
+
+
+@pytest.mark.asyncio
+async def test_the_links_eval_s_index_reads_filed_data_alone(
+    db, test_engine, test_db_url
+):
+    """The golden links were labelled against filed data alone, so the
+    eval's index leaves out the rows the linker's accepted links exported
+    (entities.csv, entity-aliases.csv) and GLEIF's names of pinned
+    entities, which would answer its own questions."""
+    import asyncpg
+
+    from filings.graph.resolve import resolve
+    from filings.scripts.graph_propose import name_index
+
+    _seed(test_engine)
+    await store_listings(
+        db,
+        lambda: [Listing(909832, "COSTCO WHOLESALE CORP /NEW", "COST", "Nasdaq")],
+        TODAY,
+    )
+    await store_leis(db, _record, TODAY)
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO config.entity_aliases (company_id, name, entity, member, "
+                "from_year) VALUES (2, 'Costco', 'cik:909832', '', 0)"
+            )
+        )
+    conn = await asyncpg.connect(test_db_url)
+    try:
+        curated = await name_index(conn, 2)
+        filed = await name_index(conn, 2, curated=False)
+    finally:
+        await conn.close()
+    assert resolve(curated, 2, "Costco") == ("cik:909832", "alias")
+    assert resolve(curated, 2, "Foxconn")[0] == "foxconn"
+    assert resolve(filed, 2, "Costco") == ("", "")
+    assert resolve(filed, 2, "Foxconn") == ("", "")
+    assert resolve(filed, 2, "Costco Wholesale Corporation")[0] == "cik:909832"

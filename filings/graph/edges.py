@@ -317,6 +317,10 @@ def relations(
             object_ = activity_node_id(entity)
         elif m["entity_company_id"] == company_id:
             continue
+        elif m["entity_member"] and m["entity_company_id"] is not None:
+            # A line of another onboarded company: its node in that
+            # company's graph (Costco's "Sam's Club", Walmart's segment).
+            object_ = member_node_id(m["entity_company_id"], m["entity_member"])
         else:
             object_ = entity_node_id(entity, m["entity_company_id"])
         subject = (

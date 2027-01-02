@@ -873,9 +873,10 @@ def parse_entity_alias_rows(
 ) -> List[dict]:
     """Parse the names as printed and the entity each is
     (``entity-aliases.csv``): a key of ``entities.csv``, ``cik:<number>``,
-    or ``none`` for a name that is no entity. Company 0's rows hold for
-    every document, a company's for its own, in ``from_year`` to
-    ``to_year`` where given."""
+    or ``none`` for a name that is no entity, and, for a CIK, the line of
+    that company the name is (``member``: Costco's "Sam's Club"). Company
+    0's rows hold for every document, a company's for its own, in
+    ``from_year`` to ``to_year`` where given."""
     parsed: List[dict] = []
     for row_num, row in _source_rows(path, ENTITY_ALIASES_CSV, companies):
         _require(row, ["company_id", "name", "entity"], row_num)
@@ -886,6 +887,12 @@ def parse_entity_alias_rows(
             raise SeedError(
                 f"{row_num}: entity is a key of {ENTITIES_CSV}, cik:<number> or "
                 f"{NO_ENTITY}, not {entity!r}"
+            )
+        member = (row.get("member") or "").strip()
+        if member and not _CIK_ENTITY.match(entity):
+            raise SeedError(
+                f"{row_num}: member is a line of an onboarded company, so its "
+                f"entity is cik:<number>, not {entity!r}"
             )
         from_year = _optional_year(row.get("from_year"), row_num, "from_year") or 0
         to_year = _optional_year(row.get("to_year"), row_num, "to_year")
@@ -898,6 +905,7 @@ def parse_entity_alias_rows(
                 "company_id": _parse_int(row["company_id"], row_num, "company_id"),
                 "name": row["name"].strip(),
                 "entity": entity,
+                "member": member,
                 "from_year": from_year,
                 "to_year": to_year,
                 "note": _optional(row.get("note")),
@@ -1498,6 +1506,8 @@ def validate(
     companies: Set[int],
     catalog: Optional[Set[tuple]] = None,
     check_kpis: bool = True,
+    entity_keys: Optional[Set[str]] = None,
+    check_entities: bool = True,
 ) -> List[str]:
     """Every problem across rows: one message per problem, empty when none.
 
@@ -1506,7 +1516,9 @@ def validate(
     given. ``catalog`` adds ``(company_id, kpi)`` keys a mapping may name
     beyond the parsed definitions, read but not checked here (the global
     catalog in a load of one company); ``check_kpis`` false skips the KPI
-    names, when that catalog could not be read.
+    names, when that catalog could not be read. ``entity_keys`` and
+    ``check_entities`` do the same for the keys of ``entities.csv`` an
+    alias may name (the global file in a load of some companies).
     """
     errors: List[str] = []
     for name, rows in parsed.items():
@@ -1552,7 +1564,7 @@ def validate(
             errors.extend(_concept_link_errors(rows, label))
         if name == "ratio_input_sources":
             errors.extend(_ratio_input_errors(rows, label))
-    errors.extend(_graph_errors(parsed))
+    errors.extend(_graph_errors(parsed, entity_keys, check_entities))
     if "kpi_definitions" in parsed or catalog is not None:
         catalog = set(catalog or ()) | {
             (r["company_id"], r["kpi"]) for r in parsed.get("kpi_definitions", ())
@@ -1587,13 +1599,17 @@ def validate(
     return errors
 
 
-def _graph_errors(parsed: Dict[str, List[dict]]) -> List[str]:
+def _graph_errors(
+    parsed: Dict[str, List[dict]],
+    entity_keys: Optional[Set[str]] = None,
+    check_entities: bool = True,
+) -> List[str]:
     """An alias naming an entity ``entities.csv`` does not pin, and an
     activity whose parent ``activities.csv`` does not hold; each where the
-    file it needs was read."""
+    file it needs was read, or given as lookup data (``entity_keys``)."""
     errors: List[str] = []
-    if "entities" in parsed:
-        keys = {r["key"] for r in parsed["entities"]}
+    if check_entities and ("entities" in parsed or entity_keys is not None):
+        keys = set(entity_keys or ()) | {r["key"] for r in parsed.get("entities", ())}
         for row in parsed.get("entity_aliases", ()):
             entity = row["entity"]
             if entity == NO_ENTITY or _CIK_ENTITY.match(entity) or entity in keys:
@@ -1778,6 +1794,28 @@ def _catalog_keys(companies: Optional[List[int]]) -> Optional[Set[tuple]]:
     return {(r["company_id"], r["kpi"]) for r in rows}
 
 
+def _entity_keys(companies: Optional[Iterable[int]]) -> Optional[Set[str]]:
+    """The keys of ``entities.csv`` (global rows only), read as lookup data
+    for the aliases of a load that does not parse that file: ``None`` when
+    it does not parse in a load of some companies, so a half-finished edit
+    of the global file blocks no company's load (a whole load still fails
+    on it)."""
+    try:
+        rows = parse_entity_rows(companies=[0])
+    except SeedError as e:
+        if companies is None:
+            raise
+        logger.warning(
+            "%s does not parse, so the entities the aliases of companies %s "
+            "name are not checked against it: %s",
+            ENTITIES_CSV,
+            companies,
+            e,
+        )
+        return None
+    return {r["key"] for r in rows}
+
+
 def check(
     tables: Sequence[str], companies: Optional[Iterable[int]] = None
 ) -> Dict[str, List[dict]]:
@@ -1810,7 +1848,16 @@ def check(
         if others is None or others:
             lookup = _catalog_keys(others)
             check_kpis = lookup is not None
-    errors = validate(parsed, pinned, lookup, check_kpis)
+    # An alias may name an entity of the global entities.csv, which a load
+    # of some companies does not parse (it holds global rows only).
+    entity_keys: Optional[Set[str]] = None
+    check_entities = True
+    if "entity_aliases" in tables and not (
+        "entities" in parsed and (companies is None or 0 in companies)
+    ):
+        entity_keys = _entity_keys(companies)
+        check_entities = entity_keys is not None
+    errors = validate(parsed, pinned, lookup, check_kpis, entity_keys, check_entities)
     errors += ir_source_errors(companies=pinned, scope=companies)
     errors += price_listing_errors(companies=pinned, scope=companies)
     errors += price_split_errors(companies=pinned, scope=companies)

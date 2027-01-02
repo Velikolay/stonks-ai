@@ -1,6 +1,6 @@
 # Entity graph: companies, segments, products and metrics
 
-Status (2027-01-01): phases 1 and 2 are built. Phase 1 covers the
+Status (2027-01-01): phases 1 and 2 are built, and phase 3's first step. Phase 1 covers the
 registrants (each registry number's SIC code and every name it filed
 under, from EDGAR's submissions file) and the `graph` refresh group. That
 group builds each company's nodes (the company, its segments, product
@@ -11,9 +11,11 @@ goes by, and the edges between them (`has_segment`, `has_product`,
 read from documents: the competitors a 10-K names, the proxy's
 compensation peer group and the activities of a business, as mentions a
 rule or a reader accepts, the counterparties they name, a review API, a
-golden set and `make graph-eval`. Phases 3 to 8 (section 10) add the comp
-sets, metric matching, customers and suppliers, and investors; section 11
-designs them.
+golden set and `make graph-eval`. Phase 3 has begun with the entity
+linker (section 10), which links the names no rule matched to an entity,
+by the model's choice among filed candidates and a rule's or a reader's
+decision. Phases 3 to 8 (section 11) add the comp sets, metric matching,
+customers and suppliers, and investors; section 12 designs them.
 
 ## 1. Context
 
@@ -708,7 +710,7 @@ foundry service providers"; ASML's FY2016 20-F, the factors it competes on), hol
 or refers elsewhere: Alphabet to its risk factors, S&P Global to its
 MD&A's segment review. Those are
 the sources to read next for `competes_with` (Item 1A is in the plan's
-sources, section 11). ASML's latest business section is its FY2016
+sources, section 12). ASML's latest business section is its FY2016
 20-F's, since its integrated annual reports print no Item 4 heading, and
 TSMC's stored section opens inside Item 3, at the risk factor that
 refers to Item 4.
@@ -756,7 +758,221 @@ All 937 were decided by a reader through `/admin/graph-review` on
   gave for it describes ACH. These are the next round of the activity
   questions and the catalog, measured on the golden set.
 
-## 10. Phases
+## 10. Entity linking
+
+Phase 3's first step, built on 2027-01-01. Detecting a counterparty's
+name is done: the peer group rule reads it from the proxy's list and the
+model from the sentence. What failed was linking it to one entity: 298
+names the accepted mentions print matched none after phase 2, of the
+six kinds (no SEC number, bought or renamed, a short or
+spaced form, a parent with its subsidiary in parentheses, another
+company's segment, a name several filers share). A general recognizer
+links to Wikipedia or Wikidata, which the sources rule out, knows no CIK
+and gives no result a refresh can reproduce. So the linker proposes, a
+rule or a reader decides, and the resolver reads only the CSV rows the
+decisions become.
+
+### The resolver
+
+[resolve.py](../filings/graph/resolve.py) gains three rules on filed
+data, after those of section 9:
+
+- keys compared with their spaces left out ("Service Now" is
+  ServiceNow, "UI Path" UiPath);
+- a name followed by another in parentheses is the outer name
+  ("Alphabet (Waymo)" is Alphabet), unless the parentheses hold a
+  ticker;
+- an alias may name a line of an onboarded company (the `member` column
+  of `entity-aliases.csv`, on a `cik:` entity), and the mention's edge
+  then points at that company's node for the line: Costco's "Sam's
+  Club" is Walmart's segment, which a segment comp reads.
+
+Built otherwise than designed: a name that opens one entity's key, and
+EDGAR's full list of filer names, are candidates for the model, not
+matches. Alone they would have made "Tencent" Tencent Music, the only
+Tencent that files, and "Discover" a Sears card trust. The three rules
+resolve 15 more names (35 mention-years) on rag_db and unresolve none.
+
+### Candidates
+
+For each name still unmatched, at its latest mention, `candidates` in
+[link.py](../filings/graph/link.py) gathers, in order:
+
+1. the entities of the company's resolver index, and the filers of
+   EDGAR's full list of names (`cik-lookup-data.txt`, every name each
+   CIK filed under, [sec_names.py](../filings/entities/sec_names.py),
+   kept a week in the document store), whose legal key, key or key
+   without spaces is the name's, and beside them those whose legal key is
+   the name's with one word moved to the front, as EDGAR files a company
+   named after a person ("SCHWAB CHARLES CORP", "PRICE T ROWE GROUP
+   INC"). In the run below these were read only where nothing else
+   matched, and the funds filed under the printed words kept Schwab and
+   T. Rowe Price out of their own candidates;
+2. where the index holds none of the name's own keys, its entities
+   whose key ends in the name, two words at most before it ("Disney" is
+   Walt Disney Co);
+3. where nothing matched exactly, the filers whose key the name opens,
+   up to 30 looked up ("Capital One" opens CAPITAL ONE FINANCIAL CORP),
+   and the name without a possessive ("Tiffany's");
+4. the onboarded companies' lines of the name (`graph_names`);
+5. GLEIF's search: always for a competitor, whose private rivals share
+   names with filers (Uber's "Bolt" is no BOLT INC), else only where
+   nothing matched exactly. Funds are left out, and records that share
+   no word with the name but a legal form (a search for "Qorvo, Inc."
+   also returns "TAXHAWK, INC"), and those whose legal key is an SEC
+   candidate's. A record whose legal name is a filer's is that filer,
+   so its LEI never makes a second node of a company the SEC numbers
+   (GLEIF's "WARNER BROS. DISCOVERY, INC." for Apple's "Bros.
+   Discovery").
+
+A filer is a candidate where its submissions file gives a SIC code, or
+none and the entity type `operating` (Altaba, Yahoo! renamed); blank
+checks (6770) and asset-backed trusts (6189) never are. Each shows its
+number, SIC code, state and former names with their years. A filer found
+by a name its submissions date to other years than the mention's, a year
+either side allowed, is marked so: Fidelity Southern filed as Fidelity
+National Corp. until 2003, and Visa's 2009 "Fidelity National" is FIS.
+At most 8 filers and 6 GLEIF records are shown. The mentioning company's
+own entities are never its counterparty. A name whose lookups failed is
+not asked about, so no proposal rests on part of its candidates.
+
+### Proposals and decisions
+
+The model is shown the mention's sentence, the mentioning company, the
+fiscal year and the numbered candidates, and answers a number, or 0
+where none is the company meant (a namesake, another company of its
+group, a fund named after it; a parent is not its subsidiary), and
+whether the printed name is a company at all (a heading or a part of
+another name is not: Apple's peer table breaks "Warner" and "Bros.
+Discovery" over two lines). It never names an entity the candidates do
+not hold. Each answer is a proposal in `raw.entity_link_proposals`,
+append-only, keyed by the company, the name, the entity and the line,
+with the sentence, the candidates as shown and the method
+(`llm:<model>:<prompt version>`).
+
+`review.entity_link_decisions` holds each proposal's accept or reject.
+The rule `rule:one-candidate` accepts where there was one candidate, the
+model chose it, it is a filer or an entity the index holds, and it held
+the name that year; a choice among several, a line, a GLEIF record and a
+none wait for a reader. `GET /admin/graph-review/links?ticker=` lists
+them, and `POST /admin/graph-review/links/decide` records a reader's
+accept or reject with a reason (`another entity`, `not a company`,
+`other`); a rule never overrides a reader. Where the model chose wrongly
+and the right entity is known, `POST /admin/graph-review/links/choose`
+records the reader's own choice: a candidate the model passed over, a
+line, a `cik:` or `lei:` entity outside the candidates (with the name it
+goes by), or `none`. It writes a proposal of method `reader`, the
+candidates shown plus the reader's, accepts it, rejects the model's
+("another entity", or "not a company" for none) and every other accepted
+link of the name in that company, so a name has one link.
+
+`make graph-links-export` writes each accepted link as a row: an alias
+in `entity-aliases.csv`, every company's where the name had one
+candidate and names a company, the mentioning company's where it had
+several, is a line or is no company (so Apple's "Warner" stops being
+listed as unmatched); or an `entities.csv` row with its LEI for an
+entity with no SEC number, beside the alias. Its note names the decision
+and the sentence. A row the files already hold is kept as it is. Then
+`make overrides-load` and `make refresh` put the links in the graph. A
+load of some companies checks their aliases' entities against the global
+`entities.csv`, read as lookup data as the KPI catalog is for their
+mappings, since that file holds global rows alone.
+
+```bash
+make graph-link COMPANY_IDS=1,2 DRY_RUN=1   # the names, their candidates and the prompt's size; no request
+make graph-link COMPANY_IDS=1,2             # ask, store the proposals, the rule decides what it may
+make graph-eval LINKS=1                     # the golden links: accuracy and the rule's accepts
+make graph-links-export COMPANY_IDS=1,2     # accepted links into the CSVs
+```
+
+`REPLACE=1` deletes the company's undecided proposals first; a name
+already asked is not asked again. `NO_GLEIF=1` leaves GLEIF out.
+
+### Golden set and measured candidates
+
+`golden/links.csv` labels every one of the 298 names unmatched on
+2027-01-01 from filed data: the entity each is (`cik:`, `lei:`, an
+`entities.csv` key for an entity no candidate source holds, or `none`),
+split by company, 174 names of 10 companies in dev and 124 of 9 in
+test. Where two entities are right, both are listed (OpenAI Group PBC
+and OpenAI Global; a company's number and its LEI).
+
+Before any model run, the right entity is among the candidates for 253
+of the 287 names that are an entity. Of the 34 others: 13 are private
+companies no filer and no GLEIF record carries under the printed name
+(Uber's Bolt, Ola, Glovo, Rappi, Gopuff, Coyote, Total Quality
+Logistics, NEXT Trucking and Deliveroo; JCB, UnionPay, Huawei,
+Amlogic), 7 are misprinted (Booking, Procter & Gamble, Walgreens,
+NASDAQ "QMX", "El DuPont", Cognizant "Tech"), 3 need a number the
+candidates miss (FIS for "Fidelity National", H.J. Heinz, whose EDGAR
+name joins no initials, Samsung Electronics), and the rest are
+fragments or brands whose company the candidates lack (Kleenex, MTV
+Networks, "Morgan Chase"). A reader gives those an `entities.csv` row or
+an alias. The questions hold about 73,000 tokens of prompt for 283
+names.
+
+Measured on rag_db on 2027-01-01, DeepSeek V4.1 Flash without
+reasoning: `make graph-link` for all 21 companies asked about 280 names
+(78,000 prompt tokens, 5,000 written, $0.01), stored 280 proposals, and
+the rule accepted 132 of them; 148 waited for a reader. `make graph-eval
+LINKS=1` read the same answers from the cache, and read them again after
+the surname-first candidates were read beside the others (eight new
+requests). The eval looks names up in filed data alone (`name_index(...,
+curated=False)`), as when the golden set was labelled, so the links the
+review exported do not answer its questions:
+
+| Split | Right | Accuracy | No right candidate | Right where one was shown | Rule accepts, right / wrong |
+| --- | --- | --- | --- | --- | --- |
+| dev (10 companies) | 154 of 174 | 88.5% | 14 | 154 of 160 | 84 / 0 |
+| test (9 companies) | 104 of 124 | 83.9% | 19 | 104 of 105 | 56 / 0 |
+
+The first reading was 154 and 83 / 0 on dev, 103 of 124 (20 with no
+right candidate) and 49 / 0 on test.
+
+Where the right entity was shown, the model chose wrongly seven times,
+all waiting for a reader: three fragments of Microsoft's peer table
+given a company ("Foods", "JP", "United"), Apple's "DIRECTV" given the
+DIRECTV Group of before 2009 and Mastercard's "Marshall & Ilsley" the
+M&I of before the 2007 Metavante split, and EMC (Apple's 2017 peer) and
+"X (fka Twitter)" (SoFi's) left with none. Where none was shown it
+mostly chose none, but gave Uber's Bolt, Glovo and Deliveroo a GLEIF
+namesake or subsidiary (Bolt Studios OÜ, TCA Glovo SL, Deliveroo
+Limited), which a reader rejects. No GLEIF choice is the rule's.
+
+The review of the 148, on 2027-01-01: 114 accepted as the model chose,
+27 given the right entity (`links/choose`): the fragments "Foods", "JP"
+and "United" none; Apple's "DIRECTV" the DIRECTV of after 2009 and
+Mastercard's "Marshall & Ilsley" the M&I of after the Metavante split;
+Visa's "Fidelity National" FIS; Schwab and T. Rowe Price, in eight
+names at four companies, their own filers; names the model left with
+none though their filer was shown (EMC, BMC, EDS, Samsung Electronics,
+H.J. Heinz, Nasdaq, Versa Networks, X); and DHL, Glovo, Ola and Huawei
+their LEIs from a GLEIF search. 7 were rejected with no right entity to
+give: JCB (Visa's and Mastercard's), UnionPay and China UnionPay, Bolt,
+Coyote Logistics (no GLEIF record under those names), and Broadcom's
+Sumitomo Corporation, whose only SEC number is its ADR program's
+(SUMITOMO CORP/ADR) and whose own LEI the search did not return.
+`make graph-links-export` wrote the 273
+accepted links as 103 global aliases, 112 of 15 companies, and 24
+`entities.csv` rows (OpenAI, Databricks, Huawei, Tencent, Deliveroo,
+Glovo, Ola, DHL, Wesfarmers, Renesas and others); 34 names the files
+already held. Loaded and refreshed, the graph gained 200 nodes and 208
+edges (2,778 to 2,978 and 3,063 to 3,271), the same under two shuffled
+refreshes, and the accepted mentions whose name is no entity fell from
+298 names to 25: the 7 rejected, and 18 no candidate held (misprints
+such as "Bookings Holdings", "The Proctor & Gamble Company" and
+"Walgreen Boots Alliance", Uber's private rivals Gopuff, Rappi, Total
+Quality Logistics and NEXT Trucking, brands such as Kleenex and MTV
+Networks, and fragments such as "SAP and S&P Global"), each for a hand
+row in `entity-aliases.csv` or `entities.csv`. Walmart and Costco are
+now each other's proxy peer, Costco's U.S. business names Walmart and
+Walmart's Sam's Club segment, and Walmart's Sam's Club names Costco.
+Exxon Mobil, in Apple's and Walmart's peer tables, resolves to
+ExxonMobil Holdings Corp, the holding company the SEC's list of listed
+issuers now names, not the Exxon Mobil Corp that filed in those years; a
+dated alias would settle it.
+
+## 11. Phases
 
 Each phase is one PR from a worktree branch, and ends with its docs, its
 tests and its diagnostic clean or explained for all 21 companies. Every
@@ -780,13 +996,13 @@ other pipeline's snapshot stays equal.
    (phase 8 backfills the rest); the review page waits for phase 7's UI;
    the SIC codes of counterparties wait for phase 3, where the comp score
    reads them.
-3. **Comp sets (the first slice).** First the entity linker (section
-   11, Entity linking): deterministic matches on filed data, then the
-   model choosing among the index's candidates for the names still
-   unmatched, each link accepted by a rule or a reader and exported to
-   `entity-aliases.csv` or `entities.csv`, measured on a golden set of
-   links before the comp score reads the edges it adds. Then the
-   similarity of business descriptions (section 11, Description
+3. **Comp sets (the first slice).** First the entity linker (built,
+   section 10): deterministic matches on filed data, then the model
+   choosing among the index's, EDGAR's and GLEIF's candidates for the
+   names still unmatched, each link accepted by a rule or a reader and
+   exported to `entity-aliases.csv` or `entities.csv`, measured on a
+   golden set of links before the comp score reads the edges it adds.
+   Then the similarity of business descriptions (section 12, Description
    similarity): each company's words per fiscal year, the score between
    the onboarded companies, and a trial on one fiscal year of every 10-K
    filer's Item 1, reported here before any decision on more years. Then
@@ -827,7 +1043,7 @@ Left out of phase 1 on purpose, and since built in phase 2: counterparty
 entities and their CSVs, and the evidence table. Still left out: the
 amount table (phase 5) and ratios as metric nodes (phase 4).
 
-## 11. Design of the later phases
+## 12. Design of the later phases
 
 What phases 2 to 6 build on, and the shape they fill in. Phase 1 holds
 to it: its nodes, names and edges are the structural part of the same
@@ -895,78 +1111,7 @@ company; aliases resolve them across companies.
 
 ### Entity linking
 
-Phase 3's first step. Detecting a counterparty's name is done: the peer
-group rule reads it from the proxy's list and the model from the
-sentence. What fails is linking it to one entity. Of the 71 competitor
-names accepted and unmatched after the review of 2027-01-01 (section 9),
-by a reading of the list: about half have no SEC number (OpenAI,
-Anthropic, Bolt, JCB, UnionPay, Huawei, Murata); about a fifth filed
-with the SEC and were since bought, delisted or renamed (Splunk, New
-Relic, Microsemi, Discover, II-VI, XPO Logistics); the rest are a short,
-spaced or brand form of a listed issuer ("Costco", "C.H. Robinson",
-"Service Now", "UI Path", OpenText, Instacart for Maplebear), a parent
-with its subsidiary in parentheses ("Alphabet (Waymo)"), another
-onboarded company's segment (Costco's "Sam's Club"), or a name several
-issuers share ("Target", "Hewlett-Packard"). The proxies' peer lists
-leave 198 more names unmatched, of the same kinds.
-
-A general recognizer does not close that: an entity linker links to
-Wikipedia or Wikidata, which the sources rule out (section 2), knows no
-CIK, cannot make an entity for a company with none, and gives no result
-a refresh can reproduce. So the linker proposes, a rule or a reader
-decides, and the resolver reads only what was decided, as the readers
-of section 9 do:
-
-1. **Deterministic, in the resolver** ([resolve.py](../filings/graph/resolve.py)),
-   on filed data alone, after the rules of section 9:
-   - keys compared with their spaces left out ("Service Now" is
-     ServiceNow, "Open Text" OpenText);
-   - a name that opens exactly one entity's key, a word boundary after
-     it, is that entity ("Costco" is COSTCO WHOLESALE CORP); two entities
-     or more, and it is none ("Target");
-   - a name followed by another in parentheses is the outer name
-     ("Alphabet (Waymo)" is Alphabet), and the inner one is kept as the
-     mention's detail;
-   - an onboarded company's line names (`graph_names`) resolve to that
-     company's node, so Costco's "Sam's Club" is Walmart's segment and a
-     segment comp has an edge to read;
-   - EDGAR's full list of filer names by CIK joins the index
-     (`sec_names`, every name each CIK filed under), so a filer since
-     bought or delisted is matched; a candidate's dated names come from
-     its submissions file, read for the candidates the list matches
-     alone, so a former name still holds only in its own years.
-2. **The model, for the names still unmatched.** For each, the index
-   gives its candidates (the entities whose keys share the name's first
-   word, with each one's name, SIC code, state and years), GLEIF's search
-   adds its own for a name no SEC number may carry, and the model is
-   shown the mention's sentence, the mentioning company and the
-   candidates, and answers one of them or none. It never names an
-   entity the candidates do not hold. Each answer is a link proposal
-   (`raw.entity_link_proposals`, append-only, keyed by the name, the
-   mentioning company and the candidate), with the sentence it was read
-   from.
-3. **The decision.** `review.entity_link_decisions` holds each
-   proposal's accept or reject, by a rule or a reader, through the
-   review API. A rule accepts only where the index's single candidate
-   and the model agree; an ambiguous name waits for a reader. An
-   accepted link is exported by `make graph-links-export` as a row of
-   `entity-aliases.csv`, scoped to the mentioning company where the
-   name is ambiguous across the index and global where it is not, or as
-   an `entities.csv` row with its LEI for an entity with no SEC number,
-   its `note` naming the sentence and the decision. The CSVs stay the
-   record the resolver reads, reviewed in git, so a refresh never reads
-   the model.
-
-`make graph-link COMPANY_IDS=<ids>` runs steps 1 and 2 with
-`DRY_RUN=1` first for its estimate (about one request a name: a few
-cents for the 269 names unmatched today). A golden set of links
-(`golden/links.csv`: the name, the mentioning company and the entity it
-is, or `none`) measures both steps, `make graph-eval LINKS=1`, before
-the comp score reads the edges they add. `23` lists each unmatched name
-with its proposal, if any, and a proposal awaiting review. The sources
-whose names are filers' numbers (13F, Forms 3/4/5, 13D/G) need no
-linking; the names read from prose (competitors here, customers and
-suppliers in phase 5) do.
+Built: section 10.
 
 ### Edges
 
@@ -1222,7 +1367,7 @@ company.
   API on port 8011, for three tickers, each edge's `source_link` opening
   on its quote.
 
-## 12. Assumptions to confirm
+## 13. Assumptions to confirm
 
 - A private company's own announcement (OpenAI's or Anthropic's
   newsroom) counts as a company document. Funding rounds then come from
@@ -1235,7 +1380,7 @@ company.
 - The CUSIPs of the 21 issuers come from the SEC's official list of 13F
   securities, matched by issuer name and checked by hand once.
 
-## 13. Tests and verification
+## 14. Tests and verification
 
 - [tests/filings/graph/](../tests/filings/graph/): the naming rules (a
   total names the line it totals), the nodes (Costco's two-year line,

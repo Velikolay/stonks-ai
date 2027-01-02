@@ -205,3 +205,100 @@ def compared(base: Mapping[str, list], now: Mapping[str, list]) -> dict[str, lis
         "wrong_new": sorted(keys(now, "wrong") - keys(base, "wrong")),
         "wrong_gone": sorted(keys(base, "wrong") - keys(now, "wrong")),
     }
+
+
+# --- Entity links ---------------------------------------------------------
+
+#: The entity linker's errors, and the layer each says to fix.
+#: ``no candidate``: the entity meant is not among the candidates (the
+#: candidate rules, the name list, GLEIF's search); ``another entity``: the
+#: model chose another candidate; ``missed``: it chose none where one is
+#: meant; ``not golden``: it chose one where the name is no entity.
+NO_CANDIDATE = "no candidate"
+ANOTHER_ENTITY = "another entity"
+INVENTED = "not golden"
+
+
+@dataclass(frozen=True)
+class GoldenLink:
+    """A name as one company prints it, and the entity it is: ``cik:<n>``,
+    ``lei:<LEI>``, an ``entities.csv`` key, or ``none`` for no entity; with
+    the line of an onboarded company it is, if one. ``entity`` may list
+    several, separated by ";", where each is right: two LEIs of one
+    company (OpenAI Group PBC and OpenAI Global, LLC), or its number and
+    its LEI."""
+
+    split: str
+    company_id: int
+    name: str
+    entity: str
+    member: str = ""
+    note: str = ""
+
+    @property
+    def idents(self) -> tuple[tuple[str, str], ...]:
+        return tuple(
+            (e.strip(), self.member) for e in self.entity.split(";") if e.strip()
+        )
+
+
+def load_links(path: Path = GOLDEN / "links.csv") -> list[GoldenLink]:
+    with path.open(newline="") as f:
+        return [
+            GoldenLink(
+                split=r["split"],
+                company_id=int(r["company_id"]),
+                name=r["name"],
+                entity=r["entity"],
+                member=r.get("member") or "",
+                note=r.get("note") or "",
+            )
+            for r in csv.DictReader(f)
+        ]
+
+
+@dataclass
+class LinkScore:
+    """Each golden name's outcome: right, or the error that names the layer
+    to fix; and the rule's accepts, right or not."""
+
+    right: list[GoldenLink] = field(default_factory=list)
+    errors: list[tuple[GoldenLink, str, str]] = field(default_factory=list)
+    rule_right: int = 0
+    rule_wrong: list[GoldenLink] = field(default_factory=list)
+
+    def add(
+        self,
+        golden: GoldenLink,
+        chosen: tuple[str, str],
+        shown: Sequence[tuple[str, str]],
+        by_rule: bool,
+    ) -> None:
+        """Score one name: the candidate chosen (``none`` for none), the
+        candidates shown, and whether the rule accepts the choice."""
+        none = ("none", "")
+        right = chosen in golden.idents
+        is_none = golden.idents == (none,)
+        if right:
+            self.right.append(golden)
+        elif not is_none and not any(i in shown for i in golden.idents):
+            self.errors.append((golden, NO_CANDIDATE, chosen[0]))
+        elif chosen == none:
+            self.errors.append((golden, MISSED, chosen[0]))
+        elif is_none:
+            self.errors.append((golden, INVENTED, chosen[0]))
+        else:
+            self.errors.append((golden, ANOTHER_ENTITY, chosen[0]))
+        if by_rule:
+            if right:
+                self.rule_right += 1
+            else:
+                self.rule_wrong.append(golden)
+
+    @property
+    def accuracy(self) -> Optional[float]:
+        n = len(self.right) + len(self.errors)
+        return len(self.right) / n if n else None
+
+    def counts(self) -> Counter:
+        return Counter(reason for _, reason, _ in self.errors)

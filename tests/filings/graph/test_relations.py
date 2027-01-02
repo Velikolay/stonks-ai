@@ -629,3 +629,72 @@ def test_each_resolved_mention_is_an_edge_with_its_evidence():
     ]
     # Start-ups and the segment no node names have no evidence row.
     assert evidence.height == 5
+
+
+def test_a_spaced_name_a_parent_with_its_unit_and_a_prefix():
+    from filings.graph.resolve import outer_name, prefixed
+
+    idx = index(
+        _identifiers(
+            ("cik:1373715", "name", "ServiceNow, Inc.", None),
+            ("cik:1652044", "name", "Alphabet Inc.", None),
+            ("cik:909832", "name", "COSTCO WHOLESALE CORP /NEW", None),
+            ("cik:1744676", "name", "Tencent Music Entertainment Group", None),
+        ),
+        table("entities"),
+        table("entity_aliases"),
+    )
+    assert resolve(idx, COMPANY, "Service Now") == ("cik:1373715", "name")
+    assert resolve(idx, COMPANY, "Alphabet (Waymo)") == ("cik:1652044", "name")
+    assert outer_name("Alphabet (Waymo)") == ("Alphabet", "Waymo")
+    assert outer_name("Alphabet") == ("Alphabet", "")
+    # A name that opens another's is no match: the linker asks about it.
+    assert resolve(idx, COMPANY, "Costco") == ("", "")
+    assert resolve(idx, COMPANY, "Tencent") == ("", "")
+    assert prefixed(idx, "Costco") == {"cik:909832"}
+    assert prefixed(idx, "Cost") == set()
+
+
+def test_an_alias_to_a_line_makes_an_edge_to_that_company_s_segment():
+    from filings.graph.edges import relations
+    from filings.graph.nodes import member_node_id
+    from filings.graph.resolve import line_of
+
+    walmart = "cik:104169"
+    aliases = table(
+        "entity_aliases",
+        [
+            dict(
+                company_id=COMPANY,
+                name="Sam's Club",
+                entity=walmart,
+                member="Sam's Club",
+                from_year=0,
+                to_year=None,
+            )
+        ],
+    )
+    idx = index(
+        _identifiers((walmart, "name", "Walmart Inc.", 15)), table("entities"), aliases
+    )
+    assert resolve(idx, COMPANY, "Sam's Club") == (walmart, "alias")
+    assert line_of(idx, COMPANY, "Sam's Club") == "Sam's Club"
+    assert line_of(idx, COMPANY, "Walmart") == ""
+    resolved = graph_mentions(
+        COMPANY,
+        table("relationship_mentions", [_mention(COMPETES_WITH, "Sam's Club")]),
+        _identifiers((walmart, "name", "Walmart Inc.", 15)),
+        table("entities"),
+        aliases,
+        table("activities"),
+    )
+    [row] = resolved.iter_rows(named=True)
+    assert (row["entity"], row["entity_company_id"], row["entity_member"]) == (
+        walmart,
+        15,
+        "Sam's Club",
+    )
+    assert row["entity_name"] == "Sam's Club (Walmart Inc.)"
+    _, n, nm, _ = _graph([])
+    [edge], _ = relations(COMPANY, resolved, n, nm)
+    assert edge["object_id"] == member_node_id(15, "Sam's Club")

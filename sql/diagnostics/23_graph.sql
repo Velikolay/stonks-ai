@@ -180,19 +180,54 @@ ORDER BY m.company_id, m.metric, m.axis, m.member;
 -- the name is no one entity ("regional banks"). A name two entities share
 -- ("Meta" beside another issuer keyed "meta") lands here too. An engaged_in
 -- mention here names a key activities.csv no longer holds.
-SELECT company_id,
-       predicate,
-       object,
-       ticker,
-       count(*) AS mentions,
-       min(fiscal_year) AS first_year,
-       max(fiscal_year) AS last_year,
-       (array_agg(source_url ORDER BY published_date DESC, mention_key))[1] AS source_url,
-       (array_agg(quote ORDER BY published_date DESC, mention_key))[1] AS quote
-FROM derived.graph_mentions
-WHERE entity = ''
-GROUP BY company_id, predicate, object, ticker
-ORDER BY company_id, predicate, object, ticker;
+--
+-- make graph-link COMPANY_IDS=<id> asks the entity linker about each such
+-- name (raw.entity_link_proposals): link_entity is the candidate it chose
+-- (none for none) and link_status its decision. A name with no link was
+-- not asked, or had no candidate. An accepted link is no edge until make
+-- graph-links-export writes it to the CSVs and they are loaded and
+-- refreshed (make overrides-load, make refresh STAGES=graph).
+SELECT g.company_id,
+       g.predicate,
+       g.object,
+       g.ticker,
+       g.mentions,
+       g.first_year,
+       g.last_year,
+       l.entity AS link_entity,
+       l.entity_name AS link_name,
+       l.status AS link_status,
+       g.source_url,
+       g.quote
+FROM (
+    SELECT company_id,
+           predicate,
+           object,
+           ticker,
+           count(*) AS mentions,
+           min(fiscal_year) AS first_year,
+           max(fiscal_year) AS last_year,
+           (array_agg(source_url ORDER BY published_date DESC, mention_key))[1] AS source_url,
+           (array_agg(quote ORDER BY published_date DESC, mention_key))[1] AS quote
+    FROM derived.graph_mentions
+    WHERE entity = ''
+    GROUP BY company_id, predicate, object, ticker
+) g
+LEFT JOIN LATERAL (
+    -- The name's latest proposal: an accepted one first, then one awaiting
+    -- review, then a rejected one.
+    SELECT p.entity, p.entity_name, COALESCE(d.status, 'proposed') AS status
+    FROM raw.entity_link_proposals p
+    LEFT JOIN review.entity_link_decisions d ON d.proposal_key = p.proposal_key
+    WHERE p.company_id = g.company_id
+      AND lower(regexp_replace(btrim(p.name), '\s+', ' ', 'g'))
+        = lower(regexp_replace(btrim(g.object), '\s+', ' ', 'g'))
+    ORDER BY CASE COALESCE(d.status, 'proposed')
+                 WHEN 'accepted' THEN 0 WHEN 'proposed' THEN 1 ELSE 2 END,
+             p.id DESC
+    LIMIT 1
+) l ON TRUE
+ORDER BY g.company_id, g.predicate, g.object, g.ticker;
 
 \echo '--- Accepted mentions that state no edge ---'
 -- An accepted mention whose object resolves, to another entity than the
@@ -233,3 +268,44 @@ LEFT JOIN review.relationship_decisions d ON d.mention_key = m.mention_key
 WHERE d.mention_key IS NULL
 GROUP BY m.company_id, m.predicate, m.document_type
 ORDER BY m.company_id, m.predicate, m.document_type;
+
+\echo '--- Entity links awaiting review ---'
+-- Links make graph-link proposed that no decision accepts or rejects yet
+-- (review.entity_link_decisions): decide them through
+-- /admin/graph-review/links, then make graph-links-export. The rule
+-- (rule:one-candidate) accepts a link of one candidate the model chose;
+-- these had several, a line, a GLEIF record, or none chosen.
+SELECT p.company_id,
+       count(*) AS links,
+       count(*) FILTER (WHERE p.entity = 'none') AS none_chosen,
+       count(*) FILTER (WHERE p.entity LIKE 'lei:%') AS gleif,
+       count(*) FILTER (WHERE p.member <> '') AS lines,
+       min(p.created_at)::date AS first_proposed
+FROM raw.entity_link_proposals p
+LEFT JOIN review.entity_link_decisions d ON d.proposal_key = p.proposal_key
+WHERE d.proposal_key IS NULL
+GROUP BY p.company_id
+ORDER BY p.company_id;
+
+\echo '--- Names linked to a line that is no node ---'
+-- An alias that says a name is a line of an onboarded company
+-- (entity-aliases.csv's member: Costco's "Sam's Club", Walmart's segment)
+-- whose line no node of that company's graph is, so its edge points at no
+-- node: the line was renamed since, or the company's graph is not built.
+-- Write the member as the line's node names it.
+SELECT m.company_id,
+       m.predicate,
+       m.object,
+       m.entity,
+       m.entity_company_id,
+       m.entity_member,
+       m.fiscal_year,
+       m.source_url
+FROM derived.graph_mentions m
+WHERE m.entity_member <> ''
+  AND NOT EXISTS (
+      SELECT 1 FROM derived.graph_nodes n
+      WHERE n.company_id = m.entity_company_id
+        AND lower(n.member) = lower(m.entity_member)
+  )
+ORDER BY m.company_id, m.object, m.fiscal_year;

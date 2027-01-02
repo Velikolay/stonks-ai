@@ -132,3 +132,106 @@ def test_23_lists_unresolved_and_uncited_accepted_mentions_and_the_review_queue(
     assert _section(
         test_engine, "Mentions awaiting review", "company_id, predicate, mentions"
     ) == [(8, "competes_with", 2)]
+
+
+def test_23_shows_each_unresolved_name_s_link_the_links_awaiting_review_and_lines_with_no_node(
+    test_engine,
+):
+    import json
+
+    def proposal(key, name, entity, member=""):
+        return {
+            "proposal_key": key,
+            "company_id": 8,
+            "name": name,
+            "predicate": "competes_with",
+            "fiscal_year": 2026,
+            "source_url": "https://www.sec.gov/10k.htm#business",
+            "quote": f"We compete with {name}.",
+            "entity": entity,
+            "entity_name": "",
+            "member": member,
+            "is_company": True,
+            "candidates": json.dumps([]),
+            "method": "llm:m:1",
+        }
+
+    with test_engine.begin() as conn:
+        _insert(
+            conn,
+            "derived.graph_mentions",
+            [
+                # The insert takes its columns from the first row.
+                {
+                    **_mention("s", "Sam's Club", "cik:104169", company=15),
+                    "entity_member": "Sams Club",
+                },
+                {**_mention("b", "Huawei", ""), "entity_member": ""},
+                {**_mention("c", "Targt", ""), "entity_member": ""},
+            ],
+        )
+        _insert(
+            conn,
+            "derived.graph_nodes",
+            [
+                {
+                    "id": 1,
+                    "company_id": 15,
+                    "kind": "segment",
+                    "name": "Sam's Club",
+                    "axis": "Business Segment",
+                    "member": "Sam's Club",
+                    "is_reporting_segment": True,
+                    "source": "statements",
+                    "ref": "",
+                }
+            ],
+        )
+        _insert(
+            conn,
+            "raw.entity_link_proposals",
+            [
+                proposal("p1", "huawei", "none"),
+                proposal("p2", "Huawei", "lei:TESTLEI0000000000042"),
+                proposal("p3", "Targt", "cik:27419"),
+            ],
+        )
+        _insert(
+            conn,
+            "review.entity_link_decisions",
+            [
+                {
+                    "proposal_key": "p1",
+                    "company_id": 8,
+                    "name": "huawei",
+                    "entity": "none",
+                    "status": "rejected",
+                    "decided_by": "reader",
+                },
+                {
+                    "proposal_key": "p2",
+                    "company_id": 8,
+                    "name": "Huawei",
+                    "entity": "lei:TESTLEI0000000000042",
+                    "status": "accepted",
+                    "decided_by": "reader",
+                },
+            ],
+        )
+
+    assert _section(
+        test_engine,
+        "Accepted mentions whose name is no entity",
+        "company_id, object, link_entity, link_status",
+    ) == [
+        (8, "Huawei", "lei:TESTLEI0000000000042", "accepted"),
+        (8, "Targt", "cik:27419", "proposed"),
+    ]
+    assert _section(
+        test_engine, "Entity links awaiting review", "company_id, links"
+    ) == [(8, 1)]
+    assert _section(
+        test_engine,
+        "Names linked to a line that is no node",
+        "company_id, object, entity_member",
+    ) == [(8, "Sam's Club", "Sams Club")]

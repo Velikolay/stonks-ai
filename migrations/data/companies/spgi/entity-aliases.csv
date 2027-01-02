@@ -1,0 +1,5 @@
+company_id,name,entity,member,from_year,to_year,note
+13,T. Rowe Price Group,cik:1113169,,,,"linker: PRICE T ROWE GROUP INC (T. Rowe Price Group, Inc.); as printed in company 13's 2025 document, reader"
+13,"T. Rowe Price Group, Inc.",cik:1113169,,,,"linker: PRICE T ROWE GROUP INC (T. Rowe Price Group, Inc.); as printed in company 13's 2014 document, reader"
+13,The Charles Schwab Corporation,cik:316709,,,,"linker: SCHWAB CHARLES CORP (The Charles Schwab Corporation); as printed in company 13's 2025 document, reader"
+13,"The NASDAQ QMX Group, Inc.",cik:1120193,,,,"linker: NASDAQ, INC.; as printed in company 13's 2013 document, reader"

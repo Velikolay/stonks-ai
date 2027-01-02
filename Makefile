@@ -4,7 +4,8 @@
 	prices-ingest prices-schedule estimates-ingest estimates-schedule estimates-backup estimates-restore \
 	estimates-due estimates-pages estimates-reread estimates-import entities-ingest graph-propose graph-eval \
 	estimates-universe estimates-universe-update estimates-capture estimates-capture-verify \
-	estimates-capture-sync estimates-capture-pull estimates-capture-backup estimates-capture-schedule
+	estimates-capture-sync estimates-capture-pull estimates-capture-backup estimates-capture-schedule \
+	graph-link graph-links-export
 
 # Connection string used by the psql-based targets below. Override per-invocation
 # with `make psql DATABASE_URL=...`.
@@ -56,7 +57,9 @@ help:
 	@echo "KPI commands (see docs/kpi-pipeline.md):"
 	@echo "  entities-ingest   - Store each company's registrants' profiles (SIC code, every name filed under) from EDGAR, then refresh their graph (COMPANY_IDS=, NO_REFRESH=1)"
 	@echo "  graph-propose     - Read the peer groups of the stored proxies, then ask the model for the competitors and activities of the latest business sections (COMPANY_IDS=, RULES_ONLY=1, YEARS=3, DRY_RUN=1, REPLACE=1)"
-	@echo "  graph-eval        - Score the graph's readers against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, RULES_ONLY=1, OUT=run.json, BASE=earlier.json, V=1)"
+	@echo "  graph-eval        - Score the graph's readers against the hand-checked golden documents (SPLIT=dev|test, ONLY=set, RULES_ONLY=1, LINKS=1, OUT=run.json, BASE=earlier.json, V=1)"
+	@echo "  graph-link        - Ask the model which entity each name no rule resolves means, among its candidates (COMPANY_IDS=, DRY_RUN=1, REPLACE=1, NO_GLEIF=1)"
+	@echo "  graph-links-export - Write the accepted links to entity-aliases.csv and entities.csv (COMPANY_IDS=); then overrides-load and refresh STAGES=graph"
 	@echo "  documents-ingest  - Store earnings exhibits, MD&A, business and headcount sections, tagged facts, IR documents and proxies' compensation discussions (COMPANY_IDS=, SOURCES=edgar,mdna,xbrl,ir,proxy)"
 	@echo "  documents-extract - Parse stored documents' tables into document_cells (COMPANY_IDS=, FORCE=1)"
 	@echo "  documents-backup  - Copy the document blob store to DEST= (rsync)"
@@ -378,7 +381,16 @@ graph-propose:
 
 graph-eval:
 	python -m filings.scripts.graph_eval $(if $(SPLIT),--split $(SPLIT)) $(if $(ONLY),--only $(ONLY)) \
-		$(if $(RULES_ONLY),--rules-only) $(if $(OUT),--out $(OUT)) $(if $(BASE),--base $(BASE)) $(if $(V),-v)
+		$(if $(RULES_ONLY),--rules-only) $(if $(LINKS),--links) \
+		$(if $(OUT),--out $(OUT)) $(if $(BASE),--base $(BASE)) $(if $(V),-v)
+
+graph-link:
+	@test -n "$(COMPANY_IDS)" || (echo "Set COMPANY_IDS=1,2" && exit 2)
+	python -m filings.scripts.graph_link --companies $(COMPANY_IDS) \
+		$(if $(DRY_RUN),--dry-run) $(if $(REPLACE),--replace) $(if $(NO_GLEIF),--no-gleif)
+
+graph-links-export:
+	python -m filings.scripts.graph_link --export $(if $(COMPANY_IDS),--companies $(COMPANY_IDS))
 
 documents-ingest:
 	python -m filings.scripts.documents ingest \

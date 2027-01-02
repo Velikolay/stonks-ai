@@ -19,6 +19,7 @@ from .dimension_normalization_overrides import (
     DimensionNormalizationOverridesOperationsAsync,
 )
 from .entities import EntityOperationsAsync
+from .entity_links import EntityLinkReviewOperationsAsync
 from .estimates import EstimateOperationsAsync
 from .exchange_rates import ExchangeRateOperationsAsync
 from .filings import FilingOperationsAsync
@@ -99,6 +100,7 @@ class AsyncFilingsDatabase:
         self.entities = EntityOperationsAsync(self._engine)
         self.graph = GraphOperationsAsync(self._engine)
         self.relationship_review = RelationshipReviewOperationsAsync(self._engine)
+        self.entity_link_review = EntityLinkReviewOperationsAsync(self._engine)
         self.estimates = EstimateOperationsAsync(self._engine)
         self.issues = IssueOperationsAsync(self._engine)
 
@@ -163,5 +165,6 @@ __all__ = [
     "PriceOperationsAsync",
     "QuarterlyFinancialsOperationsAsync",
     "RelationshipReviewOperationsAsync",
+    "EntityLinkReviewOperationsAsync",
     "YearlyFinancialsOperationsAsync",
 ]

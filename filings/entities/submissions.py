@@ -125,6 +125,45 @@ def registrant(cik: int, data: Any) -> Registrant:
     )
 
 
+def as_json(r: Registrant) -> dict[str, Any]:
+    """A profile as JSON, for a cache on disk (:func:`of_json`)."""
+    return dict(
+        registry=r.registry,
+        number=r.number,
+        name=r.name,
+        entity_type=r.entity_type,
+        sic=r.sic,
+        sic_description=r.sic_description,
+        state_of_incorporation=r.state_of_incorporation,
+        fiscal_year_end=r.fiscal_year_end,
+        category=r.category,
+        names=[
+            [
+                n.name,
+                n.is_current,
+                n.from_date.isoformat() if n.from_date else None,
+                n.to_date.isoformat() if n.to_date else None,
+            ]
+            for n in r.names
+        ],
+        ein=r.ein,
+        tickers=list(r.tickers),
+    )
+
+
+def of_json(data: dict[str, Any]) -> Registrant:
+    return Registrant(
+        **{
+            **{k: v for k, v in data.items() if k not in ("names", "tickers")},
+            "names": tuple(
+                RegistrantName(name, bool(current), _day(start), _day(end))
+                for name, current, start, end in data.get("names") or ()
+            ),
+            "tickers": tuple(data.get("tickers") or ()),
+        }
+    )
+
+
 def fetch(cik: int) -> Registrant:
     """``cik``'s profile from EDGAR (blocking: run it in a thread).
 
