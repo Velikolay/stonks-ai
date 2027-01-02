@@ -6,9 +6,12 @@ them through the ingest."""
 from __future__ import annotations
 
 import gzip
+import json
 from datetime import date
 from decimal import Decimal
 from typing import Dict, List
+
+import pytest
 
 from filings.market.estimates.ingest import (
     Backfill,
@@ -23,9 +26,11 @@ from filings.market.estimates.site_archive import (
     SiteArchive,
     captures_of,
     dollars,
+    load_listings,
     months_before,
     own_page,
     read_page,
+    site_archives,
 )
 from filings.models.estimates import (
     ARCHIVE_PAYLOAD,
@@ -384,6 +389,71 @@ async def test_a_sites_own_figures_are_stored_as_another_sites_page():
     assert changes.inserted[0].source_url == (
         "https://web.archive.org/web/20260626071724/" + SA_URL
     )
+
+
+class IndexRefused(FakeClient):
+    """The archive as it answered on 2027-01-01: copies served, the index
+    refused."""
+
+    def get_json(self, urls, params):
+        raise AssertionError("the index is not asked")
+
+
+async def test_a_saved_listing_is_read_instead_of_the_index(tmp_path):
+    path = tmp_path / "listings.json"
+    path.write_text(
+        json.dumps(
+            {
+                STOCKANALYSIS: {
+                    "AAPL": [
+                        ["20260626071724", SA_URL, "200"],
+                        ["20260627071724", SA_URL + "quarterly/"],
+                    ]
+                },
+                MARKETWATCH: {},
+            }
+        )
+    )
+    saved = load_listings(path)
+    assert list(saved[STOCKANALYSIS]) == ["aapl"]
+    client = IndexRefused({"20260626071724": _stockanalysis()}, SA_URL)
+    site = SiteArchive(
+        STOCKANALYSIS, client, saved[STOCKANALYSIS]  # type: ignore[arg-type]
+    )
+    assert [c.timestamp for c in site.captures("AAPL")] == ["20260626071724"]
+    assert site.captures("MSFT") == []
+
+    store, blobs = BackfillStore(), Blobs()
+    outcome = Backfill(AAPL, source=STOCKANALYSIS)
+    live = [_provider_year(date(2027, 9, 30))]
+    await backfill_archive(store, site, AAPL, "AAPL", blobs, outcome, live=live)
+    assert client.fetched == ["20260626071724"] and outcome.snapshots == 2
+
+    by_site = {
+        s.name: s.listed for s in site_archives(client, saved)  # type: ignore[arg-type]
+    }
+    assert by_site == {
+        STOCKANALYSIS: saved[STOCKANALYSIS],
+        MARKETWATCH: {},
+        BARRONS: {},
+    }
+    assert all(
+        s.listed is None for s in site_archives(client)  # type: ignore[arg-type]
+    )
+
+
+def test_a_saved_listing_names_known_sites_and_cdx_rows(tmp_path):
+    path = tmp_path / "listings.json"
+    for data, said in [
+        ({"zacks": {}}, "'zacks' is not one of"),
+        ({STOCKANALYSIS: {"aapl": ["20260626071724"]}}, "list no CDX rows"),
+        ([], "an object of sites"),
+    ]:
+        path.write_text(json.dumps(data))
+        with pytest.raises(ValueError, match=said):
+            load_listings(path)
+    with pytest.raises(ValueError, match="cannot read the listing"):
+        load_listings(tmp_path / "missing.json")
 
 
 def test_other_sites_are_read_only_for_a_listing_the_provider_serves_in_dollars():

@@ -338,6 +338,86 @@ def test_other_sites_are_read_after_the_provider_each_failure_kept_to_its_site()
     )
 
 
+def test_a_saved_listing_is_read_by_a_backfill_alone(monkeypatch, tmp_path):
+    asked = {}
+
+    async def ingest(**kwargs):
+        asked.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(estimates, "ingest", ingest)
+    path = tmp_path / "listings.json"
+    path.write_text(json.dumps({"stockanalysis": {"AAPL": [["20260626071724", "x"]]}}))
+    argv = ["ingest", "--backfill", "--listings", str(path)]
+    assert _main(monkeypatch, argv) == 0
+    assert asked["saved"] == {"stockanalysis": {"aapl": [["20260626071724", "x"]]}}
+    assert _main(monkeypatch, ["ingest", "--listings", str(path)]) == 2
+    path.write_text(json.dumps({"zacks": {}}))
+    assert _main(monkeypatch, argv) == 2
+    assert _main(monkeypatch, ["ingest"]) == 0
+    assert asked["saved"] is None
+
+
+def test_with_a_saved_listing_only_the_other_sites_are_read(monkeypatch):
+    @contextlib.asynccontextmanager
+    async def run_lock(wait=0.0):
+        yield True
+
+    class Database:
+        def __init__(self, url):
+            self.estimates = SimpleNamespace(run_lock=run_lock)
+            self.prices = None
+
+        async def initialize(self):
+            pass
+
+        async def aclose(self):
+            pass
+
+    async def resolve(prices, tickers, companies):
+        return [AAPL], []
+
+    async def update(store, source, listings, blobs, jobs):
+        return [Outcome(AAPL, "ok")]
+
+    async def refreshed(*args, **kwargs):
+        return RefreshReport()
+
+    def refused(*args, **kwargs):
+        raise AssertionError("neither the provider's archive nor its record is read")
+
+    read = []
+
+    async def other_sites(store, source, sites, listing, payloads, weeks=None):
+        read.append((listing.ticker, [s.listed for s in sites]))
+        return []
+
+    monkeypatch.setattr(estimates, "AsyncFilingsDatabase", Database)
+    monkeypatch.setattr(estimates, "resolve_listings", resolve)
+    monkeypatch.setattr(estimates, "update_listings", update)
+    monkeypatch.setattr(estimates, "refresh_changed", refreshed)
+    monkeypatch.setattr(estimates, "refresh_estimates", refreshed)
+    monkeypatch.setattr(estimates, "estimates_archive", refused)
+    monkeypatch.setattr(estimates, "_backfill", refused)
+    monkeypatch.setattr(estimates, "former_symbols", refused)
+    monkeypatch.setattr(estimates, "_other_sites", other_sites)
+    saved = {"stockanalysis": {"aapl": [["20260626071724", "x"]]}}
+    code = asyncio.run(
+        estimates.ingest(
+            database_url="db",
+            tickers=["AAPL"],
+            companies=[],
+            jobs=1,
+            provider_name=None,
+            payloads=object(),
+            backfill=True,
+            saved=saved,
+        )
+    )
+    assert code == 0
+    assert read == [("AAPL", [saved["stockanalysis"], {}, {}])]
+
+
 def test_a_backfill_is_asked_for_by_flag(monkeypatch):
     asked = {}
 

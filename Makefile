@@ -226,7 +226,8 @@ estimates-ingest:
 		$(if $(COMPANY_IDS),--companies $(COMPANY_IDS)) \
 		$(if $(JOBS),--jobs $(JOBS)) \
 		$(if $(BACKFILL),--backfill) \
-		$(if $(WEEKS),--weeks $(WEEKS))
+		$(if $(WEEKS),--weeks $(WEEKS)) \
+		$(if $(LISTINGS),--listings $(LISTINGS))
 
 estimates-import:
 	python -m filings.scripts.estimates import \

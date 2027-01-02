@@ -3803,6 +3803,7 @@ make estimates-ingest                  # every priced listing's consensus today,
 make estimates-ingest TICKERS=AAPL     # some listings (or COMPANY_IDS=1)
 make estimates-ingest TICKERS=AAPL BACKFILL=1   # also Yahoo's quarterly record and every archived week not read before
 make estimates-ingest TICKERS=AAPL BACKFILL=1 WEEKS=10   # only the latest 10 of those weeks
+make estimates-ingest BACKFILL=1 LISTINGS=<file>        # only the other sites' copies a saved listing names: the archive's index is not asked
 make estimates-reread TICKERS=AAPL     # after a parser change: the stored archived copies read again, nothing downloaded
 make refresh COMPANY_IDS=1 STAGES=estimates   # the placed consensus, from what is stored
 make diagnose COMPANY_IDS=1 FILES=22   # listings unasked or failing, dates not placed, periods missing, jumps, coverage
