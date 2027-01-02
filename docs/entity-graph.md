@@ -1680,12 +1680,9 @@ The plan:
 2. **Fiscal 2023 to 2025 first**, the three years whose business
    sections and risk factors the competitor reader read, so each year's
    scores sit beside that year's named competitors, and three years
-   show whether a pair stays close or met in one year only. Large
-   accelerated filers file inline XBRL from fiscal 2019 (the SEC's
-   phase-in, for fiscal periods ending from June 15, 2019; Apple's
-   fiscal 2019 10-K carries its inline instance) and every filer from
-   fiscal 2021, so the trial's way to the primary document serves every
-   year back to 2019. Scaled from the trial by count, not measured:
+   show whether a pair stays close or met in one year only. Every
+   10-K of those years carries an inline instance, the trial's way to
+   its primary document. Scaled from the trial by count, not measured:
    about 15 minutes and 7 GB downloaded, not kept, a year, and about
    40 MB of words.
 3. **Back a year at a time**: fiscal 2019 to 2022 with the same code,
@@ -1693,7 +1690,26 @@ The plan:
    the statements do), whose primary documents each company's EDGAR
    submissions file names (`primaryDocument`), one request per company
    for all its years, not one per filing; `make entities-ingest`
-   already reads that file.
+   already reads that file. Two phase-ins bound what each year holds:
+   - Inline XBRL was required for fiscal periods ending from June 15,
+     2019 for large accelerated filers, 2020 for accelerated filers and
+     2021 for the others, each from the filer's first 10-Q after that
+     day (Apple's fiscal 2019 10-K carries its inline instance). So the
+     trial's rule, which leaves out a 10-K with no inline instance,
+     would drop a large accelerated filer's year to June, July or
+     August 2019 and, for the smaller onboarded and capture filers, any
+     10-K filed before their own first inline 10-Q, as late as fiscal
+     2021: from fiscal 2019 to 2022 such a 10-K takes its primary
+     document from the submissions file too.
+   - The data sets list only the filings with XBRL, which was required
+     from fiscal periods ending after June 15, 2009 for the filers of a
+     public float above $5 billion and from June 15, 2010 for the other
+     large accelerated filers, again from each one's first 10-Q after
+     that day. So fiscal 2009 holds only the largest filers, fiscal 2010
+     not the other large accelerated filers' years to June, July or
+     August 2010, and fiscal 2011 is the first year with every large
+     accelerated filer: 2009 and 2010 are narrower universes, whose
+     common words and TNIC-3 line are not the later years'.
 4. **Forward each quarter**: the quarter's data set adds the 10-Ks filed
    since, and a year's scores are rebuilt until the last 10-K of its
    window is filed.

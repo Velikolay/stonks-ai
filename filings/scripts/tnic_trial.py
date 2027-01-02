@@ -29,7 +29,9 @@ counted and not read.
 **The section** is :func:`filings.documents.business.section_html`'s,
 the rule the ``business`` documents are stored by, and its words
 :func:`filings.graph.similarity.words`. ``fetch`` resumes where it
-stopped: a filer in ``sections.csv`` is not asked again.
+stopped: a filing in ``sections.csv`` is not asked again, unless it
+failed, and a filer that ``list`` finds a later 10-K of the year for is
+read again for it.
 """
 
 from __future__ import annotations
@@ -49,7 +51,9 @@ from collections import Counter, defaultdict
 from concurrent.futures import Future, ProcessPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Iterable, Iterator, Optional, Sequence
+from typing import Any, Iterable, Iterator, Mapping, Optional, Sequence
+
+from dotenv import load_dotenv
 
 logger = logging.getLogger(__name__)
 
@@ -159,17 +163,35 @@ def _download(url: str) -> bytes:
     return edgar.download(url)
 
 
+def _not_found(error: BaseException) -> bool:
+    """Whether a download failed on a 404, which edgartools wraps in its
+    own transport error with the HTTP error as its cause."""
+    seen: Optional[BaseException] = error
+    while seen is not None:
+        response = getattr(seen, "response", None)
+        if getattr(response, "status_code", None) == 404:
+            return True
+        seen = seen.__cause__
+    return False
+
+
 def list_filers(directory: Path, year: int) -> int:
     data_sets = directory.parent / "fsds"
     data_sets.mkdir(parents=True, exist_ok=True)
     rows: list[dict[str, str]] = []
+    missing: list[str] = []
     for quarter in quarters(year):
         sub = data_sets / quarter / "sub.txt"
         if not sub.exists():
             try:
                 data = _download(f"{DATA_SETS}/{quarter}.zip")
-            except Exception:  # noqa: BLE001 - a quarter not yet published
+            except Exception as error:  # noqa: BLE001
+                # Only a quarter not yet published is passed over: any other
+                # failure would list a universe short of that quarter's filers.
+                if not _not_found(error):
+                    raise
                 logger.warning("No data set for %s yet", quarter)
+                missing.append(quarter)
                 continue
             with zipfile.ZipFile(io.BytesIO(data)) as archive:
                 sub.parent.mkdir(parents=True, exist_ok=True)
@@ -184,6 +206,8 @@ def list_filers(directory: Path, year: int) -> int:
             writer.writerow([getattr(filer, c) for c in FILERS])
     print(f"fiscal {year}: {len(found)} filers to read", end="")
     print("".join(f", {n} left out as {why}" for why, n in sorted(left.items())))
+    if missing:
+        print(f"not yet published, so not listed: {', '.join(missing)}")
     return 0
 
 
@@ -205,11 +229,14 @@ def _read_filers(directory: Path) -> list[Filer]:
 
 
 def _done(directory: Path) -> set[str]:
+    """The filings read already, by accession number. A failed one is not
+    done, so the next run asks it again, and a filer ``list`` now lists with
+    a later 10-K is read again for that one."""
     path = directory / "sections.csv"
     if not path.exists():
         return set()
     with path.open(newline="") as f:
-        return {row["cik"] for row in csv.DictReader(f)}
+        return {row["adsh"] for row in csv.DictReader(f) if row["status"] != "failed"}
 
 
 def fetch(directory: Path, limit: Optional[int], workers: int) -> int:
@@ -217,7 +244,7 @@ def fetch(directory: Path, limit: Optional[int], workers: int) -> int:
 
     store = BlobStore()
     done = _done(directory)
-    todo = [f for f in _read_filers(directory) if f.cik not in done]
+    todo = [f for f in _read_filers(directory) if f.adsh not in done]
     if limit is not None:
         todo = todo[:limit]
     sections_path = directory / "sections.csv"
@@ -245,7 +272,8 @@ def fetch(directory: Path, limit: Optional[int], workers: int) -> int:
                 status = "section" if section is not None else "none"
             sha = store.put(section) if section is not None else ""
             if section is not None:
-                words_file.write(json.dumps({"cik": filer.cik, "words": found}) + "\n")
+                line = {"cik": filer.cik, "adsh": filer.adsh, "words": found}
+                words_file.write(json.dumps(line) + "\n")
             writer.writerow(
                 [
                     filer.cik,
@@ -310,11 +338,20 @@ def fetch(directory: Path, limit: Optional[int], workers: int) -> int:
     return 0
 
 
-def load_words(directory: Path) -> dict[str, Counter[str]]:
+def load_words(
+    directory: Path, filings: Optional[Mapping[str, str]] = None
+) -> dict[str, Counter[str]]:
+    """Each filer's words, the last read of it. ``filings`` names the
+    accession number each CIK's words must come from; a line written
+    before lines carried one counts for its CIK."""
     out: dict[str, Counter[str]] = {}
     with (directory / "words.jsonl").open() as f:
         for line in f:
             row = json.loads(line)
+            adsh = row.get("adsh")
+            if filings is not None and adsh is not None:
+                if filings.get(row["cik"]) != adsh:
+                    continue
             out[row["cik"]] = Counter(row["words"])
     return out
 
@@ -377,8 +414,24 @@ def score_report(directory: Path, year: int, sample: int) -> int:
 
     filer_rows = {f.cik: f for f in _read_filers(directory)}
     with (directory / "sections.csv").open(newline="") as f:
-        sections = list(csv.DictReader(f))
-    descriptions = load_words(directory)
+        attempts = list(csv.DictReader(f))
+    # Each filer's last read of the 10-K filers.csv lists for it: a failed
+    # read asked again, or an earlier 10-K of a filer listed again, is left
+    # out, and so is a filer no longer listed.
+    latest: dict[str, dict[str, str]] = {}
+    for r in attempts:
+        listed = filer_rows.get(r["cik"])
+        if listed is not None and r["adsh"] == listed.adsh:
+            latest[r["cik"]] = r
+    sections = list(latest.values())
+    read = {cik for cik, r in latest.items() if r["status"] == "section"}
+    descriptions = {
+        cik: found
+        for cik, found in load_words(
+            directory, {cik: f.adsh for cik, f in filer_rows.items()}
+        ).items()
+        if cik in read
+    }
     report: dict[str, Any] = {"year": year}
 
     # 1. How many filers the rule reads, and what its misses look like.
@@ -400,7 +453,9 @@ def score_report(directory: Path, year: int, sample: int) -> int:
     report["coverage"] = dict(status)
 
     # 2. The onboarded companies' pairs, scored in the universe.
-    database = os.getenv("DATABASE_URL", "")
+    from filings.core.db import database_url_from_env, to_dsn
+
+    database = to_dsn(database_url_from_env())
     ciks, mentions = asyncio.run(_graph_evidence(database))
     onboarded = {cik: company for cik, company in ciks.items() if cik in descriptions}
     company_cik = {company: cik for cik, company in onboarded.items()}
@@ -525,19 +580,20 @@ def score_report(directory: Path, year: int, sample: int) -> int:
     report["candidates"] = candidates
     report["reach"] = {f"{k}:{n}": v for (k, n), v in totals.items()}
 
-    # 5. The cost.
-    downloaded = sum(int(r["downloaded_bytes"]) for r in sections)
-    kept = sum(int(r["section_bytes"]) for r in sections)
+    # 5. The cost: every request made, a read asked again included.
+    downloaded = sum(int(r["downloaded_bytes"]) for r in attempts)
+    kept = sum(int(r["section_bytes"]) for r in attempts)
+    stored = sum(r["status"] == "section" for r in attempts)
     runs_path = directory / "runs.jsonl"
     runs = [json.loads(line) for line in runs_path.open()] if runs_path.exists() else []
     seconds = sum(float(r["seconds"]) for r in runs)
     print(
-        f"\n== 5. Cost: {len(sections)} requests, {downloaded / 1e9:.1f} GB downloaded, "
-        f"{kept / 1e6:.0f} MB kept ({kept / max(status['section'], 1) / 1e3:.0f} KB "
+        f"\n== 5. Cost: {len(attempts)} requests, {downloaded / 1e9:.1f} GB downloaded, "
+        f"{kept / 1e6:.0f} MB kept ({kept / max(stored, 1) / 1e3:.0f} KB "
         f"a section), {seconds / 60:.0f} minutes over {len(runs)} fetch run(s)"
     )
     report["cost"] = {
-        "requests": len(sections),
+        "requests": len(attempts),
         "downloaded": downloaded,
         "kept": kept,
         "seconds": seconds,
@@ -564,6 +620,9 @@ def _parse_args(argv: Optional[Sequence[str]]) -> argparse.Namespace:
 def main(argv: Optional[Sequence[str]] = None) -> int:
     args = _parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
+    # EDGAR_IDENTITY, DATABASE_URL and DOCUMENT_STORE from the environment
+    # or .env, as the other scripts read them.
+    load_dotenv()
     directory = args.dir or default_dir(args.year)
     if args.command in ("list", "fetch"):
         identity = os.getenv("EDGAR_IDENTITY")

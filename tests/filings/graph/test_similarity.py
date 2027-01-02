@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import csv
+import json
 import math
 from collections import Counter
+from pathlib import Path
 
 import pytest
 
@@ -165,3 +168,60 @@ def test_a_filer_s_latest_10_k_of_the_year_is_read_from_its_primary_document() -
         "https://www.sec.gov/Archives/edgar/data/1/000126000001/a-20251231.htm"
     )
     assert left == Counter({"blank check": 1, "no inline document": 1})
+
+
+def test_a_failed_read_or_a_later_10_k_is_read_again(tmp_path: Path) -> None:
+    with (tmp_path / "sections.csv").open("w", newline="") as f:
+        writer = csv.writer(f)
+        writer.writerow(tnic_trial.SECTIONS)
+        writer.writerow(["1", "0001-26-000001", "section", 10, 5, "ab", 3, 0.1])
+        writer.writerow(["2", "0002-26-000001", "failed", 0, 0, "", 0, 0.1])
+        writer.writerow(["3", "0003-25-000001", "section", 10, 5, "cd", 3, 0.1])
+    done = tnic_trial._done(tmp_path)
+    assert done == {"0001-26-000001", "0003-25-000001"}
+    # Filer 3 is listed again with a later 10-K of the year.
+    assert "0003-26-000001" not in done
+
+
+def test_words_come_from_the_filing_listed(tmp_path: Path) -> None:
+    lines = [
+        {"cik": "1", "words": {"legacy": 1}},
+        {"cik": "3", "adsh": "0003-25-000001", "words": {"old": 1}},
+        {"cik": "3", "adsh": "0003-26-000001", "words": {"new": 1}},
+        {"cik": "4", "adsh": "0004-25-000001", "words": {"stale": 1}},
+    ]
+    (tmp_path / "words.jsonl").write_text(
+        "".join(json.dumps(line) + "\n" for line in lines)
+    )
+    found = tnic_trial.load_words(
+        tmp_path,
+        {"1": "0001-26-000001", "3": "0003-26-000001", "4": "0004-26-000001"},
+    )
+    assert found == {"1": Counter({"legacy": 1}), "3": Counter({"new": 1})}
+
+
+class _Response:
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+
+
+class _HTTPError(Exception):
+    def __init__(self, status_code: int) -> None:
+        super().__init__(status_code)
+        self.response = _Response(status_code)
+
+
+def _wrapped(status_code: int) -> Exception:
+    try:
+        try:
+            raise _HTTPError(status_code)
+        except _HTTPError as error:
+            raise ConnectionError("transport") from error
+    except ConnectionError as wrapped:
+        return wrapped
+
+
+def test_only_a_data_set_not_found_is_passed_over() -> None:
+    assert tnic_trial._not_found(_wrapped(404))
+    assert not tnic_trial._not_found(_wrapped(429))
+    assert not tnic_trial._not_found(TimeoutError())
