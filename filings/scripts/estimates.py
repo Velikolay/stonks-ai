@@ -28,7 +28,11 @@ copies of its page, one a week, newest first, up to ``--weeks`` weeks a
 listing, then the archive's copies of other sites' pages the same way
 (stockanalysis.com, MarketWatch, Barron's, from 2024), each under its own
 source. A week read before is not read again, so a run of hours can be
-stopped and started again. ``reread`` reads the copies stored again, from
+stopped and started again. ``--listings`` names a listing of the other
+sites' copies saved before (``site_archive.load_listings``), for when the
+archive refuses its index while still serving its copies: the backfill then
+reads the copies that file names, and only those, asking the index nothing,
+so the provider's record and its archived pages wait for a run without it. ``reread`` reads the copies stored again, from
 the text their payloads kept, after a change to the parser: it adds the
 periods a day's copy gives and its stored rows lack, and downloads nothing.
 
@@ -69,7 +73,7 @@ from filings.documents.store import BlobStore
 from filings.market.estimates import archive as estimates_archive
 from filings.market.estimates import capture, capture_import, membership
 from filings.market.estimates import provider as estimates_provider
-from filings.market.estimates import site_archives, universe
+from filings.market.estimates import site_archive, site_archives, universe
 from filings.market.estimates.capture_import import Imported
 from filings.market.estimates.ingest import (
     JOBS,
@@ -275,10 +279,13 @@ async def ingest(
     weeks: Optional[int] = None,
     archive: Optional[ArchiveProvider] = None,
     sites: Optional[Sequence[ArchiveProvider]] = None,
+    saved: Optional[site_archive.Listings] = None,
 ) -> int:
     """Store the listings' consensus, and with ``backfill`` what earlier
     days left: the provider's record and archived pages, then other sites'
-    (``sites``, every site's by default). Returns the process exit code."""
+    (``sites``, every site's by default). With ``saved``, a listing of the
+    other sites' copies saved before, only those copies are read, and
+    nothing asks the archive's index. Returns the process exit code."""
     try:
         source = estimates_provider(provider_name)
     except ValueError as exc:
@@ -309,25 +316,37 @@ async def ingest(
                 bool(problems) or any(o.status != OK for o in outcomes) or not report.ok
             )
         if backfill:
-            pages = archive if archive is not None else estimates_archive(source.name)
             others: list[ArchiveProvider] = (
-                list(site_archives()) if sites is None else list(sites)
+                list(site_archives(listings=saved)) if sites is None else list(sites)
             )
             backfills = []
-            formers = former_symbols()
-            for listing in listings:
-                backfills.extend(
-                    await _backfill(
-                        database.estimates,
-                        source,
-                        pages,
-                        listing,
-                        blobs,
-                        weeks,
-                        formers.get((listing.company_id, listing.ticker.upper()), []),
-                        others,
+            if saved is not None:
+                for listing in listings:
+                    backfills.extend(
+                        await _other_sites(
+                            database.estimates, source, others, listing, blobs, weeks
+                        )
                     )
+            else:
+                pages = (
+                    archive if archive is not None else estimates_archive(source.name)
                 )
+                formers = former_symbols()
+                for listing in listings:
+                    backfills.extend(
+                        await _backfill(
+                            database.estimates,
+                            source,
+                            pages,
+                            listing,
+                            blobs,
+                            weeks,
+                            formers.get(
+                                (listing.company_id, listing.ticker.upper()), []
+                            ),
+                            others,
+                        )
+                    )
             print(backfill_summary(backfills), flush=True)
             report = await refresh_estimates(
                 [b.listing.company_id for b in backfills if b.changed],
@@ -689,6 +708,12 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
         type=int,
         help="With --backfill: at most this many archived weeks a listing",
     )
+    run.add_argument(
+        "--listings",
+        type=Path,
+        help="With --backfill: read only the other sites' copies this saved "
+        "listing names, asking the archive's index nothing",
+    )
     again = commands.add_parser(
         "reread", help="Read the stored archived pages again with today's parser"
     )
@@ -786,6 +811,14 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     write=args.write,
                 )
             )
+        saved = None
+        if args.listings is not None:
+            if not args.backfill:
+                raise EstimatesError("--listings is read by a backfill: add --backfill")
+            try:
+                saved = site_archive.load_listings(args.listings)
+            except ValueError as exc:
+                raise EstimatesError(str(exc)) from exc
         return asyncio.run(
             ingest(
                 database_url=database_url,
@@ -795,6 +828,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 provider_name=args.provider,
                 backfill=args.backfill,
                 weeks=args.weeks,
+                saved=saved,
             )
         )
     except EstimatesError as exc:

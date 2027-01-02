@@ -60,10 +60,12 @@ consensus is in another currency is not read (TSMC, ASML:
 from __future__ import annotations
 
 import gzip
+import json
 import re
 from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
-from typing import Any, Iterable, Optional, Sequence
+from pathlib import Path
+from typing import Any, Iterable, Mapping, Optional, Sequence
 from urllib.parse import parse_qs, unquote, urlsplit
 
 import requests
@@ -163,6 +165,36 @@ def captures_of(site: str, rows: Iterable[Sequence[Any]], symbol: str) -> list[C
         if day >= SINCE:
             found.setdefault(day, capture)
     return [found[d] for d in sorted(found)]
+
+
+#: A saved listing: each site's CDX rows (timestamp and address first) by
+#: symbol, in lower case.
+Listings = Mapping[str, Mapping[str, Sequence[Sequence[Any]]]]
+
+
+def load_listings(path: Path) -> dict[str, dict[str, list[list[Any]]]]:
+    """A listing the CDX API gave before, saved as JSON, ``{site: {symbol:
+    [[timestamp, original, ...], ...]}}``, so a backfill can read the copies
+    it names while the archive refuses its index (``LISTINGS=``); a site or
+    a shape it does not know is an error."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        raise ValueError(f"cannot read the listing {path}: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ValueError(f"{path}: a listing is an object of sites")
+    listed: dict[str, dict[str, list[list[Any]]]] = {}
+    for site, symbols in data.items():
+        if site not in SITES:
+            raise ValueError(f"{path}: {site!r} is not one of {', '.join(SITES)}")
+        if not isinstance(symbols, dict) or not all(
+            isinstance(rows, list)
+            and all(isinstance(r, list) and len(r) >= 2 for r in rows)
+            for rows in symbols.values()
+        ):
+            raise ValueError(f"{path}: {site}'s symbols list no CDX rows")
+        listed[site] = {str(k).lower(): v for k, v in symbols.items()}
+    return listed
 
 
 # --- stockanalysis.com ------------------------------------------------------
@@ -427,11 +459,18 @@ class SiteArchive:
     recalled_origin = OTHER_SITE
     per_week = PER_WEEK
 
-    def __init__(self, site: str, http: Optional[Client] = None) -> None:
+    def __init__(
+        self,
+        site: str,
+        http: Optional[Client] = None,
+        listed: Optional[Mapping[str, Sequence[Sequence[Any]]]] = None,
+    ) -> None:
         if site not in SITES:
             raise ValueError(f"{site!r} is not one of {', '.join(SITES)}")
         self.name = site
         self.client = http or yahoo_archive.client()
+        #: A saved listing's rows by symbol, read instead of the index.
+        self.listed = listed
 
     def symbol_for(self, ticker: str) -> str:
         return ticker.lower()
@@ -444,7 +483,10 @@ class SiteArchive:
 
     def captures(self, symbol: str) -> list[Capture]:
         """Every day from :data:`SINCE` the archive copied the site's page
-        for ``symbol``, oldest first."""
+        for ``symbol``, oldest first: from the saved listing where there is
+        one, a symbol it lacks having none."""
+        if self.listed is not None:
+            return captures_of(self.name, self.listed.get(symbol.lower(), []), symbol)
         address = ADDRESSES[self.name].format(symbol=symbol.lower())
         try:
             answer = self.client.get_json(
@@ -488,8 +530,14 @@ class SiteArchive:
         return recall_payload(data, as_of, year_end_month)
 
 
-def site_archives(http: Optional[Client] = None) -> list[SiteArchive]:
+def site_archives(
+    http: Optional[Client] = None, listings: Optional[Listings] = None
+) -> list[SiteArchive]:
     """Every site's archive, on one client, so the archive's pace holds
-    across them."""
+    across them; with ``listings``, each reads its part of that saved
+    listing, not the index."""
     shared = http or yahoo_archive.client()
-    return [SiteArchive(site, shared) for site in SITES]
+    return [
+        SiteArchive(site, shared, None if listings is None else listings.get(site, {}))
+        for site in SITES
+    ]
