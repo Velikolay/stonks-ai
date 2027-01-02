@@ -118,9 +118,18 @@ and each refresh stage do. Paths are relative to the repository root.
    ticker and the fiscal calendar.
 
    ```bash
+   make estimates-capture-pull                         # the bucket's capture files to this copy (skip where no bucket is set up)
+   make estimates-import COMPANY_IDS=<id>              # the capture's days of the company, from the capture's first night
    make estimates-ingest COMPANY_IDS=<id> BACKFILL=1   # today's consensus, Yahoo's quarterly record, the archived pages
    make diagnose COMPANY_IDS=<id> FILES=22
    ```
+
+   The import reads the days the nightly capture kept of the company, by
+   its CIK, before it was onboarded (docs/estimates.md, section 18.7); a
+   company the capture never asked gets nothing from it and a
+   `never asked by the capture` line. Add it to
+   `migrations/data/estimates-universe.csv` as `onboarded` if it is not
+   there, so the capture keeps asking it.
 
    The backfill reads at most one archived page a week from 2003 and can
    take most of an hour for a large company (Apple's: 48 minutes). It is

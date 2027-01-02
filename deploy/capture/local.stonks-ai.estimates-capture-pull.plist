@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The Mac's weekly copy of the bucket (docs/estimates.md, section 18.6)
+     from @CHECKOUT@, on Sundays at 09:00 local time: the server's capture
+     files into this copy, then a backup of the database's raw estimates
+     to the bucket. `make estimates-capture-schedule AGENT=pull` prints
+     this file with the checkout filled in; .env names the bucket. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.stonks-ai.estimates-capture-pull</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>cd @CHECKOUT@ &amp;&amp; mkdir -p logs &amp;&amp; export PATH=@CHECKOUT@/venv/bin:/usr/local/bin:/usr/bin:/bin &amp;&amp; { make -s estimates-capture-pull; make -s estimates-capture-backup; } &gt;&gt; logs/estimates-capture-pull.log 2&gt;&amp;1</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Weekday</key>
+		<integer>0</integer>
+		<key>Hour</key>
+		<integer>9</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>ProcessType</key>
+	<string>Background</string>
+</dict>
+</plist>

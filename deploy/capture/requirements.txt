@@ -1,0 +1,12 @@
+# What the capture's server installs (deploy/capture/README.md): the
+# capture, its weekly update and the bucket's sync need no database, but
+# the packages they import pull in these. Pins follow requirements.txt.
+requests==2.31.0
+python-dotenv==1.0.0
+pydantic==2.11.7
+sqlalchemy==2.0.42
+greenlet==3.3.0
+asyncpg==0.30.0
+lxml==6.2.1
+# The bucket's sync (aws s3 sync); any recent version.
+awscli

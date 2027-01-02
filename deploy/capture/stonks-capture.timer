@@ -1,0 +1,14 @@
+# The estimates capture's server (docs/estimates.md, section 18.6; deploy/capture/README.md).
+[Unit]
+Description=Estimates capture, three runs a night in New York
+
+[Timer]
+OnCalendar=*-*-* 21:30:00 America/New_York
+OnCalendar=*-*-* 22:15:00 America/New_York
+OnCalendar=*-*-* 23:00:00 America/New_York
+# A run the host was down for runs at boot.
+Persistent=true
+RandomizedDelaySec=60
+
+[Install]
+WantedBy=timers.target

@@ -371,17 +371,22 @@ def answered(
     start: Optional[date],
     end: Optional[date] = None,
     tag: Optional[str] = None,
+    without: Optional[str] = None,
 ) -> set[str]:
     """The symbols with an ``ok`` line of ``kind`` from ``start`` to ``end``
-    (``start`` alone by default; None for every day), with ``tag`` where
-    given; a batch line answers for each of its symbols."""
+    (``start`` alone by default; None for every day), with ``tag`` and
+    not ``without`` where given; a batch line answers for each of its
+    symbols."""
     found: set[str] = set()
     for part in parts(
         root, source, kind, start, end if start is None else end or start
     ):
         for entry in entries(part):
-            if entry.get("status") == OK and (
-                tag is None or tag in (entry.get("tags") or ())
+            tags = entry.get("tags") or ()
+            if (
+                entry.get("status") == OK
+                and (tag is None or tag in tags)
+                and (without is None or without not in tags)
             ):
                 found |= set(entry.get("symbols") or ()) or {entry["symbol"]}
     return found
@@ -462,18 +467,27 @@ def plan(
 README = """# Estimates capture (format {format})
 
 Raw responses of the analyst-consensus provider, kept day by day by
-`make estimates-capture` (stonks-ai, docs/estimates.md section 18). Nothing
-here is ever rewritten or deleted: each run adds sealed parts.
+`make estimates-capture` (stonks-ai, docs/estimates.md section 18). No
+data file here is ever rewritten or deleted: each run adds sealed parts,
+and each update of the listings adds files of its own. Only this README
+is rewritten, when its description changes.
 
     <source>/<kind>/<yyyy>/<yyyy-mm-dd>/<run>-<host>-<nnn>.jsonl.gz   the lines
     <source>/<kind>/<yyyy>/<yyyy-mm-dd>/<run>-<host>-<nnn>.json       its manifest
-    universe/<yyyy-mm-dd>.csv                                          the listings asked for, when they changed
+    universe/members/<run>-<host>.csv          the listings asked for, after each weekly update that changed them (the latest counts)
+    universe/changes/<run>-<host>.json         what that update changed and its evidence
+    universe/sec-tickers/<run>-<host>.json.gz  the SEC's tickers file each update read
+    universe/asked/<run>-<host>.csv            the listings a capture asked, each time they changed
+    universe/2027-01-01.csv                    the same, for the first night, before it took the host
 
-- `<yyyy-mm-dd>` is the day in New York when the line was fetched.
+- `<run>` is the run's start in UTC (`20270103T020000Z`); `<yyyy-mm-dd>`
+  is the day in New York when the line was fetched.
 - Kinds: `quote_summary` (one listing's consensus: Yahoo's
   `v10/finance/quoteSummary`, the modules in the line), `quote_batch`
-  (Yahoo's `v7/finance/quote` for up to 100 listings), `record` (Yahoo's
-  `v1/finance/visualization` earnings record, `{{"pages": [...]}}`).
+  (Yahoo's `v7/finance/quote` for up to 100 listings; tagged `universe`
+  for the weekly update's quotes of every US-listed company), `record`
+  (Yahoo's `v1/finance/visualization` earnings record,
+  `{{"pages": [...]}}`).
 - A part is gzipped JSON lines, one per fetch:
   `{{"symbol", "as_of", "fetched_at" (UTC), "kind", "status" (ok,
   unknown_symbol, error), "url" (no crumb), "cik", "host", "modules",
@@ -483,12 +497,18 @@ here is ever rewritten or deleted: each run adds sealed parts.
   status and body SHA-256. `make estimates-capture-verify` checks them.
 - A `.partial` file is a part being written, or one a crash left: not data.
 - Per listing and day, the last `ok` line is the one that counts.
+- A company's lines carry its SEC CIK, which joins the symbols it traded
+  under.
 """
 
 
 def write_readme(root: Path) -> None:
-    """The root's README, where it is missing."""
+    """The root's README, where it is missing or describes another format."""
     path = root / "README.md"
-    if not path.exists():
-        root.mkdir(parents=True, exist_ok=True)
-        write_new(path, README.format(format=FORMAT).encode())
+    text = README.format(format=FORMAT).encode()
+    if path.exists() and path.read_bytes() == text:
+        return
+    root.mkdir(parents=True, exist_ok=True)
+    partial = path.with_name(path.name + ".partial")
+    partial.write_bytes(text)
+    os.replace(partial, path)

@@ -51,6 +51,7 @@ ACTUALS = qualified("estimate_actuals")
 REPORTS = qualified("estimate_reports")
 PAYLOADS = qualified("estimate_payloads")
 TICKERS = qualified("tickers")
+FILING_ENTITIES = qualified("filing_entities")
 CONSENSUS = qualified("consensus_estimates")
 SURPRISES = qualified("estimate_surprises")
 FORWARD_BASES = qualified("forward_bases")
@@ -296,6 +297,22 @@ class EstimateOperationsAsync:
     async def _all(self, sql: str, **params: Any) -> list[Any]:
         async with self.engine.connect() as conn:
             return list((await conn.execute(text(sql), params)).mappings())
+
+    async def ciks(self, company_ids: Sequence[int]) -> dict[int, set[int]]:
+        """Each company's SEC registry numbers (CIKs), by which the import
+        finds its captured lines (docs/estimates.md, section 18.7)."""
+        if not company_ids:
+            return {}
+        rows = await self._all(
+            f"SELECT company_id, number FROM {FILING_ENTITIES} "
+            "WHERE registry = 'SEC' AND company_id = ANY(:ids)",
+            ids=list(company_ids),
+        )
+        found: dict[int, set[int]] = {}
+        for r in rows:
+            if str(r["number"]).isdigit():
+                found.setdefault(r["company_id"], set()).add(int(r["number"]))
+        return found
 
     async def ratio_reads(self, company_ids: Sequence[int]) -> dict[int, str]:
         """A hash per company of what its ratios read of the estimates: the

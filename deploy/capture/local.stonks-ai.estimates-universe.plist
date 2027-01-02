@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- The capture's weekly membership update (docs/estimates.md, section
+     18.5) from @CHECKOUT@, on Sundays at 04:00 local time, before the
+     night's first capture: `make estimates-capture-schedule AGENT=universe`
+     prints this file with the checkout filled in. Only one host updates
+     the list: remove this agent once the server runs the update. -->
+<plist version="1.0">
+<dict>
+	<key>Label</key>
+	<string>local.stonks-ai.estimates-universe</string>
+	<key>ProgramArguments</key>
+	<array>
+		<string>/bin/sh</string>
+		<string>-c</string>
+		<string>cd @CHECKOUT@ &amp;&amp; mkdir -p logs &amp;&amp; PATH=@CHECKOUT@/venv/bin:/usr/local/bin:/usr/bin:/bin make -s estimates-universe-update SYNC=1 &gt;&gt; logs/estimates-universe-update.log 2&gt;&amp;1</string>
+	</array>
+	<key>StartCalendarInterval</key>
+	<dict>
+		<key>Weekday</key>
+		<integer>0</integer>
+		<key>Hour</key>
+		<integer>4</integer>
+		<key>Minute</key>
+		<integer>0</integer>
+	</dict>
+	<key>ProcessType</key>
+	<string>Background</string>
+</dict>
+</plist>

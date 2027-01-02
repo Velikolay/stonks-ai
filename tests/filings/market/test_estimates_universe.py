@@ -94,6 +94,17 @@ def test_the_reviewed_file_pins_and_excludes_over_the_live_list():
     assert universe.same_symbol("BRK.B", "brk-b")
 
 
+def test_a_company_only_the_reviewed_file_has_keeps_all_its_rows():
+    live = [_member("AAPL", 1)]
+    seed = [
+        _member("FB", 4, added_on=date(2012, 5, 18), removed_on=date(2022, 6, 8)),
+        _member("META", 4, added_on=date(2022, 6, 9)),
+    ]
+    merged = universe.with_seed(live, seed)
+    assert [m.symbol for m in merged] == ["AAPL", "FB", "META"]
+    assert [m.symbol for m in universe.asked_on(merged, DAY)] == ["AAPL", "META"]
+
+
 # --- The first build --------------------------------------------------------
 
 

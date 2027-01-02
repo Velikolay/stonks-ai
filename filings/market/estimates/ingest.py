@@ -422,7 +422,7 @@ def other_sites_refused(live: Sequence[StoredRow]) -> Optional[str]:
     return None
 
 
-def _eps_currency(rows: Sequence[StoredRow]) -> Optional[str]:
+def eps_currency(rows: Sequence[StoredRow]) -> Optional[str]:
     found = Counter(
         r.values[5]
         for r in rows
@@ -446,7 +446,7 @@ async def backfill_record(
 ) -> None:
     """Store the provider's quarterly record of the listing."""
     symbol = provider.symbol_for(listing.ticker)
-    currency = _eps_currency(await store.snapshots(listing.ticker_id, provider.name))
+    currency = eps_currency(await store.snapshots(listing.ticker_id, provider.name))
     try:
         record = await asyncio.to_thread(provider.record, symbol, currency)
     except UnknownSymbol:

@@ -67,7 +67,13 @@ outside the database, so a company onboarded later starts with its history
 make estimates-capture            # tonight's responses for estimates-universe.csv
 make estimates-capture-schedule   # prints the launchd agent: three runs a night
 make estimates-capture-verify     # the files against their manifests, and the coverage
+make estimates-universe-update    # Sundays: new listings in, delistings out
+make estimates-capture-sync       # the files to the bucket (estimates-capture-pull: back)
+make estimates-import TICKERS=AAPL   # a company's captured days into the database, once onboarded
 ```
+
+A server runs both from systemd timers, and syncs to an S3-style bucket:
+[deploy/capture/README.md](deploy/capture/README.md).
 
 Start the API on `http://localhost:8000` (interactive docs at `/docs`):
 
@@ -89,7 +95,7 @@ make run
 | `make documents-ingest`, `make documents-extract`, `make kpi-propose` | The KPI pipeline (see AGENTS.md) |
 | `make prices-ingest TICKERS= COMPANY_IDS= PROBE=1 FULL=1`, `make prices-schedule` | Daily prices: store new bars, the schedule's cheap run, whole histories again, the crontab lines |
 | `make estimates-ingest TICKERS= COMPANY_IDS= BACKFILL=1 WEEKS=`, `make estimates-schedule` | Analyst consensus: today's snapshot placed on fiscal periods; with `BACKFILL=1` Yahoo's quarterly record and the Internet Archive's copies of its page; the daily crontab line |
-| `make estimates-capture SYMBOLS=`, `make estimates-capture-verify DAYS=`, `make estimates-universe FORCE=1` | The capture: Yahoo's raw responses for the universe's listings each night, as files under `ESTIMATES_CAPTURE_DIR`; their check; the universe built from the SEC's listings and Yahoo's quotes |
+| `make estimates-capture SYMBOLS= SYNC=`, `make estimates-capture-verify DAYS= REMOTE=`, `make estimates-universe FORCE=1`, `make estimates-universe-update`, `make estimates-capture-sync`, `make estimates-capture-pull` | The capture: Yahoo's raw responses for the universe's listings each night, as files under `ESTIMATES_CAPTURE_DIR`; their check; the universe built from the SEC's listings and Yahoo's quotes, and its weekly update; the copy in the bucket |
 | `make estimates-due COMPANY_IDS=`, `make estimates-pages TICKERS= WRITE=1` | The agent tier: the listings due a reading, and WallStreetZen's and Finviz's figures past the provider's years, checked against it, as `manual-estimates.csv` rows |
 | `make review-backup DEST=`, `make estimates-backup DEST=` | Dump what nothing rebuilds: the review decisions and reported issues; the consensus snapshots |
 | `make test`, `make lint`, `make format`, `make typecheck` | Development checks |
