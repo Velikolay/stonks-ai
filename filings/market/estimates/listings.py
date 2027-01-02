@@ -6,6 +6,9 @@
 - ``submissions/CIK##########.json``: a company's filings, SIC and names;
   the annual report it files says whether it is a domestic (10-K) or a
   foreign private issuer (20-F, or 40-F for a Canadian one).
+- ``daily-index/<yyyy>/QTR<q>/form.<yyyymmdd>.idx``: every filing of a
+  day by form type, from which the weekly update reads the delistings
+  (Forms 25 and 25-NSE) and deregistrations (15-12B, 15-12G).
 
 SEC's fair-access rule asks every client to identify itself
 (``EDGAR_IDENTITY``) and to stay under ten requests a second.
@@ -13,17 +16,30 @@ SEC's fair-access rule asks every client to identify itself
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Any, Callable, Iterable, Optional, Sequence
 
 import requests
 
-from ..http import Client, NotFound
+from ..http import Client, NotFound, Unauthorized
 from .universe import FILERS, FORTY_F, TEN_K, TWENTY_F
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers_exchange.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
 SUBMISSIONS_PAGE_URL = "https://data.sec.gov/submissions/{name}"
+FORM_INDEX_URL = (
+    "https://www.sec.gov/Archives/edgar/daily-index/{day:%Y}/QTR{quarter}/"
+    "form.{day:%Y%m%d}.idx"
+)
+
+#: The forms that take a class of securities off an exchange (25, and
+#: 25-NSE filed by the exchange) or end its registration (15-12B,
+#: 15-12G), with their amendments. Each is evidence, never proof: a
+#: company files them for a class of notes too, and on moving from one
+#: exchange to another (Sysco's 15-12G and Criteo's 25 of December 2026).
+DELISTING_FORMS = ("25", "25-NSE", "15-12B", "15-12G")
 
 #: SEC's limit is ten a second; stay under it.
 INTERVAL = 0.12
@@ -74,6 +90,48 @@ class Submissions:
     filer: Optional[str]
     tickers: tuple[str, ...] = ()
     exchanges: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Filing:
+    """One line of a daily form index."""
+
+    form: str
+    name: str
+    cik: int
+    filed: date
+    #: The filing's accession number, from its file name.
+    accession: str
+
+
+_INDEX_LINE = re.compile(
+    r"^(?P<form>\S+(?: \S+)?)\s{2,}(?P<name>.+?)\s{2,}(?P<cik>\d+)\s+"
+    r"(?P<filed>\d{8})\s+(?P<file>\S+)\s*$"
+)
+
+
+def parse_form_index(text: str, forms: Sequence[str] = DELISTING_FORMS) -> list[Filing]:
+    """The filings of a daily form index whose form, amendments aside, is
+    one of ``forms``; a 25-NSE is listed under the exchange's CIK and the
+    company's alike."""
+    wanted = set(forms)
+    found = []
+    for raw in text.splitlines():
+        match = _INDEX_LINE.match(raw)
+        if not match or _base(match["form"]) not in wanted:
+            continue
+        filed = match["filed"]
+        accession = match["file"].rsplit("/", 1)[-1].removesuffix(".txt")
+        found.append(
+            Filing(
+                form=match["form"],
+                name=match["name"].strip(),
+                cik=int(match["cik"]),
+                filed=date(int(filed[:4]), int(filed[4:6]), int(filed[6:])),
+                accession=accession,
+            )
+        )
+    return found
 
 
 def sec_client(identity: str, interval: float = INTERVAL) -> Client:
@@ -174,6 +232,20 @@ class SecListings:
             )
         except NotFound:
             return None
+
+    def form_index(self, day: date) -> Optional[str]:
+        """A day's form index, None for a day with none (a weekend, a
+        holiday, a day not published yet, which the SEC answers 403 or
+        404)."""
+        quarter = (day.month - 1) // 3 + 1
+        url = FORM_INDEX_URL.format(day=day, quarter=quarter)
+        try:
+            text = self.client.get_text([url])
+        except (NotFound, Unauthorized):
+            return None
+        if self.keep is not None:
+            self.keep(f"daily-index/form.{day:%Y%m%d}.idx", text)
+        return text
 
     def submissions(
         self, cik: int, body: Optional[Any] = None

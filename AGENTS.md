@@ -3811,9 +3811,15 @@ make estimates-due                     # the listings the agent tier should read
 make estimates-pages TICKERS=AAPL      # read WallStreetZen and Finviz, print the report and the rows; WRITE=1 appends them
 make estimates-capture                 # the raw consensus of every listing of estimates-universe.csv tonight, as files; no database
 make estimates-capture SYMBOLS=AAPL,KO # some listings (a test; ESTIMATES_CAPTURE_DIR= another root)
-make estimates-capture-verify DAYS=30  # each part against its manifest, and each day's coverage
-make estimates-capture-schedule        # print the launchd agent: three runs a night from this checkout
+make estimates-capture SYNC=1          # then this copy to the bucket, where .env names one
+make estimates-capture-verify DAYS=30  # each part against its manifest, each day's coverage, the week's changes (REMOTE=1: the bucket too)
+make estimates-capture-schedule        # print the launchd agent: three runs a night (AGENT=universe, AGENT=pull the others)
 make estimates-universe FORCE=1        # rebuild the universe from the SEC's listings and Yahoo's quotes (EDGAR_IDENTITY)
+make estimates-universe-update         # the weekly update: new listings in, delistings out, renames (EDGAR_IDENTITY)
+make estimates-universe FOLD=1         # the live list back into estimates-universe.csv, for a reviewed commit
+make estimates-capture-sync            # this copy to the bucket (CAPTURE_S3_*), never deleting
+make estimates-capture-pull            # the bucket to this copy, never deleting
+make estimates-capture-backup          # make estimates-backup DEST=backups, then the dumps the bucket lacks
 ```
 
 - A day's consensus cannot be fetched again later, so the store is the
@@ -3958,6 +3964,21 @@ make estimates-universe FORCE=1        # rebuild the universe from the SEC's lis
   never written again, and per listing and day the last `ok` line
   counts. It reads no `DATABASE_URL`, so a server runs it; a run that
   hits 20 failures in a row or a refused crumb seals and exits 3.
+- The capture's list changes every Sunday (`make
+  estimates-universe-update`, docs/estimates.md, section 18.5), written
+  under `<root>/universe/` as a new file each time. The git file's pins,
+  exclusions and hand-added rows go on top each time the list is read and
+  are never written into it, so a pin taken out of the git file stops
+  being asked the next night. A new listing of $1 billion or more is
+  admitted at once, and any other company once it clears its tier's
+  floors, with no cap on the total. A member leaves only when Yahoo has
+  not known it for ten nights, or the SEC's tickers file has listed it on
+  no exchange for 30 days; a Form 25 or 15 is evidence only. A rename
+  ends one row and begins another on the same CIK. A server (a
+  DigitalOcean droplet, [deploy/capture/](deploy/capture/README.md)) runs
+  the capture and the update from systemd timers, and syncs to a Spaces
+  bucket, never deleting; the Mac pulls it weekly and stays the fallback.
+  Only one host runs the update.
 
 ## Ratio inputs
 
@@ -4252,7 +4273,7 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its
 - Never `UPDATE` or `DELETE` in `financial_facts`. It is the raw record; corrections go in `financial-facts-overrides.csv`.
 - Never `UPDATE` or `DELETE` in `raw.price_series`, `raw.price_bars` or `raw.price_actions`: `make prices-ingest` alone writes them. A split the provider applies without listing it goes in `price-splits.csv`, a listing in `price-listings.csv`, and a history the provider has corrected is fetched again with `FULL=1`.
 - `make prices-ingest FORCE=1` only once the cause of a `conflict` is known, and for that ticker alone: it takes whatever the provider sends over the stored closes, a split it applies and does not list included.
-- Never edit, move or delete a sealed file of the estimates capture (`ESTIMATES_CAPTURE_DIR`, or its bucket copy): `make estimates-capture` alone writes them, each part checked by its manifest, and a past night cannot be fetched again. A listing leaves the universe by `removed_on`, never by deleting its row or its files.
+- Never edit, move or delete a sealed file of the estimates capture (`ESTIMATES_CAPTURE_DIR`, or its bucket copy): `make estimates-capture` and `make estimates-universe-update` alone write them (and `estimates-capture-pull` copies them), each part checked by its manifest, and a past night cannot be fetched again. The bucket is synced without `--delete`, and never cleaned by hand. A listing leaves the universe by `removed_on`, never by deleting its row or its files.
 - Never `UPDATE` or `DELETE` in `raw.estimate_series`, `raw.estimate_snapshots`, `raw.estimate_actuals`, `raw.estimate_reports` or `raw.estimate_payloads`: `make estimates-ingest` (and `make estimates-restore`) alone write them, and nothing can fetch a past day's consensus again. `make estimates-backup DEST=<dir>` before anything that could touch them; `make db-reset` does so itself.
 - Never edit `raw.kpi_prose_facts`. A wrong prose fact is rejected (`POST /admin/kpi-review/decide`, or the review page), not changed; a right value no run finds goes in `kpi-manual-facts.csv`.
 - Never edit `raw.relationship_mentions`. A wrong mention is rejected (`POST /admin/graph-review/decide`), not changed; a name that resolves to the wrong entity, or to none, is settled by an alias in `entity-aliases.csv`.
