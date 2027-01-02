@@ -1,6 +1,7 @@
 # Entity graph: companies, segments, products and metrics
 
-Status (2027-01-01): phases 1 and 2 are built, and phase 3's first step. Phase 1 covers the
+Status (2027-01-02): phases 1 and 2 are built, and phase 3's first step
+and the risk factors as a second competitor source. Phase 1 covers the
 registrants (each registry number's SIC code and every name it filed
 under, from EDGAR's submissions file) and the `graph` refresh group. That
 group builds each company's nodes (the company, its segments, product
@@ -14,7 +15,8 @@ rule or a reader accepts, the counterparties they name, a review API, a
 golden set and `make graph-eval`. Phase 3 has begun with the entity
 linker (section 10), which links the names no rule matched to an entity,
 by the model's choice among filed candidates and a rule's or a reader's
-decision. Phases 3 to 8 (section 11) add the comp sets, metric matching,
+decision. The risk factors (Item 1A, a 20-F's Item 3) are read for
+competitors beside the business section (section 9). Phases 3 to 8 (section 11) add the comp sets, metric matching,
 customers and suppliers, and investors; section 12 designs them.
 
 ## 1. Context
@@ -377,7 +379,8 @@ Diagnostic `23` ([23_graph.sql](../sql/diagnostics/23_graph.sql)) lists:
 ## 9. Relations: competitors, peers and activities
 
 Phase 2 adds the first relations read from documents: the competitors a
-10-K's business section names (`competes_with`), the companies a proxy
+10-K's business section names (`competes_with`), and from phase 3 its
+risk factors too, the companies a proxy
 sets its executives' pay against (`benchmarks_against`), and the
 activities a business section describes a company's or a segment's
 business as (`engaged_in`). Each is a mention first, and an edge only once
@@ -386,9 +389,11 @@ a rule or a reader accepts it.
 ```mermaid
 flowchart TD
     tenk["10-K Item 1, 20-F Item 4 (make documents-ingest SOURCES=mdna)"] --> biz["docs: business"]
+    tenk1a["10-K Item 1A, 20-F Item 3 (the same download)"] --> risk["docs: risk_factors"]
     def14a["DEF 14A (SOURCES=proxy)"] --> prx["docs: proxy"]
     prx -->|"peer group rule, no model"| raw["raw.relationship_mentions"]
     biz -->|"make graph-propose: candidates, model, checks, verifier"| raw
+    risk -->|"the same, competitors only"| raw
     raw --> dec["review.relationship_decisions (rule or reader)"]
     ids["core.entity_identifiers (make entities-ingest)"] --> gm["derived.graph_mentions"]
     csv["entities.csv, entity-aliases.csv, activities.csv"] --> gm
@@ -405,15 +410,26 @@ flowchart TD
 | --- | --- | --- |
 | `business` | A 10-K's Item 1 or a 20-F's Item 4, up to the next item, found as the MD&A is (`mdna.bounds`: the heading followed by the longest stretch, which skips the table of contents) ([business.py](../filings/documents/business.py)) | `make documents-ingest SOURCES=mdna`, from the same download as the filing's MD&A and headcount sections |
 | `proxy` | A DEF 14A's Compensation Discussion and Analysis, up to the committee's report or the compensation tables ([proxy.py](../filings/documents/proxy.py)) | `make documents-ingest SOURCES=proxy` |
+| `risk_factors` | A 10-K's Item 1A, up to Item 1B, 1C or 2, or a 20-F's whole Item 3 (Key Information) up to Item 4, each heading on a line of its own ([risk_factors.py](../filings/documents/risk_factors.py)) | `make documents-ingest SOURCES=mdna`, from the same download as the business section |
 
 A cut of 3,000 characters or fewer is a stub and is not stored (ASML's
 integrated annual reports print a cross-reference for every item from
 about 2020). A filing read and found to have no section is remembered
-per `SECTION_VERSION`, as the MD&A and headcount sections are. Neither
-type is a table source: `make documents-extract` leaves them out
+per `SECTION_VERSION`, as the MD&A and headcount sections are. None of
+the three types is a table source: `make documents-extract` leaves them out
 (`UNEXTRACTED` in [documents.py](../filings/scripts/documents.py)), so the
 KPI tables are the same with them stored or not, and `17` does not list
 them as documents not extracted. TSMC and ASML file no proxy.
+
+A 20-F's risk factors are Item 3.D, whose subheading is not set apart
+the same way in every filing, so the whole of Item 3 is stored: TSMC's
+holds its selected data and capitalization notes beside the risks, a
+few pages more. Its heading must be a line of its own, since TSMC prints
+"Information on The Company – Environmental ..." as a broken line inside
+Item 3, which as a heading would end the section at once. ASML's
+integrated reports print a cross-reference index, not Item 3, and give
+none. A filing stored before the type existed is read again by the next
+`make documents-ingest SOURCES=mdna` (it lacks the type), once.
 
 ### Entities
 
@@ -535,8 +551,9 @@ and `make review-restore` loads them back.
   renamed 45% or more. Each name is a `benchmarks_against` mention,
   accepted by the rule as it is written: the proxy prints the list as
   the company's own. Amazon and Tesla print no peer group.
-- **The model**, unless `RULES_ONLY=1`, on the business sections of the
-  company's latest three fiscal years (`YEARS=`)
+- **The model**, unless `RULES_ONLY=1`, on the business sections and
+  risk factors of the company's latest three fiscal years (`YEARS=`;
+  `SECTIONS=business` or `SECTIONS=risk_factors` reads one kind)
   ([propose.py](../filings/graph/propose.py)). Code picks the sentences
   that can name a competitor (they say compete, competitor or
   competition, or sit under such a heading) or describe an activity
@@ -564,6 +581,21 @@ and `make review-restore` loads them back.
   requests with their prompt characters, for an estimate before a run is
   approved. `REPLACE=1` first deletes the company's undecided model
   mentions.
+
+  The risk factors are asked about competitors only, with the same
+  prompt as the business section, which names the section it reads
+  (`SECTIONS` in [propose.py](../filings/graph/propose.py)), so a
+  business prompt is unchanged and its cached answers hold. Activities
+  are read from the business section alone: the risk factors describe
+  what could go wrong, and an activity named there is as often a
+  customer's or a rival's. The risk factors name fewer competitors than
+  Item 1 but some Item 1 does not (measured on each company's latest
+  10-K or 20-F, 2027-01-02): Meta's TikTok and Apple's and Google's
+  integrated products, Netflix's Amazon ("the retail side of Amazon
+  competes with us"), AMD's Intel and Nvidia at company level, and
+  Visa's Alipay, WeChat Pay and UnionPay beside American Express and
+  Discover. Alphabet's, Microsoft's, NVIDIA's, Moody's and SoFi's name
+  kinds of competitors only, and Uber's repeat its Item 1 list.
 
 `activities.csv` (`company_id,key,name,parent,description,pattern,naics`)
 is the activity taxonomy: 43 activities in a tree (semiconductors, then AI
@@ -637,6 +669,8 @@ prompt, the checks, or the label).
 | `peer-groups` | test | Uber, Meta, AMD, Visa, S&P Global, Broadcom, Costco, Palantir, SoFi | the same (Uber's none) |
 | `business-2025` | dev | the fiscal 2025 10-Ks of NVIDIA, Netflix, Moody's and Mastercard | competitors and activities |
 | `business-2025` | test | AMD, Costco and Uber | competitors by segment and activities |
+| `risk-factors` | dev | the latest 10-K risk factors of Alphabet, Microsoft, Netflix, NVIDIA and Moody's | competitors (Netflix's Amazon; the others none) |
+| `risk-factors` | test | Uber, Meta, AMD, Visa and SoFi | competitors, a segment where the sentence names one (SoFi's none) |
 
 No company is in both splits of a set. `make graph-eval SPLIT=dev`
 scores a split; `RULES_ONLY=1` scores the proxies alone and asks the
@@ -709,8 +743,8 @@ Alphabet, Amazon, Tesla, Meta, Moody's, Palantir, SoFi; TSMC's "other
 foundry service providers"; ASML's FY2016 20-F, the factors it competes on), holds no competition section (Netflix's),
 or refers elsewhere: Alphabet to its risk factors, S&P Global to its
 MD&A's segment review. Those are
-the sources to read next for `competes_with` (Item 1A is in the plan's
-sources, section 12). ASML's latest business section is its FY2016
+the sources to read next for `competes_with`; the risk factors are
+read from phase 3 (Documents and The readers, above). ASML's latest business section is its FY2016
 20-F's, since its integrated annual reports print no Item 4 heading, and
 TSMC's stored section opens inside Item 3, at the risk factor that
 refers to Item 4.
@@ -757,6 +791,96 @@ All 937 were decided by a reader through `/admin/graph-review` on
   Mastercard has no `payment_networks` tag: the one sentence the model
   gave for it describes ACH. These are the next round of the activity
   questions and the catalog, measured on the golden set.
+
+The risk factors were stored and read on 2027-01-02. `make
+documents-ingest SOURCES=mdna` stored 372 sections from the annual
+reports already stored, one download each; the reports with none are
+the 10-Ks for fiscal years before 2006, when Item 1A was first required,
+Broadcom's FY2012 10-K and ASML's integrated reports from FY2017. A full
+refresh before and after compared equal in all 30 tables and the
+diagnostics. The model read the latest three years of each company's
+risk factors: 67 requests and the verifier's, 150 in all, $0.01, no
+reasoning tokens. It proposed 127 competitor mentions (58 pairs) at 7
+companies. Besides Uber's lists, which repeat its Item 1, they give names
+no business section gave: ASML's Nikon, Canon and KLA-Tencor (its FY2014
+to FY2016 20-Fs), Meta's TikTok, Apple and Google, Netflix's Amazon,
+Visa's Alipay, WeChat Pay and UnionPay, AMD's Intel and Nvidia in
+fiscal 2023 and 2024, and Uber's autonomous vehicle developers of 2023
+and 2024 (Cruise, Motional, Nuro, Avride, Aptiv). Apple's are the
+platforms it competes with for developers (Windows, Xbox, PlayStation,
+Nintendo), products rather than companies but for Nintendo.
+
+| Split | Right | Wrong | Missed | Precision | Recall |
+| --- | --- | --- | --- | --- | --- |
+| dev (5 documents) | 1 | 0 | 0 | 100% | 100% |
+| test (5 documents, not tuned on) | 23 | 5 | 7 | 82.1% | 76.7% |
+
+The test errors name three fixes, each to be measured on new dev
+documents, since the test documents have now been read:
+
+- Meta's three competitors were filed under Family of Apps, though the
+  sentence names no segment (6 of the errors). The checks hold that a
+  segment is one the company reports, not that the sentence names it,
+  as the KPI tier's `segment_unnamed` does.
+- Uber's "Alphabet (Waymo)" and "Amazon (Zoox)" were kept as printed.
+  The resolver reads the outer name, so the edge is right, but the
+  mention is not the golden one.
+- AMD's fiscal 2025 names Intel and Nvidia in sentences that do not say
+  compete themselves ("For example, Intel Corporation (Intel) uses its
+  microprocessor market position to price its products aggressively"),
+  after one that does, so no candidate sentence held them. A risk
+  factor's heading is a sentence in bold, which `heading_before` does
+  not read as a competition heading.
+
+All 127 were decided by a reader through `/admin/graph-review` on
+2027-01-02, each against its sentence. 114 were accepted and 13
+rejected as `subject`, each filed under a segment its sentence does not
+name: Meta's nine under Family of Apps, and four of AMD's fiscal 2023
+under Client and Gaming, Data Center and Xilinx. The sentence said the
+market ("the PC market", "the AI market", FPGAs), not the segment.
+Apple's Windows, Xbox, PlayStation and Nintendo were accepted: the
+sentence names each as a competitor's platform ("compared to
+competitors' platforms, such as ... Windows for personal computers"),
+and the linker, not the reader, says whose it is. The accepted mentions
+give 10 new `competes_with` edges, each with the risk factors as its
+only evidence: Uber to Alphabet, Amazon, Apple, Aptiv and Tesla (the
+autonomous vehicle developers, at company level), Netflix to Amazon, AMD
+to Intel and Nvidia at company level, and ASML to Canon and KLA. The
+rest add evidence to edges the business sections already gave. 21
+accepted names resolve to no entity yet, for the linker: Apple's four
+platforms, Uber's Waymo, Zoox, Cruise Automation, Motional, Avride,
+Nuro, Gopuff, Instacart, Rappi, NEXT Trucking, Total Quality Logistics,
+Coyote and Bolt, Visa's Alipay, WeChat Pay and UnionPay, and ASML's
+Nikon. Meta's competitors come back at company level once the checks
+require a segment its sentence names.
+The same run's peer group rule, which every `graph-propose` runs, read
+four more names of Mastercard's 2009 peer table (Affiliated Computer
+Services, Convergys, Kellogg, Shell Oil), since the linker's aliases now
+match more of its rows; it rejected none it had read. Both shuffled
+refreshes gave the same graph, and `23` lists 41 accepted names that no
+entity holds (25 before) and no mention or link awaiting review.
+
+The linker then ran on those names on 2027-01-02 (13 requests, under a
+cent; the 16 no candidate held were not asked). The rule accepted
+Mastercard's three 2009 peers: Affiliated Computer Services, Kellogg
+(now Kellanova, the same filer) and Shell Oil Co. A reader decided the
+other 10. Nintendo (Nintendo Co., Ltd., not its ADR program), Avride
+(AVRide B.V.), Motional (Motional AD LLC) and Nikon (Nikon Corporation)
+were accepted as the model chose, and Windows as Microsoft's Windows
+line. Xbox was given Microsoft's Xbox line and WeChat Pay Tencent, whose
+LEI `entities.csv` pins, where the model had chosen none and Tenpay
+Global Europe B.V. Uber's Waymo was given Alphabet, since GLEIF holds no
+Waymo LLC. Nuro and Alipay were rejected as another entity: GLEIF holds
+neither Nuro, Inc. nor Ant Group's Chinese company. Exported as 8
+aliases and 3 `entities.csv` rows, loaded and refreshed, the graph
+gained 7 nodes and 9 edges (2,981 to 2,988 and 3,281 to 3,290): Apple
+to Nintendo and to Microsoft's Windows and Xbox lines, Uber to Avride
+and Motional, Visa to Tencent, Mastercard to Affiliated Computer
+Services and Shell Oil, and ASML to Nikon. Uber's edge to Alphabet now
+starts in FY2023 and Mastercard's to Kellogg in FY2009. `23` lists 30
+accepted names no entity holds: the 21 no candidate held (Apple's
+PlayStation, Uber's Zoox and Cruise Automation beside the 18 of before)
+and 9 rejected.
 
 ## 10. Entity linking
 
@@ -870,9 +994,15 @@ link of the name in that company, so a name has one link.
 in `entity-aliases.csv`, every company's where the name had one
 candidate and names a company, the mentioning company's where it had
 several, is a line or is no company (so Apple's "Warner" stops being
-listed as unmatched); or an `entities.csv` row with its LEI for an
-entity with no SEC number, beside the alias. Its note names the decision
-and the sentence. A row the files already hold is kept as it is. Then
+listed as unmatched); or, for an entity with no SEC number, an
+`entities.csv` row with its LEI, named as printed, which resolves the
+name with no alias. Another name for an LEI already pinned is an alias
+to its key (Visa's "WeChat Pay" to Tencent). Its note names the
+decision and the sentence. A row the files already hold is kept as it
+is, and so is a name its pinned entity bears, so a second export adds
+nothing: before that rule the export after the risk factors' review
+added 22 aliases repeating the names of the entity rows the first one
+had written, which were dropped. Then
 `make overrides-load` and `make refresh` put the links in the graph. A
 load of some companies checks their aliases' entities against the global
 `entities.csv`, read as lookup data as the KPI catalog is for their
@@ -1002,7 +1132,8 @@ other pipeline's snapshot stays equal.
    names still unmatched, each link accepted by a rule or a reader and
    exported to `entity-aliases.csv` or `entities.csv`, measured on a
    golden set of links before the comp score reads the edges it adds.
-   Then the similarity of business descriptions (section 12, Description
+   Then the risk factors as a second competitor source (built, section
+   9). Then the similarity of business descriptions (section 12, Description
    similarity): each company's words per fiscal year, the score between
    the onboarded companies, and a trial on one fiscal year of every 10-K
    filer's Item 1, reported here before any decision on more years. Then
@@ -1147,7 +1278,7 @@ domains do.
 | --- | --- |
 | `core` | `registrants`, `registrant_names` (phase 1); `entity_identifiers` (phase 2; phase 3 adds the source `sec_names`) |
 | `raw` | `relationship_mentions` (phase 2; append-only, keyed by a `mention_key` built as `fact_key` is), `entity_link_proposals` (phase 3; append-only), `holdings` (13F rows of tracked issuers), `ownership_reports` (13D/G, Forms 3/4/5 and the proxy table's rows) |
-| `docs` | new `source_documents` types: `business` and `proxy` (phase 2), `risk_factors`, `agreement`, `subsidiaries` |
+| `docs` | new `source_documents` types: `business` and `proxy` (phase 2), `risk_factors` (phase 3), `agreement`, `subsidiaries` |
 | `config` | `entities`, `entity_aliases`, `activities` (phase 2), `activity_tags`, `metric_concepts`, `metric_concept_links`, `comp_overrides` (pin or veto a pair, with a reason), `graph_manual_edges` (URL and quote required) |
 | `review` | `relationship_decisions` (phase 2; accept or reject by `mention_key`, with a reason and `decided_by`), `entity_link_decisions` (phase 3), both dumped by `make review-backup` |
 | `derived` | `graph_nodes`, `graph_names`, `graph_edges` (phase 1); `graph_mentions`, `graph_edge_evidence` (phase 2); `graph_edge_amounts`, `entity_profiles`, `comp_scores`, `comp_sets`, `metric_matches` |

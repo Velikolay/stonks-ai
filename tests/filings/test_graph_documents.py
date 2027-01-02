@@ -1,9 +1,9 @@
-"""The entity graph's documents: business sections, proxy discussions and
-the peer groups they list."""
+"""The entity graph's documents: business sections, risk factors, proxy
+discussions and the peer groups they list."""
 
 from pathlib import Path
 
-from filings.documents import business, proxy
+from filings.documents import business, proxy, risk_factors
 from filings.documents.peer_groups import is_name, peer_lists, sentence_list
 from filings.documents.text import html_text
 
@@ -50,6 +50,55 @@ def test_a_cross_reference_is_no_business_section():
     <p>Item 5. Operating and Financial Review and Prospects</p>
     </body></html>"""
     assert business.section_html(page, "20-F") is None
+
+
+def test_the_risk_factors_run_from_item_1a_to_the_next_item_past_the_contents():
+    for end in ("Item 1B. Unresolved Staff Comments", "Item 1C. Cybersecurity"):
+        page = f"""<html><body>
+        <p>Item 1A. Risk Factors 12</p><p>{end} 30</p>
+        <p><b>Item 1. Business</b></p><p>{_FILLER}</p>
+        <p><b>Item 1A. Risk Factors</b></p>
+        <p>{_FILLER}</p>
+        <p>We face competition from companies such as Alphabet and Amazon.</p>
+        <p><b>{end}</b></p>
+        <p>None.</p>
+        </body></html>""".encode()
+        section = risk_factors.section_html(page, "10-K")
+        assert section is not None
+        text = _text(section)
+        assert text.startswith("Item 1A. Risk Factors We design")
+        assert "such as Alphabet and Amazon." in text
+        assert "None." not in text and "Item 1. Business" not in text
+
+
+def test_a_20f_s_risk_factors_are_its_item_3_to_the_whole_line_of_item_4():
+    # TSMC breaks a sentence's "Information on The Company – ..." over a
+    # line inside the risk factors; only Item 4's own heading ends them.
+    page = f"""<html><body>
+    <p>ITEM 3.KEY INFORMATION</p>
+    <p>Capitalization and Indebtedness Not applicable.</p>
+    <p>Risk Factors</p>
+    <p>{_FILLER} See "Item 4.</p>
+    <p>Information on The Company – Environmental Laws".</p>
+    <p>We compete with Intel and Samsung.</p>
+    <p>ITEM 4.INFORMATION ON THE COMPANY</p>
+    <p>Our business.</p>
+    </body></html>""".encode()
+    section = risk_factors.section_html(page, "20-F")
+    assert section is not None
+    text = _text(section)
+    assert "We compete with Intel and Samsung." in text
+    assert "Our business." not in text
+
+
+def test_an_integrated_report_s_cross_reference_is_no_risk_factors_section():
+    # ASML's 20-F index points to the report's own risk section.
+    page = f"""<html><body>
+    <p>Risk factors</p><p>{_FILLER}</p>
+    <p>Key information</p><p>D. Risk Factors</p><p>Risk - Risk factors</p>
+    <p>Information on the Company</p><p>Strategic report</p>
+    </body></html>""".encode()
+    assert risk_factors.section_html(page, "20-F") is None
 
 
 def test_a_contents_box_inside_the_proxy_discussion_ends_nothing():
@@ -246,7 +295,11 @@ def test_the_graph_s_sections_are_not_extracted_and_17_agrees():
 
     sql = Path("sql/diagnostics/17_kpis.sql").read_text()
     listed = "document_type NOT IN (" + ", ".join(f"'{t}'" for t in UNEXTRACTED) + ")"
-    assert set(UNEXTRACTED) == {business.DOCUMENT_TYPE, proxy.DOCUMENT_TYPE}
+    assert set(UNEXTRACTED) == {
+        business.DOCUMENT_TYPE,
+        proxy.DOCUMENT_TYPE,
+        risk_factors.DOCUMENT_TYPE,
+    }
     assert listed in sql
 
 

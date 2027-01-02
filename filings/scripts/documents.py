@@ -5,7 +5,7 @@ Usage:
     python -m filings.scripts.documents extract --companies 6,7,8 [--force]
 
 ``ingest`` stores each earnings exhibit (``edgar``), each 10-Q and 10-K's MD&A
-section and each 10-K and 20-F's headcount and business sections (``mdna``), each filing's tagged facts outside the statements
+section and each 10-K and 20-F's headcount, business and risk factors sections (``mdna``), each filing's tagged facts outside the statements
 (``xbrl``), each IR document (``ir``) and each proxy's compensation discussion
 (``proxy``) once: bytes in the blob store, a row
 in ``source_documents``. A document already stored is
@@ -14,9 +14,9 @@ only what is new. ``extract`` parses the tables of every stored HTML or XLSX
 document whose extraction is missing or older than the parser, replacing its
 ``document_cells`` rows, and rebuilds the company's sentences that state a
 stock split (``document_split_mentions``). Then ``make refresh STAGES=kpi``
-maps the cells to KPIs, and ``STAGES=splits`` reads the splits. The business
-and proxy sections are the entity graph's (``make graph-propose``) and are
-not extracted (:data:`UNEXTRACTED`).
+maps the cells to KPIs, and ``STAGES=splits`` reads the splits. The business,
+risk factors and proxy sections are the entity graph's (``make
+graph-propose``) and are not extracted (:data:`UNEXTRACTED`).
 """
 
 from __future__ import annotations
@@ -51,6 +51,7 @@ from filings.documents import (
     ir,
     mdna,
     proxy,
+    risk_factors,
     split_mentions,
     xbrl_facts,
     xbrl_instance,
@@ -74,7 +75,11 @@ SOURCES = ("edgar", "mdna", "xbrl", "ir", "proxy")
 #: their prose (:mod:`filings.graph`), and no KPI mapping may read a cell
 #: of them, so a company's KPI tables are the same with them stored or not.
 #: ``17`` leaves them out of the documents not extracted.
-UNEXTRACTED = (business.DOCUMENT_TYPE, proxy.DOCUMENT_TYPE)
+UNEXTRACTED = (
+    business.DOCUMENT_TYPE,
+    proxy.DOCUMENT_TYPE,
+    risk_factors.DOCUMENT_TYPE,
+)
 
 _INSERT = """
 INSERT INTO docs.source_documents (company_id, source, accession, url, form_type, items,
@@ -210,6 +215,7 @@ _REJECTION_RULES = {
     "mdna": lambda: mdna.SECTION_VERSION,
     "employees": lambda: employees.SECTION_VERSION,
     "business": lambda: business.SECTION_VERSION,
+    "risk_factors": lambda: risk_factors.SECTION_VERSION,
     "proxy": lambda: proxy.SECTION_VERSION,
 }
 
@@ -222,7 +228,8 @@ def _rejected_path(store: BlobStore, company_id: int, kind: str) -> Path:
 def _rejected(store: BlobStore, company_id: int, kind: str) -> set[str]:
     """Accessions read and rejected by ``kind``'s rule: 6-Ks whose text is no
     results document, filings before XBRL with no MD&A section found, annual
-    reports with no headcount or business section found, proxies with no
+    reports with no headcount, business or risk factors section found,
+    proxies with no
     compensation discussion found."""
     path = _rejected_path(store, company_id, kind)
     if not path.exists():
@@ -291,9 +298,10 @@ async def ingest_mdna(
     conn: asyncpg.Connection, company_id: int, store: BlobStore
 ) -> dict[str, int]:
     """The MD&A section of each 10-Q, 10-K and 20-F not stored yet, and the
-    headcount and business sections of each 10-K and 20-F
-    (:mod:`filings.documents.employees`, :mod:`filings.documents.business`),
-    from the same download; the count stored of each.
+    headcount, business and risk factors sections of each 10-K and 20-F
+    (:mod:`filings.documents.employees`, :mod:`filings.documents.business`,
+    :mod:`filings.documents.risk_factors`), from the same download; the
+    count stored of each.
 
     A 10-K whose Item 7 only refers to its Exhibit 13 has the exhibit's MD&A
     stored instead. A stored section that holds no discussion (a reference,
@@ -318,6 +326,8 @@ async def ingest_mdna(
     staffed |= _rejected(store, company_id, "employees")
     described = await _stored_accessions(conn, company_id, business.DOCUMENT_TYPE)
     described |= _rejected(store, company_id, business.DOCUMENT_TYPE)
+    risked = await _stored_accessions(conn, company_id, risk_factors.DOCUMENT_TYPE)
+    risked |= _rejected(store, company_id, risk_factors.DOCUMENT_TYPE)
     # The whole listing, stored filings included: a 10-Q before XBRL is
     # checked against the next annual report it lists.
     everything = await asyncio.to_thread(lambda: list(mdna.discover(ciks, set())))
@@ -326,7 +336,12 @@ async def ingest_mdna(
         for d in everything
         if d.form.startswith("10-K") and not d.form.endswith("/A") and d.report_date
     )
-    stored = {"mdna": 0, employees.DOCUMENT_TYPE: 0, business.DOCUMENT_TYPE: 0}
+    stored = {
+        "mdna": 0,
+        employees.DOCUMENT_TYPE: 0,
+        business.DOCUMENT_TYPE: 0,
+        risk_factors.DOCUMENT_TYPE: 0,
+    }
     for doc in everything:
         filing = own.get(doc.accession)
         if filing is not None:
@@ -353,7 +368,12 @@ async def ingest_mdna(
             and doc.accession not in described
             and annual_period is not None
         )
-        if not (wants_mdna or wants_staff or wants_business):
+        wants_risks = (
+            doc.form.split("/")[0] in risk_factors.FORMS
+            and doc.accession not in risked
+            and annual_period is not None
+        )
+        if not (wants_mdna or wants_staff or wants_business or wants_risks):
             continue
         url = doc.url
         try:
@@ -380,6 +400,16 @@ async def ingest_mdna(
                 data,
                 cast(tuple[int, int], annual_period),
                 business,
+            )
+        if wants_risks:
+            stored[risk_factors.DOCUMENT_TYPE] += await _store_section(
+                conn,
+                store,
+                company_id,
+                doc,
+                data,
+                cast(tuple[int, int], annual_period),
+                risk_factors,
             )
         if not wants_mdna:
             continue
@@ -454,9 +484,9 @@ async def _store_section(
     period: tuple[int, int],
     kind: Any,
 ) -> int:
-    """A section of an annual report (``kind``: the headcount section's
-    module or the business section's), stored under the filing's URL with
-    its own fragment; a report with none is remembered."""
+    """A section of an annual report (``kind``: the headcount, business or
+    risk factors section's module), stored under the filing's URL with its
+    own fragment; a report with none is remembered."""
     section = await asyncio.to_thread(kind.section_html, data, doc.form)
     if section is None:
         logger.info("No %s section found in %s", kind.DOCUMENT_TYPE, doc.url)

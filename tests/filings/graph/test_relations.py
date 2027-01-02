@@ -472,6 +472,67 @@ def test_the_model_s_competitors_are_checked_verified_and_kept_once():
     assert len(questions) == 3
 
 
+def test_the_risk_factors_are_read_for_competitors_under_their_own_name():
+    """A business section's prompt is as it was; the risk factors' names
+    its section, and they are read for no activity."""
+    batch = _sentences("We compete with Google and Apple.")
+    business = propose.competitor_prompt("Meta", "10-K", 2025, [], batch)
+    assert business.startswith(
+        "You read numbered sentences from the business section of Meta's annual"
+    )
+    prompts = []
+
+    def ask(prompt, schema):
+        prompts.append(prompt)
+        return dict(competitors=[dict(sentence=1, name="Google", segment="")])
+
+    found = propose.propose_competitors(
+        ask,
+        "Meta",
+        "10-K",
+        2025,
+        [],
+        ["Meta"],
+        batch,
+        section=propose.SECTIONS["risk_factors"],
+    )
+    assert [p.name for p in found] == ["Google"]
+    assert prompts[0].startswith(
+        "You read numbered sentences from the risk factors of Meta's annual report"
+    )
+    assert propose.ACTIVITY_SECTIONS == ("business",)
+
+
+def test_a_risk_factors_section_is_asked_about_competitors_only(monkeypatch):
+    import asyncio
+
+    from filings.scripts import graph_propose
+
+    async def no_segments(conn, company_id, year):
+        return []
+
+    text = (
+        "Competition\nWe face competition from companies such as Alphabet.\n"
+        "We sell advertising and cloud computing services worldwide to customers."
+    )
+    activities = propose.activities_of(
+        [dict(key="cloud", name="Cloud", description="", pattern=r"cloud computing")]
+    )
+    prompts = {}
+    monkeypatch.setattr(graph_propose, "year_segments", no_segments)
+    for kind in ("business", "risk_factors"):
+        doc = dict(fiscal_year=2025, form_type="10-K", document_type=kind)
+        read = asyncio.run(
+            graph_propose.read_section(
+                None, 9, doc, text, None, None, activities, "Meta", ["Meta"]
+            )
+        )
+        prompts[kind] = read.prompts
+    assert len(prompts["business"]) == 2
+    assert len(prompts["risk_factors"]) == 1
+    assert "from the risk factors of Meta" in prompts["risk_factors"][0]
+
+
 def _mention(
     predicate, obj, subject="", year=2025, url="https://example.com/10k#business"
 ):

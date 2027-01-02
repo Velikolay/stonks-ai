@@ -1,10 +1,14 @@
-"""The model's proposals of competitors and activities from business sections.
+"""The model's proposals of competitors and activities from business
+sections, and of competitors from risk factors.
 
 The model never reads a whole document. Code picks the sentences of a
-business section (:mod:`filings.documents.business`) that can name a
-competitor (they say compete, competitor or competition, or sit under a
-heading that does) or describe an activity (they match the activity's
-``pattern`` in ``activities.csv``), numbers them, and the model answers
+business section (:mod:`filings.documents.business`) or of the risk
+factors (:mod:`filings.documents.risk_factors`) that can name a competitor
+(they say compete, competitor or competition, or sit under a heading that
+does), and of a business section those that describe an activity (they
+match the activity's ``pattern`` in ``activities.csv``): risk factors
+describe what could go wrong, not the company's lines. It numbers them,
+and the model answers
 with a sentence number and what the sentence names: a competitor's name as
 printed, or an activity's key, and the segment it is about ("" for the
 company). The quote is the sentence itself, so it cannot be misquoted.
@@ -38,6 +42,12 @@ PROMPT_VERSION = 2
 
 #: ``(prompt, JSON schema) -> answer``, as :data:`filings.kpis.llm.Ask`.
 Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
+
+#: What the competitor prompt calls each section it reads, by document
+#: type; a business section's prompt is as it was before risk factors.
+SECTIONS = {"business": "the business section", "risk_factors": "the risk factors"}
+#: The document types whose sentences are read for activities too.
+ACTIVITY_SECTIONS = ("business",)
 
 #: Sentences per request.
 BATCH = 40
@@ -250,8 +260,9 @@ def competitor_prompt(
     year: int,
     segments: Sequence[str],
     batch: Sequence[Sentence],
+    section: str = SECTIONS["business"],
 ) -> str:
-    return f"""You read numbered sentences from the business section of {company}'s annual report ({form}, fiscal year {year}).
+    return f"""You read numbered sentences from {section} of {company}'s annual report ({form}, fiscal year {year}).
 
 List every company the sentences name as a competitor of {company}, or of one of its segments.
 
@@ -417,14 +428,16 @@ def propose_competitors(
     own_names: Sequence[str],
     items: Sequence[Sentence],
     verify: Optional[Ask] = None,
+    section: str = SECTIONS["business"],
 ) -> list[Proposal]:
-    """The competitors the model names in the sentences, checked, and,
-    with ``verify``, confirmed one question per name; each name once per
-    segment, at its first sentence."""
+    """The competitors the model names in the sentences of ``section``,
+    checked, and, with ``verify``, confirmed one question per name; each
+    name once per segment, at its first sentence."""
     out: dict[tuple[str, str], Proposal] = {}
     for batch in batches(items):
         answer = ask(
-            competitor_prompt(company, form, year, segments, batch), COMPETITOR_SCHEMA
+            competitor_prompt(company, form, year, segments, batch, section),
+            COMPETITOR_SCHEMA,
         )
         for raw in answer.get("competitors") or []:
             proposal = checked_competitor(raw, batch, segments, own_names)

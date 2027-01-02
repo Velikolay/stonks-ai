@@ -1,6 +1,7 @@
 company_id,name,entity,member,from_year,to_year,note
 0,Activision Blizzard,cik:718877,,,,"linker: Activision Blizzard, Inc. (CIK 718877; SIC 7372 Services-Prepackaged Software; DE; formerly ACTIVISION INC /NY (1995-2008)); as printed in company 8's 2019 document, rule:one-candidate"
 0,"Activision Blizzard, Inc.",cik:718877,,,,"linker: Activision Blizzard, Inc. (CIK 718877; SIC 7372 Services-Prepackaged Software; DE; formerly ACTIVISION INC /NY (1995-2008)); as printed in company 7's 2023 document, rule:one-candidate"
+0,Affiliated Computer Services,cik:2135,,,,"linker: AFFILIATED COMPUTER SERVICES INC (CIK 2135; SIC 7374 Services-Computer Processing & Data Preparation; DE); as printed in company 12's 2009 document, rule:one-candidate"
 0,Alliance Data Systems,cik:1101215,,,,"linker: BREAD FINANCIAL HOLDINGS, INC. (CIK 1101215; SIC 6141 Personal Credit Institutions; DE; formerly ALLIANCE DATA SYSTEMS CORP (2000-2022)); as printed in company 12's 2009 document, rule:one-candidate"
 0,Alliance Data Systems Corp.,cik:1101215,,,,"linker: BREAD FINANCIAL HOLDINGS, INC. (CIK 1101215; SIC 6141 Personal Credit Institutions; DE; formerly ALLIANCE DATA SYSTEMS CORP (2000-2022)); as printed in company 12's 2010 document, rule:one-candidate"
 0,Alliance Data Systems Corporation,cik:1101215,,,,"linker: BREAD FINANCIAL HOLDINGS, INC. (CIK 1101215; SIC 6141 Personal Credit Institutions; DE; formerly ALLIANCE DATA SYSTEMS CORP (2000-2022)); as printed in company 12's 2017 document, rule:one-candidate"
@@ -46,6 +47,7 @@ company_id,name,entity,member,from_year,to_year,note
 0,Juniper Networks,cik:1043604,,,,"linker: JUNIPER NETWORKS INC (CIK 1043604; SIC 3576 Computer Communications Equipment; DE); as printed in company 10's 2011 document, rule:one-candidate"
 0,"Juniper Networks, Inc.",cik:1043604,,,,"linker: JUNIPER NETWORKS INC (CIK 1043604; SIC 3576 Computer Communications Equipment; DE); as printed in company 8's 2017 document, rule:one-candidate"
 0,Just Eat Takeaway,cik:1792627,,,,"linker: Just Eat Takeaway.com N.V. (CIK 1792627; SIC 7389 Services-Business Services, NEC; P7; formerly Takeaway.com N.V./FI (2020-2020)); as printed in company 6's 2025 document, rule:one-candidate"
+0,Kellogg,cik:55067,,,,"linker: KELLANOVA (CIK 55067; SIC 2040 Grain Mill Products; DE; formerly KELLOGG CO (1994-2023)); as printed in company 12's 2009 document, rule:one-candidate"
 0,Kellogg Company,cik:55067,,,,"linker: KELLANOVA (CIK 55067; SIC 2040 Grain Mill Products; DE; formerly KELLOGG CO (1994-2023)); as printed in company 12's 2010 document, rule:one-candidate"
 0,KLA-Tencor Corporation,cik:319201,,,,"linker: KLA CORP (CIK 319201; SIC 3827 Optical Instruments & Lenses; DE; formerly KLA TENCOR CORP (1997-2019), KLA INSTRUMENTS CORP (1994-1997)); as printed in company 8's 2015 document, rule:one-candidate"
 0,"L Brands, Inc.",cik:701985,,,,"linker: Bath & Body Works, Inc. (CIK 701985; SIC 5990 Retail-Retail Stores, NEC; DE; formerly L Brands, Inc. (2013-2021), LIMITED BRANDS INC (2002-2013), LIMITED INC (1994-2002)); as printed in company 15's 2018 document, rule:one-candidate"
@@ -71,6 +73,7 @@ company_id,name,entity,member,from_year,to_year,note
 0,Safeway Inc.,cik:86144,,,,"linker: SAFEWAY INC (CIK 86144; SIC 5411 Retail-Grocery Stores; DE); as printed in company 15's 2015 document, rule:one-candidate"
 0,Schlumberger N.V.,cik:87347,,,,"linker: SLB LIMITED/NV (CIK 87347; SIC 1389 Oil & Gas Field Services, NEC; P8; formerly SCHLUMBERGER LIMITED/NV (2015-2025), SCHLUMBERGER LTD /NV/ (2002-2016), SCHLUMBERGER LTD /NY/ (1996-2002)); as printed in company 15's 2017 document, rule:one-candidate"
 0,Sears Holdings Corporation,cik:1310067,,,,"linker: SEARS HOLDINGS CORP (CIK 1310067; SIC 5311 Retail-Department Stores; DE); as printed in company 15's 2018 document, rule:one-candidate"
+0,Shell Oil,cik:89629,,,,"linker: SHELL OIL CO (CIK 89629; SIC 2911 Petroleum Refining; DE); as printed in company 12's 2009 document, rule:one-candidate"
 0,Smartsheet,cik:1366561,,,,"linker: SMARTSHEET INC (CIK 1366561; SIC 7372 Services-Prepackaged Software; WA; formerly SMARTSHEET.COM INC (2006-2016)); as printed in company 21's 2024 document, rule:one-candidate"
 0,Smartsheet Inc.,cik:1366561,,,,"linker: SMARTSHEET INC (CIK 1366561; SIC 7372 Services-Prepackaged Software; WA; formerly SMARTSHEET.COM INC (2006-2016)); as printed in company 21's 2023 document, rule:one-candidate"
 0,Splunk Inc.,cik:1353283,,,,"linker: SPLUNK INC (CIK 1353283; SIC 7372 Services-Prepackaged Software); as printed in company 18's 2023 document, rule:one-candidate"

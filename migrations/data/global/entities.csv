@@ -1,4 +1,5 @@
 company_id,key,name,kind,country,lei,note
+0,avride,Avride,company,NL,724500YP7NG3Z4WPCO02,"linker: AVRide B.V., GLEIF"
 0,beyondtrust,BeyondTrust Corporation,company,US,549300IBDF2N3BKYPO26,"linker: BEYONDTRUST CORPORATION, GLEIF"
 0,databricks,Databricks,company,US,984500FEDAC7FBD96273,"linker: DATABRICKS, INC., GLEIF"
 0,deliveroo,Deliveroo,company,GB,984500F6537F74DDEE77,"linker: DELIVEROO LIMITED, GLEIF"
@@ -13,8 +14,10 @@ company_id,key,name,kind,country,lei,note
 0,hsbc-north-america,HSBC North America,company,US,213800JCL1FHBQK3M654,"linker: HSBC NORTH AMERICA HOLDINGS INC., GLEIF"
 0,huawei,Huawei,company,CN,300300G4NLFHF8PDPY52,"linker: Huawei Technologies Co., Ltd., GLEIF"
 0,mediatek,MediaTek Inc.,company,TW,254900UEGBK1I4DM4E14,"linker: 聯發科技股份有限公司, GLEIF"
+0,motional,Motional,company,US,254900UY1VKSVQ8S8C67,"linker: Motional AD LLC, GLEIF"
 0,murata-manufacturing,"Murata Manufacturing Co., Ltd.",company,JP,529900QZG6DL8ZRI7140,"linker: 株式会社村田製作所, GLEIF"
 0,nestle-usa,Nestle USA,company,US,549300ZWOWV3MECPLN21,"linker: NESTLE USA, INC., GLEIF"
+0,nikon,Nikon,company,JP,549300X7LIS9RFELXJ98,"linker: NIKON CORPORATION, GLEIF"
 0,ola,Ola,company,IN,3358005EI53EZBOISD56,"linker: ANI TECHNOLOGIES PRIVATE LIMITED, GLEIF"
 0,openai,OpenAI,company,US,254900OPT2UAFWS7HF59,"linker: OPENAI GROUP PBC, GLEIF"
 0,osram-licht,OSRAM Licht AG,company,DE,549300SXOGQHLID37W55,"linker: OSRAM Licht AG, GLEIF"
