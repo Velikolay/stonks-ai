@@ -28,6 +28,11 @@ consensus on day D is the latest row with ``as_of <= D``.
   for earlier days (FactSet's month and three months before) follow the
   same rules as origin ``other_site``, under that site's own source.
 
+- A whole view (:func:`merge_whole`: the provider's quarterly record, read
+  again each month by the capture) extends the row of its origin in
+  effect on its day where the values are the same, however long since it
+  was seen, so a record that does not change adds no row.
+
 Nothing is ever deleted, and no stored row but one first seen on D changes
 its values.
 """
@@ -185,6 +190,40 @@ def merge_dated(
                 changes.extended.append((before.id, day))
             continue
         changes.inserted.append(NewRow(origin, group, day, day, values, url, quote))
+    changes.inserted.sort(key=lambda r: (str(r.group), r.as_of, r.origin))
+    return changes
+
+
+def merge_whole(
+    stored: Iterable[StoredRow],
+    observed: Sequence[Tuple[tuple, tuple]],
+    day: date,
+    origin: str,
+) -> RowChanges:
+    """The changes that ``observed``, every group of a view read whole on
+    ``day`` (the provider's record), makes to ``stored``. Per group, the row
+    of ``origin`` in effect on the day extends to it where the values are
+    the same, however long since it was seen; a row first seen that day
+    takes the new values; else a row of its own day. A group with a row of
+    ``origin`` after the day stays as stored, since what a later reading
+    gave stands (:func:`merge`'s rule)."""
+    changes = RowChanges()
+    rows: dict[tuple, List[StoredRow]] = {}
+    for s in stored:
+        if s.origin == origin:
+            rows.setdefault(s.group, []).append(s)
+    for group, values in observed:
+        mine = rows.get(group, [])
+        if any(r.as_of > day for r in mine):
+            continue
+        effective = max(mine, key=lambda r: r.as_of, default=None)
+        if effective is not None and effective.values == values:
+            if effective.seen_through < day:
+                changes.extended.append((effective.id, day))
+        elif effective is not None and effective.as_of == day:
+            changes.replaced.append((effective.id, values))
+        else:
+            changes.inserted.append(NewRow(origin, group, day, day, values))
     changes.inserted.sort(key=lambda r: (str(r.group), r.as_of, r.origin))
     return changes
 

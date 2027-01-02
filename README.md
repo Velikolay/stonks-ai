@@ -69,6 +69,7 @@ make estimates-capture-schedule   # prints the launchd agent: three runs a night
 make estimates-capture-verify     # the files against their manifests, and the coverage
 make estimates-universe-update    # Sundays: new listings in, delistings out
 make estimates-capture-sync       # the files to the bucket (estimates-capture-pull: back)
+make estimates-import TICKERS=AAPL   # a company's captured days into the database, once onboarded
 ```
 
 A server runs both from systemd timers, and syncs to an S3-style bucket:

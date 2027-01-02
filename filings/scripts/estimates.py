@@ -6,6 +6,7 @@
     python -m filings.scripts.estimates ingest --tickers AAPL,TSM  # or --companies 1,19
     python -m filings.scripts.estimates ingest --backfill --weeks 20 --tickers AAPL
     python -m filings.scripts.estimates reread --tickers AAPL      # stored archived pages, read again
+    python -m filings.scripts.estimates import --tickers AAPL --dry-run  # the capture's files, section 18.7
     python -m filings.scripts.estimates backup backups/            # every raw row, by ticker
     python -m filings.scripts.estimates restore backups/estimates-20261226-221500.jsonl.gz
     python -m filings.scripts.estimates due                        # what the agent tier should read next
@@ -31,6 +32,11 @@ stopped and started again. ``reread`` reads the copies stored again, from
 the text their payloads kept, after a change to the parser: it adds the
 periods a day's copy gives and its stored rows lack, and downloads nothing.
 
+``import`` reads the capture's files (``make estimates-capture``, section
+18.7) into the raw tables, as the live ingest would have stored each day
+(:mod:`filings.market.estimates.capture_import`), then refreshes like an
+ingest. Pull the bucket first (``make estimates-capture-pull``).
+
 An ingest holds the estimates lock (``ESTIMATES_LOCK``) while it stores the
 day's consensus and refreshes, and a backfill for each page it writes. An
 ingest that finds it held waits up to 15 minutes, then stops with exit
@@ -51,7 +57,7 @@ import json
 import logging
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Protocol, Sequence
 
@@ -61,8 +67,10 @@ from filings.db import AsyncFilingsDatabase
 from filings.db.estimates import FAILED, LOCK_WAIT, OK, TABLE_ORDER, from_json, to_json
 from filings.documents.store import BlobStore
 from filings.market.estimates import archive as estimates_archive
+from filings.market.estimates import capture, capture_import, membership
 from filings.market.estimates import provider as estimates_provider
-from filings.market.estimates import site_archives
+from filings.market.estimates import site_archives, universe
+from filings.market.estimates.capture_import import Imported
 from filings.market.estimates.ingest import (
     JOBS,
     ArchiveProvider,
@@ -145,6 +153,114 @@ def backfill_summary(backfills: Sequence[Backfill]) -> str:
             f"{b.snapshots:>5} {b.extended:>5} {b.message or '; '.join(b.warnings[:3])}"
         )
     return "\n".join(lines)
+
+
+def import_summary(outcomes: Sequence[Imported], dry_run: bool = False) -> str:
+    """One line per listing: the captured days read and what they wrote."""
+    header = (
+        f"{'ticker':<8} {'company':>7} {'status':<7} {'days':>5} {'had':>5} "
+        f"{'first':<10} {'last':<10} {'new':>5} {'seen':>5} {'redone':>6} "
+        f"{'actual':>6} {'record':>6} {'report':>6} message"
+    )
+    lines = [header, "-" * len(header)]
+    for o in outcomes:
+        lines.append(
+            f"{o.listing.ticker:<8} {o.listing.company_id:>7} {o.status:<7} "
+            f"{o.days:>5} {o.skipped:>5} {str(o.first or ''):<10} "
+            f"{str(o.last or ''):<10} {o.inserted:>5} {o.extended:>5} "
+            f"{o.replaced:>6} {o.actuals:>6} {o.records:>6} {o.reports:>6} "
+            f"{o.message or '; '.join(o.warnings[:3])}"
+        )
+    new = sum(o.inserted + o.replaced for o in outcomes)
+    bad = sum(o.status != OK for o in outcomes)
+    lines.append(
+        f"{len(outcomes)} listings, {new} snapshots "
+        f"{'to write (dry run: nothing written)' if dry_run else 'written'}, "
+        f"{bad} failed"
+    )
+    return "\n".join(lines)
+
+
+async def import_capture(
+    *,
+    database_url: str,
+    tickers: Sequence[str],
+    companies: Sequence[int],
+    root: Path,
+    start: Optional[date] = None,
+    end: Optional[date] = None,
+    dry_run: bool = False,
+    jobs: int = JOBS,
+    payloads: Optional[Any] = None,
+    seed_path: Path = universe.SEED_PATH,
+) -> int:
+    """Import the listings' captured days from ``root`` (section 18.7), then
+    refresh the companies it changed. Returns the process exit code."""
+    if not (root / "yahoo").is_dir():
+        raise EstimatesError(
+            f"{root} holds no capture: make estimates-capture-pull fetches the "
+            "bucket's, or set ESTIMATES_CAPTURE_DIR"
+        )
+    blobs = BlobStore() if payloads is None else payloads
+    database = AsyncFilingsDatabase(database_url)
+    await database.initialize()
+    try:
+        listings, problems = await resolve_listings(
+            database.prices, tickers=tickers, companies=companies
+        )
+        for problem in problems:
+            logger.error("%s", problem)
+        if not listings:
+            raise EstimatesError("no priced listing matches")
+        ciks = await database.estimates.ciks([x.company_id for x in listings])
+        rows = membership.every_row(root) + (
+            universe.read(seed_path) if seed_path.exists() else []
+        )
+        symbols = {
+            x.company_id: capture_import.symbols_of(rows, ciks.get(x.company_id, ()))
+            for x in listings
+        }
+        wanted = set().union(*symbols.values())
+        summaries = capture_import.captured(
+            root, capture.QUOTE_SUMMARY, wanted, start, end
+        )
+        records = capture_import.captured(root, capture.RECORD, wanted, start, end)
+        outcomes = []
+        for listing in listings:
+            mine = ciks.get(listing.company_id, set())
+            outcome = Imported(listing)
+            try:
+                if not mine:
+                    outcome.message = "no CIK of the company in core.filing_entities"
+                elif not symbols[listing.company_id]:
+                    outcome.message = "never asked by the capture"
+                else:
+                    outcome = await capture_import.import_listing(
+                        database.estimates,
+                        listing,
+                        capture_import.of_company(summaries, mine),
+                        capture_import.of_company(records, mine),
+                        blobs,
+                        dry_run=dry_run,
+                    )
+            except Exception as exc:  # noqa: BLE001 - kept to its listing
+                logger.exception("%s: the import failed", listing.ticker)
+                outcome.status = FAILED
+                outcome.message = f"{type(exc).__name__}: {exc}"
+            outcomes.append(outcome)
+        print(import_summary(outcomes, dry_run), flush=True)
+        if dry_run:
+            return 1 if problems or any(o.status != OK for o in outcomes) else 0
+        report = await refresh_estimates(
+            [o.listing.company_id for o in outcomes if o.changed],
+            database_url,
+            jobs,
+            database.estimates,
+        )
+        bad = bool(problems) or any(o.status != OK for o in outcomes) or not report.ok
+        return 1 if bad else 0
+    finally:
+        await database.aclose()
 
 
 async def ingest(
@@ -578,6 +694,25 @@ def _parse_args(argv: Optional[Sequence[str]] = None) -> argparse.Namespace:
     )
     again.add_argument("--tickers", help="Comma-separated tickers, e.g. AAPL,TSM")
     again.add_argument("--companies", help="Comma-separated company ids, e.g. 1,19")
+    bring = commands.add_parser(
+        "import", help="Store the capture's files as the ingest would have"
+    )
+    bring.add_argument("--tickers", help="Comma-separated tickers, e.g. AAPL,TSM")
+    bring.add_argument("--companies", help="Comma-separated company ids, e.g. 1,19")
+    bring.add_argument(
+        "--from", dest="start", type=date.fromisoformat, help="First day, YYYY-MM-DD"
+    )
+    bring.add_argument(
+        "--to", dest="end", type=date.fromisoformat, help="Last day, YYYY-MM-DD"
+    )
+    bring.add_argument(
+        "--dry-run", action="store_true", help="Count what it would write; write none"
+    )
+    bring.add_argument(
+        "--root",
+        type=Path,
+        help="The capture's root (default: ESTIMATES_CAPTURE_DIR, else ~/.edgar/_capture)",
+    )
     dump = commands.add_parser("backup", help="Write every raw row to a directory")
     dump.add_argument("dest", type=Path)
     load = commands.add_parser("restore", help="Load a backup, merging")
@@ -616,6 +751,18 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
             return asyncio.run(backup(database_url=database_url, dest=args.dest))
         if args.command == "restore":
             return asyncio.run(restore(database_url=database_url, src=args.src))
+        if args.command == "import":
+            return asyncio.run(
+                import_capture(
+                    database_url=database_url,
+                    tickers=_csv(args.tickers),
+                    companies=_companies(args.companies),
+                    root=args.root or capture.default_root(),
+                    start=args.start,
+                    end=args.end,
+                    dry_run=args.dry_run,
+                )
+            )
         if args.command == "reread":
             return asyncio.run(
                 reread(

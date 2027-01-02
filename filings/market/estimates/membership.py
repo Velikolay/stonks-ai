@@ -173,6 +173,21 @@ def read_members(root: Path) -> Optional[list[Member]]:
     return parse(path.read_text(encoding="utf-8")) if path else None
 
 
+def every_row(root: Path) -> list[Member]:
+    """Every row any list under ``<root>/universe/`` ever held: the live
+    lists, the lists the capture asked, and the first night's. The import
+    joins a company's symbols by its CIK from them (docs/estimates.md,
+    section 18.7)."""
+    paths = files(root, MEMBERS, "csv") + files(root, ASKED, "csv")
+    base = root / UNIVERSE
+    if base.is_dir():
+        paths += sorted(base.glob("*.csv"))
+    rows: list[Member] = []
+    for path in paths:
+        rows += parse(path.read_text(encoding="utf-8"))
+    return rows
+
+
 def write_members(root: Path, stamp: str, host: str, members: Sequence[Member]) -> Path:
     path = path_for(root, MEMBERS, stamp, host, "csv")
     capture.write_new(path, render(members).encode())

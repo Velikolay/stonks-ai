@@ -6,7 +6,7 @@ back, merging."""
 from __future__ import annotations
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 
@@ -19,6 +19,7 @@ from filings.core import db as refresh_db
 from filings.core.schemas import TABLES
 from filings.db.companies import TickerInUse
 from filings.db.estimates import FAILED, OK
+from filings.market.estimates import capture, universe
 from filings.market.estimates.ingest import (
     Backfill,
     backfill_archive,
@@ -26,7 +27,7 @@ from filings.market.estimates.ingest import (
     reread_archive,
     update_listing,
 )
-from filings.market.estimates.yahoo import parse
+from filings.market.estimates.yahoo import canonical, parse
 from filings.market.prices.ingest import Listing
 from filings.models.estimates import Consensus
 from filings.scripts import estimates as script
@@ -695,3 +696,71 @@ async def test_the_ratios_read_the_forward_base_in_effect_on_each_close(
     base("2026-09-20", "8.2")
     assert await db.estimates.ratio_reads([listing.company_id]) != first
     assert await db.estimates.ratio_reads([]) == {}
+
+
+async def test_the_capture_imports_once_and_a_dry_run_writes_nothing(
+    db, listing, test_engine, tmp_path, test_db_url
+):
+    with test_engine.begin() as conn:
+        conn.execute(
+            text(
+                "INSERT INTO core.filing_entities (registry, number, status, "
+                "company_id) VALUES ('SEC', '320193', 'active', :company)"
+            ),
+            {"company": listing.company_id},
+        )
+    assert await db.estimates.ciks([listing.company_id]) == {
+        listing.company_id: {320193}
+    }
+    body = json.loads((FIXTURES / "yahoo_estimates_aapl.json").read_bytes())
+    root = tmp_path / "capture"
+    for n in range(3):
+        day = DAY + timedelta(days=n)
+        writer = capture.PartWriter(
+            root, "yahoo", capture.QUOTE_SUMMARY, f"{day:%Y%m%d}T020000Z", "host"
+        )
+        writer.add(
+            capture.Line(
+                symbol="AAPL",
+                as_of=day,
+                fetched_at=datetime(
+                    day.year, day.month, day.day, 2, tzinfo=timezone.utc
+                ),
+                kind=capture.QUOTE_SUMMARY,
+                status=capture.OK,
+                url="https://example/AAPL",
+                cik=320193,
+                body=canonical(body),
+            )
+        )
+        writer.seal()
+    seed = tmp_path / "universe.csv"
+    seed.write_text(
+        universe.render(
+            [universe.Member("AAPL", 320193, "Apple", "Nasdaq", "10-K", "large", DAY)]
+        )
+    )
+    run = dict(
+        database_url=test_db_url,
+        tickers=["AAPL"],
+        companies=[],
+        root=root,
+        payloads=_Blobs(),
+        seed_path=seed,
+    )
+    assert await script.import_capture(dry_run=True, **run) == 0
+    assert _count(test_engine, "estimate_snapshots") == 0
+
+    assert await script.import_capture(**run) == 0
+    snapshots = _count(test_engine, "estimate_snapshots")
+    assert snapshots > 8 and _count(test_engine, "estimate_payloads") == 3
+    series = await db.estimates.series(listing.ticker_id, "yahoo")
+    assert series is not None
+    assert (series.last_as_of, series.next_earnings) == (
+        DAY + timedelta(days=2),
+        date(2027, 1, 28),
+    )
+
+    assert await script.import_capture(**run) == 0
+    assert _count(test_engine, "estimate_snapshots") == snapshots
+    assert _count(test_engine, "estimate_payloads") == 3
