@@ -13,6 +13,7 @@ company_id,key,name,kind,country,lei,note
 0,heidenhain,Heidenhain Corporation,company,US,529900L6IOBL6056W564,"linker: HEIDENHAIN CORPORATION, GLEIF"
 0,hsbc-north-america,HSBC North America,company,US,213800JCL1FHBQK3M654,"linker: HSBC NORTH AMERICA HOLDINGS INC., GLEIF"
 0,huawei,Huawei,company,CN,300300G4NLFHF8PDPY52,"linker: Huawei Technologies Co., Ltd., GLEIF"
+0,ifood,iFood,company,BR,25490042AZUSNKDAKN27,"linker: IFOOD.COM AGENCIA DE RESTAURANTES ONLINE S.A., GLEIF"
 0,mediatek,MediaTek Inc.,company,TW,254900UEGBK1I4DM4E14,"linker: 聯發科技股份有限公司, GLEIF"
 0,motional,Motional,company,US,254900UY1VKSVQ8S8C67,"linker: Motional AD LLC, GLEIF"
 0,murata-manufacturing,"Murata Manufacturing Co., Ltd.",company,JP,529900QZG6DL8ZRI7140,"linker: 株式会社村田製作所, GLEIF"
@@ -25,4 +26,5 @@ company_id,key,name,kind,country,lei,note
 0,renesas-electronics,Renesas Electronics Corporation,company,JP,5299000EPC47VJQOFB81,"linker: ルネサスエレクトロニクス株式会社, GLEIF"
 0,rocket-software,"Rocket Software, Inc.",company,US,549300PVG26ISP5X1556,"linker: ROCKET SOFTWARE, INC., GLEIF"
 0,tencent,Tencent,company,KY,254900N4SLUMW4XUYY11,"linker: 騰訊控股有限公司, GLEIF"
+0,bytedance,ByteDance,company,KY,54930057HU24VGK3CO92,"linker: BYTEDANCE LTD., GLEIF; TikTok's owner, for Meta's TikTok"
 0,wesfarmers,Wesfarmers Limited,company,AU,5493003L32ZX9557ST85,"linker: WESFARMERS LIMITED, GLEIF"
