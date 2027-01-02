@@ -4262,8 +4262,11 @@ make diagnose COMPANY_IDS=7 FILES=23     # no graph or SIC code, a graph off its
   longer reads (`not read`), and accepts it again if it reads it again;
   it never changes a reader's decision. The model reads the business
   sections' sentences code picks (competitors, activities) and the risk
-  factors' (competitors only), answers by
-  sentence number, and what passes the checks and the verifier stays
+  factors' (competitors only), a sentence opening on an example after one
+  that names competitors with it, answers by sentence number, and what
+  passes the checks (a name before parentheses is the company outside
+  them; a risk factor's competitor is on a segment only where its words
+  name the segment) and the verifier stays
   proposed until a reader decides it (`/admin/graph-review`). A reader's
   decision replaces the rule's. Each model run is estimated with
   `DRY_RUN=1` and asked for first.

@@ -440,6 +440,104 @@ def test_the_candidates_are_the_sentences_that_can_name_a_competitor():
     ]
 
 
+def test_an_example_after_a_sentence_naming_competitors_is_read_with_it():
+    text = (
+        "Our competitors may use their market position to dissuade customers. "
+        "For example, Intel Corporation (Intel) uses its market position to price "
+        "aggressively. These activities reduced our sales. Similarly, Nvidia "
+        "Corporation (Nvidia) leverages its software ecosystem.\n"
+        "For example, Micron sells memory under export rules.\n"
+        "Competition laws apply to us in the European Union. For example, "
+        "the European Commission fined Google.\n"
+    )
+    found = propose.competitor_sentences(text)
+    # The examples in the paragraph that names competitors are read, each
+    # after that sentence; one in another paragraph, or after a sentence
+    # that says competition laws, is not.
+    assert [(s.text[:24], s.context[:15]) for s in found] == [
+        ("For example, Intel Corpo", "Our competitors"),
+        ("Similarly, Nvidia Corpor", "Our competitors"),
+        ("Competition laws apply t", ""),
+    ]
+    prompt = propose.competitor_prompt("AMD", "10-K", 2025, [], found[:1])
+    assert "[1] (after “Our competitors may use" in prompt
+    question = propose.verify_question(
+        "AMD", "", "Intel Corporation", found[0].text, found[0].context
+    )
+    assert question.startswith("Passage from AMD's annual report:\n“Our competitors")
+    assert propose.verify_question("AMD", "", "Intel", "We compete with Intel.") == (
+        propose.verify_question("AMD", "", "Intel", "We compete with Intel.", "")
+    )
+
+
+def test_a_name_before_parentheses_is_the_company_and_a_brand_may_start_lower():
+    batch = _sentences(
+        "Companies that compete with us include Alphabet (Waymo), Amazon (Zoox), "
+        "and Tesla, and in delivery DoorDash, iFood and ifood clones."
+    )
+
+    def name(printed):
+        found = propose.checked_competitor(
+            dict(sentence=1, name=printed, segment="", market=""), batch, [], ["Uber"]
+        )
+        return None if found is None else found.name
+
+    assert name("Alphabet (Waymo)") == "Alphabet"
+    assert name("Amazon (Zoox)") == "Amazon"
+    assert name("Tesla") == "Tesla"
+    assert name("iFood") == "iFood"
+    assert name("ifood") is None
+
+
+def test_a_risk_factors_competitor_is_on_its_segment_only_where_named():
+    batch = [
+        propose.Sentence(
+            1,
+            "We face competitive products and services, such as TikTok, that "
+            "reduced engagement with our products.",
+        ),
+        propose.Sentence(
+            2, "We compete with ridesharing companies such as Lyft and Bolt."
+        ),
+        propose.Sentence(
+            3,
+            "Our Reality Labs products compete with Apple's headsets.",
+        ),
+    ]
+    words = {
+        "Family of Apps": propose.SegmentWords(("Family of Apps", "FoA")),
+        "Mobility": propose.SegmentWords(
+            ("Mobility",), (re.compile(r"ride-?shar|ride-?hail", re.I),)
+        ),
+    }
+
+    def ask(prompt, schema):
+        return dict(
+            competitors=[
+                dict(sentence=1, name="TikTok", segment="Family of Apps", market=""),
+                dict(sentence=2, name="Lyft", segment="Mobility", market=""),
+                dict(sentence=3, name="Apple", segment="Reality Labs", market=""),
+            ]
+        )
+
+    segments = ["Family of Apps", "Mobility", "Reality Labs"]
+    found = propose.propose_competitors(
+        ask, "Co", "10-K", 2025, segments, ["Co"], batch, segment_words=words
+    )
+    # TikTok's sentence names no segment: the company's. Lyft's names
+    # Mobility's activity, Apple's its segment by name, which is its words
+    # where none are given.
+    assert [(p.name, p.segment) for p in found] == [
+        ("TikTok", ""),
+        ("Lyft", "Mobility"),
+        ("Apple", "Reality Labs"),
+    ]
+    business = propose.propose_competitors(
+        ask, "Co", "10-K", 2025, segments, ["Co"], batch
+    )
+    assert [p.segment for p in business] == segments
+
+
 def test_the_model_s_competitors_are_checked_verified_and_kept_once():
     batch = _sentences(
         "Our competitors include AMD, Intel and Huawei.",

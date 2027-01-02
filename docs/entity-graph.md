@@ -560,10 +560,34 @@ and `make review-restore` loads them back.
   (they match the activity's `pattern`), numbers them, and the model
   answers by sentence number: a competitor's name as printed or an
   activity's key, and the segment it is about. The quote is the sentence
-  itself. The checks then hold that a competitor's name is printed in its
-  sentence and is neither the company nor one of its segments, that an
-  activity is in the catalog and its pattern matches the sentence, and
-  that a segment is one the company reports that year. The verifier then
+  itself. A sentence that opens on an example ("For example", "For
+  instance", "Similarly", "In particular", "Specifically", "Likewise"),
+  in a paragraph whose earlier sentence names competitors, is a
+  candidate too, shown and verified after that sentence ("[7] (after
+  “...”) ..."): AMD's fiscal 2025 names Intel and Nvidia only in "For
+  example, Intel Corporation (Intel) uses its microprocessor market
+  position ..." and "Similarly, Nvidia ...", after "Our competitors
+  ...". Over the latest three years of every stored section that adds
+  27 sentences; any later sentence of a paragraph that says compete
+  would have added 1,114. The checks then hold that a competitor's name
+  is printed in its sentence and is neither the company nor one of its
+  segments, that an activity is in the catalog and its pattern matches
+  the sentence, and that a segment is one the company reports that
+  year. A name printed with a parenthesis after it ("Alphabet (Waymo)",
+  "Amazon (Zoox)") is the company outside it, and a name may open on a
+  small letter where the rest of its first word has a capital ("iFood",
+  "eBay"). A risk factor's competitor keeps its segment only where the
+  sentence, the one it continues or its heading names it, by one of the
+  segment's names or the words of an activity the segment is tagged
+  with, else it is the company's (`on_named_segment`,
+  `NAMED_SEGMENT_SECTIONS`): Meta's TikTok, Apple and Google had been
+  filed on Family of Apps. Measured on the decided mentions, the rule
+  kept all 61 accepted risk factor mentions on their segments and moved
+  12 of the 13 rejected as `subject` to the company. The business
+  sections are laid out by segment, and no reader rejected their
+  segment answers; the same rule would have moved 19 accepted ones
+  (Costco's "U.S.", Uber's autonomous vehicles), so it reads the risk
+  factors alone. The verifier then
   asks one question per competitor (does the sentence say the two
   compete?) and one per activity and segment (does the sentence make it
   the company's own business, what it makes, sells or operates for its
@@ -574,7 +598,10 @@ and `make review-restore` loads them back.
   Apple's online store, a co-branded card a bank issues. A full stop after
   an initial that follows another ends no sentence ("C.H. Robinson",
   "J.P. Morgan"). The prompts' version is in each mention's method
-  (`llm:<model>:2`; 2 added the activity questions). What survives stays
+  (`llm:<model>:3`; 2 added the activity questions, 3 the sentences
+that give an example of the one before). A mention's key holds no
+version, so a new version keeps the decisions of the mentions it
+proposes again. What survives stays
   proposed until a reader decides it. The model is the KPI tier's (`KPI_LLM_*`, reasoning
   off), its answers cached as that tier's are. `DRY_RUN=1` asks nothing
   and writes nothing: it counts the peer group mentions and the model's
@@ -671,6 +698,8 @@ prompt, the checks, or the label).
 | `business-2025` | test | AMD, Costco and Uber | competitors by segment and activities |
 | `risk-factors` | dev | the latest 10-K risk factors of Alphabet, Microsoft, Netflix, NVIDIA and Moody's | competitors (Netflix's Amazon; the others none) |
 | `risk-factors` | test | Uber, Meta, AMD, Visa and SoFi | competitors, a segment where the sentence names one (SoFi's none) |
+| `risk-factors-2` | dev | Apple's fiscal 2026, Uber's, Meta's and AMD's FY2024 and ASML's FY2016 risk factors | competitors (Apple's platforms all optional) |
+| `risk-factors-2` | test | Microsoft's fiscal 2025, Netflix's FY2024, Visa's fiscal 2025, Mastercard's and Palantir's FY2025 | competitors (Microsoft's, Mastercard's and Palantir's none) |
 
 No company is in both splits of a set. `make graph-eval SPLIT=dev`
 scores a split; `RULES_ONLY=1` scores the proxies alone and asks the
@@ -831,6 +860,30 @@ documents, since the test documents have now been read:
   after one that does, so no candidate sentence held them. A risk
   factor's heading is a sentence in bold, which `heading_before` does
   not read as a competition heading.
+
+All three were fixed on 2027-01-02 (the reader's rules above), with
+a fourth the new dev documents showed: Uber's FY2024 "iFood" failed the
+capital check. They were measured on a new set, `risk-factors-2`,
+labelled from the documents before the fixed reader ran on them:
+
+| Set | Split | Before | After |
+| --- | --- | --- | --- |
+| `risk-factors-2` | dev (5 documents) | 32 right, 3 wrong, 4 missed (91.4%, 88.9%) | 36, 0, 0 (100%, 100%) |
+| `risk-factors-2` | test (5, scored once, after) | | 5, 0, 1 (100%, 83.3%) |
+| `risk-factors` | test (seen) | 23, 5, 7 (82.1%, 76.7%) | 30, 0, 0 (100%, 100%) |
+| `business-2025` | test | 45, 8, 4 | 45, 6, 4: Uber's "Alphabet (Waymo)" and "Amazon (Zoox)" under Mobility, wrong before, now Alphabet and Amazon |
+
+The other sets (`risk-factors` dev, `business-2025` dev, `peer-groups`)
+scored as before, and no right answer was lost. The test's one miss is
+Visa's UnionPay, named in "regulatory barriers shield UnionPay from
+competition in China", which the model did not give. A fix known and
+left: AMD's FY2024 risk factor titled "Nvidia's dominance ... compete"
+is no candidate, since its only capital is its first word and
+`heading_before` reads it as no heading. The runs cost under a cent.
+The mentions on rag_db are as the reader of before proposed them; a
+new `graph-propose` of the risk factors would propose Meta's
+competitors at company level, AMD's fiscal 2025 Intel and Nvidia and
+Uber's iFood, as new mentions for review.
 
 All 127 were decided by a reader through `/admin/graph-review` on
 2027-01-02, each against its sentence. 114 were accepted and 13
@@ -1160,7 +1213,22 @@ other pipeline's snapshot stays equal.
    3/4/5, from EDGAR's structured XML. (c) 13F: the holdings of tracked
    issuers only, by CUSIP, each quarter, so the store holds who owns the
    onboarded companies, not whole portfolios (`make holdings-ingest`,
-   scheduled quarterly).
+   scheduled quarterly). (d) `subsidiary_of`, from Exhibit 21, 8-K Item
+   2.01 and the companies' own words ("Zoox (a subsidiary of Amazon)" in
+   Uber's risk factors). When it is built, a competitor printed as a
+   subsidiary moves onto a node of its own, with a `subsidiary_of` edge
+   to its parent, in place of the parent (decided 2027-01-02): today
+   Uber's "Waymo" is an alias of Alphabet, limited to Uber, and
+   "Alphabet (Waymo)" and "Amazon (Zoox)" resolve to the company outside
+   the parentheses, so Uber's edges read Uber to Alphabet and to Amazon,
+   and its "Zoox" resolves to nothing and makes no edge. The mentions
+   keep the name as printed and the sentence, which is what the move
+   reads: the alias becomes an entity row, the parenthesised names are
+   read as the subsidiary inside them, and the comp score rolls the
+   subsidiary's edges up to the parent. Waymo is also a business of
+   Alphabet's Other Bets segment, as Alphabet's 10-K says ("In Other
+   Bets, our fully autonomous driving technology company, Waymo, ..."),
+   so its node may belong to that segment as well.
 7. **UI, skills and AGENTS.md.** In stonks-ui: a comps page, a comp table
    and a flow graph. Two skills: `fix-graph` (the triage of `23` and
    `24`, aliases, pins and vetoes) and `review-relationship-proposals`.
