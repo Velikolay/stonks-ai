@@ -13,11 +13,17 @@ with a sentence number and what the sentence names: a competitor's name as
 printed, or an activity's key, and the segment it is about ("" for the
 company). The quote is the sentence itself, so it cannot be misquoted.
 
+A sentence that gives an example of the one before it ("For example,
+Intel Corporation (Intel) uses ...") says no compete itself: it is read
+where an earlier sentence of its paragraph names competitors, and shown
+after that sentence.
+
 Every answer then passes deterministic checks (:func:`checked_competitor`,
 :func:`checked_activity`): a competitor's name is printed in its sentence
 and is neither the company nor one of its segments; an activity is in the
 catalog and its pattern matches the sentence; a segment is one of those
-listed. An answer that passes is put to the verifier, one question per
+listed, and in the risk factors one its sentence names, else the
+competitor is the company's (:func:`on_named_segment`). An answer that passes is put to the verifier, one question per
 competitor's name (:func:`verify_question`) and per activity and segment
 (:func:`activity_question`), which asks whether the sentence makes the
 activity the company's own business: an activity's words match many a
@@ -37,8 +43,9 @@ from typing import Any, Callable, Iterable, Optional, Sequence
 
 #: The version of the prompts: a mention's method names it, so a changed
 #: prompt's mentions are told from the old ones'. 2: the verifier asks
-#: about activities too.
-PROMPT_VERSION = 2
+#: about activities too. 3: a sentence that gives an example of the one
+#: before it is shown, and verified, after the sentence it continues.
+PROMPT_VERSION = 3
 
 #: ``(prompt, JSON schema) -> answer``, as :data:`filings.kpis.llm.Ask`.
 Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
@@ -48,6 +55,11 @@ Ask = Callable[[str, dict[str, Any]], dict[str, Any]]
 SECTIONS = {"business": "the business section", "risk_factors": "the risk factors"}
 #: The document types whose sentences are read for activities too.
 ACTIVITY_SECTIONS = ("business",)
+#: The document types where a competitor is on a segment only where its
+#: sentence names it (:func:`on_named_segment`). A business section is laid
+#: out by segment, and no reader rejected the segment it gave; risk factors
+#: are laid out by risk.
+NAMED_SEGMENT_SECTIONS = ("risk_factors",)
 
 #: Sentences per request.
 BATCH = 40
@@ -62,6 +74,19 @@ COMPETE = re.compile(r"\bcompet\w*", re.I)
 COMPETITION_HEADING = re.compile(
     r"^(?:our\s+)?(?:competition|competitors|competitive\s+\w+)\b", re.I
 )
+#: A sentence that names competitors, whose paragraph's examples can name
+#: one without saying so ("Our competitors may use their market position
+#: ...", then "For example, Intel Corporation (Intel) uses ...").
+COMPETITORS = re.compile(r"\bcompetitors?\b", re.I)
+#: A sentence that opens as an example of what its paragraph said before.
+EXAMPLE = re.compile(
+    r"(?:for example|for instance|similarly|in particular|specifically|likewise)\b",
+    re.I,
+)
+#: A name printed with another in parentheses after it, a subsidiary or a
+#: short form ("Alphabet (Waymo)", "Intel Corporation (Intel)", "Zoox (a
+#: subsidiary of Amazon)"): the name before them is the company's.
+_PARENTHESES = re.compile(r"(.+?)\s*\([^()]*\)")
 _HEADING_CHARS = 80
 #: A sentence ends at a full stop, a question or an exclamation mark
 #: before a capital, a digit or a quote, and at every line break.
@@ -77,11 +102,23 @@ _ABBREVIATION = re.compile(
 
 @dataclass(frozen=True)
 class Sentence:
-    """A sentence of a document, its number in the prompt and its heading."""
+    """A sentence of a document, its number in the prompt and its heading;
+    for an example that names no competition itself, the sentence of its
+    paragraph that names the competitors it continues (``context``)."""
 
     number: int
     text: str
     heading: str = ""
+    context: str = ""
+
+
+@dataclass(frozen=True)
+class SegmentWords:
+    """What names a segment in a sentence: its names, and the patterns of
+    the activities it is tagged with ("ridesharing" is Mobility's)."""
+
+    names: tuple[str, ...]
+    patterns: tuple[re.Pattern[str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -153,18 +190,33 @@ def competitor_sentences(text: str) -> list[Sentence]:
     """The sentences that can name a competitor, numbered from 1: each that
     says compete, competitor or competition, or that sits under a heading
     that does, and prints a capitalised word after its first. A heading
-    is no sentence."""
+    is no sentence. So is an example ("For example", "Similarly") that
+    says none of them, where an earlier sentence of its paragraph (a line)
+    names competitors: it carries that sentence as its ``context``, as
+    AMD's "Our competitors may use their market position ..." before "For
+    example, Intel Corporation (Intel) uses its microprocessor market
+    position ..."."""
     out: list[Sentence] = []
+    lead = ""
+    end = 0
     for a, b in sentences(text):
+        if "\n" in text[end:a]:
+            lead = ""
+        end = b
         body = _shown(text[a:b])
         if not body or len(body) > SENTENCE_CHARS or _is_heading(body):
             continue
         heading = heading_before(text, a)
+        context = ""
         if not (COMPETE.search(body) or COMPETITION_HEADING.match(heading)):
-            continue
+            if not (lead and EXAMPLE.match(body)):
+                continue
+            context = lead
+        if COMPETITORS.search(body):
+            lead = body
         if not re.search(r"\s[A-Z]", body):
             continue
-        out.append(Sentence(len(out) + 1, body, heading))
+        out.append(Sentence(len(out) + 1, body, heading, context))
     return out
 
 
@@ -188,7 +240,8 @@ def _numbered(items: Sequence[Sentence]) -> str:
     lines = []
     for s in items:
         head = f" (under “{s.heading}”)" if s.heading else ""
-        lines.append(f"[{s.number}]{head} {s.text}")
+        after = f" (after “{s.context}”)" if s.context else ""
+        lines.append(f"[{s.number}]{head}{after} {s.text}")
     return "\n".join(lines)
 
 
@@ -320,8 +373,19 @@ Sentences:
 Answer as JSON: {{"activities": [{{"sentence": 1, "segment": "", "activity": "..."}}]}}, an empty list when no sentence describes one."""
 
 
-def verify_question(company: str, subject: str, name: str, sentence: str) -> str:
+def verify_question(
+    company: str, subject: str, name: str, sentence: str, context: str = ""
+) -> str:
+    """The verifier's question on one competitor's sentence; an example is
+    asked about with the sentence it continues, as one passage."""
     who = f"{company}'s {subject} segment" if subject else company
+    if context:
+        return f"""Passage from {company}'s annual report:
+“{context} {sentence}”
+
+Does this passage name {name} as a company that competes with {who}? Answer false when {name} is a customer, supplier, partner, product or technology, or when the passage does not say the two compete.
+
+Answer as JSON: {{"competitor": true}} or {{"competitor": false}}."""
     return f"""Sentence from {company}'s annual report:
 “{sentence}”
 
@@ -381,14 +445,20 @@ def checked_competitor(
 ) -> Optional[Proposal]:
     """An answer of the competitor prompt that passes the checks, or None:
     its sentence is one of the batch, its name is printed there and starts
-    on a capital or a digit, is none of the company's own names or its
-    segments', and its segment is listed."""
+    on a capital or a digit, or has one in its first word ("iFood"), is
+    none of the company's own names or its segments', and its segment is
+    listed. A name given with another in parentheses after it ("Alphabet
+    (Waymo)") is the name before them, where the sentence prints that."""
     number = answer.get("sentence")
     found = next((s for s in batch if s.number == number), None)
     name = " ".join(str(answer.get("name") or "").split())
     if found is None or not name or name not in found.text:
         return None
-    if not (name[0].isupper() or name[0].isdigit()):
+    outer = _PARENTHESES.fullmatch(name)
+    if outer and outer.group(1).strip() in found.text:
+        name = outer.group(1).strip()
+    first = name.split()[0]
+    if not (name[0].isupper() or name[0].isdigit() or first[1:] != first[1:].lower()):
         return None
     folded = name.casefold()
     if any(folded == n.casefold() for n in (*own_names, *segments)):
@@ -398,6 +468,36 @@ def checked_competitor(
         return None
     market = " ".join(str(answer.get("market") or "").split())
     return Proposal(found, name, segment, market)
+
+
+def _names(name: str, text: str) -> bool:
+    return bool(re.search(r"(?<!\w)" + re.escape(name) + r"(?!\w)", text, re.I))
+
+
+def names_segment(words: SegmentWords, sentence: Sentence) -> bool:
+    """Whether the sentence, the sentence it continues or its heading names
+    the segment: by one of its names, or by the words of an activity it is
+    tagged with."""
+    texts = (sentence.text, sentence.context, sentence.heading)
+    return any(_names(n, t) for n in words.names for t in texts if n) or any(
+        p.search(t) for p in words.patterns for t in texts if t
+    )
+
+
+def on_named_segment(
+    proposal: Proposal, segment_words: dict[str, SegmentWords]
+) -> Proposal:
+    """The proposal on its segment where its sentence names that segment,
+    else on the company: risk factors are laid out by risk, not segment,
+    and the model filed Meta's "competitive products and services, such
+    as TikTok" on Family of Apps. A segment no words are given for keeps
+    its own name as its words."""
+    if not proposal.segment:
+        return proposal
+    words = segment_words.get(proposal.segment) or SegmentWords((proposal.segment,))
+    if names_segment(words, proposal.sentence):
+        return proposal
+    return Proposal(proposal.sentence, proposal.name, "", proposal.detail)
 
 
 def checked_activity(
@@ -429,10 +529,13 @@ def propose_competitors(
     items: Sequence[Sentence],
     verify: Optional[Ask] = None,
     section: str = SECTIONS["business"],
+    segment_words: Optional[dict[str, SegmentWords]] = None,
 ) -> list[Proposal]:
     """The competitors the model names in the sentences of ``section``,
     checked, and, with ``verify``, confirmed one question per name; each
-    name once per segment, at its first sentence."""
+    name once per segment, at its first sentence. With ``segment_words``
+    (the risk factors'), a competitor whose sentence does not name its
+    segment is the company's (:func:`on_named_segment`)."""
     out: dict[tuple[str, str], Proposal] = {}
     for batch in batches(items):
         answer = ask(
@@ -443,13 +546,19 @@ def propose_competitors(
             proposal = checked_competitor(raw, batch, segments, own_names)
             if proposal is None:
                 continue
+            if segment_words is not None:
+                proposal = on_named_segment(proposal, segment_words)
             key = (proposal.name.casefold(), proposal.segment)
             if key in out:
                 continue
             if verify is not None:
                 verdict = verify(
                     verify_question(
-                        company, proposal.segment, proposal.name, proposal.sentence.text
+                        company,
+                        proposal.segment,
+                        proposal.name,
+                        proposal.sentence.text,
+                        proposal.sentence.context,
                     ),
                     VERIFY_SCHEMA,
                 )

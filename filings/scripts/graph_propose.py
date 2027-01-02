@@ -270,6 +270,49 @@ async def year_segments(
     return [r["name"] for r in rows if not _NO_BUSINESS.match(r["name"])]
 
 
+async def segment_words(
+    conn: asyncpg.Connection,
+    company_id: int,
+    segments: Sequence[str],
+    activities: Sequence[propose.Activity],
+    tagged: Optional[dict[str, set[str]]] = None,
+) -> dict[str, propose.SegmentWords]:
+    """What names each listed segment in a sentence: its names in the graph,
+    and the patterns of the activities it is tagged with, by a mention no
+    reader rejected or by this run's business sections (``tagged``)."""
+    if not segments:
+        return {}
+    names: dict[str, set[str]] = {s: {s} for s in segments}
+    for r in await conn.fetch(
+        "SELECT n.name AS segment, g.name FROM derived.graph_nodes n "
+        "JOIN derived.graph_names g ON g.company_id = n.company_id "
+        "AND g.node_id = n.id WHERE n.company_id = $1 AND n.kind = 'segment' "
+        "AND n.name = ANY($2::text[])",
+        company_id,
+        list(segments),
+    ):
+        names[r["segment"]].add(r["name"])
+    keys: dict[str, set[str]] = {s: set((tagged or {}).get(s, ())) for s in segments}
+    for r in await conn.fetch(
+        "SELECT DISTINCT m.subject, m.object FROM raw.relationship_mentions m "
+        "LEFT JOIN review.relationship_decisions d USING (mention_key) "
+        "WHERE m.company_id = $1 AND m.predicate = $2 "
+        "AND m.subject = ANY($3::text[]) AND coalesce(d.status, '') <> 'rejected'",
+        company_id,
+        ENGAGED_IN,
+        list(segments),
+    ):
+        keys[r["subject"]].add(r["object"])
+    patterns = {a.key: a.pattern for a in activities}
+    return {
+        s: propose.SegmentWords(
+            tuple(sorted(names[s], key=lambda n: (-len(n), n))),
+            tuple(patterns[k] for k in sorted(keys[s]) if k in patterns),
+        )
+        for s in segments
+    }
+
+
 async def stored_activities(conn: asyncpg.Connection) -> list[propose.Activity]:
     rows = await conn.fetch(
         "SELECT key, name, description, pattern FROM config.activities ORDER BY key"
@@ -298,10 +341,14 @@ async def read_section(
     activities: Sequence[propose.Activity],
     company: str,
     own_names: Sequence[str],
+    tagged: Optional[dict[str, set[str]]] = None,
 ) -> SectionRead:
     """The model's competitors of one stored business section or risk
     factors section, and a business section's activities; without ``ask``,
-    only the prompts it would send."""
+    only the prompts it would send. A risk factors section's competitor
+    stays on its segment only where its sentence names the segment
+    (:func:`segment_words`, with the activities this run's business
+    sections tagged, ``tagged``)."""
     year = int(doc["fiscal_year"])
     segments = await year_segments(conn, company_id, year)
     form = str(doc["form_type"] or "10-K")
@@ -323,13 +370,18 @@ async def read_section(
     ]
     if ask is None:
         return SectionRead({}, shown, prompts)
-    found = propose.propose_competitors(
-        ask, company, form, year, segments, own_names, rivals, verify, section
+    words = (
+        await segment_words(conn, company_id, segments, activities, tagged)
+        if kind in propose.NAMED_SEGMENT_SECTIONS
+        else None
     )
-    tagged = propose.propose_activities(
+    found = propose.propose_competitors(
+        ask, company, form, year, segments, own_names, rivals, verify, section, words
+    )
+    engaged = propose.propose_activities(
         ask, company, form, year, segments, activities, described, verify
     )
-    return SectionRead({COMPETES_WITH: found, ENGAGED_IN: tagged}, shown, prompts)
+    return SectionRead({COMPETES_WITH: found, ENGAGED_IN: engaged}, shown, prompts)
 
 
 async def read_sections(
@@ -346,9 +398,10 @@ async def read_sections(
     """The model's mentions of the company's latest ``years`` business
     sections and risk factors sections (``kinds``), each kind counted back
     from its own latest year; the count new. Without ``ask``, only counts
-    what would be asked."""
+    what would be asked. Business sections are read first, so the risk
+    factors' segment check reads the activities they tag."""
     documents = []
-    for kind in kinds:
+    for kind in [k for k in propose.SECTIONS if k in kinds]:
         stored = await stored_documents(conn, company_id, kind)
         latest = max(
             (d["fiscal_year"] for d in stored if d["fiscal_year"]), default=None
@@ -364,6 +417,7 @@ async def read_sections(
     company, own_names = await company_names(conn, company_id)
     activities = await stored_activities(conn)
     rows: list[dict[str, Any]] = []
+    tagged: dict[str, set[str]] = {}
     for doc in documents:
         year = doc["fiscal_year"]
         data = store.get(doc["sha256"])
@@ -380,7 +434,11 @@ async def read_sections(
             activities,
             company,
             own_names,
+            tagged,
         )
+        for p in read.proposals.get(ENGAGED_IN, []):
+            if p.segment:
+                tagged.setdefault(p.segment, set()).add(p.name)
         if ask is None:
             estimate.add(company_id, read.prompts)
             continue
