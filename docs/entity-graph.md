@@ -1213,7 +1213,22 @@ other pipeline's snapshot stays equal.
    3/4/5, from EDGAR's structured XML. (c) 13F: the holdings of tracked
    issuers only, by CUSIP, each quarter, so the store holds who owns the
    onboarded companies, not whole portfolios (`make holdings-ingest`,
-   scheduled quarterly).
+   scheduled quarterly). (d) `subsidiary_of`, from Exhibit 21, 8-K Item
+   2.01 and the companies' own words ("Zoox (a subsidiary of Amazon)" in
+   Uber's risk factors). When it is built, a competitor printed as a
+   subsidiary moves onto a node of its own, with a `subsidiary_of` edge
+   to its parent, in place of the parent (decided 2027-01-02): today
+   Uber's "Waymo" is an alias of Alphabet, limited to Uber, and
+   "Alphabet (Waymo)" and "Amazon (Zoox)" resolve to the company outside
+   the parentheses, so Uber's edges read Uber to Alphabet and to Amazon,
+   and its "Zoox" resolves to nothing and makes no edge. The mentions
+   keep the name as printed and the sentence, which is what the move
+   reads: the alias becomes an entity row, the parenthesised names are
+   read as the subsidiary inside them, and the comp score rolls the
+   subsidiary's edges up to the parent. Waymo is also a business of
+   Alphabet's Other Bets segment, as Alphabet's 10-K says ("In Other
+   Bets, our fully autonomous driving technology company, Waymo, ..."),
+   so its node may belong to that segment as well.
 7. **UI, skills and AGENTS.md.** In stonks-ui: a comps page, a comp table
    and a flow graph. Two skills: `fix-graph` (the triage of `23` and
    `24`, aliases, pins and vetoes) and `review-relationship-proposals`.
