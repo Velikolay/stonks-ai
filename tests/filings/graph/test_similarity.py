@@ -225,3 +225,23 @@ def test_only_a_data_set_not_found_is_passed_over() -> None:
     assert tnic_trial._not_found(_wrapped(404))
     assert not tnic_trial._not_found(_wrapped(429))
     assert not tnic_trial._not_found(TimeoutError())
+
+
+def test_the_trial_reads_the_mentions_of_its_years() -> None:
+    mentions = [{"fiscal_year": y} for y in (2010, 2022, 2023, 2025, 2026, None)]
+    assert [m["fiscal_year"] for m in tnic_trial.of_years(mentions, 2025)] == [
+        2023,
+        2025,
+    ]
+
+
+def test_proxy_peers_are_measured_against_pairs_that_are_neither() -> None:
+    rows = [
+        {"named": True, "peer": False, "tfidf": 0.9},
+        {"named": True, "peer": False, "tfidf": 0.8},
+        {"named": False, "peer": True, "tfidf": 0.5},
+        {"named": False, "peer": False, "tfidf": 0.1},
+        {"named": False, "peer": False, "tfidf": 0.2},
+    ]
+    assert tnic_trial.pair_auc(rows, "peer", "tfidf") == 1.0
+    assert tnic_trial.pair_auc(rows, "named", "tfidf") == 1.0

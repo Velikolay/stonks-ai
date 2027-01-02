@@ -1445,7 +1445,7 @@ is chance):
 | True pairs | Binary, as TNIC | TF-IDF | Same three-digit SIC |
 | --- | --- | --- | --- |
 | The 17 where one company names the other a competitor | 0.73 | 0.81 | 0.68 |
-| The 48 that are proxy peers only | 0.43 | 0.44 | not measured |
+| The 48 that are proxy peers only, against every other pair (the named pairs counted as negatives, so low; the trial measures it otherwise, below) | 0.43 | 0.44 | not measured |
 
 - The closest rivals lead: Visa and Mastercard are first of 190, NVIDIA
   and AMD third, Walmart and Costco fifth, AMD and Broadcom sixth.
@@ -1541,12 +1541,17 @@ database.
 2. **Pairs, with the universe's word counts.** 124,539 words count: a
    word is common above 25% of the filers, 1,238 of them. The TNIC-3
    line is 0.252 binary and 0.128 TF-IDF. TSMC and ASML file 20-Fs, so
-   19 companies, 171 pairs:
+   19 companies, 171 pairs. The evidence is the accepted mentions of
+   fiscal 2023 to 2025, 1,234 of the 4,019 (`EVIDENCE_YEARS`), so a
+   proxy's peer group of 2010 is no peer of a 2025 section; and the
+   proxy-only peers are measured against the pairs that are neither,
+   since the named pairs, which score highest, are no negatives of
+   theirs:
 
    | True pairs | Binary, as TNIC | TF-IDF | Same three-digit SIC |
    | --- | --- | --- | --- |
    | The 22 where one company names the other a competitor | 0.83 (0.73 in the prototype) | 0.86 (0.81) | 0.66 (0.68) |
-   | The 44 that are proxy peers only | 0.50 (0.43) | 0.55 (0.44) | 0.48 |
+   | The 39 that are proxy peers only, against the 110 pairs that are neither | 0.57 | 0.64 | 0.51 |
 
    - Above the TF-IDF line: 8 of the 171 pairs, 6 of them named
      competitors: Visa and Mastercard 0.378, NVIDIA and AMD 0.265,
@@ -1568,8 +1573,9 @@ database.
 3. **Candidate proposal.** The named competitors that are 10-K filers
    of the universe, 94 at 12 companies: 23 are among their company's
    nearest 10 filers, 40 among the nearest 20, 54 among the nearest 50,
-   40 above the line. The proxy-only peers, 514: 24, 41, 79, and 33. So
-   the score proposes competitors, not peers in pay.
+   40 above the line. The proxy-only peers, 280: 18, 30, 56, and 23.
+   So the score proposes competitors far more than peers in pay (43%
+   of the named in the nearest 20, 11% of the peers).
    - It misses the conglomerates: Amazon is 308th among Uber's
      neighbours, 399th among Netflix's and 483rd among NVIDIA's, Apple
      313th among Microsoft's. Matching them is the segment score's job.
@@ -1578,7 +1584,8 @@ database.
      text SoFi's section shares (1,199 of the universe are finance
      filers). A fixed number of nearest filers per company is.
    - A reader's look at each company's nearest 20 less its named
-     competitors and peers, 188 names. Comps no document we read names:
+     competitors and peers, 189 names. Comps none of fiscal 2023 to
+     2025's accepted mentions names:
      Tesla's Lucid, Rivian, Ford and General Motors; Uber's Lyft,
      DoorDash, Instacart (Maplebear) and Via; Alphabet's Pinterest,
      Reddit, Criteo and The Trade Desk; Meta's Snap, Reddit and
@@ -1637,7 +1644,7 @@ a floor on size for candidates.
 
 **The universe and history (2027-01-02).** Measured on the trial's
 fiscal 2025 words, TF-IDF: the AUC over the 171 pairs of the 19
-companies, and where the 95 filers the accepted competitor mentions name
+companies, and where the 94 filers fiscal 2023 to 2025's accepted competitor mentions name
 rank among their company's nearest filers. The random sample, the
 capture's size, holds the 19 companies and draws the rest from all
 filers.
@@ -1668,7 +1675,7 @@ filers.
   after listing is not yet large accelerated (CoreWeave's fiscal 2025
   10-K declares non-accelerated), so the onboarded companies and the
   capture's 10-K filers join whatever their status.
-- 94 of the 95 named competitors are large accelerated filers, so the
+- 93 of the 94 named competitors are large accelerated filers, so the
   measure favours the large ones; those are the filers comp sets are
   for.
 

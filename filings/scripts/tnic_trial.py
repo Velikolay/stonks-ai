@@ -63,6 +63,10 @@ BLANK_CHECKS = "6770"
 INLINE_SUFFIX = "_htm.xml"
 
 FILERS = ("cik", "name", "sic", "adsh", "period", "filed", "url")
+# The accepted mentions a year's descriptions are measured against: the
+# year's and the two before, the years the competitor readers read, so a
+# proxy's peer group of 2010 is not taken for a peer of a 2025 section.
+EVIDENCE_YEARS = 3
 SECTIONS = (
     "cik",
     "adsh",
@@ -409,6 +413,27 @@ def _division(sic: str) -> str:
     return "public administration"
 
 
+def of_years(mentions: Iterable[dict[str, Any]], year: int) -> list[dict[str, Any]]:
+    """The mentions of the fiscal year and the ``EVIDENCE_YEARS - 1``
+    before it."""
+    return [
+        m
+        for m in mentions
+        if m["fiscal_year"] is not None
+        and year - EVIDENCE_YEARS < int(m["fiscal_year"]) <= year
+    ]
+
+
+def pair_auc(rows: Sequence[dict[str, Any]], key: str, value: str) -> float:
+    """The AUC of the pairs marked ``key`` by ``value``. Proxy peers only
+    are measured against the pairs that are neither, since the named
+    competitors, which score highest, are no negatives of theirs."""
+    from filings.graph import similarity
+
+    sample = [r for r in rows if key == "named" or not r["named"]]
+    return similarity.auc([float(r[value]) for r in sample], [r[key] for r in sample])
+
+
 def score_report(directory: Path, year: int, sample: int) -> int:
     from filings.graph import similarity
 
@@ -456,7 +481,8 @@ def score_report(directory: Path, year: int, sample: int) -> int:
     from filings.core.db import database_url_from_env, to_dsn
 
     database = to_dsn(database_url_from_env())
-    ciks, mentions = asyncio.run(_graph_evidence(database))
+    ciks, every_mention = asyncio.run(_graph_evidence(database))
+    mentions = of_years(every_mention, year)
     onboarded = {cik: company for cik, company in ciks.items() if cik in descriptions}
     company_cik = {company: cik for cik, company in onboarded.items()}
     named: set[tuple[int, int]] = set()
@@ -493,13 +519,20 @@ def score_report(directory: Path, year: int, sample: int) -> int:
                 "sic3": sic3[a] == sic3[b],
             }
         )
-    for label, key in (("named competitors", "named"), ("proxy peers only", "peer")):
-        mark = [r[key] for r in rows]
+    print(
+        f"   accepted mentions of fiscal {year - EVIDENCE_YEARS + 1} to {year}: "
+        f"{len(mentions)} of {len(every_mention)}"
+    )
+    for label, key in (
+        ("named competitors", "named"),
+        ("proxy peers only, against pairs that are neither", "peer"),
+    ):
         print(
-            f"   {label} ({sum(mark)} of {len(rows)} pairs): "
-            f"binary {similarity.auc([r['binary'] for r in rows], mark):.2f}, "
-            f"tf-idf {similarity.auc([r['tfidf'] for r in rows], mark):.2f}, "
-            f"same SIC-3 {similarity.auc([float(r['sic3']) for r in rows], mark):.2f}"
+            f"   {label} ({sum(r[key] for r in rows)} of "
+            f"{sum(key == 'named' or not r['named'] for r in rows)} pairs): "
+            f"binary {pair_auc(rows, key, 'binary'):.2f}, "
+            f"tf-idf {pair_auc(rows, key, 'tfidf'):.2f}, "
+            f"same SIC-3 {pair_auc(rows, key, 'sic3'):.2f}"
         )
     for label, scores, key in (
         ("binary", binary, "binary"),
