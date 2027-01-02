@@ -48,6 +48,7 @@ Taken by the owner (2026-12-31):
 | Products | The lines a company reports figures for (statement and KPI members), not product names it never reports a figure for |
 | Reference data (2027-01-01) | GLEIF's LEI records may identify an entity and match its names: its legal name, other names, LEI, and its direct and ultimate parents as GLEIF records them. They are reference data only, never the evidence for an edge: a `subsidiary_of` edge still needs Exhibit 21 or a company's own document, and GLEIF's parent record only helps find and match it |
 | Description similarity (2027-01-01) | Two businesses described alike are a comp signal, scored by the method of Hoberg and Phillips' text-based industry classification (TNIC) on the business sections this database stores. Their published file is not used: it is keyed by Compustat's gvkey, covers US-listed firms only and ends in 2023. A trial on one fiscal year of every 10-K filer's Item 1 measures whether the score can propose comps outside the onboarded companies, before any decision on more years |
+| Description similarity's universe (2027-01-02) | Each fiscal year's large accelerated 10-K filers, as their covers declare, with the onboarded companies and the estimates capture's 10-K filers whatever their status. Fiscal 2023 to 2025 first, then back a year at a time to 2009, and forward each quarter; the 20-F filers once their sections are read (section 12, Description similarity) |
 
 ## 3. The design in one page
 
@@ -1189,7 +1190,10 @@ other pipeline's snapshot stays equal.
    9). Then the similarity of business descriptions (section 12, Description
    similarity): each company's words per fiscal year, the score between
    the onboarded companies, and a trial on one fiscal year of every 10-K
-   filer's Item 1, reported here before any decision on more years. Then
+   filer's Item 1, reported here before any decision on more years
+   (run on fiscal 2025; the universe and history it led to are in
+   section 12: each year's large accelerated filers, fiscal 2023 to
+   2025 first). Then
    `entity_profiles`, `make comps-build`, `comp_scores`, `comp_sets` and `comp-overrides.csv` (pin
    or veto a pair, with a reason). `GET /comps?ticker=&level=&as_of=`
    returns each pair with the signals behind it, and `24_comps.sql`
@@ -1630,6 +1634,83 @@ AWS, NVIDIA's two segments and Meta's Family of Apps, and too generic
 for the cloud pair. Before a second year: the two heading forms in
 business.py, the executive officers' names left out of the words, and
 a floor on size for candidates.
+
+**The universe and history (2027-01-02).** Measured on the trial's
+fiscal 2025 words, TF-IDF: the AUC over the 171 pairs of the 19
+companies, and where the 95 filers the accepted competitor mentions name
+rank among their company's nearest filers. The random sample, the
+capture's size, holds the 19 companies and draws the rest from all
+filers.
+
+| Candidates | Word counts from | Filers | AUC, named competitors | Named in the nearest 10 / 20 / 50 |
+| --- | --- | --- | --- | --- |
+| All 10-K filers | all | 4,951 | 0.86 | 23 / 40 / 54 |
+| Large accelerated and accelerated | all | 2,615 | 0.86 | 29 / 43 / 58 |
+| Large accelerated | all | 1,927 | 0.86 | 31 / 45 / 61 |
+| Large accelerated | large accelerated | 1,927 | 0.86 | 31 / 44 / 60 |
+| The estimates capture's listings | all | 808 | 0.86 | 31 / 45 / 62 |
+| The estimates capture's listings | the listings | 808 | 0.84 | 32 / 46 / 61 |
+| A random 808 | the 808 | 808 | 0.86 | 17 / 23 / 30 |
+
+- A filer's status is what its 10-K's cover declares
+  (`dei:EntityFilerCategory`, the data sets' `afs`): large accelerated
+  is a public float of $700 million or more. Of the fiscal 2025 filers
+  with a section, 1,927 are large accelerated, 688 accelerated and 2,336
+  neither.
+- The size cut is what helps, not the count: small filers' short texts
+  share jargon and crowd the nearest lists (Inno Holdings beside Apple),
+  and a random sample the capture's size does worse than all filers.
+  The large filers' own word counts lose one named competitor in the
+  nearest 20, so only their 10-Ks need downloading, 37% of the trial's.
+- The status is filed and changes with each year's 10-K, so the
+  universe keeps itself, and it keeps comps the capture's listings
+  leave out (Morningstar, BJ's, PriceSmart). A company in its first year
+  after listing is not yet large accelerated (CoreWeave's fiscal 2025
+  10-K declares non-accelerated), so the onboarded companies and the
+  capture's 10-K filers join whatever their status.
+- 94 of the 95 named competitors are large accelerated filers, so the
+  measure favours the large ones; those are the filers comp sets are
+  for.
+
+The plan:
+
+1. **The universe of a fiscal year** (Compustat's, June to May): its
+   large accelerated 10-K filers, the onboarded companies and the
+   estimates capture's 10-K filers, less the blank checks; about 1,950.
+2. **Fiscal 2023 to 2025 first**, the three years whose business
+   sections and risk factors the competitor reader read, so each year's
+   scores sit beside that year's named competitors, and three years
+   show whether a pair stays close or met in one year only. Large
+   accelerated filers file inline XBRL from fiscal 2019 (the SEC's
+   phase-in, for fiscal periods ending from June 15, 2019; Apple's
+   fiscal 2019 10-K carries its inline instance) and every filer from
+   fiscal 2021, so the trial's way to the primary document serves every
+   year back to 2019. Scaled from the trial by count, not measured:
+   about 15 minutes and 7 GB downloaded, not kept, a year, and about
+   40 MB of words.
+3. **Back a year at a time**: fiscal 2019 to 2022 with the same code,
+   then 2009 to 2018 (the data sets begin with 2009's first quarter, as
+   the statements do), whose primary documents each company's EDGAR
+   submissions file names (`primaryDocument`), one request per company
+   for all its years, not one per filing; `make entities-ingest`
+   already reads that file.
+4. **Forward each quarter**: the quarter's data set adds the 10-Ks filed
+   since, and a year's scores are rebuilt until the last 10-K of its
+   window is filed.
+5. **Wider, later**: the 20-F filers (about 1,100 a year) once
+   business.py reads ASML's and TSMC's sections, and the accelerated
+   filers if small caps need candidates.
+
+Each filing's words are one row, keyed by its accession number, with its
+fiscal year, declared status, SIC code, URL and the section's hash in the
+blob store, written by the fetch and never edited: a change to the
+reader or the word rule reads the stored sections again, not EDGAR. The
+scores are derived from them per year and rebuilt in seconds. With the
+universe's rule fixed per year, a wider universe recomputes that year's
+scores, not its downloads, and the fetch skips a filing already stored,
+so each extension is the same run with another year or a wider filter.
+Before the first run: the two heading forms in business.py, and the
+executive officers' names and the cities left out of the words.
 
 ### Comp score
 
